@@ -60,7 +60,7 @@ function place(label: string, bots: Bot[], version?: number) {
   let run: Run = async (node) => ({ ok: true, text: `${node.botId} did: ${node.text}` });
   /** Rooms of this place, their words, and the receipts that make a line posted under one key one line: all three are
    * what the store keeps on disk, so they outlive `boot()`. */
-  type Line = { id: string; role: "user" | "bot"; kind: string; text?: string; from?: { botId: string; name: string }; tool?: { name: string; ok?: boolean }; via?: "api"; relayed?: boolean; webhookPost?: unknown; peerPost?: { unattended?: boolean } };
+  type Line = { id: string; role: "user" | "bot"; kind: string; text?: string; threadRootId?: string; from?: { botId: string; name: string }; tool?: { name: string; ok?: boolean }; via?: "api"; relayed?: boolean; webhookPost?: unknown; peerPost?: { unattended?: boolean } };
   const groups: Array<{ id: string; name: string; threadId: string; memberIds: string[]; dm: boolean }> = [];
   const words = new Map<string, Line[]>(), receipts = new Set<string>(), followed: string[] = [];
   let rooms!: LinkedRooms, lines = 0;
@@ -89,9 +89,9 @@ function place(label: string, bots: Bot[], version?: number) {
 
   function boot(options: { limits?: { queueMs?: number; stallMs?: number } } = {}) {
     rooms = createLinkedRooms({ dataDir: dir, store: roomStore as never, coordinator: () => coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: () => link.wanted(),
-      window: (threadId, reader) => createRoomTranscript({ store: roomStore as never, teammateReportContext: () => "" }).window(threadId, "Sam", undefined, reader),
+      window: (threadId, reader, scope) => createRoomTranscript({ store: roomStore as never, teammateReportContext: () => "" }).window(threadId, "Sam", undefined, reader, scope),
       opener: (botId, threadId) => (routineThreads.has(threadId) ? { requester: { kind: "routine_run", runId: "run-1", botId, threadId }, origin: { kind: "routine", source: "routine", ref: "routine-1" } } : undefined),
-      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop) => { followed.push(`${speaker.name} at ${hop}: ${text}`); } });
+      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, threadRootId) => { followed.push(`${speaker.name} at ${hop}: ${text}${threadRootId === undefined ? "" : ` [${threadRootId}]`}`); } });
     link = createBotLink({
       rooms, directoryChanged: () => { directoryChanges += 1; rooms.sync(); },
       dataDir: dir, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full",
@@ -187,16 +187,18 @@ function place(label: string, bots: Bot[], version?: number) {
     spooled: () => { const root = join(dir, "bot-link-files"); return existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((entry) => /[\\/](?:sent|returned)[\\/]/.test(entry)) : []; },
     followed, routineThreads, get rooms() { return rooms; },
     /** A line in a room that takes no turn by itself: a bot's, an outside app's. */
-    post(groupId: string, line: Omit<Line, "id">) { roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line); },
+    post(groupId: string, line: Omit<Line, "id">) { return roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line).id; },
     /** A room of this place; its members may live in either. */
     room(name: string, memberIds: string[]) { const group = { id: `${name.toLowerCase()}-room`, name, threadId: `${name.toLowerCase()}-thread`, memberIds, dm: false }; groups.push(group); rooms.sync(); return group; },
     /** The person writes in a room: each member the line names takes its turn. */
     say(groupId: string, text: string, hop = 0, more: Partial<Line> = {}) {
       const group = groups.find((one) => one.id === groupId)!;
-      roomStore.appendMessage(group.threadId, { role: "user", kind: "text", text, ...more });
-      for (const id of group.memberIds) { const bot = member(id); if (bot && text.includes(`@${bot.name}`) && rooms.forwards(bot as never)) rooms.memberTurn(group as never, group.threadId, bot as never, hop); }
+      const said = roomStore.appendMessage(group.threadId, { role: "user", kind: "text", text, ...more });
+      for (const id of group.memberIds) { const bot = member(id); if (bot && text.includes(`@${bot.name}`) && rooms.forwards(bot as never)) rooms.memberTurn(group as never, group.threadId, bot as never, hop, more.threadRootId); }
+      return said.id;
     },
     said: (groupId: string) => (words.get(groups.find((one) => one.id === groupId)!.threadId) ?? []).map((line) => (line.kind === "text" ? `${line.from?.name ?? "Sam"}: ${line.text}` : `(${line.tool?.name})`)),
+    messages: (threadId: string) => roomStore.messagesFor(threadId),
     get link() { return link; }, get dialer() { return dialer; }, get coordinator() { return coordinator; }, get port() { return port; },
     engine(next: Run) { run = next; },
     /** Time passes for this place's link. */
@@ -769,6 +771,45 @@ describe("the link between a computer and its Cloud", () => {
     expect(computer.sent.at(-1)).toEqual({ recipient: "Analyst (My Cloud)", threadId: `${room.id}-thread` });
   });
 
+  it("a link turn reads the scope of the line that started it: a thread gets its own lines and the room up to its parent, a room line gets the room and one line for each thread", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst")]);
+    cloud.engine(async () => ({ ok: true, text: "Noted." }));
+    const turnsOf = () => cloud.runs.filter((run) => run.botId === "cloud-analyst");
+    const person = (text: string, more: Partial<{ threadRootId: string }> = {}) => computer.post(room.id, { role: "user", kind: "text", text, ...more });
+    const opening = person("Kickoff of the launch");
+    const parent = person("Which orders are late?");
+    person("A thread about the venue", { threadRootId: opening });
+    person("First reply about the orders", { threadRootId: parent });
+    computer.say(room.id, "@Analyst a question for the room");
+    await until(() => turnsOf().length === 1 && computer.said(room.id).at(-1) === "Analyst: Noted.", "the room turn is answered");
+    // From a room line: the room, and one line for each thread, not the threads' own lines.
+    const roomTurn = turnsOf()[0]!.text;
+    expect(roomTurn).toContain("Sam: @Analyst a question for the room");
+    expect(roomTurn).toContain("Threads in this room");
+    expect(roomTurn).toContain("1 reply");
+    expect(roomTurn).not.toContain("Sam: First reply about the orders");
+    expect(roomTurn).not.toContain("Sam: A thread about the venue");
+    // From a thread line: the room before its parent, the parent and its replies. Not the room after the parent, nor another thread.
+    computer.say(room.id, "@Analyst please check the orders", 0, { threadRootId: parent });
+    await until(() => turnsOf().length === 2 && computer.said(room.id).at(-1) === "Analyst: Noted.", "the thread turn is answered");
+    const threadTurn = turnsOf()[1]!.text;
+    expect(threadTurn).toContain("Sam: Kickoff of the launch");
+    expect(threadTurn).toContain("Sam: Which orders are late?");
+    expect(threadTurn).toContain("Sam: First reply about the orders");
+    expect(threadTurn).toContain("Sam: @Analyst please check the orders");
+    expect(threadTurn).not.toContain("a question for the room");
+    expect(threadTurn).not.toContain("Noted.");
+    expect(threadTurn).not.toContain("A thread about the venue");
+    expect(threadTurn).not.toContain("Threads in this room");
+    expect(turnsOf()[1]!.threadId).toBe(turnsOf()[0]!.threadId);
+    // A thread turn is read from its own cursor: the next one carries only what the thread said since.
+    computer.say(room.id, "@Analyst and the returns?", 0, { threadRootId: parent });
+    await until(() => turnsOf().length === 3, "the second thread turn is sent");
+    expect(turnsOf()[2]!.text).toContain("Sam: @Analyst and the returns?");
+    expect(turnsOf()[2]!.text).not.toContain("Sam: First reply about the orders");
+  });
+
   it("the member's place is off: what is written in the room waits as one turn, is said once, and is answered once when the place is back, across a restart", async () => {
     const { computer, cloud } = await two();
     // Only the computer holds the waiting turn, so only its clocks are short: the Cloud starts its work with its usual ones.
@@ -804,6 +845,40 @@ describe("the link between a computer and its Cloud", () => {
     expect(cloud.runs.filter((run) => run.botId === "cloud-analyst")).toHaveLength(1);
   });
 
+  it("queues one linked turn per thread and keeps the thread on replies and mentions after reconnect", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst")]);
+    const orders = computer.post(room.id, { role: "user", kind: "text", text: "Orders" });
+    const returns = computer.post(room.id, { role: "user", kind: "text", text: "Returns" });
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "the computer sees the Cloud gone");
+    computer.say(room.id, "@Analyst check the orders.", 0, { threadRootId: orders });
+    computer.say(room.id, "@Analyst check the returns.", 0, { threadRootId: returns });
+    computer.say(room.id, "@Analyst count late orders too.", 0, { threadRootId: orders });
+    const waiting = () => computer.coordinator.active().filter((node) => node.botId === onCloud("cloud-analyst"));
+    expect(waiting().map((node) => node.status)).toEqual(["queued", "queued"]);
+    await computer.restart();
+    cloud.engine(async ({ text }) => ({
+      ok: true,
+      text: text.includes("count late orders too.") ? "Orders checked. @Writer confirm." : "Returns checked. @Writer confirm.",
+    }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.followed.length === 2, "both linked replies follow mentions");
+    expect(cloud.runs.filter((run) => run.botId === "cloud-analyst").map((run) => run.origin)).toEqual([
+      { kind: "user", request: "@Analyst check the orders." },
+      { kind: "user", request: "@Analyst check the returns." },
+    ]);
+    expect(computer.messages(room.threadId).filter((line) => line.role === "bot" && line.kind === "text")).toEqual([
+      expect.objectContaining({ text: "Orders checked. @Writer confirm.", threadRootId: orders }),
+      expect.objectContaining({ text: "Returns checked. @Writer confirm.", threadRootId: returns }),
+    ]);
+    expect(computer.followed).toEqual([
+      `Analyst at 0: Orders checked. @Writer confirm. [${orders}]`,
+      `Analyst at 0: Returns checked. @Writer confirm. [${returns}]`,
+    ]);
+  });
+
   it("a member that left the room while its turn waited is not sent it; stopping the room stops the turn where it runs", async () => {
     const { computer, cloud } = await two();
     const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst")]);
@@ -834,13 +909,19 @@ describe("the link between a computer and its Cloud", () => {
     const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst")]);
     const held: Array<(result: { ok: boolean; text: string }) => void> = [];
     cloud.engine(() => new Promise((resolve) => { held.push(resolve); }));
+    const threadRootId = computer.post(room.id, { role: "user", kind: "text", text: "Order notes" });
+    computer.post(room.id, { role: "user", kind: "text", text: "Check the totals first.", threadRootId });
     computer.say(room.id, "@Analyst how many orders this week?");
     await until(() => held.length === 1, "the first turn runs on the Cloud");
     const first = computer.coordinator.active().find((node) => node.botId === onCloud("cloud-analyst"))!;
-    // Asked for again, as after a restart of this place: it starts where it started, and what was said meanwhile is in it.
+    expect(cloud.runs[0]!.text).toContain('1 reply, latest from Sam: "Check the totals first."');
+    computer.post(room.id, { role: "user", kind: "text", text: "The totals are final.", threadRootId });
     computer.say(room.id, "@Analyst and split them by country.");
     expect(computer.rooms.brief(first)!.text).toContain("Sam: @Analyst how many orders this week?");
-    expect(computer.rooms.brief(first)!.text).not.toContain("split them by country");
+    const resent = computer.rooms.brief(first)!.text;
+    expect(resent).not.toContain("split them by country");
+    expect(resent).toContain('1 reply, latest from Sam: "Check the totals first."');
+    expect(resent).not.toContain("The totals are final.");
     expect(JSON.parse(readFileSync(join(computer.dir, "bot-link-rooms.json"), "utf8")).turns[first.id]).toMatchObject({ composed: true, through: expect.any(String) });
     held[0]!({ ok: true, text: "42 orders." });
     await until(() => held.length === 2, "the second turn runs on the Cloud");
@@ -848,6 +929,7 @@ describe("the link between a computer and its Cloud", () => {
     // The first answer came after the second line; the second turn is still sent that line, and not the member's own answer.
     expect(turns()[1]!.text).toContain("Said in the room since you last spoke:\nSam: @Analyst and split them by country.");
     expect(turns()[1]!.text).not.toContain("Analyst: 42 orders.");
+    expect(turns()[1]!.text).toContain('2 replies, latest from Sam: "The totals are final."');
     // A turn that ends without an answer was not heard: the next one carries its lines again.
     computer.say(room.id, "@Analyst also the returns.");
     held[1]!({ ok: false, text: "The engine stopped." });

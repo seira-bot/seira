@@ -42,18 +42,19 @@ function TabThumb({ tab }: { tab: PanelTab }) {
   );
 }
 
-export function PanelTabs({ tab, onSelect }: { tab: PanelTab; onSelect: (tab: PanelTab) => void }) {
+export function PanelTabs({ tab, onSelect, computer = true }: { tab: PanelTab; onSelect: (tab: PanelTab) => void; computer?: boolean }) {
+  const tabs: readonly PanelTab[] = computer ? PANEL_TABS : PANEL_TABS.filter(id => id !== "computer");
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const last = PANEL_TABS.length - 1;
-    const at = PANEL_TABS.indexOf(tab);
+    const last = tabs.length - 1;
+    const at = tabs.indexOf(tab);
     const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
     const forward = rtl ? "ArrowLeft" : "ArrowRight";
     const backward = rtl ? "ArrowRight" : "ArrowLeft";
     const next = event.key === forward ? Math.min(at + 1, last) : event.key === backward ? Math.max(at - 1, 0) : event.key === "Home" ? 0 : event.key === "End" ? last : null;
     if (next === null) return;
     event.preventDefault();
-    if (next !== at) onSelect(PANEL_TABS[next]!);
-    event.currentTarget.querySelector<HTMLElement>(`[data-panel-tab="${PANEL_TABS[next]}"]`)?.focus();
+    if (next !== at) onSelect(tabs[next]!);
+    event.currentTarget.querySelector<HTMLElement>(`[data-panel-tab="${tabs[next]}"]`)?.focus();
   };
   return (
     <div
@@ -64,7 +65,7 @@ export function PanelTabs({ tab, onSelect }: { tab: PanelTab; onSelect: (tab: Pa
     >
       <div className="relative flex rounded-full bg-ink/[0.05] p-[3px]">
         <TabThumb tab={tab} />
-        {PANEL_TABS.map((id) => (
+        {tabs.map((id) => (
           <button
             key={id}
             type="button"

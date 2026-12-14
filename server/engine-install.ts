@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { EngineInstall, StandaloneRelease } from "./contracts.ts";
 import { DATA_DIR, stripWorkspaceCredentialEnv } from "./config.ts";
 import { npmEnginesPrefix } from "./engine-roots.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
 import { registerStandaloneBinDirs, standaloneAssetFor, standaloneRunEnv } from "./engine-standalone.ts";
 import { STANDALONE_RELEASES } from "./standalone-releases.ts";
 import { augmentedPath, findCliCandidates, registerPathDir, resetPathCache } from "./env-path.ts";
@@ -69,6 +70,7 @@ export function npmCopyVersion(pkg: string, baseDir = DATA_DIR): string | null {
 /** Called once at boot: engines npm installed here win over any other copy on PATH. A standalone build the app installed
  * goes last instead, so a copy the person installs themselves takes over. */
 export function registerEnginesBinDir(baseDir = DATA_DIR, releases: readonly StandaloneRelease[] = STANDALONE_RELEASES): void {
+  if (macAppStore()) return;
   registerPathDir(enginesBinDir(baseDir));
   registerStandaloneBinDirs(baseDir, releases);
 }
@@ -111,7 +113,7 @@ export type ServerInstall = NonNullable<EngineInstall["server"]>;
 /** The vendor's own build when it has one for this platform (no Node.js needed), otherwise npm when npm is here. With a
  * standalone build, `package` says npm is here too, so the client can still offer the npm command for a terminal. */
 export function serverInstallFor(install: EngineInstall | undefined, npmPresent: boolean = npmAvailable()): ServerInstall | null {
-  if (!install || install.managed) return null;
+  if (macAppStore() || !install || install.managed) return null;
   const asset = standaloneAssetFor(install.standalone);
   const pkg = npmPresent ? npmPackageOf(install) : null;
   if (install.standalone && asset) {
@@ -145,6 +147,7 @@ export async function exclusiveSweep(baseDir: string, sweep: () => Promise<void>
 
 /** Install or update one npm engine. Concurrent clicks share one npm run. */
 export function installNpmEngine(pkg: string, options: InstallOptions = {}): Promise<void> {
+  if (macAppStore()) return Promise.reject(new Error(STORE_INSTALL_REFUSAL));
   return oneNpmRunPer(pkg, options.baseDir, () => installOnce(pkg, options));
 }
 

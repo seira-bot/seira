@@ -170,6 +170,7 @@ test("Add a Cloud… is always the sheet on this computer's page, never a native
   assert.match(add, /const action = source === "app_howto" \? "cloud-add-howto" : "cloud-add";/);
   assert.deepEqual([...add.matchAll(/webContents\.send\(([^)]*)\)/g)].map(match => match[1]), ['"app:open-settings", action']);
   assert.deepEqual([...add.matchAll(/loadURL\((.*)\);/g)].map(match => match[1]), ["`${rendererOrigin()}/?desktop-settings=${action}`"]);
-  assert.match(between("function cloudOffersAllowed()", "\n}\n"), /return app\.isPackaged && !desktopRemoteAccess && brandedBuild === false;/);
+  assert.match(main, /const hostedAccountsAllowed = \(\) => app\.isPackaged && !desktopRemoteAccess && !process\.mas;/);
+  assert.match(between("function cloudOffersAllowed()", "\n}\n"), /return hostedAccountsAllowed\(\) && brandedBuild === false;/);
   assert.match(between("async function readCloudOfferBrand()", "\n}\n"), /serverRequest\("\/api\/brand"/);
 });

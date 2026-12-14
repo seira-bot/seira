@@ -2,6 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { freeFallback } from "../shared/ai-ranking.ts";
+import { macAppStore } from "./mac-app-store.ts";
 
 export interface FreeEngineCandidate {
   instanceId: string;
@@ -24,6 +25,7 @@ interface FreeEngineState {
 const MAX_ATTEMPTS = 3;
 
 export function freeEngineInstallEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (macAppStore(env)) return false;
   const flag = env.SEIRA_FREE_ENGINE?.trim();
   if (flag === "0") return false;
   return (env.VITEST !== "true" && env.SEIRA_TEST_SEALED_PATH !== "1") || flag === "1";

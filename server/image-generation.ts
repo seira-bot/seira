@@ -6,6 +6,7 @@ import { codexImageLogin, codexPlanMakesImages, renewCodexImageLogin, type Codex
 import type { InstanceConfigMap } from "./contracts.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { PublicError } from "./public-error.ts";
+import { macAppStore, STORE_SERVICE_REFUSAL } from "./mac-app-store.ts";
 
 export const IMAGE_GENERATION_TIMEOUT_MS = 120_000;
 const MAX_UPSTREAM_RESPONSE_BYTES = 15 * 1024 * 1024;
@@ -209,6 +210,7 @@ export function primaryImageSlot(cfg: ImageCredentials): ImageSlot {
 }
 
 export function imageSlotConfigured(cfg: ImageCredentials, slot: ImageSlot): boolean {
+  if (macAppStore()) return false;
   if (slot.provider === "custom") return Boolean(customImageUrl(cfg) && slot.model);
   if (slot.provider === "codex") {
     const codex = codexImageLogin(cfg.instances);
@@ -273,6 +275,7 @@ export async function generateImageWith(
   cancel?: AbortSignal,
   renewCodex: RenewCodexLogin = renewCodexImageLogin,
 ): Promise<GeneratedImage> {
+  if (macAppStore()) fail(STORE_SERVICE_REFUSAL, 403);
   const provider = PROVIDERS[slot.provider];
   const isCodex = slot.provider === "codex";
   let codex = isCodex ? codexImageLogin(cfg.instances) : null;

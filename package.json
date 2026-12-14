@@ -2,7 +2,7 @@
   "name": "seira",
   "productName": "Seira",
   "private": true,
-  "version": "0.1.208",
+  "version": "0.1.212",
   "description": "A local-first chat app for running a team of AI agents.",
   "homepage": "https://github.com/seira-bot/seira",
   "repository": {
@@ -10,12 +10,14 @@
     "url": "https://github.com/seira-bot/seira.git"
   },
   "author": {
-    "name": "Milind Soni",
-    "email": "46266943+milind-soni@users.noreply.github.com"
+    "name": "Seira"
   },
   "contributors": [
     {
       "name": "Rama Aditya"
+    },
+    {
+      "name": "Milind Soni"
     }
   ],
   "license": "Apache-2.0",
@@ -47,7 +49,7 @@
     "build": "tsc -b && tsc -p tsconfig.server.json && vite build",
     "typecheck": "tsc -b && tsc -p tsconfig.server.json && tsc -p packages/phone-protocol/tsconfig.json",
     "test": "vitest run && pnpm broker:test && pnpm updates:test && pnpm bugs:test && pnpm push:test && pnpm test:electron && pnpm test:packaged-server",
-    "test:electron": "node --test \"electron/*.node-test.mjs\"",
+    "test:electron": "node --test --test-concurrency=4 \"electron/*.node-test.mjs\" scripts/mas-package.node-test.mjs",
     "bench:observation": "node --experimental-strip-types scripts/bench-observation.ts",
     "bench:persistence": "node --experimental-strip-types scripts/bench-persistence.ts",
     "bench:registry": "node --experimental-strip-types scripts/bench-registry.ts",
@@ -85,6 +87,9 @@
     "build:ssh2": "node scripts/bundle-ssh2.mjs",
     "package:prepare": "node scripts/crash-report-build.mjs && pnpm build && pnpm build:server && pnpm build:companion && pnpm build:updater && pnpm build:ssh2 && pnpm build:android-tools && pnpm build:cloudflared && pnpm build:browser && pnpm build:duckdb && pnpm crash-report:symbols",
     "package:mac": "pnpm package:prepare && pnpm build:speech && pnpm build:cua && electron-builder --mac --publish never",
+    "package:mas:prepare": "pnpm build && pnpm build:server && pnpm build:companion && pnpm build:ssh2 && node scripts/mas-opencode.mjs",
+    "package:mas:dev": "electron-builder --config electron-builder.mas.cjs --mac mas-dev --universal --publish never && node scripts/verify-mas.mjs mas-dev",
+    "package:mas": "electron-builder --config electron-builder.mas.cjs --mac mas --universal --publish never && node scripts/verify-mas.mjs mas",
     "package:win": "pnpm package:prepare && pnpm build:cua:win && pnpm build:job-fence && electron-builder --win --publish never",
     "package:appx": "pnpm package:prepare && pnpm build:cua:win && pnpm build:job-fence && electron-builder --win appx --x64 --publish never",
     "package:linux": "pnpm package:prepare && pnpm build:cua:linux && electron-builder --linux --x64 --publish never",

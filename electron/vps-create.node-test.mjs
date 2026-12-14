@@ -1,12 +1,13 @@
 // "Create a server for me" against a fake provider API, and its install against the fake SSH server of the flow tests.
 import assert from "node:assert/strict";
+import { createPublicKey } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { cloudInit, createCloudRun, CreateFailure, hetzner, makeKeyPair } from "./vps-create.mjs";
 import { createInstallSession } from "./vps-install.mjs";
-import { createSavedHosts } from "./vps-install-hosts.mjs";
-import { until, world } from "./vps-install.test.fixture.mjs";
+import { createSavedHosts, fingerprint } from "./vps-install-hosts.mjs";
+import { until, utils, world } from "./vps-install.test.fixture.mjs";
 
 const json = (status, body) => new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const price = (location, gross) => ({ location, price_monthly: { gross } });
@@ -48,6 +49,25 @@ test("cloud-init gives the new server the host key made here and no other", () =
   assert.ok(text.includes(`  ed25519_public: ${key.publicKey.trim()}`));
   assert.ok(text.includes(`    ${key.privateKey.trim().split("\n")[1]}`));
   assert.match(key.fingerprint, /^SHA256:/);
+});
+
+test("every made pair reads back in ssh2, also when the public key starts with a zero byte", () => {
+  let leadingZero = 0;
+  for (let index = 0; index < 5000; index += 1) {
+    const key = makeKeyPair();
+    const pub = utils.parseKey(key.publicKey);
+    const priv = utils.parseKey(key.privateKey);
+    assert.ok(!(pub instanceof Error) && !(priv instanceof Error), `pair ${index} does not parse: ${pub.message ?? priv.message}`);
+    const blob = pub.getPublicSSH();
+    assert.deepEqual(priv.getPublicSSH(), blob);
+    assert.equal(key.fingerprint, fingerprint(blob));
+    const raw = Buffer.from(createPublicKey(pub.getPublicPEM()).export({ format: "jwk" }).x, "base64url");
+    assert.deepEqual(blob.subarray(blob.length - 32), raw);
+    if (raw[0] === 0) leadingZero += 1;
+    const data = Buffer.from(`pair ${index}`);
+    assert.equal(pub.verify(data, priv.sign(data)), true);
+  }
+  assert.ok(leadingZero > 0, "the run covered no public key that starts with a zero byte");
 });
 
 function fakeApi(overrides = {}) {

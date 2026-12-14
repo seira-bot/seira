@@ -11,7 +11,7 @@ const signedOut = () => Promise.reject(Object.assign(new Error("signed out"), { 
 export function createDesktopCompanionE2E({ isPackaged, appVersion, readCredentials, updateCredentials, powerMonitor, log, onState, renewInstallation }) {
   let client = null;
   try {
-    const baseURL = resolveCompanionControlPlaneURL({ isPackaged });
+    const baseURL = process.mas ? null : resolveCompanionControlPlaneURL({ isPackaged });
     client = baseURL ? createControlPlaneClient({ baseURL }) : null;
   } catch {
     client = null;

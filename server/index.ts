@@ -228,11 +228,13 @@ import {
   type GoalStepOutcome,
 } from "./group-goal-run.ts";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
-import { createGoalTurns, showsText } from "./host/goal-turns.ts";
+import { createGoalTurns, showsText, type GoalLeadTurn } from "./host/goal-turns.ts";
 import { createGoalCards, type LiveGoalRun } from "./host/goal-cards.ts";
 import { createOneOnOneGoals } from "./host/one-on-one-goals.ts";
 
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
+import { forgetChangedRecipients, modelConsentStatus, modelConsentUrl, safeModelUrl } from "./model-consent.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { forgetNotificationReader, liveAppRows, openCardRows, readMessageText, recallMessages, recentMessages, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, logNotification, lastRowAt, threadsWithCardsSince } from "./message-db.ts";
 import { briefCrossingLabel, claimRecallCrossings, recallCrossingLabel } from "./recall-disclosure.ts";
@@ -643,6 +645,7 @@ import { createLiveRoutes } from "./routes/live.ts";
 import { createNotificationRoutes, notificationListedFor } from "./routes/notifications.ts";
 import { createAppUsageRoutes } from "./routes/app-usage.ts"; import { createTodayRoutes } from "./routes/today.ts"; import { createBoardRoutes } from "./routes/board.ts"; import { createBoardClosures } from "./board-closed.ts"; import { boardCloseAnswer } from "./host/board-close.ts"; import type { BoardSources } from "./board.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts"; import { createDepartmentFolderRoutes } from "./routes/department-folders.ts"; import { DepartmentFolders } from "./department-folders.ts"; import { createBotFolders } from "./bot-folders.ts"; import { DepartmentAccess } from "./department-access.ts"; import { createDepartmentAccessHost } from "./host/department-access-host.ts"; import { keyMakerMay, keyMakerRoster } from "./host/key-maker.ts"; import { readersFrom } from "./host/access-turns.ts"; import { createTurnReaders } from "./host/turn-readers.ts"; import { createBotAudience } from "./host/bot-audience.ts"; import { createDepartmentAccessRoutes } from "./routes/department-access.ts";
 import { hostFileGate } from "./host-file-gate.ts";
+import { hostFileRoots, hostFilesIntegration } from "./host-files-roots.ts";
 import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { createPrivateRecords } from "./host/private-records.ts"; import { createPublishedApps } from "./host/published-apps.ts"; import { savedNetlifyToken } from "./host/netlify-sites.ts"; import { createIncludedHosting } from "./host/included-hosting.ts"; import { createAppPublisher } from "./host/app-publisher.ts"; import { createPublishedAppsRoutes } from "./routes/published-apps.ts";
 import { createBotMessageRoutes } from "./routes/bot-messages.ts";
 import { clearInternalTurn, isInternalTurn, markInternalTurn } from "./internal-turns.ts"; import { createFirstReplyRescue } from "./first-reply-rescue.ts";
@@ -2409,6 +2412,12 @@ function dataIntegration(botId: string, turn: { threadId: string; generation: st
     },
   };
 }
+function hostFilesIntegrationFor(botId: string, threadId: string, instance: NonNullable<ReturnType<typeof registry.get>>, confined: boolean) {
+  if (!standaloneServer() || instance.adapter.capabilities.hostFilesMcp !== true) return null;
+  const ownRoots = messageFileRootsForThread(botId, threadId, false).filter((root) => root !== ATTACHMENTS_DIR);
+  return hostFilesIntegration(hostFileRoots(confined ? undefined : botFolderAccess.forTurn(botId) ?? undefined, ownRoots));
+}
+
 const githubIntegration = (bot: BotRecord, turn: { threadId: string; generation: string }) => githubHost.integration(bot, () => mintInternalCapability({ botId: bot.id, ...turn, kind: "github", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }), `http://127.0.0.1:${PORT}`);
 const emailIntegration = (bot: BotRecord, turn: { threadId: string; generation: string }) => emailHost.integration(bot, () => mintInternalCapability({ botId: bot.id, ...turn, kind: "email", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }), `http://127.0.0.1:${PORT}`);
 
@@ -2607,11 +2616,11 @@ function checkedModelSelection(
     return { ok: false, status: 409, ...userError("serverError.model.accountUpdating") };
   }
     // Free-form model ids: custom engines accept ids outside their catalog, and some drivers learn the catalog only at turn start.
-  if (requireAvailableModel) {
+  if (requireAvailableModel || (macAppStore() && selection.instanceId === "opencodeGo")) {
     if (!target) {
       return { ok: false, status: 400, error: `model instance "${selection.instanceId}" is unavailable` };
     }
-    if (!offersModel(target.models, selection.model)) {
+    if (macAppStore() && selection.instanceId === "opencodeGo" ? !target.models.options.some(option => option.id === selection.model) : !offersModel(target.models, selection.model)) {
       return {
         ok: false,
         status: 400,
@@ -3496,6 +3505,7 @@ type GroupTurnOperation = {
   /** The thread of the line that started this run, decided once there; unset for the room itself. A run that a server prompt
    * starts (a goal step, a handoff, a bot's mention) has none, so its context and its replies stay in the room. */
   threadRootId?: string;
+  goalCoordinatorTurn?: GoalLeadTurn;
   goalRun?: LiveGoalRun; /** What the person pointed at in a member's page; taken once by the page's bot (takeRoomPick). */ pick?: RoomPick;
 };
 
@@ -3905,7 +3915,7 @@ const questionRouting = createQuestionRouting({ store, handedInUnproven, active:
   typedRun: (threadId) => runOwners.typedRunning(threadId), steer: async (threadId, text) => canSteerThread(threadId) && (await steerThread(threadId, text)) !== "refused", mayReach: outsideLineage.mayReach });
 const handoffFiles = createHandoffFiles({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, botName: (id) => store.bot(id)?.name, node: (id) => coordinator.node(id), children: (id) => coordinator.children(id), discard: deleteAttachment, threadsReferencing, changes: (listener) => store.onChange(listener), log: (line) => console.error(line),
   worksInOwnFolder: (botId, threadId) => turnsRunInOwnFolder(botId, threadId, store.taskByThread(botId, threadId)?.cwd, store.bot(botId)?.cwd, Boolean(store.groupByThread(threadId))), vmHome: (botId) => localVmMode(cfg) === "per-bot" ? perBotLocalVmTarget(botId).workspaceDir : null, withheld: (child, parent) => Boolean(roomHandoffProblem(child, parent)) || keptPrivate({ child: teamHost.privateTo(child.threadId), parent: teamHost.privateTo(parent.threadId) }) });
-const botLink = createBotLinkHost({ roomLine: (threadId, key, params) => serverLine(threadLanguage(threadId), key, params), roomWindow: (threadId, reader) => roomTranscript.window(threadId, userNameFor(threadId), undefined, reader), roomOpener: (botId, threadId) => handoffOpener({ botId, threadId }, threadId), roomChanged: (groupId) => { const room = store.group(groupId); if (room) broadcast({ kind: "group", group: publicGroupState(room) }); }, roomFollow: followRoomMentions<GroupTurnOperation>({ members: (groupId) => (store.group(groupId)?.memberIds ?? []).map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot)), mentioned: (text, members) => roomResponders(text, members, { kind: "mentions" }), begin: beginGroupTurnOperation, finish: finishGroupTurnOperation, queue: groupQueues, wait: waitForChatRoomMember, run: (groupId, threadId, botId, hop, spoken, operation) => runGroupMemberTurn(groupId, threadId, botId, hop, spoken, undefined, undefined, () => operation.cancelled, undefined, undefined, undefined, undefined, operation) }), dataDir: DATA_DIR, environmentId: ENVIRONMENT_ID, store, coordinator: () => coordinator, kick: () => handoffTicks.kick(), level: (bot) => approvalModeForTurn(bot, true, bot.threadId), refusal: botMoveRefusal, language: (threadId) => threadLanguage(threadId), personName: personNameIn, sessions, power: () => cloudPower, files: handoffFiles, storeFile: (path, name, root) => saveBotAttachment({ path, name, roots: [root], byContent: true }), log: (line) => console.error(line), serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label, publicOrigin: () => [savedCustomDomain(), FALLBACK_PUBLIC_URL].find((one) => one?.startsWith("https://")) ?? null, audit: (row) => appendAdminAction(DATA_DIR, row), actor: adminActorFor, local: (auth) => auth.kind === "loopback" && auth.trust !== "service" && !CLOUD_HOME && !HOSTED_WORKSPACE, owner: (auth) => !sharedMembership() && !HOSTED_WORKSPACE && (ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth))) }); ROUTES.push(botLink.routes); const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoordinator({
+const botLink = createBotLinkHost({ roomLine: (threadId, key, params) => serverLine(threadLanguage(threadId), key, params), roomWindow: (threadId, reader, scope) => roomTranscript.window(threadId, userNameFor(threadId), undefined, reader, scope), roomOpener: (botId, threadId) => handoffOpener({ botId, threadId }, threadId), roomChanged: (groupId) => { const room = store.group(groupId); if (room) broadcast({ kind: "group", group: publicGroupState(room) }); }, roomFollow: followRoomMentions<GroupTurnOperation>({ members: (groupId) => (store.group(groupId)?.memberIds ?? []).map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot)), mentioned: (text, members) => roomResponders(text, members, { kind: "mentions" }), begin: beginGroupTurnOperation, finish: finishGroupTurnOperation, queue: groupQueues, wait: waitForChatRoomMember, run: (groupId, threadId, botId, hop, spoken, operation) => runGroupMemberTurn(groupId, threadId, botId, hop, spoken, undefined, undefined, () => operation.cancelled, undefined, undefined, undefined, undefined, operation) }), dataDir: DATA_DIR, environmentId: ENVIRONMENT_ID, store, coordinator: () => coordinator, kick: () => handoffTicks.kick(), level: (bot) => approvalModeForTurn(bot, true, bot.threadId), refusal: botMoveRefusal, language: (threadId) => threadLanguage(threadId), personName: personNameIn, sessions, power: () => cloudPower, files: handoffFiles, storeFile: (path, name, root) => saveBotAttachment({ path, name, roots: [root], byContent: true }), log: (line) => console.error(line), serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label, publicOrigin: () => [savedCustomDomain(), FALLBACK_PUBLIC_URL].find((one) => one?.startsWith("https://")) ?? null, audit: (row) => appendAdminAction(DATA_DIR, row), actor: adminActorFor, local: (auth) => auth.kind === "loopback" && auth.trust !== "service" && !CLOUD_HOME && !HOSTED_WORKSPACE, owner: (auth) => !sharedMembership() && !HOSTED_WORKSPACE && (ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth))) }); ROUTES.push(botLink.routes); const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoordinator({
   dataDir: DATA_DIR,
   now: Date.now, wrote: handoffTicks.kick, handoffLimit: { refusal: (botId, open, origin) => botHolds.handoff(botId) ?? starterCaps.handoffs.refusal(botId, open) ?? usageCapGate.handoff(botId, origin) },
   log: line => console.error("coordinator:", line),
@@ -4460,6 +4470,7 @@ function cancelGroupTurnOperations(
   for (const operation of groupTurnOperations.get(groupId) ?? []) {
     if (operation.threadId !== threadId) continue;
     operation.cancelled = true;
+    if (operation.goalCoordinatorTurn) goalTurns.stop(operation.goalCoordinatorTurn);
     operation.cancellation.abort();
     finishGroupGoalRun(groupId, operation, outcome.status, outcome.detail);
     if (operation.providerHandshakePending) {
@@ -8108,6 +8119,7 @@ async function beginTurn(
       if (liveBot && instance.adapter.capabilities.githubMcp === true) { const github = githubIntegration(liveBot, { threadId, generation: dispatchClaimId }); if (github) integrations.github = github; }
       const phone = liveBot && instance.adapter.capabilities.deviceMcp === true ? phones.integration(liveBot, { threadId, generation: dispatchClaimId }) : null;
       if (phone) integrations.device = phone;
+      if (liveBot && !integrations.localComputer) { const files = hostFilesIntegrationFor(bot.id, threadId, instance, memberConfined); if (files) integrations.files = files; }
       const mountedComputer = surfaceOfComputerKind(computerKind);
       if (
         liveBot &&
@@ -9264,7 +9276,7 @@ const appTriggers = createAppTriggerHost({ store, webhooks, workflowName: (id) =
 const workflowStarts = createWorkflowStarts({ routines: () => routines, webhooks: () => webhooks, appTriggers: () => appTriggers.manager, appAccessRefusal: appTriggers.accessRefusal, log: (line) => console.error(line) });
 tieAutomationsToBots(store, { routines: routines!, webhooks, apps: appTriggers.manager, waits: botWaits });
 ROUTES.push(appTriggers.routes); ROUTES.unshift(createMoveFreezeRoutes({ freeze: moveFreeze, lifecycle: serverLifecycle, automationsOff: () => switchAutomationsOff({ routines: () => routines, calls: () => calendarCalls, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }), restart: () => { restartRequested = true; gracefulShutdown(); }, busy: createMoveWaits({ bots: () => store.bots, rooms: () => store.groups, answering: (id) => watchdog.answering(id), turn: botHasActiveTurn, runs: () => routines?.listRuns() ?? [], roomWorking: (id) => { const group = store.group(id); return Boolean(group && groupIsWorking(group)); }, handoffs: () => coordinator.active(), exists: (node) => !(!node.parentId && node.groupId ? roomRootProblem(node) : roomHandoffProblem(node)), signingIn: () => providerAuthSessions.active }) }));
-const whatsappAgents = createWhatsAppAgentHost({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, store, ...whatsappAgentPolicy(() => ({ hosted: HOSTED_WORKSPACE, sharedFullAccess: SHARED_WORKSPACE_FULL_ACCESS, team: CLOUD_TEAM !== null, personalCloud: CLOUD_PERSONAL, shared: sharedMembership(), admins: signInAllowList().admins })), held: (botId) => botHolds.held(botId), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, opened: (threadId) => { if (CLOUD_OWNER_KEY) threadStarters.set(threadId, CLOUD_OWNER_KEY); }, language: (threadId) => (threadId ? threadLanguage(threadId) : appLanguage()), transcriber: () => voiceNoteTranscriber(() => cfg), record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) }); ROUTES.push(whatsappAgents.routes);
+const whatsappAgents = createWhatsAppAgentHost({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, store, ...whatsappAgentPolicy(() => ({ hosted: HOSTED_WORKSPACE, sharedFullAccess: SHARED_WORKSPACE_FULL_ACCESS, team: CLOUD_TEAM !== null, personalCloud: CLOUD_PERSONAL, shared: sharedMembership(), admins: signInAllowList().admins })), held: (botId) => botHolds.held(botId), turnHeld: () => serverLifecycle.turnHold() !== null, send: async (input) => { assertLifecycleTurns(); return acceptDirectSend(input); }, busy: threadBusy, handedOn: directRootPending, opened: (threadId) => { if (CLOUD_OWNER_KEY) threadStarters.set(threadId, CLOUD_OWNER_KEY); }, language: (threadId) => (threadId ? threadLanguage(threadId) : appLanguage()), transcriber: () => voiceNoteTranscriber(() => cfg), record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) }); ROUTES.push(whatsappAgents.routes);
 ROUTES.push(createPerfDiagnosticsRoutes({ text: perf.text, bots: perf.bots })); ROUTES.push(createLimitResetRoutes({ clock: limitClock, routines: routines!, requests: routineRequests, engineName, threadEngine: (botId, threadId) => turnSelection(botId, threadId)?.instanceId,
   threadTitle: (botId, threadId) => store.bot(botId) && !store.bot(botId)!.hidden ? store.taskByThread(botId, threadId)?.title ?? null : null,
   created: (id, auth) => cloudRoutineAuthors?.wrote(id, auth.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY) }));
@@ -9421,7 +9433,7 @@ async function runClaimedGroupMemberTurn(
     }
     return true;
   }
-  heldInterrupts.delete(`${threadId}:${bot.id}`); if (botLink.rooms.forwards(bot)) { noteGroupTurn(spoken, botId); if (!orchestration) return botLink.rooms.memberTurn(group, threadId, bot, hop); orchestration.result.outcome = "unavailable"; orchestration.result.stopReason = botMoveRefusal(bot)!; return true; }
+  heldInterrupts.delete(`${threadId}:${bot.id}`); if (botLink.rooms.forwards(bot)) { noteGroupTurn(spoken, botId); if (!orchestration) return botLink.rooms.memberTurn(group, threadId, bot, hop, operation?.threadRootId); orchestration.result.outcome = "unavailable"; orchestration.result.stopReason = botMoveRefusal(bot)!; return true; }
   if (bot.approvalGrant) {
     onDispatchError?.(`${bot.name}'s approval level is still being confirmed — skipped this round`);
     return true;
@@ -9743,6 +9755,7 @@ async function runClaimedGroupMemberTurn(
   if (instance.adapter.capabilities.githubMcp === true) { const github = githubIntegration(readyBot, { threadId, generation: internalGeneration }); if (github) integrations.github = github; }
   const phone = instance.adapter.capabilities.deviceMcp === true ? phones.integration(readyBot, { threadId, generation: internalGeneration }) : null;
   if (phone) integrations.device = phone;
+  if (!integrations.localComputer) { const files = hostFilesIntegrationFor(readyBot.id, threadId, instance, roomMemberConfined); if (files) integrations.files = files; }
   if (roomPlan.browser) {
     const roomComputer = roomPlan.computer === "off" ? null : roomPlan.computer ?? null;
     const browser = await openBrowserBeside(() => browserIntegration(readyBot.id, readyBot.browserProfile, { threadId, generation: internalGeneration }), roomComputer, (error) => console.warn(`[browser] room thread ${threadId}: left out beside ${roomComputer} (${redactSecretsInText(String(error))})`));
@@ -10405,6 +10418,7 @@ async function runGroupGoalStep(args: {
     const result: GroupTurnOrchestration["result"] = {};
     let claimed = false;
     const coordinatorTurn = args.coordinator ? goalTurns.begin(args.threadId) : undefined;
+    args.operation.goalCoordinatorTurn = coordinatorTurn;
     try {
       const ran = await runGroupMemberTurn(
         args.groupId,
@@ -10449,6 +10463,7 @@ async function runGroupGoalStep(args: {
     } finally {
         // An idle waiter must never redirect the bot's Stop button away from unrelated direct work.
       args.operation.botIds.delete(args.bot.id);
+      args.operation.goalCoordinatorTurn = undefined;
       if (coordinatorTurn) goalTurns.end(args.threadId, coordinatorTurn, result.outcome);
     }
   }
@@ -11522,6 +11537,7 @@ function configStatus() {
   const eventLogRetentionDays = threadEventLogRetentionDays(cfg);
   return {
     cloudStarter: cloudPlanTier.starter(), waitingForRoom: engineMemory.waiting(), planTurns: starterCaps.status(), awakeLimit: starterAwake.limit(), pausedBots: starterAwake.paused(), pausedByPerson: botHolds.state(), heldBots: botHolds.heldBots(), ...(routines?.schedulerState().unreadable ? { routinesUnreadable: true } : {}), xai: keyStatus(cfg.xai?.key),
+    ...(macAppStore() ? { macAppStore: true as const, modelConsent: modelConsentStatus(providerConfigs()) } : {}),
     mistral: keyStatus(cfg.mistral?.key),
     cerebras: keyStatus(cfg.cerebras?.key),
     groq: keyStatus(cfg.groq?.key), greenference: keyStatus(cfg.greenference?.key), modelgo: keyStatus(cfg.modelgo?.key),
@@ -11540,7 +11556,7 @@ function configStatus() {
     decisions: { retentionDays: decisionRetentionDays(cfg.decisions?.retentionDays), fixed: decisionRetentionPinned() !== null },
     memory: { captureQuietMs: captureQuietMs(cfg), tidyHour: tidyHour(cfg) },
     safetyFloor: { enabled: safetyFloorOn() },
-    openaiCompat: { ...keyStatus(cfg.openaiCompat?.key), url: cfg.openaiCompat?.url ?? "" },
+    openaiCompat: { ...keyStatus(cfg.openaiCompat?.key), url: (macAppStore() ? safeModelUrl(cfg.openaiCompat?.url) : cfg.openaiCompat?.url) ?? "" },
     composio: {
       ...(composio.connectionMode(cfg) === "self-hosted" ? keyHint(cfg.composio?.apiKey) : {}),
       configured: composio.configured(cfg), mode: composio.connectionMode(cfg),
@@ -11651,7 +11667,6 @@ function persistMcpServers(next: Record<string, unknown>): void {
 async function describeInstances() {
   return (await describeInstanceLists()).instances;
 }
-
 async function describeInstanceLists() {
   const configs = providerConfigs();
   void retryComputerEngineMove();
@@ -11664,6 +11679,7 @@ async function describeInstanceLists() {
     const described = {
       ...instance, ...testedAi.info(instance), ...engineUpdates.shown(instance.driverKind),
       ...instanceLook(entry), ...(freeEngine.installing(instance.instanceId) ? { installing: true } : {}),
+      ...(macAppStore() ? { consentUrl: modelConsentUrl(entry) } : {}),
       ...(entry?.access ? { access: entry.access } : {}), ...(entry?.driver === "openai-compat" && typeof (entry.config as { replyWaitMinutes?: unknown } | undefined)?.replyWaitMinutes === "number" ? { replyWaitMinutes: (entry.config as { replyWaitMinutes: number }).replyWaitMinutes } : {}), ...(heldKeys?.refusal(instance.instanceId) ? { snapshot: { state: "unavailable" as const, reason: TRIAL_KEY_HELD } } : {}),
     };
     if (hostedModels) return { ...described, readOnly: true,
@@ -11748,10 +11764,11 @@ async function stopCompanyInstances(ids: string[]) {
   }
   for (const id of ids) { providerAuthSessions.clearInstance(id); bus.detach(id); }
 }
-
 async function persistProviderInstance(instanceId: string, instances: NonNullable<AppConfig["instances"]>) {
+  if (macAppStore() && Object.hasOwn(instances, instanceId) && instances[instanceId].driver !== "openai-compat") throw new Error(STORE_INSTALL_REFUSAL);
   saveConfig({ instances }, { replaceInstances: true });
   cfg.instances = instances;
+  if (macAppStore()) forgetChangedRecipients(providerConfigs());
   providerAuthSessions.clearInstance(instanceId);
   bus.detach(instanceId);
   if (Object.hasOwn(instances, instanceId)) {
@@ -12311,6 +12328,14 @@ const configRoutes = createConfigRoutes({
   computerProviderConfigTransitions, managedComputerOwners, providerOperationConflict, perBotLocalVmCountForModeChange,
   checkedModelSelection, policyModelRefusal, browserSessionSpec, configStatus,
   configForAccess: (status, auth) => configForAccess(status as ReturnType<typeof configStatus>, auth.scopes.includes("admin"), auth.kind === "session" ? auth.session : null),
+  readerFor: (auth) => {
+    if (auth.kind === "session") {
+      if (auth.session.token || (sharedDesktopMember(isDesktopShared(), auth) && !auth.session.email?.trim())) return undefined;
+      return reactorFor(auth).by;
+    }
+    if (auth.companionDevice && !auth.trust && !sharedMembership() && !isDesktopShared() && !CLOUD_HOME) return reactorFor(auth).by;
+    return undefined;
+  },
   ...(CLOUD_TEAM ? { ownProfile: (auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }) => auth.kind === "session" ? (teamHost.saveMemberProfile(auth.session, profile), true) : false, ownHints: (auth: RequestAuth, hints: string[]) => auth.kind === "session" ? (teamWelcome.save(personKey(auth.session), { hints }), true) : false } : {}),
   resyncOpenCodeProviderKeys, revokeEngineCapabilities, reloadProviders, broadcast, drainQueuedSends,
 }); ROUTES.push(configRoutes);
@@ -15207,12 +15232,14 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
 
 botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
 server.listen(PORT, listenHost(server), async () => {
-  companyRuntimeReady(); cloudHealth?.speed.ready(); void tailnetShare.start(process.env);
+  companyRuntimeReady(); cloudHealth?.speed.ready(); if (!macAppStore()) void tailnetShare.start(process.env);
   console.log(`seira server on http://127.0.0.1:${PORT}`);
   const gateLine = gateStartLine(gateHost()); if (gateLine) console.log(gateLine);
   personWaits.boot(); browserSweep.start(); startCloudTeamPolicy({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, managed: managedPolicy, sessions }); startCloudTeamRoster({ cloudHome: CLOUD_HOME, sessions, vouched: keyMakerWord.vouched, notInTeam: keyMakerWord.notInTeam, keyMakers: keyMakerWord.keyMakers }); moveFreeze.hold(() => appTriggers.start(), () => void appTriggers.stop()); startServerConnectedApps({ cloudHome: CLOUD_HOME !== null, selfHosted: SELF_HOSTED && !DESKTOP_MANAGED, packaged: !import.meta.url.endsWith(".ts"), dataDir: DATA_DIR, cloudGrant: CLOUD_ENV.SEIRA_CLOUD_CONNECTED_APPS_GRANT, ownKey: () => composio.connectionMode(cfg) === "self-hosted", apply: (access) => { composio.setManagedBrokerAccess(access); broadcast({ kind: "config", ...configStatus() }); } });
   void afterFirstEngineRead().then(() => { if (builtInBrowserEnabled(cfg)) chromeLauncher.start(); });
-  followupsReady = true; engineUpdates.start(); void afterFirstEngineRead().then(() => freeEngine.start());
+  followupsReady = true;
+  if (!macAppStore()) engineUpdates.start();
+  void afterFirstEngineRead().then(() => freeEngine.start());
   drainQueuedSends();
   drainQueuedChannelSends();
   startUpkeep({ bots: () => store.bots, retentionDays: () => threadEventLogRetentionDays(cfg), busy: threadBusy, openDirectHandoff: (threadId) => coordinator.activeDirect(threadId) });

@@ -175,7 +175,7 @@ export function WelcomeFlow({
       {chief ? (
         <ChiefIntro replay={replay} onLeave={fadeScrim} onDone={(botId) => void finish("completed", botId)} />
       ) : (
-        <MeetScreen hosted={hosted} onNext={next} />
+        <MeetScreen hosted={hosted} initialBot={replay ? undefined : seira} onNext={next} />
       )}
       {!embedded && (
         <div className="fixed left-[var(--rail-beside,0px)] right-0 top-0 h-0">

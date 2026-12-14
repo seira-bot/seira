@@ -13,6 +13,7 @@ import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import { loadPlanUsage, planAccountsFromInstances } from "../plan-usage.ts";
 import { tregProviderApi } from "../included-services.ts";
 import { checkProviderKey, PROVIDER_KEY_KINDS, providerBaseUrl, type ProviderKeyKind } from "../provider-key-check.ts";
+import { MODEL_CONSENT_REQUIRED, modelConsentGranted } from "../model-consent.ts";
 import { checkTregKey } from "../research.ts";
 import type { Store } from "../store.ts";
 import { readThreadEvents } from "../thread-events.ts";
@@ -170,6 +171,7 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
       if (!key) return json(res, 400, { error: "No key to test. Paste one or save one first." });
       if (key.length > 512) return json(res, 400, { error: "That does not look like an API key." });
       const url = typeof body?.url === "string" && body.url.trim() ? body.url.trim() : (saved && "url" in saved ? saved.url : undefined);
+      if (!modelConsentGranted(kind, providerBaseUrl(kind, url))) return json(res, 403, { error: MODEL_CONSENT_REQUIRED });
       res.setHeader("cache-control", "no-store");
       const verdict = await checkProviderKey({ provider: kind, key, url });
       if (kind !== "anthropic") {

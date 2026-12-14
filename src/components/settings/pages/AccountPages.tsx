@@ -39,6 +39,7 @@ export function AccountPage() {
       <SettingsRows>
         {elsewhere && computer.open
           ? <SettingsLinkRow title={t("settings.account.nameRow")} badge={computerBadge} value={t("settings.account.onPlace", { place: computer.name })} external onClick={computer.open} data={{ "data-account-name-row": "" }} />
+          : ctx.client ? <SettingRow title={t("settings.account.nameRow")}>{profileLabel(profile)}</SettingRow>
           : <SettingsLinkRow title={t("settings.account.nameRow")} badge={<PlaceBadge place={place} size={14} />} value={profileLabel(profile)} onClick={() => go("bots", "about-you")} data={{ "data-account-name-row": "" }} />}
       </SettingsRows>
     </SettingsGroup>
@@ -88,7 +89,7 @@ export function AccountPage() {
 export function PlanPage() {
   const { ctx, place } = useSettingsShell();
   const { state, dispatch } = useStore();
-  const { usage, upgrade, dialog } = useCloudUsageSettings();
+  const { usage, upgrade, dialog } = useCloudUsageSettings(ctx.cloudUsage);
   if (!ctx.desktop) {
     return (
       <SettingsGroup block="plan">

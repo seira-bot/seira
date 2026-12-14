@@ -315,6 +315,22 @@ server's row in Settings says who it is off for, and it is tried again on its
 own every half hour (one that started is checked again every six hours). The
 checks are kept in `<data>/mcp-health.json`.
 
+### Paths in a command server
+
+A command server does not start in its own folder. A bot's AI starts it from
+the folder that bot works in, and the test in Settings may start it from
+another folder again. A path that is relative to the server's folder, such as
+`./data/index.db` or `config.yaml`, then points somewhere else: the server
+works when you run it by hand from its folder, and fails in a bot's turn with
+a "file not found" or a generic search error.
+
+Give every path the server reads as an absolute path, in its arguments or its
+environment rows (`/srv/wiki-search/data/index.db`, not `data/index.db`), or
+let the server find its files from its own script's location. The folder
+must be one the server can already read: on a Cloud, a bot's server reaches
+only that bot's own folders. The tool-call error the bot gets shows the
+server's own message, so a missing file is named there.
+
 ### Servers with hundreds of tools
 
 Some servers offer more tools than a model can usefully read at once: Whop's

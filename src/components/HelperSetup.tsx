@@ -76,7 +76,7 @@ export function HelperSetup() {
     onCloud: state.config?.cloudHome === true,
     team: Boolean(state.config?.team),
     remote: typeof window !== "undefined" && window.ogb?.remoteClient?.active === true,
-  });
+  }).filter(step => !state.config?.macAppStore || step !== "apps");
   if (!steps.length) return null;
   return (
     <div role="group" aria-label={t("helperIntro.setup")} data-helper-setup="" className="flex max-w-full flex-col items-start gap-1.5">
@@ -122,11 +122,11 @@ export function chipAction(chip: Exclude<IntroChip, "ai" | "team">): Action {
 /** What is still missing, as chips under Seira's follow-up (Simple mode): at most INTRO_CHIPS, and one that was tapped
  * leaves for the next. */
 export function IntroChips({ chips, botId, threadId }: { chips: readonly IntroChip[]; botId?: string; threadId?: string }) {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const askForTeam = useAskForTeam(botId, threadId);
   const [tapped, setTapped] = useState<ReadonlySet<IntroChip>>(new Set());
   const [connecting, setConnecting] = useState(false);
-  const shown = chips.filter((chip) => !tapped.has(chip)).slice(0, INTRO_CHIPS);
+  const shown = chips.filter((chip) => !tapped.has(chip) && !(state.config?.macAppStore && (chip === "apps" || chip === "team"))).slice(0, INTRO_CHIPS);
   const tap = (chip: IntroChip) => {
     setTapped((now) => new Set([...now, chip]));
     if (chip === "ai") return setConnecting(true);

@@ -42,6 +42,13 @@ describe("OpenCode models typed by hand", () => {
   const onPickle: ModelSelection = { instanceId: "opencode", model: "opencode/big-pickle" };
   const added = (instances: InstanceInfo[]) => instances[0]!.models.options.slice(opencode.models.options.length);
 
+  it("keeps Store OpenCode choices within the consented catalog", () => {
+    const store = { ...opencode, instanceId: "opencodeGo", consentUrl: "https://opencode.ai" };
+    const selection = { instanceId: store.instanceId, model: store.models.default };
+    expect(withTypedModels([store], selection, "opencode/unlisted")[0]).toBe(store);
+    expect(withTypedModels([store], { ...selection, model: "typed::" + typed }, "")[0]).toBe(store);
+  });
+
   it("offers a provider/model id typed in the search box, saved as typed and labelled typed by hand", () => {
     expect(added(withTypedModels([opencode], onPickle, ` ${typed} `))).toEqual([{ id: `typed::${typed}`, label: `${typed} · typed by hand` }]);
     const menu = simpleModelMenu({ instances: [opencode], listed: withTypedModels([opencode], onPickle, typed), selection: onPickle,

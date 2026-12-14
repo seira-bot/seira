@@ -123,7 +123,7 @@ export function AdvancedPanel({ bot, derived, sections, query, appNames, appsPha
       </div>
 
       <div className="shrink-0 px-4">
-        <PanelQuickActions onAction={quick} canMessage={bot.yourAccess !== "view"} computerLabel="computer.tab.computer" />
+        <PanelQuickActions onAction={quick} canMessage={bot.yourAccess !== "view"} computerLabel="computer.tab.computer" computer={!derived.macAppStore} />
       </div>
 
       <label className="mx-4 mb-0.5 mt-3.5 flex h-8 shrink-0 items-center gap-2 rounded-[10px] bg-inset ps-2.5 pe-1 text-ink-tertiary shadow-[inset_0_0_0_0.5px_var(--color-edge)] focus-within:shadow-[inset_0_0_0_1px_var(--color-hairline-strong)]">

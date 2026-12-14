@@ -237,7 +237,7 @@ describe("the keys page", () => {
 
   it("lands the live-call notice's button on the OpenAI key's own row, focused and lit", async () => {
     render(() => createElement(LiveKeyNeeded, { key: "notice" }), () => createElement(KeysPage, { key: "page" }));
-    const button = [...host.querySelectorAll("button")].find((candidate) => candidate.textContent === "Open AI › Other services")!;
+    const button = [...host.querySelectorAll("button")].find((candidate) => candidate.textContent === "Add OpenAI API key")!;
     flushSync(() => button.click());
     expect(fx.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "connections" });
     const field = () => row("openai")!.querySelector<HTMLInputElement>("[data-key-input]")!;

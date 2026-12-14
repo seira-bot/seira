@@ -75,6 +75,7 @@ export async function magicDnsName(address, { resolver = new Resolver({ timeout:
 
 /** `cli` is the command-line tool that answered, for `tailscale serve`; null when the name came from MagicDNS. */
 export async function checkTailscale({ run = runStatus, install = () => tailscaleInstall(), candidates = TAILSCALE_CLI_PATHS, interfaces = () => os.networkInterfaces(), reverse = magicDnsName } = {}) {
+  if (process.mas) return { state: "not-installed" };
   const found = install();
   if (found === "none") return { state: "not-installed" };
   if (found === "app-only") {
@@ -95,6 +96,7 @@ export async function checkTailscale({ run = runStatus, install = () => tailscal
 
 /** Whether this computer's tailnet has MagicDNS on, from the first command-line tool that answers; null when none does or it does not say. */
 export async function magicDnsEnabled({ run = runStatus, candidates = TAILSCALE_CLI_PATHS } = {}) {
+  if (process.mas) return null;
   try {
     for (const cli of candidates) {
       const result = await run(cli);

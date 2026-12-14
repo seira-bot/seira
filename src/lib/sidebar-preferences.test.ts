@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  BOT_DOCK_KEY,
   PINNED_CIRCLES_KEY,
   PINNED_CIRCLE_ORDER_KEY,
   SIDEBAR_ATTENTION_PINNED_KEY,
@@ -16,6 +17,7 @@ import {
   SIMPLE_SIDEBAR_MIN_WIDTH,
   SIMPLE_SIDEBAR_WIDTH_KEY,
   clampSidebarWidth,
+  loadBotDock,
   loadPinnedCircles,
   loadPinnedCircleOrder,
   loadGroupByDepartment,
@@ -27,6 +29,7 @@ import {
   loadSidebarDensity,
   loadSidebarToolsLayout,
   loadSidebarWidth,
+  parseBotDock,
   parsePinnedCircles,
   parseGroupByDepartment,
   parseUniversalPins,
@@ -34,6 +37,7 @@ import {
   parseSidebarDensity,
   parseSidebarToolsLayout,
   saveCollapsedSections,
+  saveBotDock,
   savePinnedCircles,
   setPinnedCircleOrder,
   saveGroupByDepartment,
@@ -199,6 +203,28 @@ describe("pinned circles preference", () => {
     expect(loadPinnedCircles(null)).toBe(false);
     expect(() => savePinnedCircles(true, { setItem: () => { throw new Error("blocked"); } })).not.toThrow();
     expect(() => savePinnedCircles(true, null)).not.toThrow();
+  });
+});
+
+describe("bot dock preference", () => {
+  it("defaults off, stores the exact flag, and survives blocked storage", () => {
+    expect(parseBotDock("true")).toBe(true);
+    expect(parseBotDock("false")).toBe(false);
+    expect(parseBotDock("yes")).toBe(false);
+    expect(parseBotDock(null)).toBe(false);
+
+    const setItem = vi.fn();
+    saveBotDock(true, { setItem });
+    saveBotDock(false, { setItem });
+    expect(setItem).toHaveBeenNthCalledWith(1, BOT_DOCK_KEY, "true");
+    expect(setItem).toHaveBeenNthCalledWith(2, BOT_DOCK_KEY, "false");
+    expect(BOT_DOCK_KEY).toBe("seira.botDock");
+    expect(loadBotDock({ getItem: () => "true" })).toBe(true);
+    expect(loadBotDock({ getItem: () => "untrusted" })).toBe(false);
+    expect(loadBotDock({ getItem: () => { throw new Error("blocked"); } })).toBe(false);
+    expect(loadBotDock(null)).toBe(false);
+    expect(() => saveBotDock(true, { setItem: () => { throw new Error("blocked"); } })).not.toThrow();
+    expect(() => saveBotDock(true, null)).not.toThrow();
   });
 });
 

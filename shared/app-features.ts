@@ -30,10 +30,18 @@ export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_r
 
 export const APP_FEATURES: readonly AppFeature[] = [
   {
+    id: "chat-preview",
+    name: "Chat preview",
+    place: "Settings → Appearance → View",
+    does: "Compare Simple, Advanced and Panel. Try sample conversations with Iris, Milo or Kiri without sending messages. Undo restores your previous view.",
+    releaseNotes: ["settingsChatPreview"],
+  },
+  {
     id: "panel-mode",
     name: "Panel mode",
-    place: "Settings, the View picker at the foot of the list of settings pages: Simple, Advanced or Panel (desktop width only)",
+    place: "Settings → Appearance → View",
     does: "Shows three panes: departments with their rooms and bots, the threads of the chosen bot or room with a status and time, and the chat. A click on a bot or room opens the thread you last had there. Kept on this device.",
+    releaseNotes: ["settingsViews"],
   },
   {
     id: "install-on-my-server",
@@ -41,6 +49,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",
     does: "Signs in to a server of the person's own once, installs the app on it and adds it to the places list. The sign-in is used once and never saved. It is different from connecting to a server that already runs the app.",
     releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
+  },
+  {
+    id: "create-server-at-hetzner",
+    name: "On a new server Seira makes for me at Hetzner",
+    place: "The + button at the end of the places list, then Connect to a server, then Install on my server, then On a new server Seira makes for me at Hetzner (desktop app only)",
+    does: "Creates a server in your Hetzner Cloud project, installs Seira and adds the server to your places. Hetzner bills you for the server.",
+    releaseNotes: ["serverSetupKey"],
   },
   {
     id: "thread-keys",
@@ -58,14 +73,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "hide-this-computer",
     name: "Hide This computer",
-    place: "Settings → This app, in the Servers group, in the desktop app with advanced mode on",
+    place: "Settings → Updates & help → Your computers (desktop app, Advanced or Panel)",
     does: "A switch, Use this app only for my servers, hides This computer from the places list and the Server menu. It works only when a saved server exists. The data on this computer stays.",
     releaseNotes: ["hideThisComputer"],
   },
   {
     id: "memory-for-bots",
     name: "Memory for bots",
-    place: "Settings → You and your bots → Limits",
+    place: "Settings → You and your bots → Limits (Advanced or Panel)",
     does: "All bot work on this computer shares one memory limit, so a heavy task cannot use the memory your other apps need. Set the number of GB, or leave it empty for Auto.",
     releaseNotes: ["memoryForBots"],
   },
@@ -150,7 +165,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Folder access",
     place: "a bot's panel, Other folders; Advanced bot settings, Access; the menu of a department on the map, Folders",
     does: "An admin picks which folders a bot or a whole department may use, each read-only or Can change, and can limit a bot to only those folders, which on Linux its commands obey too. A bot gets its department's folders plus its own.",
-    releaseNotes: ["chosenFolders"],
+    releaseNotes: ["chosenFolders", "apiBotFileTools"],
   },
   {
     id: "people-access",
@@ -192,20 +207,20 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Group chats in the sidebar",
     does: "A shared chat where several bots and people talk together. A bot can post to a group chat it belongs to.",
     tools: ["list_rooms", "post_to_room", "manage_room"],
-    releaseNotes: ["pictures"],
+    releaseNotes: ["pictures", "roomThreadRead"],
   },
   {
     id: "chats",
     name: "Chats",
     place: "a conversation with a bot",
     does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts"],
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons"],
   },
   {
     id: "skills",
     name: "Skills",
-    place: "Settings → You and your bots → Skills",
-    does: "A skill is a SKILL.md that tells a bot how to do one kind of work. A bot can write its own, or import one from GitHub. Built-in skills load by keyword; a skill the person adds belongs to one bot.",
+    place: "Bot settings → Skills for one bot. In Advanced or Panel, open Settings → You and your bots → Skills library if the library is enabled.",
+    does: "A SKILL.md file tells a bot how to do one kind of work. A bot can write a skill or import one from GitHub. Built-in skills load by keyword. The library can share a skill with several bots.",
     tools: ["skills_list", "skill_manage"],
     releaseNotes: ["creativeSkills"],
   },
@@ -219,7 +234,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "connected-apps",
     name: "Connected apps",
-    place: "Apps → Connected apps",
+    place: "Connect apps in the sidebar, labelled Apps after you connect an account. Set permissions in Bot settings → Access → Connected apps.",
     does: "Accounts such as Gmail, Calendar, Slack or Notion that the person connects so bots can use them. Select Connect on an app, then sign in with the link Seira gives. Tag one with @ in a direct chat.",
     releaseNotes: ["connectOneClick", "appsConnected", "socialRepliz", "gmailAttachment"],
   },
@@ -233,10 +248,10 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "settings",
     name: "Settings",
-    place: "the menu under the person's name at the bottom of the sidebar",
-    does: "Appearance, language, bot defaults, AI engines, voice, approval history, memory upkeep and keys. A bot changes a setting when asked: at once with Undo, or after Apply for a lasting effect. Keys and owner-only settings stay with the person.",
+    place: "The profile menu at the bottom of the sidebar → Settings. In the desktop app, press Cmd+, on macOS or Ctrl+, on Windows and Linux.",
+    does: "Manage appearance, language, bot defaults, AI providers, approval history, memory and keys. Ask a bot to change a setting. Some changes offer Undo and others need Apply. You control keys and owner-only settings.",
     tools: ["app_settings"],
-    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings"],
+    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings", "linuxUpdateWaits", "settingsSearch"],
   },
   {
     id: "theme-gallery",
@@ -269,11 +284,25 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["textSize"],
   },
   {
+    id: "bot-dock",
+    name: "Pinned bots on the right",
+    place: "Settings → Appearance, the Pinned bots on the right switch (needs a wide window)",
+    does: "Off by default. Shows your pinned bots as avatars down the right edge of the window, with a mark for work or unread. A click opens the chat. It only shows them: pin and unpin in the sidebar. Kept on this device.",
+    releaseNotes: ["botDock"],
+  },
+  {
+    id: "turn-ruler",
+    name: "Turn ruler",
+    place: "the start edge of a 1:1 chat or a room, beside the messages (from 4 turns, not at phone width)",
+    does: "One short line per turn. Pointing at a line or focusing it shows the turn's prompt and the start of its answer; a click or Enter jumps to that message. The lit line is the turn on screen. A failed turn is red and a running one pulses.",
+    releaseNotes: ["turnRuler"],
+  },
+  {
     id: "ai-engines",
     name: "AI engines",
-    place: "Settings → AI",
+    place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst"],
+    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn"],
   },
   {
     id: "ai-pool",
@@ -293,7 +322,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "machine-budget",
     name: "Heavy work and team size on this computer",
-    place: "a bot's own work; Settings → You and your bots → Limits; the new bot dialog; the team suggestion card",
+    place: "a bot's own work; Settings → You and your bots → Limits (Advanced or Panel); the new bot dialog; the team suggestion card",
     does: "Before heavy work or a big new team, Seira checks this computer. When it is too big, the bot tells you first. Settings shows what this computer can carry; a short note appears when many bots would wait.",
     tools: ["machine_budget"],
     releaseNotes: ["capacity"],
@@ -301,27 +330,27 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "rhythm-for-bots",
     name: "Your rhythm for bots",
-    place: "A bot's own answers, once Seira has seen about 5 days of use; the times are also on the Your rhythm page of Settings",
+    place: "A bot's answers after about 5 days of use. See Settings → You and your bots → Your rhythm (Advanced or Panel, personal workspaces).",
     does: "A bot can tell when you usually start and stop, reply fast or have meetings, learned from when you use Seira. It keeps times only, never your words, and tells only the bots in your own chats. Bots get nothing while Learn my rhythm is off.",
     tools: ["person_rhythm"],
   },
   {
     id: "routing",
     name: "Routing and extraction",
-    place: "Settings → AI → Routing and extraction",
+    place: "Settings → AI → Routing and extraction (Advanced or Panel)",
     does: "Small, fast models that pick which bot answers in an Auto room and read values out of emails. One provider is picked: Cloudflare Workers AI, TypeSafe Jev, OpenRouter, a custom endpoint, or the Cloud plan's.",
   },
   {
     id: "profile",
     name: "Your profile",
-    place: "Settings → You and your bots → About you",
+    place: "Settings → You and your bots → About you (Advanced or Panel)",
     does: "The person's name, photo and look. A new person gets a random look, and Shuffle gives another.",
     releaseNotes: ["personLook"],
   },
   {
     id: "passkeys",
     name: "Passkeys",
-    place: "Settings → You and your bots → About you, for a person who signed in with email on a self-hosted server. The pair page also shows Sign in with a passkey",
+    place: "Settings → You and your bots → About you (Advanced or Panel), for a person who signed in with email on a self-hosted server. The pair page also shows Sign in with a passkey",
     does: "Sign in to the server with a fingerprint, face or device PIN instead of an emailed code. Add one in the minutes after an email sign-in. It works only at the server's https address. Remove it any time.",
     releaseNotes: ["passkeySignIn"],
   },
@@ -453,7 +482,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "under the reply that hit an error",
     does: "When Seira hits an error of its own, a draft report waits under the reply. It goes to the Seira team only when the person selects Send report.",
     tools: ["report_bug"],
-    releaseNotes: ["bugReport"],
+    releaseNotes: ["bugReport", "bugReportReadable"],
   },
   {
     id: "ai-import",
@@ -492,7 +521,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "glance",
     name: "Glance",
-    place: "The top centre of the screen while a bot works (a tray icon only when Linux has no X11 support); turn it on or off with View → Glance in the desktop app",
+    place: "At the top centre of the desktop or in the Linux tray. Use Settings → Appearance → Look → Glance, View → Glance or Show Glance in the tray menu where available.",
     does: "Shows which bots work, need you, failed or just finished, outside the Seira window. Click it to see the card and answer an approval or a question without opening the window. Desktop notifications are separate.",
     releaseNotes: ["glance", "glanceWayland", "glanceSetting", "glanceMenu"],
   },
@@ -507,7 +536,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "delete-everything",
     name: "Delete everything on this computer",
-    place: "Settings → This app, in the Start over card at the bottom (desktop app only)",
+    place: "Settings → Updates & help, in the Start over card at the bottom (desktop app only)",
     does: "Moves all Seira data on this computer to the Trash, then starts again with no bots, chats or sign-ins, or quits. Seira Cloud accounts and the files bots made in Documents stay. It asks first and cannot be started by a bot.",
   },
   {
@@ -520,7 +549,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "your-rhythm",
     name: "Your rhythm",
-    place: "Settings → You and your bots → Your rhythm, with advanced mode on",
+    place: "Settings → You and your bots → Your rhythm (Advanced or Panel, personal workspaces)",
     does: "Shows when the person is around: first and last active, busy hours, the brief time, a heat map and today's strip. Learn my rhythm turns learning off: Seira then records and uses nothing. Forget my rhythm erases it, with Undo.",
     releaseNotes: ["yourRhythm"],
   },
@@ -541,6 +570,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "WhatsApp numbers",
     place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
     does: "Lists the linked numbers with their status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename…, Link again and Remove number, which shows Undo for 10 seconds.",
+    releaseNotes: ["whatsappKeepsAssignments"],
   },
   {
     id: "whatsapp-chats",
@@ -589,4 +619,3 @@ export function findAppFeatures(query: string, limit = 5): AppFeature[] {
     .slice(0, limit)
     .map((hit) => hit.feature);
 }
-

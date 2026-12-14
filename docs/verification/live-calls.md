@@ -39,15 +39,16 @@ workspace. Nothing here touches audio, a real OpenAI key or a phone.
 Live calls need no plan, from any client: the desktop app, a web browser, or a
 phone through the companion. Each call uses the person's own OpenAI key: the
 separate Live key when one is saved (`live.key`, `SEIRA_OPENAI_LIVE_KEY`, or the
-desktop credential `openaiLiveKey`), else the OpenAI API key from Settings → AI → Other
-services (`openai.key`, `SEIRA_OPENAI_API_KEY`); `liveCallKey` in
-`server/live-settings.ts`. `GET /api/config` reports `live.configured` and
+desktop credential `openaiLiveKey`). Otherwise, `liveCallKey` in
+`server/live-settings.ts` uses `openai.key` or `SEIRA_OPENAI_API_KEY`.
+Search Settings for **OpenAI API key** to find the shared key.
+`GET /api/config` reports `live.configured` and
 `live.keySource` (`live` or `openai`), never the key. Without either key,
 `POST /api/live/session` answers
-`409 { "error": "Live calls use your own OpenAI key. Add it in Settings → AI → Other services.", "needsKey": true }`
+`409 { "error": "Live calls use your own OpenAI key. To add it, search for OpenAI API key in Settings.", "needsKey": true }`
 before anything reaches OpenAI, and the companion passes it to the phones
-unchanged. The desktop and web app show that sentence under the call button
-with **Open API keys**, which opens Settings at API keys.
+unchanged. The desktop and web app show the message under the call button
+with **Add OpenAI API key**, which opens the **OpenAI API key** field in Settings.
 
 ```sh
 pnpm exec vitest run server/live-settings.test.ts server/live-call-controller.test.ts server/routes/live.test.ts companion/test/proxy-response.test.ts
@@ -297,7 +298,7 @@ no `title`, because nothing was asked; and the snapshot's transcript has
   `http://127.0.0.1:PORT`, and `SEIRA_OPENAI_LIVE_KEY` only with it.
 - Without `SEIRA_OPENAI_LIVE_KEY` the fixture answers every start with `409`
   `needsKey`, and the desktop shows "Live calls use your own OpenAI key" with
-  **Open API keys** under the call button. That is the way to see it by hand.
+  **Add OpenAI API key** under the call button. That is the way to see it by hand.
 
 ## Boundaries
 

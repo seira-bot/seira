@@ -1,6 +1,7 @@
 // Whose key a decision or an extraction uses, shared by server/decider and server/extractor. The person's own key always
 // wins; Cloud's included token goes only to its relay; the engine's OpenRouter key goes only to OpenRouter's own address.
 import type { AppConfig } from "../config.ts";
+import { macAppStore } from "../mac-app-store.ts";
 import { deciderCredential, type ServiceCredential } from "../included-services.ts";
 import { WORKERS_AI_ACCOUNT_ID } from "./config.ts";
 import { customEndpoint } from "./custom.ts";
@@ -19,6 +20,7 @@ export interface HelperAccount extends ServiceCredential {
 
 /** The engine's OpenRouter key, only while the decider's OpenRouter address is OpenRouter's own. */
 export function sharedOpenRouterKey(cfg: AppConfig): string | undefined {
+  if (macAppStore()) return undefined;
   const baseUrl = cfg.decider?.openrouterBaseUrl?.trim();
   if (baseUrl && baseUrl !== OPENROUTER_DEFAULT_BASE_URL) return undefined;
   return cfg.openrouter?.key?.trim() || undefined;
@@ -74,6 +76,6 @@ export function openrouterAccount(cfg: AppConfig, draft?: string): HelperAccount
 
 /** On and usable: the helper models' one switch. An included relay is on unless switched off; an own key once switched on. */
 export function helpersOn(cfg: AppConfig, account: HelperAccount | null): boolean {
-  if (!account || cfg.decider?.provider === "off") return false;
+  if (macAppStore() || !account || cfg.decider?.provider === "off") return false;
   return account.included ? cfg.decider?.enabled !== false : cfg.decider?.enabled === true;
 }

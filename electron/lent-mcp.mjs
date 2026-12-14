@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { chromeDataDirs, DEVTOOLS_FILE, parseDevtoolsActivePort } from "./device-chrome.mjs";
-import { DESKTOP_PORTS } from "./desktop-ports.mjs";
+import { ALL_DESKTOP_PORTS } from "./desktop-ports.mjs";
 import { commandPath } from "./shell-path.mjs";
 
 export const LENT_MCP_ACTIONS = new Set(["mcp_tools", "mcp_call"]);
@@ -81,7 +81,7 @@ export function lentMcpRefusal(grant, server) {
 /** This computer's own ports: its Seira servers', and Chrome's DevTools port while Chrome is running. */
 export async function ownPorts({ serverPorts = [], dirs = chromeDataDirs({ platform: process.platform, home: os.homedir(), localAppData: process.env.LOCALAPPDATA }), readFile = fs.promises.readFile } = {}) {
   const chrome = await Promise.all(dirs.map(dir => readFile(path.join(dir, DEVTOOLS_FILE), "utf8").then(parseDevtoolsActivePort, () => null)));
-  return [...DESKTOP_PORTS, ...serverPorts, ...chrome.flatMap(found => (found ? [found.port] : []))];
+  return [...ALL_DESKTOP_PORTS, ...serverPorts, ...chrome.flatMap(found => (found ? [found.port] : []))];
 }
 
 /** This computer's own Seira installs, by the environment id each keeps in its data folder. */

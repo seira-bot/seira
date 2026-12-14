@@ -19,9 +19,21 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.208 and its three items in order", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.208");
-    expect(RELEASE_NOTES[0]!.items.map(entry => entry.id)).toEqual(["serverUpdateUnstuck", "waylandNote", "wapilotLogo"]);
+  it("starts with 0.1.212 and its three items in order", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.212");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["settingsViews", "settingsChatPreview", "settingsSearch"]);
+  });
+  it("keeps 0.1.211 with its three items in order", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.211")!.items.map(entry => entry.id)).toEqual(["antigravitySignedIn", "roomThreadRead", "paletteIcons"]);
+  });
+  it("keeps 0.1.210 with its four items in order", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.210")!.items.map(entry => entry.id)).toEqual(["apiBotFileTools", "turnRuler", "botDock", "linuxUpdateWaits"]);
+  });
+  it("keeps 0.1.209 with its three items in order", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.209")!.items.map(entry => entry.id)).toEqual(["whatsappKeepsAssignments", "bugReportReadable", "serverSetupKey"]);
+  });
+  it("keeps 0.1.208 with its three items in order", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.208")!.items.map(entry => entry.id)).toEqual(["serverUpdateUnstuck", "waylandNote", "wapilotLogo"]);
   });
   it("keeps 0.1.207 with its five items in order", () => {
     const entry = RELEASE_NOTES.find(note => note.version === "0.1.207")!;

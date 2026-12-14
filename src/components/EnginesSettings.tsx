@@ -7,10 +7,12 @@ import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { ApiKeyEngineManage, EngineSetup, EngineUpdateNotice, EngineWarningNotice, isApiKeyEngine } from "./EngineSetup";
+import { ApiKeyEngineManage, EngineSetup, EngineUpdateNotice, EngineWarningNotice } from "./EngineSetup";
 import { AppCopyNotice } from "./EngineAppCopy";
 import { forgetAppCopySwitches } from "@/state/engine-install";
-import { AccountsCard, AddAccount, accountGroupOf, accountGroupTitle, accountsReady, type AccountGroup } from "./EngineAccounts";
+import { AccountsCard, AddAccount, accountGroupOf } from "./EngineAccounts";
+import { groupedAccounts, listedProviders } from "./settings/pages/settings-providers";
+import { AddProvider, ProviderUsage } from "./settings/pages/SettingsProviderTools";
 import { ProviderMenu, ProviderOffStatus } from "./ProviderMenu";
 import { blockedUses, ProviderBlockers } from "./ProviderBlockers";
 import type { ProviderUse } from "../../shared/provider-uses";
@@ -21,10 +23,12 @@ import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
 import { CacheKeepWarmSettings } from "./CacheKeepWarmSettings";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Select } from "./Select";
-import { SettingsFoldRow, SettingsGroup, SettingsMark, SettingsRows, StatusDot } from "./SettingsPrimitives";
+import { SettingsFoldRow, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { OllamaModels, ollamaShortStatus } from "./OllamaStatusLine";
 import { isAddedServer } from "@/lib/openai-compat-endpoints";
+import { MacAppStoreProviders } from "./keys/MacAppStoreProviders";
 import { InstanceProviderMark } from "./ProviderIcons";
+import { SettingsProviderMark } from "./settings/SettingsProviderMark";
 import { HiddenEngines, HiddenProviderRows, useHiddenProviders } from "./HiddenProviders";
 import { AdminOnly } from "./AdminOnly";
 
@@ -410,10 +414,12 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
 }
 
 /** "Ready", "Not set up", "Needs attention": the status first, with its 6 px dot. */
-function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success" | "warning" | null; text: string } {
+function simpleStatus(instance: InstanceInfo, ready: boolean, accounts: InstanceInfo[]): { tone: "success" | "warning" | null; text: string } {
   if (ready) {
+    if (accounts.length > 1) return { tone: "success", text: t("settings.ai.accounts", { count: accounts.length }) };
     const email = instance.snapshot.authenticated === true ? instance.snapshot.account?.email : undefined;
-    return { tone: "success", text: email ? `${t("settings.ai.ready")} · ${email}` : t("settings.ai.ready") };
+    const model = instance.models?.options.find((option) => option.id === instance.models.default)?.label;
+    return { tone: "success", text: [email ?? t("settings.ai.ready"), model].filter(Boolean).join(" · ") };
   }
   if (instance.snapshot.ollama) return { tone: null, text: ollamaShortStatus(instance.snapshot.ollama) };
   if (instance.snapshot.state === "available" && instance.snapshot.authenticated === false) return { tone: "warning", text: t("settings.ai.attention") };
@@ -422,31 +428,34 @@ function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success"
   return { tone: null, text: `${t("settings.ai.notSetUp")} · ${needs}` };
 }
 
-/** One provider: its mark in the 32 px slot, the status under the name, and one Set up / Manage that opens its fold
- * inside the same card. */
-function ProviderRow({ instance, title, ready, open, onToggle, compact, children }: {
-  instance: InstanceInfo; title: string; ready: boolean; open: boolean; onToggle: () => void; compact: boolean; children: ReactNode;
+function ProviderRow({ instance, accounts, title, ready, open, onToggle, compact, children, inSettings }: {
+  instance: InstanceInfo; accounts: InstanceInfo[]; title: string; ready: boolean; open: boolean;
+  onToggle: () => void; compact: boolean; children: ReactNode; inSettings: boolean;
 }) {
-  const status = simpleStatus(instance, ready);
+  const status = simpleStatus(instance, ready, accounts);
+  const action = t(open ? "common.close" : ready ? "settings.simple.ai.manage" : "settings.simple.ai.setUp");
   return <>
-    <div data-simple-engine={instance.instanceId} className={cn("flex items-center gap-3 px-4", compact && !ready && !status.tone ? "min-h-11 py-1.5" : "min-h-16 py-3")}>
-      <SettingsMark><InstanceProviderMark instance={instance} size={18} subtle /></SettingsMark>
+    <div data-simple-engine={instance.instanceId} className={cn("relative flex items-center gap-2 px-4 hover:bg-menu-hover @min-[420px]/rows:gap-3", compact && !ready && !status.tone ? "min-h-11 py-1.5" : "min-h-16 py-3")}>
+      <span className="flex size-8 shrink-0 items-center justify-center" aria-hidden="true">{inSettings ? <SettingsProviderMark instance={instance} size={24} /> : <InstanceProviderMark instance={instance} size={24} />}</span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-[14px] leading-5 text-ink">{title}</span>
-        {!(compact && !ready && !status.tone) && <span className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}</span>}
+        <span className="truncate text-[14px] font-medium leading-5 text-ink">{title}</span>
+        {!(compact && !ready && !status.tone) && <span title={status.text} className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}</span>}
       </span>
-      <button type="button" aria-expanded={open} className="ui-button ml-3 shrink-0" onClick={onToggle}>
-        {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : "settings.simple.ai.setUp")}
+      {inSettings && ready && accounts.length === 1 && <ProviderUsage instance={instance} />}
+      <button type="button" aria-label={`${action} · ${title}`} aria-expanded={open}
+        className="ui-button ui-button-md shrink-0 rounded-full after:absolute after:inset-0" onClick={onToggle}>
+        {action}
       </button>
-      {accountGroupOf(instance) === null && <ProviderMenu instance={instance} />}
+      {accountGroupOf(instance) === null && <div className="relative"><ProviderMenu instance={instance} /></div>}
     </div>
-    {open && <div data-provider-fold={instance.instanceId} className="pb-4 pl-[60px] pr-4 pt-3">{children}</div>}
+    {open && <div data-provider-fold={instance.instanceId} className="px-4 pb-4 pt-3 @min-[480px]/rows:ps-[60px]">{children}</div>}
   </>;
 }
 
-function SimpleEngines({ rows, titleOf, isReady, renderEngine, more, accountsOnly = false }: {
+function SimpleEngines({ rows, titleOf, accountsOf, isReady, renderEngine, more, accountsOnly = false }: {
   rows: InstanceInfo[];
   titleOf: (instance: InstanceInfo) => string;
+  accountsOf: (instance: InstanceInfo) => InstanceInfo[];
   isReady: (instance: InstanceInfo) => boolean;
   renderEngine: (instance: InstanceInfo, bare?: boolean) => ReactNode;
   more: { id: string; open: boolean; onToggle: () => void };
@@ -458,59 +467,58 @@ function SimpleEngines({ rows, titleOf, isReady, renderEngine, more, accountsOnl
   const allHidden = useHiddenProviders(), hidden = accountsOnly ? [] : allHidden;
   const featured = rows.filter((instance) => accountsOnly || isReady(instance) || instance.authentication !== undefined);
   const others = rows.filter((instance) => !featured.includes(instance));
+  const candidates = accountsOnly ? [] : rows.filter((instance) => !instance.readOnly && !isReady(instance));
+  const list = useRef<HTMLDivElement>(null);
+  const pick = (instance: InstanceInfo) => {
+    if (others.includes(instance) && !more.open) more.onToggle();
+    setOpened(instance.instanceId);
+    window.requestAnimationFrame(() => {
+      const target = Array.from(list.current?.querySelectorAll<HTMLElement>("[data-simple-engine]") ?? [])
+        .find((row) => row.dataset.simpleEngine === instance.instanceId);
+      target?.querySelector("button")?.focus({ preventScroll: true });
+      target?.scrollIntoView?.({ block: "nearest" });
+    });
+  };
   const row = (instance: InstanceInfo, compact: boolean) => {
     const open = opened === instance.instanceId;
-    return <ProviderRow key={instance.instanceId} instance={instance} title={titleOf(instance)} ready={isReady(instance)} open={open} compact={compact}
+    return <ProviderRow key={instance.instanceId} instance={instance} accounts={accountsOf(instance)} inSettings={!accountsOnly} title={titleOf(instance)} ready={isReady(instance)} open={open} compact={compact}
       onToggle={() => setOpened(open ? null : instance.instanceId)}>{renderEngine(instance, true)}</ProviderRow>;
   };
   return (
-    <SettingsGroup label={t("settings.ai.providers")} actions={<RefreshEngines />}>
-      <ProviderOffStatus className="mx-4 mb-2" />
-      <SettingsRows icons>
-        {featured.map((instance) => row(instance, false))}
-        {others.length + hidden.length > 0 && (
-          <SettingsFoldRow id={more.id} title={t("settings.ai.moreProviders")} value={String(others.length + hidden.length)} open={more.open} onToggle={more.onToggle}
-            leading={<span aria-hidden="true" />}>
-            {others.map((instance) => row(instance, true))}
-            <HiddenProviderRows hidden={hidden} />
-          </SettingsFoldRow>
-        )}
-      </SettingsRows>
-    </SettingsGroup>
+    <div ref={list} className="@container/providers">
+      <SettingsGroup label={t("settings.ai.providers")} actions={<>
+        {!accountsOnly && <span className="hidden text-[12px] text-ink-secondary @min-[540px]/providers:block">{t("settings.glance.aiReady", { count: rows.filter(isReady).length })}</span>}
+        <RefreshEngines />
+        {candidates.length > 0 && <AddProvider providers={candidates} titleOf={titleOf} onPick={pick} />}
+      </>}>
+        <ProviderOffStatus className="mx-4 mb-2" />
+        <SettingsRows icons>
+          {featured.map((instance) => row(instance, false))}
+          {others.length + hidden.length > 0 && (
+            <SettingsFoldRow id={more.id} title={t("settings.ai.moreProviders")} value={String(others.length + hidden.length)} open={more.open} onToggle={more.onToggle}
+              leading={<span aria-hidden="true" />}>
+              {others.map((instance) => row(instance, true))}
+              <HiddenProviderRows hidden={hidden} />
+            </SettingsFoldRow>
+          )}
+        </SettingsRows>
+      </SettingsGroup>
+    </div>
   );
-}
-
-/** A provider's accounts share one card, which takes the place of its first account and, with two or more accounts,
- * the provider's name. */
-function groupedAccounts(listed: InstanceInfo[]) {
-  const groups = new Map<AccountGroup, InstanceInfo[]>();
-  for (const instance of listed) {
-    const group = accountGroupOf(instance);
-    if (group) groups.set(group, [...groups.get(group) ?? [], instance]);
-  }
-  const groupOf = (instance: InstanceInfo) => {
-    const group = accountGroupOf(instance);
-    return group && groups.get(group)?.[0] === instance ? group : null;
-  };
-  const titleOf = (instance: InstanceInfo) => {
-    const group = groupOf(instance);
-    return group && groups.get(group)!.length > 1 ? accountGroupTitle(group) : instance.displayName;
-  };
-  return { groups, groupOf, titleOf, rows: listed.filter((instance) => !accountGroupOf(instance) || groupOf(instance)) };
 }
 
 /** The chat's AI sign-in card: Simple Providers with only the accounts a person signs in to (Claude, ChatGPT or Codex,
  * Antigravity), for an owner or admin. */
 export function AiSignInSettings() {
   const { state } = useStore();
-  const { groups, groupOf, titleOf, rows } = groupedAccounts(state.instances.filter((instance) => accountGroupOf(instance) !== null || (instance.driverKind === "antigravityAgent" && !instance.readOnly)));
-  const isReady = (instance: InstanceInfo) => { const group = groupOf(instance); return group ? accountsReady(groups.get(group)!) : engineReady(instance); };
+  if (state.config?.macAppStore) return <AdminOnly><MacAppStoreProviders /></AdminOnly>;
+  const { groups, groupOf, titleOf, rows, accountsOf, isReady } = groupedAccounts(state.instances.filter((instance) => accountGroupOf(instance) !== null || (instance.driverKind === "antigravityAgent" && !instance.readOnly)));
   const renderEngine = (instance: InstanceInfo, bare = false) => {
     const group = groupOf(instance);
     return group ? <AccountsCard group={group} accounts={groups.get(group)!} bare={bare} /> : <EngineRow instance={instance} bare={bare} />;
   };
   return <AdminOnly><div data-ai-sign-in="">
-    <SimpleEngines rows={rows} titleOf={titleOf} isReady={isReady} renderEngine={renderEngine} accountsOnly more={{ id: "ai-sign-in-more", open: false, onToggle: () => {} }} />
+    <SimpleEngines rows={rows} titleOf={titleOf} accountsOf={accountsOf} isReady={isReady} renderEngine={renderEngine} accountsOnly more={{ id: "ai-sign-in-more", open: false, onToggle: () => {} }} />
   </div></AdminOnly>;
 }
 
@@ -518,14 +526,13 @@ export function EnginesSettings({ simple = false, more }: { simple?: boolean; mo
   const { state } = useStore();
   // Leaving Settings ends the "now uses the copy Seira installed" lines.
   useEffect(() => forgetAppCopySwitches, []);
-  const listed = state.instances.filter((i) => i.readOnly || i.cli !== undefined || i.cliDefault !== undefined || i.snapshot.state === "unavailable" || isApiKeyEngine(i) || i.claudeEndpoint !== undefined || i.claudeBedrock !== undefined || i.codexEndpoint !== undefined);
-  const { groups, groupOf, titleOf, rows } = groupedAccounts(listed);
+  const listed = listedProviders(state.instances);
+  const { groups, groupOf, titleOf, rows, accountsOf, isReady } = groupedAccounts(listed);
   // A hidden ordinary Claude instance takes its card, and the endpoint section inside it, away. A hosted
   // workspace lists every engine read-only and refuses instance changes, so there the section has no Add.
   const hostedWorkspace = rows.length > 0 && rows.every((instance) => instance.readOnly);
   const orphanCodexEndpoints = !groups.has("chatgpt") && !hostedWorkspace;
   const orphanEndpoints = !groups.has("claude") && !hostedWorkspace;
-  const isReady = (instance: InstanceInfo) => { const group = groupOf(instance); return group ? accountsReady(groups.get(group)!) : engineReady(instance); };
   const renderEngine = (instance: InstanceInfo, bare = false) => {
     const group = groupOf(instance);
     return group
@@ -535,7 +542,7 @@ export function EnginesSettings({ simple = false, more }: { simple?: boolean; mo
   };
 
   if (simple && more) return <>
-    <SimpleEngines rows={rows} titleOf={titleOf} isReady={isReady} renderEngine={renderEngine} more={more} />
+    <SimpleEngines rows={rows} titleOf={titleOf} accountsOf={accountsOf} isReady={isReady} renderEngine={renderEngine} more={more} />
     {orphanEndpoints && <div className="px-4"><ClaudeEndpoints /><ClaudeBedrockEndpoints /></div>}
     {orphanCodexEndpoints && <div className="px-4"><CodexEndpoints /></div>}
   </>;

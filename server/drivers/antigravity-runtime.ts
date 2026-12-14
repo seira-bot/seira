@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { macAppStore, STORE_INSTALL_REFUSAL } from "../mac-app-store.ts";
 import {
   access,
   chmod,
@@ -341,6 +342,7 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
 }
 
 export function installAntigravityRuntime(options: AntigravityInstallOptions = {}): Promise<AntigravityRuntime> {
+  if (macAppStore()) return Promise.reject(new Error(STORE_INSTALL_REFUSAL));
   const key = runtimeRoot(options.baseDir);
   const existing = installs.get(key);
   if (existing) return existing;
@@ -365,5 +367,6 @@ export async function antigravityOlderRuntime(baseDir = DATA_DIR, asset = resolv
 }
 
 export function antigravityManagedInstallAvailable(): boolean {
+  if (macAppStore()) return false;
   return resolveAntigravityReleaseAsset() !== null;
 }

@@ -9,7 +9,7 @@ TypeSafe's [Jev](https://typesafe.ai) (the default), a model of your choice
 on [OpenRouter](https://openrouter.ai), and a custom endpoint of your own that
 speaks System One or OpenAI Decisions.
 
-Everything is in **Settings › AI › Routing and extraction** (Advanced mode).
+In Advanced or Panel, open **Settings → AI → Routing and extraction**.
 The section reads from top to bottom:
 
 1. **What it decides**: one master switch (**Use fast decisions and
@@ -27,8 +27,8 @@ The section reads from top to bottom:
    **Save**. **Included with your Cloud plan** has no key and no **Save**.
 
 Each provider keeps its own key, so picking another provider does not clear a
-saved key. OpenRouter needs no key here when you already saved one under
-**Settings → AI → Other services**: the decision model uses that one.
+saved key. OpenRouter can use your shared key. Search Settings for **OpenRouter API key**
+to save it or check its status.
 
 ### Whose key decides
 
@@ -47,7 +47,7 @@ An `SEIRA_JEV_API_KEY` in the environment replaces the Jev key saved here.
 **One change from earlier versions.** Before, picking OpenRouter did not
 choose whose key decides: a saved Jev or Workers AI key still came first. Now,
 when OpenRouter is picked and an OpenRouter key is usable (one saved here, or
-the one under **Settings → AI → Other services**), OpenRouter decides first. If
+the shared **OpenRouter API key**), OpenRouter decides first. If
 you picked OpenRouter earlier and want your Jev key to decide again, pick
 **TypeSafe Jev**. Every other earlier setting decides with the same key as
 before.
@@ -229,7 +229,7 @@ The log stays on this machine: workspace backups leave it out.
      (`decider.openrouterKey` or `SEIRA_OPENROUTER_DECIDER_KEY`): the optional
      "use a different key" override, which wins so a key saved before
      sharing keeps working;
-  2. the OpenRouter key under **Settings → AI → Other services** (`openrouter.key` or
+  2. the shared **OpenRouter API key** (`openrouter.key` or
      `SEIRA_OPENROUTER_API_KEY`);
   3. none: it is off until one is saved.
 
@@ -373,7 +373,7 @@ a decisions one). Settings sets it from the model picked, and saving a model
 without it makes it `chat`. `openrouterBaseUrl` points at another
 OpenRouter-compatible server instead of OpenRouter, with the same
 https-or-loopback rule and no Settings UI; only `openrouterKey` is sent there,
-never the key from **Settings → AI → Other services**. A chat model's requests go to
+never the shared **OpenRouter API key**. A chat model's requests go to
 `{openrouterBaseUrl}/chat/completions` with `temperature: 0`, a strict JSON
 schema, and `provider.require_parameters`; no `reasoning` option is sent. A
 decisions model's go to `/alpha/decisions` beside it (for the default base,

@@ -78,13 +78,13 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       trailing: <UsageBars engine={selection?.instanceId} hover={false} />,
       onSelect: () => openBotSettings(dispatch, "model"),
     } satisfies SidebarMenuItem]),
-    {
+    ...(state.config?.macAppStore ? [] : [{
       key: "computer",
       label: t("chat.computer"),
       icon: <Monitor size={16} />,
       active: state.computerOpen,
       onSelect: () => dispatch({ type: "toggleComputer" }),
-    },
+    }]),
   ] : [];
   const items: SidebarMenuItem[] = [
     ...phoneItems,

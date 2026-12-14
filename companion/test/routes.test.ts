@@ -71,6 +71,8 @@ describe("what the app may do", () => {
     ["DELETE", "/api/team-memory/entry_1"],
     ["POST", "/api/bots/bot_123/active-branch"],
     ["POST", "/api/bots/bot_123/compact"],
+    ["POST", "/api/bots/bot_123/context"],
+    ["POST", "/api/bots/bot_123/start-fresh"],
     ["POST", "/api/bots/bot_123/setup-request"],
     ["DELETE", "/api/bots/bot_123/setup-request"],
     ["POST", "/api/bots/bot_123/task-suggestions"],
@@ -112,6 +114,8 @@ describe("what the app may do", () => {
     ["GET", "/api/threads/th_1/export"],
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
+    ["GET", "/api/board"],
+    ["POST", "/api/board/close"],
     ["GET", "/api/whiteboards"],
     ["GET", "/api/whiteboards/board_1"],
     ["GET", "/api/whiteboards/board_1/changes"],
@@ -169,6 +173,25 @@ describe("what the app may do", () => {
 });
 
 describe("what it may not", () => {
+  it("requires pairing to read the Board or close a card", () => {
+    expect(ask("GET", "/api/board", false)?.status).toBe(401);
+    expect(ask("POST", "/api/board/close", false)?.status).toBe(401);
+  });
+
+  it("denies other Board routes and methods", () => {
+    expect(ask("POST", "/api/board")?.status).toBe(404);
+    expect(ask("GET", "/api/board/close")?.status).toBe(404);
+    expect(ask("POST", "/api/board/move")?.status).toBe(404);
+    expect(ask("POST", "/api/board/close/extra")?.status).toBe(404);
+  });
+
+  it.each(["context", "start-fresh"])("allows only a paired POST to a bot's %s route", (action) => {
+    const path = `/api/bots/bot_123/${action}`;
+    expect(ask("POST", path, false)?.status).toBe(401);
+    expect(ask("GET", path)?.status).toBe(404);
+    expect(ask("POST", `${path}/extra`)?.status).toBe(404);
+  });
+
   it("opens a bug report draft only to read, send or close, and only for an id the harness issues", () => {
     const id = "Draft_ana-0001";
     expect(allowed("GET", `/api/bug-reports/drafts/${id}`)).toBe(true);

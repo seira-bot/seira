@@ -1,7 +1,11 @@
 // The install claim client against a fake Cloud and fake timers.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { claimCommand, createInstallClaim, installInstallClaim, INSTALL_SCRIPT_URL, POLL_MS, SLOW_POLL_MS } from "./install-claim.mjs";
+import { claimCommand, createInstallClaim, installInstallClaim, POLL_MS, SLOW_POLL_MS } from "./install-claim.mjs";
 
 const TOKEN = `sic_${"a".repeat(43)}`;
 const created = (extra = {}) => ({ status: 200, data: { claim: { id: "icl_1", status: "waiting", expiresAt: 1_800_000, ...extra }, token: TOKEN } });
@@ -32,10 +36,40 @@ test("start creates the claim and returns the command with the token", async () 
   const { claim, calls, timers } = harness([created()]);
   const result = await claim.start();
   assert.deepEqual(result, { ok: true, command: claimCommand(TOKEN), expiresAt: 1_800_000 });
-  assert.equal(result.command, `curl -fsSL ${INSTALL_SCRIPT_URL} | sudo sh -s -- --tunnel --claim ${TOKEN}`);
+  assert.ok(!/--claim/.test(result.command), "the token is not an option value of any program");
   assert.deepEqual(calls, [{ method: "POST", path: "" }]);
   assert.equal(timers[0].delay, POLL_MS);
 });
+
+for (const shell of ["sh", "fish"]) {
+  test(`the pasted claim command in ${shell} only starts a compatible installer`, { skip: process.platform === "win32" }, (t) => {
+    if (shell === "fish" && spawnSync(shell, ["--version"]).error?.code === "ENOENT") return t.skip("fish is not installed");
+
+    const dir = mkdtempSync(join(tmpdir(), "seira-claim-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const fixture = join(dir, "installer");
+    writeFileSync(join(dir, "sh"), '#!/bin/sh\ncase "$*" in *"$TEST_TOKEN"*) exit 1;; esac\nexec /bin/sh "$@"\n', { mode: 0o700 });
+    writeFileSync(join(dir, "curl"), '#!/bin/sh\ncat "$INSTALL_FIXTURE"\n', { mode: 0o700 });
+    writeFileSync(join(dir, "sudo"), '#!/bin/sh\n[ "$#" -eq 4 ] || exit 1\nexec "$@"\n', { mode: 0o700 });
+    const run = (script) => {
+      writeFileSync(fixture, script);
+      return spawnSync(shell, [], {
+        input: claimCommand(TOKEN) + "\n",
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, INSTALL_FIXTURE: fixture, TEST_TOKEN: TOKEN },
+      });
+    };
+
+    const compatible = run('# seira-install-claim-stdin-v1\nprintf "%s %s\\n" "$1" "$SEIRA_CLAIM_TOKEN"\n');
+    assert.equal(compatible.status, 0, compatible.stderr);
+    assert.equal(compatible.stdout, `--tunnel ${TOKEN}\n`);
+
+    const legacy = run('printf "Legacy installer started.\\n"\n');
+    assert.equal(legacy.status, 1);
+    assert.equal(legacy.stdout, "");
+    assert.match(legacy.stderr, /does not support install claims/);
+  });
+}
 
 test("create answers map to a reason, and none of them polls", async () => {
   const cases = [[401, "signedOut"], [501, "unsupported"], [404, "unsupported"], [429, "busy"], [500, "failed"], [403, "failed"]];

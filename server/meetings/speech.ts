@@ -5,6 +5,7 @@
 //   here, POST {api}/single-use-token/realtime_scribe, 15 minutes for one connection), Groq, then OpenAI (their
 //   transcription APIs are called from this server on audio the computer sends back), then Whisper on the computer.
 import { voiceCredential } from "../included-services.ts";
+import { macAppStore, STORE_SERVICE_REFUSAL } from "../mac-app-store.ts";
 import type { SpeechGrant } from "./engine.ts";
 
 /** An included (relay) token is spent in blocks: the bot reconnects with a fresh token every so often, which the relay meters. */
@@ -31,6 +32,7 @@ export interface SpeechKeys {
 export class SpeechRefusal extends Error {}
 
 export function speechSource(keys: SpeechKeys, options: { local?: boolean } = {}, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv = process.env): SpeechSource {
+  if (macAppStore()) throw new SpeechRefusal(STORE_SERVICE_REFUSAL);
   if (options.local) return { kind: "whisper" };
   const included = voiceCredential(undefined, env);
   if (included?.included) return { kind: "relay", grant: (signal) => mint(included.api, included.token, true, fetchImpl, signal) };

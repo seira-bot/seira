@@ -1,5 +1,6 @@
 import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import type { ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,7 +10,7 @@ import { ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import { recordEvents } from "../testing/events.ts";
-import { removeTempDir } from "../testing/cleanup.ts";
+import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
 import * as procs from "../procs.ts";
 import {
   ANTIGRAVITY_AUTH_PREFIX,
@@ -65,7 +66,8 @@ function fakeRuntime(source?: string) {
   return { directory, executable };
 }
 
-/** Answers every request but `authenticate`, where it does `onAuthenticate` (JavaScript with `message` in scope). */
+/** Answers every request but `authenticate`, where it does `onAuthenticate` (JavaScript with `message` in scope), and
+ * exits once the process that spawned it is gone; on Windows ppid does not change after parent exit. */
 const runtimeSource = (onAuthenticate: string) => `#!/usr/bin/env node
 import { createInterface } from 'node:readline';
 const reply = (id, body) => console.log(JSON.stringify({ jsonrpc: '2.0', id, ...body }));
@@ -75,6 +77,11 @@ createInterface({ input: process.stdin }).on('line', line => {
   else if (message.method === 'authenticate') { ${onAuthenticate} }
   else reply(message.id, { result: {} });
 });
+const spawner = process.ppid;
+setInterval(() => {
+  if (process.ppid !== spawner) process.exit(0);
+  try { process.kill(spawner, 0); } catch (error) { if (error.code === 'ESRCH') process.exit(0); }
+}, 500).unref();
 `;
 const ASKS_FOR_SIGN_IN = `console.error(${JSON.stringify(ANTIGRAVITY_AUTH_PREFIX + LINK)});`;
 
@@ -1058,6 +1065,91 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(signedIn);
   }, 60_000);
 
+  it("keeps the account signed in after its model lookup refreshes the stored token", async () => {
+    const fake = fakeRuntime();
+    const where = join(fake.directory, "token-path");
+    // The lookup's runtime refreshes the token while it authenticates, as agy_acp_server does after a sign-in.
+    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(here("token-path"), "utf8"), JSON.stringify({ fixture: "refreshed by the model lookup" })); reply(message.id, { result: {} });`)
+      .replace("else reply(", `else if (message.method === 'session/new') reply(message.id, { result: ${MODELS} });\n  else reply(`)
+      .replace("import { createInterface }", "import { readFileSync, writeFileSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\nconst here = (name) => join(dirname(fileURLToPath(import.meta.url)), name);\nimport { createInterface }"));
+    const runtime = await resolveAntigravityRuntime(fake.executable);
+    const profile = await prepareAntigravityProfile({ instanceId: "lookup-refreshes", runtime, baseDir: fake.directory });
+    writeFileSync(where, profile.tokenPath);
+    mkdirSync(dirname(profile.tokenPath), { recursive: true });
+    writeFileSync(profile.tokenPath, JSON.stringify({ fixture: "a new sign-in" }));
+    confirmAntigravitySignIn(profile.tokenPath, {}, runtime);
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true);
+
+    await probeAntigravityModels({ runtime, profile, fallbackDefault: "gemini", timeoutMs: 5_000 });
+    expect(JSON.parse(readFileSync(profile.tokenPath, "utf8"))).toEqual({ fixture: "refreshed by the model lookup" });
+    await vi.waitFor(async () => expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true), { timeout: 10_000 });
+  }, 60_000);
+
+  it("does not take a token a model lookup rewrites while the lookup runs, and never once the lookup is refused", async () => {
+    const fake = fakeRuntime();
+    const where = join(fake.directory, "token-path");
+    const reached = join(fake.directory, "reached");
+    const release = join(fake.directory, "release");
+    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(here("token-path"), "utf8"), JSON.stringify({ fixture: "rewritten by a refused lookup" })); reply(message.id, { result: {} });`)
+      .replace("else reply(", `else if (message.method === 'session/new') { writeFileSync(here("reached"), ""); const wait = setInterval(() => { if (!existsSync(here("release"))) return; clearInterval(wait); reply(message.id, { error: { code: -32000, message: 'Authentication required' } }); }, 10); }\n  else reply(`)
+      .replace("import { createInterface }", "import { existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\nconst here = (name) => join(dirname(fileURLToPath(import.meta.url)), name);\nimport { createInterface }"));
+    const runtime = await resolveAntigravityRuntime(fake.executable);
+    const profile = await prepareAntigravityProfile({ instanceId: "lookup-refused-rewrites", runtime, baseDir: fake.directory });
+    writeFileSync(where, profile.tokenPath);
+    mkdirSync(dirname(profile.tokenPath), { recursive: true });
+    writeFileSync(profile.tokenPath, JSON.stringify({ fixture: "a new sign-in" }));
+    confirmAntigravitySignIn(profile.tokenPath, {}, runtime);
+
+    const lookup = probeAntigravityModels({ runtime, profile, fallbackDefault: "gemini", timeoutMs: 10_000 });
+    lookup.catch(() => {});
+    await vi.waitFor(() => expect(existsSync(reached)).toBe(true), { timeout: 10_000 });
+    // A status read while the lookup runs does not take the token it rewrote.
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+    writeFileSync(release, "");
+    await expect(lookup).rejects.toThrow(/Authentication required/u);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+    dropAntigravitySignInMemory();
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+  }, 60_000);
+
+  it.each([
+    { when: "while the lookup still runs", turnEndsFirst: true },
+    { when: "after the lookup was refused", turnEndsFirst: false },
+  ])("does not let a turn's runtime that ends $when accept a token a refused lookup wrote", async ({ turnEndsFirst }) => {
+    const fake = fakeRuntime();
+    const where = join(fake.directory, "token-path");
+    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(here("token-path"), "utf8"), JSON.stringify({ fixture: "rewritten by a refused lookup" })); reply(message.id, { result: {} });`)
+      .replace("else reply(", `else if (message.method === 'session/new') { writeFileSync(here("reached"), ""); const wait = setInterval(() => { if (!existsSync(here("release"))) return; clearInterval(wait); reply(message.id, { error: { code: -32000, message: 'Authentication required' } }); }, 10); }\n  else reply(`)
+      .replace("import { createInterface }", "import { existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\nconst here = (name) => join(dirname(fileURLToPath(import.meta.url)), name);\nimport { createInterface }"));
+    const runtime = await resolveAntigravityRuntime(fake.executable);
+    const profile = await prepareAntigravityProfile({ instanceId: `two-runtimes-${turnEndsFirst}`, runtime, baseDir: fake.directory });
+    writeFileSync(where, profile.tokenPath);
+    mkdirSync(dirname(profile.tokenPath), { recursive: true });
+    writeFileSync(profile.tokenPath, JSON.stringify({ fixture: "a new sign-in" }));
+    confirmAntigravitySignIn(profile.tokenPath, {}, runtime);
+    // A turn's runtime on the same account, which vouches for its own refresh from the start.
+    let endTurn = () => {};
+    acp.watchAntigravityAccountRuntime(profile.tokenPath, new Promise<void>((resolve) => { endTurn = resolve; }));
+
+    const lookup = probeAntigravityModels({ runtime, profile, fallbackDefault: "gemini", timeoutMs: 10_000 });
+    lookup.catch(() => {});
+    await vi.waitFor(() => expect(existsSync(join(fake.directory, "reached"))).toBe(true), { timeout: 10_000 });
+    if (turnEndsFirst) {
+      endTurn();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+    }
+    writeFileSync(join(fake.directory, "release"), "");
+    await expect(lookup).rejects.toThrow(/Authentication required/u);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    endTurn();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+    dropAntigravitySignInMemory();
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+  }, 60_000);
+
   /** Holds the first `held` request until the test lets it go, then refuses the account, and marks `switchedAgain` when
    * a model switch comes after that refusal; the lookup finds both models otherwise. */
   function refusesWhenReleased(directory: string, held: "session/new" | "session/set_config_option") {
@@ -1288,8 +1380,37 @@ describe("the Google sign-in's state", () => {
     } finally {
       second.cancel();
       writeFileSync(stop, "");
+      await Promise.all(children.map((child) => waitForExit(child)));
     }
   }, 60_000);
+
+  it("has stand-in runtimes that exit once the process that spawned them is gone", async () => {
+    const fake = fakeRuntime(runtimeSource("console.log('HOLDING'); setInterval(() => {}, 1_000);"));
+    const parent = spawn(process.execPath, ["--input-type=module", "-e", [
+      'import { spawn } from "node:child_process";',
+      `const child = spawn(process.execPath, ["--experimental-strip-types", ${JSON.stringify(fake.executable)}], { stdio: ["pipe", "inherit", "inherit"] });`,
+      'console.log("FAKE_PID:" + child.pid);',
+      `child.stdin.write(${JSON.stringify(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "authenticate" })}\n`)});`,
+    ].join("\n")], { stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    let ended = false;
+    parent.stdout.on("data", (chunk) => { output += chunk; });
+    parent.stdout.on("end", () => { ended = true; });
+    try {
+      await expect.poll(() => output.includes("HOLDING"), { timeout: 10_000 }).toBe(true);
+      const exited = once(parent, "exit");
+      parent.kill("SIGKILL");
+      await exited;
+      // The runtime inherits this pipe, so its end proves the runtime exited and is not an unreaped zombie.
+      await expect.poll(() => ended, { timeout: 5_000 }).toBe(true);
+    } finally {
+      const pid = Number(output.match(/FAKE_PID:(\d+)/u)?.[1]);
+      if (!ended && pid > 0) {
+        try { process.kill(pid, "SIGKILL"); } catch {}
+      }
+      await waitForExit(parent, { signal: "SIGKILL" });
+    }
+  }, 30_000);
 
   it("expires after five minutes and says so", async () => {
     vi.useFakeTimers({ now: Date.now(), toFake: ["setTimeout", "clearTimeout", "Date"] });
