@@ -34,9 +34,11 @@ finished page before publication.
 ## Chat with your bot
 
 - From WhatsApp, send text, photos, documents, videos, audio, stickers, or voice
-  notes. To get transcripts of voice notes, set up a Fish Audio key or your own
-  ElevenLabs key in Seira. Seira accepts voice notes as audio even when
-  transcripts are unavailable.
+  notes. Before the bot starts its turn, Seira automatically sends voice note
+  audio to Fish Audio for transcription if you set a Fish Audio key. If you
+  have no Fish Audio key and set your own ElevenLabs key, Seira sends the audio
+  to ElevenLabs.
+  With neither key, the voice note stays an audio attachment without a transcript.
 - From Seira, the bot sends its final reply and supported files in that reply.
   Long replies can arrive in several messages. WhatsApp can show a read receipt
   and a typing indicator. Routines and automations stay in Seira.
