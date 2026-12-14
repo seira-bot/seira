@@ -11,9 +11,12 @@ const PROTECTED = /(?:^|\/)(?:\.git|\.pruned)(?:\/|$)/;
 function folderRule(path: string): "skip" | "check-python" | "keep" {
   if (PROTECTED.test(path)) return "keep";
   const name = path.slice(path.lastIndexOf("/") + 1);
-  if (name === "node_modules") return "skip";
   const base = PROJECT.exec(path);
-  if (!base) return "keep";
+  if (!base) {
+    if (/^(?:attachments|workspaces|task-workspaces)\//.test(path)) return "keep";
+    return name === "node_modules" ? "skip" : "keep";
+  }
+  if (name === "node_modules") return "skip";
   const projectPath = path.slice(base[0].length);
   if (CACHE_NAMES.has(name) || /(?:^|\/)(?:\.next\/cache|\.npm\/_cacache)$/.test(projectPath)) return "skip";
   return name === "venv" || name === ".venv" ? "check-python" : "keep";

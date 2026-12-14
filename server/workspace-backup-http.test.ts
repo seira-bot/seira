@@ -267,7 +267,7 @@ it("leaves the restart to the person where no launcher restarts the server", asy
   expect(await status()).toMatchObject({ pendingRestore: true });
 });
 
-it("clears an old upload leftover that an earlier version named, and keeps a recent one", async () => {
+it("clears old uploads at startup and waits for recent ones to expire", async () => {
   const uploads = join(dataDir, ".backups", "uploads");
   mkdirSync(uploads, { recursive: true });
   const old = join(uploads, `${randomUUID()}.ombbackup`);
@@ -276,10 +276,15 @@ it("clears an old upload leftover that an earlier version named, and keeps a rec
   for (const file of [old, recent, current]) writeFileSync(file, "x");
   const longAgo = new Date(Date.now() - 2 * 60 * 60_000);
   for (const file of [old, current]) utimesSync(file, longAgo, longAgo);
-  await listen();
-  expect(existsSync(old)).toBe(false);
-  expect(existsSync(current)).toBe(false);
-  expect(existsSync(recent)).toBe(true);
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    await relisten({});
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(current)).toBe(false);
+    expect(existsSync(recent)).toBe(true);
+    vi.advanceTimersByTime(HOUR + 1);
+    expect(existsSync(recent)).toBe(false);
+  } finally { vi.useRealTimers(); }
 });
 
 const BASE = "/api/workspace-backup/upload";

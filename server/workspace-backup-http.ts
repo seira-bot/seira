@@ -119,25 +119,35 @@ export function createWorkspaceBackupRoutes(options: {
     artifacts.delete(id);
     options.moveOut?.revoke(id);
   }
-  // Reclaim only old app-named jobs, never safety copies or pending/committed recovery state.
-  function reclaimAbandoned() {
+  // A restart loses the in-memory owner. Only revisit jobs present at startup, never a new transfer.
+  const leftovers: Array<{ expires: number; remove: () => void }> = [];
+  function findAbandoned() {
     const root = join(options.dataDir, ".backups");
-    if (!existsSync(root) || lstatSync(root).isSymbolicLink()) return;
+    if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+    const remember = (file: string, remove: () => void) => {
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (!stat) return;
+      leftovers.push({ expires: stat.mtimeMs + EXPIRES_MS, remove: () => {
+        const current = lstatSync(file, { throwIfNoEntry: false });
+        if (current && current.dev === stat.dev && current.ino === stat.ino && current.mtimeMs === stat.mtimeMs) remove();
+      } });
+    };
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory() || !/^[a-f0-9-]{36}$/.test(entry.name)) continue;
-      if (statSync(join(root, entry.name)).mtimeMs + EXPIRES_MS > Date.now()) continue;
-      try { removeWorkspaceBackupJob(options.dataDir, entry.name); } catch {}
+      remember(join(root, entry.name), () => removeWorkspaceBackupJob(options.dataDir, entry.name));
     }
     const uploads = join(root, "uploads");
     if (!existsSync(uploads) || lstatSync(uploads).isSymbolicLink()) return;
     for (const entry of readdirSync(uploads, { withFileTypes: true })) {
       if (!entry.isFile() || !/^[a-f0-9-]{36}$/.test(entry.name.slice(0, 36)) || ![".seirabackup", LEGACY_BACKUP_UPLOAD_SUFFIX].includes(entry.name.slice(36))) continue;
       const file = join(uploads, entry.name);
-      if (statSync(file).mtimeMs + EXPIRES_MS <= Date.now()) { try { unlinkSync(file); } catch {} }
+      remember(file, () => removeUpload(file));
     }
   }
-  try { reclaimAbandoned(); } catch {}
   function expire() {
+    while (leftovers.length && leftovers.at(-1)!.expires <= Date.now()) {
+      try { leftovers.pop()!.remove(); } catch {}
+    }
     for (const [id, artifact] of artifacts) {
       if (artifact.inUse || artifact.expires > Date.now()) continue;
       remove(id, artifact);
@@ -145,7 +155,7 @@ export function createWorkspaceBackupRoutes(options: {
   }
   function scheduleExpiry() {
     clearTimeout(expiryTimer);
-    let next = Infinity;
+    let next = leftovers.at(-1)?.expires ?? Infinity;
     for (const artifact of artifacts.values()) {
       if (!artifact.inUse) next = Math.min(next, artifact.expires);
     }
@@ -155,6 +165,10 @@ export function createWorkspaceBackupRoutes(options: {
       scheduleExpiry();
     }, Math.min(MAX_TIMER_MS, Math.max(0, next - Date.now()))).unref();
   }
+  try { findAbandoned(); } catch {}
+  leftovers.sort((a, b) => b.expires - a.expires);
+  expire();
+  scheduleExpiry();
   function replacePrevious(auth: RequestAuth, kinds: Artifact["kind"][]) {
     expire();
     for (const [id, artifact] of artifacts) {

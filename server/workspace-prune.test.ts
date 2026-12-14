@@ -145,6 +145,24 @@ describe("pruneTaskWorkspaces", () => {
     expect(existsSync(woke)).toBe(true);
   });
 
+  it.skipIf(process.platform !== "linux")("keeps the clone if a turn uses the workspace during cache cleanup", async () => {
+    const dir = clone("w3");
+    const cache = join(root, "bot1", "w3", "__pycache__");
+    mkdirSync(cache);
+    writeFileSync(join(cache, "app.cpython-312.pyc"), "cache");
+    let calls = 0;
+    await run({}, {
+      now: () => Date.now() + 31 * DAY,
+      thread: () => {
+        if (++calls === 2) noteWorkspaceUse("bot1", "w3");
+        return idle;
+      },
+    });
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(existsSync(cache)).toBe(true);
+    expect(existsSync(dir)).toBe(true);
+  });
+
   it("leaves no half-removed folder behind", async () => {
     clone("z1");
     await run({ z1: idle });

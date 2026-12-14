@@ -118,7 +118,8 @@ it("estimates and exports only project data, including regular files with cache 
     `${task}/.git/refs/heads/.cache/feature`, `${task}/.next/server/page.js`, `${task}/cache/results`,
     `${task}/vendor/index.js`, `${task}/dist/build.js`, `${task}/venv/notes`, `${task}/.npm/config`,
     `${bot}/.cache`, `${bot}/node_modules`, `${bot}/.venv/notes`, "attachments/.cache/photo.jpg",
-    "task-workspaces/.pruned/bot/thread.json", "task-workspaces/bot/.cache/report", "workspaces/.cache/MEMORY.md",
+    "attachments/node_modules/input", "task-workspaces/.pruned/bot/thread.json", "task-workspaces/bot/.cache/report",
+    "workspaces/.cache/MEMORY.md", "workspaces/node_modules/MEMORY.md",
   ];
   for (const path of keep) write(root, path, 10);
   const skip = [
@@ -129,7 +130,7 @@ it("estimates and exports only project data, including regular files with cache 
   for (const path of skip) write(root, `${path}/generated`, 1024);
   write(root, `${bot}/src/venv/pyvenv.cfg`, 12);
   write(root, `${task}/.venv/pyvenv.cfg`, 12);
-  write(root, `${task}/.cache/CON`, 10);
+  if (process.platform !== "win32") write(root, `${task}/.cache/CON`, 10);
   const bytes = keep.length * 10;
   expect(dataBytes(root)).toBe(bytes);
   const report = await partSizesAsync(root, [], omittedFromWorkspaceBackup);

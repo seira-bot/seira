@@ -7,6 +7,7 @@ import { teamSlackPhase } from "./host/team-slack-host.ts";
 import type { Message } from "./store.ts";
 import { TEAM_SLACK_FILE, TEAM_SLACK_REPORT_PATH, createTeamSlackMessages, createTeamSlackReporter, teamSlackMessageSchema, teamSlackOver, teamSlackSignature, type TeamSlackRecord, type TeamSlackReport } from "./team-slack.ts";
 import { expectCloudSignedNames } from "./testing/cloud-signed-assert.ts";
+import { omittedFromWorkspaceBackup } from "./workspace-backup-policy.ts";
 
 const ID = "6f0c1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b", LATER = "7a1d2b3c-4d5e-4f6a-9b0c-1d2e3f4a5b6c";
 let seq = 0;
@@ -85,7 +86,7 @@ describe("teamSlackPhase", () => {
 describe("the record of Slack messages", () => {
   it("is left out of a workspace export, by the name it is saved under", () => {
     expect(TEAM_SLACK_FILE).toBe("team-slack-messages.json");
-    expect(readFileSync(new URL("./workspace-backup.ts", import.meta.url), "utf8")).toContain(`"${TEAM_SLACK_FILE}",`);
+    expect(omittedFromWorkspaceBackup(TEAM_SLACK_FILE)).toBe(true);
   });
 
   const record = (fields: Partial<TeamSlackRecord> = {}): TeamSlackRecord => ({ id: ID, person: "p_0123456789abcdefghijkl", botId: "bot_1", botName: "Quotes", threadId: "t_1", audience: "team", at: 1_000, state: "running", ...fields });

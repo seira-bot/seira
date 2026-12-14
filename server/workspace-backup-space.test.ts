@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { createWorkspaceBackupSnapshot } from "./workspace-backup.ts";
-import { backupProblemsError, sizeText } from "./workspace-backup-space.ts";
+import { assertBackupSpace, backupProblemsError, sizeText } from "./workspace-backup-space.ts";
 
 const PASSWORD = "correct horse battery staple";
 const scratch: string[] = [];
@@ -28,6 +28,12 @@ it("stops before the copy and names the needed and free size when the disk is to
 it("reports gigabytes with one decimal", () => {
   expect(sizeText(3.94 * GB)).toBe("3.9 GB");
   expect(sizeText(700 * 1024 ** 2)).toBe("700 MB");
+});
+
+it("reserves space for database pages still in the write-ahead log", () => {
+  const root = directory();
+  writeFileSync(join(root, "messages.db-wal"), Buffer.alloc(4 * 1024 ** 2));
+  expect(() => assertBackupSpace(root, root, free(70 * 1024 ** 2), [], ["messages.db"])).toThrow(/needs about 72 MB/);
 });
 
 it("runs as before when the disk has enough space", async () => {

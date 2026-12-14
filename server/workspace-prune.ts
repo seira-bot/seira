@@ -587,13 +587,16 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
       const state = deps.thread(botId, threadId);
       if (!state || state.busy) continue;
       const initialUse = useCount(botId, threadId);
+      let interrupted = false;
       await caches.prune(botId, threadId, state, () => {
         const current = deps.thread(botId, threadId);
-        return useCount(botId, threadId) === initialUse ? current : null;
+        if (!current || current.busy || current.activityAt !== state.activityAt || useCount(botId, threadId) !== initialUse) interrupted = true;
+        return interrupted ? null : current;
       });
+      if (interrupted || useCount(botId, threadId) !== initialUse) continue;
       for (const clone of await findClones(folder)) {
         try {
-          const seen = useCount(botId, threadId);
+          if (useCount(botId, threadId) !== initialUse) break;
           // Read before the fetch, which itself touches the .git folder.
           const cloneAge = state.activityAt === null ? statSync(join(clone, ".git")).mtimeMs : 0;
           if (!idleEnough(state, cloneAge)) continue;
@@ -605,7 +608,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
           writeManifest(folder, [...kept, entry]);
           // From the fresh checks to the rename nothing awaits, so no turn can start in between.
           const fresh = deps.thread(botId, threadId);
-          if (!fresh || fresh.busy || !idleEnough(fresh, cloneAge) || useCount(botId, threadId) !== seen) throw new Keep("in-use");
+          if (!fresh || fresh.busy || !idleEnough(fresh, cloneAge) || useCount(botId, threadId) !== initialUse) throw new Keep("in-use");
           const now2 = lstatSync(clone), folderNow = lstatSync(folder);
           const inside = (base: string, path: string): boolean => relative(base, path).split(sep).every((part) => part && part !== "..") && relative(base, path) !== "";
           if (now2.isSymbolicLink() || folderNow.isSymbolicLink() || now2.ino !== identity.ino || now2.dev !== identity.dev || folderNow.ino !== folderIdentity.ino

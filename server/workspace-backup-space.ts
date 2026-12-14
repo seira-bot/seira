@@ -38,7 +38,9 @@ export function assertBackupSpace(directory: string, dataRoot: string, statfs: F
     free = Number(stats.bavail) * Number(stats.bsize);
   } catch { return; }
   if (!Number.isFinite(free)) return;
-  const needed = backupSpaceNeeded(dataBytes(dataRoot, leaveOut), databaseBytes(dataRoot, databases));
+  // SQLite can include pages from the write-ahead log in both the snapshot and the archive.
+  const pending = databaseBytes(dataRoot, databases.map((name) => `${name}-wal`));
+  const needed = backupSpaceNeeded(dataBytes(dataRoot, leaveOut) + pending, databaseBytes(dataRoot, databases) + pending);
   if (free >= needed) return;
   throw new Error(`This backup needs about ${sizeText(needed)} of free disk space, and ${sizeText(free)} is free. Free some space and try again.`);
 }
