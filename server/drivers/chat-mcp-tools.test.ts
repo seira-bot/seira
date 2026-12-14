@@ -1607,6 +1607,27 @@ describe("Chat MCP servers starting in the background", () => {
     }
   });
 
+  it("skips a slow file server that lists an invalid input schema and keeps the agents tools", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const agents = fixture();
+      const files = fixture(slowStart(1_000), { type: "string" });
+      const session = await background({ agents: agents.server, files: files.server }, agents.controller.signal);
+      expect(names(session)).toEqual(["agents_write"]);
+      expect(session.skipped).toEqual([{ server: "files", reason: expect.stringContaining("object input schema") }]);
+      expect(await session.join()).toBeUndefined();
+      await expect(session.execute("agents_write", { value: "ready" }, agents.controller.signal)).resolves.toMatchObject({ ok: true, text: "recorded:ready" });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("stops setup when the required agents server lists an invalid input schema", async () => {
+    const agents = fixture("", { type: "string" });
+    const files = fixture();
+    await expect(background({ agents: agents.server, files: files.server }, agents.controller.signal)).rejects.toThrow("object input schema");
+  });
+
   it("lists a server that starts quickly from the first request", async () => {
     const agents = fixture();
     const quick = fixture(slowStart(50));

@@ -763,12 +763,15 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
         standIn = { definition: hostComputerStandIn(reason), origin: mount.value.origin, ...(host.state === "starting" ? { ready: host.ready } : { reason }) };
         continue;
       }
-      if (index < builtIns) {
-        offeredTools.push({ origin: mount.value.origin, tools: checkedTools(mount.value.tools, mount.value.origin.server) });
-        continue;
+      const { origin, tools } = mount.value;
+      const builtIn = index < builtIns;
+      try {
+        const checked = checkedTools(tools, name);
+        (builtIn ? offeredTools : configured).push({ origin, tools: checked });
+      } catch (error) {
+        if (builtIn && (name !== "files" || !OPTIONAL_BUILT_INS.has(name) || origin.required)) throw error;
+        await skip(name, error, origin.client);
       }
-      try { configured.push({ origin: mount.value.origin, tools: checkedTools(mount.value.tools, mount.value.origin.server) }); }
-      catch (error) { await skip(mount.value.origin.server, error, mount.value.origin.client); }
     }
     return any;
   };
