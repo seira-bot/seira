@@ -53,7 +53,7 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
     });
     return { out, ...sent };
   };
-  return { call, closed };
+  return { call, closed, sources };
 }
 
 describe("GET /api/board", () => {
@@ -102,6 +102,25 @@ describe("POST /api/board/close", () => {
       column: "done", state: "closed", updatedAt: NOW, closedBy: { kind: "person", name: "Rama" }, closedReason: "Fixed by hand",
     });
     expect(requiredScope("POST", "/api/board/close")).toBe("client");
+  });
+
+  it("hides a failed workflow card and refuses to close it if a step used a private chat", async () => {
+    const { call, closed, sources } = setup({ threads: ["t-secret"] });
+    const run = {
+      id: "run", routineId: "hook", routineName: "Orders", botId: "atlas", status: "failed" as const,
+      scheduledFor: NOW - 10, threadId: "t-open", workflowId: "flow", workflowBotIds: ["atlas"],
+      triggerSource: "webhook", workflowRoomId: null, error: "Private failure details",
+    };
+    sources.runs = () => [{ ...run, stepThreads: { "t-secret": {} } }];
+    const { body } = await call("GET", "/api/board");
+    expect(body.cards).not.toContainEqual(expect.objectContaining({ id: "routine:run" }));
+    expect(JSON.stringify(body)).not.toContain(run.error);
+    expect(await close(call, "routine:run")).toMatchObject({ status: 404 });
+    expect(closed.size).toBe(0);
+
+    sources.runs = () => [{ ...run, stepThreads: { "t-open": {} } }];
+    expect((await call("GET", "/api/board")).body.cards).toContainEqual(expect.objectContaining({ id: "routine:run", error: run.error }));
+    expect(await close(call, "routine:run")).toMatchObject({ status: 200 });
   });
 
   it("refuses a card the person cannot see, and a card that does not exist, and keeps the card", async () => {

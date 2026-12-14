@@ -20,7 +20,7 @@ function world(bot: BoardCloseDeps["bot"], teamCloud = false, readable: BoardClo
   };
   const rows = [...failed("mine", "scout"), ...failed("handed", "cleo", "scout"), ...failed("sales", "atlas"), ...failed("support", "cleo"), running];
   const deps: BoardCloseDeps = {
-    sources: () => ({ handoffs: () => rows, threads: [], runs: () => [] }), closures, bot, botOf: (id) => bots[id], teamCloud, readable,
+    sources: () => ({ handoffs: () => rows, threads: [], runs: () => [] }), closures, bot, botOf: (id) => bots[id], teamCloud, readable, runShown: () => true,
   };
   return { deps, closed };
 }
@@ -39,6 +39,25 @@ describe("board_close on the server", () => {
     const chief = { id: "chief", chiefOfStaff: true, section: "Sales" };
     expect(ids(boardCloseAnswer(world(chief).deps, null))).toEqual(["handoff:handed", "handoff:mine", "handoff:sales", "handoff:support"]);
     expect(ids(boardCloseAnswer(world(chief, true).deps, null))).toEqual(["handoff:mine", "handoff:sales"]);
+  });
+
+  it("does not list or close a hidden workflow run even if the bot owns its card", () => {
+    const { deps, closed } = world({ id: "scout" });
+    const now = Date.now();
+    const run = {
+      id: "run", routineId: "hook", routineName: "Orders", botId: "scout", status: "failed" as const,
+      scheduledFor: now - 10, threadId: "t-open", workflowId: "flow", workflowRoomId: "private",
+    };
+    deps.sources = () => ({ handoffs: () => [], threads: [], runs: () => [run] });
+    deps.runShown = (row) => row.workflowRoomId !== "private";
+    const request = { cardId: "routine:run", reason: "Resolved." };
+    expect(ids(boardCloseAnswer(deps, null))).toEqual([]);
+    expect(boardCloseAnswer(deps, request)).toEqual(boardCloseAnswer(deps, { ...request, cardId: "routine:missing" }));
+    expect(closed.size).toBe(0);
+
+    deps.runShown = () => true;
+    expect(ids(boardCloseAnswer(deps, null))).toEqual(["routine:run"]);
+    expect(boardCloseAnswer(deps, request).status).toBe(200);
   });
 
   it("closes a card the bot owns, with the bot's id and reason", () => {
