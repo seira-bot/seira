@@ -41,6 +41,8 @@ function mainRule() {
   expect(source.includes("registerUpdaterIpc({ pageAllowed: updaterPageAllowed, serverPage: event => activePageOrigin(event), confirmRestart: "), "main.mjs wires the updater to updaterPageAllowed").toBe(true);
   const signInStart = source.indexOf("function ensureCloudAccount() {"), signInEnd = source.indexOf("\n}\n", signInStart) + 3;
   expect(signInStart).toBeGreaterThanOrEqual(0);
+  const accountGate = source.match(/^const hostedAccountsAllowed = [^;]+;/m)?.[0];
+  expect(accountGate).toBeDefined();
   const window = { isDestroyed: () => false, webContents: null };
   const listeners = new Map();
   const signIn = { options: null, state: { status: "signed-out", message: "restoring" } };
@@ -69,7 +71,7 @@ function mainRule() {
       };
     },
   });
-  vm.runInContext(`${source.slice(start, end)}\n${source.slice(signInStart, signInEnd)}`, context);
+  vm.runInContext(`${accountGate}\n${source.slice(start, end)}\n${source.slice(signInStart, signInEnd)}`, context);
   const show = (shown, activeId = environments.LOCAL_ID) => {
     window.webContents = shown.webContents;
     context.environmentsState = {
@@ -164,6 +166,13 @@ function bridgeFor(origin, { clicked = false, rule = null } = {}) {
   });
   return { bridge, invoked, asked };
 }
+
+it("rejects hosted sign-in in the Mac App Store edition", () => {
+  const rule = mainRule();
+  rule.context.process.mas = true;
+  expect(rule.launching).toThrow("Seira Cloud sign-in requires the local desktop app.");
+  expect(rule.context.cloudAccount).toBeNull();
+});
 
 it("My Cloud's page gets the update bridge, and it restarts the app only on the person's click", async () => {
   const local = bridgeFor(LOCAL);
