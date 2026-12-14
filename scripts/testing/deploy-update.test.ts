@@ -1189,6 +1189,76 @@ exec /usr/bin/curl "$@"
     expect(box.due()).toBeNull();
   });
 
+  it("the app's setup command sets up no mixed pair when only update.sh is stopped between the two files", () => {
+    const box = installer({ button: true, root: true });
+    const setup = appSetup(box);
+    const earlier = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\n${box.places}# earlier\n`;
+    writeFileSync(join(box.deploy, "update-runner.sh"), earlier);
+    chmodSync(join(box.deploy, "update-runner.sh"), 0o755);
+    mkdirSync(join(box.root, "sbin"), { recursive: true });
+    copyFileSync(join(box.deploy, "update.sh"), join(box.runnerState, "update.sh"));
+    writeFileSync(join(box.root, "sbin", "seira-update-runner"), earlier);
+    const before = box.button();
+    mkdirSync(join(box.deploy, ".update"), { mode: 0o700 });
+    writeFileSync(join(box.deploy, ".update", "refresh"), "0.1.151\n");
+    const chmod = join(box.root, "bin", "chmod");
+    writeFileSync(chmod, `#!/bin/sh\ncase "$*" in *update-runner.sh.new*) kill -TERM "$(cat "$PWD/.update/lock/pid")" ;; esac\nexec /bin/chmod "$@"\n`, { mode: 0o755 });
+
+    const stopped = setup();
+    expect(stopped.status, stopped.stdout + stopped.stderr).toBe(130);
+    expect(stopped.said.slice(-2)).toEqual([
+      "Interrupted.",
+      "The server runs 0.1.150. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of 0.1.151.",
+    ]);
+    expect(box.own("update.sh")).toBe(box.files["update.sh"]);
+    expect(box.own("update-runner.sh")).toBe(earlier);
+    expect(box.button()).toEqual(before);
+    expect(box.installs()).toEqual([]);
+    expect(box.due()).toBe("0.1.151\n");
+    expect(box.leftovers()).toEqual([]);
+
+    rmSync(chmod);
+    const done = setup();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said.slice(0, 2)).toEqual([NOW, BUTTON]);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toEqual([`--install --keep-settings --dir ${box.deploy} --no-restart`, BY_APP]);
+    expect(box.due()).toBeNull();
+  });
+
+  it("the app's setup command leaves an update stopped while it copied the data to ./update.sh", () => {
+    const box = installer({ button: true, root: true, state: { signalOn: { match: "--entrypoint cp ", signal: "SIGKILL" } } });
+    const setup = appSetup(box);
+    expect(box.run().signal).toBe("SIGKILL");
+    writeFileSync(join(box.deploy, ".update", "refresh"), "0.1.151\n");
+    const journal = readFileSync(join(box.deploy, ".update", "journal"), "utf8");
+    const copies = box.copies();
+    expect(copies).toHaveLength(1);
+    const containers = box.state().containers;
+
+    const refused = setup();
+    expect(refused.status, refused.stdout + refused.stderr).toBe(4);
+    expect(refused.said).toEqual(["An earlier update did not finish, so nothing was changed. Run ./update.sh first: it finishes or undoes that update. Then run this again."]);
+    expect(readFileSync(join(box.deploy, ".update", "journal"), "utf8")).toBe(journal);
+    expect(box.copies()).toEqual(copies);
+    expect(box.state().containers).toEqual(containers);
+    expect(box.own("update.sh")).toBe(readFileSync(SCRIPT, "utf8"));
+    expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(box.button()).toEqual({ "update.sh": null, "update-runner.sh": null });
+    expect(box.installs()).toEqual([]);
+    expect(box.due()).toBe("0.1.151\n");
+    expect(existsSync(join(box.deploy, ".update", "lock"))).toBe(false);
+
+    const next = box.run();
+    expect(next.status, next.stdout + next.stderr).toBe(0);
+    expect(next.said[0]).toBe("The update stopped while it copied the data aside. Nothing was changed, and the server was started again.");
+    expect(next.said).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(box.journal()).toBe(false);
+    expect(box.button()).toEqual(box.files);
+    expect(box.due()).toBeNull();
+  });
+
   it("takes the new version's files when it keeps an update that was killed after the new version had started", () => {
     const box = installer({ button: true, root: true, state: { signalOn: { match: "/api/health\"", signal: "SIGKILL" } } });
     expect(box.run().signal).toBe("SIGKILL");

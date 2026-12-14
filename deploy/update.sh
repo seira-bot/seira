@@ -792,7 +792,8 @@ take_scripts() { # the release that runs
   fi
   rm -f "$REFRESH"
 }
-# Once for each release due in a run. An interruption leaves the release in $REFRESH for the next run.
+# A release whose files could not be taken is not tried again in the same run. An interruption leaves the release in
+# $REFRESH for the next run.
 REFRESHING="" REFRESH_RUNS="" REFRESH_TRIED=""
 refresh_scripts() { # the release that runs
   local due
@@ -800,7 +801,8 @@ refresh_scripts() { # the release that runs
   [ -n "$1" ] && [ -n "$due" ] && [ "$REFRESH_TRIED" != "$due" ] || return 0
   REFRESHING=$due REFRESH_RUNS=$1
   take_scripts "$1"
-  REFRESHING="" REFRESH_TRIED=$due
+  REFRESHING=""
+  [ ! -s "$REFRESH" ] || REFRESH_TRIED=$due
 }
 
 # Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
@@ -921,6 +923,7 @@ interrupted() {
   if [ -n "$REFRESHING" ]; then
     rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
     say "The server runs $REFRESH_RUNS. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of $REFRESHING."
+    [ "$MODE" != scripts ] || exit 130
     exit 0
   fi
   if [ "$THIS_RUN" = yes ]; then recover signal; else say "Nothing was changed."; fi
@@ -1015,8 +1018,12 @@ fi
 if [ "$MODE" != check ]; then
   take_lock
   trap interrupted INT TERM
-  if [ "$BY_RUNNER" != 1 ] && grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then rm -f "$RUNNER_STATE/blocked" 2>/dev/null; fi
-  recover
+  if [ "$MODE" = scripts ]; then
+    [ ! -e "$JOURNAL" ] || refuse "An earlier update did not finish, so nothing was changed. Run ./update.sh first: it finishes or undoes that update. Then run this again."
+  else
+    if [ "$BY_RUNNER" != 1 ] && grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then rm -f "$RUNNER_STATE/blocked" 2>/dev/null; fi
+    recover
+  fi
 fi
 
 if [ "$MODE" = rollback ]; then
