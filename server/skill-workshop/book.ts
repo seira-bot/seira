@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { z } from "zod";
@@ -7,13 +7,16 @@ import { z } from "zod";
 import type { SkillDraft } from "../../shared/skill-workshop.ts";
 import { writeFileAtomic } from "../atomic.ts";
 
+import { directoryEntryState, entryPresence, readRegularFile } from "../skill-storage.ts";
+
+const limit = 8 * 1024 * 1024;
 const text = z.string();
 const file = z.object({ path: text, content: text });
 const proposal = z.object({
   id: text, name: text, at: z.number(), before: text, after: text, reason: text,
   recipients: z.array(text), scope: z.enum(["bot", "project", "team"]), project: text.optional(),
   warnings: z.array(text), references: z.array(text).optional(),
-  threadId: text, projectId: text.optional(), evidenceId: text.optional(),
+  threadId: text, projectId: text.optional(), evidenceId: text.optional(), evidenceReplyId: text.optional(),
   other: z.object({ name: text, base: text }).optional(),
   base: text, audience: text, automatic: z.boolean(), tested: z.boolean().optional(),
   files: z.array(file).optional(), fingerprint: text,
@@ -39,17 +42,18 @@ export function publicDraft(draft: Pending): SkillDraft {
 export function createBook(root: string) {
   const location = (botId: string) => join(root, digest(botId) + ".json");
   const read = (botId: string): Book => {
-    try {
-      return state.parse(JSON.parse(readFileSync(location(botId), "utf8")));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      return { drafts: [], rejected: [], projects: [], origins: [], calls: [] };
-    }
+    const file = location(botId);
+    if (directoryEntryState(root) === "unsafe") throw new Error("Cannot open skill proposals.");
+    if (entryPresence(file) === "missing") return { drafts: [], rejected: [], projects: [], origins: [], calls: [] };
+    const data = readRegularFile(file, limit);
+    if (!data) throw new Error("Cannot read skill proposals.");
+    return state.parse(JSON.parse(data));
   };
   function save(botId: string, book: Book) {
     const json = JSON.stringify(book);
-    if (Buffer.byteLength(json) > 8 * 1024 * 1024) throw new Error("Remove an old draft or project rule first.");
+    if (Buffer.byteLength(json) > limit) throw new Error("Remove an old draft or project rule first.");
     mkdirSync(root, { recursive: true, mode: 0o700 });
+    if (directoryEntryState(root) !== "directory") throw new Error("Cannot save skill proposals.");
     writeFileAtomic(location(botId), json, { mode: 0o600 });
   }
   const fingerprint = (item: Proposal) => digest(JSON.stringify([
@@ -59,7 +63,10 @@ export function createBook(root: string) {
     const book = read(botId);
     const key = fingerprint(item);
     if (book.rejected.includes(key)) return { error: "You already declined this change." };
-    if (book.drafts.some((draft) => draft.fingerprint === key)) return { ok: true, draft: true } as const;
+    const prior = book.drafts.find((draft) => draft.fingerprint === key);
+    if (prior && prior.audience === item.audience && prior.base === item.base && prior.evidenceReplyId === item.evidenceReplyId
+        && prior.other?.base === item.other?.base) return { ok: true, draft: true } as const;
+    book.drafts = book.drafts.filter((d) => d !== prior);
     if (book.drafts.length >= 24) return { error: "Review a pending skill first." };
     book.drafts.unshift({ ...item, id: randomUUID(), at: Date.now(), fingerprint: key });
     save(botId, book);
@@ -82,6 +89,9 @@ export function createBook(root: string) {
   }
   return {
     read, save, offer, settle, dropThread, fingerprint,
-    dropBot: (botId: string) => rmSync(location(botId), { force: true }),
+    dropBot(botId: string) {
+      if (directoryEntryState(root) === "unsafe") throw new Error("Cannot remove skill proposals.");
+      rmSync(location(botId), { force: true });
+    },
   };
 }

@@ -236,7 +236,7 @@ describe("the scheduler", () => {
     first.review.noteTurn(BOT.id, "thread-a", 0, "one");
     first.review.botSettled(BOT.id);
     await expect.poll(() => first.state.applied.length).toBe(1);
-    expect(first.state.applied[0]?.change).toMatchObject({ evidenceId: "request-one", scope: "bot" });
+    expect(first.state.applied[0]?.change).toMatchObject({ evidenceId: "request-one", evidenceReplyId: "reply-one", scope: "bot" });
     expect(readFileSync(statePath, "utf8")).not.toContain("periksa keputusan");
     first.review.stop();
 
@@ -247,7 +247,7 @@ describe("the scheduler", () => {
     second.review.noteTurn(BOT.id, "thread-a", 0, "two");
     await second.review.run(BOT.id, "thread-a");
     expect(second.state.prompts[0]).not.toContain("periksa keputusan");
-    expect(second.state.applied[0]?.change).toMatchObject({ evidenceId: "request-two", scope: "project" });
+    expect(second.state.applied[0]?.change).toMatchObject({ evidenceId: "request-two", evidenceReplyId: "reply-two", scope: "project" });
   });
 
   it("does not learn a temporary exception, an automated instruction or a personal fact", async () => {
@@ -307,13 +307,14 @@ describe("the scheduler", () => {
     expect(state.applied[0]?.change.evidenceId).toBe("request-new");
   });
 
-  it.each(["branch", "project"])("discards a pending change after switching %s", async (kind) => {
+  it.each(["branch", "project", "reply"])("discards a pending change after switching %s", async (kind) => {
     const conversation = { messages: turn("a", "Always check decisions."), room: false, projectId: "alpha" };
     const { review, state } = harness({ transcript: () => conversation });
     review.noteTurn(BOT.id, "thread-a", 3, "a");
     state.busy = true;
     expect((await review.run(BOT.id, "thread-a")).state).toBe("deferred");
     if (kind === "branch") conversation.messages = turn("b", "Write something else.");
+    else if (kind === "reply") conversation.messages[1]!.id = "replacement-reply";
     else conversation.projectId = "beta";
     state.busy = false;
     review.botSettled(BOT.id);

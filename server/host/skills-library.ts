@@ -82,6 +82,7 @@ interface SkillObserver {
   recordCalls(botId: string, threadId: string, names: readonly string[], event?: string): void;
   suggestShared(bot: BotRecord, threadId: string, name: string, skillMd: string, gist: unknown, revision: unknown): [number, Record<string, unknown>];
   remember(botId: string, name: string): void;
+  shareRefusal(botId: string, name: string, threadId?: string): string | undefined;
 }
 
 export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
@@ -232,6 +233,8 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     const bots = shareBotsNow();
     const author = bots.find((bot) => bot.id === botId);
     if (!author) return { error: "unknown bot" };
+    const refusal = observer?.shareRefusal(botId, name, receipt?.threadId);
+    if (refusal) return { error: refusal };
     const shared = shareLearnedSkill({
       author, bots, name, patchAssigned,
       audience: sourceAudience(author, receipt?.threadId),

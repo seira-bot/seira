@@ -39,7 +39,7 @@ it("stages a correction without tool calls and protects the active skill against
   const { url } = fixture.info;
   const api = async <T>(path: string, method = "GET", body?: unknown, expected = 200): Promise<T> => {
     const response = await fetch(new URL(path, url), {
-      method, headers: { "content-type": "application/json" }, ...body === undefined ? {} : { body: JSON.stringify(body) },
+      method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const result = await response.json();
     expect(response.status, JSON.stringify(result)).toBe(expected);
@@ -108,6 +108,14 @@ it("stages a correction without tool calls and protects the active skill against
     await act({ action: "pin", name, sha256: current.sha256, value: false });
     const versionId = current.history.find((revision) => revision.sha256 === sha256)!.id;
     await act({ action: "restore", name, versionId, sha256: current.sha256 });
+    expect(await live()).toBe(skill(5));
+    await act({ action: "archive", name, sha256 });
+    const archived = await entry();
+    expect(archived.archived).toBe(true);
+    await api(root + "/skills/" + name, "GET", undefined, 404);
+    const archiveId = archived.history.find((item) => item.archived)!.id;
+    await act({ action: "restore", name, sha256, versionId: archiveId });
+    expect((await entry()).archived).toBe(false);
     expect(await live()).toBe(skill(5));
   } finally {
     await fixture.close();

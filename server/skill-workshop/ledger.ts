@@ -146,7 +146,7 @@ export function createLedger(root: string, now: () => number = Date.now) {
       const usage = row.usage.find((item) => item.sha256 === sha256)
         ?? { sha256, calls: 0, passed: 0, failed: 0, recent: [] as string[], lastUsed: undefined };
       const event = hash((result === "call" ? "call:" : "outcome:") + eventId);
-      if (usage.recent.includes(event)) return;
+      if (usage.recent.includes(event)) return false;
       usage.recent.unshift(event);
       usage.recent = usage.recent.slice(0, MAX_EVENTS);
       if (result === "call") {
@@ -157,6 +157,7 @@ export function createLedger(root: string, now: () => number = Date.now) {
       }
       row.usage = [usage, ...row.usage.filter((item) => item !== usage)].slice(0, MAX_HISTORY);
       save(botId, state);
+      return true;
     },
     entries(botId: string, skills: Snapshot[], scheduled: ReadonlySet<string>): WorkshopEntry[] {
       const state = load(botId);

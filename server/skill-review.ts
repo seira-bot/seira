@@ -63,6 +63,7 @@ export interface ReviewChange {
   baseSha256?: string;
   scope?: "project" | "bot";
   evidenceId?: string;
+  evidenceReplyId?: string;
 }
 
 export function turnToolSteps(messages: readonly ReviewMessage[], turnId: string, botId: string, room: boolean): number {
@@ -571,9 +572,11 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
     const { changes, note, invalid } = parseSkillReview(typeof answer === "string" ? answer : "", skills, shown);
     if (invalid) return failed(botId, threadId, "invalid review response", steps, turns);
     const evidenceId = messages.findLast((m) => m.role === "user")?.id;
+    const evidenceReplyId = turns.findLast((turn) => turn.userId === evidenceId)?.replyId;
     for (const change of changes) {
       change.scope = reviewScope(messages, change);
       if (evidenceId) change.evidenceId = evidenceId;
+      if (evidenceReplyId) change.evidenceReplyId = evidenceReplyId;
     }
     const pending: PendingApply = { threadId, changes, steps, note, turns };
     if (!changes.length) {

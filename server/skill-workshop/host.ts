@@ -8,7 +8,7 @@ import type { DirectApply } from "../direct-apply.ts";
 import type { createSkillsLibraryHost } from "../host/skills-library.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { LEARN_SOURCE_PREFIX, learnSource } from "../skill-learn.ts";
-import { readLibrarySkillFile } from "../skill-library.ts";
+import { readLibrarySkillFile, readSkillLibraryIndex } from "../skill-library.ts";
 import type { ReviewChange, ReviewSkill } from "../skill-review.ts";
 import { prepareLearnedSkillMd, SHARED_REVISION_CHARS } from "../skill-share.ts";
 import {
@@ -92,12 +92,18 @@ export function createWorkshop(deps: WorkshopDeps) {
       if (i >= 0) skills.splice(i, 1);
       skills.push({ name: row.name, sha256: digest(row.skillMd), enabled: true, editable: true, description: parsed.description, body: row.skillMd });
     }
-    return skills.map((s) => ({ ...s, editable: s.editable && s.enabled && !locked(botId, s.name), used: used(s) }));
+    const names = new Set(ledger.lockedNames(botId));
+    for (const bot of store.bots) {
+      if (bot.id === botId || !bot.assignedSkills?.length) continue;
+      const locks = ledger.lockedNames(bot.id);
+      for (const name of bot.assignedSkills) if (locks.has(name) && library.editable(botId, name)) names.add(name);
+    }
+    return skills.map((s) => ({ ...s, editable: s.editable && s.enabled && !names.has(s.name), used: used(s) }));
   }
 
   function projectText(botId: string, threadId?: string) {
     const id = threadId && project(botId, threadId)?.id;
-    if (!id) return "";
+    if (!id || !threadId || !deps.direct(botId, threadId)) return "";
     const rules = books.read(botId).projects.filter((row) => row.projectId === id);
     return rules.length ? "\n\nLearned instructions for this project only:\n" + rules.map((r) => r.skillMd).join("\n\n") : "";
   }
@@ -109,9 +115,9 @@ export function createWorkshop(deps: WorkshopDeps) {
       if (!item.enabled || !names.includes(item.name)) continue;
       const id = event ? digest(JSON.stringify([threadId, event, item.name])) : randomUUID();
       if (book.calls.some((call) => call.id === id)) continue;
-      ledger.record(botId, item.name, item.sha256, "call", id);
+      if (!ledger.record(botId, item.name, item.sha256, "call", id)) continue;
       book.calls = [{ name: item.name, threadId, sha256: item.sha256, id, rated: false },
-        ...book.calls.filter((c) => c.name !== item.name)].slice(0, 128);
+        ...book.calls.filter((c) => c.name !== item.name || c.threadId !== threadId).map((c) => c.name === item.name ? { ...c, rated: true } : c)].slice(0, 128);
     }
     books.save(botId, book);
   }
@@ -139,11 +145,11 @@ export function createWorkshop(deps: WorkshopDeps) {
     const before = local?.skillMd ?? current?.skillMd ?? "";
     if (change.action === "update" ? !before || digest(before) !== change.baseSha256 : Boolean(before)) return { error: conflict };
     const team = !scoped && current?.shared === true;
-    if (team && !library.editable(bot.id, change.name)) return { error: denied };
+    if (team && (!library.editable(bot.id, change.name) || readSkillLibraryIndex()[change.name]?.everyBot)) return { error: denied };
     return {
       threadId, name: change.name, before, after: parsed.content, reason: redactSecretsInText(change.gist).slice(0, 300) || parsed.description,
       scope: scoped ? "project" : team ? "team" : "bot", projectId: room?.id, project: scoped ? room?.name : undefined,
-      automatic, evidenceId: change.evidenceId, warnings: parsed.warnings, base: local ? digest(local.skillMd) : version(current),
+      automatic, evidenceId: change.evidenceId, evidenceReplyId: change.evidenceReplyId, warnings: parsed.warnings, base: local ? digest(local.skillMd) : version(current),
       ...audience(bot, threadId, team, change.name),
       ...(files ? { files, references: files.map((file) => file.path) } : {}),
     };
@@ -212,9 +218,10 @@ export function createWorkshop(deps: WorkshopDeps) {
   function canApprove(bot: BotRecord, draft: Pending, skills: Snapshot[]) {
     if (!skillAuthoringEnabled(cfg) || !deps.direct(bot.id, draft.threadId) || locked(bot.id, draft.name)) return false;
     if (draft.automatic && (!skillReviewEnabled(cfg) || (cfg.features?.skillReviewScope === "project" && draft.scope !== "project"))) return false;
-    if (draft.scope === "team" && (!draft.tested || !library.editable(bot.id, draft.name))) return false;
+    if (draft.scope === "team" && (readSkillLibraryIndex()[draft.name]?.everyBot || !draft.tested || !library.editable(bot.id, draft.name))) return false;
     if (draft.projectId !== project(bot.id, draft.threadId)?.id) return false;
     if (draft.evidenceId && !store.activePath(draft.threadId).some((msg) => msg.id === draft.evidenceId && msg.role === "user")) return false;
+    if (draft.evidenceReplyId && !store.activePath(draft.threadId).some((msg) => msg.id === draft.evidenceReplyId && msg.role === "bot")) return false;
     if (draft.audience !== audience(bot, draft.threadId, draft.scope === "team", draft.name).audience) return false;
     if (draft.other && (version(skills.find((s) => s.name === draft.other?.name)) !== draft.other.base || locked(bot.id, draft.other.name))) return false;
     const current = skills.find((s) => s.name === draft.name);
@@ -237,6 +244,20 @@ export function createWorkshop(deps: WorkshopDeps) {
         ...s, canRate: !s.archived && book.calls.some((c) => c.name === s.name && c.sha256 === s.sha256 && !c.rated),
       })),
     };
+  }
+
+  function shareRefusal(botId: string, name: string, threadId?: string): string | undefined {
+    if (locked(botId, name)) return lockError;
+    const bot = store.bot(botId);
+    if (!bot) return denied;
+    const current = snapshots(botId).find((s) => s.name === name && !s.shared);
+    if (!current) return;
+    const origin = books.read(botId).origins.find((o) => o.name === name && o.sha256 === current.sha256);
+    if (!origin) return;
+    if (!threadId || origin.threadId !== threadId) return "Share this revision from the Skills review panel.";
+    if (!deps.direct(bot.id, threadId) || origin.audience !== audience(bot, threadId, false, name).audience) return conflict;
+    const entry = entries(botId, [current])[0];
+    if (!entry?.passed || entry.failed) return "Confirm a successful use of this version first.";
   }
 
   function promote(bot: BotRecord, current: Snapshot): Result {
@@ -361,7 +382,7 @@ export function createWorkshop(deps: WorkshopDeps) {
   }
 
   return {
-    act, view, offer, locked, remember, projectText, recordCalls, reviewSkills, suggestShared,
+    act, view, offer, locked, remember, shareRefusal, projectText, recordCalls, reviewSkills, suggestShared,
     currentSha: (botId: string, name: string, threadId?: string) => reviewSkills(botId, threadId).find((s) => s.name === name)?.sha256 ?? null,
     dropThread(threadId: string) {
       for (const bot of store.bots) books.dropThread(bot.id, threadId);
