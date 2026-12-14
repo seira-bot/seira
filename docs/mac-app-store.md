@@ -22,12 +22,15 @@ A second Seira installation is unnecessary.
 5. Enter the provider key.
 
 Consent covers the models at that address.
+Remote providers require HTTPS.
+Only a local provider on the Mac can use HTTP.
 Select **Stop sharing** to revoke consent.
 Remove the saved key before you change a custom provider address.
 Review the new address before you allow sharing again.
 
 The Store edition excludes external AI installers, computer control, the built-in browser and MCP servers.
 It also disables the separate updater, crash reports, live calls, speech services and image generation.
+Hosted account sign-in, email subscriptions and public issue reports are unavailable in this edition.
 See the [Store build configuration](../electron-builder.mas.cjs) for the packaged resources.
 
 ## Check a change

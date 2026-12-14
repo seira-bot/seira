@@ -220,7 +220,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     let misses = 0;
     const timer = setInterval(() => {
       if (!modelConsentGranted(input.instanceId, options.apiUrl)) return stop(new Error(MODEL_CONSENT_REQUIRED));
-      fetch(`${options.apiUrl}/models`, { headers: { authorization: `Bearer ${options.apiKey}` }, signal: AbortSignal.timeout(everyMs) })
+      fetch(`${options.apiUrl}/models`, {
+        headers: { authorization: `Bearer ${options.apiKey}` }, signal: AbortSignal.timeout(everyMs),
+        ...(macAppStore() ? { redirect: "error" as const } : {}),
+      })
         .then((response) => { misses = 0; void response.body?.cancel(); })
         .catch(() => {
           if (++misses === LIVENESS_MISSES) stop(new RuntimeNoticeError(`The model server at ${new URL(options.apiUrl).host} stopped answering, so the reply was stopped.`, "chat.notice.modelServerStoppedAnswering", { host: new URL(options.apiUrl).host }));

@@ -84,6 +84,7 @@ it("runs a Mac App Store bot locally and retains its answer after restart withou
     const consent = "/api/instances/openaiCompat/model-consent";
     const check = "/api/instances/openaiCompat/check";
     await api("PATCH", "/api/config", { openaiCompat: { url: endpoint + "?token=private" } }, 400);
+    await api("PATCH", "/api/config", { openaiCompat: { url: "http://models.example.com/v1" } }, 400);
     await api("PATCH", "/api/config", { openaiCompat: { key: "synthetic-fixture-key", url: endpoint, model } });
     expect(await api("GET", "/api/instances")).toMatchObject({
       instances: expect.arrayContaining([expect.objectContaining({ instanceId: "openaiCompat", consentUrl: endpoint })]),

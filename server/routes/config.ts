@@ -144,7 +144,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "minimax", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
       if (macAppStore() && patch.openaiCompat?.url && !safeModelUrl(patch.openaiCompat.url)) {
-        return json(res, 400, { error: "Enter an HTTP or HTTPS provider address without credentials, query, or fragment." });
+        return json(res, 400, { error: "Use HTTPS for remote providers. Remove credentials, queries and fragments from the address." });
       }
       if (macAppStore() && cfg.openaiCompat?.key && patch.openaiCompat?.url !== undefined
         && safeModelUrl(patch.openaiCompat.url) !== safeModelUrl(cfg.openaiCompat.url)) {

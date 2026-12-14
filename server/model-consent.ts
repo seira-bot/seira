@@ -10,7 +10,11 @@ import { endpointBaseUrl } from "./openai-compat-endpoints.ts";
 export const MODEL_CONSENT_REQUIRED = "Allow this provider to receive your messages in Settings before you use it.";
 
 export function safeModelUrl(raw: unknown): string | undefined {
-  return typeof raw === "string" && !/[?#]/.test(raw) ? endpointBaseUrl(raw) ?? undefined : undefined;
+  if (typeof raw !== "string" || /[?#]/.test(raw)) return undefined;
+  const base = endpointBaseUrl(raw);
+  if (!base) return undefined;
+  const { protocol, hostname } = new URL(base);
+  return protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(hostname) ? base : undefined;
 }
 
 export function modelConsentUrl(entry?: InstanceConfig): string | undefined {

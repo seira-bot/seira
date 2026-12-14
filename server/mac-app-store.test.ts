@@ -39,6 +39,15 @@ describe("Mac App Store desktop", () => {
     }
   });
 
+  it("requires HTTPS for providers outside the Mac", () => {
+    for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+      const url = "http://" + host + ":8080/v1";
+      expect(safeModelUrl(url)).toBe(url);
+    }
+    expect(safeModelUrl("http://models.example.com/v1")).toBeUndefined();
+    expect(safeModelUrl("http://localhost.example.com/v1")).toBeUndefined();
+  });
+
   it("keeps chat keys out of other services", async () => {
     vi.stubEnv("SEIRA_MAC_APP_STORE", "1");
     const cfg = { openai: { key: "fixture" }, openrouter: { key: "fixture" }, tts: { provider: "openai" as const, voice: "fixture", key: "fixture" } };
