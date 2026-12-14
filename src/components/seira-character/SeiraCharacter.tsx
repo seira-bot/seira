@@ -61,6 +61,7 @@ export function SeiraCharacter({ state = "idle", personality, size = 160, hairSt
         bases: kit.bases,
         stickers: kit.stickers,
         manual: true,
+        preserveFace: true,
         reduced,
       });
       if (cancelled) {

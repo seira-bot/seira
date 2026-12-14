@@ -6,6 +6,8 @@ declare module "*/mascot/runtime/bot.js" {
     manual?: boolean;
     /** `true` gives a still pose. Without it, the runtime reads `prefers-reduced-motion`. */
     reduced?: boolean;
+    /** Keep the eyelids of the selected expression when the movement style changes. */
+    preserveFace?: boolean;
     seed?: number;
   }
 

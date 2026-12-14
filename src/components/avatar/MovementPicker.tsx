@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -17,8 +17,14 @@ export function MovementPicker({ bot, showsImage, disabled, onPatch }: {
   onPatch(patch: AvatarPatch): void;
 }) {
   const saved = mascotPersonality(bot.mascotPersonality);
-  const [choice, setChoice] = useState<MascotPersonality>(saved);
+  const selected = useRef<HTMLButtonElement>(null);
+  const [draft, setDraft] = useState<{ saved: MascotPersonality; choice: MascotPersonality } | null>(null);
   const [greeting, setGreeting] = useState(0);
+  if (draft && draft.saved !== saved) {
+    setDraft(null);
+    setGreeting(0);
+  }
+  const choice = draft?.choice ?? saved;
 
   return (
     <div className="flex flex-col items-center gap-2">
@@ -39,12 +45,13 @@ export function MovementPicker({ bot, showsImage, disabled, onPatch }: {
         {MASCOT_PERSONALITIES.map((id) => (
           <button
             key={id}
+            ref={choice === id ? selected : undefined}
             type="button"
             disabled={disabled}
             data-avatar-movement={id}
             aria-pressed={choice === id}
             onClick={() => {
-              setChoice(id);
+              setDraft({ saved, choice: id });
               if (!greeting) setGreeting(1);
             }}
             className={cn(
@@ -65,7 +72,10 @@ export function MovementPicker({ bot, showsImage, disabled, onPatch }: {
           className="ui-button ui-button-primary"
           disabled={disabled || choice === saved}
           data-save-movement
-          onClick={() => onPatch({ mascotPersonality: choice === "calm" ? null : choice })}
+          onClick={(event) => {
+            if (event.currentTarget === document.activeElement) selected.current?.focus();
+            onPatch({ mascotPersonality: choice === "calm" ? null : choice });
+          }}
         >
           {t("common.save")}
         </button>

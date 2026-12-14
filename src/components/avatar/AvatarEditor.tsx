@@ -163,7 +163,7 @@ export function AvatarEditor({ bot, activeState, image, variant, nameLabel, onPa
               {group === "accessories" && <MascotAccessoryPicker bot={bot} disabled={busy} compact={compact} onPatch={pick} />}
               {group === "movement" && (
                 <MovementPicker
-                  key={JSON.stringify([bot.id, bot.mascotPersonality])}
+                  key={bot.id}
                   bot={bot}
                   showsImage={showsImage}
                   disabled={busy}

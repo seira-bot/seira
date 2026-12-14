@@ -108,6 +108,34 @@ describe("the avatar editor", () => {
     expect(patch.mock.calls).toEqual([[{ mascotPersonality: "shy" }]]);
   });
 
+  it("keeps keyboard focus on the selected movement after the saved profile arrives", () => {
+    const patch = mount(bot());
+    click(q('[data-avatar-group="movement"]'));
+    const cool = q('[data-avatar-movement="cool"]')!;
+    click(cool);
+    const save = q("[data-save-movement]")!;
+    save.focus();
+    expect(document.activeElement).toBe(save);
+    flushSync(() => save.click());
+    expect(patch).toHaveBeenCalledWith({ mascotPersonality: "cool" });
+    mount(bot({ mascotPersonality: "cool" }), patch);
+    expect(document.activeElement).toBe(cool);
+    expect(cool.getAttribute("aria-pressed")).toBe("true");
+    expect(q("[data-save-movement]")?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("updates the selection without taking focus when the profile changes elsewhere", () => {
+    const patch = mount(bot());
+    click(q('[data-avatar-group="movement"]'));
+    click(q('[data-avatar-movement="playful"]'));
+    const group = q('[data-avatar-group="movement"]')!;
+    group.focus();
+    mount(bot({ mascotPersonality: "proud" }), patch);
+    expect(q('[data-avatar-movement="proud"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(group);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
   it("drops an unsaved choice when the bot changes and can restore calm movement", () => {
     const patch = mount(bot());
     click(q('[data-avatar-group="movement"]'));

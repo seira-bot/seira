@@ -372,7 +372,8 @@ export async function createBot(el, config = {}, options = {}) {
 
   function targetFace(spec) {
     const eyesOf = (v) => (!v || v === 'base' ? cfg.eyes : v);
-    const lid0 = { in: P.lid || 0, out: P.lid || 0, low: 0 };
+    const offset = opt.preserveFace ? 0 : P.lid || 0;
+    const lid0 = { in: offset, out: offset, low: 0 };
     const lid = spec.lid ? { in: spec.lid.in || 0, out: spec.lid.out || 0, low: spec.lid.low || 0 } : lid0;
     const sc = Array.isArray(spec.scale) ? spec.scale : [spec.scale || 1, spec.scale || 1];
     return {
