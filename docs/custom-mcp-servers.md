@@ -317,9 +317,10 @@ checks are kept in `<data>/mcp-health.json`.
 
 ### Antigravity and unavailable URL servers
 
-When a custom URL server rejects the connection or its first tool list,
-Seira makes that server's tools unavailable. Other servers keep their
-tool permissions. Chat shows which servers were unavailable.
+A custom URL server can refuse a connection or take too long to
+connect or send its first tool list. Seira then makes that server's tools
+unavailable. Other servers keep their tool permissions. Chat shows
+which servers were unavailable.
 
 If Antigravity rejects session setup and identifies the failed URL server,
 Seira retries setup without that server. Seira sends your message only

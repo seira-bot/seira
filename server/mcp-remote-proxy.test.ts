@@ -204,7 +204,7 @@ describe("scoped remote MCP subprocess", () => {
     scratch = mkdtempSync(join(tmpdir(), "seira-mcp-"));
     const marker = join(scratch, `failed-${randomUUID()}`);
     const proxy = mcpStdioServer(fixture.spec, { nodeEnv: mark ? { SEIRA_REMOTE_MCP_FAILURE: marker } : {} })!;
-    start({ command: proxy.command, args: [...flags, ...proxy.args ?? []], env: proxy.env ?? {} });
+    start({ command: proxy.command, args: [...flags, ...(proxy.args ?? [])], env: proxy.env ?? {} });
     return { marker, remote: fixture };
   }
 
@@ -241,6 +241,13 @@ describe("scoped remote MCP subprocess", () => {
     send({ id: 2, method: "tools/list" });
     expect(await answer()).toMatchObject({ id: 2, result: { tools: [] } });
     expect(readFileSync(marker, "utf8")).toBe("");
+  });
+
+  it("keeps the deadline error when failure reporting is off", async () => {
+    const { marker } = await startRemote("hold-initialize", false, SHORT_DISCOVERY_DEADLINE);
+    send(handshake);
+    expect(await answer()).toMatchObject({ id: 1, error: { code: -32800 } });
+    expect(existsSync(marker)).toBe(false);
   });
 
   it("does not report a failure when the caller cancels initialization", async () => {

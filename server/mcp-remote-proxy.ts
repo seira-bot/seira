@@ -343,7 +343,8 @@ async function handle(message: Json): Promise<void> {
   pending.set(id, controller);
   // Engines keep their own tool-call deadline (Gemini CLI and Qwen Code wait ten minutes) and cancel through this proxy.
   const deadline = message.method !== "tools/call" ? 30_000 : directory ? 120_000 : undefined;
-  const signal = deadline === undefined ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(deadline)]);
+  const timeout = deadline === undefined ? undefined : AbortSignal.timeout(deadline);
+  const signal = timeout ? AbortSignal.any([controller.signal, timeout]) : controller.signal;
   try {
     const result = unavailable ? unavailableResult(message) : directory ? await directed(message, signal) : await upstream(message.method, message.params, signal);
     if (message.method === "initialize") initialized = true;
@@ -352,7 +353,8 @@ async function handle(message: Json): Promise<void> {
   } catch (failure) {
     // Antigravity can turn an MCP startup error into the entire assistant reply.
     const startup = (!initialized && message.method === "initialize") || (!listed && message.method === "tools/list");
-    if (startup && failure instanceof McpHttpError && !signal.aborted && !closing && reportMcpFailure(settings[MCP_FAILURE_ENV])) {
+    const remoteFailure = failure instanceof McpHttpError || timeout?.aborted;
+    if (startup && remoteFailure && !controller.signal.aborted && !closing && reportMcpFailure(settings[MCP_FAILURE_ENV])) {
       unavailable = true;
       send({ jsonrpc: "2.0", id: message.id, result: unavailableResult(message) });
       return;
