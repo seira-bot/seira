@@ -1,11 +1,11 @@
-import type { ServerUpdateReason, ServerUpdateStatus } from "../../shared/server-update";
+import type { ServerUpdateBackup, ServerUpdateReason, ServerUpdateRun, ServerUpdateStatus } from "../../shared/server-update";
 import type { AppUpdateAnswer, AppUpdateWay } from "@/types/ogb";
 import type { LocaleKey } from "@/locales";
 import { APP_ANSWER_TEXT } from "./app-update-here";
 import { appVersion } from "./app-links";
-import { t } from "./i18n";
+import { intlLocale, t } from "./i18n";
 
-export type { ServerUpdateStatus };
+export type { ServerUpdateBackup, ServerUpdateStatus };
 
 /** GET /api/updates/check (server/update-check.ts). */
 export interface ServerUpdateCheck {
@@ -78,13 +78,14 @@ export const SERVER_UPDATE_DEADLINE_MS = 15 * 60_000;
 export type ServerUpdateAction = "check" | "update-server" | "update-app" | "download-app" | "reload" | "resolve-update" | null;
 
 /** The one row Settings → Updates shows for a self-hosted server: what is behind (the server, this app, or both) and the
- * one action that fixes it, with the last update's outcome as `note`. */
+ * available actions, with the last update's outcome as `note`. */
 export interface ServerUpdateView {
   label: string;
   subtitle?: string;
   note?: string;
   noteTone?: "danger";
   action: ServerUpdateAction;
+  backup?: ServerUpdateBackup;
   busy: boolean;
 }
 
@@ -103,15 +104,43 @@ const REASON_TEXT: Record<ServerUpdateReason, LocaleKey> = {
   "no-room": "serverUpdate.reason.noRoom",
 };
 
-/** The command each reason names, from what the server said. */
+const STORAGE_ERRORS: Record<NonNullable<ServerUpdateRun["storageError"]>, LocaleKey> = {
+  create: "serverUpdate.space.create",
+  measure: "serverUpdate.space.measure",
+  changed: "serverUpdate.space.changed",
+  remove: "serverUpdate.space.remove",
+};
+
+export function serverUpdateBackup(status: ServerUpdateStatus | null | undefined): ServerUpdateBackup | undefined {
+  const run = status?.run;
+  if (status?.mode !== "button" || !status.available || status.layout !== "docker") return;
+  if (run?.outcome !== "not-changed" || run.reason !== "no-room" || run.storageError || run.backupRemoved) return;
+  return run.space?.backup;
+}
+
+function backupDetails(backup: ServerUpdateBackup) {
+  return {
+    date: new Date(backup.createdAt).toLocaleString(intlLocale(), { dateStyle: "medium", timeStyle: "short" }),
+    size: backup.sizeMiB.toLocaleString(intlLocale()),
+  };
+}
+
+function spaceNote(status: ServerUpdateStatus, run: ServerUpdateRun): string {
+  if (run.storageError) return t(STORAGE_ERRORS[run.storageError]);
+  if (!run.space) return t("serverUpdate.space.unknown");
+  const { neededMiB, freeMiB } = run.space;
+  const amounts = t("serverUpdate.space.amounts", { needed: neededMiB.toLocaleString(intlLocale()), free: freeMiB.toLocaleString(intlLocale()) });
+  const backup = serverUpdateBackup(status);
+  return [amounts, backup ? t("serverUpdate.space.offer", backupDetails(backup)) : t("serverUpdate.space.free")].join(" ");
+}
+
 function reasonText(reason: ServerUpdateReason, status: ServerUpdateStatus, run?: ServerUpdateStatus["run"]): string {
+  if (run && (run.storageError || (reason === "no-room" && status.layout !== "service"))) return spaceNote(status, run);
   const command = reason === "stale" || reason === "unsafe" ? status.setup : status.command;
   const [folder, owners, mode] = run?.detail?.split(" ") ?? [];
   return t(REASON_TEXT[reason], {
     version: run?.target ?? status.latest ?? "", command: command ?? "", folder: folder ? `${folder} (${owners}, ${mode})` : "",
-    ...(status.layout === "service"
-      ? { list: "sudo ls -l /var/backups/seira-update", remove: "sudo rm /var/backups/seira-update/<name>" }
-      : { list: "docker volume ls --filter label=com.seira.role=update-backup", remove: "docker volume rm <name>" }),
+    list: "sudo ls -l /var/backups/seira-update", remove: "sudo rm /var/backups/seira-update/<name>",
   });
 }
 
@@ -171,6 +200,7 @@ export function serverUpdateView(input: {
     return { label: t("serverUpdate.updating"), subtitle: t("serverUpdate.updatingDetail"), action: null, busy: true };
   }
   const note = runNote(status);
+  if (status?.run?.backupRemoved && note.note) note.note = `${t("serverUpdate.space.removed")} ${note.note}`;
   const appNote = input.appAnswer && APP_ANSWER_TEXT[input.appAnswer] ? { note: t(APP_ANSWER_TEXT[input.appAnswer]!) } : {};
   const extra = { ...note, ...appNote };
   if (input.checking) return { label: t("sidebar.update.checking"), action: null, busy: true, ...extra };
@@ -195,7 +225,10 @@ export function serverUpdateView(input: {
   const rest = setupNote && !extra.note ? { note: setupNote, ...extra } : extra;
   if (check.available && check.latest) {
     const label = t(appBehind ? "serverUpdate.availableBoth" : "serverUpdate.available", { version: check.latest });
-    if (status?.mode === "button") return { label, action: "update-server", busy: false, ...extra };
+    if (status?.mode === "button") {
+      const backup = check.install === "docker" && check.latest === status.latest ? serverUpdateBackup(status) : undefined;
+      return { label, action: "update-server", busy: false, ...(backup ? { backup } : {}), ...extra };
+    }
     if (status?.mode === "held") return { label, subtitle: t("serverUpdate.reason.held"), action: null, busy: false, ...extra };
     const how = check.restart ? "sidebar.update.howRestart" : "sidebar.update.how";
     const command = status?.command ?? check.command;
@@ -210,7 +243,8 @@ export function serverUpdateView(input: {
 }
 
 /** The confirm before Update server: the server restarts and running work stops, with how much is running now. */
-export function serverUpdateConfirmBody(activeTurns: number): string {
+export function serverUpdateConfirmBody(activeTurns: number, backup?: ServerUpdateBackup): string {
   const busy = activeTurns > 0 ? t(activeTurns === 1 ? "serverUpdate.confirmBusy.one" : "serverUpdate.confirmBusy.other", { count: activeTurns }) : "";
-  return [t("serverUpdate.confirmBody"), busy].filter(Boolean).join(" ");
+  const body = backup ? t("serverUpdate.space.confirmBody", backupDetails(backup)) : t("serverUpdate.confirmBody");
+  return [body, busy].filter(Boolean).join(" ");
 }

@@ -144,7 +144,21 @@ function run(rest) {
   const inFolders = (text) => text.replace(/\/(from|to)(?=[/\s.]|$)/g, (_, name) => mounts[`/${name}`] ?? join(dir, "volumes", "unmounted"));
   // Every /from and /to must become a fixture folder: a script that names one any other way would reach the real disk.
   if (tail.map(inFolders).some((arg) => /(^|[^\w.-])\/(from|to)\b/.test(arg))) fail("fake docker: a container path the fixture cannot map", 64);
-  if (script.startsWith("du -sk")) return out(`${state.dataKb ?? 1024}\n${state.freeKb ?? 50_000_000}`);
+  const df = (path, free) => `Filesystem 1024-blocks Used Available Capacity Mounted on\nfs 1 1 ${free} 10% ${path}`;
+  if (script === "du -sk /from && df -Pk /to") {
+    if (state.failMeasure) fail("cannot read free space");
+    return out(`${state.dataKb ?? 1024}\t/from\n${df("/to", state.freeKb ?? 50_000_000)}`);
+  }
+  if (script === "du -sk /from && stat -c %d /from /to") {
+    const source = rest.find((arg) => arg.endsWith(":/from:ro"))?.split(":")[0];
+    const copy = state.volumeInfo?.[source];
+    if (!copy) fail("unknown backup volume");
+    return out(`${copy.sizeKb}\t/from\n${copy.device ?? 1}\n1`);
+  }
+  if (script === "df -Pk /from && stat -c %d /from /to") {
+    return out(`${df("/from", state.dataFreeKb ?? state.freeKb)}\n${state.dataDevice ?? 1}\n1`);
+  }
+  if (/^(du|df) /.test(script)) fail(`fake docker: unknown disk measurement: ${script}`, 64);
   const done = spawnSync(entry, tail.map(inFolders), { stdio: "inherit" });
   if (done.status !== 0) fail(`helper exited ${done.status}`, done.status ?? 1);
   // `corruptCopy`: the copy lands, and then a file in it is not what was copied (a bad disk, a copy cut short).
@@ -156,6 +170,12 @@ function run(rest) {
 
 /** `ps -aq --filter label=…`: the containers, keyed by their Compose service, whose labels match every filter. */
 function ps(rest) {
+  const mounted = rest.find((arg, at) => rest[at - 1] === "--filter" && arg.startsWith("volume="));
+  if (mounted) {
+    const name = mounted.slice("volume=".length);
+    if (name === state.dataVolume) return out(state.containers.seira.id);
+    return state.volumeInfo?.[name]?.inUse ? out("other-container") : undefined;
+  }
   const labels = rest.flatMap((arg, at) => (rest[at - 1] === "--filter" && arg.startsWith("label=") ? [arg.slice("label=".length)] : []));
   const here = realpathSync(process.cwd());
   const matches = (service) => labels.every((label) => {
@@ -185,16 +205,28 @@ function main() {
   if (verb === "run") return run(rest);
   if (verb === "volume") {
     const name = rest.at(-1);
+    const info = state.volumeInfo?.[name];
     state.volumeLabels ??= {};
     if (rest[0] === "rm") {
+      if (info?.inUse || info?.failRemove) fail(`cannot remove volume: ${name}`);
+      if (info) {
+        state.freeKb += info.reclaimedKb ?? info.sizeKb;
+        delete state.volumeInfo[name];
+      }
       delete state.volumeLabels[name];
       return rmSync(volume(name), { recursive: true, force: true });
     }
     if (rest[0] === "create") {
+      if (state.failVolumeCreate) fail("cannot create volume");
       state.volumeLabels[name] = rest.flatMap((arg, at) => (rest[at - 1] === "--label" ? [arg] : []));
       return mkdirSync(volume(name), { recursive: true });
     }
-    if (rest[0] === "inspect") return existsSync(volume(name)) ? out(name) : fail(`no such volume: ${name}`);
+    if (rest[0] === "inspect") {
+      if (!existsSync(volume(name))) fail(`no such volume: ${name}`);
+      if (rest[1] !== "-f") return out(name);
+      const source = state.volumeLabels[name]?.find((label) => label.startsWith("com.seira.image="))?.split("=")[1];
+      return out(`${info?.driver ?? "local"}|${info?.options ?? 0}|${info?.created ?? ""}|${source ?? ""}`);
+    }
     if (rest[0] === "ls") {
       const wanted = rest.flatMap((arg, at) => (rest[at - 1] === "--filter" && arg.startsWith("label=") ? [arg.slice("label=".length)] : []));
       return Object.entries(state.volumeLabels).filter(([, labels]) => wanted.every((label) => labels.includes(label))).forEach(([found]) => out(found));

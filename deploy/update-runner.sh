@@ -8,9 +8,9 @@
 #   sudo ./update-runner.sh --remove      takes it away again (your data and update.sh stay)
 #
 # SECURITY: anything that runs as the server's user can leave the request, a bot included where the bots' sandbox is
-# off, so the requester is treated as hostile. The request is a file that exists, and one token: this script reads only an
-# operation id of 8 to 64 letters, digits and hyphens from it (read_operation), copies it into the status as `op=` and does
-# nothing else with it. It never follows the request or passes on anything else from it. What any request can cause, at most once per stable image:
+# off, so the requester is treated as hostile. It can repeat the host's short-lived offer to rotate one older
+# automatic copy early. Only the host selects and checks that copy. The token binds the selection, not the user's identity.
+# What any request can cause, at most once per stable image:
 #   - root's copy of update.sh, run with SEIRA_UPDATE_BY_RUNNER=1: the stable version, only when it is not older than the
 #     running image's own label (never what the server says it runs), a copy of the data first, and the old version
 #     back when the new one is not healthy;
@@ -141,8 +141,7 @@ write_receipt() { # op, state, then more key=value lines
   rm -f -- "$receipt_tmp"
   return 1
 }
-# The operation id on the first line of the request, or nothing. It is only copied into the status as `op=`: never run,
-# never part of a path or a command. The request is the server's file, so it is read as hostile. It is never created and
+# The request is the server's file, so it is read as hostile. It is never created and
 # never followed: a link, a pipe or anything but a plain file is refused, and so is a file that is not owned by the
 # folder's owner, that is over 80 bytes, or that is not the same file (device, inode, owner, type) before and after the
 # read. The read opens without following a link or waiting, and stops after 81 bytes.
@@ -162,15 +161,22 @@ read_operation() {
     [ "${#raw}" -le 80 ] || exit 0
     after=$(stat -c '%d:%i:%u:%F' "$file" 2>/dev/null) || exit 0
     [ "$before" = "$after" ] || exit 0
-    if [ "${2:-}" = kind ]; then
-      line=$(printf '%s\n' "$raw" | sed -n 2p | tr -d '\r')
-      [ "$line" = probe ] && printf probe
-      exit 0
-    fi
     line=$(printf '%s\n' "$raw" | head -n 1 | tr -d '\r')
-    case "$line" in '' | *[!A-Za-z0-9-]*) exit 0 ;; esac
-    [ "${#line}" -ge 8 ] && [ "${#line}" -le 64 ] || exit 0
-    printf '%s' "$line"
+    action=$(printf '%s\n' "$raw" | sed -n 2p | tr -d '\r')
+    case "$line" in *[!A-Za-z0-9-]*) line="" ;; esac
+    if [ "${#line}" -lt 8 ] || [ "${#line}" -gt 64 ]; then line=""; fi
+    case "$action" in
+      probe) ;;
+      cleanup=*)
+        token=${action#cleanup=}
+        case "$token" in *[!0-9a-f]*) token="" ;; esac
+        if [ -z "$line" ] || [ "${#token}" != 32 ] || [ "$raw" != "$line
+$action
+" ]; then action=invalid; fi
+        ;;
+      *) action="" ;;
+    esac
+    printf '%s:%s' "$line" "$action"
   )
 }
 held() { grep -Eq '"updates"[[:space:]]*:[[:space:]]*"hold"' "$POLICY" 2>/dev/null; }
@@ -208,7 +214,7 @@ answer_probe() {
   ! update_in_progress || return 0
   write_receipt "$1" idle kind=probe "last=$(status_value last op)" "outcome=$(status_value last result)" || true
 }
-write_runner() { write_status runner "layout=$1" "dir=$DIR" "held=$(held_word)" "release=$(released)" ops=yes probe=yes; }
+write_runner() { write_status runner "layout=$1" "dir=$DIR" "held=$(held_word)" "release=$(released)" ops=yes probe=yes cleanup=yes; }
 # The install's update.sh, when it is a file and root's copy is the same; a checkout's after a git pull is newer.
 # A file swapped for a pipe after the check would hold cmp for ever, and with it this oneshot: it gets ten seconds.
 same_updater() {
@@ -306,8 +312,9 @@ run_requested() {
   claimed=$?
   case "$claimed" in
     0)
-      op=$(read_operation "$CLAIMED/current")
-      kind=$(read_operation "$CLAIMED/current" kind)
+      request=$(read_operation "$CLAIMED/current")
+      op=${request%%:*}
+      kind=${request#*:}
       ;;
     1) return ;;
     *) rm -rf -- "$REQUESTS/request" ;;
@@ -341,7 +348,19 @@ run_requested() {
   now=$(date +%s)
   version=""
   detail=""
-  done_with() { write_status last "run=$run" state=done "result=$1" "at=$(date +%s)" "ran=$ran" ${version:+"version=$version"} ${detail:+"detail=$detail"} ${op:+"op=$op"}; }
+  report=""
+  done_with() {
+    set -- "run=$run" state=done "result=$1" "at=$(date +%s)" "ran=$ran" ${version:+"version=$version"} ${detail:+"detail=$detail"} ${op:+"op=$op"}
+    if [ -n "$report" ]; then
+      while IFS= read -r field; do
+        case "$field" in
+          needed=* | free=* | created=* | size=* | offer=* | storage=* | removed=yes) set -- "$@" "$field" ;;
+        esac
+      done <"$report"
+      rm -f "$report"
+    fi
+    write_status last "$@"
+  }
   if held; then done_with held; return; fi
   problem=$(folder_problem)
   if [ -n "$problem" ]; then detail=${problem#* }; done_with unsafe; return; fi
@@ -365,10 +384,25 @@ run_requested() {
   [ -n "$target" ] || target=$(ask_target) || { done_with refused; return; }
   version=${target##* }
   if [ "$(state_value blocked image)" = "$image" ] && [ "$(state_value blocked target)" = "${target% *}" ]; then done_with not-retried; return; fi
-  write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version" ${op:+"op=$op"}
+  cleanup=""
+  previous_op=""
+  report=$(mktemp "$STATE/.space.XXXXXX") || { done_with refused; return; }
+  if [ -n "$kind" ]; then
+    previous_op=$(status_value last op)
+    if [ "$kind" = invalid ] || [ -z "$previous_op" ] || [ "$(status_value last state)" != done ] ||
+       [ "$(status_value last result)" != no-room ] || [ "$(status_value last version)" != "$version" ] ||
+       [ "$kind" != "cleanup=$(status_value last offer)" ] || [ "$since" -lt 0 ] || [ "$since" -gt 900 ]; then
+      echo storage=changed >"$report"
+      done_with refused
+      return
+    fi
+    cleanup=${kind#cleanup=}
+  fi
+  write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version" ${op:+"op=$op"} || return
   before=$(server_mark)
   code=0
-  SEIRA_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" </dev/null 9>&- || code=$?
+  SEIRA_UPDATE_BY_RUNNER=1 SEIRA_UPDATE_OP="$op" SEIRA_UPDATE_PREVIOUS_OP="$previous_op" SEIRA_UPDATE_CLEANUP="$cleanup" \
+    SEIRA_UPDATE_REPORT="$report" bash "$UPDATER" --dir "$DIR" </dev/null 9>&- || code=$?
   if [ -z "$before" ] || [ "$before" != "$(server_mark)" ]; then ran=$now; fi
   rm -f "$IDLE"
   if [ "$code" = 0 ] && [ "$ran" != "$now" ]; then printf '%s\n' "image=$image" "at=$now" "target=${target% *}" "version=$version" | place "$IDLE" 600; fi

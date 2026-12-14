@@ -9,7 +9,7 @@ import { serverVersion } from "../environment.ts";
 import { SERVER_ROOT } from "../proxy-paths.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { ServerLifecycle } from "../server-lifecycle.ts";
-import { createServerUpdater, SERVER_UPDATE_DIR, SERVER_UPDATE_DIR_ENV, SERVICE_UPDATE_DIR, type ServerUpdater } from "../server-update.ts";
+import { BACKUP_OFFER, CLEANUP_ID_LIMIT, createServerUpdater, SERVER_UPDATE_DIR, SERVER_UPDATE_DIR_ENV, SERVICE_UPDATE_DIR, type ServerUpdater } from "../server-update.ts";
 import { createUpdateChecker, installKind, updateChannel, type UpdateCheck } from "../update-check.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { publicErrorText } from "../public-error.ts";
@@ -22,13 +22,18 @@ export interface UpdateCheckRouteDeps {
 
 /** SECURITY: a person's admin session, never loopback: on a server, loopback is a bot's shell or a process beside it. This
  * guards the button only. The request file it leaves is in a folder of the server's user, so until the bots' sandbox is
- * on for self-hosted servers anything running as that user, a bot included, can leave it too; what that can cause is
- * only the standard update (server/server-update.ts). */
+ * on for self-hosted servers anything running as that user, a bot included, can leave it too.
+ * The host must enforce the limits on backup removal independently. */
 export function mayUpdateServer(auth: RequestAuth): boolean {
   return auth.kind === "session" && auth.scopes.includes("admin");
 }
 
-const updateBody = z.object({ id: z.string().regex(SERVER_REQUEST_ID).optional(), interrupt: z.boolean().optional(), resolve: z.boolean().optional() });
+const updateBody = z.object({
+  id: z.string().regex(SERVER_REQUEST_ID).optional(),
+  interrupt: z.boolean().optional(),
+  resolve: z.boolean().optional(),
+  cleanup: z.string().regex(BACKUP_OFFER).optional(),
+}).refine((body) => !body.cleanup || (!body.resolve && (body.id?.length ?? 0) <= CLEANUP_ID_LIMIT));
 
 export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandler {
   return async ({ req, res, path, method, json, auth, readBody }) => {
@@ -36,7 +41,7 @@ export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandle
       if (!mayUpdateServer(auth)) return json(res, 403, { error: "Only an admin of this server, signed in, can update it.", code: "admin_only" });
       if (method === "GET") return json(res, 200, await deps.server.status());
       const body = updateBody.safeParse(await readBody(req, 1024));
-      if (!body.success) return json(res, 400, { error: "send {}, { id, interrupt: true } or { resolve: true }" });
+      if (!body.success) return json(res, 400, { error: "Send an update request or { resolve: true }." });
       const done = await deps.server.request(deps.actor?.(auth, req) ?? { kind: "loopback" }, body.data);
       return json(res, done.status, done.body);
     }

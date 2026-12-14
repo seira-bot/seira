@@ -188,6 +188,47 @@ describe("the Update server row", () => {
     });
   });
 
+  const backup = { createdAt: Date.UTC(2026, 8, 1), sizeMiB: 690, token: "a".repeat(32) };
+  const space = { neededMiB: 1500, freeMiB: 920, backup };
+  const noRoom = { outcome: "not-changed", reason: "no-room", from: "0.1.150", at: 1, space } as const;
+
+  it("keeps a normal retry and offers only the older automatic backup of the current Docker update", () => {
+    const status = button({ layout: "docker", run: noRoom });
+    const result = view({ status });
+    expect(result).toMatchObject({ action: "update-server", backup });
+    expect(result.note).toContain("1,500 MiB of free space");
+    expect(result.note).toContain("920 MiB available");
+    expect(result.note).toContain("about 690 MiB");
+    expect(result.note).not.toContain(backup.token);
+    expect(view({ status, checking: true }).backup).toBeUndefined();
+    expect(view({ status, check: { ...behind, latest: "0.1.152" } }).backup).toBeUndefined();
+    expect(view({ status: { ...status, mode: "held" } }).backup).toBeUndefined();
+    expect(view({ status: { ...status, layout: "service" } }).backup).toBeUndefined();
+    expect(view({ status: button({ layout: "docker", run: { ...noRoom, space: undefined } }) }).backup).toBeUndefined();
+  });
+
+  it("names the storage problem without suggesting an unsafe removal", () => {
+    for (const [storageError, text] of [
+      ["create", "couldn't create a volume"],
+      ["measure", "couldn't check the free space"],
+      ["changed", "no longer available"],
+      ["remove", "couldn't delete"],
+    ] as const) {
+      const result = view({ status: button({ layout: "docker", run: { ...noRoom, reason: "refused", storageError } }) });
+      expect(result.note).toContain(text);
+      expect(result.note).not.toContain("volume rm");
+      expect(result.backup).toBeUndefined();
+    }
+  });
+
+  it("shows the remaining shortage after deletion without offering another backup", () => {
+    const result = view({ status: button({ layout: "docker", run: { ...noRoom, backupRemoved: true } }) });
+    expect(result.backup).toBeUndefined();
+    expect(result.note).toContain("deleted the older backup");
+    expect(result.note).toContain("920 MiB available");
+    expect(result.note).toContain("add storage");
+  });
+
   it("says plainly when the server went back, and what to run when it could not", () => {
     expect(view({ status: button({ run: { outcome: "rolled-back", from: "0.1.150", to: "0.1.150", at: 1 } }) })).toMatchObject({
       action: "update-server", noteTone: "danger",
@@ -209,7 +250,7 @@ describe("the Update server row", () => {
       "The server wasn't changed. The button runs nothing, because someone other than root could change what it runs: /opt (root:staff, 775). Fix that, then on the server run: cd /opt/seira && sudo ./update-runner.sh --install",
     );
     expect(view({ status: button({ run: { outcome: "not-changed", reason: "no-room", from: "0.1.150", at: 1 } }) }).note).toBe(
-      "The server wasn't changed. The server needs free disk space for a copy of its data first. To see the copies earlier updates kept, on the server run: docker volume ls --filter label=com.seira.role=update-backup. To remove one: docker volume rm <name>",
+      "The server wasn't changed. The server couldn't prepare a backup. Check .update/update.log and the space available to Docker before you try again.",
     );
     expect(view({ status: button({ layout: "service", run: { outcome: "not-changed", reason: "no-room", from: "0.1.150", at: 1 } }) }).note).toBe(
       "The server wasn't changed. The server needs free disk space for a copy of its data first. To see the copies earlier updates kept, on the server run: sudo ls -l /var/backups/seira-update. To remove one: sudo rm /var/backups/seira-update/<name>",

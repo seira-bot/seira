@@ -2,17 +2,14 @@
 // a file in the request folder its host gave it; root's deploy/update-runner.sh on the host sees the file, runs update.sh
 // as an owner would (an npm service does the same through deploy/service-update-runner.sh) and writes how that ended into the status folder, which this container sees read-only.
 //
-// SECURITY: the runner never reads the request file. Whatever is written here, the host runs root's copy of `update.sh`
-// with no argument but the install's folder: the stable version, only when the running image's own label is older, a
-// copy of the data first, a rollback when the new version is not healthy. No version, image, URL, flag or path from a
-// client or from this server reaches the host. The route is an admin's only, but the folder is the server's user's:
-// until the bots' sandbox is on for self-hosted servers, a bot can leave the same file, and gets that same update.
+// SECURITY: any process that runs as the server user can write a request. The host must validate the offer again.
+// Only the host can select a backup. A request cannot specify a path, volume, image or version.
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { ensurePrivateDir } from "./data-dir.ts";
 import { join } from "node:path";
 
-import type { ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRequest, ServerUpdateRun, ServerUpdateStatus } from "../shared/server-update.ts";
+import type { ServerUpdateBackup, ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRequest, ServerUpdateRun, ServerUpdateStatus, ServerUpdateStorage } from "../shared/server-update.ts";
 import { adminActionRecordedStrictly, recordAdminAction, type AdminActor } from "./admin-activity.ts";
 import { writeFileDurably } from "./atomic.ts";
 import { LIFECYCLE_HOLD_TEXT, turnCount, type ServerLifecycle } from "./server-lifecycle.ts";
@@ -42,6 +39,10 @@ const DONE_ACTION = "update.server-done";
 const FAILED_ACTION = "update.server-failed";
 const UNCONFIRMED_ACTION = "update.server-unconfirmed";
 const OPERATION_ID = /^[A-Za-z0-9-]{8,64}$/;
+export const BACKUP_OFFER = /^[a-f0-9]{32}$/;
+const OFFER_LIMIT_MS = 15 * 60_000;
+// The host accepts at most 80 bytes, including both line feed characters and the 40-byte cleanup field.
+export const CLEANUP_ID_LIMIT = 38;
 const PENDING_FILE = "server-update.json";
 
 const REASONS: readonly ServerUpdateReason[] = ["busy", "refused", "older", "held", "too-soon", "no-updater", "failed", "not-retried", "stale", "unreleased", "unsafe", "no-room"];
@@ -50,9 +51,9 @@ const RESULTS: readonly HostResult[] = ["updated", "rolled-back", "rollback-fail
 
 /** `release`: the running image is labelled with a released version (false for a build of main); true too while no container has run yet (`unknown`). */
 /** `ops`: the runner writes the operation id of a request back into its report (`op`); only such a runner can confirm an outcome. */
-export interface HostRunner { layout: "installer" | "compose" | "service"; dir: string; held: boolean; release: boolean; ops: boolean; /** The runner answers a probe: it says whether anything runs now. */ probe?: boolean; unit?: string }
+export interface HostRunner { layout: "installer" | "compose" | "service"; dir: string; held: boolean; release: boolean; ops: boolean; /** The runner answers a probe: it says whether anything runs now. */ probe?: boolean; unit?: string; cleanup?: boolean }
 /** `op`: the operation id of the request this run took, as the runner read it from the request. */
-export interface HostRun { run: number; state: "running" | "done"; result?: HostResult; at: number; version?: string; detail?: string; op?: string }
+export interface HostRun extends ServerUpdateStorage { run: number; state: "running" | "done"; result?: HostResult; at: number; version?: string; detail?: string; op?: string; offer?: ServerUpdateBackup }
 export interface HostFacts {
   runner: HostRunner | null;
   /** This server can leave a file in the request folder. */
@@ -68,7 +69,7 @@ const END_PROOFS = ["host", "rejected", "withdrawn", "unsent", "owner"] as const
  * for a request file that was never written (never written now); `owner`, an admin closed an update whose outcome stayed
  * uncertain, and the host said it is idle. A time limit, a missing request file, a failed write or a restart of the host
  * never ends a request: it leaves it uncertain, and the hold stays. */
-export interface UpdateEnd {
+export interface UpdateEnd extends ServerUpdateStorage {
   at: number;
   by: typeof END_PROOFS[number];
   outcome: ServerUpdateOutcome;
@@ -88,6 +89,7 @@ export interface PendingUpdate {
   from: string;
   id?: string;
   actor?: AdminActor;
+  cleanupRequested?: true;
   /** When this server first found its request file gone: the host took it then or before. */
   takenAt?: number;
   /** Set once the request can't be confirmed any more by waiting alone: the host took it, then neither reported it with
@@ -136,8 +138,36 @@ export function parseRunner(text: string | null): HostRunner | null {
   const unit = f.get("unit");
   return {
     layout, dir, held: f.get("held") === "yes", release: f.get("release") !== "no", ops: f.get("ops") === "yes", probe: f.get("probe") === "yes",
+    ...(layout !== "service" && f.get("cleanup") === "yes" ? { cleanup: true } : {}),
     ...(layout === "service" ? { unit: unit && /^[A-Za-z0-9@._-]{1,64}$/.test(unit) ? unit : "seira" } : {}),
   };
+}
+
+function storageResult({ space, storageError, backupRemoved }: ServerUpdateStorage): ServerUpdateStorage {
+  const result: ServerUpdateStorage = {};
+  if (space && Number.isSafeInteger(space.neededMiB) && Number.isSafeInteger(space.freeMiB) && space.neededMiB > space.freeMiB && space.freeMiB >= 0) {
+    result.space = { neededMiB: space.neededMiB, freeMiB: space.freeMiB };
+  }
+  if (storageError === "create" || storageError === "measure" || storageError === "changed" || storageError === "remove") result.storageError = storageError;
+  if (backupRemoved === true) result.backupRemoved = true;
+  return result;
+}
+
+function hostStorage(f: Map<string, string>, result: HostResult | undefined, at: number): ServerUpdateStorage & { offer?: ServerUpdateBackup } {
+  const value = (key: string) => /^\d{1,12}$/.test(f.get(key) ?? "") ? Number(f.get(key)) : NaN;
+  const storage = storageResult({
+    space: result === "no-room" ? { neededMiB: value("needed"), freeMiB: value("free") } : undefined,
+    storageError: f.get("storage") as ServerUpdateStorage["storageError"],
+    backupRemoved: f.get("removed") === "yes",
+  });
+  const token = f.get("offer");
+  const createdAt = value("created") * 1000;
+  const sizeMiB = value("size");
+  if (storage.space && !f.has("storage") && !f.has("removed") && token && BACKUP_OFFER.test(token)
+    && createdAt > 0 && createdAt <= at && sizeMiB >= storage.space.neededMiB - storage.space.freeMiB) {
+    return { ...storage, offer: { createdAt, sizeMiB, token } };
+  }
+  return storage;
 }
 
 export function parseRun(text: string | null): HostRun | null {
@@ -155,6 +185,7 @@ export function parseRun(text: string | null): HostRun | null {
   return {
     run, state, at: at * 1000, ...(op && OPERATION_ID.test(op) ? { op } : {}), ...(state === "done" ? { result } : {}), ...(version && /^\d+\.\d+\.\d+$/.test(version) ? { version } : {}),
     ...(detail && /^\/[A-Za-z0-9/._-]{0,200} [A-Za-z0-9._-]{1,64}:[A-Za-z0-9._-]{1,64} [0-7]{3,4}$/.test(detail) ? { detail } : {}),
+    ...(state === "done" ? hostStorage(f, result, at * 1000) : {}),
   };
 }
 
@@ -223,6 +254,7 @@ function endFrom(raw: unknown): UpdateEnd | null {
   if (typeof end.at !== "number" || !END_PROOFS.includes(end.by as UpdateEnd["by"]) || typeof end.outcome !== "string") return null;
   return {
     at: end.at, by: end.by!, outcome: end.outcome,
+    ...storageResult(end),
     ...(typeof end.reason === "string" ? { reason: end.reason } : {}),
     ...(typeof end.to === "string" ? { to: end.to } : {}),
     ...(typeof end.target === "string" ? { target: end.target } : {}),
@@ -238,6 +270,7 @@ function pendingFrom(text: string): PendingUpdate | null {
   if (ended === null) return null;
   return {
     at: raw.at, baseline: raw.baseline, from: raw.from,
+    ...(raw.cleanupRequested === true ? { cleanupRequested: true as const } : {}),
     ...(typeof raw.id === "string" ? { id: raw.id } : {}),
     ...(raw.actor && typeof raw.actor === "object" ? { actor: raw.actor } : {}),
     ...(typeof raw.takenAt === "number" ? { takenAt: raw.takenAt } : {}),
@@ -289,6 +322,7 @@ export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boo
   return {
     by: "host", to: version, ...(last.version ? { target: last.version } : {}), ...(last.detail ? { detail: last.detail } : {}),
     ...outcomeOf(last.result, pending.from, version),
+    ...storageResult(last),
   };
 }
 
@@ -313,6 +347,7 @@ export function runOf(pending: PendingUpdate | null, waiting: boolean, now: numb
   if (now - end.at > SHOWN_FOR_MS) return undefined;
   return {
     ...base, outcome: end.outcome, ...(end.reason ? { reason: end.reason } : {}), ...(end.to ? { to: end.to } : {}),
+    ...storageResult(end),
     ...(end.target ? { target: end.target } : {}), ...(end.detail ? { detail: end.detail } : {}),
   };
 }
@@ -325,6 +360,17 @@ const RELEASE_VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/
 export function serviceRunnerSetup(version: string): string | undefined {
   if (!RELEASE_VERSION.test(version)) return undefined;
   return `curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install`;
+}
+
+function availableBackup(facts: HostFacts, run: ServerUpdateRun, version: string, latest: string | undefined, now: number): ServerUpdateBackup | undefined {
+  const { runner, last } = facts;
+  if (!facts.writable || !runner?.cleanup || !runner.ops || runner.held || !runner.release || runner.layout === "service") return;
+  if (run.outcome !== "not-changed" || run.reason !== "no-room" || run.storageError || run.backupRemoved || !run.space) return;
+  if (!run.id || run.from !== version || !latest || run.target !== latest) return;
+  if (last?.state !== "done" || last.result !== "no-room" || last.op !== run.id || last.version !== latest) return;
+  if (last.at > now || now - last.at >= OFFER_LIMIT_MS || last.at < Math.floor(run.at / 1000) * 1000) return;
+  if (last.space?.neededMiB !== run.space.neededMiB || last.space.freeMiB !== run.space.freeMiB) return;
+  return last.offer;
 }
 
 export function serverUpdateStatus(input: {
@@ -366,6 +412,10 @@ export function serverUpdateStatus(input: {
         command: `cd ${runner.dir} && sudo ./update.sh`, rollback: `cd ${runner.dir} && sudo ./update.sh --rollback`,
         logs: `cd ${runner.dir} && sudo docker compose logs --tail 50 seira`, setup: `cd ${runner.dir} && sudo ./update-runner.sh --install`,
       };
+    if (run?.space && base.available && pending?.ended?.by === "host" && pending.id === run.id) {
+      const backup = availableBackup(facts, run, version, base.latest, now);
+      if (backup) extra.run = { ...run, space: { ...run.space, backup } };
+    }
     return { ...base, ...own, ...extra, layout: service ? "service" : "docker", mode: runner.held ? "held" : "button" };
   }
   const command = check?.command ?? updateCommand(install)?.command;
@@ -436,7 +486,7 @@ export function createServerUpdater(options: {
 
   const rowFor = (pending: PendingUpdate & { id: string; actor: AdminActor }, action: string, to: string | undefined, after?: Record<string, unknown>) => ({
     category: "config" as const, action, target: { kind: "server", id: pending.id, name: `${pending.from} → ${to ?? "?"}` }, actor: pending.actor,
-    ...(after ? { after } : {}),
+    ...(pending.cleanupRequested ? { after: { cleanupRequested: true, ...after } } : after ? { after } : {}),
   });
   const save = (pending: PendingUpdate): PendingUpdate => {
     writePending(options.dataDir, pending);
@@ -491,7 +541,11 @@ export function createServerUpdater(options: {
         if (!adminActionRecordedStrictly(options.dataDir, owned.id, [DONE_ACTION, FAILED_ACTION, UNCONFIRMED_ACTION])) {
           const done = end.outcome === "updated" || end.outcome === "unchanged";
           const action = end.outcome === "unconfirmed" ? UNCONFIRMED_ACTION : done ? DONE_ACTION : FAILED_ACTION;
-          const after = { outcome: end.outcome, ...(end.reason ? { reason: end.reason } : {}), ended: end.by };
+          const after = {
+            outcome: end.outcome, ...(end.reason ? { reason: end.reason } : {}), ended: end.by,
+            ...(end.backupRemoved ? { backupRemoved: true } : {}),
+            ...(end.storageError ? { storageError: end.storageError } : {}),
+          };
           await recordAdminAction(options.dataDir, { ...rowFor(owned, action, to, after), ...(end.by === "owner" && end.resolver ? { actor: end.resolver } : {}) });
         }
       }
@@ -582,7 +636,16 @@ export function createServerUpdater(options: {
   }
 
   async function request(actor: AdminActor, body: ServerUpdateRequest): Promise<{ status: number; body: Record<string, unknown> }> {
+    const { cleanup } = body;
+    if (cleanup !== undefined) {
+      if (actor.kind !== "session") return { status: 403, body: { error: "Only a signed-in admin can remove a backup.", code: "admin_only" } };
+      if (body.resolve || !BACKUP_OFFER.test(cleanup) || (body.id !== undefined && (!OPERATION_ID.test(body.id) || body.id.length > CLEANUP_ID_LIMIT))) {
+        return { status: 400, body: { error: "Invalid backup request." } };
+      }
+    }
     const current = await status();
+    const changed = () => ({ status: 409, body: { error: "The backup offer changed. Check for updates again.", code: "backup-changed", status: current } });
+    if (cleanup && current.run?.space?.backup?.token !== cleanup) return changed();
     if (current.mode !== "button" || !requestFile) {
       return { status: 409, body: { error: "This server can't be updated from the app.", code: "unavailable", status: current } };
     }
@@ -593,7 +656,7 @@ export function createServerUpdater(options: {
       return { status: 409, body: { error: "This server is already updating.", code: "running", status: current } };
     }
     if (!current.available) return { status: 409, body: { error: "This server is up to date.", code: "up-to-date", status: current } };
-    if (current.retryAt) return { status: 429, body: { error: "Wait a few minutes before you ask again.", code: "too-soon", status: current } };
+    if (current.retryAt && !cleanup) return { status: 429, body: { error: "Wait a few minutes before you ask again.", code: "too-soon", status: current } };
     const held = await lifecycle.hold();
     if (held) return { status: 409, body: { error: LIFECYCLE_HOLD_TEXT[held], code: held, status: current } };
     if (!(await recordEnd())) {
@@ -605,8 +668,13 @@ export function createServerUpdater(options: {
     if (turns > 0 && body.interrupt !== true) {
       return { status: 409, body: { error: "A bot is still working. An update stops its current step.", code: "working", status: current } };
     }
-    const last = readHostFacts(options.dir).last;
-    const pending: PendingUpdate & { id: string; actor: AdminActor } = { at: now(), baseline: last?.run ?? 0, from: options.version, id: body.id ?? randomUUID(), actor };
+    const facts = readHostFacts(options.dir);
+    if (cleanup && (!current.run || availableBackup(facts, current.run, options.version, current.latest, now())?.token !== cleanup)) return changed();
+    const { last } = facts;
+    const pending: PendingUpdate & { id: string; actor: AdminActor } = {
+      at: now(), baseline: last?.run ?? 0, from: options.version, id: body.id ?? randomUUID(), actor,
+      ...(cleanup ? { cleanupRequested: true } : {}),
+    };
     try {
       if (adminActionRecordedStrictly(options.dataDir, pending.id, [REQUEST_ACTION])) {
         return { status: 409, body: { error: "That request was made before. Try again.", code: "id-used", status: current } };
@@ -627,7 +695,8 @@ export function createServerUpdater(options: {
         writeFileSync(join(options.dir!, "request", "fresh"), "", { mode: 0o600 });
       }
       rmSync(requestFile, { force: true, recursive: true });
-      writeFileSync(requestFile, `${pending.id}\n`, { mode: 0o600, flag: "wx" });
+      const requestText = cleanup ? `${pending.id}\ncleanup=${cleanup}\n` : `${pending.id}\n`;
+      writeFileSync(requestFile, requestText, { mode: 0o600, flag: "wx" });
     } catch {
       // No receipt, no end: the runner takes the request file and removes it, so a file that is gone, or one that was
       // half written, may have been accepted. The request stays open and uncertain, and holds new bot turns, until the
@@ -734,6 +803,6 @@ export function createServerUpdater(options: {
     status,
     updating,
     handoff,
-    request: (actor, body = {}) => lifecycle.exclusive(() => (body.resolve === true ? resolve(actor) : request(actor, body))),
+    request: (actor, body = {}) => lifecycle.exclusive(() => (body.resolve === true && body.cleanup === undefined ? resolve(actor) : request(actor, body))),
   };
 }

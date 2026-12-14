@@ -78,6 +78,11 @@ describe("update check route", () => {
     const refused = await fetch(`${loopback}/api/updates/server`, { method: "POST" });
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ code: "admin_only" });
+    const member = await serve(check, server, { ...admin, scopes: ["client"] });
+    for (const url of [loopback, member]) {
+      expect((await fetch(`${url}/api/updates/server`)).status).toBe(403);
+      expect((await fetch(`${url}/api/updates/server`, { method: "POST", body: JSON.stringify({ cleanup: "a".repeat(32) }) })).status).toBe(403);
+    }
     expect(asked).toEqual(["status", "request"]);
   });
 
@@ -97,6 +102,13 @@ describe("update check route", () => {
     expect((await post({ id: "x" })).status).toBe(400);
     expect((await post({ id: "has space!!" })).status).toBe(400);
     expect((await post({ interrupt: "yes" })).status).toBe(400);
-    expect(bodies).toEqual([{ id: "req-0001", interrupt: true }]);
+    const cleanup = "a".repeat(32);
+    expect((await post({ cleanup, interrupt: true, volume: "anything" })).status).toBe(202);
+    expect((await post({ cleanup, resolve: true })).status).toBe(400);
+    expect((await post({ cleanup, id: "b".repeat(39) })).status).toBe(400);
+    for (const invalid of ["", "volume", "A".repeat(32), cleanup + "\n", true, null]) {
+      expect((await post({ cleanup: invalid })).status).toBe(400);
+    }
+    expect(bodies).toEqual([{ id: "req-0001", interrupt: true }, { cleanup, interrupt: true }]);
   });
 });

@@ -279,6 +279,19 @@ describe("updateServer", () => {
     expect(fake.calls).toEqual([UPOST]);
   });
 
+  it("opens Settings for backup review without requesting deletion from Power", async () => {
+    const backup = { createdAt: Date.UTC(2026, 9, 9), sizeMiB: 660, token: "d".repeat(32) };
+    const denied = status("not-changed", { layout: "docker" });
+    const run = { ...denied.run, reason: "no-room", space: { neededMiB: 1300, freeMiB: 740, backup } };
+    const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [{ ...denied, run }] });
+    const failure = await problem(updateServer(fake));
+    expect(failure.message).toContain("740 MiB available");
+    expect(failure.actions.map((action) => action.label)).toEqual(["Review backup"]);
+    failure.actions[0]!.run();
+    expect(fake.openUpdates).toHaveBeenCalledTimes(1);
+    expect(fake.posts).toEqual([{ id: ID }]);
+  });
+
   it("offers Details when the update is rolled back", async () => {
     const fake = io({ [UPOST]: [{ status: status("requested") }], [UGET]: [status("rolled-back")] });
     const failure = await problem(updateServer(fake));

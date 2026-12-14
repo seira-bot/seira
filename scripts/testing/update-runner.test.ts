@@ -26,6 +26,8 @@ const OLDER: Image = { id: id("c"), refs: [`${REPO}@${id("3")}`, `${REPO}:v0.1.1
 const EVIL = `${REPO}@${id("3")}`;
 const EARLIER_COPY = "deploy_data-before-update-20261101T000000Z";
 const RUNNER_COPY = "deploy_data-before-update-20261102T000000Z";
+const OLD_RUNNER_COPY = "deploy_data-before-update-20261031T000000Z";
+const OLD_CREATED = "2026-10-31T00:00:00Z";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -127,6 +129,58 @@ exec /usr/bin/stat "$@"
       },
     }),
   };
+}
+
+function lowSpaceInstall() {
+  const box = install({ earlierCopy: true, runnerCopy: true, freeKb: 1500 * 1024 });
+  const previous = join(box.deploy, ".update", "last");
+  mkdirSync(join(box.deploy, ".update"));
+  writeFileSync(previous, `phase=wait\ntarget_id=${OLD.id}\ndata=deploy_data\nbackup=${RUNNER_COPY}\nproject=deploy\n`);
+  mkdirSync(join(box.fake, "volumes", OLD_RUNNER_COPY));
+  writeFileSync(join(box.fake, "volumes", OLD_RUNNER_COPY, "bots.json"), "[]");
+  const state = box.fakeState();
+  state.volumeLabels[OLD_RUNNER_COPY] = state.volumeLabels[RUNNER_COPY];
+  const patch = (changes: Record<string, unknown>) => writeFileSync(join(box.fake, "state.json"), JSON.stringify({ ...box.fakeState(), ...changes }));
+  patch({
+    dataKb: 1024 * 1024,
+    volumeLabels: state.volumeLabels,
+    volumeInfo: {
+      [OLD_RUNNER_COPY]: { sizeKb: 1024 * 1024, created: OLD_CREATED },
+      [EARLIER_COPY]: { sizeKb: 1024 * 1024, created: "2026-11-01T00:00:00Z" },
+      [RUNNER_COPY]: { sizeKb: 1024 * 1024, created: "2026-11-02T00:00:00Z" },
+    },
+  });
+  const changeCopy = (changes: Record<string, unknown>) => {
+    const { volumeInfo } = box.fakeState();
+    Object.assign(volumeInfo[OLD_RUNNER_COPY], changes);
+    patch({ volumeInfo });
+  };
+  let serial = 0;
+  const update = (token?: string) => {
+    const op = `8d0c6a4e-0000-4000-8000-${String(++serial).padStart(12, "0")}`;
+    writeFileSync(box.request, `${op}\n${token ? `cleanup=${token}\n` : ""}`);
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(box.last(), box.lastText()).toMatchObject({ op, state: "done" });
+    return Object.fromEntries(box.lastText().trim().split("\n").map((line) => line.split("=")));
+  };
+  const expectRunning = () => {
+    expect(box.calls()).not.toContain("compose stop");
+    expect(box.fakeState().containers.seira).toMatchObject({ id: "seira-1", image: OLD.id, status: "running" });
+    expect(box.copies()).toEqual([OLD_RUNNER_COPY, EARLIER_COPY, RUNNER_COPY]);
+    expect(readFileSync(previous, "utf8")).toContain(`backup=${RUNNER_COPY}\n`);
+  };
+  const offer = () => {
+    const report = update();
+    expect(report).toMatchObject({
+      result: "no-room", needed: "2150", free: "1500", size: "1024",
+      created: String(Date.parse(OLD_CREATED) / 1000), offer: expect.stringMatching(/^[0-9a-f]{32}$/),
+    });
+    expect(box.last()?.offer?.token).toBe(report.offer);
+    expectRunning();
+    return report.offer;
+  };
+  return { ...box, patch, changeCopy, update, expectRunning, offer, previous };
 }
 
 /** What a server that wants more than "update now" might leave: flags, another image, an older version, a path. */
@@ -572,9 +626,136 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     const box = install({ freeKb: 1024 });
     box.ask();
     expect(box.last()?.result).toBe("no-room");
+    expect(box.lastText()).not.toContain("offer=");
     expect(box.fakeState().containers.seira.image).toBe(OLD.id);
   });
 
+  it("removes only the confirmed backup and checks free space again before stopping the server", () => {
+    const box = lowSpaceInstall();
+    const token = box.offer();
+    expect(box.update(token)).toMatchObject({ result: "updated", removed: "yes" });
+    const calls = box.calls();
+    const removed = calls.findIndex((call) => call === `volume rm ${OLD_RUNNER_COPY}` || call === `volume rm -- ${OLD_RUNNER_COPY}`);
+    const stop = calls.indexOf("compose stop");
+    expect(removed).toBeGreaterThan(-1);
+    expect(stop).toBeGreaterThan(removed);
+    expect(calls.slice(removed + 1, stop).some((call) => call.includes("df -Pk /to"))).toBe(true);
+    expect(box.copies()).not.toContain(OLD_RUNNER_COPY);
+    expect(box.copies()).toHaveLength(3);
+    for (const name of [EARLIER_COPY, RUNNER_COPY]) {
+      expect(readFileSync(join(box.fake, "volumes", name, "the-last-good-data.txt"), "utf8")).toBe("good");
+    }
+    expect(box.fakeState().containers.seira).toMatchObject({ image: NEW.id, status: "running" });
+  });
+
+  it.each([
+    ["create", { failVolumeCreate: true }],
+    ["measure", { failMeasure: true }],
+  ] as const)("distinguishes a %s failure from low disk space", (storage, fault) => {
+    const box = lowSpaceInstall();
+    box.patch(fault);
+    const report = box.update();
+    expect(report).toMatchObject({ result: "refused", storage });
+    expect(report).not.toHaveProperty("offer");
+    box.expectRunning();
+  });
+
+  it.each([
+    ["an attached backup", { inUse: true }],
+    ["a backup on another disk", { device: 2 }],
+    ["a backup with too little space to recover", { sizeKb: 128 * 1024 }],
+    ["a volume with driver options", { options: 1 }],
+  ] as const)("does not offer %s", (_, changes) => {
+    const box = lowSpaceInstall();
+    box.changeCopy(changes);
+    const report = box.update();
+    expect(report).toMatchObject({ result: "no-room", needed: "2150", free: "1500" });
+    expect(report).not.toHaveProperty("offer");
+    box.expectRunning();
+  });
+
+  it("withholds the offer if the copy would fit but a rollback would not", () => {
+    const box = lowSpaceInstall();
+    box.patch({ dataKb: 2000 * 1024 });
+    box.changeCopy({ sizeKb: 2000 * 1024 });
+    const report = box.update();
+    expect(report.result).toBe("no-room");
+    expect(report).not.toHaveProperty("offer");
+    box.expectRunning();
+  });
+
+  it("withholds the offer if the separate data disk cannot hold a restore", () => {
+    const box = lowSpaceInstall();
+    box.patch({ dataDevice: 2, dataFreeKb: 100 * 1024 });
+    const report = box.update();
+    expect(report.result).toBe("no-room");
+    expect(report).not.toHaveProperty("offer");
+    box.expectRunning();
+  });
+
+  it("protects manual backups, the last recovery point and backups from another project on the same data volume", () => {
+    const box = lowSpaceInstall();
+    const { volumeLabels } = box.fakeState();
+    volumeLabels[OLD_RUNNER_COPY] = volumeLabels[OLD_RUNNER_COPY].map((label: string) => label.replace("project=deploy", "project=other"));
+    box.patch({ volumeLabels });
+    const report = box.update();
+    expect(report.result).toBe("no-room");
+    expect(report).not.toHaveProperty("offer");
+    box.expectRunning();
+  });
+
+  it("rejects a replacement volume with the same name after confirmation", () => {
+    const box = lowSpaceInstall();
+    const token = box.offer();
+    box.changeCopy({ created: "2026-10-31T00:00:01Z" });
+    expect(box.update(token)).toMatchObject({ result: "refused", storage: "changed" });
+    box.expectRunning();
+  });
+
+  it("keeps every backup on a second ordinary request and invalidates the first offer", () => {
+    const box = lowSpaceInstall();
+    const token = box.offer();
+    expect(box.offer()).not.toBe(token);
+    expect(box.update(token)).toMatchObject({ result: "refused", storage: "changed" });
+    box.expectRunning();
+  });
+
+  it("refuses an offer older than fifteen minutes", () => {
+    const box = lowSpaceInstall();
+    const token = box.offer();
+    const expired = Math.floor(Date.now() / 1000) - 901;
+    writeFileSync(join(box.state, "status", "last"), box.lastText().replace(/^at=\d+$/m, `at=${expired}`));
+    expect(box.update(token)).toMatchObject({ result: "refused", storage: "changed" });
+    box.expectRunning();
+  });
+
+  it("refuses to delete a backup when the host loses the previous update record", () => {
+    const box = lowSpaceInstall();
+    const token = box.offer();
+    rmSync(box.previous);
+    expect(box.update(token)).toMatchObject({ result: "refused", storage: "changed" });
+    expect(box.calls()).not.toContain("compose stop");
+    expect(box.copies()).toEqual([OLD_RUNNER_COPY, EARLIER_COPY, RUNNER_COPY]);
+  });
+
+  it("leaves the server running if Docker cannot remove the confirmed backup", () => {
+    const box = lowSpaceInstall();
+    const token = box.offer();
+    box.changeCopy({ failRemove: true });
+    expect(box.update(token)).toMatchObject({ result: "refused", storage: "remove" });
+    box.expectRunning();
+  });
+
+  it("reports the removal and stops the update if it freed too little space", () => {
+    const box = lowSpaceInstall();
+    const token = box.offer();
+    box.changeCopy({ reclaimedKb: 128 * 1024 });
+    expect(box.update(token)).toMatchObject({ result: "no-room", removed: "yes", free: "1628" });
+    expect(box.last()).toMatchObject({ space: { freeMiB: 1628 }, backupRemoved: true });
+    expect(box.calls()).not.toContain("compose stop");
+    expect(box.copies()).toEqual([EARLIER_COPY, RUNNER_COPY]);
+    expect(readFileSync(box.previous, "utf8")).toContain(`backup=${RUNNER_COPY}\n`);
+  });
 
   it("checks a remembered answer again when the server knows of a newer version, asking only GitHub", () => {
     const box = install({ stable: OLD });
@@ -724,7 +905,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(service).toContain(`Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=file:///srv/stable.json\n`);
     expect(readFileSync(join(sbin, "seira-update-runner"), "utf8")).toBe(readFileSync(RUNNER, "utf8"));
     expect(tools.log()).toContain("systemctl enable --now seira-update.path");
-    expect(box.runnerInfo()).toEqual({ layout: "compose", dir: box.deploy, held: false, release: true, ops: true, probe: true });
+    expect(box.runnerInfo()).toEqual({ layout: "compose", dir: box.deploy, held: false, release: true, ops: true, probe: true, cleanup: true });
     // One install per server: another folder is refused while this one has the button.
     const other = join(box.root, "other");
     mkdirSync(other);

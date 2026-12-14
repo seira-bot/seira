@@ -9,7 +9,7 @@ import { t } from "./i18n";
 import { useOtherServerName } from "./other-server";
 import { PowerProblem, rememberWake, type PowerDeps, type PowerRunOptions, type PowerUpdate, type WakeMarker } from "./power";
 import { randomUuid } from "./random-uuid";
-import { SERVER_UPDATE_DEADLINE_MS, serverUpdateView, type ServerUpdateStatus } from "./server-update";
+import { SERVER_UPDATE_DEADLINE_MS, serverUpdateBackup, serverUpdateView, type ServerUpdateStatus } from "./server-update";
 
 const RESTART = "/api/server/restart";
 const UPDATE = "/api/updates/server";
@@ -121,7 +121,8 @@ export async function updateServer(io: ServerPowerIo = realIo(), options: PowerR
       io.reload();
       return;
     }
-    throw new PowerProblem(serverUpdateView({ check: null, status }).note ?? t("serverUpdate.notChanged"), details);
+    const actions = serverUpdateBackup(status) ? [{ label: t("serverUpdate.space.review"), run: io.openUpdates }] : details;
+    throw new PowerProblem(serverUpdateView({ check: null, status }).note ?? t("serverUpdate.notChanged"), actions);
   }
   throw new PowerProblem(t("serverUpdate.notBack"), details);
 }
@@ -162,5 +163,5 @@ export function useServerPower(): ServerPower | null {
   if (!offered) return null;
   const mode = update?.mode;
   const offer = update?.available && update.latest && (mode === "button" || mode === "command") ? { version: update.latest } : null;
-  return { update: offer, updateHolds: mode === "button", name: otherName ?? productName(), deps, openUpdates, refresh };
+  return { update: offer, updateHolds: mode === "button" && !serverUpdateBackup(update), name: otherName ?? productName(), deps, openUpdates, refresh };
 }

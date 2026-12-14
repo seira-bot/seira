@@ -32,7 +32,27 @@ export type ServerUpdateOutcome =
 export type ServerUpdateReason =
   | "busy" | "refused" | "older" | "held" | "too-soon" | "no-updater" | "failed" | "not-retried" | "stale" | "unreleased" | "unsafe" | "no-room";
 
-export interface ServerUpdateRun {
+export interface ServerUpdateBackup {
+  /** The host reports the creation time in milliseconds since the epoch. */
+  createdAt: number;
+  sizeMiB: number;
+  token: string;
+}
+
+export interface ServerUpdateStorage {
+  /** The host measured this space on the disk for the backup. */
+  space?: {
+    neededMiB: number;
+    freeMiB: number;
+    /** The host selected this automatic backup for possible removal. */
+    backup?: ServerUpdateBackup;
+  };
+  storageError?: "create" | "measure" | "changed" | "remove";
+  /** The host removed the selected backup, even if the update later failed. */
+  backupRemoved?: boolean;
+}
+
+export interface ServerUpdateRun extends ServerUpdateStorage {
   outcome: ServerUpdateOutcome;
   reason?: ServerUpdateReason;
   /** The version that ran when the update was asked for, and the one that answers now. */
@@ -53,6 +73,8 @@ export interface ServerUpdateRun {
 export interface ServerUpdateRequest {
   id?: string;
   interrupt?: boolean;
+  /** The admin approved removal of the backup that this token identifies for one update attempt. */
+  cleanup?: string;
   /** Close an update whose outcome is `uncertain`, instead of asking for one. */
   resolve?: boolean;
 }
@@ -77,6 +99,6 @@ export interface ServerUpdateStatus {
   /** Turns running now, which an update stops. */
   activeTurns: number;
   run?: ServerUpdateRun;
-  /** A new request is refused until then (ms since the epoch). */
+  /** The next ordinary update can start at this time (ms since the epoch). */
   retryAt?: number;
 }

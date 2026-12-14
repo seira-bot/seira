@@ -496,6 +496,117 @@ const answerProbe = (box: ReturnType<typeof host>, at: number, text?: (id: strin
 const RUNNING = "run=4\nstate=running\nat=1800000001\nran=1800000001\nop=req-0001\n";
 const DONE_UPDATED = "run=4\nstate=done\nresult=updated\nat=1800000120\nran=1800000001\nop=req-0001\n";
 
+describe("an update with too little space for a backup", () => {
+  const token = "abcdef0123456789".repeat(2);
+  const capable = "layout=installer\ndir=/opt/seira\nops=yes\ncleanup=yes\n";
+  const report = "run=4\nstate=done\nresult=no-room\nat=1800000000\nop=req-0001\nversion=0.1.151\nneeded=5320\nfree=2929\n";
+  const offer = `created=1799900000\nsize=3906\noffer=${token}\n`;
+  const space = { neededMiB: 5320, freeMiB: 2929 };
+
+  async function shortOfSpace(last = report + offer) {
+    const box = host({ runnerFile: capable });
+    const server = updater(box);
+    await server.request(admin, { id: "req-0001" });
+    took(box);
+    box.finish(last);
+    await server.status();
+    return box;
+  }
+
+  it("offers one backup, accepts an immediate confirmed retry and records the removal after a restart", async () => {
+    const box = await shortOfSpace();
+    const server = updater(box);
+    expect((await server.status()).run?.space).toEqual({ ...space, backup: { createdAt: 1_799_900_000_000, sizeMiB: 3906, token } });
+    expect(await server.request(admin)).toMatchObject({ status: 429 });
+    expect(await server.request(admin, { id: "req-0002", cleanup: token })).toMatchObject({ status: 202 });
+    expect(readFileSync(box.request, "utf8")).toBe(`req-0002\ncleanup=${token}\n`);
+    expect(readPendingFile(box)).toMatchObject({ id: "req-0002", cleanupRequested: true });
+    took(box);
+    box.finish("run=5\nstate=done\nresult=updated\nremoved=yes\nat=1800000120\nop=req-0002\n");
+    const after = updater(box, { version: "0.1.151", now: () => NOW + 130_000 });
+    expect((await after.status()).run).toMatchObject({ outcome: "updated", backupRemoved: true });
+    const rows = (await rowsOf(box)).filter((row) => row.target?.id === "req-0002");
+    expect(rows).toMatchObject([
+      { action: "update.server", actor: admin, after: { cleanupRequested: true } },
+      { action: "update.server-done", after: { cleanupRequested: true, backupRemoved: true } },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(token);
+  });
+
+  it("keeps the measured space when the offer expires or a different update replaces it", async () => {
+    const box = await shortOfSpace();
+    expect(readFileSync(pendingFile(box), "utf8")).not.toContain(token);
+    const expired = updater(box, { now: () => NOW + 901_000 });
+    expect((await expired.status()).run?.space).toEqual(space);
+    expect(await expired.request(admin, { cleanup: token })).toMatchObject({ status: 409, body: { code: "backup-changed" } });
+    const next = updater(box, { check: { ...available, latest: "0.1.152" } });
+    expect((await next.status()).run?.space).toEqual(space);
+    for (const changed of ["req-0002", "0.1.152", "free=1234"]) {
+      const field = changed.startsWith("req") ? "req-0001" : changed.startsWith("free") ? "free=2929" : "0.1.151";
+      box.finish(report.replace(field, changed) + offer);
+      expect((await updater(box).status()).run?.space).toEqual(space);
+    }
+    expect(existsSync(box.request)).toBe(false);
+  });
+
+  it("requires the current Docker runner and the exact offer", async () => {
+    const box = await shortOfSpace();
+    const server = updater(box);
+    expect(await server.request(admin, { cleanup: "0".repeat(32) })).toMatchObject({ status: 409, body: { code: "backup-changed" } });
+    for (const runnerFile of [capable.replace("cleanup=yes", ""), capable + "held=yes\n", SERVICE_RUNNER + "cleanup=yes\n"]) {
+      writeFileSync(join(box.dir, "status", "runner"), runnerFile);
+      const active = runnerFile.startsWith("layout=service") ? updater(box, { install: "npm", check: npmCheck }) : server;
+      expect((await active.status()).run?.space).toEqual(space);
+      expect(await active.request(admin, { cleanup: token })).toMatchObject({ status: 409, body: { code: "backup-changed" } });
+    }
+    expect(existsSync(box.request)).toBe(false);
+  });
+
+  it("keeps automatic updates and routine retries free of cleanup instructions", async () => {
+    const box = await shortOfSpace();
+    const server = updater(box, { now: () => NOW + REQUEST_GAP_MS });
+    expect(await server.request({ kind: "auto-update" }, { cleanup: token })).toMatchObject({ status: 403 });
+    expect(await server.request({ kind: "loopback" }, { cleanup: token })).toMatchObject({ status: 403 });
+    expect(await server.request(admin, { cleanup: token, resolve: true })).toMatchObject({ status: 400 });
+    expect(await server.request({ kind: "auto-update" })).toMatchObject({ status: 202 });
+    expect(readFileSync(box.request, "utf8")).toMatch(/^[a-f0-9-]{36}\n$/);
+  });
+
+  it("checks active work and reads the host report again after the lifecycle guard", async () => {
+    const box = await shortOfSpace();
+    const busy = updater(box, { turns: 1 });
+    expect(await busy.request(admin, { cleanup: token })).toMatchObject({ status: 409, body: { code: "working" } });
+    const changed = updater(box, { lifecycle: {
+      hold: async () => { box.finish(report); return null; },
+      exclusive: (work) => work(),
+    } });
+    expect(await changed.request(admin, { cleanup: token })).toMatchObject({ status: 409, body: { code: "backup-changed" } });
+    expect(existsSync(box.request)).toBe(false);
+  });
+
+  it("reports the storage error independently of the update result", async () => {
+    for (const storage of ["create", "measure", "changed", "remove"]) {
+      const box = await shortOfSpace(report.replace("no-room", "refused") + offer + `storage=${storage}\n`);
+      const { run } = await updater(box).status();
+      expect(run).toMatchObject({ outcome: "not-changed", reason: "refused", storageError: storage });
+      expect(run).not.toHaveProperty("space");
+    }
+    const failed = await shortOfSpace(report + offer + "removed=yes\n");
+    expect((await updater(failed).status()).run).toMatchObject({ reason: "no-room", backupRemoved: true, space });
+    expect((await updater(failed).status()).run?.space).not.toHaveProperty("backup");
+  });
+
+  it("ignores invalid sizes, dates and tokens without losing the outcome", () => {
+    expect(parseRun(report.replace("free=2929", "free=0"))?.space?.freeMiB).toBe(0);
+    for (const free of ["", "-1", "6000", "0x10", "999999999999999999", "1e2"]) {
+      expect(parseRun(report.replace("free=2929", `free=${free}`) + offer)).not.toHaveProperty("space");
+    }
+    for (const value of [offer.replace(token, "volume"), offer.replace("3906", "1"), offer.replace("1799900000", "1800000001"), offer + "storage=unknown\n"]) {
+      expect(parseRun(report + value)).not.toHaveProperty("offer");
+    }
+  });
+});
+
 const secondsAgo = (seconds: number) => NOW / 1000 - seconds;
 const runningSince = (seconds: number) => `run=4\nstate=running\nat=${secondsAgo(seconds)}\nran=${secondsAgo(seconds)}\n`;
 
