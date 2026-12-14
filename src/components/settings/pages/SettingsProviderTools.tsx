@@ -3,7 +3,7 @@ import { Plus, Search } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { resetTime, useEngineLimits, type EngineLimit } from "@/lib/limit-resets";
 import type { InstanceInfo } from "@/state/store";
-import { InstanceProviderMark } from "../../ProviderIcons";
+import { SettingsProviderMark } from "../SettingsProviderMark";
 import { SettingsLinkRow, SettingsRows } from "../../SettingsPrimitives";
 import { SettingsDialog } from "../SettingsDialog";
 
@@ -35,7 +35,7 @@ export function AddProvider({ providers, titleOf, onPick }: {
           {matches.length === 0 && <p role="status" className="py-3 text-[13px] text-ink-secondary">{t("chat.find.noResults")}</p>}
           <SettingsRows icons>
             {matches.map((instance) => (
-              <SettingsLinkRow key={instance.instanceId} title={titleOf(instance)} leading={<InstanceProviderMark instance={instance} size={20} />}
+              <SettingsLinkRow key={instance.instanceId} title={titleOf(instance)} leading={<SettingsProviderMark instance={instance} size={20} />}
                 onClick={() => { close(); onPick(instance); }} />
             ))}
           </SettingsRows>

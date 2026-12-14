@@ -22,7 +22,7 @@ const PAGE_ONLY: Partial<Record<SettingsPage["id"], string>> = {
  * place's page there, or in a browser; else the one kind of place that has it. */
 const SEEN = { here: {}, elsewhere: { here: false }, browser: { desktop: false, here: false, home: false, cloud: true } } satisfies Record<string, Partial<SettingsContext>>;
 const SEEN_ON: Record<string, string> = {
-  here: "the desktop app, on this computer's own page", "here,elsewhere": "the desktop app", "elsewhere,browser": "a Cloud's or server's own page", browser: "Seira in a browser",
+  elsewhere: "a self-hosted server, for admins", here: "the desktop app, on this computer's own page", "here,elsewhere": "the desktop app", "elsewhere,browser": "a Cloud's or server's own page", browser: "Seira in a browser",
 };
 const KINDS: ReadonlyArray<{ only: string; ctx: Partial<SettingsContext> }> = [
   { only: "a Team Cloud's or a self-hosted server's Settings, for admins, in a browser or in the desktop app through Connect to a server; never the desktop app's own computer", ctx: { team: true } },

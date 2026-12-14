@@ -32,10 +32,10 @@ function markOpened(): void {
 }
 
 /** Opening a found row: scroll the pane (only the pane) to it, focus its control and mark it for a moment. */
-export function revealAnchor(scroller: HTMLElement | null, anchor: string | null): void {
-  if (!scroller || !anchor) return;
+export function revealAnchor(scroller: HTMLElement | null, anchor: string | null): boolean {
+  if (!scroller || !anchor) return false;
   const block = scroller.querySelector<HTMLElement>(`[data-settings-block="${CSS.escape(anchor)}"]`);
-  if (!block) return;
+  if (!block) return false;
   // A row (a block drawn as `contents` has no box of its own) lands a third of the way down the pane, focused and lit.
   const target = getComputedStyle(block).display === "contents" ? block.firstElementChild as HTMLElement | null ?? block : block;
   const header = scroller.querySelector<HTMLElement>("[data-settings-header]");
@@ -51,6 +51,7 @@ export function revealAnchor(scroller: HTMLElement | null, anchor: string | null
   }
   target.setAttribute("data-settings-highlight", "");
   window.setTimeout(() => target.removeAttribute("data-settings-highlight"), 1200);
+  return true;
 }
 
 export function SettingsWindow() {
@@ -71,12 +72,25 @@ export function SettingsWindow() {
 
   useEffect(() => { if (state.appSettingsSection !== "overview" || anchor) setNarrowPage(true); }, [state.appSettingsSection, anchor]);
   useEffect(() => {
+    let observer: MutationObserver | undefined;
+    let timeout: number | undefined;
+    const stop = () => {
+      observer?.disconnect();
+      window.clearTimeout(timeout);
+    };
     const frame = window.requestAnimationFrame(() => {
-      if (anchor) revealAnchor(scrollRef.current, anchor);
-      else if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      const pane = scrollRef.current;
+      if (!pane) return;
+      if (!anchor) { pane.scrollTop = 0; return; }
+      if (revealAnchor(pane, anchor)) return;
+      observer = new MutationObserver(() => {
+        if (revealAnchor(pane, anchor)) stop();
+      });
+      observer.observe(pane, { childList: true, subtree: true });
+      timeout = window.setTimeout(stop, 4000);
     });
-    return () => window.cancelAnimationFrame(frame);
-  }, [anchor, target.page]);
+    return () => { window.cancelAnimationFrame(frame); stop(); };
+  }, [anchor, target.page, narrowPage, narrow]);
   useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   useEffect(markOpened, []);
 

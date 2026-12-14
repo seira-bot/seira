@@ -77,7 +77,7 @@ export function SettingsView() {
             <span className="flex min-w-0 items-center justify-between gap-1 text-[14px] font-semibold leading-5">
               <span className="min-w-0 [overflow-wrap:anywhere]">{modeName(mode)}</span>
               <span aria-hidden="true" className={cn("grid size-4 shrink-0 place-items-center rounded-full border", checked ? "border-accent bg-accent text-on-accent" : "border-ink/35")}>
-                {checked && <Check size={12} strokeWidth={2.5} />}
+                {checked && <Check size={12} />}
               </span>
             </span>
             <span className="text-[12px] leading-4 text-ink-secondary [overflow-wrap:anywhere]">{t(`settings.view.${mode}`)}</span>

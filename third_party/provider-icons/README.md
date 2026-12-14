@@ -13,3 +13,13 @@ artwork at runtime.
 
 OpenAI, Anthropic, xAI, Qwen, and Moonshot reuse provider marks that were
 already part of Seira.
+
+## Publisher artwork in Settings
+
+Settings and its chat preview use these local copies of the original artwork.
+
+- Anthropic publishes the [Claude symbol](https://claude.com/icon.svg).
+- OpenAI publishes the [Codex app icon](https://developers.openai.com/images/codex/codex-banner-icon.webp).
+- Google publishes the [Gemini symbol](https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png).
+
+The product names and marks belong to their respective owners.

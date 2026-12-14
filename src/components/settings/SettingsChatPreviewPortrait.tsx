@@ -6,6 +6,16 @@ import { CAST_CHARACTERS } from "../../../shared/cast-characters";
 import { cn } from "@/lib/cn";
 import { CarvedAvatar } from "../CarvedAvatar";
 
+const loadKit = () => import("../seira-character/kit").then(({ loadSeiraKit }) => loadSeiraKit());
+let pendingKit: ReturnType<typeof loadKit> | undefined;
+
+function previewKit() {
+  return pendingKit ??= loadKit().catch((error) => {
+    pendingKit = undefined;
+    throw error;
+  });
+}
+
 export type PreviewBot = "iris" | "milo" | "kiri";
 
 export function previewCharacter(id: PreviewBot) {
@@ -34,7 +44,7 @@ function CastPortrait({ id, happy = false, className }: PortraitProps) {
     let cancelled = false;
     let instance: SeiraBot | undefined;
     const preset = cast.find((entry) => entry.id === id)!;
-    void import("../seira-character/kit").then(({ loadSeiraKit }) => loadSeiraKit()).then(async (kit) => {
+    void previewKit().then(async (kit) => {
       if (cancelled) return;
       const created = await kit.createBot(element, preset, {
         bases: kit.bases, stickers: kit.stickers, manual: true, reduced: true, seed: 73,

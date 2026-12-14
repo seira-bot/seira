@@ -7157,5 +7157,8 @@
   "releaseNotes.items.hideThisComputer.body": "Nell’app desktop, scegli il modo Avanzato. Poi, in Impostazioni → Aggiornamenti e aiuto, attiva «Usa questa app solo per i miei server». Seira mostrerà solo i server salvati. I dati su questo computer resteranno intatti.",
   "onboarding.tour.done": "Il tour è finito e sei di nuovo nella chat. Nelle Impostazioni trovi le opzioni per il telefono, il terminale e tutto il resto. Puoi ripetere il tour quando vuoi da Impostazioni → Aggiornamenti e aiuto → Aiuto.",
   "native.lend.own.detail": "In Impostazioni → Aggiornamenti e aiuto → I tuoi computer puoi anche consentire ai bot di usare le cartelle che scegli e di eseguire comandi in un terminale. Puoi disattivare l’accesso quando vuoi dalla stessa schermata o sospenderlo dal menu dell’icona di Seira.",
-  "settings.remoteOnly.title": "Usa questa app solo per i miei server"
+  "settings.remoteOnly.title": "Usa questa app solo per i miei server",
+  "keys.section.ai": "Fornitori di IA",
+  "webPanels.settings.title": "Pannelli fissati",
+  "engines.cloud": "Cloud"
 }

@@ -6652,5 +6652,7 @@
   "chat.error.raiseSpendLimitAdvanced": "Abre Ajustes y busca Gastos para aumentar el límite.",
   "releaseNotes.items.hideThisComputer.body": "En la app de escritorio, elige el modo Avanzado. Después, en Ajustes → Actualizaciones y ayuda, activa «Usar esta app solo para mis servidores». Seira mostrará solo los servidores que hayas guardado. Los datos de este ordenador se conservarán.",
   "native.lend.own.detail": "En Ajustes → Actualizaciones y ayuda → Tus ordenadores también puedes permitirles usar las carpetas que elijas y ejecutar comandos en una terminal. Puedes desactivar el acceso allí cuando quieras o pausarlo desde el menú del icono de Seira.",
-  "settings.remoteOnly.title": "Usar esta aplicación solo para mis servidores"
+  "settings.remoteOnly.title": "Usar esta aplicación solo para mis servidores",
+  "keys.section.ai": "Proveedores de IA",
+  "webPanels.settings.title": "Paneles fijados"
 }

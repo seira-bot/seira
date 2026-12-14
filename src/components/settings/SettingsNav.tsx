@@ -35,7 +35,7 @@ export function PlaceBadge({ place, size }: { place: Pick<SettingsPlace, "kind" 
     <span aria-hidden="true" data-place-badge={place.kind}
       className="grid shrink-0 place-items-center bg-ink/[0.06] font-semibold leading-none text-ink-secondary shadow-[inset_0_0_0_0.5px_var(--settings-edge)]"
       style={{ width: size, height: size, borderRadius: Math.round(size * 0.3), fontSize: Math.max(7, Math.round(size * 0.4)) }}>
-      {place.kind === "computer" && !place.named ? <Laptop size={glyph} strokeWidth={1.75} /> : placeInitials(place.name)}
+      {place.kind === "computer" && !place.named ? <Laptop size={glyph} /> : placeInitials(place.name)}
     </span>
   );
 }
@@ -107,7 +107,7 @@ function PageItem({ page, label, current, dot, onOpen }: { page: SettingsPage; l
     <button type="button" data-settings-page={page.id} data-settings-section={page.id} aria-current={current ? "page" : undefined} onClick={onOpen}
       className={cn(NAV_ITEM, current ? "isolate font-medium" : "hover:bg-menu-hover")}>
       {current && <span aria-hidden="true" data-settings-indicator="" className="pointer-events-none absolute inset-0 -z-10 rounded-[inherit] bg-menu-active" />}
-      <span className="flex w-6 shrink-0 justify-center">{Icon && <Icon size={16} strokeWidth={1.75} aria-hidden="true" className={current ? "text-ink" : "text-ink-secondary"} />}</span>
+      <span className="flex w-6 shrink-0 justify-center">{Icon && <Icon size={16} aria-hidden="true" className={current ? "text-ink" : "text-ink-secondary"} />}</span>
       <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-hidden" title={label}>
         <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap [grid-area:1/1]">{label}</span>
         <span aria-hidden="true" className="invisible h-0 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-medium [grid-area:1/1]">{label}</span>
@@ -202,7 +202,7 @@ export function SettingsNav({ ctx, place, pages, current, query, hits, keyHits, 
                 {group.map((page) => narrow ? (
                   <button key={page.id} type="button" data-settings-page={page.id} data-settings-section={page.id} onClick={() => onOpen(page.id)}
                     className="flex h-11 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-[14px] leading-5 text-ink hover:bg-menu-hover">
-                    <span className="flex w-6 shrink-0 justify-center">{page.icon && <page.icon size={16} strokeWidth={1.75} aria-hidden="true" className="text-ink-secondary" />}</span>
+                    <span className="flex w-6 shrink-0 justify-center">{page.icon && <page.icon size={16} aria-hidden="true" className="text-ink-secondary" />}</span>
                     <span className="min-w-0 flex-1 truncate">{pageLabel(page, place, ctx.desktop)}</span>
                     {dot(page.id) && <span aria-hidden="true" className={cn("size-1.5 rounded-full", dot(page.id) === "success" ? "bg-success" : "bg-warning")} />}
                     <ChevronRight size={14} aria-hidden="true" className="text-ink-tertiary rtl:-scale-x-100" />
@@ -218,7 +218,7 @@ export function SettingsNav({ ctx, place, pages, current, query, hits, keyHits, 
       {!SIMPLE_ONLY && onView && (
         <div className="shrink-0 px-3 py-2 shadow-[inset_0_0.5px_0_var(--settings-edge)]">
           <button type="button" data-settings-view-link="" className={cn(NAV_ITEM, "min-h-10 hover:bg-menu-hover")} onClick={onView}>
-            <PanelsTopLeft size={16} strokeWidth={1.75} aria-hidden="true" className="mx-1 shrink-0 text-ink-secondary" />
+            <PanelsTopLeft size={16} aria-hidden="true" className="mx-1 shrink-0 text-ink-secondary" />
             <span className="min-w-0 flex-1 truncate">{interfaceModeTitle()}</span>
             <span className="max-w-1/2 truncate text-[12px] text-ink-secondary">{modeName(mode)}</span>
             <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />
@@ -287,7 +287,7 @@ function HitRow({ ctx, place, hit, query, onHit }: { ctx: SettingsContext; place
   return (
     <button type="button" data-settings-hit={entry.id} onClick={() => onHit(hit)} title={full ? `${label} · ${full}` : label}
       className="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
-      <span className="flex h-5 w-6 shrink-0 items-center justify-center text-ink-secondary">{Icon && <Icon size={16} strokeWidth={1.75} aria-hidden="true" />}</span>
+      <span className="flex h-5 w-6 shrink-0 items-center justify-center text-ink-secondary">{Icon && <Icon size={16} aria-hidden="true" />}</span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span data-settings-hit-title="" className="line-clamp-2 text-[13px] leading-5 text-ink [overflow-wrap:anywhere]">{highlight(label, query)}</span>
         {(where || tag) && (

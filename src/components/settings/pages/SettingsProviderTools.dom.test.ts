@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import type { EngineLimit } from "@/lib/limit-resets";
 import type { InstanceInfo } from "@/state/store";
+import { SettingsProviderMark } from "../SettingsProviderMark";
 import { AddProvider, weeklyUsage } from "./SettingsProviderTools";
 import { readyProviders } from "./settings-providers";
 
@@ -66,6 +67,15 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("keeps an explicit provider icon when a native brand mark is available", async () => {
+  const provider = instance("Claude", false);
+  provider.icon = { kind: "preset", preset: "azure" };
+  root = createRoot(host);
+  await act(async () => root!.render(createElement(SettingsProviderMark, { instance: provider })));
+  expect(host.querySelector("img[data-brand-mark]")).toBeNull();
+  expect(host.querySelector("svg")).toBeTruthy();
+});
+
 it("opens setup only for the selected provider and lets Escape dismiss the picker", async () => {
   const providers = [instance("Claude", false), instance("Codex", false, "codex")];
   const onPick = vi.fn();
@@ -83,6 +93,7 @@ it("opens setup only for the selected provider and lets Escape dismiss the picke
   await act(async () => open.click());
   const choose = document.querySelectorAll<HTMLButtonElement>("[data-settings-dialog] [data-settings-rows] > button");
   expect(choose).toHaveLength(2);
+  expect([...choose].map((row) => row.querySelector("img")?.dataset.brandMark)).toEqual(["claude", "codex"]);
   await act(async () => choose[1]!.click());
   expect(onPick).toHaveBeenCalledWith(providers[1]);
   expect(document.querySelector("[data-settings-dialog]")).toBeNull();

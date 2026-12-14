@@ -4301,7 +4301,13 @@
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "onboarding.tour.done": "771e7728512a2a38b24fc6d88f72ddc2adf0a072b23b4570ccc7828da3a88a1b",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305",
+      "settings.chatWidth.title": "79e072027e0a723731534a6efa653598eab2355ff38c8a4ae22da8feff8cc7de",
+      "settings.font.title": "ad55b73eb9e0ae7e86043bcda1d94e9f94cd1aab0f48c47974e377f333aab507",
+      "planUsage.used": "f94d94cee8ff4aab5198d7c2279e509de2d0a25ccc502a3064aeb27002fff86f",
+      "remote.client.server.option": "509ee73650b18afd98b2a9fe65b565613effa8c714a7f3a753436decc16cdc13"
     },
     "es": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -10954,7 +10960,9 @@
       "chat.error.raiseSpendLimitAdvanced": "d74ac60550d6aaa9438dbc0062b8aba86ca6da7246798ae0a25eb79fb6a7b976",
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305"
     },
     "fr": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -15000,7 +15008,13 @@
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "onboarding.tour.done": "771e7728512a2a38b24fc6d88f72ddc2adf0a072b23b4570ccc7828da3a88a1b",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305",
+      "settings.chatWidth.title": "79e072027e0a723731534a6efa653598eab2355ff38c8a4ae22da8feff8cc7de",
+      "settings.font.title": "ad55b73eb9e0ae7e86043bcda1d94e9f94cd1aab0f48c47974e377f333aab507",
+      "planUsage.used": "f94d94cee8ff4aab5198d7c2279e509de2d0a25ccc502a3064aeb27002fff86f",
+      "remote.client.server.option": "509ee73650b18afd98b2a9fe65b565613effa8c714a7f3a753436decc16cdc13"
     },
     "hi": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -18926,7 +18940,13 @@
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "onboarding.tour.done": "771e7728512a2a38b24fc6d88f72ddc2adf0a072b23b4570ccc7828da3a88a1b",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305",
+      "settings.chatWidth.title": "79e072027e0a723731534a6efa653598eab2355ff38c8a4ae22da8feff8cc7de",
+      "settings.font.title": "ad55b73eb9e0ae7e86043bcda1d94e9f94cd1aab0f48c47974e377f333aab507",
+      "planUsage.used": "f94d94cee8ff4aab5198d7c2279e509de2d0a25ccc502a3064aeb27002fff86f",
+      "remote.client.server.option": "509ee73650b18afd98b2a9fe65b565613effa8c714a7f3a753436decc16cdc13"
     },
     "ja": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
@@ -65435,7 +65455,12 @@
       "chat.error.raiseSpendLimitAdvanced": "d74ac60550d6aaa9438dbc0062b8aba86ca6da7246798ae0a25eb79fb6a7b976",
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305",
+      "settings.chatWidth.title": "79e072027e0a723731534a6efa653598eab2355ff38c8a4ae22da8feff8cc7de",
+      "settings.font.title": "ad55b73eb9e0ae7e86043bcda1d94e9f94cd1aab0f48c47974e377f333aab507",
+      "planUsage.used": "f94d94cee8ff4aab5198d7c2279e509de2d0a25ccc502a3064aeb27002fff86f"
     },
     "vi": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -71592,7 +71617,9 @@
       "chat.error.raiseSpendLimitAdvanced": "d74ac60550d6aaa9438dbc0062b8aba86ca6da7246798ae0a25eb79fb6a7b976",
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305"
     },
     "tr": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -77749,7 +77776,9 @@
       "chat.error.raiseSpendLimitAdvanced": "d74ac60550d6aaa9438dbc0062b8aba86ca6da7246798ae0a25eb79fb6a7b976",
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305"
     },
     "pl": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -85039,7 +85068,9 @@
       "chat.error.raiseSpendLimitAdvanced": "d74ac60550d6aaa9438dbc0062b8aba86ca6da7246798ae0a25eb79fb6a7b976",
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305"
     },
     "ru": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -92378,7 +92409,9 @@
       "chat.error.raiseSpendLimitAdvanced": "d74ac60550d6aaa9438dbc0062b8aba86ca6da7246798ae0a25eb79fb6a7b976",
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305"
     },
     "it": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -99536,7 +99569,10 @@
       "releaseNotes.items.hideThisComputer.body": "e490adc137693b8a145de09e5f85e1677352aca71b81e5e4187f57ba75e2f12f",
       "onboarding.tour.done": "771e7728512a2a38b24fc6d88f72ddc2adf0a072b23b4570ccc7828da3a88a1b",
       "native.lend.own.detail": "b9166561ade114ea6d5c14eb559c6e4b755e987f3cbf89e1a2c1976523f814f0",
-      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347"
+      "settings.remoteOnly.title": "fff05c0a6d5ed0ebf607cf5e70336adf424cd97fde995885630b15b26da83347",
+      "keys.section.ai": "2c4aed90f68a9826f821181523337dc4b77c79b0d3f4a25031ffa70c6d94a8e6",
+      "webPanels.settings.title": "74d5003f2272b7d44ba560fe2ca491eccd1f3a9a9406c3adb894332269285305",
+      "engines.cloud": "b977b950c1ae31e5aeb9ef778cc20a66fc034eb81e738e0206104b677962c465"
     },
     "ko": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",

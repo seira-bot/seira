@@ -202,6 +202,14 @@ describe("search", () => {
   it.each(["treg", "twitter"])("finds the Apps panel, where the X card holds the treg key, for “%s”", (query) => expect(find(query).map((hit) => hit.entry.id)).toContain("apps"));
   it.each(["kimi", "hidden providers", "unhide"])("puts AI › Providers first for “%s”", (query) => expect(first(query)?.id).toBe("providers"));
   it("finds AI › Providers for “cursor” beside importing from Cursor", () => expect(find("cursor").map((hit) => hit.entry.id)).toEqual(expect.arrayContaining(["providers", "ai-apps"])));
+  it("offers domain settings only to admins on a self-hosted server", () => {
+    const server = fullContext({ here: false, desktop: false });
+    expect(first("domain", server)?.anchor).toBe("address");
+    for (const ctx of [fullContext(), { ...server, admin: false }, { ...server, cloud: true }, { ...server, client: true }]) {
+      expect(find("domain", ctx)).toHaveLength(0);
+    }
+  });
+
   it("finds Activity in Data where it exists: a browser, for an admin", () => {
     expect(first("activity", PEOPLE["a team admin"])?.anchor).toBe("activity");
     expect(find("activity", fullContext()).some((hit) => hit.entry.anchor === "activity")).toBe(false);

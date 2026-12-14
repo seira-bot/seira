@@ -6156,5 +6156,7 @@
   "chat.error.raiseSpendLimitAdvanced": "Limiti artırmak için Ayarlar’ı açın ve “Harcamalar” sözcüğünü arayın.",
   "releaseNotes.items.hideThisComputer.body": "Masaüstü uygulamasında Gelişmiş görünümü açın. Ayarlar → Güncellemeler ve yardım bölümünde “Bu uygulamayı yalnızca sunucularım için kullan” seçeneğini açın. Seira yalnızca kayıtlı sunucularınızı gösterir. Bu bilgisayardaki veriler korunur.",
   "native.lend.own.detail": "Ayarlar → Güncellemeler ve yardım → Bilgisayarlarınız bölümünden botların seçtiğiniz klasörleri kullanmasına ve terminalde komut çalıştırmasına da izin verebilirsiniz. Erişimi istediğiniz zaman buradan kapatabilir veya Seira simgesinin menüsünden duraklatabilirsiniz.",
-  "settings.remoteOnly.title": "Bu uygulamayı yalnızca sunucularım için kullan"
+  "settings.remoteOnly.title": "Bu uygulamayı yalnızca sunucularım için kullan",
+  "keys.section.ai": "Yapay zekâ sağlayıcıları",
+  "webPanels.settings.title": "Sabitlenmiş paneller"
 }

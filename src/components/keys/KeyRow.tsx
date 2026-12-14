@@ -7,6 +7,7 @@ import { t } from "@/lib/i18n";
 import type { KeyResult, KeyVia } from "@/lib/analytics-allowlist";
 import { keyRemoved, keySaved, keySaveFailure, savedKeyResult } from "@/lib/product-events";
 import { BrandMark, InstanceProviderMark } from "../ProviderIcons";
+import { SettingsBrandMark } from "../settings/SettingsProviderMark";
 import { FIELD_EDGE, SettingsLook, SettingsMark } from "../SettingsPrimitives";
 import { keyEntry, keyForInstance, looksLikeOtherKey, savedState, shownKeyEntry, type KeyEntry, type KeyId, type SavedState } from "./key-catalog";
 import { checkKey, cleanKey, looksLikeKey, saveKey } from "./key-save";
@@ -17,6 +18,7 @@ const MASK = "••••••••";
 
 export function KeyMarkIcon({ entry }: { entry: KeyEntry }) {
   const { mark } = entry;
+  if ("brand" in mark && mark.brand === "gemini") return <SettingsBrandMark brand="gemini" />;
   if ("icon" in mark) {
     const Icon = mark.icon;
     return <Icon size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary transition-colors group-hover:text-ink group-focus-within:text-ink" />;

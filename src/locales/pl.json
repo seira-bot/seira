@@ -7289,5 +7289,7 @@
   "chat.error.raiseSpendLimitAdvanced": "Aby zwiększyć limit, otwórz ustawienia i wyszukaj „Wydatki”.",
   "releaseNotes.items.hideThisComputer.body": "W aplikacji na komputer włącz widok „Zaawansowany”. W menu Ustawienia → Aktualizacje i pomoc włącz opcję „Używaj tej aplikacji tylko do obsługi moich serwerów”. Seira pokaże tylko zapisane serwery. Dane na tym komputerze pozostaną bez zmian.",
   "native.lend.own.detail": "W menu Ustawienia → Aktualizacje i pomoc → Twoje komputery możesz też pozwolić botom korzystać z wybranych folderów i wykonywać polecenia w terminalu. W tym samym miejscu możesz w każdej chwili wyłączyć dostęp. Możesz go też wstrzymać w menu ikony Seira.",
-  "settings.remoteOnly.title": "Używaj tej aplikacji tylko do obsługi moich serwerów"
+  "settings.remoteOnly.title": "Używaj tej aplikacji tylko do obsługi moich serwerów",
+  "keys.section.ai": "Dostawcy AI",
+  "webPanels.settings.title": "Przypięte panele"
 }

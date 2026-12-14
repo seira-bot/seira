@@ -42,7 +42,7 @@ import { ThreadConcurrencySettings } from "../../ThreadConcurrencySettings";
 import { usePhonePlaceState } from "../phone-status";
 import { KeysPage } from "../../keys/KeysPage";
 import { BrowserProfilesRow, ExperimentalFeaturesRow, NewBotEffortRow } from "../../AppSettingsRows";
-import { InstanceProviderMark } from "../../ProviderIcons";
+import { SettingsProviderMark } from "../SettingsProviderMark";
 import { pageById } from "../settings-index";
 import { SettingsPlaceSummary } from "./SettingsPlaceSummary";
 import { readyProviders } from "./settings-providers";
@@ -101,7 +101,7 @@ export function OverviewPage() {
         {pageById("ai").when(ctx) && <SettingsLinkRow title={t("keys.section.ai")} leading={<Sparkles size={16} aria-hidden="true" />}
           onClick={() => go("ai", "providers")} data={{ "data-glance": "ai" }}
           badge={providers.length > 0 && <span aria-hidden="true" className="me-2 hidden items-center gap-2 @min-[460px]/rows:flex">
-            {providers.slice(0, 5).map((instance) => <InstanceProviderMark key={instance.instanceId} instance={instance} size={16} />)}
+            {providers.slice(0, 5).map((instance) => <SettingsProviderMark key={instance.instanceId} instance={instance} size={16} />)}
           </span>}
           value={ctx.admin ? providers.length ? t("settings.glance.aiReady", { count: providers.length }) : t("settings.glance.aiStart") : t("settings.glance.aiAdmin")} />}
         {ctx.advanced && <SettingsLinkRow title={t("settings.glance.apps")} leading={<Puzzle size={16} aria-hidden="true" />} external
@@ -113,7 +113,7 @@ export function OverviewPage() {
       <SettingsRows icons><PlaceLookRows /><DefaultBotSidebarRow simple /></SettingsRows>
     </SettingsGroup>
     {ctx.desktop && ctx.cloud && team && team.cloudPage && <div data-settings-block="people-and-plan"><TeamPeopleCard team={team} admin={ctx.admin} owner={teamOwner} /></div>}
-    {place.kind === "server" && !ctx.client && (ctx.advanced || anchor === "address") && <CustomDomainSettings />}
+    {place.kind === "server" && ctx.admin && !ctx.client && (ctx.advanced || anchor === "address") && <CustomDomainSettings />}
   </>;
 }
 

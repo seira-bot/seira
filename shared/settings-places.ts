@@ -14,7 +14,7 @@ export interface SettingsPlace {
 export const SETTINGS_HOW_TO_OPEN = "Settings opens from the menu under the person's name at the bottom of the sidebar (or Cmd+, on a Mac, Ctrl+, elsewhere). Overview shows the current computer, Cloud or server.";
 
 export const SETTINGS_PLACES = [
-  {"id":"page:overview","path":"Settings → Overview","words":["overview","place","status","version","domain","address","sidebar"]},
+  {"id":"page:overview","path":"Settings → Overview","words":["overview","place","status","version","sidebar"]},
   {"id":"page:phone","path":"Settings → Phone & devices","words":["phone","pair","pairing","qr","code","iphone","android","mobile","tablet","device","devices","wifi","wi-fi","anywhere","relay","remote","companion","tailscale","connect your phone","get the phone app","pair a device","this server","remote access"]},
   {"id":"page:ai","path":"Settings → AI","words":["ai","models","model providers","providers","engines","api keys","keys","key","claude","codex","openai","anthropic","ollama","lm studio","local model"]},
   {"id":"page:bots","path":"Settings → You and your bots","words":["all bots","bots","about you","about me","profile","new bots","defaults","effort","limits","rules"],"advanced":true},
@@ -41,7 +41,7 @@ export const SETTINGS_PLACES = [
   {"id":"add-always-on","path":"Settings → Phone & devices → Always-on home → Add a Mac mini or other always-on computer","words":["add a mac mini","add mac mini","add a computer","add always-on computer","mac mini","mini","home server","spare computer","move my bots"],"only":"the desktop app, on this computer's own page"},
   {"id":"other-computers","path":"Settings → Phone & devices → Your other computers","words":["tailscale","other computers","another computer","other computer","my other computer","computer","computers","laptop","desktop","mac","pc","share","tailnet","connect to a server"],"only":"the desktop app, on this computer's own page"},
   {"id":"tailscale","path":"Settings → Phone & devices → How your phone reaches this computer → More ways in","words":["tailscale","https","tailnet"],"advanced":true,"only":"the desktop app, on this computer's own page"},
-  {"id":"domain","path":"Settings → Overview → Address","words":["domain","dns","https","custom domain"],"advanced":true,"only":"a Cloud's or server's own page"},
+  {"id":"domain","path":"Settings → Overview → Address","words":["address","domain","dns","https","custom domain"],"advanced":true,"only":"a self-hosted server, for admins"},
   {"id":"sidebar-color","path":"Settings → Overview → In the sidebar → Sidebar color","words":["color","colour","tint","cloud color"]},
   {"id":"sidebar-picture","path":"Settings → Overview → In the sidebar → Sidebar picture","words":["wallpaper","background","sidebar image","picture","banner","image"]},
   {"id":"show-helper","path":"Settings → Overview → In the sidebar → Show the helper in the sidebar","words":["helper","starter","default bot"]},

@@ -103,13 +103,13 @@ describe("the Settings chat preview", () => {
     expect(dialog().getAttribute("aria-label")).toBe("Simple · Chat preview");
     expect(dialog().querySelector("[data-preview-threads]")).toBeNull();
     expect([...dialog().querySelectorAll("[data-preview-bot]")].map((button) => button.textContent)).toEqual(["Iris", "Milo", "Kiri"]);
-    expect(fixture.draws.map((draw) => draw.id).sort()).toEqual(["iris", "iris", "iris", "kiri", "milo"]);
+    await vi.waitFor(() => expect(fixture.draws.map((draw) => draw.id).sort()).toEqual(["iris", "iris", "iris", "kiri", "milo"]));
     for (const [id, model] of [["iris", "Claude · Sonnet"], ["milo", "Codex · GPT-5"], ["kiri", "Gemini · Flash"]]) {
       const tile = `[data-preview-bot=${id}]`;
       await click(tile);
       expect(find(tile).getAttribute("aria-pressed")).toBe("true");
       expect(find("[data-preview-model]").textContent).toBe(model);
-      expect(find("[data-preview-model] svg")).toBeTruthy();
+      expect(find("[data-preview-model] img").dataset.brandMark).toBe(model.split(" ")[0].toLowerCase());
       expect(find("[role=log] [data-character]").dataset.character).toBe(id);
       expect(dialog().querySelectorAll("[data-expression=happy]")).toHaveLength(0);
       await click("[data-preview-reply]");

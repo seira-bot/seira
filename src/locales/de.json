@@ -4301,5 +4301,11 @@
   "releaseNotes.items.hideThisComputer.body": "Wähle in der Desktop-App die Ansicht „Erweitert“. Aktiviere dann unter Einstellungen → Updates & Hilfe die Option „Diese App nur für meine Server verwenden“. Seira zeigt nur deine gespeicherten Server an. Die Daten auf diesem Computer bleiben erhalten.",
   "onboarding.tour.done": "Damit endet die Tour. Du bist wieder im Chat. In den Einstellungen findest du dein Smartphone, das Terminal und alles Weitere. Unter Einstellungen → Updates & Hilfe → Hilfe kannst du die Tour jederzeit wiederholen.",
   "native.lend.own.detail": "Unter Einstellungen → Updates & Hilfe → Deine Computer kannst du ihnen auch erlauben, ausgewählte Ordner zu nutzen und Befehle im Terminal auszuführen. Dort kannst du den Zugriff jederzeit deaktivieren oder über das Menü des Seira-Symbols pausieren.",
-  "settings.remoteOnly.title": "Diese App nur für meine Server verwenden"
+  "settings.remoteOnly.title": "Diese App nur für meine Server verwenden",
+  "keys.section.ai": "KI-Anbieter",
+  "webPanels.settings.title": "Angeheftete Panels",
+  "settings.chatWidth.title": "Chatbreite",
+  "settings.font.title": "Schriftart der Benutzeroberfläche",
+  "planUsage.used": "{used} % genutzt",
+  "remote.client.server.option": "Selbst gehosteter Server"
 }

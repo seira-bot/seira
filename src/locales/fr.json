@@ -4045,5 +4045,11 @@
   "releaseNotes.items.hideThisComputer.body": "Dans l’app de bureau, choisissez le mode Avancé. Dans Paramètres → Mises à jour et aide, activez ensuite « Utiliser cette app uniquement pour mes serveurs ». Seira affiche seulement les serveurs enregistrés. Les données de cet ordinateur sont conservées.",
   "onboarding.tour.done": "La visite est terminée. Vous voilà de retour dans la discussion. Vous trouverez les options du téléphone, du terminal et tout le reste dans les paramètres. Pour revoir la visite, ouvrez Paramètres → Mises à jour et aide → Aide.",
   "native.lend.own.detail": "Dans Paramètres → Mises à jour et aide → Vos ordinateurs, vous pouvez aussi les autoriser à utiliser les dossiers de votre choix et à exécuter des commandes dans un terminal. Désactivez cet accès à tout moment au même endroit ou suspendez-le depuis le menu de l’icône Seira.",
-  "settings.remoteOnly.title": "Utiliser cette application uniquement pour mes serveurs"
+  "settings.remoteOnly.title": "Utiliser cette application uniquement pour mes serveurs",
+  "keys.section.ai": "Fournisseurs d’IA",
+  "webPanels.settings.title": "Panneaux épinglés",
+  "settings.chatWidth.title": "Largeur de la discussion",
+  "settings.font.title": "Police de l’interface",
+  "planUsage.used": "{used} % utilisés",
+  "remote.client.server.option": "Serveur auto-hébergé"
 }

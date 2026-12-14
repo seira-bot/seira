@@ -13,7 +13,7 @@ import { useColorUserBubbles } from "@/lib/user-bubble-preference";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { useStore } from "@/state/store";
 import { Layer } from "../Layer";
-import { ClaudeMark, CodexMark, GeminiMark } from "../ProviderIcons";
+import { SettingsBrandMark } from "./SettingsProviderMark";
 import { PreviewPortrait, previewCharacter, type PreviewBot } from "./SettingsChatPreviewPortrait";
 import { DialogTitle } from "./SettingsDialog";
 import { pageById } from "./settings-index";
@@ -21,9 +21,9 @@ import { useSettingsShell } from "./settings-shell";
 import "./SettingsChatPreview.css";
 
 const EXAMPLES = {
-  iris: { model: "Claude · Sonnet", Mark: ClaudeMark, threads: ["calendar", "feedback"] },
-  milo: { model: "Codex · GPT-5", Mark: CodexMark, threads: ["issues", "release"] },
-  kiri: { model: "Gemini · Flash", Mark: GeminiMark, threads: ["notes", "research"] },
+  iris: { model: "Claude · Sonnet", brand: "claude", threads: ["calendar", "feedback"] },
+  milo: { model: "Codex · GPT-5", brand: "codex", threads: ["issues", "release"] },
+  kiri: { model: "Gemini · Flash", brand: "gemini", threads: ["notes", "research"] },
 } as const;
 
 type Thread = typeof EXAMPLES[PreviewBot]["threads"][number];
@@ -74,7 +74,7 @@ function Conversation({ bot, thread, simple, answered, toggle, children }: {
   const { state } = useStore();
   const { ctx } = useSettingsShell();
   const colored = useColorUserBubbles();
-  const { model, Mark } = EXAMPLES[bot];
+  const { model, brand } = EXAMPLES[bot];
   const character = previewCharacter(bot);
   const prompt = t(`settings.chatPreview.${thread}.prompt`);
   const title = t(`settings.chatPreview.${thread}.title`);
@@ -101,7 +101,7 @@ function Conversation({ bot, thread, simple, answered, toggle, children }: {
         </div>
         <div className="ms-auto flex items-center gap-2 text-[12px] text-ink-secondary" data-preview-model="">
           {pageById("ai").when(ctx)
-            ? <><span aria-hidden="true"><Mark size={16} /></span><bdi>{model}</bdi></>
+            ? <><SettingsBrandMark brand={brand} /><bdi>{model}</bdi></>
             : t("settings.chatPreview.managed")}
         </div>
       </div>

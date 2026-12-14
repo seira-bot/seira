@@ -6156,5 +6156,7 @@
   "chat.error.raiseSpendLimitAdvanced": "Mở Cài đặt, tìm “Chi tiêu” rồi tăng hạn mức chi tiêu.",
   "releaseNotes.items.hideThisComputer.body": "Trong ứng dụng máy tính, hãy bật chế độ nâng cao. Sau đó, vào Cài đặt → Cập nhật và trợ giúp rồi bật “Chỉ dùng ứng dụng này cho máy chủ của tôi”. Seira chỉ hiển thị các máy chủ đã lưu. Dữ liệu trên máy tính này vẫn được giữ nguyên.",
   "native.lend.own.detail": "Trong Cài đặt → Cập nhật và trợ giúp → Máy tính của bạn, bạn cũng có thể cho phép bot dùng các thư mục bạn chọn và chạy lệnh trong terminal. Bạn có thể tắt tính năng này ở đó bất cứ lúc nào hoặc tạm dừng từ menu của biểu tượng Seira.",
-  "settings.remoteOnly.title": "Chỉ dùng ứng dụng này cho máy chủ của tôi"
+  "settings.remoteOnly.title": "Chỉ dùng ứng dụng này cho máy chủ của tôi",
+  "keys.section.ai": "Nhà cung cấp AI",
+  "webPanels.settings.title": "Bảng đã ghim"
 }

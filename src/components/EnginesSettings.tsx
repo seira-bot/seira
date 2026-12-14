@@ -27,6 +27,7 @@ import { SettingsFoldRow, SettingsGroup, SettingsRows, StatusDot } from "./Setti
 import { OllamaModels, ollamaShortStatus } from "./OllamaStatusLine";
 import { isAddedServer } from "@/lib/openai-compat-endpoints";
 import { InstanceProviderMark } from "./ProviderIcons";
+import { SettingsProviderMark } from "./settings/SettingsProviderMark";
 import { HiddenEngines, HiddenProviderRows, useHiddenProviders } from "./HiddenProviders";
 import { AdminOnly } from "./AdminOnly";
 
@@ -426,20 +427,20 @@ function simpleStatus(instance: InstanceInfo, ready: boolean, accounts: Instance
   return { tone: null, text: `${t("settings.ai.notSetUp")} · ${needs}` };
 }
 
-function ProviderRow({ instance, accounts, title, ready, open, onToggle, compact, children, showUsage }: {
+function ProviderRow({ instance, accounts, title, ready, open, onToggle, compact, children, inSettings }: {
   instance: InstanceInfo; accounts: InstanceInfo[]; title: string; ready: boolean; open: boolean;
-  onToggle: () => void; compact: boolean; children: ReactNode; showUsage: boolean;
+  onToggle: () => void; compact: boolean; children: ReactNode; inSettings: boolean;
 }) {
   const status = simpleStatus(instance, ready, accounts);
   const action = t(open ? "common.close" : ready ? "settings.simple.ai.manage" : "settings.simple.ai.setUp");
   return <>
     <div data-simple-engine={instance.instanceId} className={cn("relative flex items-center gap-2 px-4 hover:bg-menu-hover @min-[420px]/rows:gap-3", compact && !ready && !status.tone ? "min-h-11 py-1.5" : "min-h-16 py-3")}>
-      <span className="flex size-8 shrink-0 items-center justify-center" aria-hidden="true"><InstanceProviderMark instance={instance} size={24} /></span>
+      <span className="flex size-8 shrink-0 items-center justify-center" aria-hidden="true">{inSettings ? <SettingsProviderMark instance={instance} size={24} /> : <InstanceProviderMark instance={instance} size={24} />}</span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-[14px] font-medium leading-5 text-ink">{title}</span>
         {!(compact && !ready && !status.tone) && <span title={status.text} className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}</span>}
       </span>
-      {showUsage && ready && accounts.length === 1 && <ProviderUsage instance={instance} />}
+      {inSettings && ready && accounts.length === 1 && <ProviderUsage instance={instance} />}
       <button type="button" aria-label={`${action} · ${title}`} aria-expanded={open}
         className="ui-button ui-button-md shrink-0 rounded-full after:absolute after:inset-0" onClick={onToggle}>
         {action}
@@ -479,7 +480,7 @@ function SimpleEngines({ rows, titleOf, accountsOf, isReady, renderEngine, more,
   };
   const row = (instance: InstanceInfo, compact: boolean) => {
     const open = opened === instance.instanceId;
-    return <ProviderRow key={instance.instanceId} instance={instance} accounts={accountsOf(instance)} showUsage={!accountsOnly} title={titleOf(instance)} ready={isReady(instance)} open={open} compact={compact}
+    return <ProviderRow key={instance.instanceId} instance={instance} accounts={accountsOf(instance)} inSettings={!accountsOnly} title={titleOf(instance)} ready={isReady(instance)} open={open} compact={compact}
       onToggle={() => setOpened(open ? null : instance.instanceId)}>{renderEngine(instance, true)}</ProviderRow>;
   };
   return (

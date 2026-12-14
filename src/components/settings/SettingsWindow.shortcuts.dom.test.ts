@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/state/store", () => ({
   api: vi.fn(),
-  useStore: () => ({ state: { appSettingsSection: "overview", appSettingsAnchor: null, config: {} }, dispatch: vi.fn() }),
+  useStore: () => ({ state: { bots: [], selectedId: null, appSettingsSection: "overview", appSettingsAnchor: null, config: {} }, dispatch: vi.fn() }),
 }));
 vi.mock("../Layer", () => ({ useIsTopLayer: () => () => true }));
 vi.mock("../LicenseExpiryBanner", () => ({ LicenseExpiryBanner: () => null }));
@@ -17,7 +17,7 @@ vi.mock("./inert", () => ({ useSwitchToComputer: () => ({}) }));
 vi.mock("./settings-context", () => ({ useSettingsContext: () => ({ client: false, desktop: true }), useSettingsPlace: () => ({ name: "This computer" }) }));
 vi.mock("./settings-index", () => ({
   needsAdvanced: () => false,
-  pageById: () => ({ id: "overview", owner: "app" }),
+  pageById: () => ({ id: "overview", owner: "app", when: () => true }),
   resolveSettingsTarget: () => ({ page: "overview", anchor: null }),
   searchSettings: () => [],
   visiblePages: () => [],

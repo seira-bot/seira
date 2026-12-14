@@ -423,9 +423,6 @@ export function PhoneDevicesSection({ anchor, profileEmail = "", focusRequest = 
   const [showRoutes, setShowRoutes] = useState(false);
   const [moreOpenAsked, setMoreOpen] = useState<boolean | null>(null);
   useEffect(() => {
-    if (anchor === "more-ways") setMoreOpen(true);
-  }, [anchor]);
-  useEffect(() => {
     if (!focusRequest) revealed.current = 0;
     else if (revealed.current !== focusRequest && revealPhonePairing(pairingFlow.current)) {
       revealed.current = focusRequest;
@@ -440,6 +437,9 @@ export function PhoneDevicesSection({ anchor, profileEmail = "", focusRequest = 
     resumeAsked.current = true;
     void accountAct((remote) => remote.prepare?.() ?? remote.state());
   }, [resumePaused, accountAct]);
+  useEffect(() => {
+    if (anchor === "more-ways") setMoreOpen(true);
+  }, [anchor]);
   const managedPolicy = useStore().state.config?.managedPolicy;
   const remoteBlocked = managedPolicy?.remoteAccess === false ? t("policy.remoteBlocked", { organization: managedPolicy.organizationName }) : null;
   const managedBy = managedPolicy?.remoteAccess === false ? t("policy.managedBy", { organization: managedPolicy.organizationName }) : null;
