@@ -4,6 +4,7 @@ import { EngineSetup } from "@/components/EngineSetup";
 import { engineReady } from "@/components/EngineLibrary";
 import { InstanceProviderMark } from "@/components/ProviderIcons";
 import { ModelgoOption } from "@/components/ModelgoOffer";
+import { MacAppStoreProviders } from "@/components/keys/MacAppStoreProviders";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { engineDisplayName } from "@/lib/engine-name";
@@ -84,6 +85,7 @@ export function ConnectAi({ hosted = false, tested }: { hosted?: boolean; tested
   }, [refresh]);
 
   const connected = tested && aiWorks(tested) ? tested.instance : undefined;
+  const store = state.config?.macAppStore === true;
   const backup = state.instances.find((instance) => engineReady(instance) && freeFallback(instance));
   const preparing = backup ? undefined : state.instances.find((instance) => instance.installing === true && !engineReady(instance));
   const { recommended, others } = aiChoices(state.instances.filter((instance) => instance.install && !engineReady(instance)));
@@ -128,18 +130,18 @@ export function ConnectAi({ hosted = false, tested }: { hosted?: boolean; tested
               </button>
             </div>
           )}
-          {!tested && backup && (
+          {!store && !tested && backup && (
             <p data-ai-backup className="animate-rise mb-3 text-[13px] text-ink-secondary">
               {t("onboarding.engines.freeBackup", { name: engineDisplayName(backup) })}
             </p>
           )}
-          {!tested && preparing && (
+          {!store && !tested && preparing && (
             <p data-ai-backup-installing className="animate-rise mb-3 flex items-center gap-2 text-[13px] text-ink-secondary">
               <LoaderCircle size={13} className="shrink-0 animate-spin" aria-hidden="true" />
               {t("onboarding.engines.freeBackupInstalling", { name: engineDisplayName(preparing) })}
             </p>
           )}
-          {recommended ? (
+          {store ? null : recommended ? (
             <div data-ai-recommended={recommended.instanceId} className="animate-rise w-full rounded-2xl bg-card p-4 text-left">
               <EngineSetup instance={recommended} {...setupFor(recommended)} className="border-0 bg-transparent p-0" />
             </div>
@@ -150,7 +152,8 @@ export function ConnectAi({ hosted = false, tested }: { hosted?: boolean; tested
       )}
       {failed && <p role="alert" className="mt-2 text-[13px] text-danger">{t("onboarding.engines.error")}</p>}
 
-      {(organisation || free || foldCount > 0) && (
+      {store && !hosted && <MacAppStoreProviders />}
+      {!store && (organisation || free || foldCount > 0) && (
         <div className="mt-3 w-full divide-y divide-hairline/40 overflow-hidden rounded-2xl bg-card text-left">
           {organisation && (
             <OrganisationRow

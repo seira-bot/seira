@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -14,9 +14,11 @@ it("runs a Mac App Store bot locally and retains its answer after restart withou
   const fixture = await launchVerificationServer(settings);
   const { dataDir, logPath } = fixture.info;
   const calls: Array<{ model: string; tools?: unknown }> = [];
+  let requests = 0;
   const reply = "The local bot retained this message.";
   const model = "fixture-model";
   const provider = createServer(async (req, res) => {
+    requests++;
     if (req.headers.authorization !== "Bearer synthetic-fixture-key") {
       res.writeHead(401).end();
       return;
@@ -59,18 +61,34 @@ it("runs a Mac App Store bot locally and retains its answer after restart withou
     const address = provider.address();
     if (!address || typeof address === "string") throw new Error("Missing fixture address.");
     expect(await api("GET", "/api/config")).toMatchObject({ macAppStore: true, features: { browser: false } });
-    const fleet = await api("GET", "/api/instances") as { instances: { instanceId: string }[] };
+    const fleet = await api("GET", "/api/instances") as { instances: { instanceId: string; consentUrl?: string }[] };
     expect(fleet.instances.map(item => item.instanceId).sort()).toEqual(["openai", "openaiCompat", "openrouter"]);
+    expect(fleet.instances.find(item => item.instanceId === "openaiCompat")?.consentUrl).toBeUndefined();
+    expect(fleet.instances.find(item => item.instanceId === "openai")?.consentUrl).toBe("https://api.openai.com/v1");
     for (const path of [
       "/api/instances/opencodeGo/install", "/api/browser-engine/install", "/api/cli-test",
       "/api/instances/claude/claude-update", "/api/instances/chatgpt-accounts", "/api/mcp/servers",
+      "/api/setup-import/grok/connector", "/api/share-computer/start", "/api/updates/server",
     ]) {
       expect(await api("POST", path, {}, 403)).toEqual({ error: STORE_INSTALL_REFUSAL });
     }
     expect(await api("PATCH", "/api/instances/openaiCompat", { tools: true }, 403)).toEqual({ error: STORE_INSTALL_REFUSAL });
-    await api("PATCH", "/api/config", {
-      openaiCompat: { key: "synthetic-fixture-key", url: "http://127.0.0.1:" + address.port + "/v1", model },
+    const endpoint = "http://127.0.0.1:" + address.port + "/v1";
+    const consent = "/api/instances/openaiCompat/model-consent";
+    const check = "/api/instances/openaiCompat/check";
+    await api("PATCH", "/api/config", { openaiCompat: { url: endpoint + "?token=private" } }, 400);
+    await api("PATCH", "/api/config", { openaiCompat: { key: "synthetic-fixture-key", url: endpoint, model } });
+    expect(await api("GET", "/api/instances")).toMatchObject({
+      instances: expect.arrayContaining([expect.objectContaining({ instanceId: "openaiCompat", consentUrl: endpoint })]),
     });
+    await api("POST", consent, { url: endpoint + "/other" }, 409);
+    await api("POST", "/api/keys/test", { provider: "openaiCompat" }, 403);
+    expect(await api("POST", check, {})).toMatchObject({ ok: false });
+    expect(requests).toBe(0);
+    expect(await api("POST", consent, { url: endpoint })).toEqual({ ok: true });
+    expect(readFileSync(join(dataDir, "model-consent.json"), "utf8")).not.toContain("synthetic-fixture-key");
+    await api("POST", "/api/keys/test", { provider: "openaiCompat", url: endpoint + "/other" }, 403);
+    await api("PATCH", "/api/config", { openaiCompat: { url: endpoint + "/other" } }, 409);
     await api("POST", "/api/instances/openaiCompat/refresh-models", {});
     const { bot } = await control(["new-bot", "--name", "Local API"]) as { bot: { id: string; activeTaskId: string } };
     const task = ["--bot", bot.id, "--task", bot.activeTaskId];
@@ -96,8 +114,19 @@ it("runs a Mac App Store bot locally and retains its answer after restart withou
     await expect.poll(async () => {
       try { return (await fetch(url + "/api/health")).ok; } catch { return false; }
     }, { timeout: hostTimeout(30_000), interval: 100 }).toBe(true);
-    expect(await api("GET", "/api/config")).toMatchObject({ macAppStore: true, openaiCompat: { configured: true } });
+    expect(await api("GET", "/api/config")).toMatchObject({
+      macAppStore: true, openaiCompat: { configured: true }, modelConsent: { openaiCompat: endpoint },
+    });
     expect(await history()).toMatchObject(saved);
+    await api("POST", consent, { url: null });
+    const sent = calls.length;
+    expect(await api("POST", check, {})).toMatchObject({ ok: false });
+    expect(calls).toHaveLength(sent);
+    await api("PATCH", "/api/config", { openaiCompat: { key: "" } });
+    await api("POST", consent, { url: endpoint });
+    await api("PATCH", "/api/config", { openaiCompat: { url: endpoint + "/other" } });
+    await api("PATCH", "/api/config", { openaiCompat: { url: endpoint } });
+    expect(await api("GET", "/api/config")).not.toHaveProperty("modelConsent.openaiCompat");
     expect(existsSync(fixture.fixtureDumpPath)).toBe(false);
     expect(existsSync(join(dataDir, "providers", "free-engine.json"))).toBe(false);
   } finally {

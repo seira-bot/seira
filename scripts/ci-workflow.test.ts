@@ -2278,6 +2278,7 @@ describe("Release job conditions", () => {
 describe("Release gate step", () => {
   const SHA = "0123456789abcdef0123456789abcdef01234567";
   const GATE_FLOWS: { file: string; cases: { name: string; env: Record<string, string> }[] }[] = [
+    { file: MAS, cases: [{ name: "commit", env: { VERSION: "1.0.0", GITHUB_SHA: SHA } }] },
     { file: IMAGE, cases: [{ name: "tag", env: { TAG: "v0.1.1" } }, { name: "commit", env: { TAG: "" } }] },
     { file: NPM, cases: [{ name: "tag", env: { TAG: "v0.1.1" } }] },
     { file: SNAP, cases: [{ name: "tag", env: { TAG: "v0.1.1" } }] },

@@ -8,6 +8,7 @@ import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-c
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
 import { macAppStore } from "../mac-app-store.ts";
+import { MODEL_CONSENT_REQUIRED, modelConsentGranted } from "../model-consent.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
   withOpenRouterTurns, type OpenRouterModelRow,
@@ -197,6 +198,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
 
   async create(input) {
     const { config } = input;
+    const consented = () => modelConsentGranted(input.instanceId, config.url);
     // An instance naming its own key variable reads only that one: the workspace key must not reach its host.
     const ownKeyVariable = config.apiKeyEnv !== DEFAULT_KEY_ENV;
     const savedKey =
@@ -210,7 +212,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const ollamaCandidate = config.catalog === "ollama" || (config.catalog === undefined && (onOllamaPort(config.url) || (onThisNetwork(config.url) && !config.managedModels)));
     // Another server on this network is only asked for Ollama's model list once it has answered Ollama's version route.
     const answersAsOllama = () => isOllamaServer(config) || isOllama(ollamaOrigin(config.url));
-    if (!savedKey && ollamaCandidate && !isOllamaServer(config) && await answersAsOllama()) await probeOllama(config.url, { timeoutMs: 1_500 });
+    if (!savedKey && ollamaCandidate && consented() && !isOllamaServer(config) && await answersAsOllama()) await probeOllama(config.url, { timeoutMs: 1_500 });
     const apiKey = savedKey || (ollamaCandidate && isOllamaServer(config) ? OLLAMA_PLACEHOLDER_KEY : "");
     const missingKey = !ownKeyVariable || OWN_KEY_ENVS.has(config.apiKeyEnv)
       ? "No API key — open Settings → AI → Providers."
@@ -262,7 +264,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     };
 
     const fetchModels = async () => {
-      if (!apiKey) return;
+      if (!apiKey || !consented()) return;
       if (ollamaCandidate && await listOllama()) return;
       if (config.managedModels) return;
       try {
@@ -271,6 +273,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         if (nativeUrl) {
           try {
             const native = await fetch(nativeUrl, {
+              ...(macAppStore() ? { redirect: "error" as const } : {}),
               headers: { authorization: `Bearer ${apiKey}` },
               signal: AbortSignal.timeout(8_000),
             });
@@ -298,6 +301,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           }
         }
         const response = await fetch(`${config.url}/models`, {
+          ...(macAppStore() ? { redirect: "error" as const } : {}),
           headers: { authorization: `Bearer ${apiKey}` },
           signal: AbortSignal.timeout(8_000),
         });
@@ -352,7 +356,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         catalog = { default: config.model ?? freeDefault(freeTools) ?? ordered[0].id, options: ordered };
       } catch {}
     };
-    const loading = apiKey ? Promise.all([
+    const loading = apiKey && consented() ? Promise.all([
       config.model ? null : freeTier().then((free) => {
         if (free && catalog === seeded) catalog = freeFallbackCatalog(seeded);
       }),
@@ -384,8 +388,9 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       refreshModels: fetchModels,
       imageInput: (model) => fact(model)?.vision ?? true,
       toolUse: (model) => fact(model)?.tools ?? true,
-      ...(ollamaCandidate ? {
+      ...(ollamaCandidate || macAppStore() ? {
         serverUnavailable: async () => {
+          if (!consented()) return { reason: MODEL_CONSENT_REQUIRED };
           if (!isOllamaServer(config)) return null;
           const status = await checkOllama();
           const reason = ollamaUnavailable(status, config.catalog === "ollama");

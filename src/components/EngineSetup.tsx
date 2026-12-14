@@ -493,9 +493,9 @@ function GrokKeyInstead({ className, unframed }: { className?: string; unframed:
 }
 
 function ApiKeyEngineSetup({ instance, className, unframed, configured = false }: { instance: InstanceInfo; className?: string; unframed: boolean; configured?: boolean }) {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const remote = window.ogb?.remoteClient?.active === true;
-  const inline = remote ? undefined : inlineKey(instance);
+  const inline = remote || state.config?.macAppStore ? undefined : inlineKey(instance);
   const copy = configured
     ? { title: "engineSetup.apiKey.configuredTitle", description: remote ? "engineSetup.apiKey.configuredRemote" : inline ? null : "engineSetup.apiKey.configuredDescription", action: "engineSetup.apiKey.change" } as const
     : { title: "engineSetup.apiKey.title", description: remote ? "engineSetup.apiKey.remote" : inline ? "engineSetup.apiKey.inline" : "engineSetup.apiKey.description", action: "engineSetup.apiKey.open" } as const;
@@ -614,7 +614,7 @@ export function EngineSetup({
     );
   }
 
-  if (apiKeySetup(instance)) {
+  if (state.config?.macAppStore || apiKeySetup(instance)) {
     return <ApiKeyEngineSetup instance={instance} className={className} unframed={unframed} />;
   }
 

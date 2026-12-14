@@ -14,12 +14,14 @@ function run(tool, args, input) {
 }
 
 function plist(data, key) {
-  const flags = key ? ["-extract", key, "json"] : ["-convert", "json"];
-  return JSON.parse(run("plutil", [...flags, "-o", "-", "-"], data).stdout);
+  const scalar = key && key !== "Entitlements";
+  const flags = key ? ["-extract", key, scalar ? "raw" : "json"] : ["-convert", "json"];
+  const output = run("plutil", [...flags, "-o", "-", "-"], data).stdout.toString();
+  return scalar ? output.trim() : JSON.parse(output);
 }
 
 function signature(file, arch) {
-  const result = run("codesign", ["--display", "--verbose=4", "--architecture", arch, "--entitlements", "-", file]);
+  const result = run("codesign", ["--display", "--verbose=4", "--architecture", arch, "--entitlements", "-", "--xml", file]);
   return { rights: plist(result.stdout), details: result.stderr.toString() };
 }
 

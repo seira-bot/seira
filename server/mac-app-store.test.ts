@@ -11,7 +11,9 @@ import { freeEngineInstallEnabled } from "./free-engine.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
 import { lanUrl, listenHost } from "./lan-address.ts";
 import { STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
+import { modelConsentGranted, safeModelUrl } from "./model-consent.ts";
 import { execCli, spawnCli } from "./procs.ts";
+import { desktopShared } from "./share-computer.ts";
 import { STANDALONE_RELEASES } from "./standalone-releases.ts";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -22,6 +24,14 @@ describe("Mac App Store desktop", () => {
     expect(instanceConfigs({})).toHaveProperty("codex");
     expect(builtInBrowserEnabled({})).toBe(true);
     expect(freeEngineInstallEnabled({ SEIRA_FREE_ENGINE: "1" })).toBe(true);
+    expect(modelConsentGranted("openai", "https://api.openai.com/v1")).toBe(true);
+  });
+
+  it("excludes credentials, query strings and fragments from provider consent", () => {
+    expect(safeModelUrl("https://models.example.com/v1/")).toBe("https://models.example.com/v1");
+    for (const url of ["https://user:pass@models.example.com", "https://models.example.com?key=private", "https://models.example.com/#token", "file:///models"]) {
+      expect(safeModelUrl(url)).toBeUndefined();
+    }
   });
 
   it("uses only the built-in API driver even when a workspace supplies a CLI", async () => {
@@ -47,9 +57,9 @@ describe("Mac App Store desktop", () => {
     const release = STANDALONE_RELEASES[0]!;
     expect(serverInstallFor({ standalone: release }, true)).toBeNull();
     await expect(installStandaloneEngine(release, { fetchImpl: download })).rejects.toThrow(STORE_INSTALL_REFUSAL);
-    await expect(installNpmEngine("fixture")).rejects.toThrow(STORE_INSTALL_REFUSAL);
+    await expect(installNpmEngine("fixture", { freeBytes: () => 0 })).rejects.toThrow(STORE_INSTALL_REFUSAL);
     expect(antigravityManagedInstallAvailable()).toBe(false);
-    await expect(installAntigravityRuntime()).rejects.toThrow(STORE_INSTALL_REFUSAL);
+    await expect(installAntigravityRuntime({ fetchImpl: download })).rejects.toThrow(STORE_INSTALL_REFUSAL);
     await expect(installAgentBrowserBinary({ fetchImpl: download })).rejects.toThrow(STORE_INSTALL_REFUSAL);
     expect(chromeForTestingPin("darwin", "arm64")).toBeNull();
     const pin = { version: "1", platform: "mac-arm64", bytes: 1, sha256: "a".repeat(64) };
@@ -63,6 +73,7 @@ describe("Mac App Store desktop", () => {
     const cfg = { features: { browser: true, sharedComputers: true }, mcpServers: { local: { command: "fixture", enabled: true } } };
     expect(builtInBrowserEnabled(cfg)).toBe(false);
     expect(sharedComputersEnabled(cfg)).toBe(false);
+    expect(desktopShared(true, { shareComputer: { enabled: true } })).toBe(false);
     expect(ownerLendingEnabled(cfg)).toBe(false);
     expect(customMcpServers(cfg)).toEqual({});
     expect(resolveAgentBrowserBinary({ exists: () => true })).toBeNull();

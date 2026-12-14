@@ -11,6 +11,7 @@ import { aiChoices, aiWorks, welcomeChoices } from "@/lib/onboarding";
 import { useStore, type InstanceInfo } from "@/state/store";
 import { freeFallback } from "../../../shared/ai-ranking";
 import { ConnectAiDialog } from "./ConnectAi";
+import { authorizedModels } from "../keys/MacAppStoreProviders";
 import { PILL, SignInPill, useSignInPill } from "./SignInPill";
 import { canRun, useWelcomeAi } from "./welcome-ai";
 import { WelcomeChoices } from "./WelcomeChoices";
@@ -61,7 +62,7 @@ export function MeetScreen({ hosted, onNext }: { hosted: boolean; onNext: () => 
   const { state } = useStore();
   const reduced = usePrefersReducedMotion();
   // An AI counts once it answered a test message (or cannot be sent one); OpenCode's free model never does: it is a choice below instead.
-  const tested = useWelcomeAi(state.instances, !hosted);
+  const tested = useWelcomeAi(authorizedModels(state.instances, state.config), !hosted);
   const ready = aiWorks(tested);
   const known = state.instances.length > 0;
   const [asking, setAsking] = useState(false);
@@ -69,10 +70,11 @@ export function MeetScreen({ hosted, onNext }: { hosted: boolean; onNext: () => 
     if (!hosted && known && !ready && tested?.state !== "testing") setAsking(true);
   }, [hosted, known, ready, tested?.state]);
   const { recommended } = aiChoices(state.instances.filter((instance) => instance.install && !engineReady(instance)));
-  const choices = welcomeChoices(state.instances);
+  const store = state.config?.macAppStore === true;
+  const choices = store ? [] : welcomeChoices(state.instances);
   const [picked, setPicked] = useState<string | null>(null);
   const selected = choices.find((choice) => choice.instanceId === picked) ?? choices[0];
-  const target = selected ?? recommended;
+  const target = store ? undefined : selected ?? recommended;
   const pill = useSignInPill(target);
   const [dialog, setDialog] = useState(false);
 
@@ -132,8 +134,8 @@ export function MeetScreen({ hosted, onNext }: { hosted: boolean; onNext: () => 
         )}
         {signingIn && (
           <p className="mt-3 text-[13px] leading-[18px] text-ink-secondary">
-            <button type="button" onClick={() => setDialog(true)} className="rounded transition-colors hover:text-ink">{t("onboarding.meet.otherWays")}</button>
-            <span aria-hidden="true"> · </span>
+            {!store && <><button type="button" onClick={() => setDialog(true)} className="rounded transition-colors hover:text-ink">{t("onboarding.meet.otherWays")}</button>
+            <span aria-hidden="true"> · </span></>}
             <button type="button" data-welcome-later="" onClick={onNext} className="rounded transition-colors hover:text-ink">{t("onboarding.meet.setupLater")}</button>
           </p>
         )}

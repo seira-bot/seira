@@ -39,6 +39,7 @@ jobs:
           package-manager-cache: false
       - name: Check the release commit
         id: gate
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_HUMAN_REVIEWERS: ${{ vars.RELEASE_HUMAN_REVIEWERS }}

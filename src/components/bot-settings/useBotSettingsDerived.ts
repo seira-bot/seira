@@ -89,6 +89,7 @@ export function useBotSettingsDerived(bot: Bot) {
 
   return {
     patch,
+    ...(state.config?.macAppStore ? { macAppStore: true } : {}),
     engine,
     approvalMode,
     trustedModesAvailable,

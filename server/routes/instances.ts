@@ -30,7 +30,8 @@ import {
 } from "../claude-bedrock.ts";
 import { updateClaudeCli } from "../claude-update.ts";
 import { macAppStore, STORE_INSTALL_REFUSAL } from "../mac-app-store.ts";
-import { persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
+import { modelConsentGranted, modelConsentUrl, setModelConsent } from "../model-consent.ts";
+import { instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
 import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
 import type { InstanceConfigMap, ModelSelection, ProviderInstance } from "../contracts.ts";
@@ -130,6 +131,30 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   // One updater per executable: Claude instances can share an install, and two self-updates would race its files.
   const claudeUpdatesInFlight = new Set<string>();
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
+    const consent = macAppStore() && method === "POST" && /^\/api\/instances\/([\w.-]+)\/model-consent$/.exec(path);
+    if (consent) {
+      if (auth.kind !== "loopback" || auth.trust === "service" || auth.companionDevice || isProxied(req)) {
+        return json(res, 403, { error: "Only the owner on this Mac can change provider consent." });
+      }
+      if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+        return json(res, 415, { error: "Send a JSON request." });
+      }
+      const body = await readBody(req, 4096);
+      if (!body || Object.keys(body).length !== 1 || (body.url !== null && typeof body.url !== "string")) {
+        return json(res, 400, { error: "Send the provider address or null." });
+      }
+      if (providerConfigBusy.get()) return json(res, 409, { error: "Provider settings are changing." });
+      const id = consent[1];
+      const configs = instanceConfigs(cfg);
+      if (!Object.hasOwn(configs, id)) return json(res, 404, { error: "Unknown provider." });
+      if (body.url !== null && body.url !== modelConsentUrl(configs[id])) {
+        return json(res, 409, { error: "Check the provider address and confirm again." });
+      }
+      setModelConsent(id, body.url);
+      registry.forgetSnapshots();
+      broadcast({ kind: "config", ...configStatus() });
+      return json(res, 200, { ok: true });
+    }
     if (method === "GET" && path === "/api/instances/hidden") {
       const hidden = Object.entries(persistableInstanceConfigs(cfg)).filter(([, entry]) => entry.hidden === true);
       return json(res, 200, { instances: hidden.map(([instanceId, entry]) => ({ instanceId, driverKind: entry.driver, displayName: entry.displayName ?? BUILT_IN_DRIVERS.find((driver) => driver.driverKind === entry.driver)?.metadata.displayName ?? instanceId, ...instanceIcon(entry) })) });
@@ -567,7 +592,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           }
         }
         await persistProviderInstance(instanceId, instances);
-        if (!detect) return json(res, 200, body.hidden === undefined ? { instances: await describeInstances() } : await describeInstanceLists());
+        if (!detect || !modelConsentGranted(instanceId, detect.url)) return json(res, 200, body.hidden === undefined ? { instances: await describeInstances() } : await describeInstanceLists());
       } finally {
         providerInstancesChanging.delete(instanceId);
         providerConfigBusy.set(false);

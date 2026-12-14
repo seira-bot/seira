@@ -407,9 +407,9 @@ import { flushPendingFresh, StartFreshFailed } from "@/lib/pending-fresh";
 export { configStatusFromFrame, type ConfigStatusFrame };
 
 export type { EngineInstall } from "./engine-install";
-
 export interface InstanceInfo extends InstanceEndpointInfo {
   instanceId: string;
+  consentUrl?: string;
   driverKind: string;
   displayName: string;
   icon?: import("../../shared/provider-icon").ProviderIcon; /** An OpenAI-compatible server recognised as Ollama. */ serverKind?: "ollama";

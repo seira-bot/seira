@@ -249,13 +249,13 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
       </Card>
 
       <Card anchor="uses">
-        <NavRow
+        {!state.config?.macAppStore && <NavRow
           data-panel-page="apps"
           icon={AppWindow}
           title={t("botPanel.appsRow")}
           value={enabledApps.length > 0 ? enabledApps.join(", ") : t("botPanel.appsNoneYet")}
           onClick={() => onOpen?.("apps")}
-        />
+        />}
         <label data-panel-row="job" className={cn(rowCls, "cursor-text")}>
           <RowIcon icon={Tag} />
           <span className="shrink-0 text-[14px] font-medium text-ink">{t("botSettings.simple.job")}</span>

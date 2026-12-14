@@ -89,6 +89,15 @@ export function botsUsingService(bots: Bot[], instances: InstanceInfo[], slug: s
 
 export function PluginsPanel() {
   const { state, dispatch } = useStore();
+  const blocked = state.config?.macAppStore;
+  useEffect(() => {
+    if (blocked) dispatch({ type: "togglePlugins", open: false });
+  }, [blocked, dispatch]);
+  return blocked ? null : <AvailablePlugins />;
+}
+
+function AvailablePlugins() {
+  const { state, dispatch } = useStore();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const dialogRef = useRef<HTMLDivElement>(null);
   const surface = state.pluginsSurface;
