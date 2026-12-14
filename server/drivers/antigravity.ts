@@ -34,6 +34,7 @@ import {
   validateAntigravityRuntime,
   verifyAntigravityBrowserHelper,
 } from "./antigravity-acp.ts";
+import { antigravityFailedMcpServer } from "./antigravity-mcp.ts";
 import { antigravityInvalidToolHistory, antigravityLimitFacts, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
 import {
@@ -175,6 +176,7 @@ const support: AcpSupport = {
     watchAntigravityAccountRuntime(antigravityTokenPath(instanceId), new Promise<void>((resolve) => { child.once("close", () => resolve()); }));
   },
   sessionSetupParams: antigravitySessionSetup,
+  failedMcpServer: antigravityFailedMcpServer,
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
   clientInfo: (instanceId) => antigravityClientInfo(launchedVersions.get(instanceId)),

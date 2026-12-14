@@ -4,16 +4,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { brokerRemoteMcp, forgetBrokeredMcp, mcpReconnectLine, retryBrokeredMcp } from "../bot-box/broker-mcp.ts";
 import type { AppConfig } from "../config.ts";
+import type { RuntimeEvent } from "../contracts.ts";
 import { mcpServerConfigHash } from "../mcp-app-catalog.ts";
 import { McpOAuthManager } from "../mcp-oauth.ts";
 import { providerToolAllowKey } from "../provider-tool-allow.ts";
+import "../server-line-packs.ts";
+import { setConversationLanguage } from "../server-lines.ts";
 import { VaultStore } from "../vault-store.ts";
 import { createMcpKeys } from "../vault/mcp-keys.ts";
 import { claimedNotice, createMcpServersHost, startCheckTimeout } from "./mcp-servers-host.ts";
 
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  forgetBrokeredMcp();
+  setConversationLanguage(() => undefined);
+});
 
 const IRIS = { id: "iris", name: "Iris" }, PAUL = { id: "paul", name: "Paul" }, ROSA = { id: "rosa", name: "Rosa", mcpServers: [] as string[] };
 const NOTES_ONLY = { id: "nina", name: "Nina", toolScope: { allow: ["mcp:notes:*"] } }, NO_SERVERS = { id: "otto", name: "Otto" };
@@ -151,6 +159,65 @@ it("leaves servers reached by URL alone", async () => {
   cfg.mcpServers!.linear = { type: "http", url: "https://mcp.linear.app/mcp", headers: {}, enabled: true };
   host.health.changed("linear");
   expect(host.mounted(PAUL).linear).toEqual({ type: "http", url: "https://mcp.linear.app/mcp", headers: {} });
+});
+
+function session(provider: string, ...mcpFailed: string[]): Extract<RuntimeEvent, { type: "session.started" }> {
+  return { type: "session.started", eventId: "start", threadId: "chat", createdAt: "2026-01-01T00:00:00Z", sessionId: null, provider, mcpFailed };
+}
+
+it("names the servers Antigravity skipped once in the conversation language without a broker", () => {
+  const { host } = setup({ boxed: false });
+  setConversationLanguage((threadId) => threadId === "chat" ? "de" : undefined);
+  const failed = session("antigravityAgent", "docs", "mail", "docs");
+  expect(host.sessionStarted(failed, IRIS.id)).toEqual({
+    role: "bot", kind: "activity", tool: { name: mcpReconnectLine(["docs", "mail"], "de"), ok: false },
+  });
+  expect(host.sessionStarted(session("antigravityAgent"), IRIS.id)).toBeNull();
+  expect(host.sessionStarted(session("claudeAgent", "docs"), IRIS.id)).toBeNull();
+});
+
+it.each([
+  { provider: "antigravityAgent", shown: ["docs", "mail"] },
+  { provider: "claudeAgent", shown: ["docs"] },
+])("renews the broker grant for the room speaker and emits one warning for $provider", ({ provider, shown }) => {
+  const { host } = setup();
+  const turn = { botId: IRIS.id, threadId: "chat" };
+  brokerRemoteMcp({ docs: { type: "http", url: "https://docs.example/mcp", headers: {} } }, turn, {
+    port: 18080,
+    mintForThread: ({ grants }) => ({ ...turn, grants, token: "fixture", expiresAt: Date.now() + 60_000 }),
+    touchThread: () => {},
+    revokeThread: () => {},
+    lookup: () => ({ ok: false, status: 401, error: "unknown_token" }),
+  });
+  const activity = host.sessionStarted(session(provider, "docs", "mail"), undefined, IRIS.id);
+  expect(activity?.tool).toEqual({ name: mcpReconnectLine(shown), ok: false });
+  expect(retryBrokeredMcp(turn, ["docs"])).toEqual([]);
+});
+
+it("keeps command server health checks for a direct bot without a reconnect warning", async () => {
+  const { host, started } = setup();
+  host.sessionStarted(session("antigravityAgent", "notes"), IRIS.id);
+  await host.health.settled();
+  expect(started).toEqual([]);
+  expect(host.sessionStarted(session("claudeAgent", "notes"), IRIS.id)).toBeNull();
+  await host.health.settled();
+  expect(started).toEqual(["notes:iris"]);
+});
+
+it("reads the current OAuth client only for the registered server address", () => {
+  const data = mkdtempSync(join(tmpdir(), "seira-mcp-host-"));
+  dirs.push(data);
+  const keys = createMcpKeys({ store: new VaultStore({ dataDir: data }), linked: { fresh: async () => {}, byId: () => null } });
+  const url = "https://docs.example/mcp";
+  const cfg = { mcpServers: { docs: { url, oauth: { clientId: "first" } } } } as unknown as AppConfig;
+  const host = createMcpServersHost({
+    dataDir: data, cfg: () => cfg, persist: () => {}, bots: () => [], startsServers: () => true,
+    boxed: () => false, policy: (servers) => servers, tell: () => {}, keys,
+  });
+  expect(host.oauthClient("docs", url)).toEqual({ clientId: "first" });
+  expect(host.oauthClient("docs", "https://other.example/mcp")).toBeUndefined();
+  cfg.mcpServers!.docs = { url, oauth: { clientId: "next" } };
+  expect(host.oauthClient("docs", url)).toEqual({ clientId: "next" });
 });
 
 it("a package runner's first check waits for its download; any other program's keeps the short wait", () => {

@@ -3,16 +3,19 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
+import { mcpReconnectLine, retryBrokeredMcp } from "../bot-box/broker-mcp.ts";
 import type { AppConfig } from "../config.ts";
 import { launcherOf } from "../cloud-connections.ts";
 import { customMcpServers } from "../config.ts";
-import type { McpServerSpec, StdioMcpSpec } from "../contracts.ts";
+import type { McpServerSpec, RuntimeEvent, StdioMcpSpec } from "../contracts.ts";
 import { addBotMcpServer, claimBotMcpServers, keepForBot, withoutBotMcpServers, type BotKept, type BotMcpServerAdd } from "../mcp-bot-servers.ts";
 import { MCP_RESTART_ENV } from "../mcp-app-catalog.ts";
 import { grantMover, grantServersMark, storedGrantSpec, type GrantServer } from "../mcp-grant-spec.ts";
 import { createMcpHealth, nameList, toolLabel, type McpHealthDeps } from "../mcp-health.ts";
 import { probeMcpServer } from "../mcp-probe.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type StoredStdioMcpServer } from "../mcp-registry.ts";
+import { conversationLanguage } from "../server-lines.ts";
+import type { Message } from "../store.ts";
 import type { McpKeys } from "../vault/mcp-keys.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 
@@ -148,6 +151,24 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
 
   return {
     health,
+    // Read the registered app when needed; never copy its secret into the token store.
+    oauthClient(name: string, url: string) {
+      const raw = deps.cfg().mcpServers?.[name];
+      const parsed = raw === undefined ? null : parseStoredMcpServer(name, raw);
+      if (!parsed?.ok || !isRemoteMcpServer(parsed.server) || parsed.server.url !== url || !parsed.server.oauth) return undefined;
+      return deps.keys?.oauthClient(name, parsed.server.oauth);
+    },
+    sessionStarted(event: Extract<RuntimeEvent, { type: "session.started" }>, botId?: string, speakerId?: string): Omit<Message, "id" | "at"> | null {
+      const owner = botId ?? speakerId;
+      if (!owner || !event.mcpFailed?.length) return null;
+      const urlOnly = event.provider === "antigravityAgent";
+      if (botId && !urlOnly) health.engineFailed(botId, event.mcpFailed);
+      const brokered = retryBrokeredMcp({ botId: owner, threadId: event.threadId }, event.mcpFailed);
+      const names = urlOnly ? [...new Set(event.mcpFailed)] : brokered;
+      if (!names.length) return null;
+      const name = mcpReconnectLine(names, conversationLanguage(event.threadId));
+      return { role: "bot", kind: "activity", tool: { name, ok: false } };
+    },
     /** How Test starts a command server: as the turns of its bot, or of any bot. */
     probeAs: (server: { bot?: string }) => (server.bot ? asBot(server.bot) : {}),
     mounted,

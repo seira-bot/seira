@@ -14,6 +14,8 @@ export const isAccountError = (code: ProviderErrorCode | undefined): code is Acc
   code !== undefined && ACCOUNT_ERROR_CODES.has(code);
 
 export interface AcpFailureSupport {
+  /** The single MCP server the provider says prevented session setup. */
+  failedMcpServer?(error: unknown): string | undefined;
   /** Classify provider-native failures without coupling the core to messages. */
   classifyError?(error: unknown): ProviderErrorCode | undefined;
   /** A session/prompt error saying the agent never reached its model; startup recovery then holds the ACK for it. */

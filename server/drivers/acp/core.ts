@@ -27,7 +27,7 @@ import {
   classifyQuiet, describeQuiet, formatQuietLimit, quietNoticeText, lastSeenPhrase, LIMIT_WORDS, LogTail, promptIdleTimeoutMs, quietKey, quietNoticeMs, quietTickMs, quietVerdict, sampleProcessTree,
   type LogSignal, type ProcessSample, type QuietState,
 } from "./quiet-status.ts";
-import { acpMissingSession } from "./rpc-error.ts";
+import { acpSessionSetup } from "./session-setup.ts";
 import { permissionOptions } from "./permission-options.ts";
 import { readSessionReport } from "./session-reports.ts";
 import { acpTurnSteering, advertisedCommands, type AcpSteerSupport } from "./steer.ts";
@@ -1191,6 +1191,11 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             let init = session.initResult;
 
             const cursor = !turn.sessionReset && typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
+            const setup = acpSessionSetup({
+              request, support, custom: turn.integrations?.custom, key: sessionKey,
+              canRetry: () => !state.stopped && !state.settled && !state.startupActivity && !state.producedItem
+                && !state.promptSent && !session.closing && !asks.size && !current.runningTools.size,
+            });
             let promptTurn = turn;
             let rebuiltFromReplay = false;
             for (;;) {
@@ -1203,7 +1208,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               let loaded = false;
               if (cursor) {
                 try {
-                  await request(
+                  await setup.open(
                     support.resumeMethod === "resume" ? "session/resume" : "session/load",
                     { sessionId: cursor, cwd, mcpServers: support.mcpServersFromLaunch ? [] : mcpServers, ...selectionParams, ...support.sessionSetupParams?.(init) },
                     LOAD_SESSION_TIMEOUT,
@@ -1211,22 +1216,17 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                       if (result) {
                         loaded = true;
                         session.sessionId = cursor;
-                        session.sessionKey = sessionKey;
+                        session.sessionKey = setup.sessionKey;
                         receiveModelVariants(result, true);
                       }
                     },
                   );
                 } catch (error) {
-                  const classification = support.classifyError?.(error);
-                  // OpenCode sends invalidParams with only the rejected sessionId. Cursor puts the id in the
-                  // message: Invalid params: Session "<id>" not found (session/load). Other invalidParams must not
-                  // erase history.
-                  const missingSession = acpMissingSession(error, cursor);
-                  if (classification === "invalid_credentials" || classification === "inactive_subscription"
-                      || ((error as any)?.code === -32602 && !missingSession)) throw error;
+                  if (!setup.canRebuild(error, cursor)) throw error;
                 }
               }
               if (loaded) break;
+              if (setup.failed.length) throw new Error("The session could not resume after an MCP server failed.");
               if (cursor && liveSessionId === cursor) {
                 session.current = null;
                 closeSession(threadId, "reestablish");
@@ -1248,9 +1248,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 promptTurn = { ...turn, text: recovery.text };
                 rebuiltFromReplay = recovery.replayed;
               }
-              await request("session/new", { cwd, mcpServers: support.mcpServersFromLaunch ? [] : mcpServers, ...selectionParams, ...support.sessionSetupParams?.(init) }, NEW_SESSION_TIMEOUT, (result) => {
+              await setup.open("session/new", { cwd, mcpServers: support.mcpServersFromLaunch ? [] : mcpServers, ...selectionParams, ...support.sessionSetupParams?.(init) }, NEW_SESSION_TIMEOUT, (result) => {
                 session.sessionId = typeof result?.sessionId === "string" ? result.sessionId : null;
-                session.sessionKey = sessionKey;
+                session.sessionKey = setup.sessionKey;
                 receiveModelVariants(result, true);
               });
               break;
@@ -1268,6 +1268,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 sessionId,
                 model: selectedModel ?? init?._meta?.modelState?.currentModelId ?? cliTurn.model ?? null,
                 ...(rebuiltFromReplay ? { rebuilt: true } : {}),
+                ...(setup.failed.length ? { mcpFailed: setup.failed } : {}),
               });
             };
 
