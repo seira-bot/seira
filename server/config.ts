@@ -17,6 +17,7 @@ import { configBackupRefusal, configSaveRefusal, readConfigFile, writeConfigBack
 import { defaultBotThreads, MAX_CONCURRENT_BOT_THREADS } from "./bot-thread-limits.ts";
 import { anthropicKeyEnv } from "./anthropic-key-env.ts";
 import { withoutComputerEngine } from "./computer-engine-removal.ts";
+import { macAppStore, storeInstances } from "./mac-app-store.ts";
 import { newBotDefaultsSchema, type NewBotDefaults } from "./new-bot-defaults.ts";
 import { replaySettings } from "./replay-settings.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../shared/wire.ts";
@@ -652,17 +653,17 @@ export function tidyHour(cfg: AppConfig): number {
   return cfg.memory?.tidyHour ?? DEFAULT_TIDY_HOUR;
 }
 
-export function builtInBrowserEnabled(cfg: AppConfig, _env: NodeJS.ProcessEnv = process.env): boolean {
-  return cfg.features?.browser !== false;
+export function builtInBrowserEnabled(cfg: AppConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  return !macAppStore(env) && cfg.features?.browser !== false;
 }
 
 /** Security: every paired session may lend its computer only when true, because a read-only folder grant can still be escalated to a shell. */
-export function sharedComputersEnabled(cfg: AppConfig): boolean { return cfg.features?.sharedComputers === true; }
+export function sharedComputersEnabled(cfg: AppConfig): boolean { return !macAppStore() && cfg.features?.sharedComputers === true; }
 /** A self-hosted server's own admin pairings may lend their computer unless this is false (each desktop asks its person first). */
-export function ownerLendingEnabled(cfg: AppConfig): boolean { return cfg.features?.sharedComputers !== false; }
+export function ownerLendingEnabled(cfg: AppConfig): boolean { return !macAppStore() && cfg.features?.sharedComputers !== false; }
 
 export function claudeUserMcpEnabled(cfg: Pick<AppConfig, "features">): boolean {
-  return cfg.features?.claudeUserMcp === true;
+  return !macAppStore() && cfg.features?.claudeUserMcp === true;
 }
 
 export function engineLaunches(configs: InstanceConfigMap, env: Record<string, string | undefined> = process.env): Record<string, unknown> {
@@ -1057,10 +1058,7 @@ export function persistableInstanceConfigs(cfg: AppConfig): InstanceConfigMap {
   return map;
 }
 
-interface InstanceCliUpdate {
-  ok: boolean;
-  config: AppConfig;
-}
+interface InstanceCliUpdate { ok: boolean; config: AppConfig }
 
 /** Claude Code env that picks its endpoint and sign-in; an instance setting any owns its routing. */
 const CLAUDE_ROUTING_ENV = [
@@ -1212,7 +1210,7 @@ export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
       }
     }
   }
-  return map;
+  return macAppStore() ? storeInstances(map, true) : map;
 }
 
 // config.json: { "mcpServers": { "notes": { "command": "npx", "args": ["-y", "@x/notes-mcp"], "env": { "NOTES_TOKEN": "…" } },
@@ -1229,6 +1227,7 @@ function skipMcpEntry(name: string, why: string): void {
 }
 
 export function customMcpServers(cfg: AppConfig, only?: string[], botId?: string): Record<string, CustomMcpServer> {
+  if (macAppStore()) return {};
   const out: Record<string, CustomMcpServer> = {};
   for (const [name, raw] of Object.entries(cfg.mcpServers ?? {})) {
     if (only && !only.includes(name)) continue;

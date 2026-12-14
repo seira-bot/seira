@@ -24,6 +24,7 @@ function launch(executable, args, options, run = execFile) {
 
 /** Installer text is deliberately not accepted, so renderer-controlled input never becomes a process argument. */
 export async function openBlankTerminal(platform = process.platform, run = execFile) {
+  if (process.mas) return false;
   if (platform === "darwin") {
     return launch(
       "osascript",

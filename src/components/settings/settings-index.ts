@@ -12,6 +12,7 @@ export type SettingsOwner = "place" | "account" | "app";
 export interface SettingsContext {
   /** the desktop app's own window (any place in it), not a browser tab */
   desktop: boolean;
+  macAppStore?: boolean;
   /** this computer's own page */
   here: boolean;
   /** main says this page is the app's home (home:page): This computer's page, or My Cloud's own page once it is home.
@@ -69,7 +70,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     synonyms: ["ai", "models", "model providers", "providers", "engines", "api keys", "keys", "key", "claude", "codex", "openai", "anthropic", "ollama", "lm studio", "local model"] },
   { id: "bots", owner: "place", labelKey: "settings.page.bots", icon: Bot, when: advancedOnly(notClient),
     synonyms: ["all bots", "bots", "about you", "about me", "profile", "new bots", "defaults", "effort", "rules"] },
-  { id: "desktops", owner: "place", labelKey: "settings.page.desktops", icon: Monitor, when: advancedOnly(adminPage),
+  { id: "desktops", owner: "place", labelKey: "settings.page.desktops", icon: Monitor, when: advancedOnly(ctx => !ctx.macAppStore && adminPage(ctx)),
     synonyms: ["bot desktops", "computer", "desktop", "desktops", "browser", "built-in browser", "proxy", "socks5"] },
   { id: "vault", owner: "place", labelKey: "settings.section.vault", icon: LockKeyhole, when: notClient,
     synonyms: ["vault", "password", "passwords", "login", "logins", "secrets", "1password", "2fa"] },
@@ -331,6 +332,7 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
     if (value > 0) hits.push({ entry: { id: `page:${page.id}`, page: page.id, labelKey: page.labelKey }, elsewhere: false, score: value, advanced: simpleHides(page.id) || undefined });
   }
   for (const entry of SETTINGS_INDEX) {
+    if (ctx.macAppStore && ["apps", "backup-model", "routing", "images", "tool-time"].includes(entry.id)) continue;
     if (!canSearchSettingsPage(entry.page, ctx)) continue;
     const resolvedLabel = label(entry);
     const value = score(query, resolvedLabel, entry.synonyms ?? [], entry.topFor ?? []);

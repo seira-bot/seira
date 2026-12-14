@@ -346,8 +346,8 @@ export function Composer({
       : bots
           .filter((member) => member.id !== bot?.id && !member.hidden && !hiddenFromSidebar(member, viewer))
           .map((member) => ({ id: member.id, name: member.name, bot: member }));
-    return mentionChoicesForQuery([...pool, ...(group ? [] : mentionTools), ...teammateChoices(teammates.people), DEVS_CHOICE], mention.query);
-  }, [mention, dismissedAt, bots, bot?.id, group, members, teammates, viewer, mentionTools]);
+    return mentionChoicesForQuery([...pool, ...(group ? [] : mentionTools), ...teammateChoices(teammates.people), ...(state.config?.macAppStore ? [] : [DEVS_CHOICE])], mention.query);
+  }, [mention, dismissedAt, bots, bot?.id, group, members, teammates, viewer, mentionTools, state.config?.macAppStore]);
   const mentionEveryoneCount = (members ?? []).filter((member) => !member.hidden).length;
   const mentionPickerOpen = candidates.length > 0;
   const emoji = useEmojiShortcodes({ text, caret, blocked: commandPickerOpen || mentionPickerOpen, inputRef, onEdit: (next, at) => { editText(next); setCaret(at); } });
@@ -698,11 +698,11 @@ export function Composer({
   const goal = !group?.dm ? { on: effectiveChannelMode === "goal", onToggle: toggleGoal, solo: !group } : undefined;
 
   const stopControl = (card ? stoppable : busy && mayStop) && !locked && <ComposerStopButton onStop={interruptTurn} simple={card} inSlot={stopInSlot} look={slot.button} />;
-  const micControl = !locked && !busy && micReady && <ComposerMicButton recording={recording} onToggle={toggleMic} simple={card} />;
+  const micControl = !state.config?.macAppStore && !locked && !busy && micReady && <ComposerMicButton recording={recording} onToggle={toggleMic} simple={card} />;
   const slotState: SlotState = hasContent && !locked ? "send" : stopInSlot ? "stop" : "voice";
   const callFill = singleRow ? undefined : slotState === "voice" ? slot.fill : QUIET_CALL.fill;
   const callInk = slotState === "voice" ? slot.ink : QUIET_CALL.ink;
-  const callControl = callShown && (
+  const callControl = !state.config?.macAppStore && callShown && (
     <>
       {bot && !group && <CallButton bot={bot} placement="composer" fill={callFill} ink={callInk} inverse={singleRow} />}
       {group && !advanced && <GroupCallButton group={group} members={members ?? []} placement="composer" fill={singleRow ? slot.fill : callFill} ink={callInk} />}

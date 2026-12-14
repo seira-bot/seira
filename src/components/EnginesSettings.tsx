@@ -26,6 +26,7 @@ import { Select } from "./Select";
 import { SettingsFoldRow, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { OllamaModels, ollamaShortStatus } from "./OllamaStatusLine";
 import { isAddedServer } from "@/lib/openai-compat-endpoints";
+import { MacAppStoreProviders } from "./keys/MacAppStoreProviders";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { SettingsProviderMark } from "./settings/SettingsProviderMark";
 import { HiddenEngines, HiddenProviderRows, useHiddenProviders } from "./HiddenProviders";
@@ -510,6 +511,7 @@ function SimpleEngines({ rows, titleOf, accountsOf, isReady, renderEngine, more,
  * Antigravity), for an owner or admin. */
 export function AiSignInSettings() {
   const { state } = useStore();
+  if (state.config?.macAppStore) return <AdminOnly><MacAppStoreProviders /></AdminOnly>;
   const { groups, groupOf, titleOf, rows, accountsOf, isReady } = groupedAccounts(state.instances.filter((instance) => accountGroupOf(instance) !== null || (instance.driverKind === "antigravityAgent" && !instance.readOnly)));
   const renderEngine = (instance: InstanceInfo, bare = false) => {
     const group = groupOf(instance);

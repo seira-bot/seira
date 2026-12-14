@@ -24,6 +24,15 @@ const PEOPLE = {
 };
 
 describe("the pages", () => {
+  it("omits native desktop controls and app connectors for the Store server", () => {
+    const store = fullContext({ macAppStore: true });
+    expect(ids(store)).toContain("ai");
+    expect(ids(store)).not.toContain("desktops");
+    expect(find("apps", store).some(({ entry }) => entry.jump === "apps")).toBe(false);
+    expect(find("browser", store).some(({ entry }) => entry.page === "desktops")).toBe(false);
+    expect(first("api keys", store)?.page).toBe("ai");
+  });
+
   it("lists the place's pages, then Your account, then This app, in one fixed order", () => {
     expect(ids(fullContext())).toEqual([...PLACE_PAGES, "people", "account", "plan", "general", "appearance", "app"]);
   });

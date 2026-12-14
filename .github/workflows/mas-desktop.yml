@@ -1,0 +1,151 @@
+name: Seira Desktop for the Mac App Store
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The three-part Mac App Store version
+        type: string
+        required: true
+      upload:
+        description: Upload the validated package to App Store Connect
+        type: boolean
+        default: false
+      upload_target:
+        description: For upload, enter bot.seira.desktop@ followed by the Store version
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mas-desktop
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pass: ${{ steps.gate.outputs.pass }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check the release commit
+        id: gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_HUMAN_REVIEWERS: ${{ vars.RELEASE_HUMAN_REVIEWERS }}
+          VERSION: ${{ inputs.version }}
+          UPLOAD: ${{ inputs.upload }}
+          UPLOAD_TARGET: ${{ inputs.upload_target }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$UPLOAD" == true && "$UPLOAD_TARGET" != "bot.seira.desktop@$VERSION" ]]; then
+            echo "::error::Confirm the Seira Desktop bundle ID and version before upload."
+            exit 2
+          fi
+          node scripts/release-gate.mjs --sha "$GITHUB_SHA" && status=0 || status=$?
+          case "$status" in
+            0) echo "pass=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "pass=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
+  approval:
+    needs: gate
+    if: ${{ needs.gate.outputs.pass == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release-approval
+    permissions: {}
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - run: echo "The approval period has ended."
+
+  package:
+    needs: [gate, approval]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.gate.result == 'success' && (needs.gate.outputs.pass == 'true' || (needs.approval.result == 'success' && needs.approval.outputs.attempt == github.run_attempt)) }}
+    environment: release
+    # GitHub assigns a stable UDID to the Intel runner for the development profile.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    env:
+      MAS_APP_VERSION: ${{ inputs.version }}
+      MAS_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --child-concurrency=4
+      - name: Build the app and verify the official OpenCode releases for both CPUs
+        run: pnpm package:mas:prepare
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          GOMAXPROCS: 4
+      - name: Import the development identity
+        env:
+          MAS_DEV_PROFILE: ${{ secrets.MAS_DEV_PROFILE }}
+          MAS_DEV_P12: ${{ secrets.MAS_DEV_P12 }}
+          MAS_P12_PASSWORD: ${{ secrets.MAS_P12_PASSWORD }}
+        run: bash scripts/mas-keychain.sh dev
+      - name: Check the signatures and start Seira and OpenCode twice in the sandbox
+        env:
+          MAS_PROVISIONING_PROFILE: ${{ runner.temp }}/dev.provisionprofile
+        run: |
+          pnpm package:mas:dev
+          node scripts/smoke-mas.mjs
+      - name: Import the distribution identities
+        env:
+          MAS_STORE_PROFILE: ${{ secrets.MAS_STORE_PROFILE }}
+          MAS_STORE_P12: ${{ secrets.MAS_STORE_P12 }}
+          MAS_INSTALLER_P12: ${{ secrets.MAS_INSTALLER_P12 }}
+          MAS_P12_PASSWORD: ${{ secrets.MAS_P12_PASSWORD }}
+        run: bash scripts/mas-keychain.sh store
+      - name: Check the distribution signatures and the package
+        env:
+          MAS_PROVISIONING_PROFILE: ${{ runner.temp }}/store.provisionprofile
+        run: pnpm package:mas
+      - name: Remove the signing keychains
+        if: always()
+        run: bash scripts/mas-keychain.sh clean
+      - name: Validate the package with Apple before upload
+        env:
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          UPLOAD: ${{ inputs.upload }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$dir"
+          key="$dir/AuthKey_${APPLE_API_KEY_ID:?}.p8"
+          test ! -e "$key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "${APPLE_API_KEY_P8_BASE64:?}" | base64 --decode > "$key"
+          pkg="release/mas-universal/Seira-Desktop-$MAS_APP_VERSION-universal.pkg"
+          args=(-f "$pkg" -t macos --apiKey "$APPLE_API_KEY_ID" --apiIssuer "${APPLE_API_ISSUER_ID:?}")
+          xcrun altool --validate-app "${args[@]}"
+          shasum -a 256 "$pkg" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$UPLOAD" == true ]]; then
+            xcrun altool --upload-app "${args[@]}"
+          fi

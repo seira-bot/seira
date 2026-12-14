@@ -1,5 +1,6 @@
 import { callLanguage, callLanguageBase, callSpeedFor, callVoiceCapability, isCallLanguage, isCallSpeed, CALL_LANGUAGE_AUTO } from "../../shared/call-voice.ts";
 import type { AppConfig } from "../config.ts";
+import { macAppStore, STORE_SERVICE_REFUSAL } from "../mac-app-store.ts";
 import { voiceCredential } from "../included-services.ts";
 import * as chatterbox from "./chatterbox.ts";
 import * as elevenlabs from "./elevenlabs.ts";
@@ -60,6 +61,7 @@ export function voiceProvider(cfg: AppConfig): VoiceProvider {
  * @returns True if provider requirements are configured.
  */
 export function providerConfigured(cfg: AppConfig): boolean {
+  if (macAppStore()) return false;
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return Boolean(cfg.tts?.geminiKey);
   if (provider === "openai") return Boolean(cfg.openai?.key);
@@ -77,6 +79,7 @@ export function providerConfigured(cfg: AppConfig): boolean {
  * @returns True if provider has both key and configured voice.
  */
 export function voiceConfigured(cfg: AppConfig): boolean {
+  if (macAppStore()) return false;
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return Boolean(cfg.tts?.geminiKey && gemini.isSupportedVoice(cfg.tts?.voice));
   if (provider === "openai") return Boolean(cfg.openai?.key && cfg.tts?.voice);
@@ -97,6 +100,7 @@ export function voiceConfigured(cfg: AppConfig): boolean {
  * @returns True if ready to synthesize speech.
  */
 export function voiceReady(cfg: AppConfig, voiceId?: string): boolean {
+  if (macAppStore()) return false;
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return Boolean(cfg.tts?.geminiKey && gemini.isSupportedVoice(voiceId || cfg.tts?.voice));
   if (provider === "openai") return Boolean(cfg.openai?.key && (voiceId || cfg.tts?.voice));
@@ -155,6 +159,7 @@ export async function listVoices(
   run?: systemVoices.Runner,
   search?: fish.VoiceSearch,
 ): Promise<elevenlabs.Voice[]> {
+  if (macAppStore()) return [];
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return cfg.tts?.geminiKey ? gemini.listVoices() : [];
   if (provider === "openai") return cfg.openai?.key ? openai.listVoices() : [];
@@ -197,6 +202,7 @@ export async function addSharedVoice(cfg: AppConfig, publicOwnerId: string, voic
  * @returns Synthesized audio buffer or stream promise.
  */
 export function speak(cfg: AppConfig, text: string, voiceId?: string, run?: systemVoices.Runner, signal?: AbortSignal, call: SpeakCall = {}) {
+  if (macAppStore()) throw new NoVoiceConfigured("key", STORE_SERVICE_REFUSAL);
   const provider = voiceProvider(cfg);
   const speed = nativeSpeed(provider, call.speed);
   const language = call.language !== undefined && call.language !== CALL_LANGUAGE_AUTO && isCallLanguage(call.language) ? callLanguage(call.language) : undefined;

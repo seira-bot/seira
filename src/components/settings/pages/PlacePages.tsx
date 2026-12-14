@@ -41,6 +41,7 @@ import { SkillsSection } from "../../SkillsSection";
 import { ThreadConcurrencySettings } from "../../ThreadConcurrencySettings";
 import { usePhonePlaceState } from "../phone-status";
 import { KeysPage } from "../../keys/KeysPage";
+import { MacAppStoreProviders } from "../../keys/MacAppStoreProviders";
 import { BrowserProfilesRow, ExperimentalFeaturesRow, NewBotEffortRow } from "../../AppSettingsRows";
 import { SettingsProviderMark } from "../SettingsProviderMark";
 import { pageById } from "../settings-index";
@@ -171,6 +172,10 @@ export function AiPage() {
   // Advanced shows Routing and Images further down this page, so only Simple lists them under Other services, as links there.
   const exclude: KeySectionId[] = [...(anchor === "ai-keys" ? [] : ["ai" as const]), ...(ctx.advanced ? ["routing" as const, "images" as const] : [])];
   const providersRefused = useProvidersRefused();
+  if (ctx.macAppStore && !providersRefused) return <AdminOnly>
+    <SettingsGroup label={t("settings.ai.providers")} block="providers"><MacAppStoreProviders /></SettingsGroup>
+    <ModelSettings />
+  </AdminOnly>;
   return <>
     <div role="status" className="empty:sr-only">{providersRefused && <p data-admin-only className="text-[13px] text-ink-secondary">{t("settings.ai.providersAdminOnly")}</p>}</div>
     {!providersRefused && <AdminOnly>
@@ -218,7 +223,7 @@ export function BotsPage() {
     {!(ctx.team && !ctx.admin) && <AdvancedSection anchor="limits" also={["parallel", "group-turns", "tool-time", "bot-memory", "keep-warm"]}><SettingsGroup label={t("settings.simple.more.limits")} block="limits">
       <SettingsRows selectWidth={160}>
         <div data-settings-block="group-turns" className="contents"><RoomTurnTimeoutSettings /></div>
-        <div data-settings-block="tool-time" className="contents"><McpCallTimeoutSettings /></div>
+        {!ctx.macAppStore && <div data-settings-block="tool-time" className="contents"><McpCallTimeoutSettings /></div>}
         <div data-settings-block="bot-memory" className="contents"><BotMemorySettings /></div>
         <ThreadConcurrencySettings />
         <div data-settings-block="keep-warm" className="contents"><CacheKeepWarmSettings /></div>

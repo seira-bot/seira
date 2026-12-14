@@ -16,6 +16,8 @@ export interface ImageSlotStatus { provider: ImageProvider; model: string; confi
 
 /** GET /api/config — configured flags only; secrets are never echoed. */
 export interface ConfigStatus {
+  macAppStore?: true;
+  modelConsent?: Record<string, string>;
   /** The workspace's banner picture (GET /api/workspace/banner), by a version that changes with it; null without one. */
   workspaceBanner?: import("@/lib/place-banner").BannerSummary | null;
   xai?: SavedKey;

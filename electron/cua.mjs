@@ -171,6 +171,7 @@ export function resolveWindowsDriver() {
 }
 
 export function resolveDriverBinary() {
+  if (process.mas) return null;
   if (process.env.CUA_DRIVER_PATH) return process.env.CUA_DRIVER_PATH;
   if (app.isPackaged) {
     const bundled = path.join(process.resourcesPath, "cua-driver" + (process.platform === "win32" ? ".exe" : ""));
@@ -319,6 +320,7 @@ async function startEmbedded(binary, signal, ask) {
 }
 
 export async function startCua({ attempt = 0, ask = false } = {}) {
+  if (process.mas) return { mode: "unavailable", reason: "unsupported-platform" };
   if (process.platform === "linux") return (await ensureLinuxRuntime()).initialize();
   clearTimeout(retryTimer);
   retryTimer = null;
@@ -504,6 +506,7 @@ function restartCua() {
 /** The person asked for computer control: started again on macOS and Windows (the Retry button's path), turned on on
  * Linux (its Enable button's). */
 export async function requestComputerUse() {
+  if (process.mas) return { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" };
   if (process.platform === "darwin" || process.platform === "win32") return restartCua();
   if (process.platform !== "linux") return null;
   helperRestarts.reset();

@@ -8,9 +8,10 @@ import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { INSTALL_BWRAP } from "@/lib/folder-access";
 import { aiChoices, aiWorks, welcomeChoices } from "@/lib/onboarding";
-import { useStore, type InstanceInfo } from "@/state/store";
+import { useStore, type Bot, type InstanceInfo } from "@/state/store";
 import { freeFallback } from "../../../shared/ai-ranking";
 import { ConnectAiDialog } from "./ConnectAi";
+import { authorizedModels, isStoreOpenCode, storeOpenCodeReady } from "@/lib/model-consent";
 import { PILL, SignInPill, useSignInPill } from "./SignInPill";
 import { canRun, useWelcomeAi } from "./welcome-ai";
 import { WelcomeChoices } from "./WelcomeChoices";
@@ -57,11 +58,10 @@ function DemoComposer({ reduced }: { reduced: boolean }) {
 /** The first run's first screen: the app's name, Seira greeting the person and a composer typing one sentence, then one pill. With
  * no AI working yet it offers OpenCode's free models (chosen first), Claude and Codex, and the pill starts, installs or signs in
  * the chosen one; Next comes once an AI has answered its test message. */
-export function MeetScreen({ hosted, onNext }: { hosted: boolean; onNext: () => void }) {
-  const { state } = useStore();
+export function MeetScreen({ hosted, initialBot, onNext }: { hosted: boolean; initialBot?: Bot; onNext: () => void }) {
+  const { state, dispatch } = useStore();
   const reduced = usePrefersReducedMotion();
-  // An AI counts once it answered a test message (or cannot be sent one); OpenCode's free model never does: it is a choice below instead.
-  const tested = useWelcomeAi(state.instances, !hosted);
+  const tested = useWelcomeAi(authorizedModels(state.instances, state.config), !hosted);
   const ready = aiWorks(tested);
   const known = state.instances.length > 0;
   const [asking, setAsking] = useState(false);
@@ -69,12 +69,28 @@ export function MeetScreen({ hosted, onNext }: { hosted: boolean; onNext: () => 
     if (!hosted && known && !ready && tested?.state !== "testing") setAsking(true);
   }, [hosted, known, ready, tested?.state]);
   const { recommended } = aiChoices(state.instances.filter((instance) => instance.install && !engineReady(instance)));
-  const choices = welcomeChoices(state.instances);
+  const store = state.config?.macAppStore === true;
+  const openCode = store && !hosted ? state.instances.find(isStoreOpenCode) : undefined;
+  const freeReady = openCode && ready && tested?.instance === openCode && storeOpenCodeReady(openCode);
+  const choices = store ? [] : welcomeChoices(state.instances);
   const [picked, setPicked] = useState<string | null>(null);
   const selected = choices.find((choice) => choice.instanceId === picked) ?? choices[0];
-  const target = selected ?? recommended;
+  const target = store ? undefined : selected ?? recommended;
   const pill = useSignInPill(target);
   const [dialog, setDialog] = useState(false);
+  useEffect(() => {
+    if (freeReady) setDialog(false);
+  }, [freeReady]);
+
+  const continueSetup = () => {
+    if (openCode && freeReady && initialBot && !initialBot.welcomed && !initialBot.busy) {
+      const selection = { instanceId: openCode.instanceId, model: openCode.models.default };
+      if (initialBot.modelSelection.instanceId !== selection.instanceId || initialBot.modelSelection.model !== selection.model) {
+        dispatch({ type: "setModel", botId: initialBot.id, threadId: initialBot.threadId, updateBotDefault: true, selection });
+      }
+    }
+    onNext();
+  };
 
   const logo = brand().logo;
   const signingIn = asking && !ready;
@@ -109,13 +125,22 @@ export function MeetScreen({ hosted, onNext }: { hosted: boolean; onNext: () => 
       {signingIn && choices.length >= 2 && (
         <WelcomeChoices choices={choices} selected={selected} onSelect={setPicked} line={choiceLine} />
       )}
+      {signingIn && openCode && (
+        <p className="absolute left-1/2 top-[calc(50%+108px)] w-[320px] max-w-[calc(100%-32px)] -translate-x-1/2 text-[13px] leading-[18px] text-ink-secondary">
+          {t("modelConsent.welcome")}
+        </p>
+      )}
       <div className="absolute left-1/2 top-[calc(50%+200px)] flex w-[320px] max-w-[calc(100%-32px)] -translate-x-1/2 flex-col items-center">
         {asking && ready && tested && (
           <p role="status" data-ai-connected="" className="absolute -top-8 flex items-center gap-1.5 whitespace-nowrap text-[13px] leading-[18px] text-success">
             <Check size={14} strokeWidth={2.5} aria-hidden="true" />{t("onboarding.meet.connected", { name: tested.instance.displayName })}
           </p>
         )}
-        {signingIn && startsNow ? (
+        {signingIn && openCode ? (
+          <button type="button" data-primary="" data-sign-in="dialog" onClick={() => setDialog(true)} className={PILL}>
+            {t("onboarding.meet.startFree", { name: openCode.displayName })}
+          </button>
+        ) : signingIn && startsNow ? (
           <button type="button" data-primary="" onClick={onNext} className={PILL}>
             {target && freeFallback(target) ? t("onboarding.meet.startFree", { name }) : t("onboarding.meet.next")}
           </button>
@@ -126,14 +151,14 @@ export function MeetScreen({ hosted, onNext }: { hosted: boolean; onNext: () => 
         ) : signingIn ? (
           <SignInPill pill={pill} instance={target} waiting={testedTarget?.state === "testing"} onDialog={() => setDialog(true)} />
         ) : (
-          <button type="button" data-primary="" onClick={onNext} className={cn(PILL, asking && "animate-fade-in [animation-duration:150ms]")}>
+          <button type="button" data-primary="" onClick={continueSetup} className={cn(PILL, asking && "animate-fade-in [animation-duration:150ms]")}>
             {t("onboarding.meet.next")}
           </button>
         )}
         {signingIn && (
           <p className="mt-3 text-[13px] leading-[18px] text-ink-secondary">
-            <button type="button" onClick={() => setDialog(true)} className="rounded transition-colors hover:text-ink">{t("onboarding.meet.otherWays")}</button>
-            <span aria-hidden="true"> · </span>
+            {!store && <><button type="button" onClick={() => setDialog(true)} className="rounded transition-colors hover:text-ink">{t("onboarding.meet.otherWays")}</button>
+            <span aria-hidden="true"> · </span></>}
             <button type="button" data-welcome-later="" onClick={onNext} className="rounded transition-colors hover:text-ink">{t("onboarding.meet.setupLater")}</button>
           </p>
         )}
