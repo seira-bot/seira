@@ -1,9 +1,10 @@
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { isMachO } from "./mac-thin.mjs";
+import { checkOpenCodeInputs } from "./mas-opencode.mjs";
 
-const forbidden = /(?:^|\/)(?:app-update\.yml|electron-updater\.cjs|cloudflared|browser-engine|android-platform-tools|cua-driver|cua-sdk|duckdb|installer|node_modules|app\.asar\.unpacked)(?:\/|$)|\.(?:map|node|dylib|exe|pkg|sh|app)$/i;
+const forbidden = /(?:^|\/)(?:app-update\.yml|electron-updater\.cjs|opencode|cloudflared|browser-engine|android-platform-tools|cua-driver|cua-sdk|duckdb|installer|node_modules|app\.asar\.unpacked)(?:\/|$)|\.(?:map|node|dylib|exe|pkg|sh|app)$/i;
 
 export function checkArchive(paths) {
   const names = new Set(paths.map(file => file.replace(/^\//, "")));
@@ -45,7 +46,10 @@ export async function verifyMasResources(resources, extraResources) {
   checkArchive(listPackage(join(resources, "app.asar")));
 }
 
-export default async function afterPack({ electronPlatformName, appOutDir, packager }) {
+export default async function afterPack({ electronPlatformName, appOutDir, packager, arch }) {
   if (electronPlatformName !== "mas") throw new Error("Seira Desktop requires the Mac App Store build of Electron.");
-  await verifyMasResources(packager.getResourcesDir(appOutDir), packager.config.extraResources);
+  const { Arch } = createRequire(import.meta.url)("electron-builder");
+  const resources = packager.getResourcesDir(appOutDir);
+  await verifyMasResources(resources, packager.config.extraResources);
+  await checkOpenCodeInputs(dirname(resources), Arch[arch]);
 }

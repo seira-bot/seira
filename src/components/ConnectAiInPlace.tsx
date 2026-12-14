@@ -1,6 +1,6 @@
 import { useStore } from "@/state/store";
 import { ConnectAiDialog } from "./onboarding/ConnectAi";
-import { authorizedModels } from "./keys/MacAppStoreProviders";
+import { authorizedModels } from "@/lib/model-consent";
 import { useWelcomeAi } from "./onboarding/welcome-ai";
 
 export function IntroConnectAi({ onClose }: { onClose: () => void }) {

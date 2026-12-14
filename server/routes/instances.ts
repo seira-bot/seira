@@ -151,6 +151,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         return json(res, 409, { error: "Check the provider address and confirm again." });
       }
       setModelConsent(id, body.url);
+      if (id === "opencodeGo" && body.url === null) await registry.get(id)?.adapter.stopAll();
       registry.forgetSnapshots();
       broadcast({ kind: "config", ...configStatus() });
       return json(res, 200, { ok: true });

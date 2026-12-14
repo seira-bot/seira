@@ -2616,11 +2616,11 @@ function checkedModelSelection(
     return { ok: false, status: 409, ...userError("serverError.model.accountUpdating") };
   }
     // Free-form model ids: custom engines accept ids outside their catalog, and some drivers learn the catalog only at turn start.
-  if (requireAvailableModel) {
+  if (requireAvailableModel || (macAppStore() && selection.instanceId === "opencodeGo")) {
     if (!target) {
       return { ok: false, status: 400, error: `model instance "${selection.instanceId}" is unavailable` };
     }
-    if (!offersModel(target.models, selection.model)) {
+    if (macAppStore() && selection.instanceId === "opencodeGo" ? !target.models.options.some(option => option.id === selection.model) : !offersModel(target.models, selection.model)) {
       return {
         ok: false,
         status: 400,

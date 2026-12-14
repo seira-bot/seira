@@ -1210,7 +1210,7 @@ export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
       }
     }
   }
-  return macAppStore() ? storeInstances(map) : map;
+  return macAppStore() ? storeInstances(map, true) : map;
 }
 
 // config.json: { "mcpServers": { "notes": { "command": "npx", "args": ["-y", "@x/notes-mcp"], "env": { "NOTES_TOKEN": "…" } },

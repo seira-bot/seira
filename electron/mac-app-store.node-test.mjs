@@ -4,7 +4,7 @@ import test from "node:test";
 import { resolveAdbBinary } from "./android-device.mjs";
 import capabilities from "./capabilities.cjs";
 import { DESKTOP_PORTS } from "./desktop-ports.mjs";
-import { configureMacAppStore, inStoreContainer, storeSmokeResult } from "./mac-app-store.mjs";
+import { configureMacAppStore, inStoreContainer, storeOpenCodeVersion, storeSmokeResult } from "./mac-app-store.mjs";
 import { resolveCloudflaredBinary } from "./managed-companion-tunnel.mjs";
 import { serverResources } from "./server-child-launch.mjs";
 import { commandPath, probeShellPath } from "./shell-path.mjs";
@@ -23,6 +23,7 @@ test("the Mac App Store binary forces local storage and disables external resour
     SEIRA_WEBHOOK_PORT: "8800", SEIRA_WEBHOOK_SOCKET: "socket", SEIRA_TUNNEL_SOCKET: "tunnel",
     SEIRA_CLOUDFLARED_PATH: "cloudflared", CUA_DRIVER_PATH: "driver", SEIRA_ADB_PATH: "adb",
     APPIMAGE: "image", SEIRA_SERVER_RESOURCES_LINK: "external", SEIRA_COMPOSIO_BROKER: "on",
+    SEIRA_MAS_OPENCODE_PATH: "external", SEIRA_DISABLE_MODEL_MANIFEST_FETCH: "0",
   };
   const original = { ...env };
   configureMacAppStore(app, { mas: false, env });
@@ -30,7 +31,7 @@ test("the Mac App Store binary forces local storage and disables external resour
   configureMacAppStore(app, { mas: true, env });
   assert.deepEqual(env, {
     SEIRA_DATA_DIR: path.join(userData, "server-data"), SEIRA_LAN: "0", SEIRA_FREE_ENGINE: "0", SEIRA_MAC_APP_STORE: "1",
-    SEIRA_COMPOSIO_BROKER: "off",
+    SEIRA_COMPOSIO_BROKER: "off", SEIRA_DISABLE_MODEL_MANIFEST_FETCH: "1",
   });
   const child = serverResources({ app, port: 38799, resourcesPath, mas: true });
   assert.equal(child.SEIRA_USER_DATA, userData);
@@ -39,11 +40,18 @@ test("the Mac App Store binary forces local storage and disables external resour
   assert.equal(child.SEIRA_WEBHOOK_PORT, "38800");
   assert.equal(child.SEIRA_FREE_ENGINE, "0");
   assert.equal(child.SEIRA_MAC_APP_STORE, "1");
+  assert.equal(child.SEIRA_MAS_OPENCODE_PATH, path.join("fixture", "Helpers", "opencode"));
   assert.equal(child.SEIRA_LAN, "0");
   const normal = serverResources({ app, port: 8799, resourcesPath, mas: false });
-  for (const key of ["SEIRA_WEBHOOK_PORT", "SEIRA_FREE_ENGINE", "SEIRA_MAC_APP_STORE", "SEIRA_LAN"]) {
+  for (const key of ["SEIRA_WEBHOOK_PORT", "SEIRA_FREE_ENGINE", "SEIRA_MAC_APP_STORE", "SEIRA_LAN", "SEIRA_MAS_OPENCODE_PATH"]) {
     assert.equal(Object.hasOwn(normal, key), false);
   }
+});
+
+test("the helper version check runs only during a packaged Store launch check", async () => {
+  await assert.rejects(storeOpenCodeVersion(app, { mas: true, env: { SEIRA_SMOKE_TEST: "1" } }), /Store launch/);
+  await assert.rejects(storeOpenCodeVersion({ isPackaged: true }, { mas: true, env: {} }), /Store launch/);
+  await assert.rejects(storeOpenCodeVersion({ isPackaged: true }, { mas: false, env: { SEIRA_SMOKE_TEST: "1" } }), /Store launch/);
 });
 
 test("the smoke result requires container storage and the server that serves this app", () => {

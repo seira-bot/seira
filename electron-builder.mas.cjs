@@ -51,6 +51,9 @@ module.exports = function masConfig({ env = process.env } = {}) {
       "!**/node_modules/**",
       "package.json",
     ],
+    extraFiles: [
+      { from: "dist-native/mas-opencode/${arch}/opencode", to: "Helpers/opencode" },
+    ],
     extraResources: [
       ...licenses.map(([from, name]) => ({ from, to: "licenses/" + name })),
       { from: "dist", to: "ui", filter: ["**/*", "!**/*.map"] },

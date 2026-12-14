@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Bot as BotIcon, Cloud } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { storeOpenCodeReady } from "@/lib/model-consent";
 import { aiLabel, newBotDifference, newBotInOtherPlace, readNewBotChoice, usePlacesTogether, type BotHome, type NewBotChoice } from "@/lib/places-together";
 import type { InstanceInfo } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
@@ -14,9 +15,8 @@ const list = (names: readonly string[]): string => new Intl.ListFormat(undefined
 
 const engineName = (kind: string): string => providerName({ driverKind: kind } as InstanceInfo);
 
-/** An AI a new bot could run on: installed and signed in, never one that only works through free no-login models. The
- * same rule main applies to the other place's AIs. */
-export const readyForNewBot = (instance: InstanceInfo): boolean => engineReady(instance) && instance.snapshot.freeFallback !== true;
+export const readyForNewBot = (instance: InstanceInfo): boolean => storeOpenCodeReady(instance)
+  || (engineReady(instance) && instance.snapshot.freeFallback !== true);
 
 function differenceLine(hereAis: readonly string[], choice: NewBotChoice | null): string | null {
   const differs = newBotDifference(hereAis, choice && { ...choice, ais: choice.ais?.map((ai) => aiLabel(ai.name, ai.kind, engineName)) ?? null });

@@ -1,6 +1,6 @@
 import "./legacy-env-boot.mjs";
 import electron, { app, BrowserWindow, Tray, WebContentsView, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, utilityProcess, nativeTheme } from "electron";
-import { desktopAccountArgs, inStoreContainer, storeSmokeResult } from "./mac-app-store.mjs";
+import { desktopAccountArgs, inStoreContainer, storeOpenCodeVersion, storeSmokeResult } from "./mac-app-store.mjs";
 import { createRequire } from "node:module";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -2133,7 +2133,7 @@ function createWindow({ deferNavigation = false } = {}) {
           };
         }
         result.hardwareAccelerationEnabled = app.isHardwareAccelerationEnabled();
-        if (process.mas) result.macAppStore = storeSmokeResult({ dataDir: runningDataDir, userData: app.getPath("userData"), pid: serverProc?.pid, health: result.health, updates: appUpdateWay() });
+        if (process.mas) result.macAppStore = { ...storeSmokeResult({ dataDir: runningDataDir, userData: app.getPath("userData"), pid: serverProc?.pid, health: result.health, updates: appUpdateWay() }), openCodeVersion: await storeOpenCodeVersion(app) };
         result.displayMediaRequests = displayMediaRequestCount;
         console.log(`[smoke] renderer-ready ${JSON.stringify(result)}`);
       } catch (error) {

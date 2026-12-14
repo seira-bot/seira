@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import masConfig from "../electron-builder.mas.cjs";
+import { OPENCODE_STANDALONE } from "../server/drivers/acp/opencode-release.ts";
 import afterPack, { checkArchive, checkResources } from "./after-pack-mas.mjs";
+import { checkDigest, downloadArchive, openCodeHelper } from "./mas-opencode.mjs";
 import { checkAppSignature, checkHelperSignature } from "./verify-mas.mjs";
 import { checkStoreLaunch } from "./smoke-mas.mjs";
 
@@ -15,10 +18,11 @@ test("a Store launch needs its own container, loopback server and Store updates"
   const result = {
     capabilities: { host: { macAppStore: true }, remote: false, localComputer: { available: false } },
     health: { static: true, pid: 42 },
-    macAppStore: { container: true, updates: "store", serverOwned: true },
+    macAppStore: { container: true, updates: "store", serverOwned: true, openCodeVersion: OPENCODE_STANDALONE.version },
     location: "http://127.0.0.1:38799/",
   };
   checkStoreLaunch(result);
+  checkStoreLaunch({ ...result, macAppStore: { ...result.macAppStore, openCodeVersion: `opencode v${OPENCODE_STANDALONE.version}` } });
   for (const change of [
     { capabilities: { ...result.capabilities, remote: true } },
     { capabilities: { ...result.capabilities, localComputer: { available: true } } },
@@ -26,6 +30,9 @@ test("a Store launch needs its own container, loopback server and Store updates"
     { macAppStore: { ...result.macAppStore, container: false } },
     { macAppStore: { ...result.macAppStore, updates: "direct" } },
     { macAppStore: { ...result.macAppStore, serverOwned: false } },
+    { macAppStore: { ...result.macAppStore, openCodeVersion: "0.0.0" } },
+    { macAppStore: { ...result.macAppStore, openCodeVersion: `opencode v${OPENCODE_STANDALONE.version}-beta` } },
+    { macAppStore: { ...result.macAppStore, openCodeVersion: undefined } },
     { location: "http://127.0.0.1:3000/" },
   ]) assert.throws(() => checkStoreLaunch({ ...result, ...change }));
 });
@@ -41,9 +48,65 @@ test("the Store build uses a separate identity and excludes the direct download 
   assert.equal(config.publish, null);
   assert.equal(config.electronFuses.runAsNode, false);
   assert.equal(config.electronFuses.enableNodeOptionsEnvironmentVariable, false);
+  assert.deepEqual(config.extraFiles, [{ from: "dist-native/mas-opencode/${arch}/opencode", to: "Helpers/opencode" }]);
+  assert.ok(config.extraResources.some(r => r.from === "third_party/opencode/LICENSE" && r.to === "licenses/opencode-LICENSE.txt"));
   assert.deepEqual(config.extraResources.filter(r => !r.to.startsWith("licenses/")).map(r => r.to), ["ui", "server", "companion", "skills"]);
   assert.ok(config.files.includes("electron/vendor/ssh2.cjs"));
   assert.ok(!config.files.some(pattern => pattern.includes("electron-updater")));
+});
+
+test("OpenCode preparation rejects unexpected hosts, redirects, sizes and hashes before signing", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "mas-download-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const data = Buffer.from("test archive");
+  const asset = {
+    url: OPENCODE_STANDALONE.assets["darwin-arm64"].url,
+    approxBytes: data.length, sha256: createHash("sha256").update(data).digest("hex"),
+  };
+  const file = join(dir, "original");
+  const download = async (url, options) => {
+    assert.equal(options.redirect, "manual");
+    if (url.hostname === "github.com") return Response.redirect("https://release-assets.githubusercontent.com/archive");
+    return new Response(data);
+  };
+  await downloadArchive(asset, file, download);
+  await checkDigest(file, asset.sha256);
+  await writeFile(file, "modified");
+  await assert.rejects(checkDigest(file, asset.sha256), /SHA-256/);
+  for (const url of ["http://github.com/archive", "https://github.com.invalid/archive", "https://user@github.com/archive"]) {
+    const redirect = async () => new Response(null, { status: 302, headers: { location: url } });
+    await assert.rejects(downloadArchive(asset, file, redirect), /download host/);
+  }
+  for (const url of ["https://example.org/", "https://github.com:444/"]) {
+    await assert.rejects(downloadArchive({ ...asset, url }, file, download), /download host/);
+  }
+  const attempt = (name, fields) => downloadArchive({ ...asset, ...fields }, join(dir, name), download);
+  await assert.rejects(attempt("short", { approxBytes: data.length + 1 }), /Incomplete/);
+  await assert.rejects(attempt("long", { approxBytes: data.length - 1 }), /Oversized/);
+  await assert.rejects(attempt("corrupt", { sha256: "0".repeat(64) }), /SHA-256/);
+});
+
+test("only the OpenCode Mach-O executable can occupy Contents/Helpers", { skip: process.platform === "win32" }, async t => {
+  const contents = await mkdtemp(join(tmpdir(), "mas-helpers-"));
+  t.after(() => rm(contents, { recursive: true, force: true }));
+  const helpers = join(contents, "Helpers");
+  const file = join(helpers, "opencode");
+  await mkdir(helpers);
+  await assert.rejects(openCodeHelper(contents), /Unexpected Mac App Store helper/);
+  await writeFile(file, "script", { mode: 0o755 });
+  await assert.rejects(openCodeHelper(contents), /Invalid OpenCode helper/);
+  await writeFile(file, Buffer.from("cafebabe", "hex"));
+  await chmod(file, 0o755);
+  assert.equal(await openCodeHelper(contents), file);
+  await chmod(file, 0o777);
+  await assert.rejects(openCodeHelper(contents), /Invalid OpenCode helper/);
+  await chmod(file, 0o755);
+  await writeFile(join(helpers, "other"), "unexpected");
+  await assert.rejects(openCodeHelper(contents), /Unexpected Mac App Store helper/);
+  await rm(join(helpers, "other"));
+  await rm(file);
+  await symlink("../fake-opencode", file);
+  await assert.rejects(openCodeHelper(contents), /Invalid OpenCode helper/);
 });
 
 test("missing or malformed Store inputs stop packaging", async () => {
@@ -75,6 +138,7 @@ test("the archive excludes the updater and requires the Store bootstrap", () => 
   assert.throws(() => checkArchive(files), /mac-app-store/);
   files.push("/electron/mac-app-store.mjs");
   checkArchive(files);
+  assert.throws(() => checkArchive([...files, "/electron/vendor/opencode"]), /opencode/);
   assert.throws(() => checkArchive([...files, "/electron/vendor/electron-updater.cjs"]), /electron-updater/);
 });
 
@@ -95,8 +159,8 @@ test("reject missing notices, external binaries, source maps, update feeds and l
   await assert.rejects(check(), /licenses/);
   for (const { to } of config.extraResources) if (to.startsWith("licenses/")) await put(to);
   await check();
-  for (const name of ["server/code.map", "app-update.yml", "cloudflared", "ui/hidden"]) {
-    await put(name, name === "ui/hidden" ? Buffer.from("cffaedfe", "hex") : "text");
+  for (const name of ["server/code.map", "app-update.yml", "cloudflared", "ui/hidden", "opencode"]) {
+    await put(name, name === "ui/hidden" || name === "opencode" ? Buffer.from("cffaedfe", "hex") : "text");
     await assert.rejects(check(), /Unexpected Mac App Store resource/);
     await rm(join(root, name));
   }
@@ -124,5 +188,7 @@ test("reject a wrong profile, a development signature and extra helper permissio
   assert.equal(checkAppSignature(dev, profile, "mas-dev", config.appId), team);
   const helper = { rights: { "com.apple.security.app-sandbox": true, "com.apple.security.inherit": true }, details: "TeamIdentifier=" + team };
   checkHelperSignature(helper, team);
+  assert.throws(() => checkHelperSignature(helper, "OTHER00001"));
+  assert.throws(() => checkHelperSignature({ ...helper, rights: { ...helper.rights, "com.apple.security.cs.allow-jit": true } }, team));
   assert.throws(() => checkHelperSignature({ ...helper, rights }, team));
 });

@@ -11,7 +11,15 @@ It stores conversations in the app container.
 It uses a separate set of loopback ports so the direct download can use its usual ports.
 The Mac App Store handles app updates.
 
-Bots use the OpenAI, OpenRouter or OpenAI-compatible chat API.
+The app includes the official OpenCode client for free chat models.
+Read the data sharing notice before you select **Allow sharing with OpenCode**.
+These models need no account or API key.
+Some providers can keep messages or use them for training.
+Keep personal and confidential information out of these chats.
+Model availability and usage limits can change.
+Seira cannot switch from a free model to a paid model automatically.
+
+You can also use your own key with OpenAI, OpenRouter or an OpenAI-compatible chat API.
 The model runs at the selected provider.
 A second Seira installation is unnecessary.
 
@@ -24,7 +32,7 @@ A second Seira installation is unnecessary.
 Consent covers the models at that address.
 Remote providers require HTTPS.
 Only a local provider on the Mac can use HTTP.
-Select **Stop sharing** to revoke consent.
+Select **Stop sharing** in **Settings → AI** to revoke consent.
 Remove the saved key before you change a custom provider address.
 Review the new address before you allow sharing again.
 
@@ -42,6 +50,7 @@ Run these commands from the repository root in an isolated build environment.
 pnpm install --frozen-lockfile --child-concurrency=4
 node --test --test-concurrency=4 scripts/mas-package.node-test.mjs electron/mac-app-store.node-test.mjs
 pnpm exec vitest run --maxWorkers=4 server/mac-app-store.test.ts server/mac-app-store.e2e.test.ts
+pnpm exec vitest run --maxWorkers=4 server/drivers/acp/store-opencode.test.ts
 pnpm exec vitest run --maxWorkers=4 electron/updater.test.mjs electron/cua-launch.test.mjs electron/speech.test.mjs
 pnpm exec vitest run --maxWorkers=4 src/components/onboarding/ConnectAi.test.ts src/components/settings/settings-index.test.ts
 ```
@@ -50,6 +59,11 @@ The [server test](../server/mac-app-store.e2e.test.ts) uses an isolated fixture 
 It checks consent, a bot reply and conversation history after a restart.
 These tests cannot verify a Mac signature or an Apple distribution profile.
 See [Verification](verification/README.md) for the fixture rules.
+
+For a separate check, use the official executable for the pinned OpenCode release on your platform.
+Run `node --experimental-strip-types scripts/verify-mas-opencode.ts /path/to/opencode`.
+This command checks the executable hash, consent, free model list and consent removal.
+It sends no chat messages.
 
 ## Prepare listing images
 
@@ -112,7 +126,7 @@ Each signing step sets `MAS_PROVISIONING_PROFILE` to the absolute path of its ow
 
 | Command | Purpose |
 | --- | --- |
-| `pnpm package:mas:prepare` | Build the interface, server, Companion resources and SSH library. |
+| `pnpm package:mas:prepare` | Build the interface, server, Companion resources and SSH library. Check both official OpenCode downloads. |
 | `pnpm package:mas:dev` | Sign the development app and verify both architectures. |
 | `node scripts/smoke-mas.mjs` | Start the development app twice on a clean GitHub Actions Mac. |
 | `pnpm package:mas` | Create a signed distribution package with signature checks. |
@@ -121,6 +135,7 @@ The [launch check](../scripts/smoke-mas.mjs) stops if the Mac already has a Seir
 Use a fresh runner if this check fails.
 Keep existing user data intact.
 The check requires a local renderer, the app's own server, container storage and Store updates.
+It checks the version of the signed OpenCode helper on each launch.
 It exercises the Intel build on that runner.
 The [signature check](../scripts/verify-mas.mjs) examines both architectures.
 

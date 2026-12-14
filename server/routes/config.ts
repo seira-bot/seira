@@ -143,6 +143,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const body = await readBody(req);
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "minimax", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
+      if (macAppStore() && patch.opencodeGo !== undefined) {
+        return json(res, 403, { error: "The bundled OpenCode uses only free models and accepts no keys." });
+      }
       if (macAppStore() && patch.openaiCompat?.url && !safeModelUrl(patch.openaiCompat.url)) {
         return json(res, 400, { error: "Use HTTPS for remote providers. Remove credentials, queries and fragments from the address." });
       }

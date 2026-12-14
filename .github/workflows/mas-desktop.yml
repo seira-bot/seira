@@ -86,7 +86,8 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --child-concurrency=4
-      - run: pnpm package:mas:prepare
+      - name: Build the app and verify the official OpenCode releases for both CPUs
+        run: pnpm package:mas:prepare
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           GOMAXPROCS: 4
@@ -96,7 +97,7 @@ jobs:
           MAS_DEV_P12: ${{ secrets.MAS_DEV_P12 }}
           MAS_P12_PASSWORD: ${{ secrets.MAS_P12_PASSWORD }}
         run: bash scripts/mas-keychain.sh dev
-      - name: Check the development signature and launch the app twice
+      - name: Check the signatures and start Seira and OpenCode twice in the sandbox
         env:
           MAS_PROVISIONING_PROFILE: ${{ runner.temp }}/dev.provisionprofile
         run: |

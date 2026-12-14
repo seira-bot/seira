@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import type { InstanceConfig, InstanceConfigMap } from "./contracts.ts";
-import { macAppStore } from "./mac-app-store.ts";
+import { macAppStore, STORE_OPENCODE_URL } from "./mac-app-store.ts";
 import { endpointBaseUrl } from "./openai-compat-endpoints.ts";
 
 export const MODEL_CONSENT_REQUIRED = "Allow this provider to receive your messages in Settings before you use it.";
@@ -18,6 +18,7 @@ export function safeModelUrl(raw: unknown): string | undefined {
 }
 
 export function modelConsentUrl(entry?: InstanceConfig): string | undefined {
+  if (entry?.driver === "opencodeGo" && macAppStore()) return STORE_OPENCODE_URL;
   if (entry?.driver !== "openai-compat") return undefined;
   return safeModelUrl((entry.config as { url?: unknown } | undefined)?.url);
 }

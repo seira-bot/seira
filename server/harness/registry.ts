@@ -1,6 +1,7 @@
 // Provider instance registry — port of upstream's ProviderInstanceRegistryLive behavior, minus Effect.
 import { findCliCandidates } from "../env-path.ts";
 import { macAppStore, storeInstances, STORE_INSTALL_REFUSAL } from "../mac-app-store.ts";
+import { storeOpenCodeDriver } from "../drivers/acp/store-opencode.ts";
 import { installNpmEngine, npmAvailable, serverInstallFor, standaloneLookupPath } from "../engine-install.ts";
 import { installStandaloneEngine, isAppStandaloneCopy, type StandaloneInstalled } from "../engine-standalone.ts";
 import { pinnedNpmVersion } from "../engine-versions.ts";
@@ -139,7 +140,7 @@ export class ProviderRegistry {
     this.npmPresent = options.npmAvailable ?? npmAvailable;
     this.status = options.statusFile ? engineStatusFile(options.statusFile) : null;
     this.installStandalone = options.installStandalone ?? installStandaloneEngine;
-    this.driversByKind = new Map(drivers.map((d) => [d.driverKind, d]));
+    this.driversByKind = new Map(drivers.map((d) => [d.driverKind, macAppStore() && d.driverKind === "opencodeGo" ? storeOpenCodeDriver : d]));
   }
 
   private watchModelManifest(): void {

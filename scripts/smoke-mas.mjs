@@ -5,6 +5,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
+import { OPENCODE_STANDALONE } from "../server/drivers/acp/opencode-release.ts";
 
 export function checkStoreLaunch(result) {
   assert.equal(result.capabilities?.host?.macAppStore, true);
@@ -12,7 +14,11 @@ export function checkStoreLaunch(result) {
   assert.equal(result.capabilities.localComputer.available, false);
   assert.equal(result.health?.static, true);
   assert.ok(Number.isSafeInteger(result.health.pid) && result.health.pid > 0);
-  assert.deepEqual(result.macAppStore, { container: true, updates: "store", serverOwned: true });
+  const { openCodeVersion, ...store } = result.macAppStore;
+  assert.deepEqual(store, { container: true, updates: "store", serverOwned: true });
+  assert.equal(typeof openCodeVersion, "string");
+  const version = stripVTControlCharacters(openCodeVersion).trim().replace(/^(?:opencode\s+)?v?/i, "");
+  assert.equal(version, OPENCODE_STANDALONE.version, "Unexpected OpenCode version in the app sandbox");
   assert.match(result.location, /^http:\/\/127\.0\.0\.1:(?:38799|48799|58799)\/$/);
 }
 

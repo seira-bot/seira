@@ -36,14 +36,14 @@ const portal = vi.hoisted(() => ({ offered: true }));
 vi.mock("@/lib/organization-portal", async (original) => ({ ...await original<typeof import("@/lib/organization-portal")>(), defaultPortalOffered: () => portal.offered }));
 const { ConnectAi, ConnectAiDialog } = await import("./ConnectAi");
 const { useWelcomeAi } = await import("./welcome-ai");
-const { authorizedModels } = await import("../keys/MacAppStoreProviders");
+const { authorizedModels } = await import("@/lib/model-consent");
 const { useStore } = await import("@/state/store");
 const { track } = await import("@/lib/analytics");
 
 /** As the first screen has it: the AI it stands on, tested once, handed to the block. */
 function FirstScreenAi({ hosted = false }: { hosted?: boolean }) {
   const { state } = useStore();
-  return createElement(ConnectAi, { hosted, tested: useWelcomeAi(state.instances, !hosted) });
+  return createElement(ConnectAi, { hosted, tested: useWelcomeAi(authorizedModels(state.instances, state.config), !hosted) });
 }
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -88,6 +88,44 @@ afterEach(async () => {
 });
 
 describe("connecting an AI on the first screen", () => {
+  it("offers free OpenCode first in the Store, without a key, installation or a test message", async () => {
+    const url = "https://opencode.ai";
+    const instance = { ...engine("opencodeGo", "opencodeGo", "OpenCode", false), consentUrl: url, models: { default: "", options: [] } };
+    f.instances = [{ ...engine("openai", "openai-compat", "OpenAI", false), consentUrl: "https://api.openai.com/v1" }, instance];
+    f.config = { macAppStore: true };
+    await show();
+    const card = () => host.querySelector<HTMLElement>("[data-model-consent]")!;
+    expect(card().dataset.modelConsent).toBe("opencodeGo");
+    expect(card().textContent).toContain("No account or API key needed");
+    expect(card().textContent).toContain("leaves your Mac");
+    expect(card().textContent).toContain("train AI models");
+    expect(card().textContent).toContain(url);
+    expect(f.consent).not.toHaveBeenCalled();
+    expect(host.querySelector("[data-engine-setup], [data-key-input]")).toBeNull();
+    await act(async () => card().querySelector<HTMLButtonElement>("[data-consent-allow]")!.click());
+    expect(f.consent).toHaveBeenCalledWith("/api/instances/opencodeGo/model-consent", { url });
+    expect(f.refreshInstances).toHaveBeenCalledWith({ reportErrors: true });
+    f.config = { macAppStore: true, modelConsent: { opencodeGo: url } };
+    await show();
+    expect(card().textContent).toContain("No free model is available");
+    await act(async () => [...card().querySelectorAll("button")].find(button => button.textContent === "Check again")!.click());
+    expect(f.refreshInstances).toHaveBeenCalledTimes(2);
+    f.instances[1] = {
+      ...instance, snapshot: { state: "available", authenticated: true, freeFallback: true },
+      models: { default: "opencode/sample-free", options: [{ id: "opencode/sample-free", label: "Sample" }] },
+    };
+    await show();
+    expect(card().textContent).toContain("Default model · Sample");
+    expect(host.querySelector("[data-ai-connected]")?.textContent).toContain("OpenCode");
+    expect(host.querySelector("[data-key-input], [data-key-row=opencodeGo]")).toBeNull();
+    await act(async () => card().querySelector<HTMLButtonElement>("[data-consent-revoke]")!.click());
+    expect(f.consent).toHaveBeenLastCalledWith("/api/instances/opencodeGo/model-consent", { url: null });
+    f.config = { macAppStore: true };
+    await show();
+    expect(host.querySelector("[data-ai-connected]")).toBeNull();
+    expect(f.checks).toEqual([]);
+  });
+
   it("asks before sharing with each Store provider and never starts an installer", async () => {
     const url = "https://provider.example/v1";
     const provider = { ...engine("openai", "openai-compat", "OpenAI", false), consentUrl: url };

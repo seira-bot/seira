@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import masConfig from "../electron-builder.mas.cjs";
 import { verifyMasResources } from "./after-pack-mas.mjs";
+import { machOArchs } from "./mac-thin.mjs";
+import { openCodeHelper } from "./mas-opencode.mjs";
 
 function run(tool, args, input) {
   const result = spawnSync(tool, args, { input });
@@ -70,11 +72,19 @@ async function verify(target) {
   assert.ok((await readFile(embedded)).equals(await readFile(config.mas.provisioningProfile)), "Unexpected provisioning profile");
   const profile = plist(run("security", ["cms", "-D", "-i", embedded]).stdout, "Entitlements");
   run("codesign", ["--verify", "--deep", "--strict", "--all-architectures", app]);
+  const openCode = await openCodeHelper(contents);
+  assert.deepEqual((await machOArchs(openCode)).sort(), ["arm64", "x86_64"]);
+  run("codesign", ["--verify", "--strict", "--all-architectures", openCode]);
   const frameworks = join(contents, "Frameworks");
   const helpers = (await readdir(frameworks)).filter(file => file.endsWith(".app"));
   assert.ok(helpers.includes(`${config.productName} Helper.app`), "Missing Electron utility helper");
   for (const arch of ["x86_64", "arm64"]) {
-    const team = checkAppSignature(signature(app, arch), profile, target, config.appId);
+    const appSignature = signature(app, arch);
+    const team = checkAppSignature(appSignature, profile, target, config.appId);
+    const cli = signature(openCode, arch);
+    checkHelperSignature(cli, team);
+    assert.equal(cli.details.match(/^Authority=.+/m)?.[0], appSignature.details.match(/^Authority=.+/m)?.[0],
+      "OpenCode must use the application signing certificate");
     assert.equal(plist(info, "ElectronTeamID"), team);
     for (const file of helpers) checkHelperSignature(signature(join(frameworks, file), arch), team);
   }
