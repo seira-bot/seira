@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readFile, readdir } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import masConfig from "../electron-builder.mas.cjs";
 import { verifyMasResources } from "./after-pack-mas.mjs";
@@ -65,15 +65,33 @@ export function checkHelperSignature({ rights, details }, team) {
   });
 }
 
+export async function checkBundleAccess(app) {
+  const pending = [app];
+  while (pending.length) {
+    const path = pending.pop();
+    const info = await lstat(path);
+    if (path === app) assert.ok(info.isDirectory(), "Expected a Store app directory");
+    if (info.isSymbolicLink()) continue;
+    const required = info.isDirectory() ? 0o555 : 0o444;
+    const name = relative(app, path) || ".";
+    assert.ok((info.mode & required) === required, `Insufficient read access in the Store app: ${name}`);
+    if (info.isDirectory()) {
+      for (const entry of await readdir(path)) pending.push(join(path, entry));
+    }
+  }
+}
+
 async function verify(target) {
   assert.ok(target === "mas" || target === "mas-dev", "Usage: node scripts/verify-mas.mjs mas|mas-dev");
   const config = masConfig();
   const out = join(config.directories.output, `${target}-universal`);
   const app = join(out, config.productName + ".app");
+  await checkBundleAccess(app);
   const contents = join(app, "Contents");
   const info = plist(await readFile(join(contents, "Info.plist")));
   checkAppInfo(info, config);
   const embedded = join(contents, "embedded.provisionprofile");
+  assert.ok((await lstat(embedded)).isFile(), "Invalid embedded provisioning profile");
   assert.ok((await readFile(embedded)).equals(await readFile(config.mas.provisioningProfile)), "Unexpected provisioning profile");
   const profile = plist(run("security", ["cms", "-D", "-i", embedded]).stdout, "Entitlements");
   run("codesign", ["--verify", "--deep", "--strict", "--all-architectures", app]);

@@ -1,4 +1,4 @@
-import { lstat, readFile, readdir } from "node:fs/promises";
+import { lstat, open, readFile, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { isMachO } from "./mac-thin.mjs";
@@ -46,10 +46,27 @@ export async function verifyMasResources(resources, extraResources) {
   checkArchive(listPackage(join(resources, "app.asar")));
 }
 
+// @electron/osx-sign 1.3.3 keeps an embedded profile. Otherwise it copies the private source permissions into the app.
+export async function embedMasProfile(contents, source) {
+  if (!(await lstat(contents)).isDirectory() || !(await lstat(source)).isFile()) {
+    throw new Error("Invalid Mac App Store profile path");
+  }
+  const bytes = await readFile(source);
+  const file = await open(join(contents, "embedded.provisionprofile"), "wx", 0o600);
+  try {
+    await file.writeFile(bytes);
+    await file.chmod(0o644);
+  } finally {
+    await file.close();
+  }
+}
+
 export default async function afterPack({ electronPlatformName, appOutDir, packager, arch }) {
   if (electronPlatformName !== "mas") throw new Error("Seira Desktop requires the Mac App Store build of Electron.");
   const { Arch } = createRequire(import.meta.url)("electron-builder");
   const resources = packager.getResourcesDir(appOutDir);
   await verifyMasResources(resources, packager.config.extraResources);
-  await checkOpenCodeInputs(dirname(resources), Arch[arch]);
+  const contents = dirname(resources);
+  await checkOpenCodeInputs(contents, Arch[arch]);
+  if (arch === Arch.universal) await embedMasProfile(contents, packager.config.mas.provisioningProfile);
 }

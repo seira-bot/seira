@@ -138,6 +138,8 @@ test("the Store check reports unreadable files and inaccessible directories with
   await chmod(contents, 0o755);
   await writeFile(profile, "fixture", { mode: 0o600 });
   await assert.rejects(checkBundleAccess(app), /Contents\/embedded\.provisionprofile/);
+  await chmod(profile, 0o604);
+  await assert.rejects(checkBundleAccess(app), /embedded\.provisionprofile/);
   await chmod(profile, 0o644);
   await symlink(dir, join(contents, "link"));
   await checkBundleAccess(app);
