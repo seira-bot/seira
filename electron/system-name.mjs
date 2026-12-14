@@ -21,6 +21,7 @@ function run(file, args) {
 
 /** macOS's `id -F`, Linux's GECOS field from `getent passwd <uid>`; Windows gives none. */
 export async function accountFullName({ platform = process.platform, user = os.userInfo(), exec = run } = {}) {
+  if (process.mas) return null;
   if (platform === "darwin") return systemFullName((await exec("/usr/bin/id", ["-F"])).trim(), user.username);
   if (platform !== "linux" || typeof user.uid !== "number" || user.uid < 0) return null;
   const entry = (await exec("getent", ["passwd", String(user.uid)])).trim();

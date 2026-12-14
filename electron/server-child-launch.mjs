@@ -1,6 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 
+export function serverResources({ app, port, resourcesPath, mas = process.mas }) {
+  return {
+    SEIRA_STATIC_DIR: path.join(resourcesPath, "ui"),
+    SEIRA_RESOURCES_PATH: resourcesPath,
+    SEIRA_SKILLS_DIR: path.join(resourcesPath, "skills"),
+    SEIRA_PORT: String(port),
+    SEIRA_APP_VERSION: app.getVersion(),
+    SEIRA_USER_DATA: app.getPath("userData"),
+    ...(mas ? { SEIRA_MAC_APP_STORE: "1", SEIRA_FREE_ENGINE: "0", SEIRA_LAN: "0", SEIRA_WEBHOOK_PORT: String(port + 1) } : {}),
+  };
+}
+
 function replaceSymlink(link, target) {
   const temporary = `${link}.${process.pid}`;
   try {

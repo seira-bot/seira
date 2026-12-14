@@ -516,11 +516,11 @@ for (const [name, env] of [["a Flatpak", { FLATPAK_ID: "bot.seira.Seira" }], ["a
   });
 }
 
-it("never checks, downloads or installs an update by itself in a Microsoft Store package, and says the store does it", async () => {
+it.each([["win32", "windowsStore"], ["darwin", "mas"]])("leaves checks, downloads and installs to the store on %s", async (os, marker) => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
-  const store = Object.getOwnPropertyDescriptor(process, "windowsStore");
-  Object.defineProperty(process, "platform", { value: "win32" });
-  Object.defineProperty(process, "windowsStore", { value: true, configurable: true });
+  const store = Object.getOwnPropertyDescriptor(process, marker);
+  Object.defineProperty(process, "platform", { value: os });
+  Object.defineProperty(process, marker, { value: true, configurable: true });
   try {
     const rule = mainRule();
     const local = page(LOCAL);
@@ -544,8 +544,8 @@ it("never checks, downloads or installs an update by itself in a Microsoft Store
     expect(updater.unattendedUpdates()).toBe("none");
   } finally {
     if (platform) Object.defineProperty(process, "platform", platform);
-    if (store) Object.defineProperty(process, "windowsStore", store);
-    else delete process.windowsStore;
+    if (store) Object.defineProperty(process, marker, store);
+    else delete process[marker];
   }
 });
 

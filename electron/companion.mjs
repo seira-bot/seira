@@ -13,8 +13,8 @@ import {
 } from "./companion-origin-gateway.mjs";
 
 // Must stay clear of the harness's 8799 and its webhook receiver's 8800.
-const CONTROL_PORT = 8811;
-const COMPANION_PORT = 8810;
+const CONTROL_PORT = process.mas ? 38811 : 8811;
+const COMPANION_PORT = process.mas ? 38810 : 8810;
 
 let proc = null;
 // New for each sidecar launch and held only by main and the sidecar, so a page served from the control port cannot drive it.

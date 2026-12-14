@@ -1,5 +1,6 @@
 import "./legacy-env-boot.mjs";
-import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, Tray, WebContentsView, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, net, crashReporter, powerMonitor, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, utilityProcess, nativeTheme } from "electron";
+import electron, { app, BrowserWindow, Tray, WebContentsView, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, utilityProcess, nativeTheme } from "electron";
+import { inStoreContainer, storeSmokeResult } from "./mac-app-store.mjs";
 import { createRequire } from "node:module";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -17,7 +18,7 @@ import { installPowerIpc } from "./power-ipc.mjs";
 import { linuxDisablesGpu, SOFTWARE_RENDERING_ARG } from "./linux-gpu.mjs";
 import { applyWindowsAppId } from "./app-identity.mjs"; import { loadDevUi } from "./dev-ui-wait.mjs";
 import { contextMenuTemplate, createMediaDownloads } from "./context-menu.mjs";
-import { attachUpdaterWindow, startUpdater, registerUpdaterIpc, sendUpdaterState, reopenedOutOfSight, quietSignals, unattendedUpdates } from "./updater.mjs"; import { installAlwaysOnHome } from "./always-on-home.mjs";
+import { appUpdateWay, attachUpdaterWindow, startUpdater, registerUpdaterIpc, sendUpdaterState, reopenedOutOfSight, quietSignals, unattendedUpdates } from "./updater.mjs"; import { installAlwaysOnHome } from "./always-on-home.mjs";
 import {
   appendDesktopCrashRecord,
   buildDiagnosticsReport,
@@ -32,7 +33,7 @@ import { activateExistingWindow, personWindows, releaseSingleInstanceLock } from
 import { bootFailureMessage, listeningSignal, pollServerIdentity, SERVER_BOOT_TIMEOUT_MS } from "./server-boot-probe.mjs";
 import { startupTimeline } from "./startup-timeline.mjs";
 import { createServerSupervisor } from "./server-supervisor.mjs";
-import { serverChildLaunch, setShareConnector } from "./server-child-launch.mjs";
+import { serverChildLaunch, serverResources, setShareConnector } from "./server-child-launch.mjs";
 import { postToServer } from "./server-message.mjs";
 import { packageUrlFromCommandLine, packageUrlFromDeepLink } from "./package-link.mjs";
 import { chatLinkFrom, chatLinkFromCommandLine } from "./chat-link.mjs"; import { installPairLinks } from "./pair-link-main.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs"; import { installGlance, isWaylandSession } from "./glance-main.mjs"; import { createRemoteVisor } from "./glance-remote-visor.mjs"; import { resolveTopInset } from "./glance-top-inset.mjs"; import { spawn } from "node:child_process";
@@ -148,7 +149,7 @@ const { MIN_BOUNDS, normalizeUnreadCount, resolveWindowState } = require("./wind
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // vite binds IPv4; a bare "localhost" can resolve to ::1.
 const DEV_URL = process.env.ELECTRON_START_URL ?? "http://127.0.0.1:5199";
-let SERVER_PORT = 8799;
+let SERVER_PORT = DESKTOP_PORTS[0];
 const APP_ICON = path.join(__dirname, "resources/app-icon.png");
 let desktopViewerWindow = null;
 let desktopViewerOwner = null;
@@ -207,7 +208,7 @@ if (!app.requestSingleInstanceLock()) {
 
 // Only an update-driven quit emits before-quit-for-update (the vendored electron-updater re-emits it
 // before app.quit()). The new build can start before before-quit cleanup ends, so release the lock here.
-nativeAutoUpdater.on("before-quit-for-update", () => releaseSingleInstanceLock(app));
+if (!process.mas) electron.autoUpdater.on("before-quit-for-update", () => releaseSingleInstanceLock(app));
 
 /** To this computer's page, or to My Cloud's once it is home; another server's page is first left for that page. */
 function sendToPage(win, channel, value) {
@@ -506,7 +507,7 @@ function slog(line) {
   }
 }
 
-const crashReports = createCrashReports({ app, ipcMain, crashReporter, fetch: (url, init) => net.fetch(url, init), prefs: nativeText.prefs, userData: app.getPath("userData"),
+const crashReports = createCrashReports({ app, ipcMain, config: process.mas ? null : undefined, crashReporter: process.mas ? null : electron.crashReporter, fetch: (url, init) => net.fetch(url, init), prefs: nativeText.prefs, userData: app.getPath("userData"),
   roots: [app.getAppPath(), process.resourcesPath], appendCrashLog: (line) => appendDesktopCrashRecord(DESKTOP_CRASH_LOG, DESKTOP_CRASH_LOG_MAX_BYTES, line),
   isShuttingDown: () => desktopShutdownStarted, mainWebContents: () => mainWindow?.webContents ?? null, isLocalSender: senderIsLocal });
 
@@ -1091,19 +1092,14 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
     // Fail-closed until this process sends the private connection; never a descriptor inherited from the shell.
     SEIRA_DESKTOP_PARENT: "1",
     SEIRA_DESKTOP_LAUNCH_ID: desktopLaunchId,
-    SEIRA_STATIC_DIR: path.join(process.resourcesPath, "ui"),
-    SEIRA_RESOURCES_PATH: process.resourcesPath,
-    SEIRA_SKILLS_DIR: path.join(process.resourcesPath, "skills"),
-    SEIRA_PORT: String(port),
-    SEIRA_APP_VERSION: app.getVersion(),
-    SEIRA_USER_DATA: app.getPath("userData"),
+    ...serverResources({ app, port, resourcesPath: process.resourcesPath }),
     ...(secureCredentials.composioApiKey
       ? { COMPOSIO_API_KEY: secureCredentials.composioApiKey }
       : {}),
     SEIRA_CREDENTIAL_STORE: credentialStoreUnavailable ? "unavailable" : "ok",
     ...workspaceCredentialEnv(secureCredentials),
   });
-  setShareConnector(childEnv, resolveCloudflaredBinary({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }));
+  setShareConnector(childEnv, process.mas ? null : resolveCloudflaredBinary({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }));
   delete childEnv.SEIRA_BROWSER_CONNECTION;
   delete childEnv.SEIRA_SERVER_COMPILE_CACHE;
   if (compileCacheDir) childEnv.SEIRA_SERVER_COMPILE_CACHE = compileCacheDir;
@@ -1140,7 +1136,8 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
     slog(`spawned pid=${proc.pid}`);
     if (!serverSupervisor.isCurrent(proc)) return;
     syncDesktopMutationToken(proc); void tailnetShare.attach(proc, port, companionSettings().routes.tailscale);
-    syncPhoneSecretKey(proc); grantLocalComputer(proc, (child) => serverSupervisor.isCurrent(child));
+    syncPhoneSecretKey(proc);
+    if (!process.mas) grantLocalComputer(proc, (child) => serverSupervisor.isCurrent(child));
   });
   let exited = false;
   proc.once("exit", (code) => {
@@ -1394,6 +1391,7 @@ let computerSharing;
 let sharedComputersAllowed = false;
 
 async function refreshSharedComputersAllowed() {
+  if (process.mas) return false;
   sharedComputersAllowed = await serverRequest("/api/config", { signal: AbortSignal.timeout(3_000) })
     .then((res) => (res.ok ? res.json() : null))
     .then((status) => status?.features?.sharedComputers === true)
@@ -1653,11 +1651,12 @@ function createLocalEnvironment(name, dataDir) {
       ? name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
       : "";
     if (typeof name !== "string" || !name.trim()) return { ok: false, error: "name", state };
-    candidateDir = path.join(os.homedir(), `.seira-${slug && slug !== "clean" && slug !== "profiles" ? slug : randomUUID().slice(0, 8)}`);
+    candidateDir = path.join(process.mas ? app.getPath("userData") : os.homedir(), `.seira-${slug && slug !== "clean" && slug !== "profiles" ? slug : randomUUID().slice(0, 8)}`);
   } else {
     candidateDir = typeof dataDir === "string" ? dataDir.trim() : "";
     if (
       !candidateDir
+      || (process.mas && !inStoreContainer(candidateDir, app.getPath("userData")))
       || candidateDir.split("/").some((segment) => segment === "." || segment === "..")
       || candidateDir !== path.normalize(candidateDir)
     ) {
@@ -2131,6 +2130,7 @@ function createWindow({ deferNavigation = false } = {}) {
           };
         }
         result.hardwareAccelerationEnabled = app.isHardwareAccelerationEnabled();
+        if (process.mas) result.macAppStore = storeSmokeResult({ dataDir: runningDataDir, userData: app.getPath("userData"), pid: serverProc?.pid, health: result.health, updates: appUpdateWay() });
         result.displayMediaRequests = displayMediaRequestCount;
         console.log(`[smoke] renderer-ready ${JSON.stringify(result)}`);
       } catch (error) {
@@ -2158,7 +2158,7 @@ function createWindow({ deferNavigation = false } = {}) {
 
 // From main so macOS attributes the Screen Recording prompt to the app, not the server.
 ipcMain.handle("screen:frame", localOnly("screen:frame", async () => {
-  if (process.platform !== "darwin" && process.platform !== "win32") return null;
+  if (process.mas || (process.platform !== "darwin" && process.platform !== "win32")) return null;
   const sources = await desktopCapturer.getSources({
     types: ["screen"],
     thumbnailSize: { width: 1280, height: 800 },
@@ -2168,7 +2168,7 @@ ipcMain.handle("screen:frame", localOnly("screen:frame", async () => {
 
 // Renderer-controlled text must never become a process argument: the user reviews and pastes it.
 ipcMain.handle("engine:open-terminal", localOnly("engine:open-terminal", async (_event, command) => {
-  if (typeof command !== "string" || !command.trim()) return false;
+  if (process.mas || typeof command !== "string" || !command.trim()) return false;
   clipboard.writeText(command);
   return openBlankTerminal();
 }));
@@ -2849,7 +2849,7 @@ app.whenReady().then(async () => {
   if (desktopShutdownStarted) return;
   installServerSessions({ app, defaultSession: session.defaultSession, serverPort: () => SERVER_PORT,
     ownerToken: () => (launchReady.ownerCapable() ? desktopMutationToken : null) });
-  if (app.isPackaged) app.setAsDefaultProtocolClient("seira");
+  if (app.isPackaged && !process.mas) app.setAsDefaultProtocolClient("seira");
   if (process.platform === "darwin") app.dock.setIcon(APP_ICON);
   secureCredentials = await loadSecureCredentials();
   startupTimeline.mark("credentials");
@@ -2942,7 +2942,7 @@ app.whenReady().then(async () => {
   talk.start({ globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer", starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir });
   // Before the window, so the harness has the CUA descriptor on first render.
   cuaReady =
-    !desktopRemoteAccess && (process.platform === "darwin" || process.platform === "linux" || process.platform === "win32")
+    !process.mas && !desktopRemoteAccess && (process.platform === "darwin" || process.platform === "linux" || process.platform === "win32")
       ? startCua().catch((e) => {
           console.error("[cua] start failed:", e);
           return { mode: "unavailable", reason: String(e) };
