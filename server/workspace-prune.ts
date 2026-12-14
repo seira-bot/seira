@@ -569,7 +569,13 @@ export async function measureOutsideClones(root: string, limits: { maxEntries?: 
   } catch { return none; } finally { await rootHandle?.close().catch(() => {}); }
 }
 
-export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult> {
+function rotate(items: string[], pass: number) {
+  if (!items.length || !pass) return items;
+  const first = pass % items.length;
+  return items.slice(first).concat(items.slice(0, first));
+}
+
+export async function pruneTaskWorkspaces(deps: PruneDeps, pass = 0): Promise<PruneResult> {
   const now = deps.now ?? Date.now, idleMs = deps.idleMs ?? IDLE_MS;
   const result: PruneResult = { removed: [], kept: [], freedBytes: 0, cachesRemoved: 0 };
   const rootIdentity = lstatSync(deps.root, { throwIfNoEntry: false });
@@ -581,8 +587,9 @@ export async function pruneTaskWorkspaces(deps: PruneDeps): Promise<PruneResult>
   const staging = serverStaging(root);
   await sweepRemovals(root);
   await sweepStaging(staging, now());
-  for (const botId of (await subdirectories(root)).filter((name) => !name.startsWith("."))) {
-    for (const threadId of await subdirectories(join(root, botId))) {
+  const bots = (await subdirectories(root)).filter((name) => !name.startsWith("."));
+  for (const botId of rotate(bots, pass)) {
+    for (const threadId of rotate(await subdirectories(join(root, botId)), Math.floor(pass / bots.length))) {
       const folder = join(root, botId, threadId);
       const state = deps.thread(botId, threadId);
       if (!state || state.busy) continue;
@@ -755,13 +762,13 @@ export function diskIsLow(dir: string, stat: FsStats = statfsSync as unknown as 
 
 export function startWorkspacePrune(deps: PruneDeps & { log?: (line: string) => void }): () => void {
   const log = deps.log ?? (() => {});
-  let running = false, lastRun = 0;
+  let running = false, lastRun = 0, pass = 0;
   const tick = async (): Promise<void> => {
     const low = diskIsLow(deps.root);
     if (running || (!low && Date.now() - lastRun < 6 * 3_600_000)) return;
     running = true;
     try {
-      const result = await pruneTaskWorkspaces({ ...deps, idleMs: low ? LOW_DISK_IDLE_MS : IDLE_MS });
+      const result = await pruneTaskWorkspaces({ ...deps, idleMs: low ? LOW_DISK_IDLE_MS : IDLE_MS }, pass++);
       lastRun = Date.now();
       const outside = await measureOutsideClones(deps.root).catch(() => null);
       const outsideNote = !outside ? "" : outside.complete ? `, outside clones ${Math.round(outside.bytes / 2 ** 20)} MiB when scanned` : outside.unsupported ? ", outside clones not measured here" : ", outside clones not fully measured";

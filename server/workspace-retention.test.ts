@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -106,6 +106,33 @@ describe.skipIf(process.platform !== "linux")("task cache retention", () => {
     expect(calls).toBeGreaterThanOrEqual(2);
     expect(result.cachesRemoved).toBe(0);
     expect(existsSync(pyc)).toBe(true);
+  });
+
+  it.each(["notes.txt", "0.pack"])("protects %s written through an open subfolder after the final scan", async (name) => {
+    const nested = dirname(file(".next/cache/webpack/client-production/0.pack"));
+    const handle = openSync(nested, "r");
+    let calls = 0;
+    try {
+      const result = await run(() => {
+        if (++calls === 3) writeFileSync(`/proc/self/fd/${handle}/${name}`, "new content");
+        return idle;
+      });
+      expect(result.cachesRemoved).toBe(0);
+      expect(readFileSync(join(nested, name), "utf8")).toBe("new content");
+    } finally { closeSync(handle); }
+  });
+
+  it("keeps both folders when a writer creates a replacement cache", async () => {
+    const original = file(PYC);
+    let calls = 0;
+    const result = await run(() => {
+      if (++calls === 3) file(PYC, "replacement");
+      return idle;
+    });
+    expect(result.cachesRemoved).toBe(0);
+    expect(readFileSync(original, "utf8")).toBe("replacement");
+    const recovered = readdirSync(task).find((name) => name.startsWith(".seira-cache-recovery-"));
+    expect(readFileSync(join(task, recovered!, "app.cpython-312.pyc"), "utf8")).toBe("cache");
   });
 
   it("refuses a parent swapped for a link before removal", async () => {

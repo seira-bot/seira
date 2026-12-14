@@ -127,6 +127,7 @@ Low disk space does not shorten the 30 days.
 
 Cleanup checks Python bytecode, tagged pytest, mypy and Ruff caches, and recognized npm and Next.js cache files.
 It skips active tasks, unknown tasks, links and caches with unrecognized files.
+If a task recreates a folder during cleanup, look for the previous files in a nearby `.seira-cache-recovery-*` folder.
 It keeps the task folder and installed packages. The separate recovery checks for clean Git clones still apply.
 
 Temporary exports and unconfirmed previews expire after one hour. Upload progress resets the upload timer.
