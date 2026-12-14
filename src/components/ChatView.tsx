@@ -886,8 +886,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const teammates = useTeammates(); const mentionPeers = useMemo(() => [...bots.filter((peer) => peer.id !== bot.id), ...teammates.peers], [bots, bot.id, teammates]);
   const focus = state.focusMessage?.threadId === bot.threadId ? state.focusMessage : null;
   const showToolCalls = showToolCallsEnabled(state.config, advanced);
-  const tts = state.config?.tts;
-  const localVoice = localSystemVoiceActive();
+  const tts = state.config?.macAppStore ? undefined : state.config?.tts;
+  const localVoice = !state.config?.macAppStore && localSystemVoiceActive();
   const locale = activeLocale();
   const busy = Boolean(bot.busy);
   const stoppedAt = useStoppedAt(bot.threadId);
@@ -1243,7 +1243,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           <JumpToLatestButton onClick={jumpToLatest} className="pointer-events-auto bottom-2" />
         </div>
       )}
-      <LiveCallBar bot={bot} />
+      {!state.config?.macAppStore && <LiveCallBar bot={bot} />}
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
       ) : (

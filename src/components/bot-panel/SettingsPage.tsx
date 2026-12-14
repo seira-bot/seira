@@ -197,7 +197,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
 
       <BackupAis bot={bot} onChange={(fallback) => patch({ fallback })} />
 
-      <Card anchor="call">
+      {!state.config?.macAppStore && <Card anchor="call">
         <ColRow data-panel-row="call-mode">
           <div className="flex items-center gap-2.5">
             <RowIcon icon={AudioLines} />
@@ -207,7 +207,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
             <Segmented attr="data-call-mode" label={t("call.mode.menu")} value={callMode} onChange={setCallMode} options={callOptions} />
           </div>
         </ColRow>
-      </Card>
+      </Card>}
 
       <Card anchor="replies">
         <ColRow data-panel-row="reply-style">

@@ -5,6 +5,7 @@ import { resolveAdbBinary } from "./android-device.mjs";
 import capabilities from "./capabilities.cjs";
 import { DESKTOP_PORTS } from "./desktop-ports.mjs";
 import { configureMacAppStore, inStoreContainer, storeSmokeResult } from "./mac-app-store.mjs";
+import { resolveCloudflaredBinary } from "./managed-companion-tunnel.mjs";
 import { serverResources } from "./server-child-launch.mjs";
 import { commandPath, probeShellPath } from "./shell-path.mjs";
 import { accountFullName } from "./system-name.mjs";
@@ -80,6 +81,7 @@ test("the store edition uses separate ports and refuses external commands", asyn
   assert.deepEqual(store.DESKTOP_PORTS, [38799, 48799, 58799]);
   assert.equal(store.DESKTOP_PORTS.some(port => DESKTOP_PORTS.includes(port)), false);
   assert.equal(resolveAdbBinary({ env: { SEIRA_ADB_PATH: "adb" }, exists: assert.fail }), null);
+  assert.equal(resolveCloudflaredBinary({ isPackaged: true, resourcesPath, exists: assert.fail }), null);
   assert.equal(await openBlankTerminal("darwin", assert.fail), false);
   assert.equal(await probeShellPath(), null);
   await assert.rejects(commandPath({ probe: assert.fail }), /cannot run/);
