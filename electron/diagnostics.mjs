@@ -403,3 +403,21 @@ export function appendDesktopCrashRecord(file, maxBytes, record) {
     if (handle !== null) { try { fs.closeSync(handle); } catch {} }
   }
 }
+
+export function createServerLogger(open) {
+  let stream;
+  return (line) => {
+    try {
+      if (!stream) {
+        const sink = open();
+        sink.on("error", () => {
+          if (stream === sink) stream = undefined;
+        });
+        stream = sink;
+      }
+      stream.write(`[${new Date().toISOString()}] ${line}\n`);
+    } catch {
+      stream = undefined;
+    }
+  };
+}

@@ -22,6 +22,7 @@ import { appUpdateWay, attachUpdaterWindow, startUpdater, registerUpdaterIpc, se
 import {
   appendDesktopCrashRecord,
   buildDiagnosticsReport,
+  createServerLogger,
   diagnosticsFileName,
   formatDesktopCrashRecord,
   readSafeLogTail,
@@ -131,6 +132,11 @@ import { createLaunchReadiness } from "./service-readiness.mjs";
 import { createServerRequest } from "./server-request.mjs";
 import { installVpsInstall } from "./vps-install.mjs";
 import { installInstallClaim } from "./install-claim.mjs";
+
+const slog = createServerLogger(() => {
+  fs.mkdirSync(LOG_DIR, { recursive: true });
+  return fs.createWriteStream(path.join(LOG_DIR, "server.log"), { flags: "a" });
+});
 
 const { desktopCapabilities, nativeDesktopActions } = capabilitiesModule;
 const nativeActions = nativeDesktopActions(process.platform);
@@ -459,7 +465,6 @@ migrateHomeFolders({ home: app.getPath("home"), log: line => console.warn(line),
 migrateInnerFiles({ dataDir: desktopDataDir(), home: app.getPath("home"), log: line => console.warn(line) });
 const DESKTOP_CRASH_LOG = path.join(LOG_DIR, "desktop-crashes.log");
 const DESKTOP_CRASH_LOG_MAX_BYTES = 512 * 1024;
-let logStream = null;
 let desktopShutdownStarted = false;
 import { companionAdvertisedHostedUrl, companionEnabledAtRest, companionOriginTarget, companionPairing, companionPairingRenew, companionDeviceRoutes, companionStartsAtLaunch, companionCloudDesktopAccess, companionRouteOn, dismissCompanionNotice, rememberCompanionRoute, setCompanionMigrationFacts,
   companionBrowserControlAccess, companionRevoke, companionRunning, companionSettings, companionState, rememberCompanionKeepAwake, setCompanionHostedUrl, setCompanionLifecycleListener, startCompanion, stopCompanion, postCompanionMessage, setCompanionWorkspaceHooks } from "./companion.mjs";
@@ -496,17 +501,6 @@ const routineWake = createRoutineWakeHold({
   settings: () => routineWakeSettings(app.getPath("userData")),
   log: (line) => slog(line),
 });
-
-function slog(line) {
-  try {
-    if (!logStream) {
-      fs.mkdirSync(LOG_DIR, { recursive: true });
-      logStream = fs.createWriteStream(path.join(LOG_DIR, "server.log"), { flags: "a" });
-    }
-    logStream.write(`[${new Date().toISOString()}] ${line}\n`);
-  } catch {
-  }
-}
 
 const crashReports = createCrashReports({ app, ipcMain, config: process.mas ? null : undefined, crashReporter: process.mas ? null : electron.crashReporter, fetch: (url, init) => net.fetch(url, init), prefs: nativeText.prefs, userData: app.getPath("userData"),
   roots: [app.getAppPath(), process.resourcesPath], appendCrashLog: (line) => appendDesktopCrashRecord(DESKTOP_CRASH_LOG, DESKTOP_CRASH_LOG_MAX_BYTES, line),
