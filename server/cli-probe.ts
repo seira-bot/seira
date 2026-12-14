@@ -1,4 +1,4 @@
-import { PROVIDER_CREDENTIAL_ENV, stripWorkspaceCredentialEnv } from "./config.ts";
+import { PROVIDER_CREDENTIAL_ENV, stripEnvNames, stripWorkspaceCredentialEnv } from "./config.ts";
 import { clientInstall } from "./contracts.ts";
 import type { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { AntigravitySetupError, resolveAntigravityRuntime, usesAntigravityCli } from "./drivers/antigravity-runtime.ts";
@@ -63,7 +63,7 @@ export async function testCliBinary(
 export function cliProbeEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath() };
   stripWorkspaceCredentialEnv(env);
-  for (const key of PROVIDER_CREDENTIAL_ENV) delete env[key];
+  stripEnvNames(env, PROVIDER_CREDENTIAL_ENV);
   return env;
 }
 

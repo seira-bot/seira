@@ -115,12 +115,13 @@ describe.skipIf(process.platform === "win32")("Antigravity CLI with agy acp", ()
     );
   });
 
-  it.each([
+  const cases: { approval: "ask" | "edits" | "full"; environment: Record<string, string>; error: string }[] = [
     { approval: "ask", environment: {}, error: "cannot confirm that it will ask" },
     { approval: "edits", environment: {}, error: "cannot confirm that it will ask" },
     { approval: "full", environment: { FAKE_ACP_MODES: "default,plan" }, error: "offers no mode that gives Full access" },
     { approval: "full", environment: { FAKE_ACP_EMPTY_MODE_ACK: "1" }, error: "did not apply auto permission mode" },
-  ] as const)("stops before the prompt if the CLI cannot confirm $approval with $environment", async ({ approval, environment, error }) => {
+  ];
+  it.each(cases)("stops before the prompt if the CLI cannot confirm $approval with $environment", async ({ approval, environment, error }) => {
     const { turn, methods, events } = await cliFixture(environment);
     expect(await turn(approval)).toMatchObject({ ok: false });
     expect(events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: expect.stringContaining(error) }));
