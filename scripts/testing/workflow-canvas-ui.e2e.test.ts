@@ -28,10 +28,8 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
   const tools = await ensureUiBrowser(process.env);
   const preview = await mountPreview({ info: { url: server.url } }, { entry: "/scripts/testing/threads-preview.tsx", route: "/__threads.html", title: "Workflow canvas", logLevel: "warn" });
   const handle: UiHandle = { url: server.url, previewUrl: preview.previewUrl, session: `seira-workflow-canvas-${server.port}`, binary: tools.binary, home: server.dataDir, botId, logPath: server.logPath, chrome: tools.chrome };
-  const browser = (...args: string[]) => agentBrowser(tools.binary, { ...sessionEnv(handle), AGENT_BROWSER_DEFAULT_TIMEOUT: "90000" }, args, 120_000);
+  const browser = (...args: string[]) => agentBrowser(tools.binary, sessionEnv(handle), args, 120_000);
   const viewport = (width: number) => browser("set", "viewport", String(width), "800");
-  await viewport(1280);
-  await browser("open", preview.previewUrl);
   const handlePath = join(server.dataDir, "ui.json");
   writeFileSync(handlePath, JSON.stringify(handle));
   const ui = (verb: string, ...args: string[]) => runControlSeira(["ui", verb, "--ui", handlePath, ...args]) as Promise<Record<string, any>>;
@@ -78,6 +76,16 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
     await browser("close").catch(() => {});
     await preview.close();
   };
+  try {
+    await viewport(1280);
+    await browser("open", new URL("/package.json", preview.previewUrl).href);
+    await evaluate(`setTimeout(() => location.replace(${JSON.stringify(preview.previewUrl)}), 50); true`);
+    await expect.poll(() => exists("[data-sidebar-automations]"), { timeout: 120_000 }).toBe(true);
+  } catch (error) {
+    await screenshot("startup").catch(() => {});
+    await close();
+    throw error;
+  }
   return { ui, evaluate, declineIntro, screenshot, viewport, skinShots, text, exists, count, clickIn, fill, choose, reload, openAutomations, close };
 }
 
