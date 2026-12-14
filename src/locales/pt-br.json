@@ -11861,7 +11861,7 @@
   "serverUpdate.space.measure": "O Seira não conseguiu verificar o espaço livre. Confira o armazenamento do Docker no servidor e tente de novo.",
   "serverUpdate.space.changed": "Não é mais possível excluir esse backup. Tente atualizar de novo para verificar o espaço.",
   "serverUpdate.space.remove": "O Docker não conseguiu excluir o backup mais antigo. Confira o registro de atualização do servidor e tente de novo.",
-  "serverUpdate.space.journal": "Não foi possível salvar o registro da atualização. Confira o espaço livre e as permissões de gravação na pasta de instalação.",
+  "serverUpdate.space.journal": "O Seira não conseguiu salvar o registro da atualização. Confira o espaço livre e as permissões de gravação na pasta de instalação.",
   "serverUpdate.space.unknown": "O servidor não conseguiu preparar um backup. Confira .update/update.log e o espaço disponível para o Docker antes de tentar de novo.",
   "serverUpdate.space.amounts": "A atualização precisa de {needed} MiB de espaço livre. O servidor tem {free} MiB disponíveis.",
   "serverUpdate.space.free": "Libere mais {missing} MiB ou aumente o armazenamento antes de tentar de novo.",
