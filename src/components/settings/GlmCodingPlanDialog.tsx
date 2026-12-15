@@ -38,7 +38,7 @@ export function GlmCodingPlanDialog({ onClose }: { onClose: () => void }) {
     <SettingsDialog key="saved" title={t("settings.glm.title")} onClose={onClose}
       footer={<button type="button" data-autofocus="" className="ui-button ui-button-md ui-button-primary" onClick={onClose}>{t("common.done")}</button>}>
       <p role="status" className="text-[14px] leading-5 text-ink">
-        {t(saved.snapshot.state === "available" ? "settings.glm.saved" : "settings.glm.install")}
+        {saved.snapshot.state === "available" ? t("settings.glm.saved") : t("settings.glm.install")}
       </p>
     </SettingsDialog>
   );
