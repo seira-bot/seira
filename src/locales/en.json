@@ -634,6 +634,8 @@
   "releaseNotes.items.mascotMovement.body": "Open the avatar editor to try a greeting. Save a movement style for the Seira mascot and keep your current picture.",
   "releaseNotes.items.modelMenuPosition.title": "Find the model menu",
   "releaseNotes.items.modelMenuPosition.body": "In Panel view on a desktop, choose a model in the message box. On phones, select Model in the chat menu. The model list stays clear of the status bar.",
+  "releaseNotes.items.linkedServerName.title": "Work threads keep the original server name",
+  "releaseNotes.items.linkedServerName.body": "When a linked server starts a work thread, Seira saves its name. The thread keeps that name if you rename or unlink the server.",
   "releaseNotes.items.antigravityMcp.title": "Keep chatting when an MCP server is unavailable",
   "releaseNotes.items.antigravityMcp.body": "If a custom URL server refuses a connection or takes too long, Antigravity can still use your other tools. Seira tries that server again on your next message.",
   "releaseNotes.items.antigravityCli.title": "Use an installed Antigravity CLI",

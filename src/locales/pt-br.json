@@ -610,6 +610,8 @@
   "releaseNotes.items.mascotMovement.body": "Abra o editor de avatar e teste uma saudação. Salve um estilo de movimento para a mascote do Seira sem trocar sua imagem.",
   "releaseNotes.items.modelMenuPosition.title": "Encontre o menu de modelos",
   "releaseNotes.items.modelMenuPosition.body": "No computador, escolha o modelo na caixa de mensagem da visualização Painel. No celular, selecione Modelo no menu da conversa. A lista de modelos fica abaixo da barra de status.",
+  "releaseNotes.items.linkedServerName.title": "Conversas de trabalho mantêm o nome original do servidor",
+  "releaseNotes.items.linkedServerName.body": "Quando um servidor vinculado inicia uma conversa de trabalho, o Seira salva o nome dele. A conversa mantém esse nome se você renomear ou desvincular o servidor.",
   "releaseNotes.items.antigravityMcp.title": "Continue a conversa quando um servidor MCP estiver indisponível",
   "releaseNotes.items.antigravityMcp.body": "Se um servidor com URL personalizada recusar a conexão ou demorar demais, o Antigravity ainda poderá usar suas outras ferramentas. O Seira tentará se conectar a esse servidor de novo na próxima mensagem.",
   "releaseNotes.items.antigravityCli.title": "Use a CLI do Antigravity já instalada",
