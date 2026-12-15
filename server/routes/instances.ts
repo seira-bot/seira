@@ -14,7 +14,7 @@ import {
   newClaudeAccount,
 } from "../claude-accounts.ts";
 import {
-  claudeEndpointSchema,
+  createClaudeEndpointSchema,
   claudeEndpointUpdateSchema,
   newClaudeEndpoint,
   isClaudeEndpoint,
@@ -254,8 +254,12 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const codex = path.endsWith("/codex-endpoint");
-      const parsed = (codex ? codexEndpointSchema : claudeEndpointSchema).safeParse(await readBody(req, 16384));
-      if (!parsed.success) return json(res, 400, { error: codex ? parsed.error.issues[0]?.message ?? "Check the endpoint settings." : "Enter a name, an http(s) base URL, an API key." });
+      const body = await readBody(req, 16384);
+      const parsed = (codex ? codexEndpointSchema : createClaudeEndpointSchema).safeParse(body);
+      if (!parsed.success) {
+        if (!codex && body?.preset === "zai-coding-plan") return json(res, 400, { error: "Enter only the GLM Coding Plan key without spaces." });
+        return json(res, 400, { error: codex ? parsed.error.issues[0]?.message ?? "Check the endpoint settings." : "Enter a name, an http(s) base URL, an API key." });
+      }
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {

@@ -76,6 +76,28 @@ it("keeps an explicit provider icon when a native brand mark is available", asyn
   expect(host.querySelector("svg")).toBeTruthy();
 });
 
+it.each(["z.ai", "GLM", "zai-coding-plan"])("finds the plan by %s even with no other providers to add", async (query) => {
+  const onPick = vi.fn();
+  const onAddGlm = vi.fn();
+  root = createRoot(host);
+  await act(async () => root!.render(createElement(AddProvider, {
+    providers: [], titleOf: (provider) => provider.displayName, onPick, onAddGlm,
+  })));
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-add-provider]")!.click());
+  const search = document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type="search"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, query);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(document.querySelector('[data-settings-dialog] [role="status"]')).toBeNull();
+  const plan = document.querySelector<HTMLButtonElement>("[data-settings-dialog] [data-settings-rows] > button")!;
+  expect(plan.textContent).toContain("Z.ai GLM Coding Plan");
+  await act(async () => plan.click());
+  expect(onAddGlm).toHaveBeenCalledOnce();
+  expect(onPick).not.toHaveBeenCalled();
+  expect(document.querySelector("[data-settings-dialog]")).toBeNull();
+});
+
 it("opens setup only for the selected provider and lets Escape dismiss the picker", async () => {
   const providers = [instance("Claude", false), instance("Codex", false, "codex")];
   const onPick = vi.fn();

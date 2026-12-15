@@ -16,6 +16,7 @@ import {
   createOpenCodeDriver,
   describeOpenCodeAccountError,
   discoverOpenCodeModels,
+  isFreeOpenCodeModel,
   openCodeFreeFallback,
   openCodeLimitFacts,
   openCodeOwnedDirectories,
@@ -48,6 +49,36 @@ const catalog = (...ids: string[]): ModelCatalog => ({
 });
 
 describe("OpenCode catalog", () => {
+  it("keeps Z.ai plan models separate from general API models and free models", () => {
+    const plan = "zai-coding-plan/glm-5.3";
+    const general = "zai/glm-5.3";
+    const free = "opencode/example-free";
+    const parsed = parseOpenCodeModelsOutput([
+      plan, JSON.stringify({ name: "GLM-5.3", cost: { input: 0, output: 0 } }),
+      general, JSON.stringify({ name: "GLM-5.3" }),
+      free,
+    ].join("\n"))!;
+    expect(isFreeOpenCodeModel(plan, parsed)).toBe(false);
+    expect(preferredOpenCodeModel([plan, general, free], plan, parsed)).toBe(free);
+    const session = { configOptions: [{
+      id: "model", type: "select", currentValue: general,
+      options: [plan, general].map((value) => ({ value, name: "GLM-5.3" })),
+    }] };
+    const expected = [
+      { id: plan, label: "Z.ai GLM Coding Plan · GLM-5.3" },
+      { id: general, label: "Z.ai · GLM-5.3" },
+    ];
+    expect(parsed.options.slice(0, 2)).toEqual(expected);
+    expect(catalogFromOpenCodeSession(session)?.options).toEqual(expected);
+  });
+
+  it("holds only models on the same Z.ai GLM Coding Plan", () => {
+    const plan = "zai-coding-plan/glm-5.3";
+    const other = "zai-coding-plan/glm-5.3-flash";
+    const models = catalog(plan, other, "zai/glm-5.3", "opencode-go/glm-5.3", "opencode/example-free");
+    expect(openCodeLimitFacts("Usage limit reached", plan, models)).toEqual({ limit: "model", limitModels: [plan, other] });
+  });
+
   // `opencode models opencode-go --verbose` from opencode 1.18.27, trimmed to four of its entries.
   it("lists MiniMax M3.1 Flash from OpenCode Go's real model list, with its window and effort levels", () => {
     const verbose = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fixtures", "opencode-1.18.27-models-verbose-go.txt"), "utf8");
@@ -1505,6 +1536,27 @@ describe("OpenCode session variants", () => {
     });
     expect((await f.run({ variant: "high" })).done).toMatchObject({ ok: false });
     expect(f.prompted()).toBe(false);
+  });
+
+  it.each([
+    ["zai-coding-plan/glm-5.3", "zai/glm-5.3,opencode/example-free"],
+    ["typed::zai-coding-plan/glm-5.3", "zai/glm-5.3"],
+    ["zai/glm-5.3", "zai-coding-plan/glm-5.3"],
+  ])("stops before the prompt if a fallback would switch the Z.ai plan for %s", async (wanted, offered) => {
+    const f = await fixture({}, { FAKE_ACP_MODELS: offered });
+    const { done, events } = await f.run({ model: wanted });
+    expect(done).toMatchObject({ ok: false });
+    expect(events.some((event) => event.type === "runtime.notice")).toBe(false);
+    expect(f.prompted()).toBe(false);
+  });
+
+  it("switches to the selected Z.ai plan model when the general API offers the same model", async () => {
+    const plan = "zai-coding-plan/glm-5.3";
+    const f = await fixture({}, { FAKE_ACP_MODELS: `zai/glm-5.3,${plan}` });
+    const { done, events } = await f.run({ model: plan });
+    expect(done).toMatchObject({ ok: true });
+    expect(events.find((event) => event.type === "session.started")).toMatchObject({ model: plan });
+    expect(f.prompted()).toBe(true);
   });
 
   it.each(["opencode/x-preview-f-free", "opencode-go/ox-alpha-free"])(

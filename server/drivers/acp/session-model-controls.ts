@@ -156,7 +156,7 @@ export function pickSessionModel(
   // A local injected model is never swapped for the account's fallback.
   if (support.fallbackModel && offered.length && !decodeInjectId(requested.model)
       && !staleProcess && (!wanted || !offered.includes(wanted))) {
-    const fallback = support.fallbackModel(session.sessionConfigResult, catalog.default);
+    const fallback = support.fallbackModel(session.sessionConfigResult, catalog.default, wanted);
     if (fallback && fallback !== wanted && offered.includes(fallback)) {
       const noticeKey = wanted ? `${wanted}\n${fallback}` : null;
       if (noticeKey && session.fallbackNotice !== noticeKey) {

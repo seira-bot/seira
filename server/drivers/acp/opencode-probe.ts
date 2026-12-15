@@ -21,6 +21,8 @@ export function providerLabel(id: string): string {
   if (id === "opencode") return "Zen";
   if (id === "opencode-go") return "Go";
   if (id === "openrouter") return "OpenRouter";
+  if (id === "zai") return "Z.ai";
+  if (id === "zai-coding-plan") return "Z.ai GLM Coding Plan";
   return labelForModel(id);
 }
 

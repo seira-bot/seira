@@ -313,6 +313,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravityCli"],
   },
   {
+    id: "glm-coding-plan",
+    name: "Z.ai GLM Coding Plan",
+    place: "Settings → AI → Providers → Add provider",
+    does: "Use a Z.ai plan key with Claude Code in a separate account. Choose a GLM model for each bot. A Standard API key can incur separate charges.",
+  },
+  {
     id: "ai-pool",
     name: "AI pool",
     place: "Settings → AI → AI pool",

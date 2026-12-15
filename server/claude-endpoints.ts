@@ -32,6 +32,21 @@ export const claudeEndpointSchema = z.object({
   smallFastModel: optionalModel.optional(),
 }).strict();
 
+const zaiCodingPlanSchema = z.object({
+  preset: z.literal("zai-coding-plan"),
+  token: token.refine((value) => !/\s/u.test(value)),
+}).strict().transform(({ token }) => ({
+  displayName: "Z.ai GLM Coding Plan",
+  baseUrl: "https://api.z.ai/api/anthropic",
+  token,
+  model: "glm-5.4",
+  opusModel: "glm-5.4",
+  sonnetModel: "glm-5.3",
+  haikuModel: "glm-5.3-flash",
+}));
+
+export const createClaudeEndpointSchema = z.union([claudeEndpointSchema, zaiCodingPlanSchema]);
+
 export const claudeEndpointUpdateSchema = z.object({
   displayName: displayName.optional(),
   /** Omitted keeps the saved token, unless the address changes. */

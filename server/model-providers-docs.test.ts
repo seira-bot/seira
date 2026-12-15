@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR, OPENCODE_PROVIDER_ENV, PROVIDER_CREDENTIAL_ENV, WORKSPACE_CREDENTIAL_ENV, stripWorkspaceCredentialEnv } from "./config.ts";
-import { newClaudeEndpoint } from "./claude-endpoints.ts";
+import { createClaudeEndpointSchema, newClaudeEndpoint } from "./claude-endpoints.ts";
 import { discoverOpenCodeModels, ensureOpenCodeInjectModel, resetOpenCodeModelCache } from "./drivers/acp/opencode-go.ts";
 import { readClaudeAuthSettings, readClaudeModelCatalog } from "./drivers/claude.ts";
 import { OPENROUTER_FAILURES, freeLabel } from "./drivers/openrouter-free.ts";
@@ -37,6 +37,18 @@ const scratch = (prefix: string) => {
 afterEach(async () => {
   resetOpenCodeModelCache();
   for (const dir of scratchDirs.splice(0)) await removeTempDir(dir);
+});
+
+it("lists the GLM plan models and the separate OpenCode sign-in", () => {
+  const fields = createClaudeEndpointSchema.parse({ preset: "zai-coding-plan", token: "fixture-key" });
+  const { instanceId, instances } = newClaudeEndpoint({}, fields);
+  const models = (instances[instanceId].config as { endpointModels: string[] }).endpointModels;
+  const text = section("### Z.ai GLM Coding Plan");
+  expect(EN["settings.glm.title"]).toBe(fields.displayName);
+  expect(text).toContain(EN["settings.ai.addProvider"]);
+  for (const model of models) expect(text.toLowerCase()).toContain(model);
+  expect(text).toContain("zai-coding-plan/");
+  expect(text).toContain("Standard API key");
 });
 
 describe("Claude Code section", () => {

@@ -441,6 +441,13 @@ describe("Settings → AI in Simple mode", () => {
   };
   const rows = (html: string) => [...html.matchAll(/data-simple-engine="([^"]+)"/g)].map((match) => match[1]);
 
+  it("offers GLM setup with a ready Claude account and keeps read-only accounts out", () => {
+    fixture.instances = [engine("claude", "claudeAgent", true)];
+    expect(simple()).toContain("data-add-provider");
+    fixture.instances = [engine("claude", "claudeAgent", true, { readOnly: true })];
+    expect(simple()).not.toContain("data-add-provider");
+  });
+
   it("lists each ready provider, and each one signed in by subscription, as a row with Manage or Set up", () => {
     fixture.instances = [
       engine("claude", "claudeAgent", true),

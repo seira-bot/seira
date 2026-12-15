@@ -14,6 +14,7 @@ differences with OpenCode 2.x.
 | OpenRouter | Yes | Yes | Custom endpoint, or Claude Code's own settings | Not yet |
 | Fireworks AI | Yes | Yes | Custom endpoint, or Claude Code's own settings | Not yet |
 | DeepSeek | Yes | Yes | Custom endpoint, or Claude Code's own settings | Not yet |
+| Z.ai GLM Coding Plan | Z.AI Coding Plan sign-in | Use a supported tool | Add provider | Unverified in Seira |
 | Cline | Yes | Yes | No | No |
 | Your own OpenAI-compatible address | Yes, in OpenCode's config file | Yes | No | Direct API endpoint, if it supports Responses |
 | Your own Anthropic-compatible address | Not tested | No | Custom endpoint, or Claude Code's own settings | No |
@@ -32,6 +33,47 @@ ACP entry point, see [Custom engines](./custom-acp.mdx).
 Keys you export in your shell (`~/.zshrc`, `~/.bashrc`) don't reach the
 desktop app when you open it from the Dock, Finder or an app menu: it copies
 only `PATH` from your shell. Use the steps below instead.
+
+### Z.ai GLM Coding Plan
+
+Z.ai lists [Claude Code](https://docs.z.ai/devpack/tool/claude) and
+[OpenCode](https://docs.z.ai/devpack/tool/opencode) as supported tools.
+Seira uses those tools to run GLM. Z.ai does not list Seira as a
+[standalone client](https://docs.z.ai/devpack/tool/others).
+
+Use a key from **Personal Coding Plan** or **Team Coding Plan**.
+A Standard API key can charge your balance even with an active plan.
+Check the [Z.ai key guide](https://docs.z.ai/devpack/notice/api-key-management)
+for billing rules and older keys.
+
+**In Seira with Claude Code**
+
+1. Open **Settings → AI → Providers → Add provider**.
+2. Choose **Z.ai GLM Coding Plan**.
+3. Paste the plan key.
+4. Select **Save**.
+5. If Claude Code is missing, install it from **Providers**.
+6. In the bot's model list, choose **Z.ai GLM Coding Plan**.
+7. Choose GLM-5.4, GLM-5.3 or GLM-5.3-Flash.
+8. Send a short message to check access.
+
+Seira saves the key in a separate Claude Code connection. Your Claude
+sign-in stays the same. Saving the key does not verify the plan.
+To replace the key or remove the connection, open **Claude** in
+**Providers** and find the connection under **Custom endpoint**.
+The Mac App Store edition does not include Claude Code.
+
+**With an existing OpenCode installation**
+
+1. Run `opencode auth login` with the same OpenCode version your bot uses.
+2. Select **Z.AI Coding Plan**.
+3. Paste your plan key.
+4. In the bot's model list, select **OpenCode** and then **Refresh models**.
+5. Select a model with the `zai-coding-plan/` prefix.
+
+The `zai/` prefix identifies the general API. OpenCode Go and Zen use
+their own accounts. Plan models consume quota even when the catalog
+shows zero cost per token.
 
 ### OpenCode
 

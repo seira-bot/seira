@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { KeyRound, Plus, Search } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { resetTime, useEngineLimits, type EngineLimit } from "@/lib/limit-resets";
 import type { InstanceInfo } from "@/state/store";
@@ -7,15 +7,17 @@ import { SettingsProviderMark } from "../SettingsProviderMark";
 import { SettingsLinkRow, SettingsRows } from "../../SettingsPrimitives";
 import { SettingsDialog } from "../SettingsDialog";
 
-export function AddProvider({ providers, titleOf, onPick }: {
+export function AddProvider({ providers, titleOf, onPick, onAddGlm }: {
   providers: InstanceInfo[];
   titleOf: (instance: InstanceInfo) => string;
   onPick: (instance: InstanceInfo) => void;
+  onAddGlm?: () => void;
 }) {
   const [query, setQuery] = useState<string | null>(null);
   const title = t("settings.ai.addProvider");
   const filter = query?.trim().toLowerCase() ?? "";
   const matches = providers.filter((instance) => titleOf(instance).toLowerCase().includes(filter));
+  const glm = onAddGlm && (t("settings.glm.title").toLowerCase().includes(filter) || "zai-coding-plan".includes(filter));
   const close = () => setQuery(null);
   return <>
     <button type="button" className="ui-button ui-button-md ui-button-primary rounded-full" aria-label={title} title={title}
@@ -32,8 +34,10 @@ export function AddProvider({ providers, titleOf, onPick }: {
             placeholder={t("settings.search")} aria-label={t("settings.search")} />
         </label>
         <div className="min-h-0 overflow-y-auto">
-          {matches.length === 0 && <p role="status" className="py-3 text-[13px] text-ink-secondary">{t("chat.find.noResults")}</p>}
+          {!glm && matches.length === 0 && <p role="status" className="py-3 text-[13px] text-ink-secondary">{t("chat.find.noResults")}</p>}
           <SettingsRows icons>
+            {glm && <SettingsLinkRow title={t("settings.glm.title")} subtitle={t("settings.glm.via")}
+              leading={<KeyRound size={18} aria-hidden="true" />} onClick={() => { close(); onAddGlm(); }} />}
             {matches.map((instance) => (
               <SettingsLinkRow key={instance.instanceId} title={titleOf(instance)} leading={<SettingsProviderMark instance={instance} size={20} />}
                 onClick={() => { close(); onPick(instance); }} />

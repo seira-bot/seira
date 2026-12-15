@@ -13,6 +13,7 @@ import { forgetAppCopySwitches } from "@/state/engine-install";
 import { AccountsCard, AddAccount, accountGroupOf } from "./EngineAccounts";
 import { groupedAccounts, listedProviders } from "./settings/pages/settings-providers";
 import { AddProvider, ProviderUsage } from "./settings/pages/SettingsProviderTools";
+import { GlmCodingPlanDialog } from "./settings/GlmCodingPlanDialog";
 import { ProviderMenu, ProviderOffStatus } from "./ProviderMenu";
 import { blockedUses, ProviderBlockers } from "./ProviderBlockers";
 import type { ProviderUse } from "../../shared/provider-uses";
@@ -463,6 +464,9 @@ function SimpleEngines({ rows, titleOf, accountsOf, isReady, renderEngine, more,
   accountsOnly?: boolean;
 }) {
   const [opened, setOpened] = useState<string | null>(null);
+  const [addingGlm, setAddingGlm] = useState(false);
+  const canAddGlm = !accountsOnly && rows.some((instance) => accountGroupOf(instance) === "claude" && !instance.managed && !instance.policy)
+    && !rows.some((instance) => instance.claudeEndpoint && instance.displayName === "Z.ai GLM Coding Plan");
   // A hidden provider is gone from the instance list, so without these rows nothing in Settings brings it back.
   const allHidden = useHiddenProviders(), hidden = accountsOnly ? [] : allHidden;
   const featured = rows.filter((instance) => accountsOnly || isReady(instance) || instance.authentication !== undefined);
@@ -489,9 +493,11 @@ function SimpleEngines({ rows, titleOf, accountsOf, isReady, renderEngine, more,
       <SettingsGroup label={t("settings.ai.providers")} actions={<>
         {!accountsOnly && <span className="hidden text-[12px] text-ink-secondary @min-[540px]/providers:block">{t("settings.glance.aiReady", { count: rows.filter(isReady).length })}</span>}
         <RefreshEngines />
-        {candidates.length > 0 && <AddProvider providers={candidates} titleOf={titleOf} onPick={pick} />}
+        {(candidates.length > 0 || canAddGlm) && <AddProvider providers={candidates} titleOf={titleOf} onPick={pick}
+          onAddGlm={canAddGlm ? () => setAddingGlm(true) : undefined} />}
       </>}>
         <ProviderOffStatus className="mx-4 mb-2" />
+        {addingGlm && <GlmCodingPlanDialog onClose={() => setAddingGlm(false)} />}
         <SettingsRows icons>
           {featured.map((instance) => row(instance, false))}
           {others.length + hidden.length > 0 && (
