@@ -60,6 +60,16 @@ const mixed: ModelCatalog = {
 };
 
 describe("fastModelFor", () => {
+  it.each([
+    ["zai-coding-plan/glm-5.3", "zai/glm-5.3-flash", "zai-coding-plan/glm-5.3-flash"],
+    ["typed::zai-coding-plan/glm-5.3", "opencode/flash", "zai-coding-plan/glm-5.3-flash"],
+    ["zai/glm-5.3", "zai-coding-plan/glm-5.3-flash", "zai/glm-5.3-flash"],
+  ])("keeps quick replies on the same side of the Z.ai plan for %s", (current, other, fast) => {
+    const catalog = { default: other, options: [other, fast].map((id) => ({ id, label: id })) };
+    expect(fastModelFor(catalog, current)).toBe(fast);
+    expect(fastModelFor(catalog, current, new Set([fast]))).toBeUndefined();
+  });
+
   it("finds the engine's quick variant", () => {
     expect(fastModelFor(claude, "claude-opus-5")).toBe("claude-haiku-4-5");
   });

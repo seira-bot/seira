@@ -16,7 +16,7 @@ import { GrokAgentDriver } from "./grok.ts";
 import { QwenAgentDriver } from "./qwen.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
-const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY"];
+const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY", "FAKE_ACP_MODELS"];
 
 describe("ACP memory one-shot (generateMemoryText)", () => {
   let instance: ProviderInstance | undefined;
@@ -58,6 +58,21 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
     expect(session.cwd).toMatch(/seira-acp-memory-/);
     expect(existsSync(session.cwd)).toBe(false);
     expect(usage).toEqual([expect.objectContaining({ input: 12, output: 4 })]);
+  });
+
+  it("records the session model from configOptions when the catalog defaults to a free model", async () => {
+    const model = "zai-coding-plan/glm-5.3";
+    const free = "opencode/example-free";
+    process.env.FAKE_ACP_MODELS = `${model},${free}`;
+    process.env.FAKE_ACP_TEXT_REPLY = "[]";
+    const engine = await create(createAcpDriver({
+      driverKind: "usage-test", displayName: "Usage", models: { default: free, options: [free, model].map((id) => ({ id, label: id })) },
+      defaultCli: FAKE_CLI, nativeSource: "usage-test.acp", loginNote: "sign in", spawnArgs: () => [],
+      pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true,
+    }));
+    const usage: TextGenerationUsage[] = [];
+    await engine.generateMemoryText!("prompt", { onUsage: (row) => usage.push(row) });
+    expect(usage).toEqual([{ model, input: 12, output: 4 }]);
   });
 
   it("runs in the interactive mode even on an instance set to full auto", async () => {

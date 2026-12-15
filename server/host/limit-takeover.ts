@@ -6,6 +6,7 @@ import { type ServerToolText } from "../../shared/server-text.ts";
 import { readFileSync } from "node:fs";
 
 import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../shared/approval-mode.ts";
+import { crossesZaiPlan, zaiPlanModel } from "../../shared/opencode-model-id.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
 import type { InstanceConfigMap, ProviderAdapter, RuntimeEvent } from "../contracts.ts";
@@ -94,7 +95,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
   const signedOut = new Map<string, number>();
   /** What each thread's turn said in its last setup error, until that turn ends. */
   const setupSaid = new Map<string, string>();
-  const modelKey = (selection: ModelSelection) => `${selection.instanceId}\u0000${selection.model}`;
+  const modelKey = ({ instanceId, model }: ModelSelection) => `${instanceId}\u0000${zaiPlanModel(model) ?? model}`;
   const signedOutKey = (instanceId: string) => `signed-out\u0000${instanceId}`;
   const incidentKey = (botId: string) => `incident\u0000${botId}`;
   /** The notice and incident key of what refused: the account on an engine, a sign-in, or one model. */
@@ -184,11 +185,13 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     if (!current) return [];
     const out: ModelSelection[] = [];
     const add = (selection: ModelSelection) => {
-      if (selection.instanceId === from.instanceId && (scope === "engine" || scope === "signed-out" || selection.model === from.model)) return;
+      if (selection.instanceId === from.instanceId && (scope === "engine" || scope === "signed-out" || modelKey(selection) === modelKey(from))) return;
       if (out.some((known) => known.instanceId === selection.instanceId && known.model === selection.model)) return;
       if (usable(engines, current, selection, scope, approval)) out.push({ instanceId: selection.instanceId, model: selection.model });
     };
-    if (scope === "model" || scope === "credits") add({ instanceId: current.instanceId, model: current.models.default });
+    if ((scope === "model" || scope === "credits") && !crossesZaiPlan(from.model, current.models.default)) {
+      add({ instanceId: current.instanceId, model: current.models.default });
+    }
     for (const selection of scope === "signed-out" ? deps.signedOutChosen?.(botId) ?? deps.chosen(botId, from) : deps.chosen(botId, from)) add(selection);
     return out;
   }

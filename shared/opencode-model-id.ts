@@ -33,3 +33,15 @@ export function openCodeRunsTypedModel(model: string, listed: ReadonlyArray<{ id
 /** OpenCode Go's subscription models: its usage meter and its weekly or monthly allowance hold them all, never Zen's free
  * models on the same login, which have an allowance of their own. */
 export const OPENCODE_GO_MODEL_PREFIX = "opencode-go/";
+
+export const ZAI_CODING_PLAN_PREFIX = "zai-coding-plan/";
+
+/** A typed model and its catalog entry use the same Z.ai plan quota. */
+export function zaiPlanModel(id?: string): string | undefined {
+  const model = typedOpenCodeModel(id) ?? id;
+  return model?.startsWith(ZAI_CODING_PLAN_PREFIX) ? model : undefined;
+}
+
+export function crossesZaiPlan(from: string, to: string): boolean {
+  return Boolean(zaiPlanModel(from)) !== Boolean(zaiPlanModel(to));
+}

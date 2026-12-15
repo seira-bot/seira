@@ -41,6 +41,25 @@ Claude card.
    and its tooltip says how many bots use it. Move the bot to another model,
    then remove it: only the row disappears, and Claude's own sign-in stays.
 
+## Z.ai GLM Coding Plan
+
+Use a new fixture with the fake Claude CLI.
+
+1. Open **Settings → AI → Providers → Add provider**.
+2. Search for `glm`.
+3. Select **Z.ai GLM Coding Plan** with the keyboard.
+4. Check that the password field has focus and **Save** is disabled.
+5. Enter a test key with an internal space. Check that the form rejects it.
+6. Enter `fixture-glm-key` and press Enter.
+7. Check that the response has status 201 and omits the key.
+8. Check the new connection for GLM-5.4, GLM-5.3 and GLM-5.3-Flash.
+9. Run the account API test to check the selected model and the separate Claude Code directory.
+
+| Skin | Search before | Search after | Form at 390 px |
+| --- | --- | --- | --- |
+| Daylight | [Before](evidence/glm-coding-plan/before-daylight.png) | [After](evidence/glm-coding-plan/after-daylight.png) | [Form](evidence/glm-coding-plan/after-form-daylight-390.png) |
+| Midnight | [Before](evidence/glm-coding-plan/before-midnight.png) | [After](evidence/glm-coding-plan/after-midnight.png) | [Form](evidence/glm-coding-plan/after-form-midnight-390.png) |
+
 ## HTTP and turn evidence
 
 Against the printed `url` (loopback owner trust in the fixture). Set

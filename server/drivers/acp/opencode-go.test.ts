@@ -77,6 +77,7 @@ describe("OpenCode catalog", () => {
     const other = "zai-coding-plan/glm-5.3-flash";
     const models = catalog(plan, other, "zai/glm-5.3", "opencode-go/glm-5.3", "opencode/example-free");
     expect(openCodeLimitFacts("Usage limit reached", plan, models)).toEqual({ limit: "model", limitModels: [plan, other] });
+    expect(openCodeLimitFacts("Usage limit reached", `typed::${plan}`, models)).toEqual({ limit: "model", limitModels: [plan, other] });
   });
 
   // `opencode models opencode-go --verbose` from opencode 1.18.27, trimmed to four of its entries.

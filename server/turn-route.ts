@@ -1,4 +1,5 @@
 import type { ModelCatalog, ModelSelection } from "./contracts.ts";
+import { crossesZaiPlan } from "../shared/opencode-model-id.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import type { EffortLevel } from "../shared/wire.ts";
 
@@ -42,7 +43,7 @@ export function fastModelFor(catalog: ModelCatalog | undefined, current: string,
   if (FAST.test(current)) return current;
   const provider = catalog.options.find((option) => option.id === current)?.provider;
   const pick = catalog.options.find((option) => !option.custom && !refused.has(option.id) &&
-    FAST.test(option.id) && (option.provider ?? undefined) === (provider ?? undefined));
+    FAST.test(option.id) && (option.provider ?? undefined) === (provider ?? undefined) && !crossesZaiPlan(current, option.id));
   return pick?.id;
 }
 

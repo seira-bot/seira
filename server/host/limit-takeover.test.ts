@@ -63,6 +63,18 @@ function takeover(overrides: Partial<LimitTakeoverDeps> = {}, dir = freshDir()) 
 }
 
 describe("which AI carries on while one is limited", () => {
+  it.each([
+    ["zai-coding-plan/glm-5.3", "zai/glm-5.3"],
+    ["typed::zai-coding-plan/glm-5.3", "opencode/example-free"],
+    ["zai/glm-5.3", "zai-coding-plan/glm-5.3"],
+  ])("requires an explicit backup to switch from %s to %s", (from, to) => {
+    const engines = () => [engine("opencode", "opencode", [to, from])];
+    const backup = on("opencode", to);
+    const current = on("opencode", from);
+    expect(takeover({ engines }).instance.backups("kai", current, "model")).toEqual([]);
+    expect(takeover({ engines, chosen: () => [backup] }).instance.backups("kai", current, "model")).toEqual([backup]);
+  });
+
   it("keeps a bot on OpenCode Zen's free models while only the Go subscription's meter is full", () => {
     const openCode = engine("opencode", "opencode", ["opencode-go/kimi-k2", "opencode/big-pickle"]);
     const clock = new LimitResetClock({ accounts: () => [{ id: "opencode", name: "OpenCode", driver: "opencode", environment: {} }], now: () => NOW });
@@ -156,6 +168,17 @@ describe("a model's own limit", () => {
     expect(instance.modelHeld(on("claude", "claude-opus-5-5"))).toBeNull();
     now.at = NOW + UNNAMED_LIMIT_MS + 1;
     expect(instance.modelHeld(on("claude", "claude-sonnet-5"))).toBeNull();
+  });
+
+  it("shares a plan hold between typed and listed OpenCode models", () => {
+    const { instance } = takeover();
+    const listed = on("opencode", "zai-coding-plan/glm-5.3");
+    const typed = on("opencode", `typed::${listed.model}`);
+    instance.noteRuntimeEvent("kai", typed, { ...error("model"), limitModels: [listed.model] } as RuntimeEvent);
+    expect(instance.modelHeld(typed)).toMatchObject({ scope: "model" });
+    expect(instance.modelHeld(on("opencode", "zai/glm-5.3"))).toBeNull();
+    instance.worked("kai", typed);
+    expect(instance.modelHeld(listed)).toBeNull();
   });
 
   it("holds every model one shared allowance covers", () => {

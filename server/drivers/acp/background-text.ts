@@ -2,6 +2,7 @@
 // folder. It fails closed: any agent request, or any tool call it reports, ends the call.
 import type { TextGenerationOptions, TextGenerationUsage } from "../../contracts.ts";
 import type { BoxSpawnOptions, killCliTree, spawnCli } from "../../procs.ts";
+import { acpModelOption } from "./config-options.ts";
 
 export const BACKGROUND_TEXT_TIMEOUT_MS = 120_000;
 export const BACKGROUND_TEXT_MAX_CHARS = 200_000;
@@ -170,7 +171,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       if (typeof session?.sessionId !== "string") throw new Error(`${name} background session/new returned no sessionId`);
       sessionId = session.sessionId;
       model = typeof session?.models?.currentModelId === "string" ? session.models.currentModelId
-        : typeof init?._meta?.modelState?.currentModelId === "string" ? init._meta.modelState.currentModelId : undefined;
+        : acpModelOption(session)?.currentValue ?? (typeof init?._meta?.modelState?.currentModelId === "string" ? init._meta.modelState.currentModelId : undefined);
       await input.configure?.({ request: (method, params) => request(method, params), sessionId: session.sessionId, session, agentInfo: init?.agentInfo });
       if (input.prompt === null) return finish();
       const result = await request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] });

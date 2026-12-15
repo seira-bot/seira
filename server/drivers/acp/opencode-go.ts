@@ -12,7 +12,7 @@ import { OPENCODE_STANDALONE } from "./opencode-release.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import { offeredModels } from "./config-options.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
-import { OPENCODE_GO_MODEL_PREFIX } from "../../../shared/opencode-model-id.ts";
+import { OPENCODE_GO_MODEL_PREFIX, ZAI_CODING_PLAN_PREFIX, zaiPlanModel } from "../../../shared/opencode-model-id.ts";
 import {
   declareLiveOpenCodeModels,
   keepOpenCodeModelsFresh,
@@ -43,7 +43,6 @@ export { catalogFromOpenCodeSession, surveyOpenCodeEfforts } from "./opencode-pr
 export { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
 
 const NO_MODELS: ModelCatalog = { default: "", options: [] };
-const ZAI_CODING_PLAN_PREFIX = "zai-coding-plan/";
 
 const lastSuccessfulCatalog = new Map<string, ModelCatalog>();
 const catalogRevisions = new Map<string, number>();
@@ -76,7 +75,7 @@ function localModelRecord(record: Record<string, unknown>): boolean {
 
 export function isFreeOpenCodeModel(id: string, catalog?: ModelCatalog): boolean {
   // OpenCode can report zero token prices for models that consume the Z.ai subscription quota.
-  if (id.startsWith(ZAI_CODING_PLAN_PREFIX)) return false;
+  if (zaiPlanModel(id)) return false;
   const prices = catalog && catalogPrices.get(catalog);
   if (prices?.free.includes(id)) return true;
   if (prices?.paid.includes(id)) return false;
@@ -740,12 +739,12 @@ const support = (
     credentialEnv: ["OPENCODE_API_KEY", ...OPENCODE_PROVIDER_ENV],
     selectModel: { configId: "model" },
     fallbackModel: (sessionConfig, catalogDefault, wanted) => {
-      if (wanted?.startsWith(ZAI_CODING_PLAN_PREFIX)) return null;
+      if (zaiPlanModel(wanted)) return null;
       const offered = offeredModels(sessionConfig, "model");
       const fallback = catalogDefault && offered.includes(catalogDefault)
         ? catalogDefault
         : preferredOpenCodeModel(offered, catalogFromOpenCodeSession(sessionConfig)?.current, priceCatalog);
-      if (wanted && fallback.startsWith(ZAI_CODING_PLAN_PREFIX)) return null;
+      if (wanted && zaiPlanModel(fallback)) return null;
       return fallback || null;
     },
     modelVariants: true,
@@ -821,13 +820,14 @@ const ACCOUNT_ERROR_TEXT: ReadonlyArray<readonly [RegExp, AccountErrorCode]> = [
 const FREE_MODEL_LIMIT = /\bfree(?:UsageLimitError|\s+usage\s+limit)\b/iu;
 
 export function openCodeLimitFacts(text: string, model?: string, catalog?: ModelCatalog): { limit: "engine" | "model"; limitModels?: string[] } {
-  const codingPlan = model?.startsWith(ZAI_CODING_PLAN_PREFIX);
+  const codingPlan = zaiPlanModel(model);
   if (codingPlan || !FREE_MODEL_LIMIT.test(text)) {
     const prefix = codingPlan ? ZAI_CODING_PLAN_PREFIX : OPENCODE_GO_MODEL_PREFIX;
-    if (!model?.startsWith(prefix)) return { limit: "engine" };
+    const current = codingPlan ?? model;
+    if (!current?.startsWith(prefix)) return { limit: "engine" };
     const listed = [...lastSuccessfulCatalog.values(), ...(catalog ? [catalog] : [])].flatMap((known) => known.options.map((option) => option.id));
     const paid = (catalog && catalogPrices.get(catalog)?.paid) ?? [];
-    return { limit: "model", limitModels: [...new Set([model, ...paid, ...listed].filter((id) => id.startsWith(prefix)))] };
+    return { limit: "model", limitModels: [...new Set([current, ...paid, ...listed].filter((id) => id.startsWith(prefix)))] };
   }
   const provider = model?.includes("/") ? model.slice(0, model.indexOf("/")) : "";
   const offered = new Set(catalog?.options.map((option) => option.id));
