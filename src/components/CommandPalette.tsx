@@ -93,8 +93,8 @@ function PaletteDialog({ close }: { close: () => void }) {
   const listId = useId();
 
   const q = query.trim().toLowerCase();
-  const prefix = splitPalettePrefix(q).prefix;
-  const searchText = prefix ? "" : q;
+  const { prefix, text: prefixText } = splitPalettePrefix(q);
+  const searchText = prefix && !prefixText ? "" : q;
 
   useEffect(() => {
     if (!searchText) {

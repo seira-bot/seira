@@ -112,7 +112,7 @@ const rowsOrAll = <T extends PaletteCandidate>(items: readonly T[], query: strin
 /** The sections of the palette, top to bottom. Typing sorts the local sections by their best match (a tie keeps the order
  * This chat, Actions, Whiteboards, Go to, Bots, Threads) and puts the messages of the server last. With nothing typed it lists
  * This chat, the whiteboards of the chat on screen, Suggested and recent threads; bots and group chats show once there is a query.
- * A prefix keeps only its own sections and leaves the messages out. */
+ * A prefix keeps only its own sections; once text follows it, the messages that contain the full query come last. */
 export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
   const { bots, groups, actions, chatActions = [], chatName = "", goTo, messageHits, boards, boardWords, recent, onScreenThread, skills = [] } = input;
   const { prefix, text: query } = splitPalettePrefix(input.query);
@@ -165,7 +165,15 @@ export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
     "/": () => [skillSection()],
     "?": () => [goToSection()],
   };
-  if (prefix) return narrowed[prefix]().filter((section) => section.rows.length > 0);
+  const messages = (): PaletteSection => ({
+    id: "messages", titleKey: "palette.messages",
+    rows: messageHits.map((hit): PaletteRow => ({ kind: "message", id: `message:${hit.threadId}:${hit.messageId}`, tier: 0, hit })),
+  });
+  if (prefix) {
+    const sections = narrowed[prefix]().filter((section) => section.rows.length > 0);
+    if (query && messageHits.length > 0) sections.push(messages());
+    return sections;
+  }
   const local: PaletteSection[] = [
     chat(),
     actionSection(),
@@ -180,8 +188,6 @@ export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
   const sections = local
     .filter((section) => section.rows.length > 0)
     .sort((a, b) => a.rows[0]!.tier - b.rows[0]!.tier || TIE_ORDER.indexOf(a.id) - TIE_ORDER.indexOf(b.id));
-  if (messageHits.length > 0) {
-    sections.push({ id: "messages", titleKey: "palette.messages", rows: messageHits.map((hit): PaletteRow => ({ kind: "message", id: `message:${hit.threadId}:${hit.messageId}`, tier: 0, hit })) });
-  }
+  if (messageHits.length > 0) sections.push(messages());
   return sections;
 }

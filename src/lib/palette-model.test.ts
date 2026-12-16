@@ -239,13 +239,15 @@ describe("prefixes", () => {
     expect(splitPalettePrefix("board")).toEqual({ prefix: null, text: "board" });
   });
 
-  it("keeps only the sections of the prefix, and never the messages", () => {
+  it("keeps only the sections of the prefix, with the messages last once text follows it", () => {
     expect(ids(">", all)).toEqual(["chat", "actions"]);
     expect(ids("@", all)).toEqual(["people"]);
     expect(ids("#", all)).toEqual(["threads"]);
     expect(ids("?", all)).toEqual(["goto"]);
     expect(ids("/", all)).toEqual([]);
-    expect(ids("@board", all)).toEqual([]);
+    expect(ids("@board", all)).toEqual(["messages"]);
+    expect(ids("#1436", all)).toEqual(["messages"]);
+    expect(sections("#quarter", all).map((section) => section.id)).toEqual(["threads", "messages"]);
   });
 
   it("lists bots with @, and group chats and threads with #, before anything else is typed", () => {
