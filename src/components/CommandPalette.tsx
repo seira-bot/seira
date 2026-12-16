@@ -1,7 +1,7 @@
 import { activeLocale, t } from "@/lib/i18n";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
-import { MessageSquare, MessagesSquare, Pencil, Presentation, Search, Users } from "lucide-react";
+import { MessageSquare, MessagesSquare, Pencil, Presentation, Search, Sparkles, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -10,7 +10,10 @@ import { cn } from "@/lib/cn";
 import type { SearchHit } from "@/lib/search-hit";
 import { landOnSearchHit } from "@/lib/focus-message";
 import { imeComposing } from "@/lib/send-key";
-import { buildPaletteSections, type PaletteRow } from "@/lib/palette-model";
+import { buildPaletteSections, splitPalettePrefix, type PalettePrefix, type PaletteRow } from "@/lib/palette-model";
+import { PalettePrefixChips, PalettePrefixHints } from "./PalettePrefixHints";
+import { useSlashSkills } from "@/lib/use-slash-skills";
+import { restoreComposerDraft } from "@/lib/drafts";
 import { usePaletteFacts } from "@/lib/palette-facts";
 import { actionState, paletteActionItems, runPaletteAction, type PaletteEdit } from "@/lib/palette-actions";
 import { chatActionItems, chatFacts } from "@/lib/palette-chat-actions";
@@ -90,9 +93,11 @@ function PaletteDialog({ close }: { close: () => void }) {
   const listId = useId();
 
   const q = query.trim().toLowerCase();
+  const prefix = splitPalettePrefix(q).prefix;
+  const searchText = prefix ? "" : q;
 
   useEffect(() => {
-    if (!q) {
+    if (!searchText) {
       setMessageHits([]);
       setSearching(false);
       return;
@@ -106,7 +111,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       setSearching(false);
     };
     const timer = setTimeout(() => {
-      api(`/api/search?q=${encodeURIComponent(q)}&limit=12`)
+      api(`/api/search?q=${encodeURIComponent(searchText)}&limit=12`)
         .then((result: { hits?: SearchHit[] }) => settle(result.hits ?? []))
         .catch(() => settle([]));
     }, 150);
@@ -114,7 +119,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [q]);
+  }, [searchText]);
 
   useEffect(() => setCursor(0), [q]);
 
@@ -168,6 +173,14 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   const onScreen = visibleNotificationThread(state);
   const boards = useThreadWhiteboards(onScreen ?? undefined, true);
+  const offersSkills = Boolean(chatBot && chatWrite && chatBot.yourAccess !== "view");
+  const skills = useSlashSkills(chatBot?.id, chatBot?.threadId ?? "", prefix === "/" && offersSkills);
+  const pickPrefix = (next: PalettePrefix) => {
+    const rest = splitPalettePrefix(query).text;
+    setQuery(prefix === next ? rest : `${next}${rest}`);
+    setSteps(null);
+    inputRef.current?.focus();
+  };
   const boardWords = useMemo(() => t("palette.openWhiteboard").toLowerCase().split(/\s+/).filter(Boolean), [locale]);
 
   const sections = buildPaletteSections({
@@ -178,11 +191,12 @@ function PaletteDialog({ close }: { close: () => void }) {
     chatActions: actions.chatItems,
     chatName: chatBot?.name,
     goTo,
-    messageHits: q ? messageHits : [],
+    messageHits: searchText ? messageHits : [],
     boards,
     boardWords,
     recent,
     onScreenThread: onScreen,
+    skills,
   });
   const rows = sections.flatMap((section) => section.rows);
   const selected = rows.length ? Math.min(cursor, rows.length - 1) : 0;
@@ -210,6 +224,14 @@ function PaletteDialog({ close }: { close: () => void }) {
         await landOnSearchHit(hit, state, dispatch, showThreads);
       } catch (error) {
         dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+      }
+    } else if (entry.kind === "skill") {
+      if (chatBot) {
+        const botId = chatBot.id;
+        const draft = `${entry.command.label} `;
+        dispatch({ type: "newTask", botId, onCreated: (threadId) => {
+          if (threadId) restoreComposerDraft(`bot:${botId}:${threadId}`, { text: draft, attachments: [], channelMode: "chat" });
+        } });
       }
     } else if (entry.kind === "board") {
       if (onScreen) openWhiteboard(onScreen, { boardId: entry.board.id });
@@ -262,6 +284,7 @@ function PaletteDialog({ close }: { close: () => void }) {
     if (entry.kind === "bot") return [entry.bot.name, entry.bot.title].filter(Boolean).join(", ");
     if (entry.kind === "room") return entry.group.name;
     if (entry.kind === "board") return `${t("palette.openWhiteboard")}, ${entry.board.title}`;
+    if (entry.kind === "skill") return [entry.command.label, entry.command.description].filter(Boolean).join(", ");
     if (entry.kind === "thread") {
       const { thread } = entry;
       return [
@@ -344,6 +367,15 @@ function PaletteDialog({ close }: { close: () => void }) {
           <Presentation size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
           <span className="shrink-0 text-[14px] text-ink">{t("palette.openWhiteboard")}</span>
           <span dir="auto" className="min-w-0 truncate text-[13px] text-ink-secondary">{entry.board.title}</span>
+        </>
+      );
+    }
+    if (entry.kind === "skill") {
+      return (
+        <>
+          <Sparkles size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
+          <span className="shrink-0 font-mono text-[13px] text-ink">{entry.command.label}</span>
+          {entry.command.description && <span dir="auto" className="min-w-0 truncate text-[13px] text-ink-secondary">{entry.command.description}</span>}
         </>
       );
     }
@@ -473,13 +505,15 @@ function PaletteDialog({ close }: { close: () => void }) {
             {edit || steps ? null : searching ? t("palette.searchingMessages") : noMatch ? t("sidebar.noMatch", { query }) : null}
           </div>
         </div>}
-        <div data-palette-foot="" className="flex shrink-0 gap-4 border-t border-hairline/40 px-4 py-2.5 text-[12px] text-ink-tertiary max-md:hidden">
+        {!edit && !steps && <PalettePrefixChips skills={offersSkills} active={prefix} onPick={pickPrefix} />}
+        <div data-palette-foot="" className="flex shrink-0 flex-wrap gap-x-4 gap-y-1.5 border-t border-hairline/40 px-4 py-2.5 text-[12px] text-ink-tertiary max-md:hidden">
           {(edit ? [["↵", "palette.hint.save"], ["esc", "palette.hint.back"]] as const : [["↑↓", "palette.hint.move"], ["↵", "palette.hint.open"], ["esc", steps ? "palette.hint.back" : "palette.hint.close"]] as const).map(([key, label]) => (
             <span key={key} className="flex items-center gap-1.5">
               <kbd className="inline-grid h-5 min-w-5 place-items-center rounded-[5px] px-1 font-sans text-[11px] shadow-[inset_0_0_0_1px_var(--color-hairline)]">{key}</kbd>
               {t(label)}
             </span>
           ))}
+          {!edit && !steps && <PalettePrefixHints skills={offersSkills} />}
         </div>
       </div>
     </div>
