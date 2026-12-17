@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_ONBOARDING, type OnboardingStatus } from "@/lib/onboarding";
 import { withTourReset } from "@/lib/guided-tour";
 import { DESKTOP_NOTICES } from "../../electron/desktop-prefs.mjs";
-import { ANNOUNCEMENT_NOTICE, CLOUD_INTRO, CLOUD_NOTICE, CLOUD_TRIAL_NOTICE, dismissNotice, dismissNotices, FOLLOWERS, GROK_MOVE_NOTICE, introShown, introStage, launchNotice, localDay, markLaunchNotice, MUST_ACT,
+import { ANNOUNCEMENT_NOTICE, CLOUD_INTRO, CLOUD_NOTICE, CLOUD_TRIAL_NOTICE, dayNumber, dismissNotice, dismissNotices, FOLLOWERS, GROK_MOVE_NOTICE, HOME_LINE_NOTICE, homeLineStage, introShown, introStage, launchNotice, localDay, markLaunchNotice, MUST_ACT,
   nextNotice, noticeSeen, NOTICES, OLD_PRO_DISMISSALS, PHONE_UPDATE_NOTICE, phoneUpdateHint, PRODUCT_HUNT_NOTICE, RELEASE_NOTES_NOTICE, SIMPLE_MODE_NOTICE, STAR_NOTICE, TEAMS_NOTICE, TWO_PLACES_NOTICE, UPDATES_CONSENT_NOTICE, usedBefore, WHATS_NEW_NOTICE, type NoticeFacts,
   type NoticeId } from "./notices";
 
@@ -272,4 +272,26 @@ it("the release notes come after the phone update and before every promotion, an
   expect(nextNotice(all(true), id => id === RELEASE_NOTES_NOTICE || id === SIMPLE_MODE_NOTICE), "seen: What's new is next").toBe(WHATS_NEW_NOTICE);
   expect(nextNotice(all(true), id => id === RELEASE_NOTES_NOTICE, RELEASE_NOTES_NOTICE, true), "closed this launch: What's new waits for a later launch").toBe(UPDATES_CONSENT_NOTICE);
   expect(nextNotice({ ...all(true), [UPDATES_CONSENT_NOTICE]: false, [ANNOUNCEMENT_NOTICE]: false }, id => id === RELEASE_NOTES_NOTICE, RELEASE_NOTES_NOTICE, true)).toBeNull();
+});
+
+describe("calendar days across a daylight saving change", () => {
+  const zone = process.env.TZ;
+  beforeEach(() => { process.env.TZ = "Pacific/Auckland"; });
+  afterEach(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  const homeLine = (start: string, end: string) =>
+    homeLineStage(record([`${HOME_LINE_NOTICE}:day-${start}`]), new Date(`${end}T12:00:00`).getTime());
+
+  it("counts whole calendar days when local midnight moves between UTC+13 and UTC+12", () => {
+    expect(new Date("2026-04-07T12:00:00").getTimezoneOffset(), "the zone change took effect").toBe(-720);
+    expect(dayNumber("2026-04-07") - dayNumber("2026-04-01")).toBe(6);
+    expect(dayNumber("2026-09-30") - dayNumber("2026-09-23")).toBe(7);
+    expect(Number.isInteger(dayNumber("2026-04-05"))).toBe(true);
+  });
+
+  it("keeps the home line for seven days from its first day in April and in September", () => {
+    expect(homeLine("2026-04-01", "2026-04-07"), "six days after the end of daylight saving").toBe("due");
+    expect(homeLine("2026-04-01", "2026-04-08")).toBe("done");
+    expect(homeLine("2026-09-23", "2026-09-29")).toBe("due");
+    expect(homeLine("2026-09-23", "2026-09-30"), "seven days across the start of daylight saving").toBe("done");
+  });
 });

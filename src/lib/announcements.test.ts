@@ -9,7 +9,7 @@ import { track } from "@/lib/analytics";
 import {
   announcementConditions, announcementPlan, announcementPlatform, announcementSurface, cardSeen, hintsWith, lastSponsorDay, launchAnnouncement, markLaunchAnnouncement,
   pickAnnouncement, providersRestricted, rememberCardSeen, rememberSponsorDay, reportAnnouncement, seenKey, SPONSOR_CARDS_FOR_TEAM_MEMBERS, SPONSOR_REST_DAYS,
-  sponsorDayKey, type PickContext, type SeenRecord,
+  sponsorDayKey, sponsorRested, type PickContext, type SeenRecord,
 } from "./announcements";
 
 const DAY = 86_400_000, NOW = new Date(2026, 11, 1, 12).getTime();
@@ -191,4 +191,20 @@ it("AC-01 counts the card's step beside the PostHog event", async () => {
 
 it("a card's texts may be in any of the app's languages, and only those", () => {
   expect([...ANNOUNCEMENT_LOCALES]).toEqual(localeChoices.map((choice) => choice.code));
+});
+
+describe("sponsor rest across a daylight saving change", () => {
+  const zone = process.env.TZ;
+  beforeEach(() => { process.env.TZ = "Pacific/Auckland"; });
+  afterEach(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  const rested = (start: string, end: string) =>
+    sponsorRested({ record: undefined, desktop: [sponsorDayKey(start)], team: false }, new Date(`${end}T12:00:00`).getTime());
+
+  it("rests the sponsor card for exactly seven local calendar days", () => {
+    expect(SPONSOR_REST_DAYS).toBe(7);
+    expect(rested("2026-04-01", "2026-04-07"), "six days after the end of daylight saving").toBe(false);
+    expect(rested("2026-04-01", "2026-04-08")).toBe(true);
+    expect(rested("2026-09-23", "2026-09-29")).toBe(false);
+    expect(rested("2026-09-23", "2026-09-30"), "seven days across the start of daylight saving").toBe(true);
+  });
 });

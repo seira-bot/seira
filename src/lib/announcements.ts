@@ -6,7 +6,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { track } from "@/lib/analytics";
 import { countAnnouncement } from "@/lib/announcement-counts";
 import { hintSeen, type OnboardingStatus } from "@/lib/onboarding";
-import { localDay } from "@/lib/notices";
+import { dayNumber, localDay } from "@/lib/notices";
 import type { CloudPlanView } from "@/lib/cloud-plan";
 import type { ManagedPolicySummary } from "@/state/config-status";
 import { api, type AppState } from "@/state/store";
@@ -154,8 +154,6 @@ export function lastSponsorDay(seen: SeenRecord): string | null {
   const days = [stored(SPONSOR_DAY_STORAGE), ...marks].filter((day): day is string => typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day));
   return days.sort().at(-1) ?? null;
 }
-
-const dayNumber = (day: string) => { const [year, month, date] = day.split("-").map(Number); return Math.round(new Date(year!, month! - 1, date!).getTime() / 86_400_000); };
 
 export function sponsorRested(seen: SeenRecord, now: number): boolean {
   const last = lastSponsorDay(seen);

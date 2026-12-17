@@ -132,6 +132,13 @@ export function localDay(now: number): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
+/** A YYYY-MM-DD calendar day as a whole day count, so two days differ by their calendar days whatever the time zone and
+ * its daylight saving changes: local midnights are not whole UTC days apart across a change. */
+export function dayNumber(day: string): number {
+  const [year, month, date] = day.split("-").map(Number);
+  return Date.UTC(year!, month! - 1, date!) / 86_400_000;
+}
+
 const INTRO_DAYS = `${CLOUD_INTRO}:days`;
 const introDayHint = (count: number) => `${CLOUD_INTRO}:day-${count}`;
 const recordedDays = (record: OnboardingStatus | undefined) => Math.max(0, ...(record?.hintsSeen ?? [])
@@ -172,7 +179,6 @@ const homeLineDayHint = (day: string) => `${HOME_LINE_NOTICE}:day-${day}`;
 const homeLineDays = (record: OnboardingStatus | undefined) => (record?.hintsSeen ?? [])
   .filter(id => id.startsWith(`${HOME_LINE_NOTICE}:day-`)).map(id => id.slice(`${HOME_LINE_NOTICE}:day-`.length))
   .filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day)).sort();
-const dayNumber = (day: string) => { const [year, month, date] = day.split("-").map(Number); return Math.round(new Date(year!, month! - 1, date!).getTime() / 86_400_000); };
 
 export function homeLineStage(record: OnboardingStatus | undefined, now: number): "due" | "done" {
   if (hintSeen(record, HOME_LINE_NOTICE)) return "done";
