@@ -1,12 +1,13 @@
 import { rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
 import { DepartmentFolders } from "../department-folders.ts";
 import { closeMessageDb } from "../message-db.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { SessionRegistry } from "../sessions.ts";
 import { Store, sectionKey, type BotRecord } from "../store.ts";
 import type { FolderAccess } from "../folder-access.ts";
 import { createBotFolders } from "../bot-folders.ts";
@@ -54,7 +55,7 @@ describe("a paired device filing bots", () => {
   } as unknown as Store;
   const handler = createSidebarSectionRoutes({
     store, maxBots: 100, assertComputerChangeIdle: () => {}, wireBot: (bot) => bot as never, folderAccessChanges: () => false,
-    visibleFor: allVisible, renameChangesFolders: () => false,
+    sessions: { isLive: () => true }, visibleFor: allVisible, renameChangesFolders: () => false,
   });
   const post = async (auth: RequestAuth, body: unknown) => {
     const sent: Array<{ status: number; body: any }> = [];
@@ -113,7 +114,7 @@ describe("a paired device moving a bot whose folder access would change", () => 
   const folders = createBotFolders({ bot: (id) => bots.get(id), departments: { get: (name) => departments.get(name) }, dataDir: "/nonexistent-data" });
   const handler = createSidebarSectionRoutes({
     store, maxBots: 100, assertComputerChangeIdle: () => {}, wireBot: (bot) => bot as never, folderAccessChanges: folders.changesOnMove,
-    visibleFor: allVisible, renameChangesFolders: () => false,
+    sessions: { isLive: () => true }, visibleFor: allVisible, renameChangesFolders: () => false,
   });
   const call = async (auth: RequestAuth, method: string, body: unknown, section?: string) => {
     const sent: Array<{ status: number; body: any }> = [];
@@ -201,31 +202,75 @@ describe("a paired administrator renames a department", () => {
     const bot = store.createBot({ name: "Scout", section: "Sales" });
     const folders = new DepartmentFolders(join(DATA_DIR, "department-folders.json"));
     const unseen = new Set<string>();
+    const sessions = new SessionRegistry({ file: join(DATA_DIR, "sessions.json") });
+    const visibleFor = vi.fn(() => ({ ...allVisible(), bot: (id: string) => !unseen.has(id), group: (id: string) => !unseen.has(id) }));
+    const renameChangesFolders = vi.fn((from: string, to: string) => folders.renameRisksAccess(from, to));
+    const renamed = vi.fn((from: string, to: string | null) => { if (to) folders.rename(from, to); });
     const handler = createSidebarSectionRoutes({
-      store, maxBots: 100, assertComputerChangeIdle: () => {}, wireBot: (entry) => entry as never,
-      visibleFor: () => ({ ...allVisible(), bot: (id) => !unseen.has(id), group: (id) => !unseen.has(id) }),
-      folderAccessChanges: () => false,
-      renameChangesFolders: (from, to) => folders.renameChangesAccess(from, to),
-      renamed: (from, to) => { if (to) folders.rename(from, to); },
+      store, sessions, maxBots: 100, assertComputerChangeIdle: () => {}, wireBot: (entry) => entry as never,
+      visibleFor, folderAccessChanges: () => false, renameChangesFolders, renamed,
     });
-    const rename = async (name: string, auth = phone) => {
+    const rename = async (name: string, auth: RequestAuth = phone, duringRead?: () => void) => {
       const url = new URL("http://localhost/api/sidebar-sections?section=Sales");
       const sent: Array<{ status: number; body: unknown }> = [];
       await handler({
         req: { headers: {} } as IncomingMessage, res: {} as ServerResponse, url, path: url.pathname, method: "PATCH", auth,
         json: (_res, status, body) => { sent.push({ status, body }); },
-        readBody: async () => ({ name }),
+        readBody: async () => { duringRead?.(); return { name }; },
       });
       return sent[0]!;
     };
-    return { store, bot, folders, unseen, rename };
+    return { store, bot, folders, unseen, rename, sessions, visibleFor, renameChangesFolders, renamed };
   };
 
-  it("keeps the department's folder limits under the new name", async () => {
+  it("lets a paired phone rename a department without folder settings", async () => {
+    const { bot, rename, renamed } = fixture();
+    expect((await rename(" Revenue ")).status).toBe(200);
+    expect(bot.section).toBe("Revenue");
+    expect(renamed).toHaveBeenCalledWith("Sales", "Revenue");
+  });
+
+  it("rejects a paired admin whose session ends while the request body arrives", async () => {
+    const { store, bot, sessions, rename, visibleFor, renameChangesFolders, renamed } = fixture();
+    const { code } = sessions.openPairing({ device: "phone", scopes: ["admin", "client"] });
+    const pair = sessions.exchange({ code, label: "Phone", source: "local" });
+    if (!pair.ok) throw new Error(pair.error);
+    const session = sessions.authenticate(pair.token)!;
+    expect(session.pairedDevice).toBe(true);
+    expect(session.scopes).toContain("admin");
+    const auth: RequestAuth = { kind: "session", session, scopes: session.scopes, via: "bearer" };
+    const before = store.sections;
+    const changed = vi.fn();
+    store.onChange(changed);
+    const answer = await rename("Revenue", auth, () => { expect(sessions.revoke(session.id)).toBe(true); });
+    expect(answer).toEqual({ status: 401, body: { error: "unauthorized: this session has expired or was revoked" } });
+    expect(store.sections).toEqual(before);
+    expect(bot.section).toBe("Sales");
+    expect(visibleFor).not.toHaveBeenCalled();
+    expect(renameChangesFolders).not.toHaveBeenCalled();
+    expect(renamed).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("refuses a phone rename before a failed folder write can leave the bot without its limits", async () => {
+    const { store, bot, folders, rename, renamed } = fixture();
+    const limits = { limited: true, folders: [] };
+    folders.set("Sales", limits);
+    const before = store.sections;
+    const write = vi.spyOn(folders, "rename").mockImplementation(() => { throw new Error("disk full"); });
+    expect(await rename("Revenue")).toMatchObject({ status: 403, body: { errorKey: "serverError.department.moveChangesFolders" } });
+    expect(write).not.toHaveBeenCalled();
+    expect(renamed).not.toHaveBeenCalled();
+    expect(store.sections).toEqual(before);
+    expect(bot.section).toBe("Sales");
+    expect(folders.all()).toEqual({ Sales: limits });
+  });
+
+  it("keeps the department's folder limits when the desktop renames it", async () => {
     const { bot, folders, rename } = fixture();
     const limits = { limited: true, folders: [] };
     folders.set("Sales", limits);
-    expect((await rename(" Revenue ")).status).toBe(200);
+    expect((await rename(" Revenue ", desktop)).status).toBe(200);
     expect(bot.section).toBe("Revenue");
     expect(folders.all()).toEqual({ Revenue: limits });
   });

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import type { SessionRegistry } from "../sessions.ts";
 import { sectionKey, type BotRecord, type Store } from "../store.ts";
 import { fromPairedDevice } from "./paired-device.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
@@ -18,6 +19,7 @@ export function storeRefusal(error: string): { error: string; errorKey?: UserErr
 
 export interface SidebarSectionRouteDeps {
   store: Store;
+  sessions: Pick<SessionRegistry, "isLive">;
   maxBots: number;
   assertComputerChangeIdle(before: BotRecord, after: BotRecord): void;
   wireBot(bot: BotRecord): WireBot;
@@ -53,7 +55,11 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       }
       let nextName: string | null = null;
       if (method === "PATCH") {
-        const parsed = z.object({ name: z.string().trim().min(1).max(60) }).strict().safeParse(await readBody(req));
+        const body = await readBody(req);
+        if (auth.kind === "session" && !deps.sessions.isLive(auth.session.id)) {
+          return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+        }
+        const parsed = z.object({ name: z.string().trim().min(1).max(60) }).strict().safeParse(body);
         if (!parsed.success) return json(res, 400, userError("serverError.department.nameLength"));
         nextName = parsed.data.name;
         if (fromPairedDevice(req, auth)) {
