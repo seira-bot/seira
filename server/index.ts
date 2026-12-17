@@ -1061,7 +1061,7 @@ const memberTurns = startMemberTurns({
 function openerFrom(fromThreadId: string): string | undefined {
   if (CLOUD_TEAM) return teamHost.privateTo(fromThreadId) ?? CLOUD_NOBODY_KEY;
   const person = threadPersonKey(fromThreadId);
-  if (!CLOUD_HOME || !cloudGuestDriven(fromThreadId)) return person;
+  if (!CLOUD_HOME || !cloudGuestDriven(fromThreadId)) return selfHostedMembers.member(person) ? person : selfHostedMembers.memberOf(fromThreadId) ?? person;
   return person && !cloudOwnerPerson(person) ? person : CLOUD_NOBODY_KEY;
 }
 

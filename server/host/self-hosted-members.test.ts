@@ -35,6 +35,13 @@ describe("members on a self-hosted server", () => {
     expect(m.reads("c", "a")).toBe(true);
   });
 
+  it("opens work handed on from a member's conversation as that member, even when an admin wrote last", () => {
+    const m = members({}, { a: "owner", b: "owner" }, { a: ["ana", "owner"], b: ["owner"] });
+    expect(m.memberOf("a")).toBe("ana");
+    expect(m.memberOf("b")).toBeUndefined();
+    expect(members({ shared: () => false }, { a: "ana" }).memberOf("a")).toBeUndefined();
+  });
+
   it("leaves the owner's own conversations, and ones opened in the app, as they are", () => {
     const m = members({}, { a: "owner" }, { a: ["owner"], c: [] });
     expect(m.driven("a")).toBe(false);
