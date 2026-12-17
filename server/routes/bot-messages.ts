@@ -90,6 +90,7 @@ export interface BotMessageRouteDeps {
   messageSender(auth: RequestAuth): ResolvedSender | undefined;
   cloudGuestSendRefusal(auth: RequestAuth, threadId: string): string | null;
   cloudThreadRefusal(auth: RequestAuth, threadId: string): string | null;
+  threadVisible(auth: RequestAuth, threadId: string): boolean;
   cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null;
   commandRememberRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null;
   requestBehavior(value: unknown): Behavior | null;
@@ -521,14 +522,21 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const body = await readBody(req);
       requirePinnedClientThread(m[1], body?.threadId);
       const bot = requestedTaskBot(m[1], body?.threadId);
-      const notYours = cloudThreadRefusal(auth, bot.threadId);
-      if (notYours) return json(res, 403, { error: notYours });
+      const contextRefusal = () => {
+        if (!deps.threadVisible(auth, bot.threadId)) return { status: 404, error: "no such conversation" };
+        const error = cloudThreadRefusal(auth, bot.threadId);
+        return error ? { status: 403, error } : null;
+      };
+      const denied = contextRefusal();
+      if (denied) return json(res, denied.status, { error: denied.error });
       // The engine process answers for the conversation it last read, which the next turn may be about to replace:
       // already when asked, or by a Start fresh, rewind or summary that lands while it counts.
       const requestedLeaf = store.activeLeaf(bot.threadId);
       const stale = () => engineSessionOutdated(store, bot.id, bot.threadId);
       const breakdown = stale() ? null : await registry.get(bot.modelSelection.instanceId)?.adapter
         .contextBreakdown?.(bot.threadId, { signal: AbortSignal.timeout(CONTEXT_BREAKDOWN_WAIT_MS) }) ?? null;
+      const revoked = contextRefusal();
+      if (revoked) return json(res, revoked.status, { error: revoked.error });
       const leafId = store.activeLeaf(bot.threadId);
       return json(res, 200, { threadId: bot.threadId, leafId, breakdown: leafId !== requestedLeaf || stale() ? null : breakdown });
     }

@@ -128,6 +128,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     parksBehindCoordination: () => false,
     activeGroupTurnForBot: () => null,
     cloudThreadRefusal: () => null,
+    threadVisible: () => true,
     phoneSecretSubmissions: { hasThread: () => false },
     turnSelection: () => undefined,
     registry: { get: () => ({ instanceId: "claude", driverKind: "claudeAgent" }) },
@@ -241,6 +242,26 @@ describe("POST /api/bots/:id/context", () => {
     await reached;
     answer(counted);
     expect(await reading).toEqual({ status: 200, body: { threadId, leafId: store.activeLeaf(threadId), breakdown: counted } });
+  });
+
+  it.each([
+    { reason: "the session loses visibility", status: 404, error: "no such conversation" },
+    { reason: "the thread changes owner", status: 403, error: "not your thread" },
+  ])("withholds the leaf and count if $reason during the lookup", async ({ status, error }) => {
+    const { registry, reached, answer } = engine();
+    let revoked = false;
+    const { store, context } = await fixture({
+      registry,
+      threadVisible: () => !revoked || status !== 404,
+      cloudThreadRefusal: () => revoked && status === 403 ? error : null,
+    });
+    const reading = context();
+    await reached;
+    const leaf = vi.spyOn(store, "activeLeaf");
+    revoked = true;
+    answer(counted);
+    expect(await reading).toEqual({ status, body: { error } });
+    expect(leaf).not.toHaveBeenCalled();
   });
 
   it("drops an old count when a new message changes the active leaf", async () => {
