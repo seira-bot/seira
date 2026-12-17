@@ -40679,7 +40679,12 @@
       "mcp.claudeHow.memory.desc": "b9300d90c7b5c402dd4c27afac71762d22b8c396372aced3137742041f07cd68",
       "mcp.claudeHow.commands.title": "5734443b8b0d385acc8f2ca9d48d9feadc038d4dac8ed155604d1c44cc86b9c1",
       "mcp.claudeHow.commands.desc": "d00d2a7e9f77b7015947b01570f5230eff8122ad752df5ec3543e381ac70b252",
-      "mcp.claudeHow.guests": "e80e6528d686930b32c2b558a2d2e534a4981a837dc1245b7007061d8c0548d7"
+      "mcp.claudeHow.guests": "e80e6528d686930b32c2b558a2d2e534a4981a837dc1245b7007061d8c0548d7",
+      "chat.fork.from": "fb1f3dec1fac992bbc626fa159e2a1e4c5b73826fd911c569b215585be10f12c",
+      "chat.fork.openAsConversation": "3036a717aef55ff790f3a41648c1bd068f010f3c0a9ce418df3534d514783f9b",
+      "chat.fork.earlier": "f7c745184da55f52019b7806d386fcc862d81d3e0017a5675c92eb1a66b9e5ba",
+      "chat.fork.hideEarlier": "b89c2c0a5b4e95ccd99f2a1055fb9b6376b9ee73b3512dc9aaca22a8e3350a12",
+      "chat.fork.startsHere": "780f3bc7f79f66fefa9dbfb4d893846c53a9c48fbf943b10734fb36c0e04cb57"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
