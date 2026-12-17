@@ -1,6 +1,8 @@
 // Answers the trace routes: the period's roots with totals, and one root's span tree, limited to the threads a viewer may see.
+import { FLAG_LIST_MAX, FLAG_RULES, type FlaggedRun, type UsageFlags } from "../../shared/usage-flags.ts";
 import type { TraceDetail, TraceList, TraceRootSummary } from "../../shared/usage-trace.ts";
 import type { WireMessage } from "../../shared/wire.ts";
+import { botUsuals, flagRun, runFacts } from "../usage-flags.ts";
 import { ledgerRows } from "./ledger.ts";
 import { addTotals, emptyTotals, linkTurns, summarizeRoot, subtree, traceTurn, type LiveBot, type TurnNode } from "./build.ts";
 import type { TraceRecorder } from "./recorder.ts";
@@ -63,6 +65,28 @@ export function createTraceService(deps: TraceServiceDeps) {
     return { from: range.from.toISOString(), to: range.to.toISOString(), totals, roots: summaries, count: found.length, ...(next < found.length ? { next } : {}) };
   }
 
+  /** The period's finished runs that the fixed rules flag, each against its bot's runs in the days up to the period's end. */
+  async function flagged(range: { from: Date; to: Date }, visible: (threadId: string) => boolean): Promise<UsageFlags> {
+    const from = range.from.getTime();
+    const to = range.to.getTime();
+    const since = to - FLAG_RULES.baselineDays * DAY_MS;
+    const at = now();
+    const runs = (await roots(Math.min(from, since), to, visible)).map((root) => {
+      const summary = summarizeRoot(root, "", at);
+      return { root, summary, facts: runFacts(root, summary) };
+    });
+    const usuals = botUsuals(runs.map((run) => run.facts), since);
+    const found = runs.filter((run) => run.summary.startedAt >= from)
+      .map((run) => ({ ...run, flags: flagRun(run.facts, usuals.get(run.facts.botId)) }))
+      .filter((run) => run.flags.length)
+      .sort((a, b) => b.flags.length - a.flags.length || (b.summary.costUsd ?? 0) - (a.summary.costUsd ?? 0) || b.summary.tokens - a.summary.tokens);
+    const listed = found.slice(0, FLAG_LIST_MAX).map(({ root, summary, flags }): FlaggedRun => ({
+      id: summary.id, title: titleOf(root), threadId: root.threadId, botId: root.botId, botName: root.botName, source: summary.source,
+      startedAt: summary.startedAt, durationMs: summary.durationMs, timed: summary.timed, tokens: summary.tokens, costUsd: summary.costUsd, flags,
+    }));
+    return { from: range.from.toISOString(), to: range.to.toISOString(), count: found.length, runs: listed };
+  }
+
   /** The tree of the root holding `id`, which names a root or any turn under one; `around` is when it ran. */
   async function detail(id: string, around: number | null, visible: (threadId: string) => boolean): Promise<TraceDetail | null> {
     const at = now();
@@ -78,7 +102,7 @@ export function createTraceService(deps: TraceServiceDeps) {
     return { root: summarizeRoot(root, titleOf(root), at), turns: [traceTurn(root, spans)] };
   }
 
-  return { list, detail };
+  return { list, detail, flagged };
 }
 
 export type TraceService = ReturnType<typeof createTraceService>;

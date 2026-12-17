@@ -2,12 +2,12 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Segmented, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
 import { ArrowLeft, ChevronRight, Download, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { activeLocale, documentLanguage, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { listenLiveFrames } from "@/lib/live-events";
 import { modelColor, modelFamily } from "@/lib/model-color";
 import { formatTokens, hasFiniteCost, headlineTokens } from "@/lib/usage";
 import {
-  currentBotName, fetchActivity, fetchTraces, formatCost, formatDuration, previousRange, runTitle, USAGE_PERIODS, usageExportHref, usagePeriodRange, yearRange,
+  currentBotName, fetchActivity, fetchTraces, formatCost, formatDuration, previousRange, runStartedLabel, runTitle, USAGE_PERIODS, usageExportHref, usagePeriodRange, yearRange,
   type UsagePeriod,
 } from "@/lib/usage-trace";
 import { useStore } from "@/state/store";
@@ -21,6 +21,7 @@ import { UsageBudgetCards } from "./UsageBudget";
 import { UsageCapsCard } from "./UsageCaps";
 import { SeiraCharacter } from "./seira-character";
 import { DailyUsage, OverviewInsights, OverviewTotals, YearActivity } from "./usage/SpendingOverview";
+import { NeedsALook } from "./usage/NeedsALook";
 import { PlanHistoryCard } from "./usage/PlanHistory";
 import { TopChats } from "./usage/TopChats";
 import { TraceView } from "./usage/TraceView";
@@ -225,10 +226,6 @@ function SettingsWhereItWent({ range, version }: { range: { from: string; to: st
   );
 }
 
-function startedLabel(at: number): string {
-  return new Date(at).toLocaleString(documentLanguage(activeLocale()), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-}
-
 export function RunRow({ root, onOpen }: { root: TraceRootSummary; onOpen: () => void }) {
   const { state } = useStore();
   const title = runTitle(root, state.bots);
@@ -246,7 +243,7 @@ export function RunRow({ root, onOpen }: { root: TraceRootSummary; onOpen: () =>
         </span>
         <span className="min-w-0">
           <span className="block truncate text-[14px] text-ink">{title}</span>
-          <span className="block truncate text-[12px] text-ink-tertiary">{startedLabel(root.startedAt)} · {names}</span>
+          <span className="block truncate text-[12px] text-ink-tertiary">{runStartedLabel(root.startedAt)} · {names}</span>
         </span>
         <span className="flex items-center gap-3 text-[13px] tabular-nums text-ink-secondary">
           {root.running && <LiveBadge />}
@@ -326,6 +323,7 @@ function SettingsSpending({ period, onPeriod, range, list, error, version, onSav
         </SettingsGroup>
         <CostCaveats summary={daily} />
         <OverviewInsights activity={activity} />
+        <NeedsALook range={range} version={version} />
         <DailyUsage range={range} summary={daily} />
         <StartedBy summary={bySource} />
         <YearActivity activity={year} />

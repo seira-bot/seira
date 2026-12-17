@@ -75,6 +75,8 @@ describe("usage ledger through real turns", () => {
     expect(activity.busiest).toMatchObject({ weekday: expect.any(Number), hour: expect.any(Number) });
     expect((await api(`/api/usage/activity?from=${today}&to=${today}&tz=Mars/Base`)).status).toBe(400);
     expect((await api("/api/usage/activity?from=2025-01-01&to=2026-06-01")).status).toBe(400);
+    expect(await (await api(`/api/usage/flags?from=${today}&to=${today}`)).json(), "two short turns stand out in nothing").toMatchObject({ count: 0, runs: [] });
+    expect((await api(`/api/usage/flags?from=${today}&to=2020-01-01`)).status).toBe(400);
     expect(await (await api(`/api/plan-usage/history?from=${today}&to=${today}`)).json(), "no plan reported its use").toMatchObject({ windows: [] });
     expect((await api(`/api/plan-usage/history?from=${today}&to=2020-01-01`)).status).toBe(400);
 
@@ -87,5 +89,6 @@ describe("usage ledger through real turns", () => {
     expect((await api("/api/usage.csv", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
     expect((await api("/api/usage/activity", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
     expect((await api("/api/plan-usage/history", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
+    expect((await api("/api/usage/flags", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
   }, 120_000);
 });

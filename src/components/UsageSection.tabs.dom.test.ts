@@ -19,6 +19,18 @@ const day = (date: string, tokens: number) => ({
 
 function reply(path: string): unknown {
   calls.push(path);
+  if (path.startsWith("/api/usage/traces/")) return { root: root1, turns: [] };
+  if (path.startsWith("/api/usage/flags")) {
+    const run = (id: string, title: string, flags: unknown[], costUsd = 0.5) => ({
+      id, title, threadId: id.split("~")[0], botId: "b1", botName: "Scout", source: "person", startedAt: Date.UTC(2026, 11, 16, 9), durationMs: 2_400_000,
+      timed: true, tokens: 50_000, costUsd, flags,
+    });
+    return { from: "", to: "", count: 6, runs: [
+      run("t1~turn", "Rebuild the price sheet", [{ kind: "long", durationMs: 2_400_000, medianMs: 180_000 }, { kind: "cache", cachedShare: 0.1, input: 55_000 }], 1.5),
+      ...[2, 3, 4, 5].map((n) => run(`t${n}~turn`, `Run ${n}`, [{ kind: "errors", toolErrors: n, tools: 10, endedWithError: false }])),
+      run("t6~turn", "Run 6", [{ kind: "errors", toolErrors: 0, tools: 4, endedWithError: true }]),
+    ] };
+  }
   if (path.startsWith("/api/usage/traces")) {
     const before = path.includes("from=2026-11-14");
     return before
@@ -131,6 +143,35 @@ describe("Spending in Settings", () => {
     expect(host.querySelector('[data-settings-block="started-by"]')!.textContent).toContain("This computer");
     expect(calls).toContain(`/api/usage/activity?from=2025-12-21&to=2026-12-17&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`);
     expect([...host.querySelectorAll("[data-usage-heat]")].map((cell) => cell.getAttribute("data-usage-heat"))).toEqual(["0", "4", "2"]);
+  });
+
+  it("lists the runs that need a look and opens one beside the page with why, its trace and its chat", async () => {
+    await render();
+    expect(calls).toContain("/api/usage/flags?from=2026-12-01&to=2026-12-17");
+    const card = host.querySelector('[data-settings-block="needs-look"]')!;
+    expect(card.textContent).toContain("Needs a look");
+    expect(card.querySelectorAll("[data-usage-flagged]")).toHaveLength(5);
+    const first = card.querySelector('[data-usage-flagged="t1~turn"]')!;
+    expect([...first.querySelectorAll("[data-usage-flag]")].map((chip) => chip.textContent)).toEqual(["13.3× longer", "10% from cache"]);
+    expect(card.querySelector('[data-usage-flagged="t2~turn"] [data-usage-flag="errors"]')!.textContent).toBe("2 failed");
+    await act(async () => { [...card.querySelectorAll("button")].find((button) => button.textContent === "Show all 6")!.click(); });
+    expect(card.querySelectorAll("[data-usage-flagged]")).toHaveLength(6);
+    expect(card.querySelector('[data-usage-flagged="t6~turn"] [data-usage-flag="errors"]')!.textContent).toBe("Ended with an error");
+
+    await act(async () => { first.querySelector("button")!.click(); });
+    await act(async () => { await Promise.resolve(); });
+    const sheet = document.querySelector("[data-usage-flag-sheet]")!;
+    expect(sheet.getAttribute("role")).toBe("dialog");
+    expect(sheet.textContent).toContain("Rebuild the price sheet");
+    const reasons = [...sheet.querySelectorAll("[data-usage-flag-reason]")].map((reason) => reason.textContent);
+    expect(reasons[0]).toContain("Took too long");
+    expect(reasons[0]).toContain("13.3 times this bot's usual");
+    expect(reasons[1]).toContain("Only 10% of its 55k prompt tokens came from the cache, under 30%.");
+    expect(calls).toContain(`/api/usage/traces/${encodeURIComponent("t1~turn")}?at=${Date.UTC(2026, 11, 16, 9)}`);
+    expect(sheet.querySelector('[data-testid="trace-waterfall"]')).not.toBeNull();
+    await act(async () => { sheet.querySelector<HTMLButtonElement>("[data-usage-flag-chat]")!.click(); });
+    expect(openThread).toHaveBeenCalledWith(expect.any(Function), { botId: "b1", threadId: "t1" }, expect.anything(), expect.any(Boolean));
+    expect(document.querySelector("[data-usage-flag-sheet]")).toBeNull();
   });
 
   it("shows the most each weekly limit was used, a bar per week, under the plan limits", async () => {

@@ -31,7 +31,12 @@ plan limits and, under them, the most each weekly limit was used in the past
 weeks (`GET /api/plan-usage/history`, kept in `<data>/plan-usage-history.json`:
 the peak of each window, read every 15 minutes while turns run, kept 90 days),
 the period's totals against the same number of days before, what
-stands out (fixed rules from `GET /api/usage/activity`), tokens per day by
+stands out (fixed rules from `GET /api/usage/activity`), the runs that need a
+look (`GET /api/usage/flags`: too long or token-heavy against the bot's median
+run of the last 30 days once it has 10, many tool errors, little from the
+cache, an almost full context; the thresholds are `FLAG_RULES` in
+`shared/usage-flags.ts`; a run opens a sheet with why, its trace and **View
+chat**), tokens per day by
 model, who started the work (`groupBy=source`: a teammate's turn counts under
 the person or routine above it), the last 12 months, then caps and budget.
 **Details** shows where the money went by bot and by model (with a switch for
