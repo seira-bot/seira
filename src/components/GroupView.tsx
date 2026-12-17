@@ -679,7 +679,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
       {/* z-[25]: above the room set-up card (z-20), below the GroupCallOverlay (z-30). */}
       <GlassBar edge="top" fade={!advancedMode && !remoteClient} className="z-[25]">
-      {advancedHeader ? (
+      {inForkPanel ? null : advancedHeader ? (
         <AdvancedRoomHeader group={group} members={members} working={threadWorking} folderOpen={folderOpen} onToggleFolder={() => setFolderOpen((open) => !open)} />
       ) : (
         <RoomHeader
@@ -749,7 +749,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
           aria-live="off"
           aria-label={t("room.aria", { name: group.name })}
         >
-          {group.messages.length === 0 && (
+          {group.messages.length === 0 && !inForkPanel && (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 py-24 text-center">
               <RoomPicture url={group.dm ? null : group.avatarUrl} size={56} fallback={<div className="flex -space-x-2">
                 {members.slice(0, 3).map((b) => (

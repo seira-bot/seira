@@ -116,3 +116,24 @@ Escape closes it and returns focus to the button, and a choice is shown at once
 and sent with `on`. Chips list each reaction once with its count and who chose
 it; a viewer who cannot write in the conversation gets labels, not buttons. A
 reaction's own line draws no bubble.
+
+## Bot marks on a person's line
+
+A bot marks the line a person typed that started its turn: 👀 when the turn
+starts, 🫡 👌 🤔 when it calls `react_to_task`, 🤔 when it asks the person a
+question, ✅ when a turn it marked 🫡 ends well, ⚠️ when the turn fails or is
+stopped. A plain answer drops the 👀. The rules live in
+`server/bot-task-marks.ts` and are unit tested there.
+
+```sh
+FAKE_CLAUDE_REPLIES='["Ready. Starting on the Overview tab."]' \
+  node --experimental-strip-types scripts/control-seira.ts ui launch \
+  --tool-calls '[{"name":"react_to_task","server":"agents","input":{"reaction":"ready"}}]'
+```
+
+Send a task, wait for the turn to settle, then read `messages --bot ID`: the
+person's line holds one entry `{ emoji: "✅", by: "bot:<id>", botId, mark:
+"done" }`, and the chat shows a chip with the bot's avatar, ✅ and "Done",
+labelled "Pepper: Done", apart from people's reaction chips. The fake engine
+proves the tool call, the server state and the chip, not when a real model
+chooses to call the tool.

@@ -668,6 +668,7 @@ describe("agents-proxy MCP surface", () => {
       "rename_thread",
       "suggest_replies",
       "suggest_tasks",
+      "react_to_task",
       "start_thread",
       "burst",
       "list_models",

@@ -129,11 +129,24 @@ const DEPENDABOT_REASON = "is a Dependabot update run, so it does not block the 
 const RELEASE_REASON = "belongs to a run of the Release workflow, which does not test the release tree";
 
 /** Suites on the commit whose check runs do not count: Dependabot update runs and runs of the Release workflow. */
+async function workflowRuns(api, repo, sha) {
+  const runs = new Map();
+  let total = 0;
+  for (let page = 1; ; page++) {
+    const body = await api(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100&page=${page}`);
+    const batch = body.workflow_runs ?? [];
+    total = Math.max(total, body.total_count ?? 0);
+    const before = runs.size;
+    for (const run of batch) runs.set(run.id ?? run, run);
+    if (runs.size >= total || runs.size === before) break;
+  }
+  // Fail closed: a run that was not read could be a real failure that the filter must not hide, or the reverse.
+  if (total > runs.size) throw new Error(`${total} workflow runs on ${sha}, but only ${runs.size} were read`);
+  return [...runs.values()];
+}
+
 async function ignoredSuites(api, repo, sha) {
-  const body = await api(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`);
-  const runs = body.workflow_runs ?? [];
-  // Fail closed: a run that is not on the page could be a real failure that the filter must not hide, or the reverse.
-  if ((body.total_count ?? runs.length) > runs.length) throw new Error(`${body.total_count} workflow runs on ${sha}, but only ${runs.length} were read`);
+  const runs = await workflowRuns(api, repo, sha);
   const ignored = new Map();
   for (const id of dependabotSuites(runs)) ignored.set(id, DEPENDABOT_REASON);
   for (const id of releaseSuites(runs)) ignored.set(id, RELEASE_REASON);

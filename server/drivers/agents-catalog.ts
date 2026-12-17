@@ -16,6 +16,7 @@ import { THREAD_POST_TOOL_DEFINITION } from "./agents-thread-post-tool.ts";
 import { RENAME_THREAD_TOOL_DEFINITION } from "./agents-thread-title-tool.ts";
 import { SUGGEST_REPLIES_TOOL_DEFINITION } from "./agents-suggest-replies-tool.ts";
 import { SUGGEST_TASKS_TOOL_DEFINITION } from "./agents-suggest-tasks-tool.ts";
+import { TASK_MARK_TOOL_DEFINITION } from "./agents-task-mark-tool.ts";
 import { WAIT_TOOL_DEFINITIONS, WAIT_TOOL_NAMES } from "./agents-wait-tools.ts";
 import { COMPUTER_ASK_TOOL_DEFINITIONS, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-ask-tool.ts";
 import { IMAGE_TOOL_DEFINITIONS, IMAGE_TOOL_NAMES } from "./agents-image-tools.ts";
@@ -244,6 +245,7 @@ const TOOL_DEFINITIONS = [
   RENAME_THREAD_TOOL_DEFINITION,
   SUGGEST_REPLIES_TOOL_DEFINITION,
   SUGGEST_TASKS_TOOL_DEFINITION,
+  TASK_MARK_TOOL_DEFINITION,
   {
     name: "start_thread",
     description:
