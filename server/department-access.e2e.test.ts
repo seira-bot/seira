@@ -10,7 +10,7 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
-const FAKE_CLI = join(SERVER_DIR, "testing", "fake-acp-cli.ts");
+const FAKE_CLI = join(SERVER_DIR, "testing", "fake-codex-app-server.ts");
 let BASE: string;
 const posixOnly = describe.skipIf(process.platform === "win32");
 const BOSS = "boss@example.test";
@@ -128,7 +128,7 @@ posixOnly("a person limited to some departments", () => {
     writeFileSync(join(data, "config.json"), JSON.stringify({
       signIn: { admins: [BOSS], members: [ADA, BOB] },
       openaiCompat: { url: OWNER_ENDPOINT, key: OWNER_KEY },
-      instances: { grok: { driver: "grokAgent", config: { cli: FAKE_CLI, fullAuto: false } } },
+      instances: { codex: { driver: "codex", config: { cli: FAKE_CLI } } },
     }));
     const role = (email: string) => (email === BOSS ? ["admin", "client"] as const : ["client"] as const);
     const registry = new SessionRegistry({ file: join(data, "sessions.json"), emailScopes: (email) => [...role(email)] });
@@ -260,7 +260,7 @@ posixOnly("a person limited to some departments", () => {
       const closed = await makeBot("Vault Crane", "Ops");
       Object.assign(extra, { desk: desk.id, deskThread: desk.threadId, closed: closed.id });
       for (const id of [ids.sales, ids.fin, desk.id, closed.id]) {
-        expect((await api("PATCH", `/api/bots/${id}`, { modelSelection: { instanceId: "grok", model: "fake-model" } }, BOSS)).status).toBe(200);
+        expect((await api("PATCH", `/api/bots/${id}`, { modelSelection: { instanceId: "codex", model: "gpt-5.5" } }, BOSS)).status).toBe(200);
       }
       expect((await api("PATCH", `/api/bots/${closed.id}`, { visibility: "admins" }, BOSS)).status).toBe(200);
       const bots = (await listed(BOSS)).bots as Array<{ id: string; threadId: string }>;

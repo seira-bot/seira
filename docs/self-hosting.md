@@ -1452,6 +1452,26 @@ SEIRA_TEAM_KEY="seira-team.…"
 - A Team Cloud, My Cloud, and a hosted workspace whose members your
   organization's Admin manages have no such limit.
 
+### What a user's conversation can run
+
+On a self-hosted server whose sign-in list names users, a conversation a user
+(anyone without the admin role) opened, or wrote in, runs without a shell:
+
+- the bot works on **Ask**: it asks before each tool, and its tools are the
+  read, search, edit and web-search ones of the engine, never a command line;
+- none of this server's own Claude Code or Codex setup (its MCP servers,
+  plugins, hooks and settings) loads for the turn;
+- the bot keeps its own instructions, memory and departments;
+- work such a conversation hands to another bot runs the same way.
+
+This holds from the user's first line, also in a conversation an admin
+opened. Only Claude Code, Codex and the API models can run that way. A bot
+on another engine (Grok, or another ACP engine) answers a user's request with
+one line that says it can't, and an admin's own conversations with it are
+unchanged. To give a person a shell again, make them an admin. A server one
+person uses, the desktop app (see "Share this computer") and Seira Cloud keep
+their own rules.
+
 ### Who may answer a card
 
 Approval cards are the provider's own (see the approval modes); Seira

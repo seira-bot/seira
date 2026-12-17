@@ -642,7 +642,7 @@ import { createReactionRoutes } from "./routes/reactions.ts";
 import { createReactions, withReactionNotes, type Reactor } from "./reactions.ts";
 import { createPersonReplies } from "./person-replies.ts";
 import { lendingPerson, lendingPersonKey, personKey, relayedPersonKey } from "./person-key.ts";
-import { createOutsideLineage, OUTSIDE_STAYS_HERE } from "./host/outside-lineage.ts"; import { OUTSIDE_REFUSAL, outsideRouteRefused } from "./host/outside-fence.ts"; import { createOutsideWrites } from "./host/outside-writes.ts";
+import { createOutsideLineage, OUTSIDE_STAYS_HERE } from "./host/outside-lineage.ts"; import { createSelfHostedMembers } from "./host/self-hosted-members.ts"; import { OUTSIDE_REFUSAL, outsideRouteRefused } from "./host/outside-fence.ts"; import { createOutsideWrites } from "./host/outside-writes.ts";
 import { teamAiOwner } from "./host/team-ai-owner.ts"; import { createTeamOwners, type AskViewer } from "./host/team-owners.ts"; import { createTeamMessages } from "./host/team-messages.ts"; import { createTeamAwayHost } from "./host/team-away-host.ts"; import { createPlaceInbox, guestNameIn, placeInboxViewer } from "./host/place-inbox.ts"; import { createInboxSort } from "./host/inbox-sort.ts"; import { SUMMARY_TIMEOUT_MS } from "./host/inbox-summary.ts"; import { relayedTurn } from "./host/relayed-turn.ts"; import { createPersonCalendar } from "./host/person-calendar.ts";
 import { createDevsReports } from "./host/devs-reports.ts"; import { createBugReportRoutes } from "./routes/bug-reports.ts"; import { createSettingNudges } from "./host/setting-nudges.ts"; import { createPerfHost } from "./perf/perf-host.ts"; import { footprintOwners } from "./host/bot-footprint-owners.ts"; import { engineOwners } from "./engine-owners.ts"; import { startBotMemoryCapHost } from "./host/bot-memory-cap-host.ts"; import { botMemoryCapReport, botMemoryStatus } from "./bot-memory-cap.ts"; import { botMemoryGuard } from "./bot-memory-guard.ts"; import { createPerfDiagnosticsRoutes } from "./routes/perf-diagnostics.ts"; import { bugReportEndpoint, devsReportSender, devsAnswerSender, devsStatusAsker } from "./devs-report-send.ts"; import { captureRecentLog } from "./recent-log.ts"; import { createShareAnswer } from "./host/share-answer.ts";
 import { createCardRequester, linePersonKey } from "./host/thread-person.ts"; import { selfThreadOpening, selfThreadRefusal } from "./host/self-threads.ts"; import { lookedAfterBy } from "./host/looked-after.ts"; import { createActingPeople, HANDED_PEOPLE_FILE, HandedPeople, type HandedRun, keptPrivate, privateHandBack, withPerson } from "./host/acting-person.ts"; import { createTurnCallSignals } from "./host/turn-call-signals.ts";
@@ -1044,7 +1044,7 @@ function cloudGuestOpened(threadId: string): boolean {
   return Boolean(CLOUD_HOME) && cloudThreadStarters(threadId).some((person) => person !== undefined && !cloudOwnerPerson(person));
 }
 
-const guestDrivenTurns = new Map<string, string>();
+const guestDrivenTurns = new Map<string, string>(); const selfHostedMembers = createSelfHostedMembers({ selfHosted: SELF_HOSTED && !DESKTOP_MANAGED && !HOSTED_WORKSPACE, shared: () => signInAllowList().members.length > 0, admins: () => new Set([...sessions.list().filter((session) => session.scopes.includes("admin")).map((session) => personKey(session)), ...signInAllowList().admins.filter((entry) => !entry.startsWith("@")).map((email) => personKey({ id: "", email }))]), starter: (threadId) => threadStarters.get(threadId), writers: (threadId) => store.messagesFor(threadId).filter((line) => line.role === "user" && !line.peerAsk).map((line) => line.sender?.id) });
 const memberTurns = startMemberTurns({
   shared: isDesktopShared,
   starter: (threadId) => threadStarters.get(threadId),
@@ -2762,7 +2762,7 @@ const sharedVm = createSharedVmControl({ control: computerControl, store, mode: 
 const outsideLineage = createOutsideLineage({
   home: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), solo: () => cloudHome?.solo() === true, store,
   confinedNow: (threadId) => guestDrivenTurns.has(threadId), activeRun: activeRoutineRunForThread,
-  writer: (routineId) => cloudRoutineAuthors?.writer(routineId), starters: (threadId) => cloudThreadStarters(threadId), guestOpened: cloudGuestOpened, ownerPerson: cloudOwnerPerson, ...(DESKTOP_MANAGED ? { member: { driven: memberTurns.driven, reads: (from: string, to: string) => memberTurns.readable(from)(to) } } : {}),
+  writer: (routineId) => cloudRoutineAuthors?.writer(routineId), starters: (threadId) => cloudThreadStarters(threadId), guestOpened: cloudGuestOpened, ownerPerson: cloudOwnerPerson, ...(DESKTOP_MANAGED ? { member: { driven: memberTurns.driven, reads: (from: string, to: string) => memberTurns.readable(from)(to) } } : SELF_HOSTED && !HOSTED_WORKSPACE ? { member: selfHostedMembers } : {}),
   node: (id) => coordinator.node(id), active: () => coordinator.active(), language: (threadId) => threadLanguage(threadId),
 });
 const { outsideDrivenThread, cloudGuestDriven, cloudGuestDrivenHandoff, outsideWorkStaysHere, confinedWhy, guestEngineRefusal } = outsideLineage; const botApiManager = new BotApiManager(), /** One person's server (own-home.ts: no members, at most one admin and by address), read live; a personal Cloud is its owner's. */ botApiAsOwnerAvailable = () => sharedWorkspaceFullAccessEnabled() || (!HOSTED_WORKSPACE && !CLOUD_TEAM && oneOwner({ managed: false, shared: sharedMembership(), admins: signInAllowList().admins })); /** Fenced unless its key acts as the owner now (bot-api-host.ts). */ function botApiThread(id: string): boolean { const owner = store.botByThread(id), task = owner && store.taskByThread(owner.id, id); return Boolean(owner && task?.botApi && !(task.botApiAsOwner && botApiManager.actsAsOwner(owner.id) && botApiAsOwnerAvailable())); }
@@ -7407,7 +7407,7 @@ async function beginTurn(
   if (policyRefusal) throw Object.assign(new PublicError(policyRefusal, 409), { code: "managed_policy" });
   const toolScope = toolScopeForTurn(bot.id);
   guestDrivenTurns.delete(threadId); memberTurns.end(threadId);
-  const personConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(opts?.coordination?.id);
+  const personConfined = cloudGuestDriven(threadId) || selfHostedMembers.sends(opts?.sender?.id) || cloudGuestDrivenHandoff(opts?.coordination?.id);
   const guestConfined = personConfined || botApiThread(threadId), boxConfined = !guestConfined && teamTurnsUnboxed(CLOUD_TEAM, botBox);
   if ((guestConfined || boxConfined) && instance.adapter.capabilities.guestTurns !== "confined") {
     throw Object.assign(new PublicError(boxConfined ? serverLine(threadLanguage(threadId), "server.teamBox.engineRefusal") : botApiThread(threadId) ? serverLine(threadLanguage(threadId), "server.botApi.engineRefusal") : guestEngineRefusal(threadId), 409), { code: "guest_engine" });
@@ -7502,7 +7502,7 @@ async function beginTurn(
 
   const dispatchClaimId = randomUUID();
   if (guestConfined) guestDrivenTurns.set(threadId, dispatchClaimId);
-  const memberConfined = !CLOUD_HOME && memberTurns.begin(threadId, dispatchClaimId, personConfined);
+  const memberConfined = !CLOUD_HOME && memberTurns.begin(threadId, dispatchClaimId, personConfined && !selfHostedMembers.driven(threadId) && !selfHostedMembers.sends(opts?.sender?.id));
   if (guestConfined && personLine) outsideLineage.personLineConfined(threadId);
   const resourceOwner: TurnOwner = { threadId, generation: dispatchClaimId };
   turnResourceOwners.set(threadId, resourceOwner);
@@ -9437,7 +9437,7 @@ async function runClaimedGroupMemberTurn(
   if (orchestration?.roomHandoffId) gmailDrafts.forRoomTurn(internalGeneration, orchestration.roomHandoffId);
   if (operation) roomTurnStarted(internalGeneration, operation);
   if (roomGuestConfined) guestDrivenTurns.set(threadId, internalGeneration);
-  const roomMemberConfined = roomGuestConfined && !CLOUD_HOME && memberTurns.begin(threadId, internalGeneration, true);
+  const roomMemberConfined = roomGuestConfined && !CLOUD_HOME && !selfHostedMembers.driven(threadId) && memberTurns.begin(threadId, internalGeneration, true);
   // Only a personal Cloud's owner answering their own line in a room they alone wrote in is theirs.
   if (CLOUD_HOME && (!CLOUD_PERSONAL || cloudHomeLendingRefusal(cloudLendingTurn({ botId: bot.id, threadId, generation: internalGeneration })) !== null)) {
     noteForeignTurn(bot.id, threadId, internalGeneration);
