@@ -89,6 +89,7 @@ describe("overdue rules", () => {
     expect(closable({ ...old, assignees: [{ login: "someone" }] }, new Set(), NOW, null)).toBe(false);
     expect(closable(issue(1, { age: 31, labels: ["P2"] }), new Set(), NOW, null)).toBe(false);
     expect(closable(issue(1, { age: 29, labels: ["P3"] }), new Set(), NOW, null)).toBe(false);
+    expect(closable(issue(1, { age: 31, labels: ["P3", "blocked"] }), new Set(), NOW, null)).toBe(false);
   });
 });
 
@@ -96,7 +97,7 @@ describe("tracker body", () => {
   it("groups overdue issues by reason with the next step, and escapes titles", () => {
     const body = trackerBody(
       [
-        { number: 5, title: "a | b \\ c", priority: "P1", age: 4.2, reason: "blocked" },
+        { number: 5, title: "a | b \\ c @someone", priority: "P1", age: 4.2, reason: "blocked" },
         { number: 6, title: "c", priority: null, age: 10, reason: "queue" },
       ],
       NOW,
@@ -104,7 +105,7 @@ describe("tracker body", () => {
     expect(body.startsWith(TRACKER_MARKER)).toBe(true);
     expect(body).toContain("2 overdue.");
     expect(body).toContain("### Blocked (1)");
-    expect(body).toContain("| #5 | P1 | 4d | a \\| b \\\\ c |");
+    expect(body).toContain("| #5 | P1 | 4d | a \\| b \\\\ c @\u200bsomeone |");
     expect(body).toContain("| #6 | - | 10d | c |");
     expect(body).not.toContain("### CI work");
   });
@@ -142,12 +143,20 @@ describe("run", () => {
   });
 
   it("updates the existing tracker in place and leaves it out of the list", async () => {
-    const tracker = { ...issue(50, { labels: [] }), title: TRACKER_TITLE, body: `${TRACKER_MARKER}\nold` };
+    const tracker = { ...issue(50, { labels: [] }), title: TRACKER_TITLE, body: `${TRACKER_MARKER}\nold`, user: { login: "github-actions[bot]" } };
     const { api, writes } = fakeApi({ issues: [tracker, issue(1, { labels: ["P2", "agent-ready", OVERDUE] })] });
     const overdue = await run({ api, now: NOW });
     expect(overdue.map((each) => each.number)).toEqual([1]);
     expect(writes()).toHaveLength(1);
     expect(writes()[0]).toMatchObject({ method: "PATCH", path: `/repos/${REPO}/issues/50` });
+  });
+
+  it("ignores a look-alike tracker that a person opened and creates the real one", async () => {
+    const fake = { ...issue(60, { labels: [] }), title: TRACKER_TITLE, body: `${TRACKER_MARKER}\nfake`, user: { login: "someone" } };
+    const { api, writes } = fakeApi({ issues: [fake] });
+    await run({ api, now: NOW });
+    expect(writes().some((call) => call.path === `/repos/${REPO}/issues/60`)).toBe(false);
+    expect(writes().find((call) => call.path === `/repos/${REPO}/issues`).body.title).toBe(TRACKER_TITLE);
   });
 
   it("closes an idle P3 issue as not planned, and keeps one with a recent comment", async () => {

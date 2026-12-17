@@ -4,7 +4,7 @@ name: Issue SLA
 # - Nothing moves an issue when no open pull request closes it, no person or agent claims it, and it has no open sub-issue.
 # - One tracking issue lists every overdue issue, grouped by what holds it, with the next step.
 # - A size L or XL issue without sub-issues gets `needs-split`: 3 days fit an S or M slice.
-# - A P3 issue with no claim, pull request or comment for 30 days closes as not planned. The AUTO_CLOSE_STALE variable set to off stops that.
+# - A P3 issue that is not blocked and has no claim, pull request or comment for 30 days closes as not planned. The AUTO_CLOSE_STALE variable set to off stops that.
 # - The job runs scripts/issue-sla.mjs from main only. It installs no dependency and reads no secret.
 # scripts/ci-workflow.test.ts holds these rules.
 

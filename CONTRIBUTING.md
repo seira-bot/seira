@@ -100,7 +100,7 @@ An open issue should move within 3 days: a claim, a pull request, or sub-issues.
 Every 6 hours a bot gives an issue older than 3 days that nothing moves the label `overdue`.
 It lists all of them in one issue, "Issues open longer than 3 days", with what holds each one and the next step.
 A size L or XL issue also gets `needs-split`: split it into S or M sub-issues.
-A P3 issue with no claim, pull request or comment for 30 days closes as not planned. Reopen it to continue.
+A P3 issue that is not blocked and has no claim, pull request or comment for 30 days closes as not planned. Reopen it to continue.
 
 ## How a change lands
 

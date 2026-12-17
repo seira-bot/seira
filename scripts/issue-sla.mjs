@@ -75,6 +75,7 @@ export function isOverdue(issue, linked, now) {
 export function closable(issue, linked, now, lastActivity) {
   const labels = namesOf(issue);
   if (!CLOSE_PRIORITIES.has(priorityOf(labels))) return false;
+  if (labels.includes("blocked")) return false;
   if (movingReason(issue, linked) !== null || (issue.assignees ?? []).length > 0) return false;
   if (ageDays(issue, now) < CLOSE_AFTER_DAYS) return false;
   const last = lastActivity === null ? ms(issue.created_at) : ms(lastActivity);
@@ -87,7 +88,12 @@ export const closeText = () =>
 const pad = (value) => String(value).padStart(2, "0");
 const dateOf = (date) => `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 const timeOf = (date) => `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
-const cell = (text) => String(text).replace(/[\\|]/g, "\\$&").replace(/\s+/g, " ").trim();
+const cell = (text) =>
+  String(text)
+    .replace(/[\\|]/g, "\\$&")
+    .replace(/@/g, "@\u200b")
+    .replace(/\s+/g, " ")
+    .trim();
 
 export function trackerBody(overdue, now) {
   const lines = [
@@ -199,8 +205,12 @@ async function lastActivityOf(api, number) {
   return human.length === 0 ? null : human[human.length - 1].created_at;
 }
 
+// Only the issue that this workflow opened. Anyone can open an issue with the same title and marker.
+export const isTracker = (issue) =>
+  issue.user?.login === BOT_LOGIN && issue.title === TRACKER_TITLE && String(issue.body ?? "").startsWith(TRACKER_MARKER);
+
 async function upsertTracker(api, issues, body, log) {
-  const found = issues.find((each) => each.title === TRACKER_TITLE && String(each.body ?? "").startsWith(TRACKER_MARKER));
+  const found = issues.find(isTracker);
   if (found) {
     if (found.body !== body) await api.rest("PATCH", issuePath(api, found.number), { body });
     log(`tracker: #${found.number} updated`);
@@ -213,7 +223,7 @@ async function upsertTracker(api, issues, body, log) {
 
 export async function run({ api, now = new Date(), log = () => {}, close = true }) {
   const all = (await listAll(api, `/repos/${api.repository}/issues?state=open`)).filter((each) => !each.pull_request);
-  const tracker = all.find((each) => each.title === TRACKER_TITLE && String(each.body ?? "").startsWith(TRACKER_MARKER));
+  const tracker = all.find(isTracker);
   const issues = all.filter((each) => each !== tracker);
   const linked = await linkedIssues(api);
   const overdue = [];
