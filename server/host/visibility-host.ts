@@ -39,18 +39,19 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
     return { kind: "member", ...(auth.session.email ? { email: auth.session.email } : {}) };
   }
 
-  const threadOwners = new Map<string, ThreadOwner | null>();
+  const threadOwners = new Map<string, ThreadOwner>();
   const visibleSets = new Map<string, VisibleSet>();
   function threadOwner(threadId: string): ThreadOwner | undefined {
-    let owner = threadOwners.get(threadId);
-    if (owner === undefined) {
-      const bot = store.botByThread(threadId);
-      const group = bot ? undefined : store.groupByThread(threadId);
-      owner = bot ? { bot: bot.id } : group ? { group: group.id } : null;
-      if (threadOwners.size >= 20_000) threadOwners.clear();
-      threadOwners.set(threadId, owner);
-    }
-    return owner ?? undefined;
+    const cached = threadOwners.get(threadId);
+    if (cached) return cached;
+    const bot = store.botByThread(threadId);
+    const group = bot ? undefined : store.groupByThread(threadId);
+    const owner = bot ? { bot: bot.id } : group ? { group: group.id } : undefined;
+    // An id with no owner yet is not cached: the thread it names may be made before the next store change.
+    if (!owner) return undefined;
+    if (threadOwners.size >= 20_000) threadOwners.clear();
+    threadOwners.set(threadId, owner);
+    return owner;
   }
   function visibleTo(viewer: Viewer): VisibleSet {
     const key = `${deps.variant?.() ?? ""}|${viewer.kind === "all" ? (viewer.email === undefined ? "*" : `admin:${viewer.email.trim().toLowerCase()}`) : `member:${viewer.email?.trim().toLowerCase() ?? ""}`}`;
@@ -96,6 +97,9 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
 
   /** The one visibility check every member request naming a subject passes through (a team's admin's too). */
   function subjectVisible(subject: PathSubject, visible: VisibleSet): boolean {
+    // Security invariant: on a Team Cloud an id that names nothing is refused like a hidden one, so the answer is the same
+    // "not found" for both and a later owner type that this host does not resolve stays hidden.
+    const unknown = !deps.team || visible.everything;
     switch (subject.kind) {
       case "bot": {
         // Security invariant: on a Team Cloud a bot hidden from the viewer and an id no bot has are refused here alike,
@@ -104,16 +108,16 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
         return bot ? visible.bot(bot.id) : !deps.team;
       }
       case "thread":
-        return !threadOwner(subject.id) || visible.thread(subject.id);
+        return threadOwner(subject.id) ? visible.thread(subject.id) : unknown;
       case "group":
-        return !store.group(subject.id) || visible.group(subject.id);
+        return store.group(subject.id) ? visible.group(subject.id) : unknown;
       case "routine": {
         const routine = deps.routines()?.listRoutines().find((candidate) => candidate.id === subject.id);
-        return !routine || routineVisible(routine, visible);
+        return routine ? routineVisible(routine, visible) : unknown;
       }
       case "routine-run": {
         const run = deps.routines()?.listRuns().find((candidate) => candidate.id === subject.id);
-        return !run || startRunVisible(run, visible);
+        return run ? startRunVisible(run, visible) : unknown;
       }
       case "attachment":
         return visible.attachment(subject.name, threadsUsingAttachment) && routineFileShown(subject.name, visible);
