@@ -27,6 +27,14 @@ describe("members on a self-hosted server", () => {
     expect(members({ shared: () => false }).sends("ana")).toBe(false);
   });
 
+  it("lets a member's turn reach only conversations no other member opened or wrote in", () => {
+    const m = members({}, { a: "ana", b: "ben", c: "owner", d: "owner" }, { c: ["owner", "ana"], d: ["ben"] });
+    expect(m.reads("a", "c")).toBe(true);
+    expect(m.reads("a", "b")).toBe(false);
+    expect(m.reads("a", "d")).toBe(false);
+    expect(m.reads("c", "a")).toBe(true);
+  });
+
   it("leaves the owner's own conversations, and ones opened in the app, as they are", () => {
     const m = members({}, { a: "owner" }, { a: ["owner"], c: [] });
     expect(m.driven("a")).toBe(false);

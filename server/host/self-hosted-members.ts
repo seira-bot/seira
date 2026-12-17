@@ -27,7 +27,13 @@ export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
   const active = (): boolean => deps.selfHosted && deps.shared();
   /** The person sending this turn is a member: their first line in someone else's conversation is not written yet. */
   const sends = (person: string | undefined): boolean => deps.selfHosted && deps.shared() && member(person);
-  /** A member's turn reaches only a conversation that is confined too (outside-lineage.ts mayReach). */
-  const reads = (): boolean => true;
+  const people = (threadId: string): Set<string> =>
+    new Set([deps.starter(threadId), ...deps.writers(threadId)].filter((person): person is string => member(person)));
+  /** Security invariant: a member's turn reaches only a confined conversation (outside-lineage.ts mayReach) whose every
+   * member also wrote in, or opened, the conversation it runs in, so one member's turn never reads another's words. */
+  const reads = (fromThreadId: string, toThreadId: string): boolean => {
+    const from = people(fromThreadId);
+    return [...people(toThreadId)].every((person) => from.has(person));
+  };
   return { driven, sends, reads, member, active };
 }
