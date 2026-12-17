@@ -90,6 +90,13 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       res.setHeader("cache-control", "no-store");
       return found ? json(res, 200, found) : json(res, 404, { error: "no such trace" });
     }
+    if (method === "GET" && path === "/api/usage/flags") {
+      const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
+      if (!range) return json(res, 400, { error: "from and to must be YYYY-MM-DD, from no later than to, at most a year apart" });
+      await flushUsageLedger(deps.dataDir);
+      res.setHeader("cache-control", "no-store");
+      return json(res, 200, await traces.flagged(range, deps.canSee(auth)));
+    }
     if (method === "GET" && path === "/api/usage/activity") {
       const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
       if (!range) return json(res, 400, { error: "from and to must be YYYY-MM-DD, from no later than to, at most a year apart" });

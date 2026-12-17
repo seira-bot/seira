@@ -1,5 +1,5 @@
 import { api } from "@/state/store";
-import { activeLocale, t } from "@/lib/i18n";
+import { activeLocale, documentLanguage, t } from "@/lib/i18n";
 import { namesLocale } from "@/lib/clock-time";
 import { en, type LocaleKey } from "@/locales";
 import { toolStepLabel } from "@/lib/tool-step-label";
@@ -8,6 +8,7 @@ import type {
   TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceStep, TraceTokens, TraceTool, TraceTurn,
 } from "../../shared/usage-trace.ts";
 import type { UsageActivity } from "../../shared/usage-activity.ts";
+import type { UsageFlags } from "../../shared/usage-flags.ts";
 import type { PlanHistory } from "../../shared/plan-usage-history.ts";
 
 export type UsagePeriod = "today" | "week" | "month" | "lastMonth" | "days30";
@@ -68,6 +69,11 @@ export function usageExportHref(range: { from: string; to: string }): string {
 export function fetchActivity(range: { from: string; to: string }): Promise<UsageActivity> {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   return api(`/api/usage/activity?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&tz=${encodeURIComponent(zone)}`);
+}
+
+/** The period's runs that fixed rules flag, against each bot's usual run. */
+export function fetchFlags(range: { from: string; to: string }): Promise<UsageFlags> {
+  return api(`/api/usage/flags?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
 }
 
 /** The 51 full weeks before this one and this week so far, as the year view shows them: Sunday to Saturday columns. */
@@ -315,8 +321,13 @@ export function currentBotName(bots: readonly NamedBot[], id: string, booked: st
   return bots.find((bot) => bot.id === id)?.name ?? booked;
 }
 
+/** When a run started, as its row shows it: "Dec 16, 9:05 AM". */
+export function runStartedLabel(at: number): string {
+  return new Date(at).toLocaleString(documentLanguage(activeLocale()), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 /** A run's title: its own, or "A message to <first bot>" under that bot's current name. */
-export function runTitle(root: TraceRootSummary, bots: readonly NamedBot[]): string {
+export function runTitle(root: Pick<TraceRootSummary, "title" | "source" | "bots">, bots: readonly NamedBot[]): string {
   const first = root.bots[0];
   return root.title || t(`trace.source.${root.source}`, { bot: first ? currentBotName(bots, first.id, first.name) : "" });
 }
