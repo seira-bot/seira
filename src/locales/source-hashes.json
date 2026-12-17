@@ -40606,7 +40606,22 @@
       "settings.ai.models": "d17d2d78d76e6a6cd13048de225e107ac73de4aa5f8914e58a0cfaa9698c373e",
       "settings.ai.services": "604dce445e326d952308addc99bd3d0e3ffb0ed9a455e4aa0190641fc5facccc",
       "settings.ai.addProvider": "8cd1856b03dd684447ab6d684d3258fc08d368dc2d08ccc2cd2adba9a97345e8",
-      "settings.ai.accounts": "2600ec6423cf46adb0e651354664e83d6939ca27606021ecdcff644a0cc55d3b"
+      "settings.ai.accounts": "2600ec6423cf46adb0e651354664e83d6939ca27606021ecdcff644a0cc55d3b",
+      "mcp.claudeHow.title": "ea8a893c30c77245813bad0c2bde0255065376595d4e1d31b396157120ef2472",
+      "mcp.claudeHow.desc": "6e04265dcaca83246fe92a672086cac076466a8027c0c41fbec2b33f3501468f",
+      "mcp.claudeHow.show": "08eaa0e09b34160f4968f1a15bc06f980860de9fb99870af36b7b7cd289b89cc",
+      "mcp.claudeHow.hide": "ac20a57bfde0bbc40bfe70895eb1cfacc944aaff06ca784053623c569b3e1b3d",
+      "mcp.claudeHow.fromSeira": "2d2c55ce8b7911bfdd598a387f859d75ee9bb71c908a818011693bceac468ce6",
+      "mcp.claudeHow.fromCli": "bf636e89799539d7a089de697fa3656a9f6248356990f524867bd7213c1c07d5",
+      "mcp.claudeHow.approvals.title": "9051347cb14311521a9d8bf4db89ce76794b614649a69ad0e34e2925fb66d88c",
+      "mcp.claudeHow.approvals.desc": "5a15f59756c33d9911b3f77f06163eb1497b57e5abdf0db8d5e0228a287361fd",
+      "mcp.claudeHow.background.title": "c416a947b418605d5799884a8541464052e8c3afbc5ac6ae0fdbf8088d6b35e8",
+      "mcp.claudeHow.background.desc": "b5d367c8f60a3f8738ada59e500ef86e4c058890ff5dd9a1b3a05ff4357c4b7d",
+      "mcp.claudeHow.memory.title": "9ab00f0fd43646a75153a0d9670189af1b1bf8a4fa3bec70c840a3f887b162c6",
+      "mcp.claudeHow.memory.desc": "b9300d90c7b5c402dd4c27afac71762d22b8c396372aced3137742041f07cd68",
+      "mcp.claudeHow.commands.title": "5734443b8b0d385acc8f2ca9d48d9feadc038d4dac8ed155604d1c44cc86b9c1",
+      "mcp.claudeHow.commands.desc": "d00d2a7e9f77b7015947b01570f5230eff8122ad752df5ec3543e381ac70b252",
+      "mcp.claudeHow.guests": "e80e6528d686930b32c2b558a2d2e534a4981a837dc1245b7007061d8c0548d7"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
