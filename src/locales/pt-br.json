@@ -10671,6 +10671,7 @@
   "serverError.chat.busyEdit": "O bot ainda está trabalhando nesta conversa. Pare o bot antes de editar.",
   "serverError.chat.busyVersion": "O bot ainda está trabalhando nesta conversa. Pare o bot antes de trocar de versão.",
   "serverError.chat.busyFresh": "O bot ainda está trabalhando nesta conversa. Pare o bot antes de começar do zero.",
+  "serverError.chat.staleFresh": "A conversa mudou. Confira a conversa antes de começar do zero.",
   "serverError.chat.questionGone": "Esta pergunta não está mais disponível.",
   "serverError.chat.askerGone": "O bot que fez esta pergunta não está mais disponível.",
   "serverError.chat.routineElsewhere": "Este bot está rodando uma rotina em outra conversa.",

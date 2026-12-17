@@ -137,8 +137,9 @@ it("rejects a phone confirmation for a previous leaf without a divider or a sess
     expect(shown.body.leafId).toBe((await f.messages()).at(-1)?.id);
     const next = await f.send("another device");
     const before = await f.messages();
-    expect((await confirm(shown.body.leafId)).status).toBe(409);
-    expect((await confirm(null)).status).toBe(409);
+    const stale = { status: 409, body: { errorKey: "serverError.chat.staleFresh" } };
+    expect(await confirm(shown.body.leafId)).toMatchObject(stale);
+    expect(await confirm(null)).toMatchObject(stale);
     expect(await f.messages()).toEqual(before);
     expect((await f.send("same session")).pid).toBe(next.pid);
 
