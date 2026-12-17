@@ -104,7 +104,9 @@ hand real work to specialists with `coordinate_bots` — no new machinery requir
   OpenAI key. Fish Audio has no talking model, so Live stays OpenAI or Azure. A Cloud's page, in a web browser
   or the desktop app, runs the same code, but no Live call has been made end
   to end on a real Cloud yet.
-- **Rooms don't speak yet**, though per-bot voices already exist (`bot.voice`).
+- **Room calls take turns only.** A shared room can be called
+  (`src/components/GroupCallView.tsx`): each member speaks in its own voice
+  (`bot.voice`) and replies queue, but Live calls are for one bot at a time.
 - **No spend meter.** ElevenLabs bills per character. Auto-speak is off by
   default partly for that reason, but the app should eventually show usage.
 - **No voice barge-in** — see half-duplex above.

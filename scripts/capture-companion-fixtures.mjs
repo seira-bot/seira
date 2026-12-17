@@ -15,11 +15,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // `--out <dir>`: the fixtures directory to write.
 const outFlag = process.argv.indexOf("--out");
 if (outFlag === -1 || !process.argv[outFlag + 1]) {
-  console.error("Usage: node scripts/capture-companion-fixtures.mjs --out <fixtures dir> [--overview-only]");
+  console.error("Usage: node scripts/capture-companion-fixtures.mjs --out <fixtures dir> [--overview-only | --context-only]");
   process.exit(2);
 }
 const OUT = resolve(process.argv[outFlag + 1]);
 const overviewOnly = process.argv.includes("--overview-only");
+const contextOnly = process.argv.includes("--context-only");
+if (overviewOnly && contextOnly) throw new Error("choose only one fixture group");
 
 const base = 19100 + Math.floor(Math.random() * 3000);
 const HARNESS_PORT = base;
@@ -64,6 +66,7 @@ const fixturePaths = (value) => {
 
 const write = (name, value) => {
   if (overviewOnly && name !== "bot-overview") return;
+  if (contextOnly && !["context", "start-fresh", "start-fresh-stale"].includes(name)) return;
   writeFileSync(join(OUT, `${name}.json`), `${JSON.stringify(fixturePaths(value), null, 2)}\n`);
   console.log(`  ${name}.json`);
 };
@@ -162,6 +165,14 @@ async function main() {
     USERPROFILE: home,
     SEIRA_PORT: String(HARNESS_PORT),
     FAKE_CLAUDE_MODE: "happy",
+    FAKE_CLAUDE_CONTEXT_USAGE: JSON.stringify({
+      categories: [
+        { id: "messages", name: "Messages", tokens: 500, color: "purple", kind: "used" },
+        { id: "free_space", name: "Free space", tokens: 9500, color: "promptBorder", kind: "free" },
+      ],
+      totalTokens: 500, maxTokens: 10000, isAutoCompactEnabled: false,
+      messageBreakdown: { toolCallTokens: 50, toolResultTokens: 100, attachmentTokens: 0, assistantMessageTokens: 250, userMessageTokens: 100 },
+    }),
     FAKE_CLAUDE_TOOL_ROUTES: toolRoutes,
     SEIRA_WEBHOOK_PORT: String(base + 1),
   });
@@ -199,6 +210,8 @@ async function main() {
   deviceToken = paired.body.token;
   // A fixture is a file people copy, so the live token is never written.
   write("pair-response", { ...paired.body, token: "seira_REDACTED" });
+
+  if (contextOnly) return captureContext();
 
   // Left unfiled: DecodingTests pins bots-full's first bot as section-less.
   const created = await json(`${SIDECAR}/api/bots`, asDevice({ method: "POST" }));
@@ -365,13 +378,14 @@ async function main() {
   write("team-memory", memory.body);
 
   await captureTaskSuggestions();
+  if (!overviewOnly) await captureContext();
 
   console.log("\nnot captured: options-card.json — needs a real approval from a real turn");
 }
 
 // Ids and times differ per run: each distinct value maps to a stable stand-in in first-seen order.
 const TIME_KEYS = new Set(["at", "changedAt"]);
-const ID_KEYS = new Set(["id", "messageId", "threadId", "startedMessageId", "parentId", "activeLeafId"]);
+const ID_KEYS = new Set(["id", "messageId", "threadId", "startedMessageId", "parentId", "activeLeafId", "leafId"]);
 const pinRun = () => {
   const ids = new Map();
   const times = new Map();
@@ -403,6 +417,51 @@ const waitUntil = async (what, check) => {
     await sleep(150);
   }
 };
+
+async function captureContext() {
+  const created = await json(`${SIDECAR}/api/bots`, asDevice({ method: "POST" }));
+  if (!created.body.bot?.threadId) throw new Error("context fixture has no thread");
+  const { id, threadId } = created.body.bot;
+  const pairing = await json(`${CONTROL}/pairing`, { method: "POST", headers: controlHeaders });
+  const second = await json(`${SIDECAR}/api/pair`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: pairing.body.code, deviceName: "Second fixture phone" }),
+  });
+  if (!second.body.token || second.body.token === deviceToken) throw new Error("second fixture pairing failed");
+  const post = (route, fields, token = deviceToken) => json(`${SIDECAR}/api/bots/${id}/${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ threadId, ...fields }),
+  });
+  const page = async () => (await json(`${SIDECAR}/api/threads/${threadId}/messages`, asDevice())).body.messages;
+  const turn = async (text, token, previous) => {
+    const sent = await post("messages", { text }, token);
+    if (sent.status !== 202) throw new Error(`fixture turn failed: ${sent.status}`);
+    return waitUntil("context for the completed turn", async () => {
+      const last = (await page()).at(-1);
+      if (last?.role !== "bot" || !last.id || last.id === previous || !last.text) return false;
+      const report = await post("context", {});
+      if (report.status !== 200) throw new Error(`context request failed: ${report.status}`);
+      return report.body.leafId === last.id && report.body.breakdown && report.body;
+    });
+  };
+  const first = await turn("first turn", deviceToken);
+  const current = await turn("second turn", second.body.token, first.leafId);
+  const before = await page();
+  const stale = await post("start-fresh", { leafId: first.leafId });
+  if (stale.status !== 409 || stale.body.errorKey !== "serverError.chat.staleFresh") throw new Error("expected a stale confirmation error");
+  if (JSON.stringify(await page()) !== JSON.stringify(before)) throw new Error("old confirmation changed the conversation");
+  const fresh = await post("start-fresh", { leafId: current.leafId });
+  if (fresh.status !== 200 || !fresh.body.ok || fresh.body.threadId !== threadId) throw new Error("fresh confirmation failed");
+  const dividers = (await page()).filter((message) => message.compaction?.fresh);
+  if (dividers.length !== 1) throw new Error("expected one fresh divider");
+  const pin = pinRun();
+  const ids = pin({ threadId: current.threadId, leafId: current.leafId });
+  write("context", { ...ids, breakdown: current.breakdown });
+  write("start-fresh-stale", { status: stale.status, errorKey: stale.body.errorKey });
+  write("start-fresh", pin({ ok: fresh.body.ok, threadId: fresh.body.threadId }));
+}
 
 async function captureTaskSuggestions() {
   const created = await json(`${SIDECAR}/api/bots`, asDevice({

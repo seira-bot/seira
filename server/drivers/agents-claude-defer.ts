@@ -15,6 +15,7 @@ export const CLAUDE_ALWAYS_LOADED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "list_bots",
   "message_person",
   "create_options_card",
+  "react_to_task",
 ]);
 
 /** A Chief hands work out on most turns: a deferred coordinate_bots costs every hand-off a ToolSearch request first. */

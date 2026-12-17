@@ -555,8 +555,10 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** One reaction per person (shared/reactions.ts REACTIONS). `by` is "user"
    * on a workspace one person uses, otherwise that person's opaque key, the
    * one GET /api/auth/session returns as `reactor`. `name` is attribution
-   * only; `at` is when they chose it. */
-  reactions?: Array<{ emoji: string; by: string; name?: string; at?: number }>;
+   * only; `at` is when they chose it. A bot's mark on a person's line
+   * (shared/bot-task-marks.ts) sits here too, under `by` "bot:<id>" with its
+   * `botId` and `mark`: it is the bot's, never a person's reaction. */
+  reactions?: Array<{ emoji: string; by: string; name?: string; at?: number; botId?: string; mark?: string }>;
   /** user lines a 👍 or 👎 made: the person reacted with this emoji to
    * `replyToId` instead of typing. Clients show the reaction on that message
    * and draw no bubble for this line. */
