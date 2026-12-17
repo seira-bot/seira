@@ -165,7 +165,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Bots list in the sidebar; New bot",
     does: "Each bot has its own name, instructions, model and folder. A Chief of Staff adds specialists and sets up teams. A department groups bots, and a Chief can remove an empty one.",
     tools: ["list_bots", "create_bot", "list_team_setup", "list_team_library", "propose_team_setup", "propose_bot_deletion", "suggest_team", "propose_profile", "propose_team_memory", "share"],
-    releaseNotes: ["sendSetting", "teamSuggestion", "mascotMovement"],
+    releaseNotes: ["sendSetting", "teamSuggestion", "mascotMovement", "phoneBotAdmin"],
   },
   {
     id: "folder-access",
@@ -222,7 +222,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Chats",
     place: "a conversation with a bot",
     does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons", "paletteMessageSearch"],
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons", "paletteMessageSearch", "runSummaryLine"],
   },
   {
     id: "skills",
@@ -340,6 +340,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Spending",
     place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
     does: "Overview: AI plan limits and past weeks, totals against the days before, what stands out, tokens per day, who started the work, the last 12 months, caps and budget. Details: where it went, top chats, every run with its trace, Export CSV.",
+    releaseNotes: ["spendingOverview"],
   },
   {
     id: "machine-budget",
