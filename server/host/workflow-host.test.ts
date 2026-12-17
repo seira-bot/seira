@@ -762,7 +762,7 @@ describe("the built-in run review", () => {
     await causes.check();
     const sent = r.enqueued[0] as { workflowInput: string; prompt: string };
     const row = r.run({ id: "run-1", routineId: "run-review", routineName: "Review bot work", botId: "ben", threadId: "t-ben", workflowId, triggerSource: "webhook",
-      webhookId: "run-review", eventSource: "run", prompt: sent.prompt, workflowInput: sent.workflowInput });
+      webhookId: "run-review", eventSource: "run", access: "read-and-draft", prompt: sent.prompt, workflowInput: sent.workflowInput });
     await r.host.start(row, "t-ben", (error) => { throw new Error(error); });
     expect(r.turns.at(-1)).toMatchObject({ botId: "ben", opts: { threadId: "t-ben" } });
     expect(runOfThread(r.runRows, "t-ben")).toMatchObject({ access: "read-and-draft", eventSource: "run" });

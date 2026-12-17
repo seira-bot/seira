@@ -1225,6 +1225,15 @@ describe("persistent routine results destinations", () => {
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "running", threadId: "chosen" });
   });
 
+  it("keeps a run review read-and-draft from the moment it is queued", () => {
+    const h = harness();
+    const review = h.manager.enqueueWebhook({ webhookId: "run-review", webhookName: "Review bot work", prompt: "{}", botId: "seira-1", runOn: "seira", deliveryId: "root-1", receivedAt: Date.now(), eventSource: "run" });
+    const hook = h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "Hook", prompt: "Incoming", botId: "seira-1", runOn: "seira", deliveryId: "delivery", receivedAt: Date.now() });
+    const runs = new RoutineManager(h.options).listRuns();
+    expect(runs.find((run) => run.id === review.id)).toMatchObject({ eventSource: "run", access: "read-and-draft" });
+    expect(runs.find((run) => run.id === hook.id)?.access).toBeUndefined();
+  });
+
   it("does not route webhook or room-goal executions through bot results tasks", async () => {
     const h = resultsHarness();
     h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "Hook", prompt: "Incoming", botId: "seira-1", runOn: "seira", deliveryId: "delivery", receivedAt: Date.now() });

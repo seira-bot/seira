@@ -134,7 +134,7 @@ describe("the built-in run review", () => {
   const flagged = { id: "root-1", title: "Price sheet", threadId: "t-old", botId: "ben", botName: "Ben", source: "person" as const, startedAt: 1, durationMs: 1, timed: false, tokens: 9, costUsd: null, flags: [{ kind: "context" as const, share: 0.9 }] };
   const fromRun = (runsLastDay: number): Partial<RoutineRun> => {
     const event = reviewEvent(flagged, ["Bash"], runsLastDay);
-    return { routineId: "run-review", routineName: "Review bot work", triggerSource: "webhook", webhookId: "run-review", eventSource: "run", prompt: event, workflowInput: event, botId: "ben", threadId: "t-ben" };
+    return { routineId: "run-review", routineName: "Review bot work", triggerSource: "webhook", webhookId: "run-review", eventSource: "run", access: "read-and-draft", prompt: event, workflowInput: event, botId: "ben", threadId: "t-ben" };
   };
 
   it("runs on the bot that did the run, reads and drafts only, and keeps its text as the run's cause", async () => {
@@ -166,6 +166,31 @@ describe("the built-in run review", () => {
     const errors: string[] = [];
     await r.runner.start(r.routineRun("run-1", { ...fromRun(0), eventSource: "app" }), "t-ben", (message) => errors.push(message));
     expect(errors).toEqual(["Only a finished run that needs a look can start this workflow."]);
+    expect(r.turns).toEqual([]);
+  });
+
+  it("keeps an AI check the owner adds read-and-draft too, and refuses a post to the Board", async () => {
+    const r = rig();
+    const edited: Workflow = {
+      ...review(),
+      steps: [...review().steps.filter((step) => step.id === "run"), { id: "worth", kind: "check", question: "Is it worth a look?", position: at }, { id: "board", kind: "post", destination: "board", text: "Look at this run", position: at }],
+      connections: [link("run", "worth"), link("worth", "board", "yes")],
+    };
+    r.store.putWorkflow(edited);
+    await r.runner.start(r.routineRun("run-1", fromRun(0)), "t-ben", () => {});
+    expect(r.last()).toMatchObject({ botId: "ben", stepId: "worth", access: "read-and-draft" });
+    r.reply("yes");
+    expect(r.step("board")).toMatchObject({ status: "failed", error: "This workflow cannot add tasks to the Board." });
+    expect(r.boardTodo).not.toHaveBeenCalled();
+  });
+
+  it("does not start a finished run's review that may do more than read and draft", async () => {
+    const r = rig();
+    r.store.putWorkflow(review());
+    const errors: string[] = [];
+    const { access: _access, ...open } = fromRun(0);
+    await r.runner.start(r.routineRun("run-1", open), "t-ben", (message) => errors.push(message));
+    expect(errors).toEqual(["A run review reads and drafts only."]);
     expect(r.turns).toEqual([]);
   });
 

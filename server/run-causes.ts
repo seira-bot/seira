@@ -174,6 +174,7 @@ export function createRunCauses(deps: RunCausesDeps) {
       const lastDay = fired.filter((one) => one.at > at - DAY_MS).length;
       if (lastDay >= RUN_REVIEW_DAY_MAX) break;
       seen.add(run.id);
+      // Counted before it starts: a run whose bot is not ready or whose start fails is not tried again.
       fired.push({ id: run.id, at });
       if (!deps.botReady(run.botId)) continue;
       try {

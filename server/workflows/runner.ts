@@ -100,18 +100,21 @@ function retryMatches(run: RoutineRun, saved: WorkflowRun | null): boolean {
 }
 
 const RUN_BOT_ONLY = "Only a finished run that needs a look can start this workflow.";
+const RUN_READS_ONLY = "A run review reads and drafts only.";
 
-/** Puts the bot that did the run into the steps that name it. False when the run did not come from a finished run.
- * Security: a finished run starts this without a person, so each bot step of it runs read-and-draft, whatever its own access. */
-function withRunBot(graph: WorkflowGraph, run: Pick<RoutineRun, "eventSource" | "botId">): boolean {
+/** Puts the bot that did the run into the steps that name it. Returns why the run cannot start, else null.
+ * Security: a finished run starts this without a person, so the run and each of its bot steps read and draft only, and
+ * so does an AI check, which takes the run's access; whatever the owner put in the workflow. */
+function withRunBot(graph: WorkflowGraph, run: Pick<RoutineRun, "eventSource" | "botId" | "access">): string | null {
   const named = graph.steps.some((step) => (step.kind === "bot" || step.kind === "input") && step.botId === WORKFLOW_RUN_BOT);
-  if (named && run.eventSource !== "run") return false;
-  if (run.eventSource !== "run") return true;
+  if (named && run.eventSource !== "run") return RUN_BOT_ONLY;
+  if (run.eventSource !== "run") return null;
+  if (run.access !== "read-and-draft") return RUN_READS_ONLY;
   for (const step of graph.steps) {
     if ((step.kind === "bot" || step.kind === "input") && step.botId === WORKFLOW_RUN_BOT) step.botId = run.botId;
     if (step.kind === "bot") step.access = "read-and-draft";
   }
-  return true;
+  return null;
 }
 
 function clipped(text: string, max: number): { text: string; clipped: boolean } {
@@ -614,7 +617,8 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       const problem = runnableProblem(workflow, { botName: deps.botName });
       if (problem) return onDispatchError(problem.message);
       const graph = structuredClone({ steps: workflow.steps, connections: workflow.connections });
-      if (!withRunBot(graph, routineRun)) return onDispatchError(RUN_BOT_ONLY);
+      const refused = withRunBot(graph, routineRun);
+      if (refused) return onDispatchError(refused);
       const now = deps.now();
       const fromEvent = routineRun.triggerSource === "webhook" && routineRun.webhookId !== undefined;
       const start = startSteps(graph)[0]!;
@@ -636,7 +640,8 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
 
     prepareFrom(routineRun, from, stepId, workflow) {
       const graph = structuredClone({ steps: workflow.steps, connections: workflow.connections });
-      if (!withRunBot(graph, routineRun)) throw new PublicError(RUN_BOT_ONLY, 409);
+      const refused = withRunBot(graph, routineRun);
+      if (refused) throw new PublicError(refused, 409);
       const start = stepById(graph, stepId);
       if (!start || !runnable(start)) throw new PublicError("That step is no longer in the workflow.", 409);
       const old = from.stepRuns.find((candidate) => candidate.stepId === stepId);

@@ -784,6 +784,7 @@ export class RoutineManager {
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
       resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
+      ...(input.eventSource === "run" ? { access: "read-and-draft" as const } : {}),
       ...(input.workflowRetry ? { workflowRetry: { ...input.workflowRetry } } : {}),
       ...(input.workflowId && input.workflowRoomId !== undefined ? { workflowRoomId: input.workflowRoomId } : {}),
       ...(input.workflowId === undefined ? {} : { workflowId: input.workflowId, ...(input.workflowInput !== undefined ? { workflowInput: input.workflowInput } : {}), ...(input.postsResult ? { postsResult: true as const } : {}), ...(copy && !("code" in copy) ? { workflowBotIds: [...copy.botIds] } : {}) }),
