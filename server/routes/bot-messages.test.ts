@@ -236,11 +236,11 @@ describe("POST /api/bots/:id/context", () => {
 
   it("returns the engine's count for the conversation it still holds", async () => {
     const { registry, reached, answer } = engine();
-    const { context, threadId } = await fixture({ registry });
+    const { context, threadId, store } = await fixture({ registry });
     const reading = context();
     await reached;
     answer(counted);
-    expect(await reading).toEqual({ status: 200, body: { threadId, leafId: null, breakdown: counted } });
+    expect(await reading).toEqual({ status: 200, body: { threadId, leafId: store.activeLeaf(threadId), breakdown: counted } });
   });
 
   it("drops an old count when a new message changes the active leaf", async () => {

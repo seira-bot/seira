@@ -31,20 +31,24 @@ async function setup(extraEnv: NodeJS.ProcessEnv) {
     expect((await control("wait", "--bot", bot.id, "--task", thread, "--timeout", "30")).status).toBe("settled");
   };
   const settled = async () => expect((await control("wait", "--bot", bot.id, "--task", thread, "--timeout", "30")).status).toBe("settled");
+  const activeLeaf = async () => {
+    const page = await request(`/api/threads/${thread}/messages?limit=1`, {}, fixture.info.url) as { activeLeafId: string | null };
+    return page.activeLeafId;
+  };
   const records = () => (request(`/api/threads/${thread}/messages`, {}, fixture.info.url) as Promise<any>).then((r) => r.messages.filter((m: any) => m.kind === "compaction"));
   const close = async () => { try { await fixture.close(); } finally { expect(existsSync(fixture.info.dataDir)).toBe(false); } };
-  return { thread, post, context, send, settled, records, close };
+  return { thread, post, context, send, settled, records, activeLeaf, close };
 }
 
 it("answers with the engine's own count while its process holds the conversation, and with nothing otherwise", async () => {
   const f = await setup({ FAKE_CLAUDE_CONTEXT_USAGE: JSON.stringify(answer) });
   try {
-    expect(await f.context()).toEqual({ threadId: f.thread, leafId: null, breakdown: null });
+    expect(await f.context()).toEqual({ threadId: f.thread, leafId: await f.activeLeaf(), breakdown: null });
 
     await f.send("hello");
     expect(await f.context()).toEqual({
       threadId: f.thread,
-      leafId: expect.any(String),
+      leafId: await f.activeLeaf(),
       breakdown: {
         tokens: 6000, window: 200000,
         categories: [
@@ -58,7 +62,7 @@ it("answers with the engine's own count while its process holds the conversation
     });
 
     await f.post("start-fresh");
-    expect(await f.context()).toEqual({ threadId: f.thread, leafId: expect.any(String), breakdown: null });
+    expect(await f.context()).toEqual({ threadId: f.thread, leafId: await f.activeLeaf(), breakdown: null });
   } finally {
     await f.close();
   }
@@ -74,7 +78,7 @@ it("has no breakdown between a summary of the conversation and the turn that sta
     await f.settled();
     expect(await f.records()).toHaveLength(1);
     // The engine process that read the whole conversation is still there and still answers 6,000.
-    expect(await f.context()).toEqual({ threadId: f.thread, leafId: expect.any(String), breakdown: null });
+    expect(await f.context()).toEqual({ threadId: f.thread, leafId: await f.activeLeaf(), breakdown: null });
 
     await f.send("and now?");
     expect((await f.context()).breakdown?.tokens).toBe(6000);
@@ -87,7 +91,7 @@ it("has no breakdown from an engine that does not count its window by category",
   const f = await setup({});
   try {
     await f.send("hello");
-    expect(await f.context()).toEqual({ threadId: f.thread, leafId: expect.any(String), breakdown: null });
+    expect(await f.context()).toEqual({ threadId: f.thread, leafId: await f.activeLeaf(), breakdown: null });
   } finally {
     await f.close();
   }
