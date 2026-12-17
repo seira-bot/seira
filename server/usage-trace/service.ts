@@ -65,10 +65,8 @@ export function createTraceService(deps: TraceServiceDeps) {
     return { from: range.from.toISOString(), to: range.to.toISOString(), totals, roots: summaries, count: found.length, ...(next < found.length ? { next } : {}) };
   }
 
-  /** The period's finished runs that the fixed rules flag, each against its bot's runs in the days up to the period's end. */
-  async function flagged(range: { from: Date; to: Date }, visible: (threadId: string) => boolean): Promise<UsageFlags> {
-    const from = range.from.getTime();
-    const to = range.to.getTime();
+  /** The finished runs from `from` that the fixed rules flag, each against its bot's runs in the days up to `to`. */
+  async function flaggedRoots(from: number, to: number, visible: (threadId: string) => boolean) {
     const since = to - FLAG_RULES.baselineDays * DAY_MS;
     const at = now();
     const runs = (await roots(Math.min(from, since), to, visible)).map((root) => {
@@ -76,15 +74,30 @@ export function createTraceService(deps: TraceServiceDeps) {
       return { root, summary, facts: runFacts(root, summary) };
     });
     const usuals = botUsuals(runs.map((run) => run.facts), since);
-    const found = runs.filter((run) => run.summary.startedAt >= from)
+    return runs.filter((run) => run.summary.startedAt >= from)
       .map((run) => ({ ...run, flags: flagRun(run.facts, usuals.get(run.facts.botId)) }))
-      .filter((run) => run.flags.length)
+      .filter((run) => run.flags.length);
+  }
+
+  const flaggedRun = ({ root, summary, flags }: Awaited<ReturnType<typeof flaggedRoots>>[number]): FlaggedRun => ({
+    id: summary.id, title: titleOf(root), threadId: root.threadId, botId: root.botId, botName: root.botName, source: summary.source,
+    startedAt: summary.startedAt, durationMs: summary.durationMs, timed: summary.timed, tokens: summary.tokens, costUsd: summary.costUsd, flags,
+  });
+
+  /** The period's flagged runs: the most flags first, then the costliest. */
+  async function flagged(range: { from: Date; to: Date }, visible: (threadId: string) => boolean): Promise<UsageFlags> {
+    const found = (await flaggedRoots(range.from.getTime(), range.to.getTime(), visible))
       .sort((a, b) => b.flags.length - a.flags.length || (b.summary.costUsd ?? 0) - (a.summary.costUsd ?? 0) || b.summary.tokens - a.summary.tokens);
-    const listed = found.slice(0, FLAG_LIST_MAX).map(({ root, summary, flags }): FlaggedRun => ({
-      id: summary.id, title: titleOf(root), threadId: root.threadId, botId: root.botId, botName: root.botName, source: summary.source,
-      startedAt: summary.startedAt, durationMs: summary.durationMs, timed: summary.timed, tokens: summary.tokens, costUsd: summary.costUsd, flags,
-    }));
-    return { from: range.from.toISOString(), to: range.to.toISOString(), count: found.length, runs: listed };
+    return { from: range.from.toISOString(), to: range.to.toISOString(), count: found.length, runs: found.slice(0, FLAG_LIST_MAX).map(flaggedRun) };
+  }
+
+  /** Every flagged run that started since `since`, oldest first, with the routine that started it, if one did. */
+  async function flaggedSince(since: number): Promise<Array<FlaggedRun & { routineId?: string }>> {
+    const found = (await flaggedRoots(since, now(), () => true)).sort((a, b) => a.summary.startedAt - b.summary.startedAt);
+    return found.map((run) => {
+      const routineId = run.root.trigger?.kind === "routine" ? run.root.trigger.routineId : undefined;
+      return { ...flaggedRun(run), ...(routineId ? { routineId } : {}) };
+    });
   }
 
   /** The tree of the root holding `id`, which names a root or any turn under one; `around` is when it ran. */
@@ -102,7 +115,7 @@ export function createTraceService(deps: TraceServiceDeps) {
     return { root: summarizeRoot(root, titleOf(root), at), turns: [traceTurn(root, spans)] };
   }
 
-  return { list, detail, flagged };
+  return { list, detail, flagged, flaggedSince };
 }
 
 export type TraceService = ReturnType<typeof createTraceService>;

@@ -57,6 +57,7 @@ export function useWorkflowDraft(workflow: Workflow, deps: Deps): {
   const timer = useRef<number | null>(null);
   const depsRef = useRef(deps);
   depsRef.current = deps;
+  const builtIn = workflow.builtIn;
   const latestRef = useRef(latest);
   latestRef.current = latest;
 
@@ -106,7 +107,7 @@ export function useWorkflowDraft(workflow: Workflow, deps: Deps): {
       again.current = true;
       return;
     }
-    const problems = saveProblems(draftRef.current, depsRef.current.botExists);
+    const problems = saveProblems({ ...draftRef.current, ...(builtIn ? { builtIn } : {}) }, depsRef.current.botExists);
     if (problems.length > 0) {
       setStatus({ state: "unsaved", problem: problems[0]! });
       return;
@@ -142,7 +143,7 @@ export function useWorkflowDraft(workflow: Workflow, deps: Deps): {
         if (!deleting.current) void save();
       }
     }
-  }, [fail, workflow.id]);
+  }, [fail, workflow.id, builtIn]);
 
   const dispatch = useCallback((action: DraftAction) => {
     const next = draftReducer(draftRef.current, action);
@@ -179,7 +180,7 @@ export function useWorkflowDraft(workflow: Workflow, deps: Deps): {
     };
   }, [workflow.id, save]);
 
-  const problems = useMemo(() => [...saveProblems(draft, deps.botExists), ...fromServer], [draft, fromServer, deps.botExists]);
+  const problems = useMemo(() => [...saveProblems({ ...draft, ...(builtIn ? { builtIn } : {}) }, deps.botExists), ...fromServer], [draft, fromServer, deps.botExists, builtIn]);
 
   return {
     draft,

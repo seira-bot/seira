@@ -4,6 +4,7 @@ import type { ServerErrorBody } from "../../shared/server-text.ts";
 import {
   WORKFLOW_LIMITS,
   WORKFLOW_OPERATORS,
+  type Workflow,
   type WorkflowGraph,
   type WorkflowInput,
   type WorkflowProblem,
@@ -12,7 +13,8 @@ import { loadModelSelection } from "../routine-load.ts";
 import { runnableProblem as checkStart, saveProblems, type ClientProblem } from "../../shared/workflow-validation.ts";
 import { stepById, stepLabel } from "./graph.ts";
 
-export interface WorkflowFacts { botName(botId: string): string | undefined }
+/** `builtIn`: the workflow being saved is one Seira keeps for a setting. */
+export interface WorkflowFacts { botName(botId: string): string | undefined; builtIn?: Workflow["builtIn"] }
 export type WorkflowCheck = { ok: true; value: WorkflowInput } | { ok: false; problems: WorkflowProblem[] };
 
 const MAX_PROBLEMS = 20;
@@ -27,7 +29,7 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("rule"), field: text, operator: z.enum(WORKFLOW_OPERATORS), value: z.union([z.string(), z.number(), z.boolean()]).optional() }),
   z.looseObject({ ...base, kind: z.literal("check"), question: text }),
   z.looseObject({ ...base, kind: z.literal("wait"), minutes: z.number() }),
-  z.looseObject({ ...base, kind: z.literal("post"), text: z.string().optional(), destination: z.literal("board").optional(), each: z.string().optional() }),
+  z.looseObject({ ...base, kind: z.literal("post"), text: z.string().optional(), destination: z.enum(["board", "spending"]).optional(), each: z.string().optional() }),
   z.looseObject({ ...base, kind: z.literal("note"), text }),
 ]);
 const connectionSchema = z.looseObject({ id, from: id, to: id, branch: z.enum(["yes", "no"]).optional() });
@@ -44,7 +46,8 @@ export function validateWorkflowInput(body: unknown, facts: WorkflowFacts): Work
   const parsed = inputSchema.safeParse(body);
   if (!parsed.success) return { ok: false, problems: [{ code: "workflow_shape", message: SHAPE_MESSAGE }] };
   const value: WorkflowInput = { ...parsed.data, name: parsed.data.name.trim() };
-  const problems = saveProblems(value, (id) => Boolean(facts.botName(id))).map((problem) => describe(problem, value, facts));
+  const problems = saveProblems({ ...value, ...(facts.builtIn ? { builtIn: facts.builtIn } : {}) }, (id) => Boolean(facts.botName(id)))
+    .map((problem) => describe(problem, value, facts));
   const addShapeError = (stepId: string) => problems.push({ code: "workflow_shape", message: SHAPE_MESSAGE, stepId });
   for (const step of value.steps) {
     if (step.kind !== "bot") continue;
@@ -85,6 +88,7 @@ function describe(problem: ClientProblem, graph: WorkflowGraph & { name?: string
       case "workflow_no_start": return "Add an input or a bot step to start this workflow.";
       case "workflow_many_starts": return "A workflow starts at one step. Connect the other first steps after it.";
       case "workflow_start_not_bot": return "A workflow starts with an input or a bot step.";
+      case "workflow_destination": return "Post results: only the run review workflow posts to Spending.";
       default: return SHAPE_MESSAGE;
     }
   };

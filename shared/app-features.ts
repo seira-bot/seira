@@ -345,7 +345,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "run-review",
     name: "Review wasteful runs",
     place: "Settings → You and your bots → Run reviews, for the owner in Advanced mode; then Review & improve in the sheet of a run in Spending's Needs a look",
-    does: "Off by default. On, a run that needs a look offers Review & improve: a message you can change, for a bot you pick, sent only when you press Send, to a new chat in Ask, so each change it proposes waits for you.",
+    does: "Off by default. On, a run that needs a look offers Review & improve: a message you can change, sent only when you press Send, to a new chat in Ask. Bots write causes by themselves adds each run's cause through a built-in workflow.",
   },
   {
     id: "machine-budget",

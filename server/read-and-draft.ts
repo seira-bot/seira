@@ -9,6 +9,8 @@
 // - no browser, computer, phone or other tools are mounted, and nothing it says is captured into memory.
 // A new Cloud's first look is the Chief's own turn in its chat: through the relay it too may only read Gmail and Google
 // Calendar and write a few reply drafts, so nothing it reads can make it send, accept or delete anything.
+// A run review (a finished run that needs a look started it) writes text only: it reaches no connected app and reads no
+// conversation, because its prompt carries the names of steps that failed.
 import { connectorCallsIn, isReadOnlyTool, KNOWN_READ_SLUGS } from "../shared/outbound.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { ProviderAdapter } from "./contracts.ts";
@@ -39,6 +41,13 @@ const ROUTES: ReadonlySet<string> = new Set([
   "POST /api/internal/tool-result",
   "POST /api/internal/hook",
   "POST /api/internal/connectors/mcp",
+]);
+
+/** Seira's own routes a run review may reach: the paging of its own long results and the engine's hooks. */
+const TEXT_ROUTES: ReadonlySet<string> = new Set([
+  "GET /api/internal/tool-result",
+  "POST /api/internal/tool-result",
+  "POST /api/internal/hook",
 ]);
 
 /** Composio's meta tools that only describe tools; connecting an account waits for a person, so it is not here. */
@@ -161,7 +170,8 @@ export function createReadAndDraft(deps: ReadAndDraftDeps) {
 
   function refusesRoute(bot: Pick<Bot, "id" | "name">, threadId: string, method: string, path: string): boolean {
     const route = `${method} ${path}`;
-    return !ROUTES.has(route) && confines(threadId) && refuse(bot, threadId, route);
+    const run = runOf(threadId);
+    return run !== null && !(run.eventSource === "run" ? TEXT_ROUTES : ROUTES).has(route) && refuse(bot, threadId, route);
   }
 
   /** True when the frame was refused; an allowed draft is counted, so a retry of the run never writes it twice. */
@@ -169,6 +179,10 @@ export function createReadAndDraft(deps: ReadAndDraftDeps) {
     const run = runOf(threadId);
     const looking = run ? null : deps.look?.(threadId) ?? null;
     if (!run && !looking) return false;
+    if (run?.eventSource === "run") {
+      const call = isRecord(frame) && frame.method === "tools/call" && isRecord(frame.params) ? frame.params.name : undefined;
+      return call !== undefined && refuse(bot, threadId, typeof call === "string" && call ? call : "tools/call");
+    }
     const drafts: DraftReply[] = [];
     const refused = refusedConnectorCall(frame, (reply) => {
       if (drafts.some((one) => one.threadId === reply.threadId)) return false;

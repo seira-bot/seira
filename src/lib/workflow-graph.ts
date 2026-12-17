@@ -54,6 +54,7 @@ export const PROBLEM_TEXT: Record<WorkflowProblemCode, LocaleKey> = {
   workflow_many_starts: "workflow.problem.manyStarts",
   workflow_start_not_bot: "workflow.problem.startNotBotOrRule",
   workflow_changed: "workflow.problem.changed",
+  workflow_destination: "workflow.problem.destination",
 };
 
 /** The order a keyboard visits the steps: the flow first, then the rest from top to bottom and left to right. */
@@ -112,7 +113,8 @@ export function stepTitle(step: WorkflowStep, botName: (botId: string) => string
       return question.length > TITLE_CHARS ? `${question.slice(0, TITLE_CHARS)}…` : question;
     }
     case "wait": return t("workflow.step.waitTitle", { duration: waitText(step.minutes) });
-    case "post": return step.destination === "board" ? t("workflow.rule.boardTask") : firstLine(step.text ?? "").slice(0, TITLE_CHARS) || t("workflow.step.postTitle");
+    case "post": return step.destination === "board" ? t("workflow.rule.boardTask") : step.destination === "spending" ? t("workflow.rule.spending")
+      : firstLine(step.text ?? "").slice(0, TITLE_CHARS) || t("workflow.step.postTitle");
     case "note": return firstLine(step.text) || t("workflow.step.emptyNote");
   }
 }

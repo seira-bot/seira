@@ -1,4 +1,4 @@
-import { WORKFLOW_LIMITS, type Workflow, type WorkflowInput, type WorkflowRun, type WorkflowRunUpdate } from "../../shared/workflows.ts";
+import { WORKFLOW_LIMITS, WORKFLOW_RUN_BOT, type Workflow, type WorkflowInput, type WorkflowRun, type WorkflowRunUpdate } from "../../shared/workflows.ts";
 import { routineVisible, workflowRunVisible, workflowVisible, type VisibleSet } from "../bot-visibility.ts";
 import type { WorkflowHost } from "../host/workflow-host.ts";
 import type { WorkflowStarts } from "../host/workflow-starts.ts";
@@ -22,10 +22,13 @@ export interface WorkflowRoutesDeps {
   botsRefusal(auth: RequestAuth, botIds: readonly string[], needed: "chat" | "edit"): string | null;
   /** What this person needs on the bots of a routine they save: "chat" on their own or a new one, else "edit". */
   routineNeeds(auth: RequestAuth, routineId: string | undefined): "chat" | "edit";
+  /** Only the owner sees and changes a workflow that Seira keeps for a setting. */
+  isOwner?(auth: RequestAuth): boolean;
 }
 
 const RUNS_DEFAULT = 20;
 const RUNS_MAX = 50;
+const BUILT_IN_DELETE = "Seira keeps this workflow for run reviews. Turn their causes off in Settings → You and your bots → Run reviews.";
 const BOARD_ADMIN = "Only the owner or an admin can change or run workflows that create Board tasks.";
 const usesBoard = (graph?: Pick<Workflow, "steps"> | null) => graph?.steps.some((step) => step.kind === "post" && step.destination === "board") ?? false;
 
@@ -34,7 +37,7 @@ const withoutGraph = ({ graph: _graph, ...update }: WorkflowRun): WorkflowRunUpd
 export function workflowBotIds(steps: unknown): string[] {
   if (!Array.isArray(steps)) return [];
   const ids = steps.flatMap((step: { kind?: unknown; botId?: unknown } | null) =>
-    (step?.kind === "bot" || step?.kind === "input") && typeof step.botId === "string" ? [step.botId] : []);
+    (step?.kind === "bot" || step?.kind === "input") && typeof step.botId === "string" && step.botId !== WORKFLOW_RUN_BOT ? [step.botId] : []);
   return [...new Set(ids)];
 }
 
@@ -95,9 +98,11 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     const host = deps.workflows();
     if (!host) return json(res, 503, { error: "Workflows are unavailable." });
     const visible = deps.visible(auth);
+    const owner = deps.isOwner?.(auth) ?? false;
+    const listed = (workflow: Workflow) => (workflow.builtIn ? owner : workflowVisible(workflow, visible));
     const shown = (id: string): Workflow | null => {
       const workflow = host.get(id);
-      return workflow && workflowVisible(workflow, visible) ? workflow : null;
+      return workflow && listed(workflow) ? workflow : null;
     };
 
     const linkedTo = (workflowId: string) => deps.routines()?.listRoutines().filter((routine) => routine.workflowId === workflowId) ?? [];
@@ -111,7 +116,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     const routineBots = (linked: readonly Routine[], workflowId = "") =>
       [...linked.flatMap((routine) => [routine.botId, ...(routine.workflowBotIds ?? [])]), ...eventsOf(workflowId).map((start) => start.botId)];
     const save = (body: unknown, current: Workflow | null, write: (input: WorkflowInput) => Workflow | null, status: number, linked: readonly Routine[] = []) => {
-      const checked = validateWorkflowInput(body, { botName: shownName });
+      const checked = validateWorkflowInput(body, { botName: shownName, ...(current?.builtIn ? { builtIn: current.builtIn } : {}) });
       if (!checked.ok) return json(res, 400, problemBody(checked.problems));
       if (hiddenBot(checked.value.steps, visible, deps.botName)) return json(res, 404, { error: "no such bot" });
       if (usesBoard(checked.value) && !ownerOrAdmin(auth)) return json(res, 403, { error: BOARD_ADMIN });
@@ -135,7 +140,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     };
 
     if (path === "/api/workflows") {
-      if (method === "GET") return json(res, 200, { workflows: host.list().filter((workflow) => workflowVisible(workflow, visible)) });
+      if (method === "GET") return json(res, 200, { workflows: host.list().filter(listed) });
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       return save(await readBody(req), null, (input) => host.create(input, deps.routineEdits.writer(auth)), 201);
     }
@@ -239,6 +244,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
           return host.discardProposal(workflow.id, proposal.createdAt) ? json(res, 200, { ok: true }) : stale();
         }
       }
+      if (method === "DELETE" && workflow.builtIn && !review) return json(res, 409, { error: BUILT_IN_DELETE });
       if (method === "DELETE") return deps.routineEdits.edit(auth, linked, () => host.remove(workflow.id)) ? json(res, 200, { ok: true }) : json(res, 404, { error: "no such workflow" });
       return save(body, workflow, (input) => deps.routineEdits.edit(auth, linked, () => host.update(workflow.id, input)), 200, linked);
     }
@@ -264,6 +270,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     if (!old || !workflowRunVisible(old, visible)) return json(res, 404, { error: "no such run" });
     if (old.status === "active") return json(res, 409, { error: "This run is still going." });
     const origin = old.start;
+    if (origin?.kind === "run") return json(res, 409, { error: "This review runs again with the next run that needs a look." });
     if (origin?.kind === "webhook" || origin?.kind === "app") {
       const info = deps.starts()?.describe(origin.kind, origin.id);
       if (!info) return json(res, 409, { error: "The automation that started this run is gone." });

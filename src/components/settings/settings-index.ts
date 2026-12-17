@@ -215,7 +215,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "away-emails", page: "bots", anchor: "about-you", labelKey: "settings.profile.awayEmails", sectionKey: "settings.bots.aboutYou", synonyms: ["away", "emails", "email me"] },
   { id: "your-rhythm", page: "bots", anchor: "your-rhythm", labelKey: "rhythm.page.title", when: (ctx) => !ctx.team, topFor: ["rhythm", "my rhythm", "forget my rhythm"], synonyms: ["morning brief", "brief time", "when i am here", "active hours", "heat map", "first here", "last here", "meetings"] },
   { id: "run-review", page: "bots", anchor: "run-review", labelKey: "runReview.title", advanced: true,
-    synonyms: ["review wasteful runs", "review and improve", "wasteful", "needs a look", "review written by", "improve runs"] },
+    synonyms: ["review wasteful runs", "review and improve", "wasteful", "needs a look", "review written by", "improve runs", "causes", "review bot work"] },
   { id: "new-bots", page: "bots", anchor: "new-bots", labelKey: "settings.bots.newBots", synonyms: ["defaults", "effort", "reasoning", "preset", "share as preset"] },
   { id: "limits", page: "bots", anchor: "limits", labelKey: "settings.simple.more.limits", when: adminPage, advanced: true, synonyms: ["limits", "timeout", "tool time limit", "memory for bots", "bot memory", "memory limit", "ram", "keep warm"] },
   { id: "parallel", page: "bots", anchor: "parallel", labelKey: "settings.threads.title", sectionKey: "settings.simple.more.limits", when: adminPage, advanced: true, synonyms: ["parallel threads", "parallel", "threads", "concurrency"] },

@@ -39,7 +39,11 @@ cache, an almost full context; the thresholds are `FLAG_RULES` in
 chat**; when the owner turned on Settings → You and your bots → Run reviews,
 `GET/PUT /api/usage/review`, kept in `<data>/run-review.json`, the sheet also
 offers **Review & improve**: a message drafted from the flags and failed steps
-that starts a new chat in Ask only on Send), tokens per day by
+that starts a new chat in Ask only on Send; with **Bots write causes by
+themselves** on, Seira keeps the built-in workflow "Review bot work" (state in
+`<data>/run-causes.json`, `server/run-causes.ts`), which each newly flagged run
+starts, at most 20 a day, and whose text-only bot step shows the run's cause in
+the sheet), tokens per day by
 model, who started the work (`groupBy=source`: a teammate's turn counts under
 the person or routine above it), the last 12 months, then caps and budget.
 **Details** shows where the money went by bot and by model (with a switch for

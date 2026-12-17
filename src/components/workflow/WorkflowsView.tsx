@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
-import type { Workflow } from "../../../shared/workflows";
+import { WORKFLOW_RUN_BOT, type Workflow } from "../../../shared/workflows";
 import { t } from "@/lib/i18n";
 import { useStore } from "@/state/store";
 import { keepDraft, loadWorkflows, takeDraft, useWorkflows, workflowApi, type WorkflowDraft } from "@/state/workflows";
@@ -24,7 +24,7 @@ export function WorkflowsView({ workflowId, workflowRunId, onUseInRoutine }: { w
   const requests = useRef(new Set<string>());
   const keepForProposal = useCallback((id: string) => { requests.current.add(id); }, []);
   const deletedKey = useRef(0);
-  const botName = useCallback((botId: string) => state.bots.find((bot) => bot.id === botId)?.name, [state.bots]);
+  const botName = useCallback((botId: string) => (botId === WORKFLOW_RUN_BOT ? t("workflow.runBot") : state.bots.find((bot) => bot.id === botId)?.name), [state.bots]);
   const workflow = workflowId ? workflows.workflows.find((candidate) => candidate.id === workflowId) : undefined;
   const loading = !workflows.loaded;
   const showSpinner = useDelayed(loading);

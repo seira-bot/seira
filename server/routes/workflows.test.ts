@@ -16,7 +16,9 @@ import { RoutineManager, type Routine, type RoutineRun } from "../routines.ts";
 import { PASS, type RouteContext } from "./table.ts";
 import { createCloudRoutineAuthors, routineFingerprint } from "../cloud-lending.ts";
 import { createWorkflowRoutineEdits, type WorkflowRoutineEdits } from "../host/workflow-routine-edits.ts";
-import { createWorkflowRoutes, startLinkRefusal, workflowLinkRefusal, workflowTargetHidden } from "./workflows.ts";
+import { runReviewWorkflow } from "../run-causes.ts";
+import { linkWorkflow, workflowCopy } from "../workflows/routine-link.ts";
+import { createWorkflowRoutes, startLinkRefusal, workflowBotIds, workflowLinkRefusal, workflowTargetHidden } from "./workflows.ts";
 
 const BOB: Viewer = { kind: "member", email: "bob@example.test" };
 const bots = [
@@ -45,7 +47,7 @@ function run(runId: string, workflowId: string, over: Partial<WorkflowRun> = {})
   };
 }
 
-function fixture(over: { workflows?: Workflow[]; runs?: WorkflowRun[]; routines?: Array<Partial<Routine>>; viewer?: Viewer; again?: WorkflowHost["runAgain"]; edits?: WorkflowRoutineEdits; rewrite?: (routine: Routine) => void; creators?: Record<string, string>; levels?: Record<string, BotAccessLevel>; own?: string[] } = {}) {
+function fixture(over: { workflows?: Workflow[]; runs?: WorkflowRun[]; routines?: Array<Partial<Routine>>; viewer?: Viewer; again?: WorkflowHost["runAgain"]; edits?: WorkflowRoutineEdits; rewrite?: (routine: Routine) => void; creators?: Record<string, string>; levels?: Record<string, BotAccessLevel>; own?: string[]; owner?: boolean } = {}) {
   const flows = new Map((over.workflows ?? [workflow("open", "pub", "pub"), workflow("secret", "pub", "hr")]).map((flow) => [flow.id, flow]));
   const runs = over.runs ?? [run("run-open", "open"), run("run-secret", "secret", { botIds: ["pub", "hr"] })];
   const calls: string[] = [];
@@ -65,7 +67,7 @@ function fixture(over: { workflows?: Workflow[]; runs?: WorkflowRun[]; routines?
   const routes = createWorkflowRoutes({ visible: () => visible, botName: (id) => names[id], workflows: () => host, routines: () => ({ listRoutines: () => routines, update: () => null }), starts: () => null,
     routineEdits: over.edits ?? { writer: () => "me", refusal: () => null, edit: (_auth, _routines, change) => change() },
     botsRefusal: (_auth, ids, needed) => (ids.some((id) => !atLeast(over.levels?.[id] ?? "edit", needed)) ? "You can't change this bot." : null),
-    routineNeeds: (_auth, id) => (id === undefined || over.own?.includes(id) ? "chat" : "edit") });
+    routineNeeds: (_auth, id) => (id === undefined || over.own?.includes(id) ? "chat" : "edit"), isOwner: () => over.owner === true });
   async function call(method: string, path: string, body?: unknown, caller = auth) {
     const sent: { status?: number; body?: any } = {};
     const context = {
@@ -435,6 +437,46 @@ describe("workflow routes", () => {
     expect(frameForMember({ kind: "workflow.run", run: { runId: "r", botIds: ["pub", "hr"], stepRuns: [] } }, ctx, seen)).toBeUndefined();
     const open = { kind: "workflow", workflow: workflow("open", "pub") };
     expect(frameForMember(open, ctx, seen)).toBe(open);
+  });
+});
+
+describe("a built-in workflow", () => {
+  const review = (): Workflow => ({ ...runReviewWorkflow(), id: "review", builtIn: "run-review", createdAt: 1, updatedAt: 5 });
+  const edited = () => {
+    const { name, steps, connections } = review();
+    return { name, connections, steps: steps.map((step) => (step.kind === "rule" && step.id === "daily" ? { ...step, value: 3 } : step)) };
+  };
+
+  it("is the owner's alone, and keeps its own steps when the owner changes its rules", async () => {
+    const member = fixture({ workflows: [review(), workflow("open", "pub", "pub")] });
+    expect((await member.call("GET", "/api/workflows")).body.workflows.map((one: Workflow) => one.id)).toEqual(["open"]);
+    expect((await member.call("GET", "/api/workflows/review")).status).toBe(404);
+    expect((await member.call("PATCH", "/api/workflows/review", edited())).status).toBe(404);
+    const owner = fixture({ workflows: [review()], owner: true });
+    expect((await owner.call("GET", "/api/workflows")).body.workflows.map((one: Workflow) => one.id)).toEqual(["review"]);
+    const saved = await owner.call("PATCH", "/api/workflows/review", edited());
+    expect(saved.status).toBe(200);
+    expect(saved.body.workflow.steps.find((step: { id: string }) => step.id === "daily").value).toBe(3);
+    expect(await owner.call("DELETE", "/api/workflows/review")).toMatchObject({ status: 409, body: { error: expect.stringContaining("Run reviews") } });
+    const reviewed = fixture({ workflows: [review()], runs: [run("run-review", "review", { start: { kind: "run", id: "run-review" } })], owner: true });
+    expect(await reviewed.call("POST", "/api/workflow-runs/run-review/steps/s2/run-again"))
+      .toMatchObject({ status: 409, body: { error: "This review runs again with the next run that needs a look." } });
+    expect(reviewed.calls.filter((one) => one.startsWith("again"))).toEqual([]);
+  });
+
+  it("is the only one that names the bot that did the run or posts to Spending", async () => {
+    const { call } = fixture({ owner: true });
+    const { name, steps, connections } = review();
+    const made = await call("POST", "/api/workflows", { name, steps, connections, builtIn: "run-review" });
+    expect(made.status).toBe(400);
+    expect(made.body.problems.map((problem: { code: string }) => problem.code)).toEqual(expect.arrayContaining(["workflow_bot_missing", "workflow_destination"]));
+    expect(workflowBotIds(steps)).toEqual([]);
+  });
+
+  it("runs only by itself: no routine, webhook or app trigger can use it", () => {
+    const copy = workflowCopy(review(), () => undefined);
+    expect(copy).toMatchObject({ builtIn: true, botIds: [] });
+    expect(() => linkWorkflow({ workflowId: "review" }, () => copy)).toThrow(/by itself/);
   });
 });
 

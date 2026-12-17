@@ -90,7 +90,7 @@ export interface WorkflowSimulation {
   path: string[];
   actions: string[];
   decisions: Record<string, WorkflowBranch>;
-  destinations: ("chat" | "board")[];
+  destinations: ("chat" | "board" | "spending")[];
   modelSteps: number;
   blockedAt?: string;
 }

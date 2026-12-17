@@ -59,6 +59,7 @@ export function WorkflowSlot({ choice, onChange, block, lockedBotId, clears }: W
     setFocusNext(null);
   }, [focusNext, chosen]);
 
+  const choosable = workflows.workflows.filter((workflow) => !workflow.builtIn);
   const refusal = (workflow: Workflow): string | null => {
     const problem = runnableProblem(workflow, botExists);
     if (problem) return problemText(problem, workflow, botName);
@@ -113,11 +114,11 @@ export function WorkflowSlot({ choice, onChange, block, lockedBotId, clears }: W
       </div>
       <div>
         <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">{t("workflow.slot.yours")}</p>
-        {!workflows.loaded || slotFailed ? null : listFailed ? <LoadFailed /> : workflows.workflows.length === 0 ? (
+        {!workflows.loaded || slotFailed ? null : listFailed ? <LoadFailed /> : choosable.length === 0 ? (
           <p className="text-[13px] text-ink-secondary">{t("workflow.slot.none")}</p>
         ) : (
           <ul className="max-h-56 space-y-1.5 overflow-y-auto">
-            {workflows.workflows.map((workflow) => {
+            {choosable.map((workflow) => {
               const why = refusal(workflow);
               const inUse = workflow.id === workflowId;
               return (

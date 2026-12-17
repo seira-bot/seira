@@ -3,7 +3,8 @@ import type { Routine, RoutineInput } from "../routines.ts";
 import type { Workflow, WorkflowProblem } from "../../shared/workflows.ts";
 import { botIdsOf, outgoing, startSteps, stepById, stepLabel, stepOrder } from "./graph.ts";
 
-export interface WorkflowCopy { workflowId: string; prompt: string; botId: string; botIds: string[]; readsInput?: true }
+/** `builtIn`: Seira starts it by itself, so no routine, webhook or app trigger may run it. */
+export interface WorkflowCopy { workflowId: string; prompt: string; botId: string; botIds: string[]; readsInput?: true; builtIn?: true }
 /** null: there is no such workflow. A problem: it cannot run yet. */
 export type WorkflowCopyLookup = (workflowId: string) => WorkflowCopy | WorkflowProblem | null;
 
@@ -54,6 +55,7 @@ export function workflowCopy(workflow: Workflow, botName: (botId: string) => str
     botId: (start?.kind === "bot" || start?.kind === "input") ? start.botId : botIds[0] ?? "",
     botIds,
     ...(start?.kind === "input" ? { readsInput: true } : {}),
+    ...(workflow.builtIn ? { builtIn: true } : {}),
   };
 }
 
@@ -63,6 +65,7 @@ export function linkWorkflow(input: Pick<RoutineInput, "workflowId">, lookup: Wo
   const found = lookup?.(input.workflowId) ?? null;
   if (!found) throw new PublicError("That workflow is gone. Choose another one.", 409);
   if ("code" in found) throw new PublicError(found.message, 409);
+  if (found.builtIn) throw new PublicError("Seira starts this workflow by itself. Choose another one.", 409);
   return found;
 }
 

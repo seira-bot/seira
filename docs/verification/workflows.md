@@ -26,6 +26,11 @@ it on a canvas under Automations, in Workflows, and gives it to a routine.
   It has a bot step for the request and a bot step for each bot the answer was
   handed to, joined in order. A chat with no hand-off gives one bot step. The
   item is missing on a reply that is still running.
+- **Built-in run review.** With Bots write causes by themselves on in Settings →
+  You and your bots → Run reviews, Workflows lists "Review bot work" for the
+  owner only. Its steps name the bot that did the run and post to Spending; no
+  other workflow may. It has no Delete and no routine can use it. A run that
+  needs a look starts it, and its cause shows in that run's sheet in Spending.
 
 ## Automated check
 

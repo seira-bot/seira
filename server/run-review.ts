@@ -3,13 +3,13 @@ import { readFileSync } from "node:fs";
 import type { RunReviewSettings } from "../shared/usage-flags.ts";
 import { writeFileAtomic } from "./atomic.ts";
 
-const OFF: RunReviewSettings = { on: false, writer: null };
+const OFF: RunReviewSettings = { on: false, writer: null, causes: false };
 
 function parse(text: string): RunReviewSettings {
   const value: unknown = JSON.parse(text);
   if (!value || typeof value !== "object" || Array.isArray(value)) return OFF;
-  const { on, writer } = value as Record<string, unknown>;
-  return { on: on === true, writer: typeof writer === "string" && writer ? writer : null };
+  const { on, writer, causes } = value as Record<string, unknown>;
+  return { on: on === true, writer: typeof writer === "string" && writer ? writer : null, causes: causes === true };
 }
 
 export function createRunReview({ file }: { file: string }) {

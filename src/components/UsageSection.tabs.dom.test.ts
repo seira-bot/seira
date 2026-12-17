@@ -24,6 +24,7 @@ const failedTurn = {
     error: "exit code 1", timedBy: "seira" }],
 };
 let review = { on: false, writer: null as string | null };
+let cause: { text: string; at: number } | null = null;
 const posts: Array<{ path: string; body: unknown }> = [];
 const dispatch = vi.fn();
 const storeState: { bots: unknown[]; instances: unknown[]; me: null } = { bots: [], instances: [], me: null };
@@ -40,7 +41,7 @@ function reply(path: string, init?: { method?: string; body?: string }): unknown
       timed: true, tokens: 50_000, costUsd, flags,
     });
     return { from: "", to: "", count: 6, runs: [
-      run("t1~turn", "Rebuild the price sheet", [{ kind: "long", durationMs: 2_400_000, medianMs: 180_000 }, { kind: "cache", cachedShare: 0.1, input: 55_000 }], 1.5),
+      { ...run("t1~turn", "Rebuild the price sheet", [{ kind: "long", durationMs: 2_400_000, medianMs: 180_000 }, { kind: "cache", cachedShare: 0.1, input: 55_000 }], 1.5), ...(cause ? { cause } : {}) },
       ...[2, 3, 4, 5].map((n) => run(`t${n}~turn`, `Run ${n}`, [{ kind: "errors", toolErrors: n, tools: 10, endedWithError: false }])),
       run("t6~turn", "Run 6", [{ kind: "errors", toolErrors: 0, tools: 4, endedWithError: true }]),
     ] };
@@ -121,6 +122,7 @@ beforeEach(() => {
   posts.length = 0;
   dispatch.mockClear();
   review = { on: false, writer: null };
+  cause = null;
   storeState.bots = [];
   host = document.createElement("div");
   document.body.append(host);
@@ -194,11 +196,16 @@ describe("Spending in Settings", () => {
 
   it("drafts a review of a flagged run once the owner turned run reviews on, and starts it in a new chat in Ask", async () => {
     review = { on: true, writer: null };
+    cause = { text: "Each step read the whole sheet again.", at: Date.UTC(2026, 11, 16, 10) };
     storeState.bots = [{ id: "b1", name: "Scout", threadId: "t1", tasks: [] }, { id: "b2", name: "Pepper", tasks: [] }];
     await render();
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-usage-flagged="t1~turn"] button')!.click(); });
     await act(async () => { await Promise.resolve(); });
     const sheet = document.querySelector("[data-usage-flag-sheet]")!;
+    const written = sheet.querySelector("[data-usage-flag-cause]")!;
+    expect(written.textContent).toContain("Cause");
+    expect(written.textContent).toContain("Each step read the whole sheet again.");
+    expect(written.textContent).toContain("Written by Scout · ");
     expect(sheet.querySelector("[data-usage-flag-chat]")!.className).not.toContain("ui-button-primary");
     await act(async () => { sheet.querySelector<HTMLButtonElement>("[data-run-review-open]")!.click(); });
     const bot = sheet.querySelector<HTMLSelectElement>("[data-run-review-bot]")!;
@@ -208,6 +215,7 @@ describe("Spending in Settings", () => {
     expect(text()).toContain("- Took too long: ");
     expect(text()).toContain("Failed steps:\n- ");
     expect(text()).toContain(": exit code 1");
+    expect(text()).toContain("A first review of it said:\nEach step read the whole sheet again.");
     expect(sheet.querySelector("[data-run-review-note]")!.textContent).toContain("It carries a summary of the chat the run was in.");
 
     await act(async () => { bot.value = "b2"; bot.dispatchEvent(new Event("change", { bubbles: true })); });

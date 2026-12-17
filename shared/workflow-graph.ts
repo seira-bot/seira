@@ -1,4 +1,4 @@
-import type { WorkflowConnection, WorkflowGraph, WorkflowStep } from "./workflows.ts";
+import { WORKFLOW_RUN_BOT, type WorkflowConnection, type WorkflowGraph, type WorkflowStep } from "./workflows.ts";
 
 export const runnable = (step: WorkflowStep): boolean => step.kind !== "note";
 
@@ -75,8 +75,11 @@ export function stepOrder(graph: WorkflowGraph): WorkflowStep[] {
   return order;
 }
 
+/** The bots the steps name; the bot that did the run is not one until a run puts it in. */
 export function botIdsOf(graph: WorkflowGraph): string[] {
   const ids: string[] = [];
-  for (const step of stepOrder(graph)) if ((step.kind === "bot" || step.kind === "input") && !ids.includes(step.botId)) ids.push(step.botId);
+  for (const step of stepOrder(graph)) {
+    if ((step.kind === "bot" || step.kind === "input") && step.botId !== WORKFLOW_RUN_BOT && !ids.includes(step.botId)) ids.push(step.botId);
+  }
   return ids;
 }

@@ -4,17 +4,17 @@ import { createReadAndDraft, draftReply, READ_AND_DRAFT_REFUSAL, recordsAnswer, 
 import type { RoutineRun } from "./routines.ts";
 
 const call = (slug: string, args: Record<string, unknown> = {}) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: slug, arguments: args }] } } });
-const run = (access?: "read-and-draft"): RoutineRun => ({
+const run = (access?: "read-and-draft", over: Partial<RoutineRun> = {}): RoutineRun => ({
   id: "r1", routineId: "watch", routineName: "Keep an eye on my day", target: "bot", botId: "chief", runOn: "seira", scheduledFor: 0, status: "running",
-  manual: false, createdAt: 0, threadId: "run-thread", checkKey: "chk-1", ...(access ? { access } : {}),
+  manual: false, createdAt: 0, threadId: "run-thread", checkKey: "chk-1", ...(access ? { access } : {}), ...over,
 });
 
-function fence(access: "read-and-draft" | null = "read-and-draft") {
+function fence(access: "read-and-draft" | null = "read-and-draft", over: Partial<RoutineRun> = {}) {
   const decided: unknown[] = [];
   const drafted: string[] = [];
   const respond = vi.fn(async () => "rejected" as const);
   const gate = createReadAndDraft({
-    runFor: (threadId) => (threadId === "run-thread" ? run(access ?? undefined) : null),
+    runFor: (threadId) => (threadId === "run-thread" ? run(access ?? undefined, over) : null),
     adapter: () => ({ respondToRequest: respond, interruptTurn: vi.fn(async () => {}) }) as never,
     stale: () => false, decide: (row) => decided.push(row), release: () => {},
     mayDraft: (_key, threadId, to) => threadId === "t-ada" && to === "ada@x.test" && !drafted.includes(threadId),
@@ -93,6 +93,30 @@ describe("the fence around a read-and-draft run", () => {
     expect(gate.refusesConnectorCall(bot, "run-thread", call("GMAIL_CREATE_EMAIL_DRAFT", { thread_id: "t-ada", recipient_email: "ada@x.test" }))).toBe(true);
     expect(gate.refusesConnectorCall(bot, "run-thread", call("GMAIL_CREATE_EMAIL_DRAFT", { thread_id: "t-other", recipient_email: "ada@x.test" }))).toBe(true);
     expect(gate.refusesConnectorCall(bot, "main-chat", call("GMAIL_SEND_EMAIL"))).toBe(false);
+  });
+});
+
+describe("the fence around a run review", () => {
+  const review = () => fence("read-and-draft", { routineId: "run-review", triggerSource: "webhook", webhookId: "run-review", eventSource: "run" });
+
+  it("lets it page its own results and reach the engine's hooks, and nothing else of Seira's", () => {
+    const { gate } = review();
+    for (const route of [["GET", "/api/internal/tool-result"], ["POST", "/api/internal/tool-result"], ["POST", "/api/internal/hook"]]) {
+      expect(gate.refusesRoute(bot, "run-thread", route[0]!, route[1]!)).toBe(false);
+    }
+    for (const route of [["GET", "/api/internal/session-search"], ["POST", "/api/internal/connectors/mcp"], ["POST", "/api/internal/memory"], ["POST", "/api/internal/coordinate"]]) {
+      expect(gate.refusesRoute(bot, "run-thread", route[0]!, route[1]!), route.join(" ")).toBe(true);
+    }
+  });
+
+  it("refuses every connected-app call, a read or a draft", () => {
+    const { gate, decided, drafted } = review();
+    expect(gate.refusesConnectorCall(bot, "run-thread", call("GMAIL_FETCH_EMAILS"))).toBe(true);
+    expect(gate.refusesConnectorCall(bot, "run-thread", call("GMAIL_CREATE_EMAIL_DRAFT", { thread_id: "t-ada", recipient_email: "ada@x.test" }))).toBe(true);
+    expect(gate.refusesConnectorCall(bot, "run-thread", { method: "tools/call", params: { name: "COMPOSIO_SEARCH_TOOLS", arguments: {} } })).toBe(true);
+    expect(gate.refusesConnectorCall(bot, "run-thread", { method: "initialize" })).toBe(false);
+    expect(drafted).toEqual([]);
+    expect(decided).toHaveLength(3);
   });
 });
 

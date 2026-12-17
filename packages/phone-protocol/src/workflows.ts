@@ -10,6 +10,12 @@ export const WORKFLOW_STEP_OUTPUT_CHARS = 20_000;
 /** A `workflow.run` frame carries at most this much of each step's output; the full output is read from the run. */
 export const WORKFLOW_FRAME_OUTPUT_CHARS = 300;
 
+/** A bot step's `botId` in a built-in run review workflow: the bot that did the run that started it. It names no bot,
+ * so only a run that a finished run started can run that step. */
+export const WORKFLOW_RUN_BOT = "@run";
+/** A workflow that Seira keeps for a setting: `run-review` writes the cause of a run that needs a look in Spending. */
+export type WorkflowBuiltIn = "run-review";
+
 export interface WorkflowPosition { x: number; y: number }
 export interface WorkflowStepBase { id: string; position: WorkflowPosition }
 export const WORKFLOW_OPERATORS = ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "missing"] as const;
@@ -27,7 +33,8 @@ export type WorkflowStep =
   | (WorkflowStepBase & { kind: "bot"; botId: string; instruction: string; modelSelection?: ModelSelection; access?: RoutineAccess })
   | (WorkflowStepBase & { kind: "check"; question: string })
   | (WorkflowStepBase & { kind: "wait"; minutes: number })
-  | (WorkflowStepBase & { kind: "post"; text?: string; destination?: "board"; each?: string })
+  /** `spending`: the cause shown with the run in Spending; only a built-in run review workflow posts there. */
+  | (WorkflowStepBase & { kind: "post"; text?: string; destination?: "board" | "spending"; each?: string })
   | (WorkflowStepBase & { kind: "note"; text: string });
 export type WorkflowStepKind = WorkflowStep["kind"];
 export type WorkflowBranch = "yes" | "no";
@@ -35,7 +42,7 @@ export type WorkflowBranch = "yes" | "no";
 export interface WorkflowConnection { id: string; from: string; to: string; branch?: WorkflowBranch }
 export interface WorkflowGraph { steps: WorkflowStep[]; connections: WorkflowConnection[] }
 /** `manual`: it runs only when a person starts it, so it has no start on purpose. */
-export interface Workflow extends WorkflowGraph { id: string; name: string; manual?: boolean; createdAt: number; updatedAt: number }
+export interface Workflow extends WorkflowGraph { id: string; name: string; manual?: boolean; builtIn?: WorkflowBuiltIn; createdAt: number; updatedAt: number }
 /** `ifUpdatedAt`: refuse the change when the saved workflow is newer (another window changed it). */
 export interface WorkflowInput extends WorkflowGraph { name: string; manual?: boolean; ifUpdatedAt?: number; proposalCreatedAt?: number }
 export interface WorkflowProposal {
@@ -55,7 +62,7 @@ export type WorkflowProblemCode =
   | "workflow_duplicate_branch" | "workflow_too_many_outgoing" | "workflow_bot_missing"
   | "workflow_instruction_missing" | "workflow_question_missing" | "workflow_wait_range" | "workflow_text_too_long"
   | "workflow_no_start" | "workflow_many_starts" | "workflow_start_not_bot" | "workflow_changed"
-  | "workflow_rule" | "workflow_input";
+  | "workflow_rule" | "workflow_input" | "workflow_destination";
 export interface WorkflowProblem { code: WorkflowProblemCode; stepId?: string; connectionId?: string; message: string }
 
 export type WorkflowStepStatus = "waiting" | "running" | "done" | "failed" | "skipped" | "not_run";
@@ -85,8 +92,9 @@ export interface WorkflowStepRun {
   startedAt?: number;
   finishedAt?: number;
 }
-export type WorkflowRunStartKind = "schedule" | "manual" | "webhook" | "app";
-/** The start that fired a run: `id` is the routine, webhook or app trigger. */
+/** `run`: a finished run that needs a look in Spending. */
+export type WorkflowRunStartKind = "schedule" | "manual" | "webhook" | "app" | "run";
+/** The start that fired a run: `id` is the routine, webhook or app trigger, or the run review's start. */
 export interface WorkflowRunStart { kind: WorkflowRunStartKind; id: string }
 export type WorkflowRunStatus = "active" | "completed" | "failed" | "stopped";
 export interface WorkflowRun {

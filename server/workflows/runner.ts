@@ -3,10 +3,12 @@ import { workflowInputText } from "../../shared/workflow-input.ts";
 import { evaluateRule, workflowPost } from "../../shared/workflow-rules.ts";
 import {
   WORKFLOW_FRAME_OUTPUT_CHARS,
+  WORKFLOW_RUN_BOT,
   WORKFLOW_STEP_OUTPUT_CHARS,
   type Workflow,
   type WorkflowBranch,
   type WorkflowFrame,
+  type WorkflowGraph,
   type WorkflowRun,
   type WorkflowStep,
   type WorkflowStepErrorCode,
@@ -61,6 +63,8 @@ export interface WorkflowRunnerDeps {
   startTurn(turn: StepTurn): void;
   stopTurn(botId: string, threadId: string, runId: string): Promise<void>;
   boardTodo?(run: RoutineRun, stepId: string, title: string): string;
+  /** Keeps `text` as the cause of the run that the event names; returns that run's id. */
+  spendingNote?(run: RoutineRun, event: string | undefined, text: string): string;
   post(run: RoutineRun, stepId: string, text: string, onWritten: (messageId: string) => void): void;
   /** The run ended well: its last bot step's chat holds the result the briefing reads. */
   brief?(run: RoutineRun, threadId: string): void;
@@ -93,6 +97,21 @@ function retryMatches(run: RoutineRun, saved: WorkflowRun | null): boolean {
   const retry = run.workflowRetry;
   return !retry || (saved !== null && saved.workflowId === run.workflowId && saved.routineId === run.routineId
     && saved.fromRunId === retry.fromRunId && saved.startStepId === retry.startStepId);
+}
+
+const RUN_BOT_ONLY = "Only a finished run that needs a look can start this workflow.";
+
+/** Puts the bot that did the run into the steps that name it. False when the run did not come from a finished run.
+ * Security: a finished run starts this without a person, so each bot step of it runs read-and-draft, whatever its own access. */
+function withRunBot(graph: WorkflowGraph, run: Pick<RoutineRun, "eventSource" | "botId">): boolean {
+  const named = graph.steps.some((step) => (step.kind === "bot" || step.kind === "input") && step.botId === WORKFLOW_RUN_BOT);
+  if (named && run.eventSource !== "run") return false;
+  if (run.eventSource !== "run") return true;
+  for (const step of graph.steps) {
+    if ((step.kind === "bot" || step.kind === "input") && step.botId === WORKFLOW_RUN_BOT) step.botId = run.botId;
+    if (step.kind === "bot") step.access = "read-and-draft";
+  }
+  return true;
 }
 
 function clipped(text: string, max: number): { text: string; clipped: boolean } {
@@ -502,10 +521,12 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     const routineRun = deps.routineRun(run.runId);
     if (!routineRun) return halt(run, "stopped", "run_stopped", "The run is gone.");
     const board = step.kind === "post" && step.destination === "board";
+    const spending = step.kind === "post" && step.destination === "spending";
     const batch = step.kind === "post" && step.each !== undefined;
     const receipts = stepRun.itemReceipts ?? {};
     const failed = (reason: string) => fail(run, stepRun, step, "delivery_failed", reason);
     if (board && (routineRun.access === "read-and-draft" || !deps.boardTodo)) return failed("This workflow cannot add tasks to the Board.");
+    if (spending && (routineRun.eventSource !== "run" || !deps.spendingNote)) return failed("Only a run that needs a look can get a cause in Spending.");
     if (!output.trim()) return failed("The message is empty. Check the input and the message text.");
     const deadline = (stepRun.finishedAt ?? stepRun.startedAt ?? deps.now()) + BUSY_MAX_MS;
     const timeout = () => failed("The chat did not accept the message within 3 hours.");
@@ -534,6 +555,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
         const key = batch ? `${step.id}[${i}]` : step.id;
         try {
           if (board) receive(i, deps.boardTodo!(routineRun!, key, items[i]!));
+          else if (spending) receive(i, deps.spendingNote!(routineRun!, run.event, items[i]!));
           else deps.post(routineRun!, key, items[i]!, (id) => receive(i, id));
         } catch (error) {
           if (current()) return failed(isPublicError(error) ? error.message : "The destination refused this action.");
@@ -592,6 +614,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       const problem = runnableProblem(workflow, { botName: deps.botName });
       if (problem) return onDispatchError(problem.message);
       const graph = structuredClone({ steps: workflow.steps, connections: workflow.connections });
+      if (!withRunBot(graph, routineRun)) return onDispatchError(RUN_BOT_ONLY);
       const now = deps.now();
       const fromEvent = routineRun.triggerSource === "webhook" && routineRun.webhookId !== undefined;
       const start = startSteps(graph)[0]!;
@@ -602,7 +625,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
         runId: routineRun.id, workflowId: workflow.id, routineId: routineRun.routineId, workflowName: workflow.name, status: "active", graph,
         ...(routineRun.workflowRoomId !== undefined ? { workflowRoomId: routineRun.workflowRoomId } : {}),
         start: fromEvent
-          ? { kind: routineRun.eventSource === "app" ? "app" : "webhook", id: routineRun.webhookId! }
+          ? { kind: routineRun.eventSource === "app" || routineRun.eventSource === "run" ? routineRun.eventSource : "webhook", id: routineRun.webhookId! }
           : { kind: routineRun.manual ? "manual" : "schedule", id: routineRun.routineId },
         ...(input ? { event: input } : {}),
         botIds: botIdsOf(graph), startStepId: start.id, threads: { [routineRun.botId]: threadId }, stepRuns: [], createdAt: now, updatedAt: now,
@@ -613,6 +636,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
 
     prepareFrom(routineRun, from, stepId, workflow) {
       const graph = structuredClone({ steps: workflow.steps, connections: workflow.connections });
+      if (!withRunBot(graph, routineRun)) throw new PublicError(RUN_BOT_ONLY, 409);
       const start = stepById(graph, stepId);
       if (!start || !runnable(start)) throw new PublicError("That step is no longer in the workflow.", 409);
       const old = from.stepRuns.find((candidate) => candidate.stepId === stepId);

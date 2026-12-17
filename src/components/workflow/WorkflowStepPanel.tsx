@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 
-import { WORKFLOW_OPERATORS, type WorkflowBranch, type WorkflowRule, type WorkflowStep } from "../../../shared/workflows";
+import { WORKFLOW_OPERATORS, WORKFLOW_RUN_BOT, type WorkflowBranch, type WorkflowRule, type WorkflowStep } from "../../../shared/workflows";
 import { isBranchStep } from "../../../shared/workflow-validation";
 import { t } from "@/lib/i18n";
 import { newId, type DraftAction } from "@/lib/workflow-canvas";
@@ -16,8 +16,10 @@ const HINT = "text-[12px] leading-4 text-ink-tertiary";
 const UNITS: readonly WaitUnit[] = ["minutes", "hours", "days"];
 const WAIT_MAX = 43_200;
 
-export function WorkflowStepPanel({ draft, step, bots, botName, problem, dispatch, onRemove, onAnnounce }: {
+export function WorkflowStepPanel({ draft, builtIn = false, step, bots, botName, problem, dispatch, onRemove, onAnnounce }: {
   draft: WorkflowDraft;
+  /** A workflow Seira keeps for run reviews: its steps may name the bot that did the run and post to Spending. */
+  builtIn?: boolean;
   step: WorkflowStep | null;
   bots: Bot[];
   botName: (botId: string) => string | undefined;
@@ -46,6 +48,7 @@ export function WorkflowStepPanel({ draft, step, bots, botName, problem, dispatc
             <Field label={t("workflow.panel.bot")} id={`${step.id}-bot`} hint={step.kind === "input" ? t("workflow.input.hint") : undefined}>
               <Select id={`${step.id}-bot`} value={step.botId} onChange={(event) => change({ botId: event.target.value })}>
                 <option value="">{t("workflow.panel.chooseBot")}</option>
+                {builtIn && <option value={WORKFLOW_RUN_BOT}>{t("workflow.runBot")}</option>}
                 {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
               </Select>
             </Field>
@@ -64,18 +67,23 @@ export function WorkflowStepPanel({ draft, step, bots, botName, problem, dispatc
         {step.kind === "wait" && <WaitFields key={step.id} step={step} onChange={(minutes) => change({ minutes })} />}
         {step.kind === "post" && (
           <>
-            <Field label={t("workflow.rule.destination")} id={`${step.id}-destination`} hint={t(step.destination === "board" ? "workflow.rule.boardTask" : "workflow.panel.postHelp")}>
-              <Select id={`${step.id}-destination`} value={step.destination ?? "chat"} onChange={({ target }) => change({ destination: target.value === "board" ? "board" : undefined })}>
+            <Field label={t("workflow.rule.destination")} id={`${step.id}-destination`}
+              hint={t(step.destination === "board" ? "workflow.rule.boardTask" : step.destination === "spending" ? "workflow.rule.spendingHint" : "workflow.panel.postHelp")}>
+              <Select id={`${step.id}-destination`} value={step.destination ?? "chat"}
+                onChange={({ target }) => change(target.value === "spending" ? { destination: "spending", each: "" } : { destination: target.value === "board" ? "board" : undefined })}>
                 <option value="chat">{t("workflow.rule.chat")}</option>
                 <option value="board">{t("workflow.rule.board")}</option>
+                {(builtIn || step.destination === "spending") && <option value="spending">{t("workflow.rule.spending")}</option>}
               </Select>
             </Field>
             <Field label={t("workflow.rule.message")} id={`${step.id}-template`} hint={t("workflow.rule.messageHint", { example: "{{name}}" })}>
               <textarea id={`${step.id}-template`} rows={3} dir="auto" value={step.text ?? ""} onChange={(event) => change({ text: event.target.value })} className={FIELD} />
             </Field>
-            <Field label={t("workflow.rule.each")} id={`${step.id}-each`} hint={t("workflow.rule.eachHint")}>
-              <input id={`${step.id}-each`} dir="auto" value={step.each ?? ""} onChange={({ target }) => change({ each: target.value })} className={FIELD} />
-            </Field>
+            {step.destination !== "spending" && (
+              <Field label={t("workflow.rule.each")} id={`${step.id}-each`} hint={t("workflow.rule.eachHint")}>
+                <input id={`${step.id}-each`} dir="auto" value={step.each ?? ""} onChange={({ target }) => change({ each: target.value })} className={FIELD} />
+              </Field>
+            )}
           </>
         )}
         {step.kind === "note" && (

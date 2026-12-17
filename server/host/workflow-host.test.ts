@@ -9,6 +9,7 @@ import { DATA_DIR } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import type { HostTurnResult } from "../coordinator.ts";
 import { createReadAndDraft } from "../read-and-draft.ts";
+import { createRunCauses, type RunCauses } from "../run-causes.ts";
 import { bindThread, runOfThread } from "../routine-step-threads.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
 import { Store } from "../store.ts";
@@ -739,5 +740,36 @@ describe("a run that keeps one conversation", () => {
     expect(gate.confines(newer.writer)).toBe(newerAccess !== undefined);
     expect(gate.confines(k.ana.threadId)).toBe(true);
     expect(runOfThread(k.r.runRows, k.ana.threadId)).toMatchObject({ id: newer.row.id, access: "read-and-draft" });
+  });
+});
+
+describe("the built-in run review", () => {
+  it("runs on the bot that did the run, text only, and keeps its answer as that run's cause", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wfh-causes-"));
+    dirs.push(dir);
+    let causes: RunCauses | null = null;
+    const r = rig({ spendingNote: (run, event, text) => causes!.note(run, event, text) });
+    const flagged = {
+      id: "root-1", title: "Price sheet", threadId: "t-old", botId: "ben", botName: "Ben", source: "person" as const, startedAt: 1, durationMs: 1,
+      timed: false, tokens: 9, costUsd: null, flags: [{ kind: "context" as const, share: 0.9 }],
+    };
+    causes = createRunCauses({
+      file: join(dir, "run-causes.json"), on: () => true, workflows: () => r.host, flaggedSince: async () => [flagged], failedSteps: async () => ["Bash"],
+      botReady: () => true, enqueue: (input) => { r.enqueued.push(input); return { id: "run-1" }; },
+    });
+    const workflowId = causes.enable();
+    expect(r.host.get(workflowId)).toMatchObject({ name: "Review bot work", builtIn: "run-review" });
+    await causes.check();
+    const sent = r.enqueued[0] as { workflowInput: string; prompt: string };
+    const row = r.run({ id: "run-1", routineId: "run-review", routineName: "Review bot work", botId: "ben", threadId: "t-ben", workflowId, triggerSource: "webhook",
+      webhookId: "run-review", eventSource: "run", prompt: sent.prompt, workflowInput: sent.workflowInput });
+    await r.host.start(row, "t-ben", (error) => { throw new Error(error); });
+    expect(r.turns.at(-1)).toMatchObject({ botId: "ben", opts: { threadId: "t-ben" } });
+    expect(runOfThread(r.runRows, "t-ben")).toMatchObject({ access: "read-and-draft", eventSource: "run" });
+    const gate = createReadAndDraft({ runFor: (threadId) => runOfThread(r.runRows, threadId), adapter: () => undefined, stale: () => false, decide: () => {}, release: () => {}, mayDraft: () => true, drafted: () => {} });
+    expect(gate.refusesRoute({ id: "ben", name: "Ben" }, "t-ben", "GET", "/api/internal/session-read")).toBe(true);
+    r.turns.at(-1)!.opts.onSettled({ ok: true, text: "Every step read the whole sheet again." });
+    expect(causes.causeOf("root-1")).toMatchObject({ text: "Every step read the whole sheet again.", botId: "ben" });
+    expect(r.host.run("run-1")?.status).toBe("completed");
   });
 });

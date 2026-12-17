@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import type { RoutineRunTrigger } from "../../shared/routines.ts";
-import type { Workflow, WorkflowFrame, WorkflowInput, WorkflowProposal, WorkflowRun } from "../../shared/workflows.ts";
+import { WORKFLOW_RUN_BOT, type Workflow, type WorkflowBuiltIn, type WorkflowFrame, type WorkflowInput, type WorkflowProposal, type WorkflowRun } from "../../shared/workflows.ts";
 import type { AutomationReports } from "../automation-reports.ts";
 import type { HostTurnResult } from "../coordinator.ts";
 import type { WorkflowRoutineOptions } from "../routine-dispatch.ts";
@@ -14,7 +14,7 @@ import { askOf, waitingFor } from "../routine-waits.ts";
 import type { Routine, RoutineManager, RoutineManagerOptions, RoutineRun, RoutineRunOn } from "../routines.ts";
 import type { Store } from "../store.ts";
 import type { WorkflowStarts } from "./workflow-starts.ts";
-import { createWorkflowRunner, type StepResult, type StepThreadOptions, type StepTurn } from "../workflows/runner.ts";
+import { createWorkflowRunner, type StepResult, type StepThreadOptions, type StepTurn, type WorkflowRunnerDeps } from "../workflows/runner.ts";
 import { workflowCopy, type WorkflowCopyLookup } from "../workflows/routine-link.ts";
 import { roomGoalProblem, type RoomGoalRoom } from "../workflows/room-goal.ts";
 import { openWorkflowStore } from "../workflows/store.ts";
@@ -54,6 +54,7 @@ export interface WorkflowHostDeps {
   startTurn(botId: string, text: string, opts: WorkflowTurnOptions): Promise<unknown>;
   reports: Pick<AutomationReports, "postStep" | "runSettled">;
   boardTodo?(run: RoutineRun, stepId: string, title: string): string;
+  spendingNote?: WorkflowRunnerDeps["spendingNote"];
   /** Where a room goal's steps run: its room, and each bot step as a turn of that bot there. */
   rooms?: {
     room(groupId: string): RoomGoalRoom;
@@ -74,8 +75,8 @@ export interface WorkflowHostDeps {
 export interface WorkflowHost {
   list(): Workflow[];
   get(id: string): Workflow | null;
-  /** `creator` is kept apart from the workflow, so no frame or answer carries it. */
-  create(input: WorkflowInput, creator?: string): Workflow;
+  /** `creator` is kept apart from the workflow, so no frame or answer carries it. `builtIn` only from Seira itself. */
+  create(input: WorkflowInput, creator?: string, builtIn?: WorkflowBuiltIn): Workflow;
   /** Who created the workflow; undefined for one saved before this was kept. */
   creator(id: string): string | undefined;
   proposal(id: string): WorkflowProposal | null;
@@ -106,7 +107,7 @@ function stepResult(outcome: HostTurnResult): StepResult {
 export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
   const now = deps.now ?? Date.now;
   const store = openWorkflowStore(deps.dataDir);
-  const botName = (botId: string): string | undefined => deps.store.bot(botId)?.name;
+  const botName = (botId: string): string | undefined => (botId === WORKFLOW_RUN_BOT ? "the bot that did the run" : deps.store.bot(botId)?.name);
 
   const setTimer = (at: number, fire: () => void): (() => void) => {
     let handle: ReturnType<typeof setTimeout>;
@@ -184,6 +185,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
     },
     post: (run, stepId, text, onWritten) => deps.reports.postStep(run, stepId, text, onWritten),
     ...(deps.boardTodo ? { boardTodo: deps.boardTodo } : {}),
+    ...(deps.spendingNote ? { spendingNote: deps.spendingNote } : {}),
     brief: (run, threadId) => deps.reports.runSettled({ ...run, threadId }),
     runState: (runId, state, detail) => deps.routines()?.workflowRunState(runId, state, detail) ?? null,
     routineRun: (runId) => deps.routines()?.listRuns().find((run) => run.id === runId) ?? null,
@@ -231,9 +233,12 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       return proposal;
     },
     discardProposal: store.discardProposal,
-    create(input, creator) {
+    create(input, creator, builtIn) {
       const at = now();
-      const workflow: Workflow = { id: randomUUID(), name: input.name, steps: input.steps, connections: input.connections, ...(input.manual ? { manual: true } : {}), createdAt: at, updatedAt: at };
+      const workflow: Workflow = {
+        id: randomUUID(), name: input.name, steps: input.steps, connections: input.connections, ...(input.manual ? { manual: true } : {}), ...(builtIn ? { builtIn } : {}),
+        createdAt: at, updatedAt: at,
+      };
       store.putWorkflow(workflow);
       if (creator) store.putCreator(workflow.id, creator);
       deps.emit({ kind: "workflow", workflow });

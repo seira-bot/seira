@@ -1,9 +1,9 @@
-import { WORKFLOW_LIMITS, type WorkflowConnection, type WorkflowGraph, type WorkflowProblemCode, type WorkflowStep } from "./workflows.ts";
+import { WORKFLOW_LIMITS, WORKFLOW_RUN_BOT, type Workflow, type WorkflowConnection, type WorkflowGraph, type WorkflowProblemCode, type WorkflowStep } from "./workflows.ts";
 import { findLoop, startSteps, stepById, stepOrder } from "./workflow-graph.ts";
 import { validField, validRule } from "./workflow-rules.ts";
 
 export interface ClientProblem { code: WorkflowProblemCode; stepId?: string; connectionId?: string }
-export type WorkflowDraftLike = WorkflowGraph & { name: string };
+export type WorkflowDraftLike = WorkflowGraph & { name: string; builtIn?: Workflow["builtIn"] };
 export const isBranchStep = (step: WorkflowStep) => step.kind === "check" || step.kind === "rule";
 
 export function saveProblems(input: WorkflowDraftLike, botExists: (botId: string) => boolean): ClientProblem[] {
@@ -28,8 +28,10 @@ export function saveProblems(input: WorkflowDraftLike, botExists: (botId: string
     seenConnections.add(connection.id);
   }
 
+  const runReview = input.builtIn === "run-review";
   for (const step of input.steps) {
-    if ((step.kind === "bot" || step.kind === "input") && !botExists(step.botId)) add("workflow_bot_missing", { stepId: step.id });
+    if (step.kind !== "bot" && step.kind !== "input") continue;
+    if (step.botId === WORKFLOW_RUN_BOT ? !runReview : !botExists(step.botId)) add("workflow_bot_missing", { stepId: step.id });
   }
   for (const step of input.steps) {
     if (step.kind === "bot" && !step.instruction.trim()) add("workflow_instruction_missing", { stepId: step.id });
@@ -37,6 +39,7 @@ export function saveProblems(input: WorkflowDraftLike, botExists: (botId: string
   for (const step of input.steps) {
     if (step.kind === "input" && input.connections.some((edge) => edge.to === step.id)) add("workflow_input", { stepId: step.id });
     if (step.kind === "post" && step.each !== undefined && !validField(step.each)) add("workflow_rule", { stepId: step.id });
+    if (step.kind === "post" && step.destination === "spending" && (!runReview || step.each !== undefined)) add("workflow_destination", { stepId: step.id });
     if (step.kind === "rule" && !validRule(step)) add("workflow_rule", { stepId: step.id });
     if (step.kind === "check" && !step.question.trim()) add("workflow_question_missing", { stepId: step.id });
   }
@@ -98,7 +101,7 @@ export function runnableProblem(graph: WorkflowGraph, botExists: (botId: string)
   const start = starts[0]!;
   if (start.kind !== "bot" && start.kind !== "input") return { code: "workflow_start_not_bot", stepId: start.id };
   for (const step of stepOrder(graph)) {
-    if ((step.kind === "bot" || step.kind === "input") && !botExists(step.botId)) return { code: "workflow_bot_missing", stepId: step.id };
+    if ((step.kind === "bot" || step.kind === "input") && step.botId !== WORKFLOW_RUN_BOT && !botExists(step.botId)) return { code: "workflow_bot_missing", stepId: step.id };
   }
   return null;
 }

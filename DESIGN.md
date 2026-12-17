@@ -81,6 +81,10 @@ where they belong instead of adding new places.
   offers Review & improve, and **Review written by** picks the bot, by default the one that did the run.
   Nothing is sent by itself: the person reads and can change the message, then presses Send. The new chat
   starts in Ask, because the person asked to approve each change it proposes.
+  Under it, **Bots write causes by themselves** (2026-12-17) is off by default. On, Seira keeps the
+  built-in workflow "Review bot work", which a run that needs a look starts. Its rules decide when, and its bot
+  step writes only text: the cause shown in the run's sheet. It changes nothing, reaches no connected app and
+  runs at most 20 times a day. Turning it off removes the workflow.
 - **Glance is the one place outside the window** (2026-11-23). It is a small
   visor at the top centre of the screen in the desktop app. On Linux Wayland
   the visor shows through a small X11 (XWayland) helper process, because a

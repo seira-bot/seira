@@ -103,6 +103,7 @@ export function reviewPrompt(run: FlaggedRun, names: { title: string; bot: strin
     ...run.flags.map((flag) => { const reason = flagReason(flag); return `- ${reason.title}: ${reason.detail}`; }),
   ];
   if (failed.length) lines.push("", t("runReview.prompt.failed"), ...failed.slice(0, FAILED_SHOWN).map((step) => `- ${step.label}${step.error ? `: ${step.error}` : ""}`));
+  if (run.cause) lines.push("", t("runReview.prompt.cause"), run.cause.text);
   lines.push("", t("runReview.prompt.ask"));
   return lines.join("\n");
 }
@@ -219,6 +220,15 @@ export function FlagSheet({ run, review, onClose }: { run: FlaggedRun; review: R
                   })}
                 </ul>
               </section>
+              {run.cause && (
+                <section aria-labelledby="usage-flag-cause" data-usage-flag-cause="">
+                  <h3 id="usage-flag-cause" className="mb-2 text-[13px] font-medium text-ink-secondary">{t("runReview.cause")}</h3>
+                  <div className="rounded-xl border border-hairline/50 px-4 py-3">
+                    <p className="whitespace-pre-wrap text-[14px] leading-5 text-ink" dir="auto">{run.cause.text}</p>
+                    <p className="mt-1 text-[12px] tabular-nums text-ink-tertiary">{t("runReview.causeBy", { bot: names.bot, date: runStartedLabel(run.cause.at) })}</p>
+                  </div>
+                </section>
+              )}
               <LoadedTrace trace={trace} />
             </div>
             <div className="ui-modal-divider" />

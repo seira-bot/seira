@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Workflow, WorkflowFrame, WorkflowRun, WorkflowStep } from "../../shared/workflows.ts";
+import { WORKFLOW_RUN_BOT, type Workflow, type WorkflowFrame, type WorkflowRun, type WorkflowStep } from "../../shared/workflows.ts";
 import { simulateWorkflow } from "../../shared/workflow-rules.ts";
 import { WORKFLOW_DELIVERY_WAIT } from "./rest-text.ts";
 import { RoutineManager, type Routine, type RoutineRun } from "../routines.ts";
 import { BUSY_MAX_MS, BUSY_POLL_MS, STEP_ATTEMPTS, createWorkflowRunner, workflowRunFrame, type StepThreadOptions, type StepTurn, type WorkflowRunState, type WorkflowRunner } from "./runner.ts";
 import { workflowCopy } from "./routine-link.ts";
+import { reviewEvent, runReviewWorkflow } from "../run-causes.ts";
 import { openWorkflowStore, type WorkflowStore } from "./store.ts";
 
 const MINUTE = 60_000;
@@ -70,6 +71,7 @@ function rig() {
   const stopped: Array<[string, string]> = [];
   const posts: Array<{ stepId: string; text: string; written: (id?: string) => void }> = [];
   const boardTodo = vi.fn((_run: RoutineRun, key: string, _text: string) => "task-" + key);
+  const spending = vi.fn((_run: RoutineRun, _event: string | undefined, _text: string) => "root-1");
   const frames: WorkflowFrame[] = [];
   const routineRuns = new Map<string, RoutineRun>();
   const threads = { open: true };
@@ -98,6 +100,7 @@ function rig() {
       startTurn: (turn) => { turns.push(turn); },
       stopTurn: async (botId, threadId) => { stopped.push([botId, threadId]); },
       boardTodo,
+      spendingNote: spending,
       post: (_run, stepId, text, written) => { posts.push({ stepId, text, written: (id = "receipt") => written(id) }); },
       runState: (runId, state, detail) => { states.push([state, detail]); return routineRuns.get(runId) ?? null; },
       routineRun: (runId) => routineRuns.get(runId) ?? null,
@@ -109,7 +112,7 @@ function rig() {
     return runner;
   };
   const self = {
-    store, time, botStates, turns, states, stopped, posts, boardTodo, frames, routineRuns, threads, routineRun, threadCalls, bound, briefed, routineList,
+    store, time, botStates, turns, states, stopped, posts, boardTodo, spending, frames, routineRuns, threads, routineRun, threadCalls, bound, briefed, routineList,
     runner: make(),
     restart() { self.runner.close(); self.runner = make(); return self.runner; },
     async begin(workflow = chain(), id = "run-1") {
@@ -125,6 +128,56 @@ function rig() {
   };
   return self;
 }
+
+describe("the built-in run review", () => {
+  const review = (): Workflow => ({ ...runReviewWorkflow(), id: "w1", builtIn: "run-review", createdAt: 1, updatedAt: 1 });
+  const flagged = { id: "root-1", title: "Price sheet", threadId: "t-old", botId: "ben", botName: "Ben", source: "person" as const, startedAt: 1, durationMs: 1, timed: false, tokens: 9, costUsd: null, flags: [{ kind: "context" as const, share: 0.9 }] };
+  const fromRun = (runsLastDay: number): Partial<RoutineRun> => {
+    const event = reviewEvent(flagged, ["Bash"], runsLastDay);
+    return { routineId: "run-review", routineName: "Review bot work", triggerSource: "webhook", webhookId: "run-review", eventSource: "run", prompt: event, workflowInput: event, botId: "ben", threadId: "t-ben" };
+  };
+
+  it("runs on the bot that did the run, reads and drafts only, and keeps its text as the run's cause", async () => {
+    const r = rig();
+    r.store.putWorkflow(review());
+    const errors: string[] = [];
+    await r.runner.start(r.routineRun("run-1", fromRun(0)), "t-ben", (message) => errors.push(message));
+    expect(errors).toEqual([]);
+    expect(r.run().start).toEqual({ kind: "run", id: "run-review" });
+    expect(r.run().graph.steps.some((step) => (step.kind === "bot" || step.kind === "input") && step.botId === WORKFLOW_RUN_BOT)).toBe(false);
+    expect(r.last()).toMatchObject({ botId: "ben", stepId: "review", access: "read-and-draft" });
+    expect(r.last().prompt).toContain("most likely cause");
+    r.reply("The prompt pulled the whole sheet each time.");
+    expect(r.spending).toHaveBeenCalledWith(expect.objectContaining({ id: "run-1" }), fromRun(0).workflowInput, "The prompt pulled the whole sheet each time.");
+    expect(r.run().status).toBe("completed");
+  });
+
+  it("stops at its own daily rule without a turn", async () => {
+    const r = rig();
+    r.store.putWorkflow(review());
+    await r.runner.start(r.routineRun("run-1", fromRun(5)), "t-ben", () => {});
+    expect(r.turns).toEqual([]);
+    expect(r.step("daily")?.answer).toBe("no");
+  });
+
+  it("does not start from anything but a finished run", async () => {
+    const r = rig();
+    r.store.putWorkflow(review());
+    const errors: string[] = [];
+    await r.runner.start(r.routineRun("run-1", { ...fromRun(0), eventSource: "app" }), "t-ben", (message) => errors.push(message));
+    expect(errors).toEqual(["Only a finished run that needs a look can start this workflow."]);
+    expect(r.turns).toEqual([]);
+  });
+
+  it("refuses a post to Spending from a run that another start fired", async () => {
+    const r = rig();
+    r.store.putWorkflow(flow([bot("a", "ana", "Sum it up"), { id: "s", kind: "post", destination: "spending", position: at }], [link("a", "s")]));
+    await r.runner.start(r.routineRun("run-1"), "t-ana", () => {});
+    r.reply("Done.");
+    expect(r.spending).not.toHaveBeenCalled();
+    expect(r.step("s")).toMatchObject({ status: "failed" });
+  });
+});
 
 describe("a workflow run fired by an event", () => {
   const eventRun = (over: Partial<RoutineRun> = {}) => ({

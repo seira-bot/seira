@@ -107,7 +107,7 @@ export function removalOf(draft: WorkflowDraft, stepId: string): Removal | null 
 export type DraftAction =
   | { type: "add"; step: WorkflowStep; after?: { stepId: string; connectionId: string } }
   | { type: "move"; stepId: string; position: Point }
-  | { type: "change"; stepId: string; patch: { botId?: string; instruction?: string; question?: string; minutes?: number; text?: string; each?: string; destination?: "board"; field?: string; operator?: WorkflowRule["operator"]; value?: WorkflowRule["value"] } }
+  | { type: "change"; stepId: string; patch: { botId?: string; instruction?: string; question?: string; minutes?: number; text?: string; each?: string; destination?: "board" | "spending"; field?: string; operator?: WorkflowRule["operator"]; value?: WorkflowRule["value"] } }
   | { type: "connect"; connection: WorkflowConnection }
   | { type: "disconnect"; connectionId: string }
   | { type: "remove"; stepId: string }

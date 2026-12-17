@@ -45,6 +45,8 @@ export interface FlaggedRun {
   tokens: number;
   costUsd: number | null;
   flags: UsageFlag[];
+  /** What the run's bot wrote about it through the built-in workflow "Review bot work". */
+  cause?: { text: string; at: number };
 }
 
 export interface UsageFlags {
@@ -55,8 +57,10 @@ export interface UsageFlags {
   runs: FlaggedRun[];
 }
 
-/** The owner's "Review wasteful runs": off by default. `writer` is the bot that writes reviews; null means the bot that did the run. */
+/** The owner's "Review wasteful runs": off by default. `writer` is the bot that writes reviews; null means the bot that did the run.
+ * `causes`: each flagged run's bot also writes its cause by itself, through the built-in workflow "Review bot work". */
 export interface RunReviewSettings {
   on: boolean;
   writer: string | null;
+  causes: boolean;
 }

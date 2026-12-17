@@ -18,7 +18,7 @@ const botName = (id: string) => bots.find((bot) => bot.id === id)?.name;
 const botStep = (id: string, botId: string, y: number): WorkflowStep => ({ id, kind: "bot", botId, instruction: "Do it", position: { x: 0, y } });
 
 let root: Root | null = null;
-function mount(draft: WorkflowDraft, stepId: string | null, extra: { problem?: string } = {}) {
+function mount(draft: WorkflowDraft, stepId: string | null, extra: { problem?: string; builtIn?: boolean } = {}) {
   const dispatch = vi.fn<(action: DraftAction) => void>();
   const onRemove = vi.fn();
   const onAnnounce = vi.fn();
@@ -70,6 +70,30 @@ describe("the step panel", () => {
     expect(dispatch).toHaveBeenLastCalledWith({ type: "change", stepId: "p", patch: { text: "Call {{name}}" } });
     type(byLabel(container, "List field (optional)"), "order.items");
     expect(dispatch).toHaveBeenLastCalledWith({ type: "change", stepId: "p", patch: { each: "order.items" } });
+  });
+
+  it("offers the bot that did the run and Spending only in the built-in run review", () => {
+    const post: WorkflowStep = { id: "p", kind: "post", position: { x: 0, y: 0 } };
+    const review: WorkflowStep = { id: "r", kind: "bot", botId: "@run", instruction: "Say why", position: { x: 0, y: 0 } };
+    const plain = mount({ name: "Flow", steps: [post, review], connections: [] }, "p");
+    expect([...byLabel<HTMLSelectElement>(plain.container, "Destination").options].map((option) => option.value)).toEqual(["chat", "board"]);
+    flushSync(() => root?.unmount());
+    document.body.innerHTML = "";
+    const built = mount({ name: "Review bot work", steps: [post, review], connections: [] }, "p", { builtIn: true });
+    const destination = byLabel<HTMLSelectElement>(built.container, "Destination");
+    expect([...destination.options].map((option) => option.textContent)).toEqual(["Results chat", "Board", "Spending"]);
+    choose(destination, "spending");
+    expect(built.dispatch).toHaveBeenLastCalledWith({ type: "change", stepId: "p", patch: { destination: "spending", each: "" } });
+    flushSync(() => root?.unmount());
+    document.body.innerHTML = "";
+    const toSpending = mount({ name: "Review bot work", steps: [{ ...post, destination: "spending" }, review], connections: [] }, "p", { builtIn: true });
+    expect(toSpending.container.querySelector("#p-each")).toBeNull();
+    flushSync(() => root?.unmount());
+    document.body.innerHTML = "";
+    const bot = mount({ name: "Review bot work", steps: [post, review], connections: [] }, "r", { builtIn: true });
+    const select = byLabel<HTMLSelectElement>(bot.container, "Bot");
+    expect(select.value).toBe("@run");
+    expect(select.selectedOptions[0]!.textContent).toBe("The bot that did the run");
   });
 
   it("shows Select a step to change it when no step is selected", () => {

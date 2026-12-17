@@ -26,7 +26,7 @@ const switchOf = () => host.querySelector<HTMLButtonElement>("[data-run-review-s
 beforeEach(() => {
   setLocale("en");
   api.mockReset();
-  serving = { on: false, writer: null };
+  serving = { on: false, writer: null, causes: false };
   saving = "ok";
   api.mockImplementation(async (_path: string, init?: { method?: string; body?: string }) => {
     if (init?.method === "PUT") {
@@ -60,6 +60,20 @@ describe("Run reviews", () => {
     await act(async () => { writer.value = "b2"; writer.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(puts()).toEqual([{ on: true }, { writer: "b2" }]);
     expect(host.querySelector<HTMLSelectElement>("[data-run-review-writer]")!.value).toBe("b2");
+  });
+
+  it("lets the owner have bots write causes by themselves, and says what that runs", async () => {
+    serving = { on: true, writer: null, causes: false };
+    await show();
+    const causes = () => host.querySelector<HTMLButtonElement>("[data-run-review-causes]")!;
+    expect(causes().getAttribute("aria-checked")).toBe("false");
+    await act(async () => { causes().click(); });
+    expect(puts()).toEqual([{ causes: true }]);
+    expect(causes().getAttribute("aria-checked")).toBe("true");
+    expect(host.textContent).toContain("Causes come from the workflow \"Review bot work\"");
+    expect(host.textContent).not.toContain("Nothing runs by itself.");
+    await act(async () => { switchOf().click(); });
+    expect(host.querySelector("[data-run-review-causes]"), "hidden while reviews are off").toBeNull();
   });
 
   it("goes back and says so when a change can't be saved", async () => {

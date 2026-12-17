@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FlaskConical, Trash2, Workflow as WorkflowIcon } from "lucide-react";
 
-import type { Workflow, WorkflowProposal, WorkflowStepKind } from "../../../shared/workflows";
+import { WORKFLOW_RUN_BOT, type Workflow, type WorkflowProposal, type WorkflowStepKind } from "../../../shared/workflows";
 import { listOf } from "@/lib/cloud-send";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
@@ -35,7 +35,7 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
 }) {
   const { state } = useStore();
   const team = useTeamPeople();
-  const botName = useCallback((botId: string) => state.bots.find((bot) => bot.id === botId)?.name, [state.bots]);
+  const botName = useCallback((botId: string) => (botId === WORKFLOW_RUN_BOT ? t("workflow.runBot") : state.bots.find((bot) => bot.id === botId)?.name), [state.bots]);
   const botExists = useCallback((botId: string) => state.bots.some((bot) => bot.id === botId), [state.bots]);
   const { draft, dispatch, status, unsaved, problems, retry, reload, beginDelete, cancelDelete } = useWorkflowDraft(workflow, { botName, botExists, onGone });
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -176,16 +176,17 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
         <button type="button" className="ui-button" onClick={() => { setUndo(null); setReview(true); setAttempt((n) => n + 1); }}>
           <FlaskConical size={16} aria-hidden />{t(proposal ? "workflow.review.open" : "workflow.review.try")}
         </button>
-        {onUseInRoutine && (
+        {onUseInRoutine && !workflow.builtIn && (
           <button type="button" data-ui={ui("workflow.use-in-routine")} onClick={() => onUseInRoutine(workflow)} className="ui-button ui-button-primary">{t("workflow.useInRoutine")}</button>
         )}
-        <div className="flex flex-col items-end">
+        {!workflow.builtIn && <div className="flex flex-col items-end">
           <button type="button" data-ui={ui("workflow.delete")} aria-disabled={usedBy.length > 0 || undefined} aria-describedby={usedBy.length > 0 ? reasonId : undefined} onClick={() => void deleteWorkflow()}
             className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] text-danger outline-none hover:bg-danger/10 focus-visible:ring-2 focus-visible:ring-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
             <Trash2 size={15} aria-hidden />{t("workflow.delete")}
           </button>
-        </div>
+        </div>}
       </div>
+      {workflow.builtIn && <p data-workflow-built-in className="shrink-0 border-b border-hairline/35 bg-raised/60 px-4 py-2 text-[13px] leading-[18px] text-ink-secondary">{t("workflow.builtIn")}</p>}
       {usedBy.length > 0 && <p id={reasonId} className="shrink-0 px-4 pt-2 text-right text-[12px] leading-4 text-ink-secondary">{t("workflow.deleteInUse", { routines: listOf(usedBy.map(routineLabel)) })}</p>}
       {deleteFailed && <p role="alert" className="shrink-0 px-4 pt-2 text-right text-[12px] text-danger">{t("workflow.save.failed")}</p>}
       {runBlockText && (
@@ -216,7 +217,7 @@ export function WorkflowEditor({ workflow, usedBy, onBack, onGone, onDelete, onU
             <WorkflowRequest bots={panelBots} workflowId={workflow.id} graph={draft} disabled={loading || unsaved || loadFailed} onRequest={() => onKeepForProposal?.(workflow.id)} />
           </aside>
         ) : (
-          <WorkflowStepPanel draft={draft} step={selected} bots={panelBots} botName={botName} problem={selected ? stepProblems[selected.id] : undefined}
+          <WorkflowStepPanel draft={draft} builtIn={Boolean(workflow.builtIn)} step={selected} bots={panelBots} botName={botName} problem={selected ? stepProblems[selected.id] : undefined}
             dispatch={dispatch} onRemove={removeStep} onAnnounce={setAnnouncement} />
         )}
       </div>

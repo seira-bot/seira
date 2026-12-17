@@ -213,8 +213,9 @@ export interface RoutineRun {
   status: RoutineRunStatus;
   manual: boolean;
   triggerSource?: RoutineRunTrigger;
-  /** "app": a connected-app event started it; "wait": a wait's follow-up did. triggerSource is then "webhook" (an outside event). */
-  eventSource?: "app" | "wait";
+  /** "app": a connected-app event started it; "wait": a wait's follow-up did; "run": a finished run that needs a look did.
+   * triggerSource is then "webhook" (an outside event). */
+  eventSource?: "app" | "wait" | "run";
   webhookId?: string;
   deliveryId?: string;
   /** Room task created for a team-goal run. */
