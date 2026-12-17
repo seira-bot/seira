@@ -91,3 +91,23 @@ describe("a room's queue names where a waiting member is busy", () => {
       .toEqual({ threadId: "own-chat" });
   });
 });
+
+describe("a room job's lane", () => {
+  const room = { id: "room-1", name: "Studio" } as never;
+  const created: string[] = [];
+  const store = {
+    workThread: () => ({ threadId: "old-lane", title: "Studio · earlier" }),
+    createTask: (botId: string) => { created.push(botId); return { threadId: "new-lane", title: "Studio · job" }; },
+    pinGroupCwd: () => undefined,
+  } as unknown as Store;
+  const { openLane } = createRoomJobs({ store, cfg: {} as AppConfig, coordinator: { active: () => [] }, operations: () => [], speakerOf: () => undefined, laneRoomThread: () => undefined });
+
+  it("reuses the bot's lane beside the room when the work may reach it", () => {
+    expect(openLane(room, "room-thread", "coder", { id: "lead", name: "Lead" }, "build it")).toMatchObject({ threadId: "old-lane", created: false });
+  });
+
+  it("opens a lane of its own for confined work that may not reach the old one", () => {
+    expect(openLane(room, "room-thread", "coder", { id: "lead", name: "Lead" }, "build it", (threadId) => threadId !== "old-lane")).toMatchObject({ threadId: "new-lane", created: true });
+    expect(created).toEqual(["coder"]);
+  });
+});

@@ -79,8 +79,11 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
     return room && bulletin ? `Room bulletin of "${room.name}" (shared instructions for everyone):\n${bulletin}` : "";
   }
 
-  function openLane(room: GroupRecord, roomThreadId: string, botId: string, sender: { id: string; name: string }, brief: string) {
-    const existing = store.workThread(botId, sender.id, roomThreadId, true);
+  /** Security invariant: `reach` is the source's mayReach (outside-lineage.ts); a lane confined work may not reach is
+   * never reused, so the job opens a lane of its own. */
+  function openLane(room: GroupRecord, roomThreadId: string, botId: string, sender: { id: string; name: string }, brief: string, reach: (threadId: string) => boolean = () => true) {
+    const found = store.workThread(botId, sender.id, roomThreadId, true);
+    const existing = found && reach(found.threadId) ? found : undefined;
     const snippet = brief.replace(/\s+/g, " ").trim().slice(0, 48);
     const task = existing ?? store.createTask(botId, `${room.name} · ${snippet || "room job"}`, false, undefined,
       { botId: sender.id, name: sender.name, threadId: roomThreadId, kind: "work", roomLane: true, at: Date.now() },
