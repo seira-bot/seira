@@ -112,7 +112,7 @@ it("does not resume the old session when the engine process has already exited",
   } finally { await f.close(); }
 }, 120_000);
 
-it("rejects a phone confirmation for a previous leaf without a divider or a session reset", async () => {
+it("keeps the session and messages when another phone changes the branch before confirmation", async () => {
   const f = await setup({});
   try {
     const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
@@ -123,24 +123,43 @@ it("rejects a phone confirmation for a previous leaf without a divider or a sess
       return { status: response.status, body: await response.json() as Record<string, unknown> };
     };
     const remote = { "x-forwarded-for": "198.51.100.21", "x-forwarded-proto": "https" };
-    const opened = await post("/api/auth/pairing", { scopes: ["client"] });
-    const paired = await post("/api/auth/pair", { code: opened.body.code, label: "Test phone" }, remote);
-    expect(paired.status).toBe(200);
-    const phone = { ...remote, authorization: `Bearer ${paired.body.token}` };
+    const pairPhone = async (label: string) => {
+      const opened = await post("/api/auth/pairing", { scopes: ["client"], device: "phone" });
+      const paired = await post("/api/auth/pair", { code: opened.body.code, label }, remote);
+      expect(paired.status).toBe(200);
+      expect(paired.body.token).toEqual(expect.any(String));
+      return { ...remote, authorization: `Bearer ${paired.body.token}` };
+    };
+    const phone = await pairPhone("First phone");
+    const other = await pairPhone("Second phone");
+    expect(phone.authorization === other.authorization).toBe(false);
     const path = `/api/bots/${f.bot.id}`;
     const context = () => post(path + "/context", { threadId: f.thread }, phone);
     const confirm = (leafId: unknown) => post(path + "/start-fresh", { threadId: f.thread, leafId }, phone);
 
     await f.send("first");
+    const original = await f.messages();
+    const firstLeaf = original.at(-1)?.id;
+    const message = original.find((m) => m.role === "user" && m.kind === "text");
+    expect(message).toBeDefined();
+    const edit = await post(path + `/messages/${message!.id}/edit`, { threadId: f.thread, text: "alternative" }, other);
+    expect(edit.status).toBe(202);
+    await f.settled();
     const shown = await context();
     expect(shown.status).toBe(200);
-    expect(shown.body.leafId).toBe((await f.messages()).at(-1)?.id);
-    const next = await f.send("another device");
+    expect(shown.body.leafId).toEqual(expect.any(String));
+    expect(shown.body.leafId).not.toBe(firstLeaf);
+    const switched = await post(path + "/active-branch", { threadId: f.thread, messageId: firstLeaf }, other);
+    expect(switched).toMatchObject({ status: 200, body: { activeLeafId: firstLeaf } });
+    const next = await f.send("continue on the original branch");
+    const active = await context();
+    expect(active.body.leafId).toEqual(expect.any(String));
     const before = await f.messages();
     const stale = { status: 409, body: { errorKey: "serverError.chat.staleFresh" } };
     expect(await confirm(shown.body.leafId)).toMatchObject(stale);
     expect(await confirm(null)).toMatchObject(stale);
     expect(await f.messages()).toEqual(before);
+    expect((await context()).body.leafId).toBe(active.body.leafId);
     expect((await f.send("same session")).pid).toBe(next.pid);
 
     const current = await context();
