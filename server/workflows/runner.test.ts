@@ -169,18 +169,30 @@ describe("the built-in run review", () => {
     expect(r.turns).toEqual([]);
   });
 
-  it("keeps an AI check the owner adds read-and-draft too, and refuses a post to the Board", async () => {
+  it("keeps an AI check the owner adds read-and-draft too", async () => {
     const r = rig();
     const edited: Workflow = {
       ...review(),
-      steps: [...review().steps.filter((step) => step.id === "run"), { id: "worth", kind: "check", question: "Is it worth a look?", position: at }, { id: "board", kind: "post", destination: "board", text: "Look at this run", position: at }],
-      connections: [link("run", "worth"), link("worth", "board", "yes")],
+      steps: [...review().steps.filter((step) => step.id === "run" || step.id === "spending"), { id: "worth", kind: "check", question: "Is it worth a look?", position: at }],
+      connections: [link("run", "worth"), link("worth", "spending", "yes")],
     };
     r.store.putWorkflow(edited);
     await r.runner.start(r.routineRun("run-1", fromRun(0)), "t-ben", () => {});
     expect(r.last()).toMatchObject({ botId: "ben", stepId: "worth", access: "read-and-draft" });
-    r.reply("yes");
-    expect(r.step("board")).toMatchObject({ status: "failed", error: "This workflow cannot add tasks to the Board." });
+  });
+
+  it("does not start a run review that posts anywhere but Spending", async () => {
+    const r = rig();
+    const edited: Workflow = {
+      ...review(),
+      steps: [...review().steps.filter((step) => step.id !== "spending"), { id: "board", kind: "post", destination: "board", text: "Look at this run", position: at }],
+      connections: [...review().connections.filter((connection) => connection.to !== "spending"), link("review", "board")],
+    };
+    r.store.putWorkflow(edited);
+    const errors: string[] = [];
+    await r.runner.start(r.routineRun("run-1", fromRun(0)), "t-ben", (message) => errors.push(message));
+    expect(errors).toEqual(["A run review posts only to Spending."]);
+    expect(r.turns).toEqual([]);
     expect(r.boardTodo).not.toHaveBeenCalled();
   });
 

@@ -464,13 +464,20 @@ describe("a built-in workflow", () => {
     expect(reviewed.calls.filter((one) => one.startsWith("again"))).toEqual([]);
   });
 
-  it("is the only one that names the bot that did the run or posts to Spending", async () => {
+  it("is the only one that names the bot that did the run or posts to Spending, and it posts nowhere else", async () => {
     const { call } = fixture({ owner: true });
     const { name, steps, connections } = review();
     const made = await call("POST", "/api/workflows", { name, steps, connections, builtIn: "run-review" });
     expect(made.status).toBe(400);
     expect(made.body.problems.map((problem: { code: string }) => problem.code)).toEqual(expect.arrayContaining(["workflow_bot_missing", "workflow_destination"]));
     expect(workflowBotIds(steps)).toEqual([]);
+    const owner = fixture({ workflows: [review()], owner: true });
+    for (const destination of [undefined, "board"] as const) {
+      const toBoard = steps.map((step) => (step.kind === "post" ? { ...step, destination } : step));
+      const saved = await owner.call("PATCH", "/api/workflows/review", { name, connections, steps: toBoard });
+      expect(saved.status).toBe(400);
+      expect(saved.body.problems).toEqual([expect.objectContaining({ code: "workflow_destination", stepId: "spending" })]);
+    }
   });
 
   it("runs only by itself: no routine, webhook or app trigger can use it", () => {

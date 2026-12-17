@@ -39,7 +39,7 @@ export function saveProblems(input: WorkflowDraftLike, botExists: (botId: string
   for (const step of input.steps) {
     if (step.kind === "input" && input.connections.some((edge) => edge.to === step.id)) add("workflow_input", { stepId: step.id });
     if (step.kind === "post" && step.each !== undefined && !validField(step.each)) add("workflow_rule", { stepId: step.id });
-    if (step.kind === "post" && step.destination === "spending" && (!runReview || step.each !== undefined)) add("workflow_destination", { stepId: step.id });
+    if (step.kind === "post" && (step.destination === "spending" ? !runReview || step.each !== undefined : runReview)) add("workflow_destination", { stepId: step.id });
     if (step.kind === "rule" && !validRule(step)) add("workflow_rule", { stepId: step.id });
     if (step.kind === "check" && !step.question.trim()) add("workflow_question_missing", { stepId: step.id });
   }

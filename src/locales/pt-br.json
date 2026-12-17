@@ -10549,7 +10549,7 @@
   "workflow.panel.delete": "Excluir etapa",
   "workflow.deletedStep": "Etapa excluída: {step}",
   "workflow.problem.input": "Use a entrada apenas no início.",
-  "workflow.problem.destination": "Só o fluxo de trabalho de revisão de execução publica em Gastos.",
+  "workflow.problem.destination": "Só o fluxo de trabalho de revisão de execução publica em Gastos, e ele não publica em nenhum outro lugar.",
   "workflow.problem.rule": "Escolha um campo e um valor compatíveis com a regra.",
   "workflow.problem.branchNotCheckOrRule": "Só regras e verificações de IA têm conexões Sim e Não.",
   "workflow.problem.branchMissingOrRule": "Marque esta conexão como Sim ou Não.",

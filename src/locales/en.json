@@ -10645,7 +10645,7 @@
   "workflow.panel.delete": "Delete step",
   "workflow.deletedStep": "Deleted {step}",
   "workflow.problem.input": "Use the input only at the start.",
-  "workflow.problem.destination": "Only the run review workflow posts to Spending.",
+  "workflow.problem.destination": "Only the run review workflow posts to Spending, and it posts nowhere else.",
   "workflow.problem.rule": "Choose a field and a value that match the rule.",
   "workflow.problem.branchNotCheckOrRule": "Only rules and AI checks have Yes and No connections.",
   "workflow.problem.branchMissingOrRule": "Mark this connection Yes or No.",

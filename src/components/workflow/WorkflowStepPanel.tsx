@@ -71,8 +71,8 @@ export function WorkflowStepPanel({ draft, builtIn = false, step, bots, botName,
               hint={t(step.destination === "board" ? "workflow.rule.boardTask" : step.destination === "spending" ? "workflow.rule.spendingHint" : "workflow.panel.postHelp")}>
               <Select id={`${step.id}-destination`} value={step.destination ?? "chat"}
                 onChange={({ target }) => change(target.value === "spending" ? { destination: "spending", each: "" } : { destination: target.value === "board" ? "board" : undefined })}>
-                <option value="chat">{t("workflow.rule.chat")}</option>
-                <option value="board">{t("workflow.rule.board")}</option>
+                {(!builtIn || step.destination === undefined) && <option value="chat">{t("workflow.rule.chat")}</option>}
+                {(!builtIn || step.destination === "board") && <option value="board">{t("workflow.rule.board")}</option>}
                 {(builtIn || step.destination === "spending") && <option value="spending">{t("workflow.rule.spending")}</option>}
               </Select>
             </Field>

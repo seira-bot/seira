@@ -88,7 +88,7 @@ function describe(problem: ClientProblem, graph: WorkflowGraph & { name?: string
       case "workflow_no_start": return "Add an input or a bot step to start this workflow.";
       case "workflow_many_starts": return "A workflow starts at one step. Connect the other first steps after it.";
       case "workflow_start_not_bot": return "A workflow starts with an input or a bot step.";
-      case "workflow_destination": return "Post results: only the run review workflow posts to Spending.";
+      case "workflow_destination": return "Post results: only the run review workflow posts to Spending, and it posts nowhere else.";
       default: return SHAPE_MESSAGE;
     }
   };

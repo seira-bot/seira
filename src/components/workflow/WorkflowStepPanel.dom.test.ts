@@ -81,13 +81,14 @@ describe("the step panel", () => {
     document.body.innerHTML = "";
     const built = mount({ name: "Review bot work", steps: [post, review], connections: [] }, "p", { builtIn: true });
     const destination = byLabel<HTMLSelectElement>(built.container, "Destination");
-    expect([...destination.options].map((option) => option.textContent)).toEqual(["Results chat", "Board", "Spending"]);
+    expect([...destination.options].map((option) => option.textContent)).toEqual(["Results chat", "Spending"]);
     choose(destination, "spending");
     expect(built.dispatch).toHaveBeenLastCalledWith({ type: "change", stepId: "p", patch: { destination: "spending", each: "" } });
     flushSync(() => root?.unmount());
     document.body.innerHTML = "";
     const toSpending = mount({ name: "Review bot work", steps: [{ ...post, destination: "spending" }, review], connections: [] }, "p", { builtIn: true });
     expect(toSpending.container.querySelector("#p-each")).toBeNull();
+    expect([...byLabel<HTMLSelectElement>(toSpending.container, "Destination").options].map((option) => option.textContent)).toEqual(["Spending"]);
     flushSync(() => root?.unmount());
     document.body.innerHTML = "";
     const bot = mount({ name: "Review bot work", steps: [post, review], connections: [] }, "r", { builtIn: true });

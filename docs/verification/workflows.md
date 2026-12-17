@@ -31,8 +31,8 @@ it on a canvas under Automations, in Workflows, and gives it to a routine.
   owner only. Its steps name the bot that did the run and post to Spending; no
   other workflow may. It has no Delete and no routine can use it. A run that
   needs a look starts it, and its cause shows in that run's sheet in Spending.
-  The whole run reads and drafts only, also an AI check the owner adds, so a
-  post to the Board fails.
+  The whole run reads and drafts only, also an AI check the owner adds, and it
+  posts only to Spending: a save or a run with any other post is refused.
 
 ## Automated check
 

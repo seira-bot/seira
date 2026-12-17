@@ -101,15 +101,17 @@ function retryMatches(run: RoutineRun, saved: WorkflowRun | null): boolean {
 
 const RUN_BOT_ONLY = "Only a finished run that needs a look can start this workflow.";
 const RUN_READS_ONLY = "A run review reads and drafts only.";
+const RUN_POSTS_TO_SPENDING = "A run review posts only to Spending.";
 
 /** Puts the bot that did the run into the steps that name it. Returns why the run cannot start, else null.
  * Security: a finished run starts this without a person, so the run and each of its bot steps read and draft only, and
- * so does an AI check, which takes the run's access; whatever the owner put in the workflow. */
+ * so does an AI check, which takes the run's access; and it posts only to Spending. Whatever the owner put in the workflow. */
 function withRunBot(graph: WorkflowGraph, run: Pick<RoutineRun, "eventSource" | "botId" | "access">): string | null {
   const named = graph.steps.some((step) => (step.kind === "bot" || step.kind === "input") && step.botId === WORKFLOW_RUN_BOT);
   if (named && run.eventSource !== "run") return RUN_BOT_ONLY;
   if (run.eventSource !== "run") return null;
   if (run.access !== "read-and-draft") return RUN_READS_ONLY;
+  if (graph.steps.some((step) => step.kind === "post" && step.destination !== "spending")) return RUN_POSTS_TO_SPENDING;
   for (const step of graph.steps) {
     if ((step.kind === "bot" || step.kind === "input") && step.botId === WORKFLOW_RUN_BOT) step.botId = run.botId;
     if (step.kind === "bot") step.access = "read-and-draft";
