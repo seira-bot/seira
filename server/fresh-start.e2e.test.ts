@@ -112,6 +112,43 @@ it("does not resume the old session when the engine process has already exited",
   } finally { await f.close(); }
 }, 120_000);
 
+it("rejects a phone confirmation for a previous leaf without a divider or a session reset", async () => {
+  const f = await setup({});
+  try {
+    const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+      const response = await fetch(f.fixture.info.url + path, {
+        method: "POST", headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+      });
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    };
+    const remote = { "x-forwarded-for": "198.51.100.21", "x-forwarded-proto": "https" };
+    const opened = await post("/api/auth/pairing", { scopes: ["client"] });
+    const paired = await post("/api/auth/pair", { code: opened.body.code, label: "Test phone" }, remote);
+    expect(paired.status).toBe(200);
+    const phone = { ...remote, authorization: `Bearer ${paired.body.token}` };
+    const path = `/api/bots/${f.bot.id}`;
+    const context = () => post(path + "/context", { threadId: f.thread }, phone);
+    const confirm = (leafId: unknown) => post(path + "/start-fresh", { threadId: f.thread, leafId }, phone);
+
+    await f.send("first");
+    const shown = await context();
+    expect(shown.status).toBe(200);
+    expect(shown.body.leafId).toBe((await f.messages()).at(-1)?.id);
+    const next = await f.send("another device");
+    const before = await f.messages();
+    expect((await confirm(shown.body.leafId)).status).toBe(409);
+    expect((await confirm(null)).status).toBe(409);
+    expect(await f.messages()).toEqual(before);
+    expect((await f.send("same session")).pid).toBe(next.pid);
+
+    const current = await context();
+    expect(current.body.leafId).toEqual(expect.any(String));
+    expect((await confirm(current.body.leafId)).status).toBe(200);
+    expect((await f.messages()).filter((m) => m.compaction?.fresh)).toHaveLength(1);
+  } finally { await f.close(); }
+}, 90_000);
+
 it("refuses while a turn is running, and a repeat press adds nothing", async () => {
   const f = await setup({ FAKE_CLAUDE_MODE: "hang" });
   try {

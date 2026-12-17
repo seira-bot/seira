@@ -240,7 +240,17 @@ describe("POST /api/bots/:id/context", () => {
     const reading = context();
     await reached;
     answer(counted);
-    expect(await reading).toEqual({ status: 200, body: { threadId, breakdown: counted } });
+    expect(await reading).toEqual({ status: 200, body: { threadId, leafId: null, breakdown: counted } });
+  });
+
+  it("drops an old count when a new message changes the active leaf", async () => {
+    const { registry, reached, answer } = engine();
+    const { store, context, threadId } = await fixture({ registry });
+    const reading = context();
+    await reached;
+    const leaf = store.appendMessage(threadId, { role: "user", kind: "text", text: "next" });
+    answer(counted);
+    expect(await reading).toEqual({ status: 200, body: { threadId, leafId: leaf.id, breakdown: null } });
   });
 
   it("drops a count the engine returns after the person started fresh while it was counting", async () => {
@@ -252,7 +262,7 @@ describe("POST /api/bots/:id/context", () => {
     await reached;
     expect(startFresh(store, bot.id, threadId)).not.toBeNull();
     answer(counted);
-    expect(await reading).toEqual({ status: 200, body: { threadId, breakdown: null } });
+    expect(await reading).toEqual({ status: 200, body: { threadId, leafId: store.activeLeaf(threadId), breakdown: null } });
   });
 });
 

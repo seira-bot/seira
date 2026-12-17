@@ -35,6 +35,7 @@ export const USER_ERROR = {
   "serverError.chat.busyEdit": "the thread is working — stop it before editing",
   "serverError.chat.busyVersion": "the thread is working — stop it before switching versions",
   "serverError.chat.busyFresh": "the thread is working — stop it before starting fresh",
+  "serverError.chat.staleFresh": "The conversation changed. Check it again before you start fresh.",
   "serverError.chat.questionGone": "this question is no longer available",
   "serverError.chat.askerGone": "the bot that asked this question is no longer available",
   "serverError.chat.routineElsewhere": "this bot is running a routine in another conversation",
