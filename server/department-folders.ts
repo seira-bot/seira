@@ -43,6 +43,13 @@ export class DepartmentFolders {
     this.save(next);
   }
 
+  /** The source settings follow a rename. A phone must not revive old settings or use an inherited property as a folder key. */
+  renameChangesAccess(from: string, to: string): boolean {
+    const source = sectionKey(from);
+    const target = sectionKey(to);
+    return source !== target && (Object.hasOwn(Object.prototype, source) || target in this.departments);
+  }
+
   rename(from: string, to: string): void {
     const source = sectionKey(from);
     const access = this.departments[source];

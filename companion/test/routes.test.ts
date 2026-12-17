@@ -53,6 +53,7 @@ describe("what the app may do", () => {
     ["DELETE", "/api/bots/bot_123"],
     ["PUT", "/api/bots/order"],
     ["POST", "/api/sidebar-sections"],
+    ["PATCH", "/api/sidebar-sections"],
     ["POST", "/api/bots/bot_123/messages"],
     ["PATCH", "/api/bots/bot_123/cards/msg_2"],
     ["POST", "/api/bots/bot_123/respond"],
@@ -437,7 +438,10 @@ describe("what it may not", () => {
     expect(allowed("GET", "/api/bots/bot_123/overview/extra")).toBe(false);
     expect(allowed("PATCH", "/api/bots/bot_123/profile/execution-policy")).toBe(false);
     expect(allowed("GET", "/api/sidebar-sections")).toBe(false);
-    expect(allowed("PATCH", "/api/sidebar-sections")).toBe(false);
+    expect(ask("PATCH", "/api/sidebar-sections", false)?.status).toBe(401);
+    expect(allowed("PUT", "/api/sidebar-sections")).toBe(false);
+    expect(allowed("DELETE", "/api/sidebar-sections")).toBe(false);
+    expect(allowed("PATCH", "/api/sidebar-sections/extra")).toBe(false);
     expect(allowed("POST", "/api/sidebar-sections/extra")).toBe(false);
     expect(allowed("PUT", "/api/config")).toBe(false);
     expect(allowed("GET", "/api/attachments/../config.json")).toBe(false);

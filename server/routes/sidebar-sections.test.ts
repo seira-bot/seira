@@ -1,8 +1,10 @@
 import { rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
+import { DepartmentFolders } from "../department-folders.ts";
 import { closeMessageDb } from "../message-db.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { Store, sectionKey, type BotRecord } from "../store.ts";
@@ -10,6 +12,8 @@ import type { FolderAccess } from "../folder-access.ts";
 import { createBotFolders } from "../bot-folders.ts";
 import { createSidebarSectionRoutes, storeRefusal } from "./sidebar-sections.ts";
 import type { RouteContext } from "./table.ts";
+
+const allVisible = () => ({ bot: () => true, group: () => true, sections: (names: readonly string[]) => [...names] });
 
 beforeEach(() => {
   closeMessageDb();
@@ -50,6 +54,7 @@ describe("a paired device filing bots", () => {
   } as unknown as Store;
   const handler = createSidebarSectionRoutes({
     store, maxBots: 100, assertComputerChangeIdle: () => {}, wireBot: (bot) => bot as never, folderAccessChanges: () => false,
+    visibleFor: allVisible, renameChangesFolders: () => false,
   });
   const post = async (auth: RequestAuth, body: unknown) => {
     const sent: Array<{ status: number; body: any }> = [];
@@ -94,10 +99,6 @@ describe("a paired device moving a bot whose folder access would change", () => 
       for (const bot of bots.values()) if (sectionKey(bot.section) === name) bot.section = undefined;
       return null;
     },
-    renameSection: (from: string, to: string) => {
-      for (const bot of bots.values()) if (bot.section === from) bot.section = to;
-      return null;
-    },
     bot: (id: string) => bots.get(id),
     setBotsSection: (ids: string[], name: string) => {
       for (const id of ids) bots.get(id)!.section = name || undefined;
@@ -112,6 +113,7 @@ describe("a paired device moving a bot whose folder access would change", () => 
   const folders = createBotFolders({ bot: (id) => bots.get(id), departments: { get: (name) => departments.get(name) }, dataDir: "/nonexistent-data" });
   const handler = createSidebarSectionRoutes({
     store, maxBots: 100, assertComputerChangeIdle: () => {}, wireBot: (bot) => bot as never, folderAccessChanges: folders.changesOnMove,
+    visibleFor: allVisible, renameChangesFolders: () => false,
   });
   const call = async (auth: RequestAuth, method: string, body: unknown, section?: string) => {
     const sent: Array<{ status: number; body: any }> = [];
@@ -189,9 +191,93 @@ describe("a paired device moving a bot whose folder access would change", () => 
     expect((await call(owner, "DELETE", undefined, "Locked")).status).toBe(200);
     expect(bots.get("limited")!.section).toBeUndefined();
   });
+});
 
-  it("renames a department with folder settings from a paired device", async () => {
-    expect((await call(phone, "PATCH", { name: "Renamed" }, "Locked")).status).toBe(200);
-    expect(bots.get("limited")!.section).toBe("Renamed");
+describe("a paired administrator renames a department", () => {
+  const phone: RequestAuth = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone" };
+  const desktop: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+  const fixture = () => {
+    const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
+    const bot = store.createBot({ name: "Scout", section: "Sales" });
+    const folders = new DepartmentFolders(join(DATA_DIR, "department-folders.json"));
+    const unseen = new Set<string>();
+    const handler = createSidebarSectionRoutes({
+      store, maxBots: 100, assertComputerChangeIdle: () => {}, wireBot: (entry) => entry as never,
+      visibleFor: () => ({ ...allVisible(), bot: (id) => !unseen.has(id), group: (id) => !unseen.has(id) }),
+      folderAccessChanges: () => false,
+      renameChangesFolders: (from, to) => folders.renameChangesAccess(from, to),
+      renamed: (from, to) => { if (to) folders.rename(from, to); },
+    });
+    const rename = async (name: string, auth = phone) => {
+      const url = new URL("http://localhost/api/sidebar-sections?section=Sales");
+      const sent: Array<{ status: number; body: unknown }> = [];
+      await handler({
+        req: { headers: {} } as IncomingMessage, res: {} as ServerResponse, url, path: url.pathname, method: "PATCH", auth,
+        json: (_res, status, body) => { sent.push({ status, body }); },
+        readBody: async () => ({ name }),
+      });
+      return sent[0]!;
+    };
+    return { store, bot, folders, unseen, rename };
+  };
+
+  it("keeps the department's folder limits under the new name", async () => {
+    const { bot, folders, rename } = fixture();
+    const limits = { limited: true, folders: [] };
+    folders.set("Sales", limits);
+    expect((await rename(" Revenue ")).status).toBe(200);
+    expect(bot.section).toBe("Revenue");
+    expect(folders.all()).toEqual({ Revenue: limits });
+  });
+
+  it("refuses a name that would restore an old folder grant", async () => {
+    const { bot, folders, rename } = fixture();
+    folders.set("Old", { limited: false, folders: [{ path: "/srv/shared", write: true }] });
+    for (const name of ["Old", "__proto__", "constructor"]) {
+      expect(await rename(name)).toMatchObject({ status: 403, body: { errorKey: "serverError.department.moveChangesFolders" } });
+    }
+    expect(bot.section).toBe("Sales");
+  });
+
+  it("keeps every bot in place when one member is out of view or archived", async () => {
+    const { store, bot, unseen, rename } = fixture();
+    const other = store.createBot({ name: "Other", section: "Sales" });
+    unseen.add(other.id);
+    const missing = { status: 404, body: { error: "No such department", errorKey: "serverError.department.notFound" } };
+    expect(await rename("Revenue")).toEqual(missing);
+    unseen.clear();
+    store.patchBot(other.id, { hidden: true });
+    expect(await rename("Revenue")).toEqual(missing);
+    expect([bot.section, other.section]).toEqual(["Sales", "Sales"]);
+    expect((await rename("Revenue", desktop)).status).toBe(200);
+    expect([bot.section, other.section]).toEqual(["Revenue", "Revenue"]);
+  });
+
+  it("protects a manager outside the department and a room that the rename would change", async () => {
+    const { store, bot, unseen, rename } = fixture();
+    const manager = store.createBot({ section: "Office" });
+    store.setChiefOfStaff(manager.id);
+    store.patchBot(manager.id, { managedSections: [" Sales "] });
+    const room = store.createGroup("Room", [bot.id], false, "Sales");
+    for (const id of [manager.id, room.id]) {
+      unseen.add(id);
+      expect((await rename("Revenue")).status).toBe(404);
+      unseen.clear();
+    }
+    expect(bot.section).toBe("Sales");
+    expect(room.section).toBe("Sales");
+    expect(manager.managedSections).toEqual([" Sales "]);
+  });
+
+  it("returns the desktop errors for invalid and duplicate names", async () => {
+    const { store, bot, folders, rename } = fixture();
+    store.setBotsSection([], "Taken");
+    folders.set("Taken", { limited: true, folders: [] });
+    for (const [name, status] of [["  ", 400], ["x".repeat(61), 400], ["Bad\nname", 409], ["Taken", 409]] as const) {
+      const answer = await rename(name);
+      expect(answer.status).toBe(status);
+      expect(answer).toEqual(await rename(name, desktop));
+    }
+    expect(bot.section).toBe("Sales");
   });
 });

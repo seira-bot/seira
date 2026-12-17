@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-seira.ts";
+import { openSse } from "./testing/sse.ts";
 
 const TUNNEL = `https://c-${"a".repeat(32)}.seira.run`;
 const TAILNET = "https://box.tail1234.ts.net";
@@ -102,6 +103,37 @@ describe("phone routes", () => {
     expect(patch.status).toBeLessThan(500);
     expect(JSON.parse(patch.text)).not.toHaveProperty("reader");
     expect(JSON.parse((await call("/api/config", { headers })).text).reader).toBe("user");
+  }, 60_000);
+
+  it("sends a paired admin's department rename to the desktop and refuses a client-only phone", async () => {
+    const pair = async (scopes: string[]) => {
+      const opened = await call("/api/auth/pairing", { method: "POST", body: JSON.stringify({ scopes, device: "phone" }) });
+      expect(opened.status).toBe(200);
+      const paired = await call("/api/auth/pair", { method: "POST", body: JSON.stringify({ code: JSON.parse(opened.text).code }) });
+      expect(paired.status).toBe(200);
+      return { authorization: `Bearer ${JSON.parse(paired.text).token}` };
+    };
+    const client = await pair(["client"]);
+    const admin = await pair(["admin", "client"]);
+    const made = await call("/api/bots", { method: "POST", body: JSON.stringify({ name: "Scout" }) });
+    expect(made.status).toBeLessThan(300);
+    const { id } = JSON.parse(made.text).bot;
+    const filed = await call("/api/sidebar-sections", { method: "POST", body: JSON.stringify({ name: "Phone sales", botIds: [id] }) });
+    expect(filed.status).toBe(200);
+    const path = "/api/sidebar-sections?section=Phone%20sales";
+    const patch = { method: "PATCH", body: JSON.stringify({ name: "Phone revenue" }) };
+    expect((await call(path, { ...patch, headers: client })).status).toBe(403);
+    const desktop = await openSse(url + "/api/events", { origin: url });
+    try {
+      const renamed = await call(path, { ...patch, headers: admin });
+      expect(renamed.status, renamed.text).toBe(200);
+      const update = await desktop.until((frame) => frame.kind === "sections" && frame.sections.includes("Phone revenue"), 10_000);
+      expect(update.sections).not.toContain("Phone sales");
+      const listed = JSON.parse((await call("/api/bots?messages=0")).text);
+      expect(listed.bots).toContainEqual(expect.objectContaining({ id, section: "Phone revenue" }));
+    } finally {
+      desktop.close();
+    }
   }, 60_000);
 
   it("shows an unpaired caller from a proxy no bot, account or route data", async () => {
