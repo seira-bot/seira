@@ -409,6 +409,7 @@ function harnessControlCheck(options: ProxyOptions) {
 
 export function createProxyHandler(options: ProxyOptions) {
   const viewers = new CompanionViewerRelay({ checkControl: harnessControlCheck(options) });
+  const pendingActions = new Map<string, Set<() => void>>();
   const capabilityStreams = new Map<string, Set<() => void>>();
   /** Each device's open `/api/events` streams, for the events the sidecar itself sends. */
   const eventStreams = new Map<string, Set<(event: string) => void>>();
@@ -471,11 +472,18 @@ export function createProxyHandler(options: ProxyOptions) {
       return;
     }
     const browserRequest = isBrowserControlAccess(method, path);
-    const browserRefusal = () => {
-      if (!browserRequest) return null;
+    const guardedAction = (method === "POST" && /^\/api\/bots\/[\w-]+\/(?:context|start-fresh)$/.test(path))
+      || (method === "PATCH" && path === "/api/sidebar-sections");
+    const accessRefusal = () => {
+      if (!browserRequest && !guardedAction) return null;
       const current = options.authenticate(token);
-      if (!current || current.id !== device?.id) {
+      if (!current || current.id !== device?.id || (guardedAction && !current.id)) {
         return { status: 401, error: "pair this device from Remote access settings on the host computer" };
+      }
+      if (guardedAction) {
+        if (listener === "origin" && current.routes === "local") return { status: 403, error: LOCAL_ONLY_REFUSAL };
+        if (!e2e && listener === "lan" && current.e2eAt) return { status: 426, error: UPDATE_APP.error };
+        return null;
       }
       return current.browserControlAccess ? null : {
         status: 403,
@@ -492,6 +500,9 @@ export function createProxyHandler(options: ProxyOptions) {
       authenticated: Boolean(device),
     });
     if (denial) return sendJson(res, denial.status, { error: denial.error });
+    if (guardedAction && (!device?.id || !/^[\w-]{1,128}$/.test(device.id))) {
+      return sendJson(res, 401, { error: "pair this device from Remote access settings on the host computer" });
+    }
 
     // Pairing grants the ordinary companion surface, not a computer's browser
     // session; the owner enables this per device, off by default.
@@ -584,8 +595,8 @@ export function createProxyHandler(options: ProxyOptions) {
       },
       (harness) => {
         clearTimeout(headersDeadline);
-        // A grant revoked while the native browser opens must not expose frames.
-        const refusal = browserRefusal();
+        if (res.destroyed || res.writableEnded) return harness.destroy();
+        const refusal = accessRefusal();
         if (refusal) {
           harness.destroy();
           return sendJson(res, refusal.status, { error: refusal.error });
@@ -639,6 +650,12 @@ export function createProxyHandler(options: ProxyOptions) {
         const contentType = harness.headers["content-type"];
         const isStream = String(contentType ?? "").includes("text/event-stream");
 
+        const encoding = String(harness.headers["content-encoding"] ?? "").trim().toLowerCase();
+        const plainJson = isJson(String(contentType ?? "")) && (!encoding || encoding === "identity");
+        if (guardedAction && !plainJson) {
+          harness.destroy();
+          return sendJson(res, 502, { error: "unexpected response from Seira" });
+        }
         if (isStream) {
           const streamStatus = harness.statusCode ?? 500;
           const tracksDeviceConnection = method === "GET"
@@ -744,14 +761,7 @@ export function createProxyHandler(options: ProxyOptions) {
           return;
         }
 
-        const encoding = String(harness.headers["content-encoding"] ?? "")
-          .trim()
-          .toLowerCase();
-        if (
-          isMessageFileDownload(method, path)
-          || !isJson(String(contentType ?? ""))
-          || (encoding && encoding !== "identity")
-        ) {
+        if (isMessageFileDownload(method, path) || !plainJson) {
           // Byte-for-byte, unscrubbed. forwardHeaders never sends
           // accept-encoding, so an encoded body arriving here passes through
           // intact rather than scrubbed and broken.
@@ -772,7 +782,7 @@ export function createProxyHandler(options: ProxyOptions) {
           harness.off("data", hold);
           harness.off("end", finish);
           // These two are rewritten or withdrawn whole, so neither can start before its end.
-          if (browserRequest || viewers.rewritesJoin(path)) {
+          if (guardedAction || browserRequest || viewers.rewritesJoin(path)) {
             harness.destroy();
             sendJson(res, 502, { error: "the response from Seira was too large" });
             return;
@@ -782,7 +792,8 @@ export function createProxyHandler(options: ProxyOptions) {
         harness.on("data", hold);
         harness.on("error", () => res.destroy());
         const finish = (): void => {
-          const refusal = browserRefusal();
+          if (res.destroyed || res.writableEnded) return;
+          const refusal = accessRefusal();
           if (refusal) return sendJson(res, refusal.status, { error: refusal.error });
           const body = Buffer.concat(chunks).toString("utf8");
 
@@ -852,7 +863,8 @@ export function createProxyHandler(options: ProxyOptions) {
       clearTimeout(headersDeadline);
       // Headers already sent: writeHead would throw ERR_HTTP_HEADERS_SENT out
       // of an event handler and take the sidecar down, so drop the socket.
-      if (res.headersSent || res.writableEnded) {
+      if (res.writableEnded || res.destroyed) return;
+      if (res.headersSent) {
         res.destroy();
         return;
       }
@@ -864,6 +876,43 @@ export function createProxyHandler(options: ProxyOptions) {
           : { error: "Seira is not running on this computer" },
       );
     });
+    if (guardedAction && device?.id) {
+      const id = device.id;
+      const pending = pendingActions.get(id) ?? new Set<() => void>();
+      const stop = (status: number, error: string) => {
+        clearTimeout(headersDeadline);
+        upstream.destroy();
+        if (res.destroyed || res.writableEnded) return;
+        sendJson(res, status, { error });
+      };
+      const recheck = () => {
+        const refusal = accessRefusal();
+        if (refusal) stop(refusal.status, refusal.error);
+      };
+      pending.add(recheck);
+      pendingActions.set(id, pending);
+      const untrack = listener === "origin" ? trackOrigin(id, recheck) : null;
+      res.once("close", () => {
+        untrack?.();
+        pending.delete(recheck);
+        if (!pending.size) pendingActions.delete(id);
+      });
+      // A partial body must not reach loopback before the sidecar rechecks the pairing.
+      const chunks: Buffer[] = [];
+      let size = 0;
+      req.on("data", (chunk: Buffer) => {
+        if (upstream.destroyed) return;
+        size += chunk.length;
+        if (size > 1_000_000) return stop(413, "body too large");
+        chunks.push(chunk);
+      });
+      req.on("end", () => {
+        if (upstream.destroyed) return;
+        recheck();
+        if (!upstream.destroyed) upstream.end(Buffer.concat(chunks));
+      });
+      return;
+    }
     if (bodiless) {
       req.resume();
       upstream.end();
@@ -917,6 +966,7 @@ export function createProxyHandler(options: ProxyOptions) {
     return open.size;
   };
   handle.disconnectDevice = (deviceId: string): void => {
+    for (const recheck of pendingActions.get(deviceId) ?? []) recheck();
     viewers.closeDevice(deviceId);
     // Revoking a capability closes the streams it already granted.
     const open = capabilityStreams.get(deviceId);

@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { IncomingMessage, type ServerResponse } from "node:http";
+import { Socket } from "node:net";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -197,6 +198,7 @@ describe("a paired device moving a bot whose folder access would change", () => 
 describe("a paired administrator renames a department", () => {
   const phone: RequestAuth = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone" };
   const desktop: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+
   const fixture = () => {
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
     const bot = store.createBot({ name: "Scout", section: "Sales" });
@@ -210,13 +212,15 @@ describe("a paired administrator renames a department", () => {
       store, sessions, maxBots: 100, assertComputerChangeIdle: () => {}, wireBot: (entry) => entry as never,
       visibleFor, folderAccessChanges: () => false, renameChangesFolders, renamed,
     });
-    const rename = async (name: string, auth: RequestAuth = phone, duringRead?: () => void) => {
+    const rename = async (name: string, auth: RequestAuth = phone, duringRead?: (req: IncomingMessage) => void, headers: IncomingMessage["headers"] = {}) => {
+      const req = new IncomingMessage(new Socket());
+      req.headers = headers;
       const url = new URL("http://localhost/api/sidebar-sections?section=Sales");
       const sent: Array<{ status: number; body: unknown }> = [];
       await handler({
-        req: { headers: {} } as IncomingMessage, res: {} as ServerResponse, url, path: url.pathname, method: "PATCH", auth,
+        req, res: {} as ServerResponse, url, path: url.pathname, method: "PATCH", auth,
         json: (_res, status, body) => { sent.push({ status, body }); },
-        readBody: async () => { duringRead?.(); return { name }; },
+        readBody: async () => { duringRead?.(req); return { name }; },
       });
       return sent[0]!;
     };
@@ -228,6 +232,26 @@ describe("a paired administrator renames a department", () => {
     expect((await rename(" Revenue ")).status).toBe(200);
     expect(bot.section).toBe("Revenue");
     expect(renamed).toHaveBeenCalledWith("Sales", "Revenue");
+  });
+
+  it.each(["verified", "standalone"])("refuses a rename when the %s companion closes the socket during the body read", async (kind) => {
+    const { store, bot, rename, visibleFor, renameChangesFolders, renamed } = fixture();
+    const auth = kind === "verified" ? phone : desktop;
+    const headers = kind === "verified" ? {} : { "x-seira-companion": "1", "x-seira-companion-device": "phone" };
+    const before = store.sections;
+    const changed = vi.fn();
+    store.onChange(changed);
+    const answer = await rename("Revenue", auth, (req) => { req.socket.destroy(); }, headers);
+    expect(answer.status).toBe(401);
+    expect(store.sections).toEqual(before);
+    expect(bot.section).toBe("Sales");
+    expect(visibleFor).not.toHaveBeenCalled();
+    expect(renameChangesFolders).not.toHaveBeenCalled();
+    expect(renamed).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    expect((await rename("Revenue", auth, undefined, headers)).status).toBe(200);
+    expect(bot.section).toBe("Revenue");
+    expect(renamed).toHaveBeenCalledExactlyOnceWith("Sales", "Revenue");
   });
 
   it("rejects a paired admin whose session ends while the request body arrives", async () => {

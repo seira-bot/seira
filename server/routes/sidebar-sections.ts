@@ -5,7 +5,7 @@ import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { sectionKey, type BotRecord, type Store } from "../store.ts";
-import { fromPairedDevice } from "./paired-device.ts";
+import { companionAccessCurrent, fromPairedDevice } from "./paired-device.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -56,7 +56,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       let nextName: string | null = null;
       if (method === "PATCH") {
         const body = await readBody(req);
-        if (auth.kind === "session" && !deps.sessions.isLive(auth.session.id)) {
+        if ((auth.kind === "session" && !deps.sessions.isLive(auth.session.id)) || !companionAccessCurrent(req, auth)) {
           return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
         }
         const parsed = z.object({ name: z.string().trim().min(1).max(60) }).strict().safeParse(body);
