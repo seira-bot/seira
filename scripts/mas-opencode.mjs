@@ -19,8 +19,8 @@ const { metafile } = await build({
   plugins: [{
     name: "store-optional-modules",
     setup(builder) {
-      // The SDK has optional native and telemetry modules. This edition has no access to them.
-      builder.onResolve({ filter: /^(ffi-rs|@anthropic-ai\/claude-agent-sdk|bufferutil|utf-8-validate|@node-rs\/xxhash|@opentelemetry\/api)$/ },
+      // The SDK has optional native, terminal and telemetry modules. This edition has no access to them.
+      builder.onResolve({ filter: /^(supports-color|@aws-sdk\/signature-v4-crt|ffi-rs|@anthropic-ai\/claude-agent-sdk|bufferutil|utf-8-validate|@node-rs\/xxhash|@opentelemetry\/api)$/ },
         ({ path }) => ({ path, namespace: "disabled" }));
       builder.onLoad({ filter: /.*/, namespace: "disabled" }, () => ({
         contents: 'throw new Error("This module is unavailable in the Mac App Store edition.");',
