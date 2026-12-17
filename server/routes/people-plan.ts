@@ -14,12 +14,15 @@ export interface PeoplePlanRouteDeps {
   premiumPrice?: () => Promise<PremiumPrice | null>;
   /** Records an admin action. Receives the action without its actor. */
   audit?(auth: RequestAuth, req: IncomingMessage, row: Omit<AdminActionRow, "at" | "actor">): void;
+  /** Bots whose engine can't run a user's conversation without a shell, on a self-hosted server that users sign in to. */
+  shellBots?: () => string[];
 }
 
-export function createPeoplePlanRoutes({ people, audit, premiumPrice }: PeoplePlanRouteDeps): RouteHandler {
+export function createPeoplePlanRoutes({ people, audit, premiumPrice, shellBots }: PeoplePlanRouteDeps): RouteHandler {
   return async ({ req, res, path, method, json, readBody, auth }) => {
     if (path === "/api/people/plan" && method === "GET") {
-      const status = people.status();
+      const shell = shellBots?.() ?? [];
+      const status = { ...people.status(), ...(shell.length ? { shellBots: shell } : {}) };
       if (!premiumPrice || !status.applies || status.plan !== "free") return json(res, 200, status);
       const price = await premiumPrice();
       return json(res, 200, price ? { ...status, premiumPrice: price } : status);

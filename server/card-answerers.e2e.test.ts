@@ -13,7 +13,7 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { workerPort } from "./testing/worker-port.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
-const FAKE_CLI = join(SERVER_DIR, "testing", "fake-codex-app-server.ts");
+const FAKE_CLI = join(SERVER_DIR, "testing", "fake-acp-cli.ts");
 // Below 32768, where Linux starts handing out ephemeral ports (net.ipv4.ip_local_port_range), so an outgoing
 // connection elsewhere on the runner never holds this port or the one above it.
 const PORT = workerPort(28800, 3_900);
@@ -93,7 +93,7 @@ async function makeBot(name: string) {
   const created = await api("POST", "/api/bots", { name }, BOSS);
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   // On Ask, so the fake engine's permission request becomes a card.
-  const patched = await api("PATCH", `/api/bots/${created.body.bot.id}`, { modelSelection: { instanceId: "codex", model: "gpt-5.5" }, approvalMode: "ask" }, BOSS);
+  const patched = await api("PATCH", `/api/bots/${created.body.bot.id}`, { modelSelection: { instanceId: "grok", model: "fake-model" }, approvalMode: "ask" }, BOSS);
   expect(patched.status).toBe(200);
   return created.body.bot as { id: string; threadId: string };
 }
@@ -116,7 +116,7 @@ posixOnly("who may answer a card on a shared workspace", () => {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, "config.json"), JSON.stringify({
       signIn: { admins: [BOSS], members: [ADA, BOB] },
-      instances: { codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "approval" }, config: { cli: FAKE_CLI } } },
+      instances: { grok: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "permission" }, config: { cli: FAKE_CLI, fullAuto: false } } },
     }));
     const role = (email: string) => (email === BOSS ? ["admin", "client"] as const : ["client"] as const);
     const registry = new SessionRegistry({ file: join(data, "sessions.json"), emailScopes: (email) => [...role(email)] });
@@ -285,6 +285,14 @@ posixOnly("who may answer a card on a shared workspace", () => {
     expect(undone, JSON.stringify(undone.body)).toMatchObject({ status: 200, body: { ok: true, undone: true } });
     expect((await api("GET", "/api/bots?messages=0", undefined, BOSS)).body.bots.find((candidate: { id: string }) => candidate.id === bot.id).title).toBe("");
   }, 90_000);
+
+  it("names to an admin each bot whose engine keeps a shell in a member's conversation", async () => {
+    await makeBot("Shell desk");
+    const plan = await api("GET", "/api/people/plan", undefined, BOSS);
+    expect(plan.status).toBe(200);
+    expect(plan.body.shellBots).toContain("Shell desk");
+    expect((await api("GET", "/api/people/plan", undefined, ADA)).status).toBe(403);
+  }, 30_000);
 
   it("lets a session-less local service decline but never approve under service trust", async () => {
     const bot = await makeBot("Serviced");

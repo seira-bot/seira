@@ -1465,10 +1465,12 @@ On a self-hosted server whose sign-in list names users, a conversation a user
 - work such a conversation hands to another bot runs the same way.
 
 This holds from the user's first line, also in a conversation an admin
-opened. Only Claude Code, Codex and the API models can run that way. A bot
-on another engine (Grok, or another ACP engine) answers a user's request with
-one line that says it can't, and an admin's own conversations with it are
-unchanged. To give a person a shell again, make them an admin. A server one
+opened. Only Claude Code, Codex and the API models can run without a shell.
+A bot on another engine (Grok, or another ACP engine) still answers a user,
+but its engine keeps its own shell, so it can run commands on the
+server for them. Settings → People names such bots to admins; move them to
+one of those engines, or invite only people you trust with them. To give a
+person a shell again, make them an admin. A server one
 person uses, the desktop app (see "Share this computer") and Seira Cloud keep
 their own rules.
 

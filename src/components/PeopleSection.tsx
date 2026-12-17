@@ -343,6 +343,7 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
         <button type="button" onClick={() => void load()} disabled={loading || busy} aria-label={t("people.refresh")} title={t("people.refresh")} className="rounded-md p-1.5 text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50"><RefreshCw size={13} className={cn(loading && "animate-spin")} /></button>
       </div>
       <PeoplePlanFull plan={plan} />
+      {plan?.shellBots?.length ? <p data-people-shell-bots role="note" className="mt-3 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-[13px] text-ink-secondary">{t("people.shellBots", { bots: plan.shellBots.join(", ") })}</p> : null}
       {choices?.access.unreadable && <p role="alert" className="mt-2 text-[12px] text-danger">{t("people.access.unreadable")}</p>}
       <PeoplePlanKey plan={plan} onChange={setPlan} />
       {link && <CopyLink link={link} />}

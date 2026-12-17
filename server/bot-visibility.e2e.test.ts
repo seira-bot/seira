@@ -10,7 +10,7 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
-const FAKE_CLI = join(SERVER_DIR, "testing", "fake-codex-app-server.ts");
+const FAKE_CLI = join(SERVER_DIR, "testing", "fake-acp-cli.ts");
 let BASE: string;
 const posixOnly = describe.skipIf(process.platform === "win32");
 const BOSS = "boss@example.test";
@@ -115,7 +115,7 @@ const ids = { pub: "", pubThread: "", hr: "", hrThread: "", board: "", roomPub: 
 async function makeBot(name: string, section?: string) {
   const created = await api("POST", "/api/bots", { name, ...(section ? { section } : {}) }, BOSS);
   expect(created.status, JSON.stringify(created.body)).toBe(201);
-  const patched = await api("PATCH", `/api/bots/${created.body.bot.id}`, { modelSelection: { instanceId: "codex", model: "gpt-5.5" } }, BOSS);
+  const patched = await api("PATCH", `/api/bots/${created.body.bot.id}`, { modelSelection: { instanceId: "grok", model: "fake-model" } }, BOSS);
   expect(patched.status).toBe(200);
   return created.body.bot as { id: string; threadId: string };
 }
@@ -143,8 +143,9 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     writeFileSync(join(data, "config.json"), JSON.stringify({
       signIn: { admins: [BOSS], members: [ADA, BOB] },
       instances: {
-        // Codex, as members' conversations run without a shell; its turn dump shows what a bot was told.
-        codex: { driver: "codex", environment: { FAKE_CODEX_DUMP: join(home, "codex-turn.json"), FAKE_CODEX_DUMP_TURNS_ONLY: "1" }, config: { cli: FAKE_CLI } },
+        grok: { driver: "grokAgent", config: { cli: FAKE_CLI, fullAuto: false } },
+        // repeats its whole prompt back, so a test can read what a bot was told
+        grokecho: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "echo-gated" }, config: { cli: FAKE_CLI, fullAuto: false } },
       },
     }));
     const role = (email: string) => (email === BOSS ? ["admin", "client"] as const : ["client"] as const);
@@ -483,16 +484,17 @@ posixOnly("per-bot visibility on a shared workspace", () => {
   });
 
   it("keeps a room fewer people can see out of a visible bot's recall, and refuses to mix audiences in a room", async () => {
-    rmSync(join(home, "codex-turn.json"), { force: true });
+    // An engine that repeats its prompt shows exactly what the helpdesk was told.
+    expect((await api("PATCH", `/api/bots/${ids.pub}`, { modelSelection: { instanceId: "grokecho", model: "fake-model" } }, BOSS)).status).toBe(200);
     const sent = await api("POST", `/api/bots/${ids.pub}/messages`, { text: "What have you been up to?", threadId: ids.pubThread }, BOB);
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
     const reply = await settledReply(ids.pubThread, "What have you been up to?");
     expect(reply).not.toBeNull();
-    // What the helpdesk was told, as its engine received it.
-    const told = JSON.stringify(JSON.parse(readFileSync(join(home, "codex-turn.json"), "utf8")).calls);
-    expect(told).toContain("What have you been up to?");
-    expect(told).not.toContain("Pay questions");
-    expect(told).not.toContain("SECRET-ROOM-42");
+    const answer = JSON.stringify(reply!.slice(reply!.findIndex((m) => m.text?.includes("What have you been up to?"))));
+    expect(answer).toContain("echo: ");
+    expect(answer).not.toContain("Pay questions");
+    expect(answer).not.toContain("SECRET-ROOM-42");
+    expect((await api("PATCH", `/api/bots/${ids.pub}`, { modelSelection: { instanceId: "grok", model: "fake-model" } }, BOSS)).status).toBe(200);
     const minted = await fetch(`${BASE}/api/testing/internal-capability`, {
       method: "POST", headers: { "content-type": "application/json", "x-seira-test-capability": CAPABILITY_KEY },
       body: JSON.stringify({ botId: ids.pub, threadId: ids.pubThread }),
@@ -570,11 +572,11 @@ posixOnly("per-bot visibility on a shared workspace", () => {
         body: JSON.stringify({ botId: ids.board, threadId: boardThread }),
       });
       const { token } = await minted.json() as { token: string };
-      const engine = (await api("GET", "/api/instances", undefined, BOSS)).body.instances.find((instance: any) => instance.instanceId === "codex");
+      const engine = (await api("GET", "/api/instances", undefined, BOSS)).body.instances.find((instance: any) => instance.instanceId === "grok");
       const created = await fetch(`${BASE}/api/internal/create-bot`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
         body: JSON.stringify({ name: "Layoff Modeler", role: "Models RIF scenarios", instructions: "SECRET-INSTR model the reduction",
-          modelSelection: { instanceId: "codex", model: engine.models.default } }),
+          modelSelection: { instanceId: "grok", model: engine.models.default } }),
       });
       // Applies at Ask too: Seira adds no card of its own.
       const made = await created.json() as { id: string; state: string };

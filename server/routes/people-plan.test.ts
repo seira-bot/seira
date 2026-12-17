@@ -26,7 +26,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await removeTempDir(dir);
 });
 
-async function fixture(env: NodeJS.ProcessEnv = {}, premiumPrice?: () => Promise<PremiumPrice | null>) {
+async function fixture(env: NodeJS.ProcessEnv = {}, premiumPrice?: () => Promise<PremiumPrice | null>, shellBots?: () => string[]) {
   const dataDir = mkdtempSync(join(tmpdir(), "seira-people-route-"));
   dirs.push(dataDir);
   const state = { sessions: [] as PeopleSession[], revoked: [] as string[] };
@@ -37,7 +37,7 @@ async function fixture(env: NodeJS.ProcessEnv = {}, premiumPrice?: () => Promise
   });
   people.admit("boss@corp.test");
   const audits: unknown[] = [];
-  const route = createPeoplePlanRoutes({ people, premiumPrice, audit: (_auth, _req, row) => audits.push(row) });
+  const route = createPeoplePlanRoutes({ people, premiumPrice, shellBots, audit: (_auth, _req, row) => audits.push(row) });
   const server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://host").pathname;
     void route({ req, res, url: new URL(req.url ?? "/", "http://host"), path, method: req.method ?? "GET", auth: {} as never, json, readBody }).then((out) => {
@@ -61,6 +61,14 @@ describe("people plan routes", () => {
     const { call } = await fixture();
     const reply = await call("GET", "/api/people/plan");
     expect(reply).toMatchObject({ status: 200, body: { applies: true, plan: "free", limit: 5, people: 1 } });
+  });
+
+  it("names the bots whose engine keeps a shell for a user, and nothing when there are none", async () => {
+    const bots = ["Grok desk"];
+    const { call } = await fixture({}, undefined, () => bots);
+    expect((await call("GET", "/api/people/plan")).body).toMatchObject({ shellBots: ["Grok desk"] });
+    bots.length = 0;
+    expect((await call("GET", "/api/people/plan")).body).not.toHaveProperty("shellBots");
   });
 
   const PRICE: PremiumPrice = { amount: 12345, currency: "IDR", interval: "month" };

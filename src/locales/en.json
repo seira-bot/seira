@@ -5098,6 +5098,7 @@
   "invite.copyAll": "Copy all links",
   "people.notHosted": "Email sign-in is not enabled on this server, so invite links will not work here; people connect with a pairing code from Remote access.",
   "people.portalSignIn": "On this installation people sign in through your organization's Admin, so invite links and pairing codes are not used here.",
+  "people.shellBots": "Users' conversations run without a shell on Claude Code, Codex and API models. These bots use another engine, so they can still run commands on this server for a user: {bots}. Move them to one of those engines, or invite only people you trust with them.",
   "people.mailThroughSeira.label": "Send sign-in codes by email through Seira",
   "people.mailThroughSeira.note": "Seira sees each address and code it sends, and does not keep them.",
   "people.notHostedSwitch": "Email sign-in is not enabled on this server, so invite links will not work here. Turn on the switch below, or let people connect with a pairing code from Remote access.",

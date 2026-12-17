@@ -57,6 +57,8 @@ export interface PeoplePlanStatus {
   upgradeUrl: string;
   /** On the free plan, when the Cloud site answers in time. Absent otherwise. */
   premiumPrice?: PremiumPrice;
+  /** Bots whose engine keeps a shell in a user's conversation on this self-hosted server. Absent when none. */
+  shellBots?: string[];
 }
 
 /** The most people one invite request may add. */

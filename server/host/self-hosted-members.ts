@@ -23,9 +23,11 @@ export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
   /** Their words stay in the conversation, so once a member wrote there, every later turn reads them as context. */
   const driven = (threadId: string): boolean =>
     deps.selfHosted && deps.shared() && (member(deps.starter(threadId)) || deps.writers(threadId).some(member));
+  /** Users sign in to this self-hosted server, so their conversations run without a shell where the engine can. */
+  const active = (): boolean => deps.selfHosted && deps.shared();
   /** The person sending this turn is a member: their first line in someone else's conversation is not written yet. */
   const sends = (person: string | undefined): boolean => deps.selfHosted && deps.shared() && member(person);
   /** A member's turn reaches only a conversation that is confined too (outside-lineage.ts mayReach). */
   const reads = (): boolean => true;
-  return { driven, sends, reads, member };
+  return { driven, sends, reads, member, active };
 }

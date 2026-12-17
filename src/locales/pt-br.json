@@ -4896,6 +4896,7 @@
   "invite.copyAll": "Copiar todos os links",
   "people.notHosted": "O login por e-mail não está ativado neste servidor, então os links de convite não funcionam aqui; as pessoas se conectam com um código de pareamento em Acesso remoto.",
   "people.portalSignIn": "Nesta instalação, as pessoas entram pelo Admin da sua organização, então links de convite e códigos de pareamento não são usados aqui.",
+  "people.shellBots": "As conversas dos usuários rodam sem shell no Claude Code, no Codex e nos modelos por API. Estes bots usam outro motor, então ainda podem rodar comandos neste servidor para um usuário: {bots}. Mude-os para um desses motores ou convide só pessoas em quem você confia com eles.",
   "people.mailThroughSeira.label": "Enviar códigos de login por e-mail pela Seira",
   "people.mailThroughSeira.note": "A Seira vê cada endereço e cada código que envia, e não os guarda.",
   "people.notHostedSwitch": "O login por e-mail não está ativado neste servidor, então os links de convite não funcionam aqui. Ative o interruptor abaixo, ou deixe as pessoas se conectarem com um código de pareamento em Acesso remoto.",
