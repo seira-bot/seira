@@ -45,15 +45,16 @@ Claude card.
 
 Use a new fixture with the fake Claude CLI.
 
-1. Open **Settings → AI → Providers → Add provider**.
-2. Search for `glm`.
-3. Select **Z.ai GLM Coding Plan** with the keyboard.
-4. Check that the password field has focus and **Save** is disabled.
-5. Enter a test key with an internal space. Check that the form rejects it.
-6. Enter `fixture-glm-key` and press Enter.
-7. Check that the response has status 201 and omits the key.
-8. Check the new connection for GLM-5.4, GLM-5.3 and GLM-5.3-Flash.
-9. Run the account API test to check the selected model and the separate Claude Code directory.
+1. Open **Settings → AI → Providers**.
+2. Select **Add provider**.
+3. Search for `glm`.
+4. Select **Z.ai GLM Coding Plan** with the keyboard.
+5. Check that the password field has focus and **Save** is disabled.
+6. Enter a test key with an internal space. Check that the form rejects it.
+7. Enter `fixture-glm-key`. Press Enter.
+8. Check that the response has status 201 and omits the key.
+9. Check the new connection for GLM-5.4, GLM-5.3 and GLM-5.3-Flash.
+10. Run the account API test to check the selected model and the separate Claude Code directory.
 
 | Skin | Search before | Search after | Form at 390 px |
 | --- | --- | --- | --- |

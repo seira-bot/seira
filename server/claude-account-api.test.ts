@@ -354,6 +354,7 @@ describe("Claude account HTTP API", () => {
     const plan = { preset: "zai-coding-plan", token: "fixture-glm-key" };
     for (const body of [
       { preset: plan.preset }, { ...plan, token: "  " }, { ...plan, token: "fixture-glm-key extra" },
+      { ...plan, preset: "other-preset" }, { ...plan, endpointPreset: plan.preset },
       { ...plan, baseUrl: "https://catalog-fixture.example/v1" }, { ...plan, model: "another-model" },
       { ...plan, displayName: "Other", baseUrl: "https://catalog-fixture.example/v1", model: "another-model" },
     ]) {
@@ -364,6 +365,35 @@ describe("Claude account HTTP API", () => {
     expect((await api("POST", "/api/instances/codex-endpoint", plan)).status).toBe(400);
     expect((await api("POST", "/api/instances/claude-endpoint", plan, { authorization: `Bearer ${clientToken}` })).status).toBe(403);
     expect(Object.keys(saved().instances)).toEqual(before);
+  });
+
+  it("keeps the GLM preset after a rename and key change and clears it when the address changes", async () => {
+    const preset = "zai-coding-plan";
+    const baseUrl = "https://api.z.ai/api/anthropic";
+    const created = await api("POST", "/api/instances/claude-endpoint", { preset, token: "fixture-plan-key" });
+    expect(created.status).toBe(201);
+    const id = created.body.instanceId as string;
+    const path = `/api/instances/${id}/claude-endpoint`;
+    const edit = async (fields: Record<string, string>) => {
+      const result = await api("PATCH", path, fields);
+      expect(result.status).toBe(200);
+      return result.body.instances.find((row: any) => row.instanceId === id).claudeEndpoint;
+    };
+
+    expect(await edit({ displayName: "Team GLM", baseUrl: `${baseUrl}/` })).toMatchObject({ preset, baseUrl });
+    const rotated = await edit({ token: "fixture-rotated-plan-key" });
+    expect(rotated).toMatchObject({ preset, baseUrl, tokenSaved: true });
+    expect(JSON.stringify(rotated)).not.toContain("fixture-rotated-plan-key");
+    expect(saved().instances[id]).toMatchObject({
+      displayName: "Team GLM", config: { endpointPreset: preset },
+      environment: { ANTHROPIC_API_KEY: "fixture-rotated-plan-key", ANTHROPIC_AUTH_TOKEN: "fixture-rotated-plan-key" },
+    });
+
+    expect(await edit({ baseUrl: "https://other.example", token: "fixture-other-key" })).not.toHaveProperty("preset");
+    expect(saved().instances[id].config).not.toHaveProperty("endpointPreset");
+    expect((await api("PATCH", path, { preset, displayName: "Other" })).status).toBe(400);
+    expect(await edit({ displayName: "Z.ai GLM Coding Plan", baseUrl, token: "fixture-custom-key" })).not.toHaveProperty("preset");
+    expect((await api("DELETE", `/api/instances/${id}`)).status).toBe(200);
   });
 
   it("runs the selected GLM model in a separate Claude Code profile with the plan key", async () => {
@@ -382,7 +412,7 @@ describe("Claude account HTTP API", () => {
     };
     expect(created.body.instances.find((row: any) => row.instanceId === id)).toMatchObject({
       displayName: "Z.ai GLM Coding Plan", driverKind: "claudeAgent", access: "custom",
-      claudeEndpoint: { baseUrl, models, tokenSaved: true }, models: { default: "glm-5.4" },
+      claudeEndpoint: { preset: plan.preset, baseUrl, models, tokenSaved: true }, models: { default: "glm-5.4" },
     });
     expect(JSON.stringify(created.body)).not.toContain(plan.token);
     expect(JSON.stringify((await api("GET", "/api/instances")).body)).not.toContain(plan.token);

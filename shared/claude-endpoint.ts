@@ -1,5 +1,7 @@
 /** A Claude custom endpoint as the engine list shows it: where it points and what it serves, never the token. */
 export interface ClaudeEndpointInfo {
+  /** The setup preset does not verify the key's billing plan. */
+  preset?: "zai-coding-plan";
   baseUrl: string;
   models: string[];
   tokenSaved: boolean;

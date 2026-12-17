@@ -466,7 +466,7 @@ function SimpleEngines({ rows, titleOf, accountsOf, isReady, renderEngine, more,
   const [opened, setOpened] = useState<string | null>(null);
   const [addingGlm, setAddingGlm] = useState(false);
   const canAddGlm = !accountsOnly && rows.some((instance) => accountGroupOf(instance) === "claude" && !instance.managed && !instance.policy)
-    && !rows.some((instance) => instance.claudeEndpoint && instance.displayName === "Z.ai GLM Coding Plan");
+    && !rows.some((instance) => instance.claudeEndpoint?.preset === "zai-coding-plan");
   // A hidden provider is gone from the instance list, so without these rows nothing in Settings brings it back.
   const allHidden = useHiddenProviders(), hidden = accountsOnly ? [] : allHidden;
   const featured = rows.filter((instance) => accountsOnly || isReady(instance) || instance.authentication !== undefined);

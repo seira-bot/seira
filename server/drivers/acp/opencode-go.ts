@@ -819,6 +819,7 @@ const ACCOUNT_ERROR_TEXT: ReadonlyArray<readonly [RegExp, AccountErrorCode]> = [
  * refusal holds that login's free models and leaves the account available. */
 const FREE_MODEL_LIMIT = /\bfree(?:UsageLimitError|\s+usage\s+limit)\b/iu;
 
+/** OpenCode reports a shared free allowance, a Go or Z.ai plan limit, or an account limit. */
 export function openCodeLimitFacts(text: string, model?: string, catalog?: ModelCatalog): { limit: "engine" | "model"; limitModels?: string[] } {
   const codingPlan = zaiPlanModel(model);
   if (codingPlan || !FREE_MODEL_LIMIT.test(text)) {

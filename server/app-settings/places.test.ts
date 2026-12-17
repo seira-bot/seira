@@ -21,6 +21,7 @@ describe("places", () => {
 
   it("find a place by the person's words", () => {
     expect(findPlaces("api key")[0]).toBe("Settings → AI → Other services. Id for show_place: keys.");
+    expect(findPlaces("glm")[0]).toBe("Settings → AI → Providers. Id for show_place: providers.");
     expect(findPlaces("pair my phone")[0]).toMatch(/^Settings → Phone & devices/);
     expect(findPlaces("connect gmail")[0]).toMatch(/^the Apps panel/);
     expect(findPlaces("zz")).toEqual([]);

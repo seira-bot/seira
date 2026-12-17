@@ -32,18 +32,20 @@ export const claudeEndpointSchema = z.object({
   smallFastModel: optionalModel.optional(),
 }).strict();
 
-const zaiCodingPlanSchema = z.object({
-  preset: z.literal("zai-coding-plan"),
-  token: token.refine((value) => !/\s/u.test(value)),
-}).strict().transform(({ token }) => ({
+const ZAI_CODING_PLAN = {
+  preset: "zai-coding-plan",
   displayName: "Z.ai GLM Coding Plan",
   baseUrl: "https://api.z.ai/api/anthropic",
-  token,
   model: "glm-5.4",
   opusModel: "glm-5.4",
   sonnetModel: "glm-5.3",
   haikuModel: "glm-5.3-flash",
-}));
+} as const;
+
+const zaiCodingPlanSchema = z.object({
+  preset: z.literal(ZAI_CODING_PLAN.preset),
+  token: token.refine((value) => !/\s/u.test(value)),
+}).strict().transform(({ token }) => ({ ...ZAI_CODING_PLAN, token }));
 
 export const createClaudeEndpointSchema = z.union([claudeEndpointSchema, zaiCodingPlanSchema]);
 
@@ -85,6 +87,8 @@ export function claudeEndpointInfo(entry: InstanceConfig): ClaudeEndpointInfo {
   const config = rawConfig(entry);
   const environment = entry.environment ?? {};
   return {
+    ...(config.endpointPreset === ZAI_CODING_PLAN.preset && environment.ANTHROPIC_BASE_URL === ZAI_CODING_PLAN.baseUrl
+      ? { preset: ZAI_CODING_PLAN.preset } : {}),
     baseUrl: environment.ANTHROPIC_BASE_URL ?? "",
     models: Array.isArray(config.endpointModels) ? [...config.endpointModels] : [],
     tokenSaved: Boolean(environment.ANTHROPIC_AUTH_TOKEN || environment.ANTHROPIC_API_KEY),
@@ -138,7 +142,7 @@ function inheritedCli(instances: InstanceConfigMap): string | undefined {
   return undefined;
 }
 
-export function newClaudeEndpoint(cfg: AppConfig, body: z.infer<typeof claudeEndpointSchema>) {
+export function newClaudeEndpoint(cfg: AppConfig, body: z.infer<typeof createClaudeEndpointSchema>) {
   const instances = persistableInstanceConfigs(cfg);
   const instanceId = `claude-${randomUUID()}`;
   const cli = inheritedCli(instances);
@@ -151,6 +155,7 @@ export function newClaudeEndpoint(cfg: AppConfig, body: z.infer<typeof claudeEnd
       ...(cli ? { cli } : {}),
       configDir: join(DATA_DIR, "providers", instanceId),
       requireApiKey: true,
+      ...("preset" in body ? { endpointPreset: body.preset } : {}),
       endpointModels: body.model ? endpointModels(body) : officialModels(false),
     },
     environment: endpointEnvironment(body.baseUrl, body.token, body),
@@ -168,10 +173,11 @@ export function updateClaudeEndpoint(cfg: AppConfig, instanceId: string, body: E
   if (!isClaudeEndpoint(entry)) throw new PublicError("This Claude instance is not a custom endpoint.", 400);
   const saved = claudeEndpointInfo(entry);
   if (!saved.baseUrl || !saved.models.length) throw new PublicError("This endpoint is missing its address or model. Remove it and add it again.", 409);
-  const address = body.baseUrl === undefined ? saved.baseUrl : endpointBaseUrl(body.baseUrl);
+  const address = endpointBaseUrl(body.baseUrl ?? saved.baseUrl);
   if (!address) throw new PublicError("Enter an http(s) base URL.", 400);
+  const addressChanged = address !== endpointBaseUrl(saved.baseUrl);
   // A saved token belongs to the address it was entered for.
-  if (body.token === undefined && address !== endpointBaseUrl(saved.baseUrl)) throw new PublicError("Enter the endpoint's token again for the new address.", 400);
+  if (body.token === undefined && addressChanged) throw new PublicError("Enter the endpoint's token again for the new address.", 400);
   const fields: EndpointFields = { baseUrl: address, model: body.model ?? entry.environment?.ANTHROPIC_MODEL };
   if (body.displayName !== undefined) fields.displayName = body.displayName;
   for (const [field, key] of TIERS) {
@@ -180,11 +186,13 @@ export function updateClaudeEndpoint(cfg: AppConfig, instanceId: string, body: E
   }
   const secret = body.token ?? entry.environment?.ANTHROPIC_AUTH_TOKEN ?? entry.environment?.ANTHROPIC_API_KEY;
   if (!secret) throw new PublicError("Enter the endpoint's token.", 400);
+  const config = { ...rawConfig(entry) };
+  if (addressChanged) delete config.endpointPreset;
   instances[instanceId] = {
     ...entry,
     ...(fields.displayName ? { displayName: fields.displayName } : {}),
     environment: endpointEnvironment(address, secret, fields),
-    config: { ...rawConfig(entry), endpointModels: fields.model && (body.model !== undefined || TIERS.some(([field]) => body[field] !== undefined)) ? endpointModels(fields) : saved.models },
+    config: { ...config, endpointModels: fields.model && (body.model !== undefined || TIERS.some(([field]) => body[field] !== undefined)) ? endpointModels(fields) : saved.models },
   };
   return { instances };
 }
