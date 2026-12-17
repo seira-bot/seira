@@ -850,8 +850,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   );
   const canSaveRun =
     skillAuthoringEnabled(state.config) && engineSupportsAgents && recordedRunCounts.passed > 0 && recordedRunCounts.running === 0 && recordedRunCounts.unverified === 0 && !bot.busy;
-  const [runDismissed, setRunDismissed] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const lastRunStep = recordedRun.at(-1);
   const showRunCard = useShowRunCard();
 
   const {
@@ -1185,6 +1183,19 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             />
           </PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
           {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
+          {advanced && !bot.busy && laterCount === 0 && showRunCard && showRun(recordedRun) && (
+            <VerifyCard
+              key={transcriptKey}
+              steps={recordedRun}
+              canSave={canSaveRun}
+              skill={runSkill(messages, recordedRun)}
+              onJump={(messageId) => dispatch({ type: "focusMessage", threadId: bot.threadId, messageId })}
+              onSave={() => {
+                appendComposerDraft(`bot:${bot.id}:${bot.threadId}`, skillPrompt(recordedRun, askText(messages)));
+                composerDockRef.current?.querySelector("textarea")?.focus();
+              }}
+            />
+          )}
           {laterCount > 0 && (
             <div className="flex justify-center">
               <button
@@ -1222,21 +1233,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} /><WhiteboardPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} />
 
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
-      {advanced && lastRunStep && showRun(recordedRun) && showRunCard && runDismissed.get(transcriptKey) !== lastRunStep.id && (
-        <div className="flex justify-end px-5 pb-2">
-          <VerifyCard
-            key={transcriptKey}
-            steps={recordedRun}
-            canSave={canSaveRun}
-            skill={runSkill(messages, recordedRun)}
-            onDismiss={() => setRunDismissed((current) => new Map(current).set(transcriptKey, lastRunStep.id))}
-            onSave={() => {
-              appendComposerDraft(`bot:${bot.id}:${bot.threadId}`, skillPrompt(recordedRun, askText(messages)));
-              composerDockRef.current?.querySelector("textarea")?.focus();
-            }}
-          />
-        </div>
-      )}
       {showJumpToLatest && (
         <div className="relative">
           <JumpToLatestButton onClick={jumpToLatest} className="pointer-events-auto bottom-2" />

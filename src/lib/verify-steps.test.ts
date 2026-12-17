@@ -9,6 +9,7 @@ import {
   parseControlCommand,
   parseRunCommand,
   runSteps,
+  unwrapShell,
   runSummary,
   showRun,
   skillPrompt,
@@ -141,6 +142,35 @@ describe("parseRunCommand", () => {
   });
 });
 
+describe("unwrapShell", () => {
+  it.each([
+    [`/bin/zsh -lc "ssh -o BatchMode=yes host ls"`, "ssh -o BatchMode=yes host ls"],
+    [`bash -c 'cd ~/work/app; git status'`, "cd ~/work/app; git status"],
+    [`sh -c "npm publish"`, "npm publish"],
+    [`/usr/bin/bash -l -c "git push origin main"`, "git push origin main"],
+    [`bash -lc "zsh -c 'npm publish'"`, "npm publish"],
+  ])("takes %s apart to %s", (command, inner) => {
+    expect(unwrapShell(command)).toBe(inner);
+  });
+
+  it.each([
+    "ssh host 'ls'",
+    "bash script.sh",
+    "zsh -l 'not a command flag'",
+    "git push origin main",
+  ])("leaves %s as it is", (command) => {
+    expect(unwrapShell(command)).toBe(command);
+  });
+
+  it("labels a wrapped command by the program inside, and skips a wrapped read", () => {
+    expect(parseRunCommand(`/bin/zsh -lc "ssh -o BatchMode=yes -o ConnectTimeout=5 host ls"`)?.label).toBe("ssh");
+    expect(parseRunCommand(`/bin/zsh -lc "git -C ~/work/app archive HEAD"`)?.label).toBe("git archive");
+    expect(parseRunCommand(`/bin/zsh -lc "pnpm control:seira doctor"`)).toEqual({ label: "doctor", verified: true, dryRun: false });
+    expect(parseRunCommand(`bash -lc "cat README.md"`)).toBeUndefined();
+    expect(parseRunCommand(`/bin/zsh -lc 'cd ~/work/app; pnpm run export'`)?.label).toBe("pnpm export");
+  });
+});
+
 describe("commandOf", () => {
   it("reads the summary and only the summary", () => {
     expect(commandOf(claude(DOCTOR))).toBe(DOCTOR);
@@ -242,6 +272,7 @@ describe("runSummary", () => {
     const steps = runSteps([claude(DOCTOR, true), claude(DOCTOR, true), codex(SEND, false), acp(PRESS), claude(PUSH, true)]);
     expect(runSummary(steps)).toEqual({
       total: 5, verified: 4, passed: 3, failed: 1, running: 0, unverified: 1, dryRuns: 0, label: "5 steps · 4 verified · 1 failed · 1 with no result",
+      rest: "5 steps · 4 verified · 1 with no result",
     });
     expect(runSummary(steps.slice(0, 1)).label).toBe("1 step · 1 verified");
     expect(runSummary(steps.slice(4)).label).toBe("1 step");
@@ -252,6 +283,7 @@ describe("runSummary", () => {
     const steps = runSteps([claude(`${DOCTOR} --dry-run`, true), claude(`${SEND} --dry-run`, false), claude(`${PRESS} --dry-run`)]);
     expect(runSummary(steps)).toEqual({
       total: 3, verified: 3, passed: 0, failed: 0, running: 0, unverified: 1, dryRuns: 2, label: "3 steps · 3 verified · 1 with no result · 2 dry runs",
+      rest: "3 steps · 3 verified · 1 with no result · 2 dry runs",
     });
     expect(runSummary(steps.slice(0, 1)).label).toBe("1 step · 1 verified · 1 dry run");
   });

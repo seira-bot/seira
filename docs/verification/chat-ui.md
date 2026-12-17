@@ -98,15 +98,16 @@ pointer targeting, not native OS wheel delivery.
 SEIRA_UI_E2E=1 pnpm exec vitest run scripts/testing/control-seira-ui.e2e.test.ts
 ```
 
-The asserted recipe now also covers the floating **This run** card with a
-successful, failed, and dry-run command. The card records every shell command
+The asserted recipe now also covers the **This run** line with a
+successful, failed, and dry-run command. Once the bot is done, the line sits under its reply in the transcript and records every shell command
 the bot ran in the current ask — the commands after the person's last message —
 and marks the ones that went through the control CLI **verified**; reads
 (`cat`, `git log`, `gh pr view`, a `curl` that only fetches) and computer-use
-are left out, and a run of one unverified command shows no card. Those tool
+are left out, and a run of one unverified command shows no line. A command wrapped in `sh -c`, `bash -lc` or `/bin/zsh -lc` is labelled by the program inside it. Those tool
 outcomes are **simulated provider events**, not executions of the commands
-written in the chips; the card's summary reads `3 steps · 3 verified · 1 failed
-· 1 dry run`. The recipe then presses **Save as skill**, which fills the
+written in the chips; the line reads `3 steps · 3 verified · 1 dry run` with a separate
+**1 failed** button, which lists the failed steps; picking one scrolls to it in the
+transcript and highlights it. The recipe then presses **Save as skill**, which fills the
 composer in one of two shapes. A run with a verified step opens with the
 trigger phrase (`Create a verification skill from the run below.`), then
 `Goal: hello` (the person's request), the rule not to re-run, and one line per
@@ -118,10 +119,9 @@ server (`server/skill-learn.ts`) expands a turn that opens with that sentence
 into the same skill-authoring turn as `/learn`, so nobody sees or types a slash
 command. In both shapes the caret is in the composer and no new user message
 was sent — the transcript still holds exactly one `StaticText "hello"`. The person adds any notes and
-sends as usual; the card never sends on its own. Separately, the recipe runs a
+sends as usual; the line never sends on its own. Separately, the recipe runs a
 real fixture health check and verifies that clicking a deliberately missing
-control fails. The card remains collapsible; the old execution timeline is no
-longer shown above chat.
+control fails.
 
 For activity detail, click **More → Inspector → Run Log**. It shows the selected
 conversation's recorded commands, statuses and timestamps; command previews

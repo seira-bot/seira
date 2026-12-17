@@ -85,7 +85,6 @@ const saveable = (): void => {
   fixture.state = { instances: [agentsEngine], config: { features: { skillAuthoring: true, showToolCalls: false } } as AppState["config"] };
 };
 const CARD = `aria-label="${t("chat.verify.aria")}"`;
-const TAG = `>${t("chat.verify.verifiedTag")}<`;
 const render = (messages: Message[]) => renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, messages } }));
 const draft = (): string => fixture.appendComposerDraft.mock.calls[0]![1] as string;
 
@@ -110,25 +109,31 @@ describe("The run card in the chat pane", () => {
     expect(markup).not.toContain(`aria-label="${t("chat.editMessage")}"`);
   });
 
-  it("appears once the bot runs a control CLI, with the run as a checklist and its verified steps tagged", () => {
+  it("appears in the transcript once the bot runs a control CLI, summing up the run with its failed count apart", () => {
     const markup = render(run);
     expect(markup).toContain(CARD);
-    expect(markup).toContain('class="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock"');
-    expect(markup).toContain(`>${t("chat.verify.title")}<`);
-    expect(markup).toContain("2 steps · 2 verified · 1 failed");
-    expect(markup).not.toContain("Execution timeline");
-    expect(markup).toContain(">doctor<");
-    expect(markup).toContain(">send<");
-    expect(markup.match(new RegExp(TAG, "g"))).toHaveLength(2);
-    expect(markup).not.toContain(">git status<");
-    expect(markup).not.toContain(">cat<");
+    expect(markup.indexOf(CARD)).toBeLessThan(markup.indexOf("chat-column-dock"));
+    expect(markup).toContain(">2 steps · 2 verified<");
+    expect(markup).toContain(`>${t("chat.verify.failed", { count: 1 })}<`);
+    expect(fixture.verify?.steps.map((step) => step.label)).toEqual(["doctor", "send"]);
     expect(markup).not.toContain(t("chat.verify.save"));
+  });
+
+  it("jumps to a failed step through the transcript's focus, which opens its activity group", () => {
+    render(run);
+    fixture.verify!.onJump("c2");
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "focusMessage", threadId: "t1", messageId: "c2" });
+  });
+
+  it("waits until the bot is done, so it does not come back with every new command", () => {
+    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: true, messages: run } }));
+    expect(markup).not.toContain(CARD);
   });
 
   it("withholds Save when skill authoring is switched off in Settings", () => {
     fixture.state = { instances: [agentsEngine], config: { features: { skillAuthoring: false, showToolCalls: false } } as AppState["config"] };
     const markup = render(run);
-    expect(markup).toContain(">doctor<");
+    expect(markup).toContain(CARD);
     expect(markup).not.toContain(t("chat.verify.save"));
   });
 
@@ -136,7 +141,7 @@ describe("The run card in the chat pane", () => {
     saveable();
     const markup = render(run);
     expect(markup).toContain(t("chat.verify.save"));
-    expect(markup).toContain(t("chat.verify.saveHint"));
+    expect(markup).toContain(`title="${t("chat.verify.saveHint")}"`);
     expect(fixture.verify?.canSave).toBe(true);
 
     fixture.verify!.onSave();
@@ -150,11 +155,8 @@ describe("The run card in the chat pane", () => {
     saveable();
     const markup = render(release);
     expect(markup).toContain(CARD);
-    expect(markup).toContain(`>${t("chat.verify.title")}<`);
-    expect(markup).toContain("2 steps · 1 failed");
-    expect(markup).toContain(">git push<");
-    expect(markup).toContain(">npm publish<");
-    expect(markup).not.toContain(TAG);
+    expect(markup).toContain(">2 steps<");
+    expect(fixture.verify?.steps.map((step) => step.label)).toEqual(["git push", "npm publish"]);
 
     fixture.verify!.onSave();
     expect(draft().startsWith(`${SAVE_RUN_AS_SKILL_LINE}\nGoal: publish the release\n`)).toBe(true);
@@ -180,12 +182,10 @@ describe("The run card in the chat pane", () => {
     fixture.showRunCard = false;
     const markup = render(run);
     expect(markup).not.toContain(CARD);
-    expect(markup).toContain('class="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock"');
   });
 
   it("shows the card by default", () => {
     const markup = render(run);
     expect(markup).toContain(CARD);
-    expect(markup).toContain(`>${t("chat.verify.title")}<`);
   });
 });

@@ -170,12 +170,27 @@ function labelOf(argv: string[]): string {
   return subcommand ? `${program} ${subcommand}` : program;
 }
 
-export function parseRunCommand(command: string): { label: string; verified: boolean; dryRun: boolean } | undefined {
+const SHELL_WRAPPER = /^\s*(?:\S*[\\/])?(?:ba|z|da|k)?sh\s+((?:-[A-Za-z]+\s+)*)(['"])([\s\S]*)\2\s*$/;
+
+/** The command inside `sh -c "…"`, `bash -lc '…'` or `/bin/zsh -lc "…"`, which engines wrap around what the bot ran. */
+export function unwrapShell(command: string): string {
+  let current = command;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const match = SHELL_WRAPPER.exec(current);
+    if (!match || !/^-[A-Za-z]*c[A-Za-z]*$/.test(match[1].trim().split(/\s+/).at(-1) ?? "")) break;
+    current = match[3].trim();
+  }
+  return current;
+}
+
+export function parseRunCommand(raw: string): { label: string; verified: boolean; dryRun: boolean } | undefined {
+  const command = unwrapShell(raw);
   const control = parseControlCommand(command);
   if (control) return { label: control.subcommand, verified: true, dryRun: control.dryRun };
   for (const segment of command.split(SEGMENT)) {
     const argv = strip(segment.split(/\s+/).filter(Boolean), false);
-    if (isRead(strip(argv, true))) continue;
+    const runsScript = PACKAGE_RUNNER.has(basenameOf(argv[0] ?? "")) && argv[1] === "run";
+    if (!runsScript && isRead(strip(argv, true))) continue;
     return { label: labelOf(argv), verified: false, dryRun: DRY_RUN.test(segment) };
   }
   return undefined;
@@ -224,6 +239,8 @@ export function runSummary(steps: RunStep[]): {
   unverified: number;
   dryRuns: number;
   label: string;
+  /** The label without its failed count, for a view that shows that count as its own control. */
+  rest: string;
 } {
   const counts = { total: steps.length, verified: 0, passed: 0, failed: 0, running: 0, unverified: 0, dryRuns: 0 };
   for (const step of steps) {
@@ -231,15 +248,17 @@ export function runSummary(steps: RunStep[]): {
     if (step.dryRun && ["passed", "failed"].includes(step.status)) counts.dryRuns += 1;
     else counts[step.status] += 1;
   }
-  const label = [
+  const parts = [
     counts.total === 1 ? t("chat.verify.stepsOne") : t("chat.verify.stepsMany", { count: counts.total }),
     counts.verified > 0 && t("chat.verify.verifiedCount", { count: counts.verified }),
     counts.failed > 0 && t("chat.verify.failed", { count: counts.failed }),
     counts.running > 0 && t("chat.verify.running", { count: counts.running }),
     counts.unverified > 0 && t("chat.verify.unverified", { count: counts.unverified }),
     counts.dryRuns === 1 ? t("chat.verify.dryRunOne") : counts.dryRuns > 1 && t("chat.verify.dryRunMany", { count: counts.dryRuns }),
-  ].filter(Boolean).join(" · ");
-  return { ...counts, label };
+  ];
+  const label = parts.filter(Boolean).join(" · ");
+  const rest = parts.filter((part, index) => part && index !== 2).join(" · ");
+  return { ...counts, label, rest };
 }
 /** @deprecated Use runSummary. */
 export const verifySummary = runSummary;
