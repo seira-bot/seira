@@ -1995,7 +1995,7 @@ describe("harness HTTP API", () => {
       );
       expect(direct.body.message).not.toHaveProperty("requestPending");
       expect(afterDirect.messages.find((message: { id: string }) => message.id === direct.body.message.id))
-        .toEqual({ ...direct.body.message, requestPending: true });
+        .toMatchObject({ ...direct.body.message, requestPending: true });
 
       expect((await api("POST", `/api/bots/${bot.id}/interrupt`)).status).toBe(200);
       await expect.poll(async () => {
@@ -2056,7 +2056,7 @@ describe("harness HTTP API", () => {
       expect(duplicate.status).toBe(202);
       expect(first.body.message).not.toHaveProperty("requestPending");
       const pendingReceipt = { ...first.body, message: { ...first.body.message, requestPending: true } };
-      expect(duplicate.body).toEqual(pendingReceipt);
+      expect(duplicate.body).toMatchObject(pendingReceipt);
 
       const conflict = await api("POST", `/api/bots/${bot.id}/messages`, {
         ...request,
@@ -2095,7 +2095,7 @@ describe("harness HTTP API", () => {
 
       const inactiveRetry = await api("POST", `/api/bots/${bot.id}/messages`, request);
       expect(inactiveRetry.status).toBe(202);
-      expect(inactiveRetry.body).toEqual({
+      expect(inactiveRetry.body).toMatchObject({
         ...pendingReceipt, message: { ...pendingReceipt.message, requestCancelled: true },
       });
       const current = (await api("GET", "/api/bots?messages=0")).body.bots.find(

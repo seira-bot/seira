@@ -600,7 +600,7 @@ import { routeBackedRegistry } from "./app-settings/registry.ts";
 import { createTrustAnswers } from "./host/trust-answers.ts";
 import { createInternalThreadRoutes } from "./routes/internal-threads.ts";
 import { createTodosRuntime } from "./todo-runner.ts"; import { createTodoReads } from "./host/todo-reads.ts"; import { todoVisible, type TodoPerson, type TodoRecord } from "./todos.ts"; import type { BotAccessLevel } from "../shared/bot-access.ts"; import { ownerMayHand } from "./host/personal-reach.ts"; import { defaultBotPerson } from "../shared/default-bot.ts"; import { TodoError, type TodoRoutines } from "./host/todos-host.ts"; import { createTodoRoutes } from "./routes/todos.ts"; import { createInternalTodoRoutes } from "./routes/internal-todos.ts";
-import { PendingSuggestedReplies, personStartedTurn } from "./suggested-replies-pending.ts";
+import { PendingSuggestedReplies, personStartedTurn } from "./suggested-replies-pending.ts"; import { createBotTaskMarksHost } from "./host/bot-task-marks-host.ts";
 import { offerTaskSuggestions, TaskSuggestionTurns } from "./task-suggestions.ts"; import { createTaskSuggestionRoutes } from "./routes/task-suggestions.ts";
 import { createBrowserEvidenceRoutes } from "./routes/browser-evidence.ts";
 import { createSignInCardRoutes } from "./routes/sign-in-cards.ts";
@@ -5411,6 +5411,7 @@ bus.subscribe((event: RuntimeEvent) => {
 // `pin` keeps a sibling thread's snapshot in the same folder from reclaiming the commit mid-turn.
 const turnStartedAt = new Map<string, number>();
 const suggestedReplies = new PendingSuggestedReplies();
+const { marks: botTaskMarks, personTaskLine, awaitsTeammate, markTaskByBot } = createBotTaskMarksHost({ store, coordinator, request: (threadId) => directRequestOwners.get(threadId), generation: (threadId) => directTurnGenerationByThread.get(threadId) });
 const taskCardTurns = new TaskSuggestionTurns();
 const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: string; pin: string }>();
 // Not every driver stamps every item with a turnId (some ACP agents), so unstamped rows go to the thread's live turn.
@@ -6207,6 +6208,7 @@ bus.subscribe((event: RuntimeEvent) => {
   switch (event.type) {
     case "turn.started":
       turnStartedAt.set(event.threadId, Date.now()); suggestedReplies.clear(event.threadId); taskCardTurns.clear(event.threadId);
+      if (bot) { const line = personTaskLine(event.threadId); if (line) botTaskMarks.turnStarted(event.threadId, line, bot); }
       // A stop that never saw its turn.completed must not pass for this turn.
       stoppedTurns.delete(event.threadId); personStops.turnStarted(event.threadId, event.turnId);
       break;
@@ -6410,6 +6412,7 @@ bus.subscribe((event: RuntimeEvent) => {
         if (card && !card.answered) {
           if (bot) store.setTaskActivity(bot.id, event.threadId, "waiting-on-you");
           else if (asker.busy) store.setActivity(asker.id, "waiting-on-you");
+          if (bot && !permission && asker.id === bot.id) { const line = personTaskLine(event.threadId); if (line) botTaskMarks.chose(event.threadId, line, bot, "unsure"); }
           if (event.requestId) askCards.showWaitingOnPersonChip(event.threadId, event.requestId, asker, permission ? "approval" : "answer");
           const notificationBot = (routineRun && routineSourceOwner(routineRun)?.bot) || asker;
           const notificationThread = (routineRun && routineSourceThread(routineRun)) || event.threadId;
@@ -6427,6 +6430,7 @@ bus.subscribe((event: RuntimeEvent) => {
     case "request.resolved": {
       if (event.requestId) pendingCommandRules.delete(`${event.threadId}:${event.requestId}`);
       if (event.requestId) askCards.settleWaitingOnPersonChips(event.threadId, event);
+      if (bot) { const line = personTaskLine(event.threadId); if (line) botTaskMarks.answered(event.threadId, line, bot); }
       const waiting = bot ?? (speaker ? store.bot(speaker.botId) : undefined);
       if (bot && turnWaitedOnPerson(store.taskByThread(bot.id, event.threadId))) {
         store.setTaskActivity(bot.id, event.threadId, "working");
@@ -6491,6 +6495,7 @@ bus.subscribe((event: RuntimeEvent) => {
       landParkedFiles(); if (contextFullStop(event.stopReason)) contextFull.mark(event.threadId);
       taskCardTurns.clear(event.threadId);
       const offered = suggestedReplies.take(event.threadId, directTurnGenerationByThread.get(event.threadId), directRequestOwners.get(event.threadId));
+      if (bot && !internal) { const line = personTaskLine(event.threadId, { stopped: true }); if (line) botTaskMarks.turnEnded(event.threadId, line, bot, { ok: event.ok, stopped, continues: awaitsTeammate(event.threadId) }); }
       if (completedTurnId) {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
         if (terminal) store.patchMessage(event.threadId, terminal.id, { turnSucceeded: event.ok });
@@ -13148,6 +13153,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudLendingView(internalCapability) ? cloudOwnerOnlyThread(id) : memberTurns.readable(internalCapability.threadId)(id)),
         threadBusy, queuedThreadPosition, queuedReason: queuedStatus, readBody: readInternalBody,
         suggestedReplies: { offer: (threadId, raw) => suggestedReplies.offer(threadId, internalCapability.generation, directRequestOwners.get(threadId), raw) },
+        taskMark: { mark: (threadId, raw) => markTaskByBot(internalSender, threadId, internalCapability.generation, raw) },
       }), createToolTimingRoute(usageTrace, internalCapability.threadId)], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/attach-file") {
         const from = internalSender;
