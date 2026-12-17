@@ -171,6 +171,7 @@ async function main() {
         { id: "free_space", name: "Free space", tokens: 9500, color: "promptBorder", kind: "free" },
       ],
       totalTokens: 500, maxTokens: 10000, isAutoCompactEnabled: false,
+      messageBreakdown: { toolCallTokens: 50, toolResultTokens: 100, attachmentTokens: 0, assistantMessageTokens: 250, userMessageTokens: 100 },
     }),
     FAKE_CLAUDE_TOOL_ROUTES: toolRoutes,
     SEIRA_WEBHOOK_PORT: String(base + 1),
@@ -449,12 +450,15 @@ async function captureContext() {
   const current = await turn("second turn", second.body.token, first.leafId);
   const before = await page();
   const stale = await post("start-fresh", { leafId: first.leafId });
-  if (stale.status !== 409 || stale.body.errorKey !== "serverError.chat.staleFresh"
-    || JSON.stringify(await page()) !== JSON.stringify(before)) throw new Error("old confirmation changed the conversation");
+  if (stale.status !== 409 || stale.body.errorKey !== "serverError.chat.staleFresh") throw new Error("expected a stale confirmation error");
+  if (JSON.stringify(await page()) !== JSON.stringify(before)) throw new Error("old confirmation changed the conversation");
   const fresh = await post("start-fresh", { leafId: current.leafId });
   if (fresh.status !== 200 || !fresh.body.ok || fresh.body.threadId !== threadId) throw new Error("fresh confirmation failed");
+  const dividers = (await page()).filter((message) => message.compaction?.fresh);
+  if (dividers.length !== 1) throw new Error("expected one fresh divider");
   const pin = pinRun();
-  write("context", pin(current));
+  const ids = pin({ threadId: current.threadId, leafId: current.leafId });
+  write("context", { ...ids, breakdown: current.breakdown });
   write("start-fresh-stale", { status: stale.status, errorKey: stale.body.errorKey });
   write("start-fresh", pin({ ok: fresh.body.ok, threadId: fresh.body.threadId }));
 }
