@@ -93,10 +93,14 @@ describe("prefixes in the palette", () => {
     expect(rowIds()[0]).toBe("setting:pair");
   });
 
-  it("do not search the messages on the server", async () => {
+  it("search the messages on the server for the full query only once text follows the prefix", async () => {
+    const searches = () => fixture.api.mock.calls.map(([path]) => String(path)).filter((path) => path.startsWith("/api/search"));
+    type("@");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+    expect(searches()).toEqual([]);
     type("@meti");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
-    expect(fixture.api.mock.calls.some(([path]) => String(path).startsWith("/api/search"))).toBe(false);
+    expect(searches()).toEqual([`/api/search?q=${encodeURIComponent("@meti")}&limit=12`]);
   });
 
   it("lists the open bot's enabled skills with /, and picking one opens a new thread with the skill in the message box, unsent", async () => {
