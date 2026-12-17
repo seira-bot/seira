@@ -52,7 +52,12 @@ export function useTrace(id: string, at?: number): { detail: TraceDetail | null;
 }
 
 export function TraceView({ id, at, actions }: { id: string; at?: number; actions?: ReactNode }) {
-  const { detail, error, now } = useTrace(id, at);
+  return <LoadedTrace trace={useTrace(id, at)} actions={actions} />;
+}
+
+/** A trace that `useTrace` loads: the waterfall, or a line while it loads or when it could not. */
+export function LoadedTrace({ trace, actions }: { trace: ReturnType<typeof useTrace>; actions?: ReactNode }) {
+  const { detail, error, now } = trace;
   if (detail) return <TraceWaterfall detail={detail} now={now} actions={actions} />;
   const missing = error !== null && /no such trace|404/i.test(error);
   return (

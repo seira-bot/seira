@@ -342,6 +342,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Overview: plan limits and past weeks, totals against the days before, what stands out, runs that need a look and why, tokens per day, who started it, 12 months, caps, budget. Details: where it went, top chats, every run's trace, CSV.",
   },
   {
+    id: "run-review",
+    name: "Review wasteful runs",
+    place: "Settings → You and your bots → Run reviews, for the owner in Advanced mode; then Review & improve in the sheet of a run in Spending's Needs a look",
+    does: "Off by default. On, a run that needs a look offers Review & improve: a message you can change, for a bot you pick, sent only when you press Send, to a new chat in Ask, so each change it proposes waits for you.",
+  },
+  {
     id: "machine-budget",
     name: "Heavy work and team size on this computer",
     place: "a bot's own work; Settings → You and your bots → Limits (Advanced or Panel); the new bot dialog; the team suggestion card",

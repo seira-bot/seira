@@ -20,6 +20,7 @@ import { CustomDomainSettings } from "../../CustomDomainSettings";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import { DecisionModelSettings } from "../../DecisionModelSettings";
 import { DisplayNameSetting } from "../../DisplayNameSetting";
+import { RunReviewSection } from "../RunReviewSection";
 import { YourRhythmSection } from "../YourRhythmSection";
 import { PasskeysSetting } from "../../PasskeysSetting";
 import { DefaultBotSidebarRow } from "../../DefaultBotControls";
@@ -217,6 +218,7 @@ export function BotsPage() {
       </div>
     </SettingsGroup>
     <YourRhythmSection />
+    <AdvancedSection anchor="run-review"><RunReviewSection /></AdvancedSection>
     <SettingsGroup label={t("settings.bots.newBots")} block="new-bots">
       <SettingsRows><NewBotEffortRow /><DefaultBotSettings simple /></SettingsRows>
     </SettingsGroup>

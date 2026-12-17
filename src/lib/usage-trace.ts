@@ -8,7 +8,7 @@ import type {
   TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceStep, TraceTokens, TraceTool, TraceTurn,
 } from "../../shared/usage-trace.ts";
 import type { UsageActivity } from "../../shared/usage-activity.ts";
-import type { UsageFlags } from "../../shared/usage-flags.ts";
+import type { RunReviewSettings, UsageFlags } from "../../shared/usage-flags.ts";
 import type { PlanHistory } from "../../shared/plan-usage-history.ts";
 
 export type UsagePeriod = "today" | "week" | "month" | "lastMonth" | "days30";
@@ -74,6 +74,15 @@ export function fetchActivity(range: { from: string; to: string }): Promise<Usag
 /** The period's runs that fixed rules flag, against each bot's usual run. */
 export function fetchFlags(range: { from: string; to: string }): Promise<UsageFlags> {
   return api(`/api/usage/flags?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
+}
+
+/** The owner's "Review wasteful runs"; it rejects for anyone else. */
+export function fetchRunReview(): Promise<RunReviewSettings> {
+  return api("/api/usage/review");
+}
+
+export function saveRunReview(patch: Partial<RunReviewSettings>): Promise<RunReviewSettings> {
+  return api("/api/usage/review", { method: "PUT", body: JSON.stringify(patch) });
 }
 
 /** The 51 full weeks before this one and this week so far, as the year view shows them: Sunday to Saturday columns. */
@@ -296,6 +305,17 @@ export function traceBadges(turns: readonly TraceTurn[], now: number): { slowest
   const slowest = leaves.reduce<(typeof all)[number] | undefined>((best, entry) => entry.ms > (best?.ms ?? 0) ? entry : best, undefined);
   const costliest = all.reduce<(typeof all)[number] | undefined>((best, entry) => (entry.cost ?? 0) > (best?.cost ?? 0) ? entry : best, undefined);
   return { ...(slowest ? { slowest: slowest.node.id } : {}), ...(costliest ? { costliest: costliest.node.id } : {}) };
+}
+
+/** A run's failed tool calls in the order they ran: what each did, and its error as the trace keeps it. */
+export function failedTools(turns: readonly TraceTurn[]): Array<{ label: string; error?: string }> {
+  const failed: Array<{ label: string; error?: string }> = [];
+  const visit = (node: TraceNode) => {
+    if (node.kind === "tool" && node.status === "error") failed.push({ label: toolLabel(node), ...(node.error ? { error: node.error } : {}) });
+    if (node.kind === "turn" || node.kind === "group") node.children.forEach(visit);
+  };
+  turns.forEach(visit);
+  return failed;
 }
 
 export function threadsOf(turns: readonly TraceTurn[]): Set<string> {

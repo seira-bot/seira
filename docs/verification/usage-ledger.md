@@ -36,7 +36,10 @@ look (`GET /api/usage/flags`: too long or token-heavy against the bot's median
 run of the last 30 days once it has 10, many tool errors, little from the
 cache, an almost full context; the thresholds are `FLAG_RULES` in
 `shared/usage-flags.ts`; a run opens a sheet with why, its trace and **View
-chat**), tokens per day by
+chat**; when the owner turned on Settings → You and your bots → Run reviews,
+`GET/PUT /api/usage/review`, kept in `<data>/run-review.json`, the sheet also
+offers **Review & improve**: a message drafted from the flags and failed steps
+that starts a new chat in Ask only on Send), tokens per day by
 model, who started the work (`groupBy=source`: a teammate's turn counts under
 the person or routine above it), the last 12 months, then caps and budget.
 **Details** shows where the money went by bot and by model (with a switch for
@@ -135,6 +138,18 @@ These cover month files and 0600 modes, torn lines, clamped tokens, a blocked
 directory never failing the turn, range parsing, every grouping, spreadsheet
 formula neutralisation in the CSV, the localized person labels, and the admin
 scope on both routes.
+
+```sh
+pnpm exec vitest run server/usage-flags.test.ts server/run-review.test.ts src/components/UsageSection.tabs.dom.test.ts src/components/settings/RunReviewSection.dom.test.ts
+```
+
+These cover the flag rules against a bot's usual run, the owner-only run review
+settings and their checks, and Review & improve: the drafted message, the bot
+picker, and the new chat in Ask that continues the run's chat when the run's
+own bot reviews. A `control-seira` fixture runs headless, where no browser is
+the owner, so `GET /api/usage/review` answers 403 there. To look at the button
+in a fixture's preview, answer that route with `{"on":true,"writer":null}`
+from a Playwright route; **Send** then creates the chat on the real fixture.
 
 ## Gotchas
 

@@ -55,6 +55,7 @@ export const SETTINGS_PLACES = [
   {"id":"about-you","path":"Settings → You and your bots → About you","words":["name","my name","photo","avatar","picture","profile","profile picture","about me","rules","rules for every bot"],"advanced":true},
   {"id":"away-emails","path":"Settings → You and your bots → About you → Email me when I'm away","words":["away","emails","email me"],"advanced":true},
   {"id":"your-rhythm","path":"Settings → You and your bots → Your rhythm","words":["rhythm","my rhythm","forget my rhythm","morning brief","brief time","when i am here","active hours","heat map","first here","last here","meetings"],"advanced":true},
+  {"id":"run-review","path":"Settings → You and your bots → Run reviews","words":["review wasteful runs","review and improve","wasteful","needs a look","review written by","improve runs"],"advanced":true,"only":"the owner"},
   {"id":"new-bots","path":"Settings → You and your bots → New bots","words":["defaults","effort","reasoning","preset","share as preset"],"advanced":true},
   {"id":"limits","path":"Settings → You and your bots → Limits","words":["limits","timeout","tool time limit","memory for bots","bot memory","memory limit","ram","keep warm"],"advanced":true,"only":"personal places and places where you are a team admin"},
   {"id":"parallel","path":"Settings → You and your bots → Limits → Parallel threads","words":["parallel threads","parallel","threads","concurrency"],"advanced":true,"only":"personal places and places where you are a team admin"},

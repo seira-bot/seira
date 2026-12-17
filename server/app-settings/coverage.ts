@@ -87,6 +87,7 @@ export const PLACE_EXCLUSIONS: Record<string, string> = {
   "wake-automations": "The desktop app keeps this computer awake for automations, from the person's own click.",
   "away-emails": "These emails exist only on a Team Cloud, where a bot does not change settings.",
   "your-rhythm": "It only shows what Seira learned of when the person is around, and only the person may erase it; bots read it with person_rhythm.",
+  "run-review": "Only the owner chooses whether bots are asked to review their own runs and who writes the review.",
   spending: "A spending limit is set only by the owner, so a bot cannot lift it.",
   "grok-move": FILES,
   "ai-apps": FILES,

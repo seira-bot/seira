@@ -36,6 +36,7 @@ const ROW_ONLY: Partial<Record<string, string>> = {
   emails: "the desktop app when it offers email preferences",
   together: "the desktop app where both places are available. Turn this on from This computer",
   "this-week": "the desktop app when your plan shows weekly usage",
+  "run-review": "the owner",
 };
 const SEEN_ON: Record<string, string> = {
   elsewhere: "a self-hosted server, for admins", here: "the desktop app, on this computer's own page", "here,elsewhere": "the desktop app", "elsewhere,browser": "a Cloud's or server's own page", browser: "Seira in a browser",

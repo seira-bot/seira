@@ -1,21 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { activeLocale, documentLanguage, t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { formatTokens } from "@/lib/usage";
-import { currentBotName, fetchFlags, formatCost, formatDuration, runStartedLabel, runTitle } from "@/lib/usage-trace";
+import { currentBotName, failedTools, fetchFlags, fetchRunReview, formatCost, formatDuration, runStartedLabel, runTitle } from "@/lib/usage-trace";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { openThread } from "@/state/thread-navigation";
-import { useStore } from "@/state/store";
+import { api, useStore, type Bot } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
-import { FLAG_RULES, type FlaggedRun, type UsageFlag, type UsageFlags } from "../../../shared/usage-flags";
+import { FLAG_RULES, type FlaggedRun, type RunReviewSettings, type UsageFlag, type UsageFlags } from "../../../shared/usage-flags";
 import { BotAvatar } from "../Avatar";
 import { Layer } from "../Layer";
+import { Select } from "../Select";
 import { SettingsGroup, SettingsRows } from "../SettingsPrimitives";
-import { TraceView } from "./TraceView";
+import { LoadedTrace, useTrace } from "./TraceView";
 
 const SHOWN = 5;
+const FAILED_SHOWN = 5;
 
 const times = (value: number) => value.toLocaleString(documentLanguage(activeLocale()), { maximumFractionDigits: 1 });
 const percent = (share: number) => String(Math.round(share * 100));
@@ -93,12 +95,91 @@ function FlagRow({ run, onOpen }: { run: FlaggedRun; onOpen: () => void }) {
   );
 }
 
-/** One flagged run beside the page: why it stands out, where its time went and what failed, and the way to its chat. */
-export function FlagSheet({ run, onClose }: { run: FlaggedRun; onClose: () => void }) {
+/** What the review asks, from what the sheet shows: the flags with their numbers, then the failed steps. */
+export function reviewPrompt(run: FlaggedRun, names: { title: string; bot: string }, own: boolean, failed: ReadonlyArray<{ label: string; error?: string }>): string {
+  const date = runStartedLabel(run.startedAt);
+  const lines = [
+    own ? t("runReview.prompt.own", { title: names.title, date }) : t("runReview.prompt.other", { title: names.title, bot: names.bot, date }),
+    ...run.flags.map((flag) => { const reason = flagReason(flag); return `- ${reason.title}: ${reason.detail}`; }),
+  ];
+  if (failed.length) lines.push("", t("runReview.prompt.failed"), ...failed.slice(0, FAILED_SHOWN).map((step) => `- ${step.label}${step.error ? `: ${step.error}` : ""}`));
+  lines.push("", t("runReview.prompt.ask"));
+  return lines.join("\n");
+}
+
+/** The review before it is sent: who writes it and the message, which the person can change. Send starts a new chat in
+ * Ask, continuing the run's chat when the run's own bot reviews it. */
+function ReviewView({ run, names, writer, failed, onBack, onSent }: {
+  run: FlaggedRun; names: { title: string; bot: string }; writer: string | null; failed: ReadonlyArray<{ label: string; error?: string }>;
+  onBack: () => void; onSent: () => void;
+}) {
+  const { state, dispatch } = useStore();
+  const store = useStoreRef();
+  const bots = state.bots.filter((bot) => !bot.hidden);
+  const [botId, setBotId] = useState(() => (bots.find((bot) => bot.id === (writer ?? run.botId)) ?? bots.find((bot) => bot.id === run.botId) ?? bots[0])?.id ?? "");
+  const own = botId === run.botId;
+  const [edited, setEdited] = useState<string | null>(null);
+  const text = edited ?? reviewPrompt(run, names, own, failed);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const bot = bots.find((candidate) => candidate.id === botId);
+  const continues = own && Boolean(bot && (bot.threadId === run.threadId || bot.tasks?.some((task) => task.threadId === run.threadId)));
+  const send = async () => {
+    if (!bot || !text.trim()) return;
+    setSending(true);
+    setError(null);
+    try {
+      const made = await api<{ bot: Bot; task: { threadId: string } }>(`/api/bots/${bot.id}/tasks`, { method: "POST", body: JSON.stringify({
+        approvalMode: "ask", title: t("runReview.chatTitle", { title: names.title }), ...(continues ? { continueFrom: run.threadId } : {}),
+      }) });
+      onSent();
+      if (store.state().appSettingsOpen) dispatch({ type: "toggleAppSettings", open: false });
+      dispatch({ type: "taskSwitched", bot: made.bot });
+      dispatch({ type: "select", id: bot.id });
+      dispatch({ type: "send", botId: bot.id, text: text.trim(), threadId: made.task.threadId });
+    } catch (cause) {
+      setSending(false);
+      setError(t("runReview.failed", { error: cause instanceof Error ? cause.message : String(cause) }));
+    }
+  };
+  return <>
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4" data-run-review="">
+      <h3 className="text-[15px] font-semibold text-ink">{t("runReview.open")}</h3>
+      <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink-secondary">
+        {t("runReview.bot")}
+        <Select value={botId} onChange={(event) => setBotId(event.target.value)} data-run-review-bot="">
+          {bots.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
+        </Select>
+      </label>
+      <label className="flex min-h-0 flex-1 flex-col gap-1.5 text-[13px] font-medium text-ink-secondary">
+        {t("runReview.message")}
+        <textarea value={text} rows={14} data-run-review-text="" onChange={(event) => setEdited(event.target.value)}
+          className="min-h-48 w-full flex-1 resize-y rounded-xl border border-hairline bg-inset p-3 text-[13px] font-normal leading-5 text-ink outline-none focus:border-focus" />
+      </label>
+      <p className="text-[12px] leading-4 text-ink-tertiary" data-run-review-note="">
+        {t("runReview.note", { bot: bot?.name ?? "" })}{continues ? ` ${t("runReview.noteContinues")}` : ""}
+      </p>
+      {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
+    </div>
+    <div className="ui-modal-divider" />
+    <footer className="flex justify-end gap-2 px-5 py-3">
+      <button type="button" onClick={onBack} className="ui-button ui-button-md">{t("runReview.back")}</button>
+      <button type="button" onClick={() => void send()} disabled={!bot || !text.trim() || sending} data-run-review-send=""
+        className="ui-button ui-button-md ui-button-primary">{t("runReview.send")}</button>
+    </footer>
+  </>;
+}
+
+/** One flagged run beside the page: why it stands out, where its time went and what failed, the way to its chat and,
+ * when the owner turned run reviews on, Review & improve. */
+export function FlagSheet({ run, review, onClose }: { run: FlaggedRun; review: RunReviewSettings | null; onClose: () => void }) {
   const names = useRunNames(run);
   const store = useStoreRef();
   const showThreads = useShowThreads();
   const dialog = useRef<HTMLDivElement>(null);
+  const trace = useTrace(run.id, run.startedAt);
+  const failed = useMemo(() => trace.detail ? failedTools(trace.detail.turns) : [], [trace.detail]);
+  const [reviewing, setReviewing] = useState(false);
   useModalDialog(dialog, onClose);
   const viewChat = () => {
     onClose();
@@ -120,27 +201,35 @@ export function FlagSheet({ run, onClose }: { run: FlaggedRun; onClose: () => vo
             <button type="button" onClick={onClose} aria-label={t("common.close")} className="ui-icon-button"><X size={16} /></button>
           </header>
           <div className="ui-modal-divider" />
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
-            <section aria-labelledby="usage-flag-why">
-              <h3 id="usage-flag-why" className="mb-2 text-[13px] font-medium text-ink-secondary">{t("usage.flags.why")}</h3>
-              <ul className="flex flex-col divide-y divide-hairline/40 rounded-xl border border-hairline/50" data-testid="usage-flag-reasons">
-                {run.flags.map((flag) => {
-                  const reason = flagReason(flag);
-                  return (
-                    <li key={flag.kind} data-usage-flag-reason={flag.kind} className="px-4 py-3">
-                      <div className={cn("text-[14px] font-medium", flag.kind === "errors" ? "text-danger" : "text-ink")}>{reason.title}</div>
-                      <p className="mt-0.5 text-[13px] leading-[18px] text-ink-secondary">{reason.detail}</p>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-            <TraceView id={run.id} at={run.startedAt} />
-          </div>
-          <div className="ui-modal-divider" />
-          <footer className="flex justify-end gap-2 px-5 py-3">
-            <button type="button" onClick={viewChat} data-usage-flag-chat="" className="ui-button ui-button-md ui-button-primary">{t("usage.flags.viewChat")}</button>
-          </footer>
+          {reviewing && review?.on ? (
+            <ReviewView run={run} names={names} writer={review.writer} failed={failed} onBack={() => setReviewing(false)} onSent={onClose} />
+          ) : <>
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+              <section aria-labelledby="usage-flag-why">
+                <h3 id="usage-flag-why" className="mb-2 text-[13px] font-medium text-ink-secondary">{t("usage.flags.why")}</h3>
+                <ul className="flex flex-col divide-y divide-hairline/40 rounded-xl border border-hairline/50" data-testid="usage-flag-reasons">
+                  {run.flags.map((flag) => {
+                    const reason = flagReason(flag);
+                    return (
+                      <li key={flag.kind} data-usage-flag-reason={flag.kind} className="px-4 py-3">
+                        <div className={cn("text-[14px] font-medium", flag.kind === "errors" ? "text-danger" : "text-ink")}>{reason.title}</div>
+                        <p className="mt-0.5 text-[13px] leading-[18px] text-ink-secondary">{reason.detail}</p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+              <LoadedTrace trace={trace} />
+            </div>
+            <div className="ui-modal-divider" />
+            <footer className="flex justify-end gap-2 px-5 py-3">
+              <button type="button" onClick={viewChat} data-usage-flag-chat=""
+                className={cn("ui-button ui-button-md", !review?.on && "ui-button-primary")}>{t("usage.flags.viewChat")}</button>
+              {review?.on && (
+                <button type="button" onClick={() => setReviewing(true)} data-run-review-open="" className="ui-button ui-button-md ui-button-primary">{t("runReview.open")}</button>
+              )}
+            </footer>
+          </>}
         </div>
       </div>
     </Layer>
@@ -152,6 +241,12 @@ export function NeedsALook({ range, version }: { range: { from: string; to: stri
   const [flags, setFlags] = useState<UsageFlags | null>(null);
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<FlaggedRun | null>(null);
+  const [review, setReview] = useState<RunReviewSettings | null>(null);
+  useEffect(() => {
+    let current = true;
+    fetchRunReview().then((next) => { if (current) setReview(next); }, () => { if (current) setReview(null); });
+    return () => { current = false; };
+  }, [open]);
   useEffect(() => {
     let current = true;
     void fetchFlags(range).then((next) => { if (current) setFlags(next); }).catch(() => { if (current) setFlags(null); });
@@ -172,7 +267,7 @@ export function NeedsALook({ range, version }: { range: { from: string; to: stri
           </div>
         )}
       </SettingsRows>
-      {open && <FlagSheet run={open} onClose={() => setOpen(null)} />}
+      {open && <FlagSheet run={open} review={review} onClose={() => setOpen(null)} />}
     </SettingsGroup>
   );
 }

@@ -610,6 +610,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/usage/activity
 /api/usage/caps
 /api/usage/flags
+/api/usage/review
 /api/usage/traces
 /api/usage/traces/:id
 /api/usb-phones

@@ -17,9 +17,23 @@ const day = (date: string, tokens: number) => ({
   segments: [{ key: "model:claude/claude-sonnet-5-5", label: "claude-sonnet-5-5", turns: 2, input: tokens, output: 0, cachedInput: 0, costUsd: 0.5, barTokens: tokens }],
 });
 
-function reply(path: string): unknown {
+const failedTurn = {
+  kind: "turn", id: "turn1", threadId: "t1", botId: "b1", botName: "Scout", model: "claude-sonnet-5-5", driverKind: "claude", startedAt: root1.startedAt,
+  endedAt: root1.endedAt, timed: true, status: "done", costUsd: 1.5, tokens: { input: 50_000, cachedInput: 5_000, output: 1_000 }, usageStatus: "complete",
+  children: [{ kind: "tool", id: "tool1", name: "Bash", icon: "terminal", startedAt: root1.startedAt, endedAt: root1.startedAt + 1000, status: "error",
+    error: "exit code 1", timedBy: "seira" }],
+};
+let review = { on: false, writer: null as string | null };
+const posts: Array<{ path: string; body: unknown }> = [];
+const dispatch = vi.fn();
+const storeState: { bots: unknown[]; instances: unknown[]; me: null } = { bots: [], instances: [], me: null };
+
+function reply(path: string, init?: { method?: string; body?: string }): unknown {
   calls.push(path);
-  if (path.startsWith("/api/usage/traces/")) return { root: root1, turns: [] };
+  if (init?.method === "POST") posts.push({ path, body: JSON.parse(init.body ?? "null") });
+  if (path === "/api/usage/review") return review;
+  if (path.startsWith("/api/bots/")) return { bot: storeState.bots[0], task: { threadId: "t-review" } };
+  if (path.startsWith("/api/usage/traces/")) return { root: root1, turns: review.on ? [failedTurn] : [] };
   if (path.startsWith("/api/usage/flags")) {
     const run = (id: string, title: string, flags: unknown[], costUsd = 0.5) => ({
       id, title, threadId: id.split("~")[0], botId: "b1", botName: "Scout", source: "person", startedAt: Date.UTC(2026, 11, 16, 9), durationMs: 2_400_000,
@@ -84,8 +98,8 @@ function reply(path: string): unknown {
 
 vi.mock("@/state/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/state/store")>()),
-  useStore: () => ({ state: { bots: [], instances: [], me: null }, dispatch: vi.fn() }),
-  api: vi.fn(async (path: string) => reply(path)),
+  useStore: () => ({ state: storeState, dispatch }),
+  api: vi.fn(async (path: string, init?: { method?: string; body?: string }) => reply(path, init)),
 }));
 vi.mock("@/lib/live-events", () => ({ listenLiveFrames: () => () => {} }));
 const openThread = vi.fn();
@@ -104,6 +118,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(Date.UTC(2026, 11, 17, 10)));
   calls.length = 0;
+  posts.length = 0;
+  dispatch.mockClear();
+  review = { on: false, writer: null };
+  storeState.bots = [];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -171,6 +189,37 @@ describe("Spending in Settings", () => {
     expect(sheet.querySelector('[data-testid="trace-waterfall"]')).not.toBeNull();
     await act(async () => { sheet.querySelector<HTMLButtonElement>("[data-usage-flag-chat]")!.click(); });
     expect(openThread).toHaveBeenCalledWith(expect.any(Function), { botId: "b1", threadId: "t1" }, expect.anything(), expect.any(Boolean));
+    expect(document.querySelector("[data-usage-flag-sheet]")).toBeNull();
+  });
+
+  it("drafts a review of a flagged run once the owner turned run reviews on, and starts it in a new chat in Ask", async () => {
+    review = { on: true, writer: null };
+    storeState.bots = [{ id: "b1", name: "Scout", threadId: "t1", tasks: [] }, { id: "b2", name: "Pepper", tasks: [] }];
+    await render();
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-usage-flagged="t1~turn"] button')!.click(); });
+    await act(async () => { await Promise.resolve(); });
+    const sheet = document.querySelector("[data-usage-flag-sheet]")!;
+    expect(sheet.querySelector("[data-usage-flag-chat]")!.className).not.toContain("ui-button-primary");
+    await act(async () => { sheet.querySelector<HTMLButtonElement>("[data-run-review-open]")!.click(); });
+    const bot = sheet.querySelector<HTMLSelectElement>("[data-run-review-bot]")!;
+    const text = () => sheet.querySelector<HTMLTextAreaElement>("[data-run-review-text]")!.value;
+    expect(bot.value).toBe("b1");
+    expect(text()).toContain('Please review your run "Rebuild the price sheet"');
+    expect(text()).toContain("- Took too long: ");
+    expect(text()).toContain("Failed steps:\n- ");
+    expect(text()).toContain(": exit code 1");
+    expect(sheet.querySelector("[data-run-review-note]")!.textContent).toContain("It carries a summary of the chat the run was in.");
+
+    await act(async () => { bot.value = "b2"; bot.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(text()).toContain('Please review the run "Rebuild the price sheet" that Scout did on');
+    expect(sheet.querySelector("[data-run-review-note]")!.textContent).not.toContain("summary");
+    await act(async () => { bot.value = "b1"; bot.dispatchEvent(new Event("change", { bubbles: true })); });
+    const sent = text();
+
+    await act(async () => { sheet.querySelector<HTMLButtonElement>("[data-run-review-send]")!.click(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(posts).toEqual([{ path: "/api/bots/b1/tasks", body: { approvalMode: "ask", title: "Review: Rebuild the price sheet", continueFrom: "t1" } }]);
+    expect(dispatch).toHaveBeenCalledWith({ type: "send", botId: "b1", text: sent, threadId: "t-review" });
     expect(document.querySelector("[data-usage-flag-sheet]")).toBeNull();
   });
 

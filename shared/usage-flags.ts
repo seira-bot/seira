@@ -54,3 +54,9 @@ export interface UsageFlags {
   count: number;
   runs: FlaggedRun[];
 }
+
+/** The owner's "Review wasteful runs": off by default. `writer` is the bot that writes reviews; null means the bot that did the run. */
+export interface RunReviewSettings {
+  on: boolean;
+  writer: string | null;
+}

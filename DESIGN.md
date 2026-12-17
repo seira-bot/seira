@@ -76,6 +76,11 @@ where they belong instead of adding new places.
   An eighth (2026-12-14) extends **Learn skills automatically** in Early features.
   While it is on, people can choose suggestions, corrections, project scope and a daily review limit.
   Drafts wait in the bot's Skills panel. They never interrupt a conversation.
+  A ninth (2026-12-17): **Review wasteful runs** in Settings → You and your bots → Run reviews,
+  for the owner in Advanced mode. It is off by default. On, the sheet of a run that needs a look in Spending
+  offers Review & improve, and **Review written by** picks the bot, by default the one that did the run.
+  Nothing is sent by itself: the person reads and can change the message, then presses Send. The new chat
+  starts in Ask, because the person asked to approve each change it proposes.
 - **Glance is the one place outside the window** (2026-11-23). It is a small
   visor at the top centre of the screen in the desktop app. On Linux Wayland
   the visor shows through a small X11 (XWayland) helper process, because a
