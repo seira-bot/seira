@@ -2066,6 +2066,10 @@ describe("Store change stream", () => {
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(bot.id, opened.threadId)?.openedBy).toEqual({ botId: opener.id, name: opener.name, delegationId: "d-1", at: 7 });
     expect(reloaded.taskByThread(bot.id, own.threadId)).not.toHaveProperty("openedBy");
+    const fromServer = reloaded.createTask(bot.id, "From a linked server", false, undefined,
+      { botId: opener.id, name: opener.name, kind: "work", serverName: "Far Server", at: 8 })!;
+    expect(toWireTask(fromServer, selection()).openedBy).toEqual(
+      { botId: opener.id, name: opener.name, kind: "work", serverName: "Far Server", at: 8 });
   });
 
   it("first-message titling preserves peer provenance and a person's rename", () => {

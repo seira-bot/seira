@@ -62,6 +62,7 @@ function server(label: string, bots: Bot[], guest: { key: string; exposed: strin
   const runs: Array<{ botId: string; text: string; origin: unknown; composed: string }> = [];
   const begun: BeginTurnRequest[] = [], enqueued: string[] = [], events: LinkEvent[] = [], admitted: Array<[string, number]> = [], failed: string[] = [];
   const results: Array<{ name: string; status: string; result: string }> = [];
+  const openedThreads: Array<{ id: string; opener: { botId: string; name: string; threadId: string; serverName?: string } }> = [];
   const pulls: string[] = [], landed: string[] = [], stored: string[] = [], discarded: string[] = [];
   const exposed = new Set(guest?.exposed ?? []);
   const knobs: { limit: string | null; refusal: string | null; notMine(botId: string): boolean; run: Run; pull: Promise<void> } = {
@@ -89,7 +90,7 @@ function server(label: string, bots: Bot[], guest: { key: string; exposed: strin
   const link = createBotLink({
     dataDir: dir, coordinator: () => watched, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full", model: () => "gpt-test",
     refusal: () => knobs.refusal,
-    openThread: (bot) => { const id = `${bot.id}-work-${++opened}`; threads.add(id); return id; },
+    openThread: (bot, _title, opener) => { const id = `${bot.id}-work-${++opened}`; threads.add(id); openedThreads.push({ id, opener }); return id; },
     hasThread: (_botId, threadId) => threads.has(threadId), personName: () => "Sam",
     sentRow: () => {},
     resultRow: (_parent, child, name) => { results.push({ name, status: child.status, result: child.result }); },
@@ -116,7 +117,7 @@ function server(label: string, bots: Bot[], guest: { key: string; exposed: strin
   const frames = (peer: string): Frame[] => link.outgoing(peer, 0).map((entry) => entry.frame);
   const self = { id: `${label}-environment`, name: label };
   return {
-    link, dir, stop, runs, begun, enqueued, events, admitted, failed, results, exposed, knobs, pulls, landed, stored, discarded,
+    link, dir, stop, runs, begun, enqueued, events, admitted, failed, results, openedThreads, exposed, knobs, pulls, landed, stored, discarded,
     get coordinator() { return real; },
     accept: (computer = FAR) => link.pair({ self, sessionId: `${label}-session`, computer })!.peer,
     dial: (peer = { id: "cloud-environment", name: "Far Cloud" }) => { link.turnOn({ self, origin: "https://inviter.example", token: "lsk_test", peer }); link.setTransfer(transfer); return link.cloudPeer()!; },
@@ -217,6 +218,24 @@ describe("a guest link", () => {
     expect(here.runs.map((run) => run.composed).join("\n")).not.toMatch(/Eve|Delete the backups/u);
     expect(here.work("h1")).not.toHaveProperty("person");
     expect(here.work("h1")).toMatchObject({ to: "writer", by: "far-bot" });
+  });
+
+  it("saves the linked server's name on the work thread it opens, and keeps it through reuse, a rename and unlinking", async () => {
+    const here = server("here", [writer], { key: KEY_1, exposed: ["writer"] });
+    const peer = here.accept();
+    here.link.receive(peer, [handoff("h1", { thread: "far-thread" })]);
+    await until(() => here.result(peer, "h1") !== undefined, "the first work is done");
+    expect(here.openedThreads).toHaveLength(1);
+    expect(here.openedThreads[0]!.opener).toMatchObject({ name: "Far", serverName: "Far Server" });
+
+    here.link.receive(peer, [{ t: "hello", place: { id: FAR.id, name: "Renamed Server" }, bots: [{ id: "far-bot", name: "Far Bot" }] }]);
+    here.link.receive(peer, [handoff("h2", { thread: "far-thread" })]);
+    await until(() => here.result(peer, "h2") !== undefined, "the reused thread works");
+    expect(here.openedThreads).toHaveLength(1);
+    expect(here.openedThreads[0]!.opener.serverName).toBe("Far Server");
+
+    here.link.unpair();
+    expect(here.openedThreads[0]!.opener.serverName).toBe("Far Server");
   });
 
   it("sends work with no quote, person's name or thread id of this server, in the policy's words, and records each crossing without its text, with no rooms", async () => {

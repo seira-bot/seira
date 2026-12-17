@@ -16,6 +16,9 @@ export interface TaskOpenedBy {
   roomLane?: true;
   /** Security invariant: harness-set only when the opening turn could use the owner's lent computer. */
   forOwner?: true;
+  /** The linked server this work came from, by the name it had when the thread opened. Absent for local work
+   * and for threads opened before the name was saved. */
+  serverName?: string;
   at: number;
 }
 
