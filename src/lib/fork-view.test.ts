@@ -24,10 +24,10 @@ it("shows nothing after the start for a new fork", () => {
   expect(view).toMatchObject({ earlier: 2, after: [] });
 });
 
-it("follows the active branch after the start", () => {
+it("keeps every branch after the start, so the branch switcher still sees siblings", () => {
   const first = message("first", "start");
   const second = message("second", "start");
-  expect(forkView([...history, first, second], second.id, "start").after.map((item) => item.id)).toEqual(["second"]);
+  expect(forkView([...history, first, second], second.id, "start").after.map((item) => item.id)).toEqual(["first", "second"]);
 });
 
 it("shows the whole path when the start is unknown", () => {

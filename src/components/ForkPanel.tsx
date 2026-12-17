@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, SquareArrowOutUpRight, X } from "lucide-react";
 import { currentTaskBot, useStore } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { openThread } from "@/state/thread-navigation";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { forkView } from "@/lib/fork-view";
@@ -11,6 +12,11 @@ import { GroupView } from "./GroupView";
 const ICON_BUTTON = "rounded p-1 text-ink-secondary hover:bg-raised hover:text-ink";
 
 export function ForkPanel() {
+  const threadId = useStoreSelector((state) => state.forkPanel?.threadId);
+  return threadId ? <OpenForkPanel key={threadId} /> : null;
+}
+
+function OpenForkPanel() {
   const { state, dispatch } = useStore();
   const showThreads = useShowThreads();
   const [showEarlier, setShowEarlier] = useState(false);

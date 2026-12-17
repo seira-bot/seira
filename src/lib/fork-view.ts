@@ -7,10 +7,14 @@ export interface ForkView {
   after: Message[];
 }
 
-/** Splits a fork's visible path at the message it was forked from. */
 export function forkView(messages: Message[], activeLeafId: string | null, startId: string | undefined): ForkView {
   const path = visibleMessages({ messages, activeLeafId });
   const index = startId ? path.findIndex((message) => message.id === startId) : -1;
-  if (index < 0) return { earlier: 0, start: null, after: path };
-  return { earlier: path.slice(0, index).filter((message) => message.kind === "text").length, start: path[index]!, after: path.slice(index + 1) };
+  if (index < 0) return { earlier: 0, start: null, after: messages };
+  const folded = new Set(path.slice(0, index + 1).map((message) => message.id));
+  return {
+    earlier: path.slice(0, index).filter((message) => message.kind === "text").length,
+    start: path[index]!,
+    after: messages.filter((message) => !folded.has(message.id)),
+  };
 }
