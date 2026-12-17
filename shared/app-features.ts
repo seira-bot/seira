@@ -222,7 +222,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Chats",
     place: "a conversation with a bot",
     does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons", "paletteMessageSearch", "runSummaryLine"],
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons", "paletteMessageSearch", "runSummaryLine", "paletteAsk", "botTaskMarks", "forkPanel"],
   },
   {
     id: "skills",
@@ -347,6 +347,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Review wasteful runs",
     place: "Settings → You and your bots → Run reviews, for the owner in Advanced mode; then Review & improve in the sheet of a run in Spending's Needs a look",
     does: "Off by default. On, a run that needs a look offers Review & improve: a message you can change, sent only when you press Send, to a new chat in Ask. Bots write causes by themselves adds each run's cause through a built-in workflow.",
+    releaseNotes: ["runReviews"],
   },
   {
     id: "machine-budget",

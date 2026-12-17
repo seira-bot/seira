@@ -40786,7 +40786,15 @@
       "activity.tool.team.reactToTask": "f26124963fba95ee2e73bc4f90b723bcb8fe80fcb426019c0d79109626bf1fe6",
       "workflow.rule.spending": "c2c7ae2ad92377215d81501a74237354a73fe2dd7fbbcbdada9e67de8de14fce",
       "workflow.rule.spendingHint": "51687616e6ef3b9be69b76db869c57345cffa597e49c4d8445120a1f95bc72df",
-      "workflow.problem.destination": "df79958fd2d0bad99d5ef1b1da313b8fa1aed9a96a5eb01628b2b78ac16c376f"
+      "workflow.problem.destination": "df79958fd2d0bad99d5ef1b1da313b8fa1aed9a96a5eb01628b2b78ac16c376f",
+      "releaseNotes.items.paletteAsk.title": "2cd2740ec76f8f1191dd9361b9072f4e8ad1d94d64680070ec08cc8eeb2003d3",
+      "releaseNotes.items.paletteAsk.body": "91f0c4bf91b4c896e96a545f15bc6072f8119e8b8e84b7d4f010b16661df4c69",
+      "releaseNotes.items.botTaskMarks.title": "73a8eb105fc5aabf9f4abfc9bd79b2834bffa72b268a811f2803084bb5360108",
+      "releaseNotes.items.botTaskMarks.body": "0db18bd45d42f24939cf10217baa4e10a7c805ad32d67c5308098fab6749fb09",
+      "releaseNotes.items.runReviews.title": "9116dd043289cf505c0bf45ce9d20ba39a9e4adc8feb9a26b13aa347ffca82a9",
+      "releaseNotes.items.runReviews.body": "b0c41199dba245da1f295e36a03c1901a7d1b5ef5f9b9324a640ccee9dacdf94",
+      "releaseNotes.items.forkPanel.title": "47d7e96b4893d45b986c6585faa7c24a943b63e7bbb43a6d7c8a0503ed0bf23d",
+      "releaseNotes.items.forkPanel.body": "28f87756f455c09925b19048a3c764d3b71ea103e6ddb99045ca6da1ed729d53"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
