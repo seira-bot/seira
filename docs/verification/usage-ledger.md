@@ -74,8 +74,8 @@ pnpm control:seira wait --bot BOT_ID --timeout 30 --url http://127.0.0.1:PORT
 cat DATA_DIR/usage/$(date -u +%Y-%m).jsonl
 ```
 
-Then open the printed preview, go to Settings → Spending → Details, and confirm the
-run is listed with its bot, and that **Where it went** shows it under **Bot** and
+Then open the printed preview, go to Settings → Spending, open its Details tab,
+and confirm the run is listed with its bot, and that **Where it went** shows it under **Bot** and
 under **Person** as "This computer".
 
 ## Traces
