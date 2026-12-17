@@ -15,6 +15,7 @@ import {
   type UsageRow,
   type UsageSplitBy,
 } from "../usage-ledger.ts";
+import { rangeBefore, timeZoneOf, usageActivity } from "../usage-activity.ts";
 import { DETAIL_MAX, ERROR_MAX } from "../usage-trace/detail.ts";
 import type { ToolReceipt, TraceRecorder } from "../usage-trace/recorder.ts";
 import { createTraceService, PAGE_MAX, type TraceServiceDeps } from "../usage-trace/service.ts";
@@ -84,6 +85,18 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       const found = await traces.detail(id, around === null ? null : Number(around), deps.canSee(auth));
       res.setHeader("cache-control", "no-store");
       return found ? json(res, 200, found) : json(res, 404, { error: "no such trace" });
+    }
+    if (method === "GET" && path === "/api/usage/activity") {
+      const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
+      if (!range) return json(res, 400, { error: "from and to must be YYYY-MM-DD, from no later than to, at most a year apart" });
+      const asked = url.searchParams.get("tz");
+      const timeZone = asked === null ? "UTC" : timeZoneOf(asked);
+      if (!timeZone) return json(res, 400, { error: "tz must be a time zone name, such as Asia/Jakarta" });
+      await flushUsageLedger(deps.dataDir);
+      const before = rangeBefore(range);
+      const rowFor = deps.rowFor(auth);
+      res.setHeader("cache-control", "no-store");
+      return json(res, 200, usageActivity(readUsage(deps.dataDir, range).map(rowFor), readUsage(deps.dataDir, before).map(rowFor), range, timeZone));
     }
     if (!(method === "GET" && (path === "/api/usage" || path === "/api/usage.csv"))) return PASS;
     const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));

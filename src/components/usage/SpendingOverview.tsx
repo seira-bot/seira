@@ -1,8 +1,10 @@
+import { cn } from "@/lib/cn";
 import { activeLocale, documentLanguage, t } from "@/lib/i18n";
 import { modelColor } from "@/lib/model-color";
 import { formatTokens, hasFiniteCost } from "@/lib/usage";
 import { formatCost, formatDuration, rangeDays, usageChange, type UsageChange } from "@/lib/usage-trace";
 import { useStore } from "@/state/store";
+import type { UsageActivity, UsageInsight } from "../../../shared/usage-activity";
 import type { TraceList } from "../../../shared/usage-trace";
 import { SettingsEmptyRow, SettingsGroup, SettingsRows } from "../SettingsPrimitives";
 import { SeiraCharacter } from "../seira-character";
@@ -89,6 +91,91 @@ export function DailyUsage({ range, summary }: { range: { from: string; to: stri
               <ModelLegend groups={summary.groups} />
             </div>
           )}
+      </SettingsRows>
+    </SettingsGroup>
+  );
+}
+
+function weekdayName(weekday: number): string {
+  return new Date(Date.UTC(2026, 0, 4 + weekday)).toLocaleDateString(documentLanguage(activeLocale()), { weekday: "long", timeZone: "UTC" });
+}
+
+function hourName(hour: number): string {
+  return new Date(Date.UTC(2026, 0, 4, hour)).toLocaleTimeString(documentLanguage(activeLocale()), { hour: "numeric", timeZone: "UTC" });
+}
+
+function insightText(insight: UsageInsight): string {
+  switch (insight.kind) {
+    case "topBot":
+      return t("usage.insight.topBot", { bot: insight.botName, percent: String(insight.percent), cost: formatCost(insight.costUsd) });
+    case "routineShare":
+      return t("usage.insight.routineShare", { percent: String(insight.percent) });
+    case "cacheRate":
+      if (insight.before === null || insight.before === insight.percent) return t("usage.insight.cache", { percent: String(insight.percent) });
+      return t(insight.percent > insight.before ? "usage.insight.cacheUp" : "usage.insight.cacheDown", { percent: String(insight.percent), before: String(insight.before) });
+    case "peakDay":
+      return t("usage.insight.peakDay", { day: dayLabel(insight.day, { weekday: "short", month: "short", day: "numeric" }), times: String(insight.times) });
+  }
+}
+
+/** What stands out in the period, one plain sentence each, found by fixed rules on the server. */
+export function OverviewInsights({ activity }: { activity: UsageActivity | null }) {
+  if (!activity) return null;
+  const lines = activity.insights.map(insightText);
+  if (activity.busiest) lines.push(t("usage.insight.busiest", { weekday: weekdayName(activity.busiest.weekday), hour: hourName(activity.busiest.hour) }));
+  if (!lines.length) return null;
+  return (
+    <SettingsGroup label={t("usage.overview.insights")} block="insights">
+      <SettingsRows>
+        <ul className="flex flex-col py-1" data-testid="usage-insights">
+          {lines.map((line) => <li key={line} className="px-4 py-2 text-[13px] leading-[18px] text-ink">{line}</li>)}
+        </ul>
+      </SettingsRows>
+    </SettingsGroup>
+  );
+}
+
+const HEAT_STEPS = ["bg-ink/[0.06]", "bg-ink/[0.2]", "bg-ink/[0.38]", "bg-ink/[0.6]", "bg-ink/[0.85]"] as const;
+
+/** A step from 0 (nothing) to 4 (the busiest days), by the day's share of the busiest day. */
+export function heatStep(tokens: number, max: number): number {
+  if (!(tokens > 0) || !(max > 0)) return 0;
+  return Math.min(4, 1 + Math.floor((tokens / max) * 4 - 1e-9));
+}
+
+/** The last twelve months as one cell per day, a column per week, darker for more tokens. */
+export function YearActivity({ activity }: { activity: UsageActivity | null }) {
+  if (!activity) return null;
+  const days = activity.days;
+  const max = Math.max(0, ...days.map((day) => day.tokens));
+  const total = days.reduce((sum, day) => sum + day.tokens, 0);
+  const lead = days.length ? new Date(`${days[0]!.day}T00:00:00Z`).getUTCDay() : 0;
+  const weeks = Math.ceil((lead + days.length) / 7);
+  const months = days.flatMap((day, index) => day.day.endsWith("-01") ? [{ column: Math.floor((lead + index) / 7), label: dayLabel(day.day, { month: "short" }) }] : []);
+  return (
+    <SettingsGroup label={t("usage.overview.year")} block="year" footnote={t("usage.overview.yearTotal", { tokens: formatTokens(total) })}>
+      <SettingsRows>
+        <div className="px-4 py-3" data-testid="usage-year">
+          <div aria-hidden="true" className="relative mb-1 h-4 text-[11px] leading-4 text-ink-tertiary">
+            {months.map((month) => <span key={`${month.column}-${month.label}`} className="absolute" style={{ insetInlineStart: `${(month.column / weeks) * 100}%` }}>{month.label}</span>)}
+          </div>
+          <ol aria-label={t("usage.overview.year")} className="grid grid-flow-col grid-rows-7 gap-0.5" style={{ gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))` }}>
+            {Array.from({ length: lead }, (_, index) => <li key={`lead-${index}`} aria-hidden="true" />)}
+            {days.map((day) => {
+              const label = `${dayLabel(day.day, { month: "short", day: "numeric", year: "numeric" })} · ${t("usage.overview.dayTokens", { tokens: formatTokens(day.tokens) })}`;
+              return (
+                <li key={day.day} title={label} data-usage-heat={heatStep(day.tokens, max)} className={cn("aspect-square rounded-xs", HEAT_STEPS[heatStep(day.tokens, max)])}>
+                  <span className="sr-only">{label}</span>
+                </li>
+              );
+            })}
+          </ol>
+          <div aria-hidden="true" className="mt-2 flex items-center justify-end gap-1 text-[11px] leading-4 text-ink-tertiary">
+            <span className="me-1">{t("usage.overview.less")}</span>
+            {HEAT_STEPS.map((step) => <span key={step} className={cn("size-2.5 rounded-xs", step)} />)}
+            <span className="ms-1">{t("usage.overview.more")}</span>
+          </div>
+        </div>
       </SettingsRows>
     </SettingsGroup>
   );

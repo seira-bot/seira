@@ -3,7 +3,7 @@ import { personOf } from "./usage-attribution.ts";
 import { readFileSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { TraceParent, TraceStatus, TraceUsageStatus } from "../shared/usage-trace.ts";
+import type { TraceParent, TraceSource, TraceStatus, TraceUsageStatus } from "../shared/usage-trace.ts";
 import type { ResolvedSender } from "../shared/wire.ts";
 import type { CostSource } from "./model-prices.ts";
 import { billableFor, type PriceList } from "./prices.ts";
@@ -53,12 +53,15 @@ export interface UsageRow {
   usageStatus?: TraceUsageStatus;
 }
 
-export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department";
-export const USAGE_GROUPINGS: readonly UsageGroupBy[] = ["bot", "model", "user", "day", "engine", "routine", "department"];
+export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "source";
+export const USAGE_GROUPINGS: readonly UsageGroupBy[] = ["bot", "model", "user", "day", "engine", "routine", "department", "source"];
 
-/** The dimensions a group can be broken down by inside one bar; each has few enough values to stack. */
-export type UsageSplitBy = "model";
-export const USAGE_SPLITS: readonly UsageSplitBy[] = ["model"];
+/** The dimensions a group can be broken down by inside one bar; each has few enough values to stack. `source`: who
+ * started the run the row belongs to, so a teammate's turn counts under the person or routine that asked for it. */
+export type UsageSplitBy = "model" | "source";
+export const USAGE_SPLITS: readonly UsageSplitBy[] = ["model", "source"];
+
+export const TRIGGER_SOURCES: Record<UsageTrigger["kind"], TraceSource> = { user: "person", owner: "owner", routine: "routine", bot: "bot", helper: "helper" };
 
 export interface UsageGroup {
   key: string;
@@ -259,8 +262,29 @@ export function triggerLabel(trigger: UsageTrigger): string {
   }
 }
 
-function groupOf(row: UsageRow, groupBy: UsageGroupBy): { key: string; label: string } {
+/** The source of each row's run: the trigger of the highest turn above it that the rows hold, else its own. */
+export function usageSources(rows: readonly UsageRow[]): Map<UsageRow, TraceSource> {
+  const byTurn = new Map<string, UsageRow>();
+  for (const row of rows) if (row.turnId) byTurn.set(`${row.threadId}:${row.turnId}`, row);
+  const sources = new Map<UsageRow, TraceSource>();
+  for (const row of rows) {
+    let top = row;
+    for (let hops = 0; top.parent && hops < rows.length; hops += 1) {
+      const above = byTurn.get(`${top.parent.threadId}:${top.parent.turnId}`);
+      if (!above || above === row) break;
+      top = above;
+    }
+    sources.set(row, TRIGGER_SOURCES[top.trigger.kind] ?? "bot");
+  }
+  return sources;
+}
+
+function groupOf(row: UsageRow, groupBy: UsageGroupBy | UsageSplitBy, sources?: ReadonlyMap<UsageRow, TraceSource>): { key: string; label: string } {
   switch (groupBy) {
+    case "source": {
+      const source = sources?.get(row) ?? TRIGGER_SOURCES[row.trigger.kind] ?? "bot";
+      return { key: `source:${source}`, label: source };
+    }
     case "bot":
       return { key: `bot:${row.botId}`, label: row.botName || row.botId };
     case "model":
@@ -330,8 +354,9 @@ export function summarizeUsage(
   const total = emptyGroup("total", "total");
   const splits = new Map<string, Map<string, UsageGroup>>();
   const split = splitBy && splitBy !== groupBy ? splitBy : null;
+  const sources = groupBy === "source" || split === "source" ? usageSources(rows) : undefined;
   for (const row of rows) {
-    const { key, label } = groupOf(row, groupBy);
+    const { key, label } = groupOf(row, groupBy, sources);
     let group = groups.get(key);
     if (!group) {
       group = emptyGroup(key, label);
@@ -345,7 +370,7 @@ export function summarizeUsage(
       inside = new Map();
       splits.set(key, inside);
     }
-    const pieceOf = groupOf(row, split);
+    const pieceOf = groupOf(row, split, sources);
     let piece = inside.get(pieceOf.key);
     if (!piece) {
       piece = emptyGroup(pieceOf.key, pieceOf.label);

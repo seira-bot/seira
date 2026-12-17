@@ -1,9 +1,9 @@
 // Builds trace roots and span trees from usage rows, their span lines and the turns still running. Pure: the routes read.
 import {
-  traceRootId, traceToolLook, type TraceGroup, type TraceNode, type TraceParent, type TraceRootSummary, type TraceSource,
+  traceRootId, traceToolLook, type TraceGroup, type TraceNode, type TraceParent, type TraceRootSummary,
   type TraceStatus, type TraceStep, type TraceTokens, type TraceTool, type TraceTotals, type TraceTurn, type TraceUsageStatus,
 } from "../../shared/usage-trace.ts";
-import { usageRowKey, type UsageRow, type UsageTrigger } from "../usage-ledger.ts";
+import { TRIGGER_SOURCES, usageRowKey, type UsageRow, type UsageTrigger } from "../usage-ledger.ts";
 import type { LiveTurnView } from "./recorder.ts";
 import type { SpanRecord, StepSpan, ToolSpan } from "./spans.ts";
 
@@ -183,7 +183,6 @@ export function subtree(root: TurnNode): TurnNode[] {
   return out;
 }
 
-const SOURCES: Record<UsageTrigger["kind"], TraceSource> = { user: "person", owner: "owner", routine: "routine", bot: "bot", helper: "helper" };
 
 export function rootIdOf(node: TurnNode): string {
   return node.turnId ? traceRootId(node.threadId, node.turnId) : `row~${encodeURIComponent(node.key.slice(4))}`;
@@ -229,7 +228,7 @@ export function summarizeRoot(root: TurnNode, title: string, now: number): Trace
   return {
     id: rootIdOf(root),
     title,
-    source: root.trigger ? SOURCES[root.trigger.kind] : "owner",
+    source: root.trigger ? TRIGGER_SOURCES[root.trigger.kind] : "owner",
     startedAt,
     endedAt,
     running: nodes.some((node) => node.running),

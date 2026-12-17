@@ -7,6 +7,7 @@ import { formatUsd, hasFiniteCost, usdText } from "@/lib/usage";
 import type {
   TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceStep, TraceTokens, TraceTool, TraceTurn,
 } from "../../shared/usage-trace.ts";
+import type { UsageActivity } from "../../shared/usage-activity.ts";
 
 export type UsagePeriod = "today" | "week" | "month" | "lastMonth" | "days30";
 export const USAGE_PERIODS: readonly UsagePeriod[] = ["today", "week", "month", "lastMonth", "days30"];
@@ -60,6 +61,19 @@ export function formatCost(usd: number | null | undefined): string {
 
 export function usageExportHref(range: { from: string; to: string }): string {
   return `/api/usage.csv?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`;
+}
+
+/** The period's days, busiest time and insights, with weekdays and hours in this browser's time zone. */
+export function fetchActivity(range: { from: string; to: string }): Promise<UsageActivity> {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  return api(`/api/usage/activity?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&tz=${encodeURIComponent(zone)}`);
+}
+
+/** The 51 full weeks before this one and this week so far, as the year view shows them: Sunday to Saturday columns. */
+export function yearRange(now = new Date()): { from: string; to: string } {
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const sunday = today - new Date(today).getUTCDay() * DAY_MS;
+  return { from: day(new Date(sunday - 51 * 7 * DAY_MS)), to: day(new Date(today)) };
 }
 
 export function fetchTraces(range: { from: string; to: string }, offset = 0): Promise<TraceList> {

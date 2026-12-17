@@ -6,23 +6,27 @@ import { activeLocale, documentLanguage, t } from "@/lib/i18n";
 import { listenLiveFrames } from "@/lib/live-events";
 import { modelColor, modelFamily } from "@/lib/model-color";
 import { formatTokens, hasFiniteCost, headlineTokens } from "@/lib/usage";
-import { currentBotName, fetchTraces, formatCost, formatDuration, previousRange, runTitle, USAGE_PERIODS, usageExportHref, usagePeriodRange, type UsagePeriod } from "@/lib/usage-trace";
+import {
+  currentBotName, fetchActivity, fetchTraces, formatCost, formatDuration, previousRange, runTitle, USAGE_PERIODS, usageExportHref, usagePeriodRange, yearRange,
+  type UsagePeriod,
+} from "@/lib/usage-trace";
 import { useStore } from "@/state/store";
 import type { LocaleKey } from "@/locales";
-import type { TraceList, TraceRootSummary } from "../../shared/usage-trace";
+import type { UsageActivity } from "../../shared/usage-activity";
+import type { TraceList, TraceRootSummary, TraceSource } from "../../shared/usage-trace";
 import { BotAvatar } from "./Avatar";
 import { PlanUsage } from "./PlanUsage";
 import { Select } from "./Select";
 import { UsageBudgetCards } from "./UsageBudget";
 import { UsageCapsCard } from "./UsageCaps";
 import { SeiraCharacter } from "./seira-character";
-import { DailyUsage, OverviewTotals } from "./usage/SpendingOverview";
+import { DailyUsage, OverviewInsights, OverviewTotals, YearActivity } from "./usage/SpendingOverview";
 import { TraceView } from "./usage/TraceView";
 import { barTokens, ModelLegend, useUsageGroups, type UsageGroup, type UsageGroupBy, type UsageSummary } from "./usage/usage-groups";
 import { LiveBadge, modelName, StatStrip, totalsStats } from "./usage/TraceWaterfall";
 
 export type { UsageGroup, UsageGroupBy };
-const OTHER_GROUPINGS: readonly UsageGroupBy[] = ["model", "user", "department", "day", "engine", "routine"];
+const OTHER_GROUPINGS: readonly UsageGroupBy[] = ["model", "user", "source", "department", "day", "engine", "routine"];
 
 /** What the period's dollars leave out or overstate, one line each; nothing when the total is complete and billed. */
 export function CostCaveats({ summary }: { summary: Pick<UsageSummary, "total" | "notBilled"> | null }) {
@@ -45,6 +49,15 @@ const GROUP_LABEL_KEYS: Record<UsageGroupBy, LocaleKey> = {
   engine: "usage.history.byEngine",
   routine: "usage.history.byRoutine",
   department: "usage.history.byDepartment",
+  source: "usage.history.bySource",
+};
+
+const SOURCE_LABEL_KEYS: Record<TraceSource, LocaleKey> = {
+  person: "usage.source.person",
+  owner: "usage.source.owner",
+  routine: "usage.source.routine",
+  bot: "usage.source.bot",
+  helper: "usage.source.helper",
 };
 
 const PERIOD_LABEL_KEYS: Record<UsagePeriod, LocaleKey> = {
@@ -62,6 +75,10 @@ export function usageGroupLabel(groupBy: UsageGroupBy, group: Pick<UsageGroup, "
   if (group.key === "bot:private") return t("usage.history.privateBot");
   if (groupBy === "routine") return group.key === "manual" ? t("usage.history.notRoutine") : group.label;
   if (groupBy === "department") return group.label || t("usage.history.noDepartment");
+  if (groupBy === "source") {
+    const key = SOURCE_LABEL_KEYS[group.key.replace(/^source:/, "") as TraceSource];
+    return key ? t(key) : group.label;
+  }
   if (groupBy !== "user") return group.label;
   if (group.key === "owner") return t("usage.history.owner");
   if (group.key === "bot") return t("usage.history.botToBot");
@@ -241,6 +258,17 @@ export function RunRow({ root, onOpen }: { root: TraceRootSummary; onOpen: () =>
   );
 }
 
+/** Who started the period's runs, as bars of their share. */
+function StartedBy({ summary }: { summary: UsageSummary | null }) {
+  const groups = summary?.groupBy === "source" ? summary.groups.filter((group) => barTokens(group) > 0) : [];
+  if (!groups.length) return null;
+  return (
+    <SettingsGroup label={t("usage.overview.startedBy")} block="started-by">
+      <SettingsRows><div className="px-4 py-3"><GroupBars groupBy="source" groups={groups} /></div></SettingsRows>
+    </SettingsGroup>
+  );
+}
+
 type SpendingTab = "overview" | "details";
 
 /** Settings' Spending: Overview (limits, totals, days, caps and budget) and Details (where it went and every run). */
@@ -251,6 +279,19 @@ function SettingsSpending({ period, onPeriod, range, list, error, version, onSav
 }) {
   const [tab, setTab] = useState<SpendingTab>("overview");
   const daily = useUsageGroups(range, "day", version, "model");
+  const bySource = useUsageGroups(range, "source", version);
+  const [activity, setActivity] = useState<UsageActivity | null>(null);
+  const [year, setYear] = useState<UsageActivity | null>(null);
+  useEffect(() => {
+    let current = true;
+    void fetchActivity(range).then((next) => { if (current) setActivity(next); }).catch(() => { if (current) setActivity(null); });
+    return () => { current = false; };
+  }, [range, version]);
+  useEffect(() => {
+    let current = true;
+    void fetchActivity(yearRange()).then((next) => { if (current) setYear(next); }).catch(() => {});
+    return () => { current = false; };
+  }, []);
   const [previous, setPrevious] = useState<TraceList | null>(null);
   useEffect(() => {
     let current = true;
@@ -279,7 +320,10 @@ function SettingsSpending({ period, onPeriod, range, list, error, version, onSav
           </SettingsRows>
         </SettingsGroup>
         <CostCaveats summary={daily} />
+        <OverviewInsights activity={activity} />
         <DailyUsage range={range} summary={daily} />
+        <StartedBy summary={bySource} />
+        <YearActivity activity={year} />
         <UsageCapsCard view={daily?.caps} onSaved={onSaved} />
         <UsageBudgetCards budget={daily?.budget ?? null} />
       </> : open ? (

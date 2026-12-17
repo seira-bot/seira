@@ -25,6 +25,23 @@ function reply(path: string): unknown {
       ? { from: "", to: "", totals: totals({ costUsd: 1, tokens: 1_250_000 }), roots: [], count: 8 }
       : { from: "", to: "", totals: totals({ errors: 2 }), roots: [root1], count: 10 };
   }
+  if (path.startsWith("/api/usage/activity")) {
+    const year = path.includes("from=2025-12-21");
+    return year
+      ? { from: "", to: "", days: [{ day: "2025-12-21", tokens: 0, costUsd: null, turns: 0 }, { day: "2026-01-01", tokens: 900, costUsd: 1, turns: 3 }, { day: "2026-12-17", tokens: 300, costUsd: 1, turns: 1 }], busiest: null, insights: [] }
+      : { from: "", to: "", days: [], busiest: { weekday: 2, hour: 14 }, insights: [
+        { kind: "topBot", botId: "b1", botName: "Scout", costUsd: 1.5, percent: 75 },
+        { kind: "routineShare", percent: 40 },
+        { kind: "cacheRate", percent: 55, before: 40 },
+        { kind: "peakDay", day: "2026-12-16", tokens: 600_000, times: 2.5 },
+      ] };
+  }
+  if (path.startsWith("/api/usage?") && path.includes("groupBy=source")) {
+    return { groupBy: "source", groups: [
+      { key: "source:routine", label: "routine", turns: 3, input: 600_000, output: 0, cachedInput: 0, costUsd: 1 },
+      { key: "source:owner", label: "owner", turns: 1, input: 300_000, output: 0, cachedInput: 0, costUsd: 1 },
+    ] };
+  }
   if (path.startsWith("/api/usage?") && path.includes("groupBy=day")) {
     return { groupBy: "day", groups: [day("2026-12-02", 300_000), day("2026-12-16", 600_000)], total: { turns: 4, unpriced: 0 }, budget: null, caps: null };
   }
@@ -87,6 +104,13 @@ describe("Spending in Settings", () => {
     expect(host.querySelector('[data-usage-day="2026-12-16"] [data-model-color]')).not.toBeNull();
     expect(host.querySelector('[data-usage-day="2026-12-03"] [data-model-color]')).toBeNull();
     expect(host.textContent).not.toContain("Tidy the CRM");
+    const insights = host.querySelector('[data-testid="usage-insights"]')!.textContent;
+    for (const line of ["Scout used 75% of the cost ($1.50).", "Routines started 40% of the tokens.", "55% of input came from the cache, up from 40%.",
+      "Wed, Dec 16 used 2.5 times an average day.", "Busiest: Tuesday, around 2 PM."]) expect(insights).toContain(line);
+    expect(host.querySelector('[data-settings-block="started-by"]')!.textContent).toContain("Routines");
+    expect(host.querySelector('[data-settings-block="started-by"]')!.textContent).toContain("This computer");
+    expect(calls).toContain(`/api/usage/activity?from=2025-12-21&to=2026-12-17&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`);
+    expect([...host.querySelectorAll("[data-usage-heat]")].map((cell) => cell.getAttribute("data-usage-heat"))).toEqual(["0", "4", "2"]);
   });
 
   it("shows where it went and the runs on Details", async () => {

@@ -26,9 +26,14 @@
 
 ## User path
 
-Settings → Spending (Advanced mode) shows the period's totals, where
-the money went by bot and by model (with a switch for person, day, provider and
-routine), and every run. Opening a run shows its trace waterfall. In a chat, each
+Settings → Spending (Advanced mode) has two tabs. **Overview** shows the AI
+plan limits, the period's totals against the same number of days before, what
+stands out (fixed rules from `GET /api/usage/activity`), tokens per day by
+model, who started the work (`groupBy=source`: a teammate's turn counts under
+the person or routine above it), the last 12 months, then caps and budget.
+**Details** shows where the money went by bot and by model (with a switch for
+person, started by, department, day, provider and routine), and every run.
+Opening a run shows its trace waterfall. In a chat, each
 turn's work line reads "Worked for …" with **View trace** beside it. **Export
 CSV** stays one line per turn.
 
@@ -69,9 +74,9 @@ pnpm control:seira wait --bot BOT_ID --timeout 30 --url http://127.0.0.1:PORT
 cat DATA_DIR/usage/$(date -u +%Y-%m).jsonl
 ```
 
-Then open the printed preview, go to Settings → Spending, and confirm the run is
-listed with its bot, and that **Where it went** shows it under **Bot** and under
-**Person** as "This computer".
+Then open the printed preview, go to Settings → Spending → Details, and confirm the
+run is listed with its bot, and that **Where it went** shows it under **Bot** and
+under **Person** as "This computer".
 
 ## Traces
 

@@ -63,6 +63,16 @@ describe("usage ledger through real turns", () => {
     const byBot = (await (await api("/api/usage?groupBy=bot")).json()) as any;
     expect(byBot.groups).toEqual([expect.objectContaining({ key: `bot:${botId}`, label: "Ledger probe", turns: 2 })]);
 
+    const bySource = (await (await api("/api/usage?groupBy=source")).json()) as any;
+    expect(bySource.groups.map((g: any) => [g.key, g.turns])).toEqual(expect.arrayContaining([["source:owner", 1], ["source:person", 1]]));
+    const today = new Date().toISOString().slice(0, 10);
+    const activity = (await (await api(`/api/usage/activity?from=${today}&to=${today}&tz=Asia/Jakarta`)).json()) as any;
+    expect(activity.days).toEqual([expect.objectContaining({ day: today, turns: 2 })]);
+    expect(activity.days[0].tokens).toBeGreaterThan(0);
+    expect(activity.busiest).toMatchObject({ weekday: expect.any(Number), hour: expect.any(Number) });
+    expect((await api(`/api/usage/activity?from=${today}&to=${today}&tz=Mars/Base`)).status).toBe(400);
+    expect((await api("/api/usage/activity?from=2025-01-01&to=2026-06-01")).status).toBe(400);
+
     const csv = await api("/api/usage.csv");
     expect(csv.headers.get("content-type")).toContain("text/csv");
     expect((await csv.text()).trim().split("\n")).toHaveLength(3);
@@ -70,5 +80,6 @@ describe("usage ledger through real turns", () => {
     const client = await pair("Client phone", ["client"]);
     expect((await api("/api/usage", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
     expect((await api("/api/usage.csv", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
+    expect((await api("/api/usage/activity", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
   }, 120_000);
 });

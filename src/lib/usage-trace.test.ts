@@ -5,7 +5,7 @@ import type { TraceDetail, TraceTurn } from "../../shared/usage-trace";
 import { setLocale } from "@/lib/i18n";
 import { toolStepLabel } from "@/lib/tool-step-label";
 import {
-  formatCost, formatDuration, formatTick, groupLabel, previousRange, rangeDays, timeAxis, toolLabel, traceBadges, traceRows, usageChange, usagePeriodRange,
+  formatCost, formatDuration, formatTick, groupLabel, previousRange, rangeDays, timeAxis, toolLabel, traceBadges, traceRows, usageChange, usagePeriodRange, yearRange,
 } from "./usage-trace";
 
 vi.mock("@/state/store", async (original) => {
@@ -139,6 +139,13 @@ describe("trace helpers", () => {
     expect(previousRange({ from: "2026-10-22", to: "2026-10-22" })).toEqual({ from: "2026-10-21", to: "2026-10-21" });
     expect(previousRange({ from: "2026-12-01", to: "2026-12-17" })).toEqual({ from: "2026-11-14", to: "2026-11-30" });
     expect(previousRange({ from: "2026-03-01", to: "2026-03-31" })).toEqual({ from: "2026-01-29", to: "2026-02-28" });
+  });
+
+  it("shows the year as whole weeks from a Sunday, within the server's one-year limit", () => {
+    const year = yearRange(new Date(Date.UTC(2026, 11, 17, 10)));
+    expect(year).toEqual({ from: "2025-12-21", to: "2026-12-17" });
+    expect(new Date(`${year.from}T00:00:00Z`).getUTCDay()).toBe(0);
+    expect(rangeDays(yearRange(new Date(Date.UTC(2026, 11, 19)))).length).toBeLessThanOrEqual(366);
   });
 
   it("says how a total moved from the period before", () => {

@@ -6,7 +6,7 @@ import type { BudgetState } from "../UsageBudget";
 import type { UsageCapView } from "../UsageCaps";
 import { modelName } from "./TraceWaterfall";
 
-export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department";
+export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "source";
 
 export interface UsageGroup {
   key: string;
