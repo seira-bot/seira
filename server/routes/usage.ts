@@ -11,11 +11,13 @@ import {
   usageCsv,
   USAGE_GROUPINGS,
   USAGE_SPLITS,
+  type UsageChat,
   type UsageGroupBy,
   type UsageRow,
   type UsageSplitBy,
 } from "../usage-ledger.ts";
 import { rangeBefore, timeZoneOf, usageActivity } from "../usage-activity.ts";
+import { nameChats } from "../usage-chats.ts";
 import { DETAIL_MAX, ERROR_MAX } from "../usage-trace/detail.ts";
 import type { ToolReceipt, TraceRecorder } from "../usage-trace/recorder.ts";
 import { createTraceService, PAGE_MAX, type TraceServiceDeps } from "../usage-trace/service.ts";
@@ -37,6 +39,8 @@ export interface UsageRouteDeps {
   canSee(auth: RequestAuth): (threadId: string) => boolean;
   /** A row as this viewer may read it (host/private-records.ts). */
   rowFor(auth: RequestAuth): (row: UsageRow) => UsageRow;
+  /** A chat's title and the bot or room it opens on (usage-chats.ts). */
+  chat?(threadId: string): UsageChat | null;
 }
 
 const TRACE = /^\/api\/usage\/traces\/([^/]{1,600})$/;
@@ -125,12 +129,14 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
     }
     const splitBy = requestedSplit === null || requestedSplit === groupBy ? null : requestedSplit as UsageSplitBy;
     res.setHeader("cache-control", "no-store");
+    const summary = summarizeUsage(rows, groupBy, prices, splitBy);
+    if (groupBy === "thread") summary.groups = nameChats(summary.groups, deps.chat ?? (() => null), deps.canSee(auth));
     return json(res, 200, {
       from: range.from.toISOString(),
       to: range.to.toISOString(),
       groupBy,
       splitBy,
-      ...summarizeUsage(rows, groupBy, prices, splitBy),
+      ...summary,
       budget: deps.budget(),
       caps: deps.caps(auth),
       notBilled: notBilledShare(rows, deps.onPlan),

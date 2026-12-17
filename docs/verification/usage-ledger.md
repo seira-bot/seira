@@ -35,7 +35,9 @@ stands out (fixed rules from `GET /api/usage/activity`), tokens per day by
 model, who started the work (`groupBy=source`: a teammate's turn counts under
 the person or routine above it), the last 12 months, then caps and budget.
 **Details** shows where the money went by bot and by model (with a switch for
-person, started by, department, day, provider and routine), and every run.
+person, started by, department, day, provider and routine), the ten chats that
+cost the most (`groupBy=thread`, each named as the sidebar names it and opening
+it; a chat this viewer may not open counts under Private chats), and every run.
 Opening a run shows its trace waterfall. In a chat, each
 turn's work line reads "Worked for …" with **View trace** beside it. **Export
 CSV** stays one line per turn.

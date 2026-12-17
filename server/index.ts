@@ -635,7 +635,7 @@ import { createNotificationRoutes, notificationListedFor } from "./routes/notifi
 import { createAppUsageRoutes } from "./routes/app-usage.ts"; import { createTodayRoutes } from "./routes/today.ts"; import { createBoardRoutes } from "./routes/board.ts"; import { createBoardClosures } from "./board-closed.ts"; import { boardCloseAnswer } from "./host/board-close.ts"; import type { BoardSources } from "./board.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts"; import { createDepartmentFolderRoutes } from "./routes/department-folders.ts"; import { DepartmentFolders } from "./department-folders.ts"; import { createBotFolders } from "./bot-folders.ts"; import { DepartmentAccess } from "./department-access.ts"; import { createDepartmentAccessHost } from "./host/department-access-host.ts"; import { keyMakerMay, keyMakerRoster } from "./host/key-maker.ts"; import { readersFrom } from "./host/access-turns.ts"; import { createTurnReaders } from "./host/turn-readers.ts"; import { createBotAudience } from "./host/bot-audience.ts"; import { createDepartmentAccessRoutes } from "./routes/department-access.ts";
 import { hostFileGate } from "./host-file-gate.ts";
 import { hostFileRoots, hostFilesIntegration } from "./host-files-roots.ts";
-import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { createPrivateRecords } from "./host/private-records.ts"; import { createPublishedApps } from "./host/published-apps.ts"; import { savedNetlifyToken } from "./host/netlify-sites.ts"; import { createIncludedHosting } from "./host/included-hosting.ts"; import { createAppPublisher } from "./host/app-publisher.ts"; import { createPublishedAppsRoutes } from "./routes/published-apps.ts";
+import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { usageChat } from "./usage-chats.ts"; import { createPrivateRecords } from "./host/private-records.ts"; import { createPublishedApps } from "./host/published-apps.ts"; import { savedNetlifyToken } from "./host/netlify-sites.ts"; import { createIncludedHosting } from "./host/included-hosting.ts"; import { createAppPublisher } from "./host/app-publisher.ts"; import { createPublishedAppsRoutes } from "./routes/published-apps.ts";
 import { createBotMessageRoutes } from "./routes/bot-messages.ts";
 import { clearInternalTurn, isInternalTurn, markInternalTurn } from "./internal-turns.ts"; import { createFirstReplyRescue } from "./first-reply-rescue.ts";
 import { createReactionRoutes } from "./routes/reactions.ts";
@@ -12246,7 +12246,7 @@ const privateRecords = createPrivateRecords({ visibleFor: (auth) => visibleTo(vi
     const bot = store.botByThread(threadId) ?? store.bot(groupSpeakers.get(threadId)?.botId ?? "");
     return bot ? { botId: bot.id, botName: bot.name, model: bot.modelSelection.model, driverKind: registry.get(bot.modelSelection.instanceId)?.driverKind ?? "" } : null;
   },
-  canSee: (auth) => { const visible = visibleTo(viewerFor(auth)); return (threadId) => visible.thread(threadId); }, rowFor: privateRecords.usageRow,
+  canSee: (auth) => { const visible = visibleTo(viewerFor(auth)); return (threadId) => visible.thread(threadId); }, rowFor: privateRecords.usageRow, chat: (threadId) => usageChat(store, threadId),
 }));
 ROUTES.push(createThreadModelRoutes({
   bot: (id) => store.bot(id),

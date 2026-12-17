@@ -42,6 +42,17 @@ function reply(path: string): unknown {
       { key: "source:owner", label: "owner", turns: 1, input: 300_000, output: 0, cachedInput: 0, costUsd: 1 },
     ] };
   }
+  if (path.startsWith("/api/usage?") && path.includes("groupBy=thread")) {
+    const chat = (key: string, input: number, costUsd: number, named?: { ownerId: string; ownerName: string; title: string }) => ({
+      key, label: "Scout", turns: 3, input, output: 0, cachedInput: 0, costUsd, ...(named ? { chat: named } : {}),
+    });
+    return { groupBy: "thread", groups: [
+      chat("thread:t-crm", 700_000, 1.5, { ownerId: "b1", ownerName: "Scout", title: "Tidy the CRM" }),
+      chat("thread:", 200_000, 0.4),
+      chat("thread:gone", 100_000, 0.1),
+      chat("thread:t-idle", 0, 0, { ownerId: "b1", ownerName: "Scout", title: "Nothing used" }),
+    ] };
+  }
   if (path.startsWith("/api/usage?") && path.includes("groupBy=day")) {
     return { groupBy: "day", groups: [day("2026-12-02", 300_000), day("2026-12-16", 600_000)], total: { turns: 4, unpriced: 0 }, budget: null, caps: null };
   }
@@ -65,6 +76,8 @@ vi.mock("@/state/store", async (importOriginal) => ({
   api: vi.fn(async (path: string) => reply(path)),
 }));
 vi.mock("@/lib/live-events", () => ({ listenLiveFrames: () => () => {} }));
+const openThread = vi.fn();
+vi.mock("@/state/thread-navigation", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/state/thread-navigation")>()), openThread }));
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 vi.mock("./UsageCaps", () => ({ UsageCapsCard: () => null }));
 vi.mock("./UsageBudget", () => ({ UsageBudgetCards: () => null }));
@@ -140,5 +153,12 @@ describe("Spending in Settings", () => {
     expect(host.textContent).toContain("Where it went");
     expect(host.textContent).toContain("Tidy the CRM");
     expect(host.querySelector("[data-usage-day]")).toBeNull();
+    const chats = [...host.querySelectorAll("[data-usage-chat]")];
+    expect(chats.map((chat) => chat.textContent)).toEqual([
+      expect.stringContaining("Tidy the CRM"), expect.stringContaining("Private chats"), expect.stringContaining("Deleted chat"),
+    ]);
+    expect(chats.map((chat) => chat.querySelector("button") !== null)).toEqual([true, false, false]);
+    await act(async () => { chats[0]!.querySelector("button")!.click(); });
+    expect(openThread).toHaveBeenCalledWith(expect.any(Function), { botId: "b1", threadId: "t-crm" }, expect.anything(), expect.any(Boolean));
   });
 });

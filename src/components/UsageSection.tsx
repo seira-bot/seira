@@ -22,6 +22,7 @@ import { UsageCapsCard } from "./UsageCaps";
 import { SeiraCharacter } from "./seira-character";
 import { DailyUsage, OverviewInsights, OverviewTotals, YearActivity } from "./usage/SpendingOverview";
 import { PlanHistoryCard } from "./usage/PlanHistory";
+import { TopChats } from "./usage/TopChats";
 import { TraceView } from "./usage/TraceView";
 import { barTokens, ModelLegend, useUsageGroups, type UsageGroup, type UsageGroupBy, type UsageSummary } from "./usage/usage-groups";
 import { LiveBadge, modelName, StatStrip, totalsStats } from "./usage/TraceWaterfall";
@@ -51,6 +52,7 @@ const GROUP_LABEL_KEYS: Record<UsageGroupBy, LocaleKey> = {
   routine: "usage.history.byRoutine",
   department: "usage.history.byDepartment",
   source: "usage.history.bySource",
+  thread: "usage.history.byChat",
 };
 
 const SOURCE_LABEL_KEYS: Record<TraceSource, LocaleKey> = {
@@ -281,6 +283,7 @@ function SettingsSpending({ period, onPeriod, range, list, error, version, onSav
   const [tab, setTab] = useState<SpendingTab>("overview");
   const daily = useUsageGroups(range, "day", version, "model");
   const bySource = useUsageGroups(range, "source", version);
+  const byChat = useUsageGroups(range, "thread", version);
   const [activity, setActivity] = useState<UsageActivity | null>(null);
   const [year, setYear] = useState<UsageActivity | null>(null);
   useEffect(() => {
@@ -336,6 +339,7 @@ function SettingsSpending({ period, onPeriod, range, list, error, version, onSav
         )} />
       ) : <>
         <SettingsWhereItWent range={range} version={version} />
+        <TopChats summary={byChat} />
         <SettingsGroup label={t("usage.page.runs")} block="runs" footnote={untimed ? t("usage.page.untimedNote") : undefined}
           actions={<a href={usageExportHref(range)} download className="ui-button ui-button-md rounded-full">{t("usage.history.export")}</a>}>
           <SettingsRows>

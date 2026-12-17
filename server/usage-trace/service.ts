@@ -20,7 +20,8 @@ const TITLE_MAX = 140;
 const LINK_SLACK_MS = 3 * DAY_MS;
 export const PAGE_MAX = 100;
 
-const clip = (text: string) => {
+/** A title as the runs list shows it: one line, at most TITLE_MAX characters. */
+export const clipTitle = (text: string) => {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > TITLE_MAX ? `${flat.slice(0, TITLE_MAX - 1)}…` : flat;
 };
@@ -34,7 +35,7 @@ export function createTraceService(deps: TraceServiceDeps) {
     const request = root.turnId ? messages.find((message) => message.turnId === root.turnId && message.requestMessageId)?.requestMessageId : undefined;
     const asked = request ? messages.find((message) => message.id === request)
       : messages.findLast((message) => message.role === "user" && message.kind === "text" && message.at <= root.startedAt + 1_000);
-    return asked?.text ? clip(asked.text) : "";
+    return asked?.text ? clipTitle(asked.text) : "";
   }
 
   /** Visible roots, newest first, each limited to the turns in threads the viewer may see. */

@@ -65,6 +65,9 @@ describe("usage ledger through real turns", () => {
 
     const bySource = (await (await api("/api/usage?groupBy=source")).json()) as any;
     expect(bySource.groups.map((g: any) => [g.key, g.turns])).toEqual(expect.arrayContaining([["source:owner", 1], ["source:person", 1]]));
+    const byChat = (await (await api("/api/usage?groupBy=thread")).json()) as any;
+    expect(byChat.groups).toEqual([expect.objectContaining({ key: `thread:${rows[0].threadId}`, turns: 2, chat: expect.objectContaining({ ownerId: botId, ownerName: "Ledger probe" }) })]);
+    expect(byChat.groups[0].chat.title).toMatch(/\S/);
     const today = new Date().toISOString().slice(0, 10);
     const activity = (await (await api(`/api/usage/activity?from=${today}&to=${today}&tz=Asia/Jakarta`)).json()) as any;
     expect(activity.days).toEqual([expect.objectContaining({ day: today, turns: 2 })]);

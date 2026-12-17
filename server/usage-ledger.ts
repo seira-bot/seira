@@ -53,8 +53,8 @@ export interface UsageRow {
   usageStatus?: TraceUsageStatus;
 }
 
-export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "source";
-export const USAGE_GROUPINGS: readonly UsageGroupBy[] = ["bot", "model", "user", "day", "engine", "routine", "department", "source"];
+export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "source" | "thread";
+export const USAGE_GROUPINGS: readonly UsageGroupBy[] = ["bot", "model", "user", "day", "engine", "routine", "department", "source", "thread"];
 
 /** The dimensions a group can be broken down by inside one bar; each has few enough values to stack. `source`: who
  * started the run the row belongs to, so a teammate's turn counts under the person or routine that asked for it. */
@@ -78,6 +78,14 @@ export interface UsageGroup {
   barTokens?: number;
   /** The group broken down by the requested split, largest first. */
   segments?: UsageGroup[];
+  /** With `groupBy=thread`: the chat's title and the bot or room it opens on, when the viewer may open it. */
+  chat?: UsageChat;
+}
+
+export interface UsageChat {
+  ownerId: string;
+  ownerName: string;
+  title: string;
 }
 
 export interface UsageSummary {
@@ -296,6 +304,8 @@ function groupOf(row: UsageRow, groupBy: UsageGroupBy | UsageSplitBy, sources?: 
     }
     case "day":
       return { key: `day:${row.at.slice(0, 10)}`, label: row.at.slice(0, 10) };
+    case "thread":
+      return { key: `thread:${row.threadId}`, label: row.botName || row.botId };
     case "routine":
       return row.trigger.kind === "routine"
         ? { key: triggerKey(row.trigger), label: row.trigger.label ?? row.trigger.routineId ?? "unknown" }

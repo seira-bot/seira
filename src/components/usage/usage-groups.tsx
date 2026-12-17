@@ -6,7 +6,7 @@ import type { BudgetState } from "../UsageBudget";
 import type { UsageCapView } from "../UsageCaps";
 import { modelName } from "./TraceWaterfall";
 
-export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "source";
+export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "source" | "thread";
 
 export interface UsageGroup {
   key: string;
@@ -20,6 +20,8 @@ export interface UsageGroup {
   barTokens?: number;
   /** The group broken down by the requested split, largest first. */
   segments?: UsageGroup[];
+  /** By chat: its title and the bot or room it opens on, when this viewer may open it. */
+  chat?: { ownerId: string; ownerName: string; title: string };
 }
 
 export interface UsageSummary {
