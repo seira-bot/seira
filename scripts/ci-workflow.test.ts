@@ -56,6 +56,8 @@ const AUTO_MERGE = "auto-merge.yml";
 const AUTO_MERGE_ENV = "auto-merge";
 const CONTRIBUTORS = "contributors.yml";
 const CLAIMS = "issue-claims.yml";
+// Marks issues older than 3 days that nothing moves, keeps one tracking issue, and closes P3 issues idle for 30 days.
+const SLA = "issue-sla.yml";
 const SMOKE = "server-image-smoke.yml";
 // Uploads the desktop snap to the Snap Store from the `snap-store` environment, when a release is published.
 const SNAP = "snap-publish.yml";
@@ -992,7 +994,7 @@ describe("msstore publish workflow", () => {
 
 describe("CI workflows", () => {
   it("lists each permitted workflow", () => {
-    expect(files).toEqual([AUTO_MERGE, VENDOR, "ci.yml", CONTRIBUTORS, "deploy-e2e.yml", "docs-links.yml", CLAIMS, MAS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
+    expect(files).toEqual([AUTO_MERGE, VENDOR, "ci.yml", CONTRIBUTORS, "deploy-e2e.yml", "docs-links.yml", CLAIMS, SLA, MAS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
@@ -1006,12 +1008,17 @@ describe("CI workflows", () => {
     }
   });
 
-  it("gives every workflow a read-only token, and write access only to a job behind the release environment, except the milestones job, the contributors job, the issue claims job, the redispatch jobs, the two package caller jobs and the server image job of the release workflow", () => {
+  it("gives every workflow a read-only token, and write access only to a job behind the release environment, except the milestones job, the contributors job, the issue claims job, the issue SLA job, the redispatch jobs, the two package caller jobs and the server image job of the release workflow", () => {
     for (const [file, flow] of workflows) {
       expect(flow.permissions, file).toEqual({ contents: "read" });
       for (const [id, job] of Object.entries(flow.jobs)) {
         if (file === CLAIMS && id === "claims") {
           expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "read", issues: "write", "pull-requests": "write" });
+          expect(job.environment, `${file} job ${id}`).toBeUndefined();
+          continue;
+        }
+        if (file === SLA && id === "sla") {
+          expect(job.permissions, `${file} job ${id}`).toEqual({ contents: "read", issues: "write", "pull-requests": "read" });
           expect(job.environment, `${file} job ${id}`).toBeUndefined();
           continue;
         }
@@ -1133,6 +1140,7 @@ describe("CI workflows", () => {
     expect(texts.get(MILESTONES)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(CONTRIBUTORS)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(CLAIMS)!.split(READ_TOKEN)).toHaveLength(2);
+    expect(texts.get(SLA)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(AUTO_MERGE)!.split(READ_TOKEN)).toHaveLength(1);
     expect(texts.get(AUTO_MERGE)!.match(APP_TOKEN)).toHaveLength(1);
     for (const [file, original] of texts) {
@@ -1447,6 +1455,47 @@ describe("Issue claims workflow", () => {
       GH_TOKEN: "${{ github.token }}",
       AGENT_PICK_AGENT_LOGINS: "${{ vars.AGENT_PICK_AGENT_LOGINS }}",
     });
+  });
+
+  it("reads no secret and installs no dependency", () => {
+    for (const forbidden of ["secrets.", "pnpm", "npm install", "npm ci"]) expect(text).not.toContain(forbidden);
+  });
+});
+
+describe("Issue SLA workflow", () => {
+  const flow = workflows.get(SLA)!;
+  const text = texts.get(SLA)!;
+  const job = flow.jobs.sla!;
+
+  it("starts on a schedule every 6 hours and on a manual start only", () => {
+    expect(flow.on).toEqual({ schedule: [{ cron: "43 */6 * * *" }], workflow_dispatch: null });
+  });
+
+  it("keeps one run at a time and never cancels a running job", () => {
+    expect(flow.concurrency).toEqual({ group: "issue-sla", "cancel-in-progress": false });
+  });
+
+  it("has one job on a GitHub-hosted runner, with a timeout, no environment, no needs and no condition", () => {
+    expect(Object.keys(flow.jobs)).toEqual(["sla"]);
+    expect(job["runs-on"]).toBe("ubuntu-24.04");
+    expect(job).toHaveProperty("timeout-minutes");
+    expect(job.environment).toBeUndefined();
+    expect(job.needs).toBeUndefined();
+    expect(job.if).toBeUndefined();
+  });
+
+  it("checks out main without credentials and only the script, then runs it with the token in env", () => {
+    const steps = stepsOf(job);
+    expect(steps).toHaveLength(2);
+    expect(steps[0]!.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
+    expect(steps[0]!.with).toEqual({
+      ref: "main",
+      "persist-credentials": false,
+      "sparse-checkout": "scripts/issue-sla.mjs",
+      "sparse-checkout-cone-mode": false,
+    });
+    expect(steps[1]!.run).toBe("node scripts/issue-sla.mjs");
+    expect(steps[1]!.env).toEqual({ GH_TOKEN: "${{ github.token }}", ISSUE_SLA_CLOSE: "${{ vars.AUTO_CLOSE_STALE }}" });
   });
 
   it("reads no secret and installs no dependency", () => {

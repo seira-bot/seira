@@ -1,0 +1,43 @@
+name: Issue SLA
+
+# Keeps open issues from waiting weeks: an issue older than 3 days that nothing moves gets the `overdue` label.
+# - Nothing moves an issue when no open pull request closes it, no person or agent claims it, and it has no open sub-issue.
+# - One tracking issue lists every overdue issue, grouped by what holds it, with the next step.
+# - A size L or XL issue without sub-issues gets `needs-split`: 3 days fit an S or M slice.
+# - A P3 issue with no claim, pull request or comment for 30 days closes as not planned. The AUTO_CLOSE_STALE variable set to off stops that.
+# - The job runs scripts/issue-sla.mjs from main only. It installs no dependency and reads no secret.
+# scripts/ci-workflow.test.ts holds these rules.
+
+on:
+  schedule:
+    - cron: "43 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue-sla
+  cancel-in-progress: false
+
+jobs:
+  sla:
+    name: mark overdue issues
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts/issue-sla.mjs
+          sparse-checkout-cone-mode: false
+      - name: Mark overdue issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_SLA_CLOSE: ${{ vars.AUTO_CLOSE_STALE }}
+        run: node scripts/issue-sla.mjs
