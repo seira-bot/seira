@@ -223,6 +223,19 @@ describe("POST /api/bots/:id/interrupt on a routine run", () => {
   });
 });
 
+it("refuses Start fresh when the phone has lost access to the conversation", async () => {
+  const { store, base, bot, threadId } = await fixture({ threadVisible: () => false });
+  const leaf = store.appendMessage(threadId, { role: "user", kind: "text", text: "hello" });
+  const before = store.messagesFor(threadId).map((message) => message.id);
+  const response = await fetch(`${base}/api/bots/${bot.id}/start-fresh`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ threadId, leafId: leaf.id }),
+  });
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual({ error: "no such conversation" });
+  expect(store.messagesFor(threadId).map((message) => message.id)).toEqual(before);
+});
+
 describe("POST /api/bots/:id/context", () => {
   const counted: ContextBreakdown = { tokens: 6000, window: 200000, categories: [{ id: "messages", kind: "used", tokens: 6000 }] };
   /** An engine that has been asked and answers only when the test lets it. */

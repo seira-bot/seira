@@ -198,6 +198,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
   /** widget -> sendId of a press on its way in: a second tap before acceptance must not send a second answer. */
   const pressesInFlight = new Map<string, string | undefined>();
   const appMessageRate = new AppMessageRate();
+  const contextRefusal = (auth: RequestAuth, threadId: string) => {
+    if (!deps.threadVisible(auth, threadId)) return { status: 404, error: "no such conversation" };
+    const error = cloudThreadRefusal(auth, threadId);
+    return error ? { status: 403, error } : null;
+  };
   const route: RouteHandler = async (ctx) => {
     const { req, res, path, method, auth, json, readBody } = ctx;
     let m: RegExpMatchArray | null = null;
@@ -506,8 +511,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const body = await readBody(req);
       requirePinnedClientThread(m[1], body?.threadId);
       const bot = requestedTaskBot(m[1], body?.threadId);
-      const notYours = cloudThreadRefusal(auth, bot.threadId);
-      if (notYours) return json(res, 403, { error: notYours });
+      const denied = contextRefusal(auth, bot.threadId);
+      if (denied) return json(res, denied.status, { error: denied.error });
       // Synchronous from here: startTurn flips busy before the next request, so a turn cannot slip past this check.
       if (body?.leafId !== undefined && (typeof body.leafId !== "string" || body.leafId !== store.activeLeaf(bot.threadId))) {
         return json(res, 409, userError("serverError.chat.staleFresh"));
@@ -522,12 +527,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const body = await readBody(req);
       requirePinnedClientThread(m[1], body?.threadId);
       const bot = requestedTaskBot(m[1], body?.threadId);
-      const contextRefusal = () => {
-        if (!deps.threadVisible(auth, bot.threadId)) return { status: 404, error: "no such conversation" };
-        const error = cloudThreadRefusal(auth, bot.threadId);
-        return error ? { status: 403, error } : null;
-      };
-      const denied = contextRefusal();
+      const denied = contextRefusal(auth, bot.threadId);
       if (denied) return json(res, denied.status, { error: denied.error });
       // The engine process answers for the conversation it last read, which the next turn may be about to replace:
       // already when asked, or by a Start fresh, rewind or summary that lands while it counts.
@@ -535,7 +535,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const stale = () => engineSessionOutdated(store, bot.id, bot.threadId);
       const breakdown = stale() ? null : await registry.get(bot.modelSelection.instanceId)?.adapter
         .contextBreakdown?.(bot.threadId, { signal: AbortSignal.timeout(CONTEXT_BREAKDOWN_WAIT_MS) }) ?? null;
-      const revoked = contextRefusal();
+      const revoked = contextRefusal(auth, bot.threadId);
       if (revoked) return json(res, revoked.status, { error: revoked.error });
       const leafId = store.activeLeaf(bot.threadId);
       return json(res, 200, { threadId: bot.threadId, leafId, breakdown: leafId !== requestedLeaf || stale() ? null : breakdown });
