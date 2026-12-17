@@ -34,7 +34,7 @@ import { sayBackToOwnLevel, type Lowered } from "../host/keeps-own-level.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
 import { pairedDeviceWorksOnChange } from "../phone-works-on.ts";
-import { fromPairedDevice } from "./paired-device.ts";
+import { canArchiveBotsFromPhone, fromPairedDevice } from "./paired-device.ts";
 import { memberBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts"; import { memberReadingPatch } from "../shared-desktop.ts"; import { defaultBotPatchRefusal, ownsDefaultBot } from "../default-bot.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SessionRegistry } from "../sessions.ts";
@@ -114,6 +114,17 @@ export interface BotPatchRouteDeps {
   turnBots?: { values(): Iterable<BotRecord> };
 }
 
+function archiveRefusal(store: Store, bot: BotRecord | null, body: Record<string, unknown>) {
+  if (!bot || body.hidden !== true) return null;
+  if (bot.chiefOfStaff && body.chiefOfStaff !== false) {
+    return { status: 400, error: "choose another Chief of Staff before hiding this bot" };
+  }
+  if (!bot.hidden && !store.bots.some(candidate => candidate.id !== bot.id && !candidate.hidden && !candidate.movedTo)) {
+    return { status: 409, error: "Keep at least one active bot." };
+  }
+  return null;
+}
+
 export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
   const {
     store, cfg, registry, sessions, browserRuntime, browserLive, memoryUpkeep, cacheKeepWarm, hostedModels, supportsApprovalMode, activeVpsThreads,
@@ -141,11 +152,13 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (worksOn === "own-server" && !vpsSshAliasForBot(cfg, store.bot(m[1]))) {
         return json(res, 409, { error: "Set up your own server for this bot on the computer first." });
       }
+      const phoneArchive = canArchiveBotsFromPhone(auth) && Object.hasOwn(body, "hidden") &&
+        typeof body.hidden === "boolean" && Object.keys(body).length === 1;
       if (!worksOn) {
         const session = auth.kind === "session" ? auth.session : undefined;
         const ownSeira = ownsDefaultBot(store.bot(m[1]), session?.email);
         const teamMember = session?.membershipAuthority === "team" || deps.sharedDesktopMember?.(auth) === true;
-        const deviceField = pairedDevice ? memberBotPatchViolation(body, "chat", ownSeira, teamMember) : null;
+        const deviceField = pairedDevice && !phoneArchive ? memberBotPatchViolation(body, "chat", ownSeira, teamMember) : null;
         const level = session && !auth.scopes.includes("admin") ? deps.levelOf(auth, m[1]) : null;
         const field = deviceField ?? (level ? memberBotPatchViolation(body, level === "none" ? "chat" : level, ownSeira, teamMember) : null);
         if (field) {
@@ -157,6 +170,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
                   : `forbidden: this session may change how a bot looks, not "${field}" (needs the admin scope)`,
           });
         }
+      }
+      if (body.hidden !== undefined && typeof body.hidden !== "boolean") {
+        return json(res, 400, { error: "hidden must be true or false" });
       }
       if (body.color !== undefined && !isSeiraColor(body.color)) {
         return json(res, 400, { error: `color must be ${SEIRA_COLOR_NAMES.slice(0, -1).join(", ")}, or ${SEIRA_COLOR_NAMES.at(-1)}` });
@@ -171,6 +187,8 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       const existingBot = store.bot(m[1]); const callSpeedBefore = existingBot?.callSpeed; const defaultBotRefused = defaultBotPatchRefusal(existingBot, body);
       const keepsOwnLevelBusy = (bot: BotRecord | null | undefined) => body.keepsOwnLevel === true && bot?.keepsOwnLevel !== true && Boolean(bot && (bot.busy || activeGroupTurnForBot(bot.id)));
       if (defaultBotRefused) return json(res, 400, { error: defaultBotRefused });
+      const archiveDenied = archiveRefusal(store, existingBot, body);
+      if (archiveDenied) return json(res, archiveDenied.status, { error: archiveDenied.error });
       if (existingBot && typeof body.unread === "boolean" && deps.shownThread && deps.personMarkThread?.(auth, deps.shownThread(auth, existingBot), body.unread)) {
         delete body.unread;
         if (!Object.keys(body).length) return json(res, 200, { bot: wireBot(existingBot) } satisfies BotUpdateResponse);
@@ -539,9 +557,6 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           patch.folderAccess = checked.value;
         }
       }
-      if (body.hidden === true && existingBot?.chiefOfStaff && body.chiefOfStaff !== false) {
-        return json(res, 400, { error: "choose another Chief of Staff before hiding this bot" });
-      }
       // Type-checked, not copied: a string alwaysAllow would answer .includes() with substring matches.
       if (body.autoApprove !== undefined) {
         if (typeof body.autoApprove !== "boolean") return json(res, 400, { error: "autoApprove must be true or false" });
@@ -808,6 +823,13 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           (freshBrowserBot.busy || browserRuntime.heldBy(currentBrowserSession(freshBrowserBot.id, freshBrowserBot.browserProfile)))) {
         return json(res, 409, { error: "Stop the bot and release browser control before changing its profile." });
       }
+      if (phoneArchive && auth.kind === "session") {
+        if (!sessions.isLive(auth.session.id)) return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+        if (freshBrowserBot?.movedTo) return json(res, 409, { error: "This bot is moving or has moved to another workspace." });
+      }
+      // Another request can archive the other bot while this request waits for a computer change.
+      const finalRefusal = archiveRefusal(store, freshBrowserBot, body);
+      if (finalRefusal) return json(res, finalRefusal.status, { error: finalRefusal.error });
       if (Array.isArray(patch.alwaysAllow)) dropRemovedGrants(store, deps.turnBots?.values() ?? [], m[1], patch.alwaysAllow);
       if (profile.patch.soul !== undefined) {
         if (freshBrowserBot) assertComputerChangeIdle(freshBrowserBot, { ...freshBrowserBot, ...patch } as BotRecord);

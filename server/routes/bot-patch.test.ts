@@ -585,6 +585,92 @@ describe("PATCH /api/bots/:id takes the paired-device limits from the pairing re
     expect((await patch(bot.id, { pinned: true }, { auth: phone() })).status).toBe(200);
   });
 
+  it("saves a direct admin phone's archive and restore without changing the bot's other settings", async () => {
+    const { store, bot, patch } = fixture({ sessions: { isLive: () => true } });
+    store.createBot({ name: "Second" });
+    store.patchBot(bot.id, { pinned: true });
+    const changes: boolean[] = [];
+    store.onChange(change => {
+      if (change.type === "bot" && change.botId === bot.id) changes.push(Boolean(store.bot(bot.id)?.hidden));
+    });
+
+    for (const hidden of [true, false]) {
+      const result = await patch(bot.id, { hidden }, { auth: phone() });
+      expect(result.status).toBe(200);
+      expect(result.body.bot).toMatchObject({ id: bot.id, hidden, pinned: true, name: "Scout" });
+      expect(new Store(() => sonnet).bot(bot.id)).toMatchObject({ hidden, pinned: true });
+    }
+    expect(changes).toEqual([true, false]);
+  });
+
+  it("accepts only a single boolean archive field from a paired admin session", async () => {
+    const { store, bot, patch } = fixture({ sessions: { isLive: () => true }, levelOf: () => "edit" });
+    store.createBot({ name: "Second" });
+    const headers = { "x-seira-companion": "1" };
+    for (const auth of [phone(["client"]), teamPhone, companionPhone, session(["admin", "client"])]) {
+      for (const hidden of [true, false]) {
+        expect((await patch(bot.id, { hidden }, { auth, headers })).status).toBe(403);
+      }
+    }
+    for (const body of [
+      { hidden: 1 }, { hidden: null }, { hidden: "false" }, { hidden: true, pinned: true },
+      { hidden: false, approvalMode: "full" }, { hidden: true, computer: "off" }, { hidden: true, chiefOfStaff: false },
+    ]) {
+      expect((await patch(bot.id, body, { auth: phone(), headers })).status).toBe(403);
+    }
+    expect(store.bot(bot.id)?.hidden).toBeFalsy();
+    expect(store.bot(bot.id)?.pinned).toBeFalsy();
+  });
+
+  it("refuses an archive if the session ended while the server read the request", async () => {
+    const { store, bot, patch } = fixture({ sessions: { isLive: () => false } });
+    store.createBot({ name: "Second" });
+    expect((await patch(bot.id, { hidden: true }, { auth: phone() })).status).toBe(401);
+    expect(store.bot(bot.id)?.hidden).toBeFalsy();
+  });
+
+  it("keeps the Chief of Staff and the default bot out of the phone archive", async () => {
+    const { store, bot, patch } = fixture({ sessions: { isLive: () => true } });
+    const helper = store.createBot({ name: "Helper" });
+    store.patchBot(helper.id, { defaultBot: {} });
+    store.setChiefOfStaff(bot.id);
+    for (const id of [bot.id, helper.id]) {
+      expect((await patch(id, { hidden: true }, { auth: phone() })).status).toBe(400);
+      expect(store.bot(id)?.hidden).toBeFalsy();
+    }
+    expect(store.bot(bot.id)?.chiefOfStaff).toBe(true);
+  });
+
+  it("does not let a phone restore a bot that moved to another workspace", async () => {
+    const { store, bot, patch } = fixture({ sessions: { isLive: () => true } });
+    store.patchBot(bot.id, { hidden: true, movedTo: { state: "moved", team: { id: "other", name: "Other" }, at: 1 } });
+    expect((await patch(bot.id, { hidden: false }, { auth: phone() })).status).toBe(409);
+    expect(store.bot(bot.id)?.hidden).toBe(true);
+  });
+
+  it("keeps an active bot when two phones archive the last two bots together", async () => {
+    const { store, bot, patch } = fixture({ sessions: { isLive: () => true } });
+    const other = store.createBot({ name: "Second" });
+    const results = await Promise.all([bot, other].map(target => patch(target.id, { hidden: true }, { auth: phone() })));
+    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+    expect(new Store(() => sonnet).bots.filter(candidate => !candidate.hidden)).toHaveLength(1);
+  });
+
+  it("counts active bots again after a concurrent phone archive during a host patch", async () => {
+    const { store, bot, patch } = fixture({ sessions: { isLive: () => true } });
+    const other = store.createBot({ name: "Second" });
+    scan.mockImplementationOnce(async () => {
+      expect((await patch(other.id, { hidden: true }, { auth: phone() })).status).toBe(200);
+      return emptyInventory();
+    });
+    const host = await patch(bot.id, { hidden: true, vpsAlias: "gamma-vps" });
+    expect(scan).toHaveBeenCalledOnce();
+    expect(store.bot(other.id)?.hidden).toBe(true);
+    expect(host.status).toBe(409);
+    expect(store.bot(bot.id)?.hidden).toBeFalsy();
+    expect(store.bot(bot.id)?.vpsAlias).toBeUndefined();
+  });
+
   it("keeps the move to no computer for an admin phone that sends no companion header", async () => {
     const { store, bot, patch } = fixture({
       interruptAllDirectThreads: async () => {},

@@ -937,8 +937,9 @@ export interface BotAssignedSkillsWire {
 
 export type ServerFrame =
   /** Always the first frame of an event stream. `cursor` is `<stream id>:<last seq>`; `resumed`: the frames after the
-   * client's `since` follow, so it keeps what it has; otherwise it loads everything again. */
-  | { kind: "hello"; cursor: string; resumed: boolean }
+   * client's `since` follow, so it keeps what it has; otherwise it loads everything again.
+   * `botArchiveRestore` lets this paired admin send a bot PATCH with only the boolean `hidden` field. */
+  | { kind: "hello"; cursor: string; resumed: boolean; botArchiveRestore?: true }
   /** From a computer's companion, on a phone's own stream, when where the phone may connect changes. It has no seq. */
   | ({ kind: "companion.endpoints" } & CompanionEndpointsSnapshot)
   | { kind: "sections"; sections: string[] }

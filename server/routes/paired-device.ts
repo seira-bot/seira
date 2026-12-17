@@ -11,6 +11,11 @@ export const fromPairedDevice = (req: IncomingMessage, auth: RequestAuth): boole
   (auth.kind === "session" ? isPairedDeviceSession(auth.session) : Boolean(auth.companionDevice)) ||
   req.headers["x-seira-companion"] === "1";
 
+/** Only the server's pairing record can grant archive access. A companion header cannot grant it. */
+export function canArchiveBotsFromPhone(auth: RequestAuth): boolean {
+  return auth.kind === "session" && auth.session.pairedDevice === true && auth.scopes.includes("admin");
+}
+
 /** The phone the companion speaks for. A session names none, whatever headers it sends. A plain loopback request
  * names one by header: a standalone server's companion holds no token to prove it. */
 export function companionDeviceOf(req: IncomingMessage, auth: RequestAuth): string | undefined {
