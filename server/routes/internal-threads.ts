@@ -33,6 +33,9 @@ export function createInternalThreadRoutes(deps: {
   readBody(): Promise<unknown>;
   /** Holds the list for the caller's own running turn. The host refuses it unless a person started that turn. */
   suggestedReplies: { offer(threadId: string, raw: unknown): number };
+  /** Puts the caller's react_to_task mark on the line that started its running turn. The host refuses it unless a person
+   * started that turn in the bot's own chat. */
+  taskMark: { mark(threadId: string, raw: unknown): { ok: true; emoji: string } | { ok: false; status: number; error: string } };
 }): RouteHandler {
   const { store, coordinator, from, fromThreadId } = deps;
   return async ({ res, path, method, json }) => {
@@ -109,6 +112,14 @@ export function createInternalThreadRoutes(deps: {
       }
       const body = await deps.readBody() as { replies?: unknown } | null;
       return json(res, 200, { kept: deps.suggestedReplies.offer(fromThreadId, body?.replies) });
+    }
+    if (method === "POST" && path === "/api/internal/task-mark") {
+      if (!deps.ownsThread(from.id, fromThreadId)) {
+        return json(res, 403, { error: "source conversation does not belong to sender" });
+      }
+      const body = await deps.readBody() as { reaction?: unknown } | null;
+      const marked = deps.taskMark.mark(fromThreadId, body?.reaction);
+      return marked.ok ? json(res, 200, { marked: true, emoji: marked.emoji }) : json(res, marked.status, { error: marked.error });
     }
     // close_thread folds a thread, never deletes it (a person's confirmed action), and never while it runs.
     const closeMatch = method === "POST" ? path.match(/^\/api\/internal\/threads\/([\w-]+)\/close$/) : null;

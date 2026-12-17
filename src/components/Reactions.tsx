@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SmilePlus } from "lucide-react";
 import { REACTIONS, type Reaction } from "../../shared/reactions";
+import { BOT_TASK_MARKS, isBotMarkEntry, type BotTaskMark } from "../../shared/bot-task-marks";
+import { BotAvatar } from "@/components/Avatar";
 import { ACTION_ICON, messageActionClass } from "@/components/MessageActions";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { useCanWriteIn, useReactor } from "@/lib/cloud-guest";
@@ -17,6 +19,24 @@ const LABEL: Record<Reaction, LocaleKey> = {
   "😂": "chat.reaction.laugh",
   "🎉": "chat.reaction.celebrate",
   "👀": "chat.reaction.looking",
+};
+
+const MARK_WORD: Record<BotTaskMark, LocaleKey> = {
+  seen: "chat.botMark.seen",
+  ready: "chat.botMark.ready",
+  understood: "chat.botMark.understood",
+  unsure: "chat.botMark.unsure",
+  done: "chat.botMark.done",
+  stuck: "chat.botMark.stuck",
+};
+
+const MARK_MEANING: Record<BotTaskMark, LocaleKey> = {
+  seen: "chat.botMark.seenMeaning",
+  ready: "chat.botMark.readyMeaning",
+  understood: "chat.botMark.understoodMeaning",
+  unsure: "chat.botMark.unsureMeaning",
+  done: "chat.botMark.doneMeaning",
+  stuck: "chat.botMark.stuckMeaning",
 };
 
 const labelOf = (emoji: string) => (Object.hasOwn(LABEL, emoji) ? t(LABEL[emoji as Reaction]) : emoji);
@@ -170,7 +190,8 @@ export function ReactionChips(props: ChipProps) {
 
 function Chips({ threadId, message, bots = [], align = "start", canReact = true }: ChipProps) {
   const { me, mine, react } = useReaction(threadId, message);
-  const reactions = message.reactions ?? [];
+  const marks = (message.reactions ?? []).filter(isBotMarkEntry);
+  const reactions = (message.reactions ?? []).filter((reaction) => !isBotMarkEntry(reaction));
   const nameOf = (reaction: NonNullable<Message["reactions"]>[number]) => reaction.by === me ? t("chat.you")
     : reaction.name ?? bots.find((bot) => bot.id === reaction.by)?.name ?? t("approval.someone");
   const justNow = Date.now() - 4_000;
@@ -205,6 +226,28 @@ function Chips({ threadId, message, bots = [], align = "start", canReact = true 
           <span key={emoji} role="img" aria-label={label} title={people.join(", ")} className={chip}>{face}</span>
         );
       })}
+      {marks.map((entry) => <BotMarkChip key={entry.by} entry={entry} bots={bots} />)}
     </div>
+  );
+}
+
+function BotMarkChip({ entry, bots }: { entry: NonNullable<Message["reactions"]>[number]; bots: readonly Bot[] }) {
+  const mark = entry.mark as BotTaskMark;
+  const bot = bots.find((one) => one.id === entry.botId);
+  const name = bot?.name ?? entry.name ?? t("approval.someone");
+  const word = t(MARK_WORD[mark]);
+  const fresh = (entry.at ?? 0) > Date.now() - 4_000;
+  return (
+    <span
+      role="img"
+      aria-label={t("chat.botMark.chip", { bot: name, mark: word })}
+      title={`${name} · ${t(MARK_MEANING[mark])}`}
+      data-bot-mark={mark}
+      className={cn("flex items-center gap-1 rounded-full border border-hairline/40 bg-panel py-0.5 ps-1 pe-2 text-[13px] leading-5", fresh && "animate-pop-in")}
+    >
+      {bot && <span aria-hidden="true" className="flex"><BotAvatar bot={bot} size={16} label={bot.name} /></span>}
+      <span aria-hidden="true">{BOT_TASK_MARKS[mark]}</span>
+      <span aria-hidden="true" className="text-[12px] text-ink-secondary">{word}</span>
+    </span>
   );
 }

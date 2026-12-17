@@ -477,6 +477,27 @@
       }
     },
     {
+      "name": "react_to_task",
+      "description": "Mark the person's message that started this turn, as a teammate marks a task. ready 🫡: you take it on now. understood 👌: a note, nothing to do. unsure 🤔: you need an answer first; ask it this turn. Call it once, early, when the person gave you a task or a note; skip small talk and quick questions. Seira adds 👀, ✅ and ⚠️ itself.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reaction": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "understood",
+              "unsure"
+            ]
+          }
+        },
+        "required": [
+          "reaction"
+        ]
+      }
+    },
+    {
       "name": "start_thread",
       "description": "Open a separate job on yourself: one conversation with its own history and its own run, shown to the person as a row under you, without switching the person's selected conversation. Use it only when the user requests independent jobs (for example one review per pull request, \"review each pull request\" — one thread per pull request) instead of doing them inside this conversation, or a second opinion from another model (model_selection from list_models, report_back true). The title becomes the row's name, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the run will not see this conversation. You can open at most five per turn; a self-opened job cannot open more jobs. This is not a teammate handoff: use coordinate_bots for teammates (thread \"new\" opens a fresh thread on them) and their automatic replies. If a call is refused, do not retry it: say what you still wanted opened.",
       "inputSchema": {

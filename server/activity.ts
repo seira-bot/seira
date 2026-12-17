@@ -96,6 +96,7 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   rename_thread: "activity.tool.team.renameThread",
   suggest_replies: "activity.tool.team.suggestReplies",
   suggest_tasks: "activity.tool.team.suggestTasks",
+  react_to_task: "activity.tool.team.reactToTask",
   coordinate_bots: "activity.tool.team.coordinateBots",
   create_bot: "activity.tool.team.createBot",
   suggest_team: "activity.tool.team.suggestTeam",

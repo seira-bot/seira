@@ -20,7 +20,7 @@ async function listThreads(from: BotRecord) {
     from, fromThreadId: "t-own", ownsThread: () => true, shown: () => true,
     threadBusy: (_bot, threadId) => threadId === "t-ops-busy", queuedThreadPosition: () => null,
     queuedReason: (node, showTitle) => `${node.id} waits${showTitle ? " (titles)" : ""}`,
-    readBody: async () => ({}), suggestedReplies: { offer: () => 0 },
+    readBody: async () => ({}), suggestedReplies: { offer: () => 0 }, taskMark: { mark: () => ({ ok: false, status: 409, error: "no" }) },
   });
   let body: { threads: Array<Record<string, unknown>> } | undefined;
   await route({ res: {}, path: "/api/internal/threads", method: "GET", json: (_res: unknown, _status: number, value: never) => { body = value; } } as never);
@@ -55,7 +55,7 @@ describe("rename_thread on the conversation the turn speaks in", () => {
       coordinator: {} as never,
       from: lead, fromThreadId: "t-own", ownsThread: () => opts.owns ?? true, shown: () => true,
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
-      readBody: async () => body, suggestedReplies: { offer: () => 0 },
+      readBody: async () => body, suggestedReplies: { offer: () => 0 }, taskMark: { mark: () => ({ ok: false, status: 409, error: "no" }) },
     });
     let status = 0;
     let answer: Record<string, unknown> | undefined;
@@ -94,7 +94,7 @@ describe("suggest_replies on the conversation the turn speaks in", () => {
       from: lead, fromThreadId: "t-own", ownsThread: () => owns, shown: () => true,
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
       readBody: async () => body,
-      suggestedReplies: { offer: (threadId, replies) => { offered.push([threadId, replies]); return 2; } },
+      suggestedReplies: { offer: (threadId, replies) => { offered.push([threadId, replies]); return 2; } }, taskMark: { mark: () => ({ ok: false, status: 409, error: "no" }) },
     });
     let status = 0;
     let answer: Record<string, unknown> | undefined;
@@ -114,5 +114,41 @@ describe("suggest_replies on the conversation the turn speaks in", () => {
     const refused = await offer({ replies: [{ title: "More", prompt: "Tell me more." }] }, false);
     expect(refused.status).toBe(403);
     expect(refused.offered).toEqual([]);
+  });
+});
+
+describe("react_to_task on the conversation the turn speaks in", () => {
+  async function mark(body: unknown, owns = true) {
+    const asked: Array<[string, unknown]> = [];
+    const route = createInternalThreadRoutes({
+      store: {} as never, coordinator: {} as never,
+      from: lead, fromThreadId: "t-own", ownsThread: () => owns, shown: () => true,
+      threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
+      readBody: async () => body, suggestedReplies: { offer: () => 0 },
+      taskMark: { mark: (threadId, raw) => { asked.push([threadId, raw]); return raw === "ready" ? { ok: true, emoji: "🫡" } : { ok: false, status: 400, error: "reaction must be ready, understood or unsure" }; } },
+    });
+    let status = 0;
+    let answer: Record<string, unknown> | undefined;
+    await route({ res: {}, path: "/api/internal/task-mark", method: "POST", json: (_res: unknown, code: number, value: never) => { status = code; answer = value; } } as never);
+    return { status, answer: answer!, asked };
+  }
+
+  it("marks only the sender's own current thread", async () => {
+    const { status, answer, asked } = await mark({ reaction: "ready" });
+    expect(status).toBe(200);
+    expect(answer).toEqual({ marked: true, emoji: "🫡" });
+    expect(asked).toEqual([["t-own", "ready"]]);
+  });
+
+  it("passes the host's refusal on", async () => {
+    const { status, answer } = await mark({ reaction: "done" });
+    expect(status).toBe(400);
+    expect(answer.error).toMatch(/ready, understood or unsure/);
+  });
+
+  it("refuses a conversation that is not the sender's and marks nothing", async () => {
+    const refused = await mark({ reaction: "ready" }, false);
+    expect(refused.status).toBe(403);
+    expect(refused.asked).toEqual([]);
   });
 });

@@ -40621,7 +40621,21 @@
       "mcp.claudeHow.memory.desc": "b9300d90c7b5c402dd4c27afac71762d22b8c396372aced3137742041f07cd68",
       "mcp.claudeHow.commands.title": "5734443b8b0d385acc8f2ca9d48d9feadc038d4dac8ed155604d1c44cc86b9c1",
       "mcp.claudeHow.commands.desc": "d00d2a7e9f77b7015947b01570f5230eff8122ad752df5ec3543e381ac70b252",
-      "mcp.claudeHow.guests": "e80e6528d686930b32c2b558a2d2e534a4981a837dc1245b7007061d8c0548d7"
+      "mcp.claudeHow.guests": "e80e6528d686930b32c2b558a2d2e534a4981a837dc1245b7007061d8c0548d7",
+      "chat.botMark.chip": "77fe4094182b8ac545fbba5fc7b632555e0c44ff6ed5f5328d5b8ed1dff7c2cf",
+      "chat.botMark.seen": "8894cf30aed05a787922b8da70ce6ec4e86879ac21f97fbf78a2da27bdae2b20",
+      "chat.botMark.seenMeaning": "578d23a8101bd717ee07dac6c045e4de7ae19d1c23901e2e848376ec99c91161",
+      "chat.botMark.ready": "5fa7aac5375c5815787fba3f49559f9b45b14023147ce0652803387974144e5f",
+      "chat.botMark.readyMeaning": "353a0efc9fac631dc096fda16c22cb5fd1625a275047c385c82dec06db4ede7a",
+      "chat.botMark.understood": "501721f0699ef8abe8d4eb260825a8e90ce3ecd9c663403a10e0cbd32cc392ea",
+      "chat.botMark.understoodMeaning": "2a1a0a83bd6b802d3846a1111dbb6071f08879c7bedf7914f9fb11e318f8b7c0",
+      "chat.botMark.unsure": "df18af6ba4843876f6fe453b4f49e8bb8114a49dea6b7dca83a500953cf686ee",
+      "chat.botMark.unsureMeaning": "1c7d6eec24da2e3db4c8ddc8518bf9464407bef99526b269c37d06695aff5930",
+      "chat.botMark.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516",
+      "chat.botMark.doneMeaning": "7804f7a79a9eee323b6e89d3f8287c7d36076f4d76291646295f435b0dec736e",
+      "chat.botMark.stuck": "577c2254dc68ce8bd09e9d2d8e8d96df06b545c58b6f432d07f2abcf596e7a16",
+      "chat.botMark.stuckMeaning": "eae2e43a05b2b1a226478e9835edf05488c08a7151872020e2de3c88aef6c8b2",
+      "activity.tool.team.reactToTask": "f26124963fba95ee2e73bc4f90b723bcb8fe80fcb426019c0d79109626bf1fe6"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
