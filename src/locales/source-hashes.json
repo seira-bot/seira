@@ -40679,7 +40679,13 @@
       "mcp.claudeHow.memory.desc": "b9300d90c7b5c402dd4c27afac71762d22b8c396372aced3137742041f07cd68",
       "mcp.claudeHow.commands.title": "5734443b8b0d385acc8f2ca9d48d9feadc038d4dac8ed155604d1c44cc86b9c1",
       "mcp.claudeHow.commands.desc": "d00d2a7e9f77b7015947b01570f5230eff8122ad752df5ec3543e381ac70b252",
-      "mcp.claudeHow.guests": "e80e6528d686930b32c2b558a2d2e534a4981a837dc1245b7007061d8c0548d7"
+      "mcp.claudeHow.guests": "e80e6528d686930b32c2b558a2d2e534a4981a837dc1245b7007061d8c0548d7",
+      "palette.search.placeholderAsk": "3a8cea91d8036a7b7d4d6f9b0d33366cf0c89496b46a9c26a1d5541a733f99a0",
+      "palette.search.placeholderAskAny": "8f2e518c361abf4702bd5119bfcbdfbec226c398ffe39cf9a5c505f996f83806",
+      "palette.ask.bot": "5ae2d6ade8881805902e19a05d20c22e0c4601979235f6335aec6a63780c55ba",
+      "palette.ask.anyBot": "67b82316fb581e501f7751f45f7a5072a76128a05485ee371f47357dd4820465",
+      "palette.ask.pickBot": "c006ebf7fbf7b3127bb4da77fc647374efb99147a62d4577c1070d86b053b610",
+      "palette.ask.nothingMatches": "3d7fff47672850ae0dca3943b2b246ec2d23d41fc415f08d7de546f89de2c4a8"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

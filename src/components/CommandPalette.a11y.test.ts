@@ -109,8 +109,17 @@ describe("the command palette for a screen reader", () => {
     expect(document.querySelector('[data-palette-row="room:launch"]')!.getAttribute("aria-label")).toBe("Launch, Threads & group chats");
   });
 
-  it("drops the active descendant and the listbox when nothing matches", () => {
+  it("lists only the Ask row when nothing matches, and points at it only once Tab picks it", () => {
     type("zzzzqqqq");
+    expect([...listbox()!.querySelectorAll('[role="option"]')].map((option) => option.id)).toEqual(["palette-option-ask"]);
+    expect(listbox()!.querySelector('[aria-selected="true"]')).toBeNull();
+    expect(input().hasAttribute("aria-activedescendant")).toBe(false);
+    press("Tab");
+    expect(input().getAttribute("aria-activedescendant")).toBe("palette-option-ask");
+  });
+
+  it("drops the active descendant and the listbox when nothing matches a skill", () => {
+    type("/zzzzqqqq");
     expect(listbox()).toBeNull();
     expect(input().getAttribute("aria-expanded")).toBe("false");
     expect(input().hasAttribute("aria-activedescendant")).toBe(false);
@@ -207,7 +216,7 @@ describe("the command palette for a screen reader", () => {
   it("announces no match in the status region", async () => {
     type("zzzzqqqq");
     const status = document.querySelector('[role="dialog"] [role="status"]')!;
-    await vi.waitFor(() => expect(status.textContent).toBe("Nothing matches “zzzzqqqq”"), { timeout: 2000 });
+    await vi.waitFor(() => expect(status.textContent).toBe("Nothing matches. Tab or ↓ picks it, then Enter sends it."), { timeout: 2000 });
   });
 
   it("puts focus back on the opener when it closes with Esc", () => {

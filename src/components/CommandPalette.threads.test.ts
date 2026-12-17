@@ -115,7 +115,7 @@ describe("threads in the command palette", () => {
     expect(list().textContent).toContain("Searching messages…");
     await act(async () => { fixture.search!({ hits: [] }); });
     expect(list().textContent).not.toContain("Searching messages…");
-    expect(list().textContent).toContain("Nothing matches “zebra”");
+    expect(list().textContent).toContain("Nothing matches. Tab or ↓ picks it, then Enter sends it.");
   });
 
   it("lists recent threads after This chat and Suggested when nothing is typed, without the one on screen", () => {

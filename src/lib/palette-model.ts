@@ -22,6 +22,12 @@ export function splitPalettePrefix(query: string): { prefix: PalettePrefix | nul
   return { prefix, text: (prefix ? typed.slice(1) : typed).trim() };
 }
 
+/** The text that the Ask row sends: the query without its prefix. Nothing to ask with `/`, which picks a skill, or with no text. */
+export function paletteAskText(query: string): string | null {
+  const { prefix, text } = splitPalettePrefix(query);
+  return prefix === "/" || !text ? null : text;
+}
+
 interface RowBase {
   /** Stable across keystrokes and sessions: the key of the row and of the recent picks. */
   id: string;

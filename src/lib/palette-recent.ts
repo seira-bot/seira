@@ -26,3 +26,21 @@ export function recordPalettePick(id: string): void {
   } catch {
   }
 }
+
+const ASKED_KEY = "palette.lastAsked";
+
+/** The bot that the Ask row sent to last, on this device, so the bot picker starts on it. */
+export function readLastAsked(): string | null {
+  try {
+    return storage()?.getItem(ASKED_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function recordLastAsked(botId: string): void {
+  try {
+    storage()?.setItem(ASKED_KEY, botId);
+  } catch {
+  }
+}

@@ -1,16 +1,17 @@
 import { activeLocale, t } from "@/lib/i18n";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
-import { MessageSquare, MessagesSquare, Pencil, Presentation, Search, Sparkles, Users } from "lucide-react";
+import { MessageCircleQuestion, MessageSquare, MessagesSquare, Pencil, Presentation, Search, Sparkles, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread } from "@/state/store";
+import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread, type Bot } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useAdvancedMode, setAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
 import type { SearchHit } from "@/lib/search-hit";
 import { landOnSearchHit } from "@/lib/focus-message";
 import { imeComposing } from "@/lib/send-key";
-import { buildPaletteSections, splitPalettePrefix, type PalettePrefix, type PaletteRow } from "@/lib/palette-model";
+import { buildPaletteSections, paletteAskText, splitPalettePrefix, type PalettePrefix, type PaletteRow } from "@/lib/palette-model";
+import { randomUuid } from "@/lib/random-uuid";
 import { PalettePrefixChips, PalettePrefixHints } from "./PalettePrefixHints";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { restoreComposerDraft } from "@/lib/drafts";
@@ -21,7 +22,7 @@ import { usePageReceiver } from "@/lib/page-requests";
 import { useCanWriteIn } from "@/lib/cloud-guest";
 import { teamPeoplePage } from "@/lib/app-links";
 import { activateGoTo, goToItems, type PlaceSteps } from "@/lib/palette-places";
-import { readRecentPicks, recordPalettePick } from "@/lib/palette-recent";
+import { readLastAsked, readRecentPicks, recordLastAsked, recordPalettePick } from "@/lib/palette-recent";
 import { formatUpdatedAt, threadUpdatedLabel } from "./SidebarThreadRow";
 import { sharedTitles, type PaletteThread } from "./palette-threads";
 import { shortcutLetter } from "@/lib/keyboard-shortcuts";
@@ -85,10 +86,14 @@ function PaletteDialog({ close }: { close: () => void }) {
   const [edit, setEdit] = useState<{ step: PaletteEdit; draft: string } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  useModalDialog(dialogRef, () => (edit ? cancelEdit() : steps ? setSteps(null) : close()));
+  const askPickerRef = useRef(false);
+  useModalDialog(dialogRef, () => (edit ? cancelEdit() : steps ? setSteps(null) : askPickerRef.current ? setAskPicker(null) : close()));
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [cursor, setCursor] = useState(0);
+  // The Ask row sends a message, so only Tab, ↓ from the last row, a click or a tap picks it; it is never picked by itself.
+  const [askPicked, setAskPicked] = useState(false);
+  const [askPicker, setAskPicker] = useState<{ text: string } | null>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
 
@@ -121,7 +126,11 @@ function PaletteDialog({ close }: { close: () => void }) {
     };
   }, [searchText]);
 
-  useEffect(() => setCursor(0), [q]);
+  useEffect(() => {
+    setCursor(0);
+    setAskPicked(false);
+    setAskPicker(null);
+  }, [q]);
 
   const editStep = edit?.step;
   useEffect(() => {
@@ -142,7 +151,7 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: "nearest" });
-  }, [cursor, messageHits]);
+  }, [cursor, messageHits, askPicked]);
 
   const locale = activeLocale();
   const recent = useMemo(() => readRecentPicks(), []);
@@ -198,12 +207,42 @@ function PaletteDialog({ close }: { close: () => void }) {
     onScreenThread: onScreen,
     skills,
   });
-  const rows = sections.flatMap((section) => section.rows);
+  askPickerRef.current = askPicker !== null;
+  const askBots = state.bots.filter((bot) => !bot.hidden && bot.yourAccess !== "view");
+  const askBot = offersSkills ? chatBot : undefined;
+  const askText = edit || steps ? null : paletteAskText(query);
+  const pickerRows: PaletteRow[] = askPicker ? askBots.map((bot) => ({ kind: "bot", id: `ask:${bot.id}`, tier: 0, bot })) : [];
+  const rows = askPicker ? pickerRows : sections.flatMap((section) => section.rows);
+  const showAsk = Boolean(askText) && !askPicker && (Boolean(askBot) || askBots.length > 0);
   const selected = rows.length ? Math.min(cursor, rows.length - 1) : 0;
+  const rowSelected = (index: number) => index === selected && !askPicked;
   const datedTitles = sharedTitles(rows.flatMap((row) => (row.kind === "thread" ? [row.thread] : [])));
   const now = Date.now();
 
+  /** Starts a new thread with the bot and sends the text as its first message. Only an explicit pick of the Ask row gets here. */
+  const sendAsk = (bot: Bot, text: string) => {
+    recordLastAsked(bot.id);
+    const botId = bot.id;
+    dispatch({ type: "newTask", botId, onCreated: (threadId) => {
+      if (threadId) dispatch({ type: "send", botId, text, sendId: randomUuid(), threadId });
+    } });
+    close();
+  };
+  const ask = () => {
+    if (!askText) return;
+    if (askBot) return sendAsk(askBot, askText);
+    const at = askBots.findIndex((bot) => bot.id === readLastAsked());
+    setAskPicker({ text: askText });
+    setAskPicked(false);
+    setCursor(Math.max(0, at));
+    inputRef.current?.focus();
+  };
+
   const activate = async (entry: PaletteRow) => {
+    if (askPicker) {
+      if (entry.kind === "bot") sendAsk(entry.bot, askPicker.text);
+      return;
+    }
     if (entry.kind !== "message") recordPalettePick(entry.id);
     if (entry.kind === "action") {
       const step = runPaletteAction(entry.item.action, dispatch, actions.current);
@@ -259,14 +298,24 @@ function PaletteDialog({ close }: { close: () => void }) {
     if (steps) {
       if (e.key === "Enter") setSteps(null);
       if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") e.preventDefault();
+    } else if (e.key === "Tab" && !e.shiftKey && showAsk) {
+      e.preventDefault();
+      setAskPicked(true);
+    } else if (e.key === "Tab" && e.shiftKey && askPicked) {
+      e.preventDefault();
+      setAskPicked(false);
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      setCursor(rows.length ? (selected + 1) % rows.length : 0);
+      if (showAsk && !askPicked && (rows.length === 0 || selected === rows.length - 1)) setAskPicked(true);
+      else if (askPicked) { setAskPicked(false); setCursor(0); }
+      else setCursor(rows.length ? (selected + 1) % rows.length : 0);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setCursor(rows.length ? (selected - 1 + rows.length) % rows.length : 0);
+      if (askPicked) { setAskPicked(false); setCursor(Math.max(0, rows.length - 1)); }
+      else setCursor(rows.length ? (selected - 1 + rows.length) % rows.length : 0);
     } else if (e.key === "Enter") {
       e.preventDefault();
+      if (askPicked) return ask();
       const entry = rows[selected];
       if (entry) void activate(entry);
     }
@@ -306,19 +355,19 @@ function PaletteDialog({ close }: { close: () => void }) {
       id={paletteOptionId(entry.id)}
       type="button"
       role="option"
-      aria-selected={index === selected}
+      aria-selected={rowSelected(index)}
       aria-label={paletteRowLabel({ label: rowText(entry), section, keys: entry.kind === "action" ? entry.item.keysShown ?? undefined : undefined })}
       tabIndex={-1}
-      ref={index === selected ? selectedRef : undefined}
+      ref={rowSelected(index) ? selectedRef : undefined}
       data-palette-row={entry.id}
       onClick={() => void activate(entry)}
       // mousemove, not mouseenter: rows shifting under a resting pointer must not steal the keyboard selection.
-      onMouseMove={() => setCursor(index)}
+      onMouseMove={() => { setCursor(index); setAskPicked(false); }}
       onMouseDown={(e) => e.preventDefault()}
       className={cn(
         "flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-1.5 text-start",
         twoLine && "flex-col items-stretch gap-0.5",
-        index === selected ? "bg-ink/[0.06]" : "hover:bg-ink/[0.04]",
+        rowSelected(index) ? "bg-ink/[0.06]" : "hover:bg-ink/[0.04]",
       )}
     >
       {children}
@@ -432,17 +481,42 @@ function PaletteDialog({ close }: { close: () => void }) {
   };
 
   let index = 0;
-  const list = sections.map((section) => {
-    const title = t(section.titleKey, section.titleParams);
-    return (
-      <Fragment key={section.id}>
-        {sectionHead(section.id, title)}
-        {section.rows.map((entry) => row(entry, index++, title, content(entry), entry.kind === "message"))}
-      </Fragment>
-    );
-  });
-  const expanded = !edit && !steps && rows.length > 0;
-  const noMatch = rows.length === 0 && !searching && Boolean(q);
+  const pickerTitle = t("palette.ask.pickBot");
+  const list = askPicker
+    ? <>{sectionHead("ask-bots", pickerTitle)}{pickerRows.map((entry) => row(entry, index++, pickerTitle, content(entry)))}</>
+    : sections.map((section) => {
+      const title = t(section.titleKey, section.titleParams);
+      return (
+        <Fragment key={section.id}>
+          {sectionHead(section.id, title)}
+          {section.rows.map((entry) => row(entry, index++, title, content(entry), entry.kind === "message"))}
+        </Fragment>
+      );
+    });
+  const askLabel = askBot ? t("palette.ask.bot", { name: askBot.name }) : t("palette.ask.anyBot");
+  const askRow = showAsk && askText ? (
+    <button
+      key="ask"
+      id={paletteOptionId("ask")}
+      type="button"
+      role="option"
+      aria-selected={askPicked}
+      aria-label={paletteRowLabel({ label: `${askLabel}, ${askText}`, section: askLabel })}
+      tabIndex={-1}
+      ref={askPicked ? selectedRef : undefined}
+      data-palette-ask=""
+      onClick={ask}
+      onMouseDown={(e) => e.preventDefault()}
+      className={cn("mt-1 flex min-h-10 w-full items-center gap-3 rounded-lg border-t border-hairline/40 px-2.5 py-1.5 text-start", askPicked ? "bg-ink/[0.06]" : "hover:bg-ink/[0.04]")}
+    >
+      <MessageCircleQuestion size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
+      <span dir="auto" className="shrink-0 text-[14px] text-ink">{askLabel}</span>
+      <span dir="auto" className="min-w-0 truncate text-[13px] text-ink-secondary">“{askText}”</span>
+    </button>
+  ) : null;
+  const expanded = !edit && !steps && (rows.length > 0 || showAsk);
+  const searchingShown = searching && !askPicker;
+  const noMatch = rows.length === 0 && !searchingShown && Boolean(q);
 
   return (
     <div
@@ -474,9 +548,9 @@ function PaletteDialog({ close }: { close: () => void }) {
             aria-expanded={edit ? undefined : expanded}
             aria-controls={expanded ? listId : undefined}
             aria-autocomplete={edit ? undefined : "list"}
-            aria-activedescendant={expanded ? paletteOptionId(rows[selected]!.id) : undefined}
+            aria-activedescendant={!expanded ? undefined : askPicked ? paletteOptionId("ask") : rows[selected] ? paletteOptionId(rows[selected]!.id) : undefined}
             aria-label={edit ? t(edit.step.labelKey) : t("palette.search.label")}
-            placeholder={edit ? t(edit.step.labelKey) : t("palette.search.placeholder")}
+            placeholder={edit ? t(edit.step.labelKey) : askBot ? t("palette.search.placeholderAsk", { name: askBot.name }) : t("palette.search.placeholderAskAny")}
             className="h-full w-full bg-transparent text-[14px] text-ink placeholder:text-ink-tertiary focus:outline-none"
           />
           {scope && <span dir="auto" data-palette-scope="" className="max-w-[45%] shrink-0 truncate rounded-md bg-ink/[0.06] px-2 py-0.5 text-[12px] text-ink-secondary">{scope}</span>}
@@ -495,14 +569,14 @@ function PaletteDialog({ close }: { close: () => void }) {
             </div>
           ) : (
             <>
-              {rows.length === 0 && !searching && !q && (
+              {rows.length === 0 && !searchingShown && !q && (
                 <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">{t("palette.empty")}</div>
               )}
-              {expanded && <div id={listId} role="listbox" aria-label={t("palette.list.label")}>{list}</div>}
+              {expanded && <div id={listId} role="listbox" aria-label={t("palette.list.label")}>{list}{askRow}</div>}
             </>
           )}
-          <div role="status" className={cn(!edit && !steps && searching && "px-3 py-2 text-[13px] text-ink-secondary", !edit && !steps && noMatch && "px-3 py-6 text-center text-[13px] text-ink-secondary")}>
-            {edit || steps ? null : searching ? t("palette.searchingMessages") : noMatch ? t("sidebar.noMatch", { query }) : null}
+          <div role="status" className={cn(!edit && !steps && searchingShown && "px-3 py-2 text-[13px] text-ink-secondary", !edit && !steps && noMatch && "px-3 py-6 text-center text-[13px] text-ink-secondary")}>
+            {edit || steps ? null : searchingShown ? t("palette.searchingMessages") : noMatch && showAsk ? t("palette.ask.nothingMatches") : noMatch ? t("sidebar.noMatch", { query }) : null}
           </div>
         </div>}
         {!edit && !steps && <PalettePrefixChips skills={offersSkills} active={prefix} onPick={pickPrefix} />}
