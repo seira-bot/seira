@@ -577,6 +577,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["yourRhythm"],
   },
   {
+    id: "whatsapp-agents",
+    name: "WhatsApp Agents",
+    place: "Bot settings → WhatsApp Agents. In Advanced, open Bot settings → Access.",
+    does: "Shows the bot's WhatsApp connection status when the WhatsApp Agents preview is available.",
+  },
+  {
     id: "whatsapp-app",
     name: "WhatsApp",
     place: "Apps → All apps, the WhatsApp card, then Install, then Link a number (shown only while the WhatsApp preview is on)",
