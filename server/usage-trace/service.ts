@@ -59,7 +59,7 @@ export function createTraceService(deps: TraceServiceDeps) {
       if (inPage) summaries.push(summary);
     });
     const next = page.offset + page.limit;
-    return { from: range.from.toISOString(), to: range.to.toISOString(), totals, roots: summaries, ...(next < found.length ? { next } : {}) };
+    return { from: range.from.toISOString(), to: range.to.toISOString(), totals, roots: summaries, count: found.length, ...(next < found.length ? { next } : {}) };
   }
 
   /** The tree of the root holding `id`, which names a root or any turn under one; `around` is when it ran. */

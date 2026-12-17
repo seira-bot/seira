@@ -136,6 +136,8 @@ export interface TraceList {
   to: string;
   totals: TraceTotals;
   roots: TraceRootSummary[];
+  /** Roots in the whole period, across every page. */
+  count?: number;
   /** Offset of the next page, absent on the last. */
   next?: number;
 }

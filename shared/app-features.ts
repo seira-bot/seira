@@ -329,6 +329,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition"],
   },
   {
+    id: "spending",
+    name: "Spending",
+    place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
+    does: "Overview: AI plan limits, the period's totals against the days before, tokens per day, caps and budget. Details: where it went by bot, model or person, and every run with its trace. Export CSV is on Details.",
+  },
+  {
     id: "machine-budget",
     name: "Heavy work and team size on this computer",
     place: "a bot's own work; Settings → You and your bots → Limits (Advanced or Panel); the new bot dialog; the team suggestion card",

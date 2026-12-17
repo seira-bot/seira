@@ -24,6 +24,34 @@ export function usagePeriodRange(period: UsagePeriod, now = new Date()): { from:
   return { from: day(new Date(now.getTime() - 29 * DAY_MS)), to: day(now) };
 }
 
+/** Every UTC day of a range, oldest first, as the `YYYY-MM-DD` keys the usage summary groups days by. */
+export function rangeDays(range: { from: string; to: string }): string[] {
+  const start = Date.parse(`${range.from}T00:00:00Z`);
+  const end = Date.parse(`${range.to}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
+  const days: string[] = [];
+  for (let at = start; at <= end; at += DAY_MS) days.push(day(new Date(at)));
+  return days;
+}
+
+/** The same number of days right before a range. */
+export function previousRange(range: { from: string; to: string }): { from: string; to: string } {
+  const length = Math.max(1, rangeDays(range).length);
+  const start = Date.parse(`${range.from}T00:00:00Z`);
+  return { from: day(new Date(start - length * DAY_MS)), to: day(new Date(start - DAY_MS)) };
+}
+
+export type UsageChange = { kind: "more"; percent: number } | { kind: "less"; percent: number } | { kind: "same" } | { kind: "new" };
+
+/** How a total moved from the period before; null when neither period has any. */
+export function usageChange(now: number, before: number): UsageChange | null {
+  if (!(now > 0) && !(before > 0)) return null;
+  if (!(before > 0)) return { kind: "new" };
+  const percent = Math.round((Math.abs(now - before) / before) * 100);
+  if (percent === 0) return { kind: "same" };
+  return now > before ? { kind: "more", percent } : { kind: "less", percent };
+}
+
 /** A cost as the trace prints it: a sliver of a cent reads "<$0.001", never "$0.000". */
 export function formatCost(usd: number | null | undefined): string {
   if (!hasFiniteCost(usd)) return "—";

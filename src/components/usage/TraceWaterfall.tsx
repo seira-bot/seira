@@ -28,7 +28,7 @@ export function LiveBadge() {
   );
 }
 
-export function StatStrip({ items }: { items: Array<{ label: string; value: string; tone?: "danger"; hint?: string }> }) {
+export function StatStrip({ items }: { items: Array<{ label: string; value: string; tone?: "danger"; hint?: string; note?: string }> }) {
   // Settings: sentence-case labels that never cut off, three to a row.
   if (useContext(SettingsLook)) {
     return (
@@ -37,6 +37,7 @@ export function StatStrip({ items }: { items: Array<{ label: string; value: stri
           <div key={item.label} title={item.hint} className={cn("min-w-0 px-4 py-3", index % 3 !== 0 && "border-l-[0.5px] border-(--settings-edge)", index >= 3 && "border-t-[0.5px] border-(--settings-edge)")}>
             <dt className="text-[12px] leading-4 text-ink-secondary">{item.label}</dt>
             <dd className={cn("mt-1 text-[18px] font-medium leading-6 tabular-nums [overflow-wrap:anywhere]", item.tone === "danger" ? "text-danger" : "text-ink")}>{item.value}</dd>
+            {item.note && <dd className="mt-0.5 text-[12px] leading-4 text-ink-tertiary">{item.note}</dd>}
           </div>
         ))}
       </dl>

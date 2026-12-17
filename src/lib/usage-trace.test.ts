@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TraceDetail, TraceTurn } from "../../shared/usage-trace";
 import { setLocale } from "@/lib/i18n";
 import { toolStepLabel } from "@/lib/tool-step-label";
-import { formatCost, formatDuration, formatTick, groupLabel, timeAxis, toolLabel, traceBadges, traceRows, usagePeriodRange } from "./usage-trace";
+import {
+  formatCost, formatDuration, formatTick, groupLabel, previousRange, rangeDays, timeAxis, toolLabel, traceBadges, traceRows, usageChange, usagePeriodRange,
+} from "./usage-trace";
 
 vi.mock("@/state/store", async (original) => {
   const actual = await original<typeof import("@/state/store")>();
@@ -129,6 +131,23 @@ describe("trace helpers", () => {
     expect(usagePeriodRange("today", now)).toEqual({ from: "2026-10-22", to: "2026-10-22" });
     expect(usagePeriodRange("week", now)).toEqual({ from: "2026-10-16", to: "2026-10-22" });
     expect(usagePeriodRange("lastMonth", now)).toEqual({ from: "2026-09-01", to: "2026-09-30" });
+  });
+
+  it("lists a range's days and finds the same number of days before it", () => {
+    expect(rangeDays({ from: "2026-02-27", to: "2026-03-02" })).toEqual(["2026-02-27", "2026-02-28", "2026-03-01", "2026-03-02"]);
+    expect(rangeDays({ from: "2026-03-02", to: "2026-03-01" })).toEqual([]);
+    expect(previousRange({ from: "2026-10-22", to: "2026-10-22" })).toEqual({ from: "2026-10-21", to: "2026-10-21" });
+    expect(previousRange({ from: "2026-12-01", to: "2026-12-17" })).toEqual({ from: "2026-11-14", to: "2026-11-30" });
+    expect(previousRange({ from: "2026-03-01", to: "2026-03-31" })).toEqual({ from: "2026-01-29", to: "2026-02-28" });
+  });
+
+  it("says how a total moved from the period before", () => {
+    expect(usageChange(0, 0)).toBeNull();
+    expect(usageChange(5, 0)).toEqual({ kind: "new" });
+    expect(usageChange(118, 100)).toEqual({ kind: "more", percent: 18 });
+    expect(usageChange(25, 100)).toEqual({ kind: "less", percent: 75 });
+    expect(usageChange(0, 100)).toEqual({ kind: "less", percent: 100 });
+    expect(usageChange(100.2, 100)).toEqual({ kind: "same" });
   });
 
   it("draws the waterfall with its stat strip, Live badge, time and cost labels, badges and a red error", () => {

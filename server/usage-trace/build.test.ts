@@ -146,6 +146,7 @@ describe("trace service", () => {
     const page = await service.list(range, { offset: 0, limit: 50 }, () => true);
     expect(page.roots).toHaveLength(50);
     expect(page.next).toBe(50);
+    expect(page.count).toBe(401);
     expect(page.totals.tools).toBe(250);
     const coldBegin = performance.now();
     const detail = await service.detail("worker~w1", T0, () => true);

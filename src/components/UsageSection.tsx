@@ -1,51 +1,28 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
+import { Segmented, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
 import { ArrowLeft, ChevronRight, Download, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { activeLocale, documentLanguage, t } from "@/lib/i18n";
 import { listenLiveFrames } from "@/lib/live-events";
 import { modelColor, modelFamily } from "@/lib/model-color";
 import { formatTokens, hasFiniteCost, headlineTokens } from "@/lib/usage";
-import { currentBotName, fetchTraces, formatCost, formatDuration, runTitle, USAGE_PERIODS, usageExportHref, usagePeriodRange, type UsagePeriod } from "@/lib/usage-trace";
-import { api, useStore } from "@/state/store";
+import { currentBotName, fetchTraces, formatCost, formatDuration, previousRange, runTitle, USAGE_PERIODS, usageExportHref, usagePeriodRange, type UsagePeriod } from "@/lib/usage-trace";
+import { useStore } from "@/state/store";
 import type { LocaleKey } from "@/locales";
 import type { TraceList, TraceRootSummary } from "../../shared/usage-trace";
 import { BotAvatar } from "./Avatar";
 import { PlanUsage } from "./PlanUsage";
 import { Select } from "./Select";
-import { UsageBudgetCards, type BudgetState } from "./UsageBudget";
-import { UsageCapsCard, type UsageCapView } from "./UsageCaps";
+import { UsageBudgetCards } from "./UsageBudget";
+import { UsageCapsCard } from "./UsageCaps";
 import { SeiraCharacter } from "./seira-character";
+import { DailyUsage, OverviewTotals } from "./usage/SpendingOverview";
 import { TraceView } from "./usage/TraceView";
+import { barTokens, ModelLegend, useUsageGroups, type UsageGroup, type UsageGroupBy, type UsageSummary } from "./usage/usage-groups";
 import { LiveBadge, modelName, StatStrip, totalsStats } from "./usage/TraceWaterfall";
 
-export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department";
+export type { UsageGroup, UsageGroupBy };
 const OTHER_GROUPINGS: readonly UsageGroupBy[] = ["model", "user", "department", "day", "engine", "routine"];
-
-export interface UsageGroup {
-  key: string;
-  label: string;
-  turns: number;
-  input: number;
-  output: number;
-  cachedInput: number;
-  costUsd: number | null;
-  /** The additive tokens the bar shows, summed row by row on the server. */
-  barTokens?: number;
-  /** The group broken down by the requested split, largest first. */
-  segments?: UsageGroup[];
-}
-
-interface UsageSummary {
-  groupBy: UsageGroupBy;
-  groups: UsageGroup[];
-  /** The period as a whole; `unpriced` counts its turns whose model has no price, booked at $0. */
-  total?: { turns: number; unpriced: number };
-  budget?: BudgetState | null;
-  caps?: UsageCapView | null;
-  /** Dollars booked on engines signed in with a subscription: an estimate nobody is billed. */
-  notBilled?: { usd: number; turns: number };
-}
 
 /** What the period's dollars leave out or overstate, one line each; nothing when the total is complete and billed. */
 export function CostCaveats({ summary }: { summary: Pick<UsageSummary, "total" | "notBilled"> | null }) {
@@ -92,28 +69,6 @@ export function usageGroupLabel(groupBy: UsageGroupBy, group: Pick<UsageGroup, "
   return group.label;
 }
 
-/** The tokens a bar shows: the server's additive sum when present, or the older aggregate. */
-function barTokens(group: UsageGroup): number {
-  return group.barTokens ?? headlineTokens(group);
-}
-
-/** Loads the usage summary for a range and grouping, optionally split by model, and refreshes with `version`. */
-function useUsageGroups(
-  range: { from: string; to: string },
-  groupBy: UsageGroupBy,
-  version: number,
-  splitBy?: "model",
-): UsageSummary | null {
-  const [summary, setSummary] = useState<UsageSummary | null>(null);
-  useEffect(() => {
-    let current = true;
-    void api(`/api/usage?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&groupBy=${groupBy}${splitBy ? `&splitBy=${splitBy}` : ""}`)
-      .then((next: UsageSummary) => { if (current) setSummary(next); })
-      .catch(() => { if (current) setSummary(null); });
-    return () => { current = false; };
-  }, [range.from, range.to, groupBy, splitBy, version]);
-  return summary;
-}
 
 /** One bar: a group's models stacked in their own colours, or a single solid bar when it has no split. */
 function Bar({ group, width, color }: { group: UsageGroup; width: number; color?: string }) {
@@ -178,29 +133,6 @@ export function GroupBars({ groupBy, groups }: { groupBy: UsageGroupBy; groups: 
   );
 }
 
-/** The colours a stacked bar is made of, so its slices read without hovering. */
-function ModelLegend({ groups }: { groups: readonly UsageGroup[] }) {
-  const { state } = useStore();
-  const totals = new Map<string, { label: string; tokens: number }>();
-  for (const group of groups) {
-    for (const piece of group.segments ?? []) {
-      const seen = totals.get(piece.key);
-      totals.set(piece.key, { label: piece.label, tokens: (seen?.tokens ?? 0) + headlineTokens(piece) });
-    }
-  }
-  const items = [...totals.entries()].sort((a, b) => b[1].tokens - a[1].tokens);
-  if (items.length < 2) return null;
-  return (
-    <ul className="mt-3 flex flex-wrap gap-x-3 gap-y-1">
-      {items.map(([key, item]) => (
-        <li key={key} className="flex min-w-0 items-center gap-1.5 text-[11px] text-ink-secondary">
-          <span aria-hidden="true" data-model-color={modelColor(key)} className="size-2 shrink-0 rounded-full" style={{ backgroundColor: modelColor(key) }} />
-          <span className="max-w-[9rem] truncate">{modelName(item.label, state.instances)}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 /** The "Where it went" panel: bots on one side, the chosen grouping on the other, both split by model. */
 function WhereItWent({ range, version, onSummary }: { range: { from: string; to: string }; version: number; onSummary: (summary: UsageSummary | null) => void }) {
@@ -247,12 +179,10 @@ function WhereItWent({ range, version, onSummary }: { range: { from: string; to:
 const SETTINGS_GROUPINGS: readonly UsageGroupBy[] = ["bot", ...OTHER_GROUPINGS];
 
 /** Settings' Where it went: a select (by bot, model, person…) as the section's action, then one row per item. */
-function SettingsWhereItWent({ range, version, onSummary }: { range: { from: string; to: string }; version: number; onSummary: (summary: UsageSummary | null) => void }) {
+function SettingsWhereItWent({ range, version }: { range: { from: string; to: string }; version: number }) {
   const { state } = useStore();
   const [by, setBy] = useState<UsageGroupBy>("bot");
-  const byBot = useUsageGroups(range, "bot", version);
   const groups = useUsageGroups(range, by, version);
-  useEffect(() => { onSummary(byBot); }, [byBot, onSummary]);
   const top = groups?.groupBy === by ? [...groups.groups].sort((a, b) => headlineTokens(b) - headlineTokens(a)).filter((group) => headlineTokens(group) > 0).slice(0, 8) : null;
   return (
     <SettingsGroup label={t("usage.page.where")} block="where"
@@ -311,6 +241,69 @@ export function RunRow({ root, onOpen }: { root: TraceRootSummary; onOpen: () =>
   );
 }
 
+type SpendingTab = "overview" | "details";
+
+/** Settings' Spending: Overview (limits, totals, days, caps and budget) and Details (where it went and every run). */
+function SettingsSpending({ period, onPeriod, range, list, error, version, onSaved, open, onOpen, onMore, untimed }: {
+  period: UsagePeriod; onPeriod: (period: UsagePeriod) => void; range: { from: string; to: string }; list: TraceList | null; error: string | null;
+  version: number; onSaved: () => void; open: { id: string; at: number } | null; onOpen: (open: { id: string; at: number } | null) => void;
+  onMore: () => void; untimed: boolean;
+}) {
+  const [tab, setTab] = useState<SpendingTab>("overview");
+  const daily = useUsageGroups(range, "day", version, "model");
+  const [previous, setPrevious] = useState<TraceList | null>(null);
+  useEffect(() => {
+    let current = true;
+    setPrevious(null);
+    void fetchTraces(previousRange(range)).then((next) => { if (current) setPrevious(next); }).catch(() => {});
+    return () => { current = false; };
+  }, [range]);
+
+  return (
+    <div className="flex flex-col gap-6" data-testid="usage-page">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4">
+        <Segmented label={t("usage.overview.tabs")} value={tab} onChange={(next) => { setTab(next); onOpen(null); }}
+          options={[{ value: "overview", label: t("usage.overview.tab") }, { value: "details", label: t("usage.details.tab") }]} />
+        <Select value={period} onChange={(event) => onPeriod(event.target.value as UsagePeriod)} aria-label={t("usage.history.period")}>
+          {USAGE_PERIODS.map((option) => <option key={option} value={option}>{t(PERIOD_LABEL_KEYS[option])}</option>)}
+        </Select>
+      </div>
+      {error && <p role="alert" className="px-4 text-[12px] leading-4 text-danger">{error}</p>}
+      {tab === "overview" ? <>
+        <PlanUsage />
+        <SettingsGroup label={t("usage.page.summary")} block="totals" footnote={previous ? t("usage.overview.changeFootnote") : undefined}>
+          <SettingsRows>
+            <div data-testid="usage-totals" className="contents">
+              {list ? <OverviewTotals list={list} previous={previous} /> : <SettingsEmptyRow>{t("common.checking")}</SettingsEmptyRow>}
+            </div>
+          </SettingsRows>
+        </SettingsGroup>
+        <CostCaveats summary={daily} />
+        <DailyUsage range={range} summary={daily} />
+        <UsageCapsCard view={daily?.caps} onSaved={onSaved} />
+        <UsageBudgetCards budget={daily?.budget ?? null} />
+      </> : open ? (
+        <TraceView id={open.id} at={open.at} actions={(
+          <button type="button" onClick={() => onOpen(null)} className="settings-quiet flex shrink-0 cursor-pointer items-center gap-1">
+            <ArrowLeft size={13} className="rtl:-scale-x-100" />{t("trace.back")}
+          </button>
+        )} />
+      ) : <>
+        <SettingsWhereItWent range={range} version={version} />
+        <SettingsGroup label={t("usage.page.runs")} block="runs" footnote={untimed ? t("usage.page.untimedNote") : undefined}
+          actions={<a href={usageExportHref(range)} download className="ui-button ui-button-md rounded-full">{t("usage.history.export")}</a>}>
+          <SettingsRows>
+            {!list && <SettingsEmptyRow>{t("common.checking")}</SettingsEmptyRow>}
+            {list && !list.roots.length && <SettingsEmptyRow>{t("usage.page.runsEmpty")}</SettingsEmptyRow>}
+            {list?.roots.length ? <ul className="flex flex-col p-1">{list.roots.map((root) => <RunRow key={root.id} root={root} onOpen={() => onOpen({ id: root.id, at: root.startedAt })} />)}</ul> : null}
+            {list?.next !== undefined && <div className="px-4 py-2"><button type="button" onClick={onMore} className="settings-quiet cursor-pointer">{t("usage.page.more")}</button></div>}
+          </SettingsRows>
+        </SettingsGroup>
+      </>}
+    </div>
+  );
+}
+
 /** The Usage page: a period's totals, where the money went, and every run as a trace. */
 export function UsageSection() {
   const settings = useContext(SettingsLook);
@@ -350,49 +343,8 @@ export function UsageSection() {
   const untimed = list?.roots.some((root) => !root.timed);
 
   if (settings) {
-    const totals = list?.totals;
-    return (
-      <div className="flex flex-col gap-6" data-testid="usage-page">
-        {open ? (
-          <TraceView id={open.id} at={open.at} actions={(
-            <button type="button" onClick={() => setOpen(null)} className="settings-quiet flex shrink-0 cursor-pointer items-center gap-1">
-              <ArrowLeft size={13} />{t("trace.back")}
-            </button>
-          )} />
-        ) : <>
-          {/* The period select is the section's one action; the totals are rows. */}
-          <SettingsGroup label={t("usage.page.summary")} block="totals"
-            actions={<Select value={period} onChange={(event) => { setPeriod(event.target.value as UsagePeriod); setOpen(null); }} aria-label={t("usage.history.period")}>
-              {USAGE_PERIODS.map((option) => <option key={option} value={option}>{t(PERIOD_LABEL_KEYS[option])}</option>)}
-            </Select>}
-            footnote={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
-            <SettingsRows>
-              <div data-testid="usage-totals" className="contents">
-                {totals ? <>
-                  <SettingRow title={t("trace.stat.cost")}><span className="text-[13px] leading-5 tabular-nums text-ink-secondary">{totals.costUsd ? t("usage.page.estimated", { cost: formatCost(totals.costUsd) }) : formatCost(0)}</span></SettingRow>
-                  <SettingRow title={t("usage.page.runs")}><span className="text-[13px] leading-5 tabular-nums text-ink-secondary">{String(list.roots.length)}{list.next !== undefined ? "+" : ""}</span></SettingRow>
-                  <SettingRow title={t("trace.stat.errors")}><span className="text-[13px] leading-5 tabular-nums text-ink-secondary">{String(totals.errors)}</span></SettingRow>
-                  <SettingRow title={t("trace.stat.time")}><span className="text-[13px] leading-5 tabular-nums text-ink-secondary">{totals.durationMs > 0 ? formatDuration(Math.max(1_000, totals.durationMs)) : "—"}</span></SettingRow>
-                </> : <SettingsEmptyRow>{t("common.checking")}</SettingsEmptyRow>}
-              </div>
-            </SettingsRows>
-          </SettingsGroup>
-          <CostCaveats summary={summary} />
-          <SettingsWhereItWent range={range} version={version} onSummary={setSummary} />
-          <SettingsGroup label={t("usage.page.runs")} block="runs" footnote={untimed ? t("usage.page.untimedNote") : undefined}
-            actions={<a href={usageExportHref(range)} download className="ui-button ui-button-md rounded-full">{t("usage.history.export")}</a>}>
-            <SettingsRows>
-              {list && !list.roots.length && <SettingsEmptyRow>{t("usage.page.runsEmpty")}</SettingsEmptyRow>}
-              {list?.roots.length ? <ul className="flex flex-col p-1">{list.roots.map((root) => <RunRow key={root.id} root={root} onOpen={() => setOpen({ id: root.id, at: root.startedAt })} />)}</ul> : null}
-              {list?.next !== undefined && <div className="px-4 py-2"><button type="button" onClick={more} className="settings-quiet cursor-pointer">{t("usage.page.more")}</button></div>}
-            </SettingsRows>
-          </SettingsGroup>
-        </>}
-        <PlanUsage />
-        <UsageCapsCard view={summary?.caps} onSaved={() => setVersion((value) => value + 1)} />
-        <UsageBudgetCards budget={budget} />
-      </div>
-    );
+    return <SettingsSpending period={period} onPeriod={(next) => { setPeriod(next); setOpen(null); }} range={range} list={list} error={error}
+      version={version} onSaved={() => setVersion((value) => value + 1)} open={open} onOpen={setOpen} onMore={more} untimed={Boolean(untimed)} />;
   }
 
   return (

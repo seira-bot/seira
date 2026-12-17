@@ -1,0 +1,101 @@
+// @vitest-environment happy-dom
+// Settings' Spending: Overview shows the totals against the days before and a bar per day; Details shows where it went and the runs.
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const calls: string[] = [];
+const totals = (over: Record<string, number | null>) => ({
+  durationMs: 600_000, costUsd: 2, tokens: 1_000_000, input: 800_000, cachedInput: 400_000, output: 200_000, steps: 12, tools: 30, errors: 0, ...over,
+});
+const root1 = {
+  id: "t1~turn", title: "Tidy the CRM", source: "person", startedAt: Date.UTC(2026, 11, 16, 9), endedAt: Date.UTC(2026, 11, 16, 9, 5),
+  running: false, timed: true, bots: [{ id: "b1", name: "Scout" }], usageStatus: "complete", ...totals({}),
+};
+const day = (date: string, tokens: number) => ({
+  key: `day:${date}`, label: date, turns: 2, input: tokens, output: 0, cachedInput: 0, costUsd: 0.5, barTokens: tokens,
+  segments: [{ key: "model:claude/claude-sonnet-5-5", label: "claude-sonnet-5-5", turns: 2, input: tokens, output: 0, cachedInput: 0, costUsd: 0.5, barTokens: tokens }],
+});
+
+function reply(path: string): unknown {
+  calls.push(path);
+  if (path.startsWith("/api/usage/traces")) {
+    const before = path.includes("from=2026-11-14");
+    return before
+      ? { from: "", to: "", totals: totals({ costUsd: 1, tokens: 1_250_000 }), roots: [], count: 8 }
+      : { from: "", to: "", totals: totals({ errors: 2 }), roots: [root1], count: 10 };
+  }
+  if (path.startsWith("/api/usage?") && path.includes("groupBy=day")) {
+    return { groupBy: "day", groups: [day("2026-12-02", 300_000), day("2026-12-16", 600_000)], total: { turns: 4, unpriced: 0 }, budget: null, caps: null };
+  }
+  if (path.startsWith("/api/usage?")) {
+    return { groupBy: "bot", groups: [{ key: "bot:b1", label: "Scout", turns: 4, input: 900_000, output: 0, cachedInput: 0, costUsd: 2 }] };
+  }
+  if (path.startsWith("/api/plan-usage")) return { providers: [] };
+  return {};
+}
+
+vi.mock("@/state/store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/state/store")>()),
+  useStore: () => ({ state: { bots: [], instances: [], me: null }, dispatch: vi.fn() }),
+  api: vi.fn(async (path: string) => reply(path)),
+}));
+vi.mock("@/lib/live-events", () => ({ listenLiveFrames: () => () => {} }));
+vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
+vi.mock("./UsageCaps", () => ({ UsageCapsCard: () => null }));
+vi.mock("./UsageBudget", () => ({ UsageBudgetCards: () => null }));
+
+const { SettingsLook } = await import("./SettingsPrimitives");
+const { UsageSection } = await import("./UsageSection");
+
+let root: Root;
+let host: HTMLDivElement;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(Date.UTC(2026, 11, 17, 10)));
+  calls.length = 0;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+});
+
+async function render() {
+  await act(async () => { root.render(createElement(SettingsLook.Provider, { value: true }, createElement(UsageSection))); });
+  await act(async () => { await Promise.resolve(); });
+}
+
+const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((button) => button.textContent === name)!;
+
+describe("Spending in Settings", () => {
+  it("opens on Overview with the totals against the same number of days before and a bar for every day", async () => {
+    await render();
+    expect(tab("Overview").getAttribute("aria-checked")).toBe("true");
+    expect(calls).toContain("/api/usage/traces?from=2026-11-14&to=2026-11-30&offset=0&limit=50");
+    const strip = host.querySelector('[data-testid="usage-totals"]')!.textContent;
+    expect(strip).toContain("100% more than before");
+    expect(strip).toContain("20% less than before");
+    expect(strip).toContain("25% more than before");
+    expect(strip).toContain("50%");
+    expect(host.querySelectorAll("[data-usage-day]")).toHaveLength(17);
+    expect(host.querySelector('[data-usage-day="2026-12-16"] [data-model-color]')).not.toBeNull();
+    expect(host.querySelector('[data-usage-day="2026-12-03"] [data-model-color]')).toBeNull();
+    expect(host.textContent).not.toContain("Tidy the CRM");
+  });
+
+  it("shows where it went and the runs on Details", async () => {
+    await render();
+    await act(async () => { tab("Details").click(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(tab("Details").getAttribute("aria-checked")).toBe("true");
+    expect(host.textContent).toContain("Where it went");
+    expect(host.textContent).toContain("Tidy the CRM");
+    expect(host.querySelector("[data-usage-day]")).toBeNull();
+  });
+});
