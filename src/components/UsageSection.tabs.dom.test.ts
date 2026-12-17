@@ -48,6 +48,13 @@ function reply(path: string): unknown {
   if (path.startsWith("/api/usage?")) {
     return { groupBy: "bot", groups: [{ key: "bot:b1", label: "Scout", turns: 4, input: 900_000, output: 0, cachedInput: 0, costUsd: 2 }] };
   }
+  if (path.startsWith("/api/plan-usage/history")) {
+    const window = (kind: string, resetsAt: string, peakPercent: number) => ({ provider: "claude", name: "Claude", driver: "claude", kind, resetsAt, peakPercent, seenAt: resetsAt });
+    return { from: "", to: "", windows: [
+      window("weekly", "2026-12-07T05:00:00.000Z", 100), window("weekly", "2026-12-14T05:00:00.000Z", 64),
+      window("fiveHour", "2026-12-16T15:00:00.000Z", 100), window("fiveHour", "2026-12-17T12:00:00.000Z", 40), window("weekly", "2026-12-21T05:00:00.000Z", 30),
+    ] };
+  }
   if (path.startsWith("/api/plan-usage")) return { providers: [] };
   return {};
 }
@@ -111,6 +118,18 @@ describe("Spending in Settings", () => {
     expect(host.querySelector('[data-settings-block="started-by"]')!.textContent).toContain("This computer");
     expect(calls).toContain(`/api/usage/activity?from=2025-12-21&to=2026-12-17&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`);
     expect([...host.querySelectorAll("[data-usage-heat]")].map((cell) => cell.getAttribute("data-usage-heat"))).toEqual(["0", "4", "2"]);
+  });
+
+  it("shows the most each weekly limit was used, a bar per week, under the plan limits", async () => {
+    await render();
+    expect(calls).toContain("/api/plan-usage/history?from=2026-09-18&to=2026-12-17");
+    const card = host.querySelector('[data-testid="plan-history"]')!;
+    expect(card.textContent).toContain("Ran out in 1 of 3 weeks");
+    expect(card.textContent).toContain("The 5-hour limit ran out 1 of 2 times.");
+    const weeks = [...card.querySelectorAll("[data-plan-week]")];
+    expect(weeks.map((week) => week.hasAttribute("data-current"))).toEqual([false, false, true]);
+    expect(weeks[1]!.textContent).toContain("64% at most");
+    expect(weeks[2]!.textContent).toContain("30% so far");
   });
 
   it("shows where it went and the runs on Details", async () => {

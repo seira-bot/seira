@@ -339,7 +339,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "spending",
     name: "Spending",
     place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
-    does: "Overview: AI plan limits, totals against the days before, what stands out, tokens per day, who started the work, the last 12 months, caps and budget. Details: where it went and every run with its trace, and Export CSV.",
+    does: "Overview: AI plan limits and past weeks, totals against the days before, what stands out, tokens per day, who started the work, the last 12 months, caps and budget. Details: where it went and every run with its trace, and Export CSV.",
   },
   {
     id: "machine-budget",

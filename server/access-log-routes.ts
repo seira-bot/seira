@@ -460,6 +460,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/phones/self/jobs/:id/result
 /api/places/elsewhere
 /api/plan-usage
+/api/plan-usage/history
 /api/presence/active
 /api/presence/here
 /api/profile/learned

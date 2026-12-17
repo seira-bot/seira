@@ -92,7 +92,7 @@ function windowLabel(label: string): string {
   return label;
 }
 
-function providerLabel(provider: Pick<PlanProvider, "name">): string {
+export function providerLabel(provider: Pick<PlanProvider, "name">): string {
   const normalized = provider.name.trim().toLowerCase();
   if (normalized === "chatgpt plan") return t("planUsage.provider.chatgptPlan");
   if (normalized === "claude (api key)") return t("planUsage.provider.claudeApiKey");

@@ -27,7 +27,10 @@
 ## User path
 
 Settings → Spending (Advanced mode) has two tabs. **Overview** shows the AI
-plan limits, the period's totals against the same number of days before, what
+plan limits and, under them, the most each weekly limit was used in the past
+weeks (`GET /api/plan-usage/history`, kept in `<data>/plan-usage-history.json`:
+the peak of each window, read every 15 minutes while turns run, kept 90 days),
+the period's totals against the same number of days before, what
 stands out (fixed rules from `GET /api/usage/activity`), tokens per day by
 model, who started the work (`groupBy=source`: a teammate's turn counts under
 the person or routine above it), the last 12 months, then caps and budget.

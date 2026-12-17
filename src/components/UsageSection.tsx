@@ -21,6 +21,7 @@ import { UsageBudgetCards } from "./UsageBudget";
 import { UsageCapsCard } from "./UsageCaps";
 import { SeiraCharacter } from "./seira-character";
 import { DailyUsage, OverviewInsights, OverviewTotals, YearActivity } from "./usage/SpendingOverview";
+import { PlanHistoryCard } from "./usage/PlanHistory";
 import { TraceView } from "./usage/TraceView";
 import { barTokens, ModelLegend, useUsageGroups, type UsageGroup, type UsageGroupBy, type UsageSummary } from "./usage/usage-groups";
 import { LiveBadge, modelName, StatStrip, totalsStats } from "./usage/TraceWaterfall";
@@ -312,6 +313,7 @@ function SettingsSpending({ period, onPeriod, range, list, error, version, onSav
       {error && <p role="alert" className="px-4 text-[12px] leading-4 text-danger">{error}</p>}
       {tab === "overview" ? <>
         <PlanUsage />
+        <PlanHistoryCard />
         <SettingsGroup label={t("usage.page.summary")} block="totals" footnote={previous ? t("usage.overview.changeFootnote") : undefined}>
           <SettingsRows>
             <div data-testid="usage-totals" className="contents">

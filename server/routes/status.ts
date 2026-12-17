@@ -11,6 +11,7 @@ import { reportableServerVersion } from "../environment.ts";
 import { fleetAvailable, fleetRequest, fleetSocketPath } from "../fleet-client.ts";
 import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import { loadPlanUsage, planAccountsFromInstances } from "../plan-usage.ts";
+import type { PlanUsageHistory } from "../plan-usage-history.ts";
 import { tregProviderApi } from "../included-services.ts";
 import { checkProviderKey, PROVIDER_KEY_KINDS, providerBaseUrl, type ProviderKeyKind } from "../provider-key-check.ts";
 import { MODEL_CONSENT_REQUIRED, modelConsentGranted } from "../model-consent.ts";
@@ -41,6 +42,8 @@ export interface StatusRouteDeps {
   records?: Pick<PrivateRecords, "decisionRow" | "adminActionShown">;
   /** Whether bots run in the bot box: the Seira connector reads it on a server its owner runs, on or off and nothing more. */
   boxOn?(): boolean;
+  /** The highest use of each past plan window; each read of /api/plan-usage is offered to it. */
+  planHistory?: Pick<PlanUsageHistory, "record" | "windows">;
 }
 
 
@@ -144,7 +147,15 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
         accounts: planAccountsFromInstances(instanceConfigs(cfg)),
         refresh: url.searchParams.get("refresh") === "1",
       });
+      deps.planHistory?.record(report);
       return json(res, 200, report);
+    }
+
+    if (method === "GET" && path === "/api/plan-usage/history") {
+      const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
+      if (!range) return json(res, 400, { error: "from and to must be YYYY-MM-DD, from no later than to, at most a year apart" });
+      res.setHeader("cache-control", "no-store");
+      return json(res, 200, deps.planHistory?.windows(range) ?? { from: range.from.toISOString(), to: range.to.toISOString(), windows: [] });
     }
 
     // One read-only request from this server; the verdict never carries the key.

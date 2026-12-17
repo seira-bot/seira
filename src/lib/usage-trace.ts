@@ -8,6 +8,7 @@ import type {
   TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceStep, TraceTokens, TraceTool, TraceTurn,
 } from "../../shared/usage-trace.ts";
 import type { UsageActivity } from "../../shared/usage-activity.ts";
+import type { PlanHistory } from "../../shared/plan-usage-history.ts";
 
 export type UsagePeriod = "today" | "week" | "month" | "lastMonth" | "days30";
 export const USAGE_PERIODS: readonly UsagePeriod[] = ["today", "week", "month", "lastMonth", "days30"];
@@ -74,6 +75,16 @@ export function yearRange(now = new Date()): { from: string; to: string } {
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const sunday = today - new Date(today).getUTCDay() * DAY_MS;
   return { from: day(new Date(sunday - 51 * 7 * DAY_MS)), to: day(new Date(today)) };
+}
+
+/** The weeks plan usage history keeps: ninety days back from today. */
+export function planHistoryRange(now = new Date()): { from: string; to: string } {
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return { from: day(new Date(today - 90 * DAY_MS)), to: day(new Date(today)) };
+}
+
+export function fetchPlanHistory(range = planHistoryRange()): Promise<PlanHistory> {
+  return api(`/api/plan-usage/history?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
 }
 
 export function fetchTraces(range: { from: string; to: string }, offset = 0): Promise<TraceList> {

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 import { NEAR_LIMIT_PERCENT, type EngineLimit, type EngineLimitsReport, type LimitWindowName } from "../shared/limit-reset.ts";
 import { writeFileAtomic } from "./atomic.ts";
-import { LIMIT_POLL_MS, limitReadDue } from "./limit-poll.ts";
+import { LIMIT_ACTIVE_MS, LIMIT_POLL_MS, limitReadDue } from "./limit-poll.ts";
 import { claudeHasExtraUsageRoom, loadPlanUsage, MONTHLY, type PlanAccount, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../shared/opencode-model-id.ts";
@@ -99,6 +99,9 @@ export interface LimitClockOptions {
   waiting?: () => boolean;
   /** The known reset times changed. */
   onChange?: () => void;
+  /** Plan usage kept over time (plan-usage-history.ts): every read is offered to it, and while turns run usage is read
+   * for it when it claims one, since a window's use only climbs while turns run. */
+  history?: { claim(): boolean; record(report: PlanUsageReport): boolean };
   now?: () => number;
   /** Where the refusals' holds are kept across restarts; none in tests that need no file. */
   file?: string;
@@ -289,6 +292,7 @@ export class LimitResetClock {
       try {
         if (!accounts.length) { this.checkedAt = this.now(); this.failures = 0; return; }
         const report = await this.load(accounts, force);
+        this.options.history?.record(report);
         // No account answered (offline, a laptop just woke): a quiet home tries again in minutes, not in an hour.
         this.failures = report.providers.length && report.providers.every((row) => !row.ok) ? this.failures + 1 : 0;
         this.noteUsage(report);
@@ -306,9 +310,11 @@ export class LimitResetClock {
     if (this.timer) return;
     // While an engine is held its usage is read again too, so a limit that reset early ends the hold: every few minutes
     // while turns run, else just after each known reset and hourly (limit-poll.ts), so a quiet home reads nothing more.
+    // While turns run, the usage history also claims a read every fifteen minutes.
     this.timer = setInterval(() => {
-      if (!this.holding() && !this.options.waiting?.()) return;
-      if (limitReadDue({ now: this.now(), checkedAt: this.checkedAt, lastTurnAt: this.lastTurnAt, resets: this.knownResets(), failures: this.failures })) void this.refresh(false);
+      if (this.holding() || this.options.waiting?.()) {
+        if (limitReadDue({ now: this.now(), checkedAt: this.checkedAt, lastTurnAt: this.lastTurnAt, resets: this.knownResets(), failures: this.failures })) void this.refresh(false);
+      } else if (this.now() - this.lastTurnAt < LIMIT_ACTIVE_MS && this.options.history?.claim()) void this.refresh(false);
     }, 60_000);
     this.timer.unref?.();
   }
