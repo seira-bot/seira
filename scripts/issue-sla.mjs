@@ -87,7 +87,7 @@ export const closeText = () =>
 const pad = (value) => String(value).padStart(2, "0");
 const dateOf = (date) => `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 const timeOf = (date) => `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
-const cell = (text) => String(text).replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+const cell = (text) => String(text).replace(/[\\|]/g, "\\$&").replace(/\s+/g, " ").trim();
 
 export function trackerBody(overdue, now) {
   const lines = [

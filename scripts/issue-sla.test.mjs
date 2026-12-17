@@ -96,7 +96,7 @@ describe("tracker body", () => {
   it("groups overdue issues by reason with the next step, and escapes titles", () => {
     const body = trackerBody(
       [
-        { number: 5, title: "a | b", priority: "P1", age: 4.2, reason: "blocked" },
+        { number: 5, title: "a | b \\ c", priority: "P1", age: 4.2, reason: "blocked" },
         { number: 6, title: "c", priority: null, age: 10, reason: "queue" },
       ],
       NOW,
@@ -104,7 +104,7 @@ describe("tracker body", () => {
     expect(body.startsWith(TRACKER_MARKER)).toBe(true);
     expect(body).toContain("2 overdue.");
     expect(body).toContain("### Blocked (1)");
-    expect(body).toContain("| #5 | P1 | 4d | a \\| b |");
+    expect(body).toContain("| #5 | P1 | 4d | a \\| b \\\\ c |");
     expect(body).toContain("| #6 | - | 10d | c |");
     expect(body).not.toContain("### CI work");
   });
