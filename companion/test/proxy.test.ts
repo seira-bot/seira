@@ -1,6 +1,7 @@
 // Boots the real harness behind the real proxy: the bugs this design can have
 // live in the seam between them.
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { createServer, request, type IncomingMessage, type Server } from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1027,6 +1028,92 @@ describe("pairing, end to end", () => {
       await new Promise<void>((r) => control.close(() => r()));
     }
   });
+});
+
+describe("companion pairing during a chat request", () => {
+  const listen = async (server: Server) => {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    return (server.address() as { port: number }).port;
+  };
+
+  it.each(["context count", "context response", "Start fresh upload", "chunked Start fresh upload"])(
+    "rejects a device revoked during the %s and accepts a paired device",
+    async (phase) => {
+      const fresh = phase.includes("Start fresh");
+      const chunked = phase.startsWith("chunked");
+      const body = JSON.stringify({ threadId: "thread", leafId: "leaf" });
+      const result = fresh ? { ok: true } : { leafId: "private-leaf", breakdown: { total: 123 } };
+      const mutations: string[] = [];
+      let paired = true;
+      let revoke = true;
+      let finishContext: (() => void) | undefined;
+      const upstream = createServer((req, res) => {
+        let input = "";
+        req.on("data", (chunk) => { input += chunk; });
+        req.on("end", () => {
+          if (fresh) mutations.push(input);
+          if (revoke && phase === "context count") {
+            paired = false;
+            handler.disconnectDevice("phone");
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          const reply = JSON.stringify(result);
+          if (revoke && phase === "context response") {
+            res.write(reply.slice(0, -1));
+            finishContext = () => { paired = false; res.end(reply.slice(-1)); };
+          } else res.end(reply);
+        });
+      });
+      const handler = createProxyHandler({
+        harnessPort: await listen(upstream),
+        authenticate: (token) => {
+          if (!paired || token !== TOKEN) return null;
+          finishContext?.();
+          return { id: "phone", cloudDesktopAccess: false, browserControlAccess: false };
+        },
+        redeem: () => ({ error: "not pairing", code: "pairing_code_wrong" }),
+        serverName: () => "Test computer",
+      });
+      const relay = createServer(handler);
+      try {
+        const url = `http://127.0.0.1:${await listen(relay)}/api/bots/bot/${fresh ? "start-fresh" : "context"}`;
+        const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+        const client = request(url, { method: "POST", headers, signal: AbortSignal.timeout(3000) });
+        const response = once(client, "response") as Promise<[IncomingMessage]>;
+        if (fresh) {
+          if (!chunked) client.setHeader("content-length", Buffer.byteLength(body));
+          relay.once("request", (req) => req.once("data", () => {
+            paired = false;
+            if (!chunked) handler.disconnectDevice("phone");
+            client.end(body.slice(1));
+          }));
+          client.write(body[0]);
+        } else client.end(body);
+        const [denied] = await response;
+        let text = "";
+        for await (const chunk of denied) text += chunk;
+        expect(denied.statusCode).toBe(401);
+        expect(JSON.parse(text)).toEqual({ error: expect.any(String) });
+        expect(text).not.toContain("private-leaf");
+        expect(mutations).toEqual([]);
+
+        paired = true;
+        revoke = false;
+        finishContext = undefined;
+        const accepted = await fetch(url, { method: "POST", headers, body, signal: AbortSignal.timeout(3000) });
+        expect(accepted.status).toBe(200);
+        expect(await accepted.json()).toEqual(result);
+        expect(mutations).toEqual(fresh ? [body] : []);
+      } finally {
+        for (const server of [relay, upstream]) {
+          server.closeAllConnections();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+      }
+    },
+  );
 });
 
 describe("revoking a capability mid-stream", () => {

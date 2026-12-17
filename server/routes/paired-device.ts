@@ -20,3 +20,9 @@ export function companionDeviceOf(req: IncomingMessage, auth: RequestAuth): stri
   const device = req.headers["x-seira-companion-device"];
   return typeof device === "string" && DEVICE_ID.test(device) ? device : undefined;
 }
+
+/** The sidecar closes the upstream request when it revokes the device. */
+export function companionAccessCurrent(req: IncomingMessage, auth: RequestAuth): boolean {
+  if (auth.kind !== "loopback" || !fromPairedDevice(req, auth)) return true;
+  return Boolean(companionDeviceOf(req, auth)) && !req.aborted && !req.socket?.destroyed;
+}

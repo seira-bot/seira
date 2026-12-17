@@ -1,8 +1,8 @@
 // accept and replyTarget stand in for acceptDirectSend and resolveReplyTarget, which live in server/index.ts (a route
 // module never imports it); accept keeps only the receipt contract and starts no turn.
 import { rmSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, IncomingMessage, type Server, ServerResponse } from "node:http";
+import { Socket, type AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ContextBreakdown } from "../../shared/context-breakdown.ts";
@@ -181,7 +181,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/context`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, base, state, post, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { routes, store, bot, threadId, base, state, post, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
 
 describe("POST /api/bots/:id/interrupt on a routine run", () => {
@@ -247,6 +247,34 @@ describe("POST /api/bots/:id/context", () => {
     const registry = { get: () => ({ instanceId: "claude", driverKind: "claudeAgent", adapter: { contextBreakdown: () => { asked(); return reply; } } }) };
     return { registry, reached, answer };
   }
+
+  it.each(["context", "start-fresh"])("refuses %s after the companion closes a revoked connection", async (action) => {
+    const { registry, reached, answer } = engine();
+    const { routes, bot, store, threadId } = await fixture({ registry });
+    const before = store.messagesFor(threadId).map((message) => message.id);
+    const leafId = store.activeLeaf(threadId);
+    const req = new IncomingMessage(new Socket());
+    const res = new ServerResponse(req);
+    const url = new URL(`http://localhost/api/bots/${bot.id}/${action}`);
+    const sent: unknown[] = [];
+    const pending = dispatchRoutes(routes, {
+      req, res, url, path: url.pathname, method: "POST",
+      auth: { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone" },
+      json: (_res, status, body) => { sent.push({ status, body }); },
+      readBody: async () => {
+        if (action === "start-fresh") req.socket.destroy();
+        return { threadId, leafId };
+      },
+    });
+    if (action === "context") await reached;
+    const leaf = vi.spyOn(store, "activeLeaf");
+    req.socket.destroy();
+    answer(counted);
+    await pending;
+    expect(sent).toEqual([{ status: 404, body: { error: "no such conversation" } }]);
+    expect(leaf).not.toHaveBeenCalled();
+    expect(store.messagesFor(threadId).map((message) => message.id)).toEqual(before);
+  });
 
   it("returns the engine's count for the conversation it still holds", async () => {
     const { registry, reached, answer } = engine();
