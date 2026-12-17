@@ -258,7 +258,8 @@ function stub(fixture: Fixture = {}) {
     if (/actions\/runs\/\d+$/.test(path)) return f.ownRun ?? {};
     if (path.includes("actions/runs?head_sha=")) {
       if (f.runsError) throw f.runsError;
-      return { total_count: f.runsTotal ?? f.dynamicRuns.length, workflow_runs: f.dynamicRuns };
+      const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
+      return { total_count: f.runsTotal ?? f.dynamicRuns.length, workflow_runs: f.dynamicRuns.slice((page - 1) * 100, page * 100) };
     }
     if (path.includes("status=success")) return { workflow_runs: f.successRuns };
     if (path.includes("branch=main")) return { workflow_runs: f.mainRuns };
@@ -375,6 +376,12 @@ describe("preflight", () => {
       await expect(runPreflight({ dynamicRuns: [releaseRun(21)], runsTotal: 150 }, { tag: "v0.1.3" })).rejects.toThrow("only 1 were read");
     });
 
+    it("(d) reads every page of runs on a busy commit", async () => {
+      const others = Array.from({ length: 140 }, (_, index) => ({ ...releaseRun(1000 + index), id: 1000 + index, name: "Issue claims", path: ".github/workflows/issue-claims.yml" }));
+      const { code } = await runPreflight({ dynamicRuns: [...others, releaseRun(21)] }, { tag: "v0.1.3" });
+      expect(code).toBe(0);
+    });
+
     it("(e) passes in the v0.1.197 case: an old failed wait from an earlier Release run, a new run on another head", async () => {
       const checkRuns = [run("CI", "success"), wait("failure", 125016627701)];
       const { code, text } = await runPreflight(
@@ -437,7 +444,7 @@ describe("preflight", () => {
     const base = stub();
     const api = async (path: string) => {
       const page = /[?&]page=(\d+)/.exec(path);
-      if (page) return { total_count: 2, check_runs: pages[Number(page[1]) - 1] };
+      if (page && path.includes("/check-runs")) return { total_count: 2, check_runs: pages[Number(page[1]) - 1] };
       return base(path);
     };
     const lines: string[] = [];
