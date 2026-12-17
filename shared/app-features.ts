@@ -222,7 +222,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Chats",
     place: "a conversation with a bot",
     does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons"],
+    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons", "paletteMessageSearch"],
   },
   {
     id: "skills",
@@ -318,6 +318,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Z.ai GLM Coding Plan",
     place: "Settings → AI → Providers",
     does: "Select Add provider. Choose Z.ai GLM Coding Plan. Use a plan key in a separate Claude Code account. Choose a GLM model for each bot. A Standard API key can incur separate charges.",
+    releaseNotes: ["glmCodingPlan"],
   },
   {
     id: "ai-pool",

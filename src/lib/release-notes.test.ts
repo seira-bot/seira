@@ -19,9 +19,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.216 and its OpenCode and workflow card changes", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.216");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["opencodeSecurity", "workflowCardText"]);
+  it("starts with 0.1.217 and its GLM Coding Plan and palette search changes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.217");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["glmCodingPlan", "paletteMessageSearch"]);
+  });
+  it("keeps the OpenCode and workflow card changes for 0.1.216", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.216")!.items.map(item => item.id)).toEqual(["opencodeSecurity", "workflowCardText"]);
   });
   it("keeps the linked server change for 0.1.215", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.215")!.items.map(item => item.id)).toEqual(["linkedServerName"]);
