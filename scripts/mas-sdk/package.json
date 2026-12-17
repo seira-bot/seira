@@ -1,0 +1,9 @@
+{
+  "name": "seira-mas-sdk",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@opencode/sdk": "2.5.1"
+  }
+}

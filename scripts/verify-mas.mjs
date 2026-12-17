@@ -5,8 +5,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import masConfig from "../electron-builder.mas.cjs";
 import { verifyMasResources } from "./after-pack-mas.mjs";
-import { machOArchs } from "./mac-thin.mjs";
-import { openCodeHelper } from "./mas-opencode.mjs";
+import { checkStoreImports } from "./mas-imports.mjs";
 
 function run(tool, args, input) {
   const result = spawnSync(tool, args, { input });
@@ -31,7 +30,9 @@ export function checkAppInfo(info, config) {
   assert.equal(info.CFBundleIdentifier, config.appId);
   assert.equal(info.CFBundleShortVersionString, config.extraMetadata.version);
   assert.equal(info.CFBundleVersion, config.buildVersion);
-  assert.ok(!Object.hasOwn(info, "NSLocalNetworkUsageDescription"), "Unexpected local network usage description");
+  assert.equal(info.NSLocalNetworkUsageDescription, config.mac.extendInfo.NSLocalNetworkUsageDescription,
+    "Unexpected local network usage description");
+  assert.deepEqual(info.NSBonjourServices, ["_seira._tcp"], "Unexpected Bonjour services");
 }
 
 export function checkAppSignature({ rights, details }, profile, target, appId) {
@@ -95,19 +96,13 @@ async function verify(target) {
   assert.ok((await readFile(embedded)).equals(await readFile(config.mas.provisioningProfile)), "Unexpected provisioning profile");
   const profile = plist(run("security", ["cms", "-D", "-i", embedded]).stdout, "Entitlements");
   run("codesign", ["--verify", "--deep", "--strict", "--all-architectures", app]);
-  const openCode = await openCodeHelper(contents);
-  assert.deepEqual((await machOArchs(openCode)).sort(), ["arm64", "x86_64"]);
-  run("codesign", ["--verify", "--strict", "--all-architectures", openCode]);
+  await checkStoreImports(app);
   const frameworks = join(contents, "Frameworks");
   const helpers = (await readdir(frameworks)).filter(file => file.endsWith(".app"));
   assert.ok(helpers.includes(`${config.productName} Helper.app`), "Missing Electron utility helper");
   for (const arch of ["x86_64", "arm64"]) {
     const appSignature = signature(app, arch);
     const team = checkAppSignature(appSignature, profile, target, config.appId);
-    const cli = signature(openCode, arch);
-    checkHelperSignature(cli, team);
-    assert.equal(cli.details.match(/^Authority=.+/m)?.[0], appSignature.details.match(/^Authority=.+/m)?.[0],
-      "OpenCode must use the application signing certificate");
     assert.equal(info.ElectronTeamID, team);
     for (const file of helpers) checkHelperSignature(signature(join(frameworks, file), arch), team);
   }

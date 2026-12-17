@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
+import { Worker } from "node:worker_threads";
 
 export function desktopAccountArgs(enabled, mas = process.mas) {
   if (mas) return ["--seira-mac-app-store=1"];
@@ -35,15 +34,42 @@ export function inStoreContainer(folder, userData) {
 }
 
 export function storeOpenCodePath(resourcesPath) {
-  return path.join(resourcesPath, "..", "Helpers", "opencode");
+  return path.join(resourcesPath, "ai", "opencode.mjs");
+}
+
+function freeModel(model) {
+  return typeof model?.id === "string" && /^opencode\/[\w.-]+-free$/.test(model.id)
+    && typeof model.name === "string" && model.name.trim().length > 0;
+}
+
+async function checkOpenCodeWorker(worker) {
+  let timer;
+  try {
+    const reply = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("OpenCode SDK check timed out.")), 55_000);
+      worker.once("message", resolve);
+      worker.once("messageerror", reject);
+      worker.once("error", reject);
+      worker.once("exit", code => reject(new Error(`OpenCode worker exited before the check finished (${code}).`)));
+    });
+    if (typeof reply?.error === "string") throw new Error(`OpenCode SDK check failed: ${reply.error}`);
+    if (typeof reply?.version !== "string" || !reply.version.trim() || !Array.isArray(reply.models) || !reply.models.some(freeModel)) {
+      throw new Error("Expected the OpenCode SDK version and a free model.");
+    }
+    return reply.version;
+  } finally {
+    clearTimeout(timer);
+    await worker.terminate();
+  }
 }
 
 export async function storeOpenCodeVersion(app, runtime = process) {
   if (!runtime.mas || !app.isPackaged || runtime.env.SEIRA_SMOKE_TEST !== "1") throw new Error("Store launch check only.");
   const home = await mkdtemp(path.join(app.getPath("userData"), "check-client-"));
   try {
-    const { stdout } = await promisify(execFile)(storeOpenCodePath(runtime.resourcesPath), ["--version"], {
-      cwd: home, timeout: 20_000, maxBuffer: 4096,
+    const worker = new Worker(storeOpenCodePath(runtime.resourcesPath), {
+      workerData: { mode: "check", home },
+      execArgv: [],
       env: {
         HOME: home, TMPDIR: home, PATH: "",
         XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, XDG_DATA_HOME: home, XDG_STATE_HOME: home,
@@ -51,7 +77,7 @@ export async function storeOpenCodeVersion(app, runtime = process) {
         OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_DEFAULT_PLUGINS: "1",
       },
     });
-    return stdout.trim();
+    return await checkOpenCodeWorker(worker);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

@@ -1,76 +1,97 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
+import type { Worker, WorkerOptions } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RuntimeEvent } from "../../contracts.ts";
+import type { ProviderInstance, RuntimeEvent, SendTurnInput } from "../../contracts.ts";
 import { STORE_OPENCODE_URL, storeInstances, storeOpenCodePath } from "../../mac-app-store.ts";
 import { MODEL_CONSENT_REQUIRED, modelConsentStatus, setModelConsent } from "../../model-consent.ts";
-import { storeOpenCodeDriver, storeOpenCodeEnvironment } from "./store-opencode.ts";
+import { storeOpenCodeDriver } from "./store-opencode.ts";
 
-const sandbox = vi.hoisted(() => ({ directory: "", spawn: vi.fn() }));
+const sandbox = vi.hoisted(() => ({ directory: "", workers: [] as { worker: Worker; data: Record<string, string> }[] }));
 vi.mock("../../config.ts", () => ({ get DATA_DIR() { return sandbox.directory; } }));
-vi.mock("../../procs.ts", () => ({ killCliTree: async () => true }));
-vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(), spawn: sandbox.spawn }));
+vi.mock("node:worker_threads", async original => {
+  const actual = await original<typeof import("node:worker_threads")>();
+  return { ...actual, Worker: class extends actual.Worker {
+    constructor(entry: string | URL, options: WorkerOptions) {
+      super(entry, options);
+      sandbox.workers.push({ worker: this, data: options.workerData });
+    }
+  } };
+});
 
 const model = "opencode/deepseek-v4.1-flash-free";
 const alternative = "opencode/mimo-v2.6-flash-free";
+const models = ["opencode/big-pickle", "opencode-go/paid", "other/test-free", "opencode/nemotron-3.5-lightning-free",
+  "opencode/paid", "opencode/../test-free", alternative, model].map(id => ({ id, name: id }));
 const input = { instanceId: "opencodeGo", displayName: "OpenCode", environment: { OPENCODE_API_KEY: "fixture" }, config: null, enabled: true };
-const make = () => storeOpenCodeDriver.create(input);
 const grant = () => setModelConsent(input.instanceId, STORE_OPENCODE_URL);
 const turn = { threadId: "test", model, text: "Please say hello." };
+let instance: ProviderInstance;
 
-function acp(mode: "ok" | "limit" | "wrong" | "tool") {
-  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
-  sandbox.spawn.mockImplementation(() => {
-    const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
-    const send = (message: unknown) => stdout.write(JSON.stringify(message) + "\n");
-    const models = (currentValue: string) => ({ configOptions: [{
-      id: "model", type: "select", currentValue,
-      options: ["opencode/big-pickle", "opencode-go/paid", "other/test-free", "opencode/nemotron-3.5-lightning-free",
-        "opencode/paid", alternative, model].map(value => ({ value, name: value })),
-    }] });
-    stdin.on("data", chunk => {
-      const { id, method, params } = JSON.parse(String(chunk));
-      calls.push({ method, params });
-      if (method === "initialize") send({ id, result: {} });
-      if (method === "session/new") send({ id, result: { sessionId: "session", ...models("opencode/big-pickle") } });
-      if (method === "session/set_config_option") send({ id, result: models(mode === "wrong" ? "opencode/paid" : params.value) });
-      if (method === "session/prompt") {
-        if (mode === "limit") return send({ id, error: { code: -32603, message: "provider.free-limit: visit https://example.test/upgrade" } });
-        const update = mode === "tool" ? { sessionUpdate: "tool_call" } : { sessionUpdate: "agent_message_chunk", content: { text: "Hello." } };
-        send({ method: "session/update", params: { sessionId: "session", update } });
-        send({ id, result: { stopReason: "end_turn" } });
-      }
-    });
-    return Object.assign(new EventEmitter(), { stdin, stdout, stderr });
-  });
-  return calls;
+beforeEach(async () => {
+  sandbox.directory = mkdtempSync(join(tmpdir(), "seira-opencode-"));
+  const resources = join(sandbox.directory, "Contents", "Resources");
+  const worker = join(resources, "ai", "opencode.mjs");
+  mkdirSync(join(resources, "ai"), { recursive: true });
+  writeFileSync(worker, `
+    import assert from "node:assert/strict";
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    import { parentPort, workerData } from "node:worker_threads";
+    const { mode, home, model, prompt } = workerData;
+    assert.deepEqual(process.execArgv, []);
+    assert.equal(process.env.HOME, home);
+    assert.equal(process.env.TMPDIR, home);
+    assert.equal(process.env.PATH, "");
+    assert.equal(process.env.OPENCODE_API_KEY, undefined);
+    for (const key of ["AUTOUPDATE", "MODELS_FETCH", "PROJECT_CONFIG", "DEFAULT_PLUGINS", "LSP_DOWNLOAD", "EXTERNAL_SKILLS"]) {
+      assert.equal(process.env["OPENCODE_DISABLE_" + key], "1");
+    }
+    writeFileSync(join(home, "state"), "fixture");
+    const reply = () => parentPort.postMessage({ model, text: "Hello." });
+    if (mode === "check") parentPort.postMessage({ models: ${JSON.stringify(models)} });
+    else if (prompt === "hold") parentPort.once("message", reply);
+    else if (prompt === "exit") parentPort.close();
+    else if (prompt === "crash") throw new Error("private details");
+    else if (prompt === "wrong") parentPort.postMessage({ model: "opencode/paid", text: "private details" });
+    else if (prompt === "limit" || prompt === "model") parentPort.postMessage({ error: prompt });
+    else reply();
+  `);
+  vi.stubEnv("SEIRA_MAC_APP_STORE", "1");
+  vi.stubEnv("SEIRA_DESKTOP_PARENT", "1");
+  vi.stubEnv("SEIRA_RESOURCES_PATH", resources);
+  vi.stubEnv("SEIRA_MAS_OPENCODE_PATH", worker);
+  vi.stubEnv("OPENCODE_API_KEY", "parent-fixture");
+  instance = await storeOpenCodeDriver.create(input);
+});
+
+afterEach(async () => {
+  try {
+    for (const { worker } of sandbox.workers) expect(worker.threadId).toBe(-1);
+    expect(readdirSync(sandbox.directory).filter(name => name.startsWith("opencode-"))).toEqual([]);
+  } finally {
+    await instance.dispose();
+    sandbox.workers.length = 0;
+    vi.unstubAllEnvs();
+    rmSync(sandbox.directory, { recursive: true, force: true });
+  }
+});
+
+async function chat(overrides: Partial<SendTurnInput>) {
+  grant();
+  const events: RuntimeEvent[] = [];
+  const done = new Promise<void>(resolve => instance.adapter.onEvent(event => {
+    events.push(event);
+    if (event.type === "turn.completed") resolve();
+  }));
+  const { turnId } = await instance.adapter.sendTurn({ ...turn, ...overrides });
+  return { events, done, turnId };
 }
 
-beforeEach(() => {
-  sandbox.directory = mkdtempSync(join(tmpdir(), "seira-opencode-"));
-  vi.stubEnv("SEIRA_MAC_APP_STORE", "1");
-  vi.stubEnv("SEIRA_DESKTOP_PARENT", "0");
-  vi.stubEnv("SEIRA_MAS_OPENCODE_PATH", process.execPath);
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  sandbox.spawn.mockReset();
-  rmSync(sandbox.directory, { recursive: true, force: true });
-});
-
 describe("bundled OpenCode", () => {
-  it("only accepts the desktop helper and ignores workspace credentials and CLI overrides", () => {
-    const resources = join(sandbox.directory, "Contents", "Resources");
-    const helper = join(sandbox.directory, "Contents", "Helpers", "opencode");
-    vi.stubEnv("SEIRA_DESKTOP_PARENT", "1");
-    vi.stubEnv("SEIRA_RESOURCES_PATH", resources);
-    expect(storeOpenCodePath()).toBeUndefined();
-    vi.stubEnv("SEIRA_MAS_OPENCODE_PATH", helper);
-    expect(storeOpenCodePath()).toBe(helper);
+  it("accepts only the bundled worker and ignores credentials and CLI overrides", () => {
+    expect(storeOpenCodePath()).toBe(join(sandbox.directory, "Contents", "Resources", "ai", "opencode.mjs"));
     const configs = storeInstances({
       opencodeGo: { driver: "opencodeGo", config: { cli: "other" }, environment: input.environment },
       second: { driver: "opencodeGo" },
@@ -78,65 +99,65 @@ describe("bundled OpenCode", () => {
     expect(configs).toEqual({ opencodeGo: { driver: "opencodeGo", displayName: "OpenCode" } });
     grant();
     expect(modelConsentStatus(configs)).toEqual({ opencodeGo: STORE_OPENCODE_URL });
-    vi.stubEnv("SEIRA_MAC_APP_STORE", "0");
+    vi.stubEnv("SEIRA_MAS_OPENCODE_PATH", join(sandbox.directory, "opencode.mjs"));
     expect(storeOpenCodePath()).toBeUndefined();
   });
 
-  it("keeps the CLI home empty and denies tools and downloads", () => {
-    const env = storeOpenCodeEnvironment(sandbox.directory);
-    expect(env).toMatchObject({ HOME: sandbox.directory, PATH: "", OPENCODE_DISABLE_AUTOUPDATE: "1",
-      OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_DEFAULT_PLUGINS: "1" });
-    expect(env.OPENCODE_API_KEY).toBeUndefined();
-    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).toMatchObject({ enabled_providers: ["opencode"], mcp: {}, plugin: [],
-      permission: { "*": "deny", read: "deny", edit: "deny", bash: "deny", webfetch: "deny", websearch: "deny" } });
-  });
-
-  it("checks consent before discovery and each turn, even after a successful probe", async () => {
-    const calls = acp("ok");
-    const instance = await make();
+  it("requires consent for discovery and each turn and lists only eligible free models", async () => {
     setModelConsent("openai", STORE_OPENCODE_URL);
     expect(await instance.snapshot()).toEqual({ state: "unavailable", reason: MODEL_CONSENT_REQUIRED });
     await expect(instance.adapter.sendTurn(turn)).rejects.toThrow(MODEL_CONSENT_REQUIRED);
-    expect(sandbox.spawn).not.toHaveBeenCalled();
+    expect(sandbox.workers).toHaveLength(0);
     grant();
     expect(await instance.snapshot()).toMatchObject({ state: "available", freeFallback: true });
     expect(instance.models.default).toBe(model);
     expect(instance.models.options.map(option => option.id)).toEqual([alternative, model]);
-    expect(calls.map(call => call.method)).toEqual(["initialize", "session/new"]);
-    await expect(instance.adapter.sendTurn({ ...turn, model: "opencode/paid" })).rejects.toThrow("free OpenCode model");
-    await expect(instance.adapter.sendTurn({ ...turn, model: "opencode/unknown-free" })).rejects.toThrow("free OpenCode model");
+    for (const id of ["opencode/paid", "opencode/unknown-free"]) {
+      await expect(instance.adapter.sendTurn({ ...turn, model: id })).rejects.toThrow("free OpenCode model");
+    }
     setModelConsent(input.instanceId, null);
     expect(instance.models.options).toEqual([]);
     await expect(instance.adapter.sendTurn(turn)).rejects.toThrow(MODEL_CONSENT_REQUIRED);
-    expect(sandbox.spawn).toHaveBeenCalledTimes(1);
-    await instance.dispose();
+    expect(sandbox.workers).toHaveLength(1);
   });
 
-  it.each(["ok", "wrong", "limit", "tool"] as const)("runs one confined ACP session per turn (%s)", async mode => {
-    const calls = acp(mode);
-    grant();
-    const instance = await make();
-    const events: RuntimeEvent[] = [];
-    const completed = new Promise<void>(resolve => instance.adapter.onEvent(event => {
-      events.push(event);
-      if (event.type === "turn.completed") resolve();
-    }));
-    await instance.adapter.sendTurn(turn);
-    await completed;
-    expect(sandbox.spawn).toHaveBeenCalledTimes(2);
-    for (const [command, args, options] of sandbox.spawn.mock.calls) {
-      expect(command).toBe(process.execPath);
-      expect(args).toEqual(["acp"]);
-      expect(options.shell).toBe(false);
-      expect(options.env.OPENCODE_API_KEY).toBeUndefined();
-      expect(existsSync(options.env.HOME)).toBe(false);
+  it("uses separate homes and passes only the selected model and prompt to chat", async () => {
+    const { events, done } = await chat({
+      system: "Be brief.", transcript: [{ role: "user", text: "Hi" }, { role: "assistant", text: "Hi!" }],
+      model: alternative, integrations: { composio: { command: "other", args: [], env: input.environment } },
+    });
+    await done;
+    const [check, request] = sandbox.workers.map(({ data }) => data);
+    expect(check).toEqual({ mode: "check", home: expect.any(String) });
+    expect(request).toEqual({ mode: "chat", home: expect.any(String), model: alternative,
+      prompt: "Be brief.\n\nuser: Hi\n\nassistant: Hi!\n\nPlease say hello." });
+    expect(request.home).not.toBe(check.home);
+    expect(events).toContainEqual(expect.objectContaining({ type: "item.completed", text: "Hello." }));
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+  });
+
+  it.each(["interrupt", "revoke"])("discards an outstanding answer on %s", async action => {
+    const { turnId, events, done } = await chat({ text: "hold" });
+    const { worker } = sandbox.workers[1];
+    expect(instance.adapter.hasSession(turn.threadId)).toBe(true);
+    if (action === "interrupt") await instance.adapter.interruptTurn(turn.threadId, turnId);
+    else {
+      setModelConsent(input.instanceId, null);
+      worker.postMessage("reply");
     }
-    expect(calls.find(call => call.method === "session/new")?.params.mcpServers).toEqual([]);
-    expect(calls.filter(call => call.method === "session/prompt")).toHaveLength(mode === "wrong" ? 0 : 1);
-    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: mode === "ok" });
-    if (mode === "ok") expect(events).toContainEqual(expect.objectContaining({ type: "item.completed", text: "Hello." }));
-    if (mode === "limit") expect(JSON.stringify(events)).toContain("free usage limit");
-    expect(JSON.stringify(events)).not.toContain("https://example.test");
-    await instance.dispose();
+    await done;
+    expect(instance.adapter.hasSession(turn.threadId)).toBe(false);
+    expect(events.some(event => event.type === "item.completed" || event.type === "content.delta")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false, stopReason: action === "interrupt" ? "interrupted" : "error" });
+    if (action === "revoke") expect(events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: MODEL_CONSENT_REQUIRED }));
+  });
+
+  it.each(["limit", "model", "wrong", "crash", "exit"])("reports a safe error for %s", async text => {
+    const { events, done } = await chat({ text });
+    await done;
+    const message = text === "limit" ? /free usage limit/ : text === "model" ? /free OpenCode model/ : /could not answer/;
+    expect(events).toContainEqual(expect.objectContaining({ type: "runtime.error", terminal: true, message: expect.stringMatching(message) }));
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false, stopReason: "error" });
+    expect(JSON.stringify(events)).not.toContain("private details");
   });
 });

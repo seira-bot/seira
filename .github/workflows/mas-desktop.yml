@@ -82,7 +82,7 @@ jobs:
     environment: release
     # GitHub assigns a stable UDID to the Intel runner for the development profile.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       MAS_APP_VERSION: ${{ inputs.version }}
       MAS_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
@@ -96,7 +96,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --child-concurrency=4
-      - name: Build the app and verify the official OpenCode releases for both CPUs
+      - name: Build the app with the official OpenCode SDK
         run: pnpm package:mas:prepare
         env:
           NODE_OPTIONS: --max-old-space-size=6144
@@ -107,7 +107,7 @@ jobs:
           MAS_DEV_P12: ${{ secrets.MAS_DEV_P12 }}
           MAS_P12_PASSWORD: ${{ secrets.MAS_P12_PASSWORD }}
         run: bash scripts/mas-keychain.sh dev
-      - name: Check the signatures and start Seira and OpenCode twice in the sandbox
+      - name: Check signatures, restricted imports and two offline launches in the sandbox
         env:
           MAS_PROVISIONING_PROFILE: ${{ runner.temp }}/dev.provisionprofile
         run: |

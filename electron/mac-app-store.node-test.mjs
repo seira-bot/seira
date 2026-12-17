@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import sdk from "../scripts/mas-sdk/package.json" with { type: "json" };
 import { resolveAdbBinary } from "./android-device.mjs";
 import capabilities from "./capabilities.cjs";
 import { DESKTOP_PORTS } from "./desktop-ports.mjs";
@@ -40,7 +43,7 @@ test("the Mac App Store binary forces local storage and disables external resour
   assert.equal(child.SEIRA_WEBHOOK_PORT, "38800");
   assert.equal(child.SEIRA_FREE_ENGINE, "0");
   assert.equal(child.SEIRA_MAC_APP_STORE, "1");
-  assert.equal(child.SEIRA_MAS_OPENCODE_PATH, path.join("fixture", "Helpers", "opencode"));
+  assert.equal(child.SEIRA_MAS_OPENCODE_PATH, path.join(resourcesPath, "ai", "opencode.mjs"));
   assert.equal(child.SEIRA_LAN, "0");
   const normal = serverResources({ app, port: 8799, resourcesPath, mas: false });
   for (const key of ["SEIRA_WEBHOOK_PORT", "SEIRA_FREE_ENGINE", "SEIRA_MAC_APP_STORE", "SEIRA_LAN", "SEIRA_MAS_OPENCODE_PATH"]) {
@@ -48,10 +51,46 @@ test("the Mac App Store binary forces local storage and disables external resour
   }
 });
 
-test("the helper version check runs only during a packaged Store launch check", async () => {
+test("the SDK version check runs only during a packaged Store launch check", async () => {
   await assert.rejects(storeOpenCodeVersion(app, { mas: true, env: { SEIRA_SMOKE_TEST: "1" } }), /Store launch/);
   await assert.rejects(storeOpenCodeVersion({ isPackaged: true }, { mas: true, env: {} }), /Store launch/);
   await assert.rejects(storeOpenCodeVersion({ isPackaged: true }, { mas: false, env: { SEIRA_SMOKE_TEST: "1" } }), /Store launch/);
+});
+
+test("the Store checks the free SDK catalog in an isolated worker and removes its temporary home", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "seira-sdk-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packaged = { isPackaged: true, getPath: () => root };
+  const runtime = { mas: true, resourcesPath: root, env: { SEIRA_SMOKE_TEST: "1" } };
+  const worker = path.join(root, "ai", "opencode.mjs");
+  await mkdir(path.dirname(worker));
+  const check = async body => {
+    await writeFile(worker, `
+      import assert from "node:assert/strict";
+      import { statSync } from "node:fs";
+      import { parentPort, workerData } from "node:worker_threads";
+      assert.deepEqual(workerData, { mode: "check", home: process.env.HOME });
+      assert.ok(statSync(workerData.home).isDirectory());
+      assert.deepEqual(process.execArgv, []);
+      assert.equal(process.env.PATH, "");
+      assert.equal(process.env.OPENCODE_DISABLE_MODELS_FETCH, "1");
+      ${body}
+    `);
+    try {
+      return await storeOpenCodeVersion(packaged, runtime);
+    } finally {
+      assert.deepEqual(await readdir(root), ["ai"]);
+    }
+  };
+  const version = sdk.dependencies["@opencode/sdk"];
+  const reply = { version, models: [{ id: "opencode/foo-free", name: "foo" }] };
+  assert.equal(await check(`parentPort.postMessage(${JSON.stringify(reply)}); setInterval(() => {}, 1000);`), version);
+  for (const models of [[], null, [{ id: "opencode/foo", name: "foo" }], [{ id: "opencode/foo-free" }]]) {
+    await assert.rejects(check(`parentPort.postMessage(${JSON.stringify({ version, models })});`), /free model/);
+  }
+  await assert.rejects(check('parentPort.postMessage({ error: "unavailable" });'), /check failed: unavailable/);
+  await assert.rejects(check('throw new Error("startup failure");'), /startup failure/);
+  await assert.rejects(check("parentPort.close();"), /exited before/);
 });
 
 test("the smoke result requires container storage and the server that serves this app", () => {

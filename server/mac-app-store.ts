@@ -11,13 +11,13 @@ export function macAppStore(env: NodeJS.ProcessEnv = process.env): boolean {
 export const STORE_OPENCODE_URL = "https://opencode.ai";
 
 export function storeOpenCodePath(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const cli = env.SEIRA_MAS_OPENCODE_PATH;
-  if (!macAppStore(env) || !cli || !isAbsolute(cli) || resolve(cli) !== cli) return;
+  const worker = env.SEIRA_MAS_OPENCODE_PATH;
+  if (!macAppStore(env) || !worker || !isAbsolute(worker) || resolve(worker) !== worker) return;
   if (env.SEIRA_DESKTOP_PARENT === "1") {
     const resources = env.SEIRA_RESOURCES_PATH;
-    if (!resources || !isAbsolute(resources) || cli !== resolve(resources, "..", "Helpers", "opencode")) return;
+    if (!resources || !isAbsolute(resources) || worker !== resolve(resources, "ai", "opencode.mjs")) return;
   }
-  return cli;
+  return worker;
 }
 
 export function storeInstances(instances: InstanceConfigMap, includeBundle = false): InstanceConfigMap {

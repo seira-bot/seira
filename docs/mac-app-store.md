@@ -7,11 +7,17 @@ The [Store workflow](../.github/workflows/mas-desktop.yml) leaves the direct dow
 ## What the Store edition supports
 
 The app starts a local server in an Electron utility process.
-It stores conversations in the app container.
-It uses a separate set of loopback ports so the direct download can use its usual ports.
+The app window loads the interface and saved conversations from this server.
+The server sends live chat updates through Server-Sent Events.
+It listens on `127.0.0.1` at the first available [Store port](../electron/desktop-ports.mjs) (`38799`, `48799` or `58799`).
+The sandbox requires `com.apple.security.network.server` to accept these incoming connections.
+The app stores conversations in its container.
 The Mac App Store handles app updates.
 
-The app includes the official OpenCode client for free chat models.
+Phone pairing is optional.
+When you enable **Same Wi-Fi**, Bonjour lets your phone find this Mac through `_seira._tcp`.
+
+The app includes the official OpenCode SDK for free chat models.
 Read the data sharing notice before you select **Allow sharing with OpenCode**.
 These models need no account or API key.
 Some providers can keep messages or use them for training.
@@ -48,7 +54,7 @@ Run these commands from the repository root in an isolated build environment.
 
 ```sh
 pnpm install --frozen-lockfile --child-concurrency=4
-node --test --test-concurrency=4 scripts/mas-package.node-test.mjs electron/mac-app-store.node-test.mjs
+pnpm test:electron
 pnpm exec vitest run --maxWorkers=4 server/mac-app-store.test.ts server/mac-app-store.e2e.test.ts
 pnpm exec vitest run --maxWorkers=4 server/drivers/acp/store-opencode.test.ts
 pnpm exec vitest run --maxWorkers=4 electron/updater.test.mjs electron/cua-launch.test.mjs electron/speech.test.mjs
@@ -60,9 +66,29 @@ It checks consent, a bot reply and conversation history after a restart.
 These tests cannot verify a Mac signature or an Apple distribution profile.
 See [Verification](verification/README.md) for the fixture rules.
 
-For a separate check, use the official executable for the pinned OpenCode release on your platform.
-Run `node --experimental-strip-types scripts/verify-mas-opencode.ts /path/to/opencode`.
-This command checks the executable hash, consent, free model list and consent removal.
+## Check the OpenCode worker
+
+The Store build bundles [`@opencode/sdk` 2.5.1](../scripts/mas-sdk/package.json) in `Contents/Resources/ai/opencode.mjs`.
+It excludes the native OpenCode CLI.
+The [driver](../server/drivers/acp/store-opencode.ts) starts a JavaScript worker with a temporary home for each request.
+The SDK uses an in-memory database.
+The worker permits text inference only and disables tools and integrations.
+
+The worker reads the embedded model list.
+It accepts only active models from the `opencode` provider with a `-free` suffix and zero prices in every tier.
+It excludes Nemotron models.
+A model in the list can still reach its provider's usage limit.
+
+Run these commands to build and check the worker separately.
+
+```sh
+npm ci --prefix scripts/mas-sdk --ignore-scripts --no-audit --no-fund --maxsockets=4
+node scripts/mas-opencode.mjs
+node --experimental-strip-types scripts/verify-mas-opencode.ts
+```
+
+The [worker check](../scripts/verify-mas-opencode.ts) uses an isolated fixture.
+It checks the model list before consent, after consent and after you revoke consent.
 It sends no chat messages.
 
 ## Prepare listing images
@@ -126,7 +152,7 @@ Each signing step sets `MAS_PROVISIONING_PROFILE` to the absolute path of its ow
 
 | Command | Purpose |
 | --- | --- |
-| `pnpm package:mas:prepare` | Build the interface, server, Companion resources and SSH library. Check both official OpenCode downloads. |
+| `pnpm package:mas:prepare` | Build the interface, server, Companion resources, SSH library and OpenCode worker. |
 | `pnpm package:mas:dev` | Sign the development app and verify both architectures. |
 | `node scripts/smoke-mas.mjs` | Start the development app twice on a clean GitHub Actions Mac. |
 | `pnpm package:mas` | Create a signed distribution package with signature checks. |
@@ -135,9 +161,13 @@ The [launch check](../scripts/smoke-mas.mjs) stops if the Mac already has a Seir
 Use a fresh runner if this check fails.
 Keep existing user data intact.
 The check requires a local renderer, the app's own server, container storage and Store updates.
-It checks the version of the signed OpenCode helper on each launch.
+On each launch, it checks the SDK version and the embedded list for a free model.
 It exercises the Intel build on that runner.
-The [signature check](../scripts/verify-mas.mjs) examines both architectures.
+
+The [package check](../scripts/verify-mas.mjs) verifies the signatures of both architectures.
+It compares the packaged worker with the build output.
+The [import check](../scripts/mas-imports.mjs) runs `nm` on each architecture in each Mach-O file.
+A restricted ICU import stops the workflow before upload.
 
 ## Validate and upload
 
@@ -160,5 +190,15 @@ The workflow ends before review submission or public release.
 Check the processing result in App Store Connect.
 Select the correct build.
 Complete the Store listing.
+Explain the server entitlement in **App Review Information**.
+Include the loopback ports and the following verification steps.
+
+1. Open Seira Desktop.
+2. Run `lsof -nP -iTCP:38799 -iTCP:48799 -iTCP:58799 -sTCP:LISTEN` in Terminal.
+3. Find the Seira server on `127.0.0.1`.
+4. Quit Seira Desktop.
+5. Run the command again to confirm that the Seira server stopped.
+
+These steps need no phone, account or API key.
 Submit the version for review only after the required checks pass.
 Verify the public Mac listing and version after release.

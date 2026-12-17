@@ -6,6 +6,7 @@ const licenses = [
   ["third_party/hpke-js/core-LICENSE.txt", "hpke-core-LICENSE.txt"],
   ["third_party/hpke-js/common-LICENSE.txt", "hpke-common-LICENSE.txt"],
   ["third_party/models-dev/LICENSE", "models-dev-LICENSE.txt"],
+  ["dist-native/mas-opencode/NOTICES.txt", "opencode-SDK-NOTICES.txt"],
   ["third_party/opencode/LICENSE", "opencode-LICENSE.txt"],
   ["third_party/t3-code/LICENSE", "t3-code-LICENSE.txt"],
 ];
@@ -51,11 +52,9 @@ module.exports = function masConfig({ env = process.env } = {}) {
       "!**/node_modules/**",
       "package.json",
     ],
-    extraFiles: [
-      { from: "dist-native/mas-opencode/${arch}/opencode", to: "Helpers/opencode" },
-    ],
     extraResources: [
       ...licenses.map(([from, name]) => ({ from, to: "licenses/" + name })),
+      { from: "dist-native/mas-opencode/opencode.mjs", to: "ai/opencode.mjs" },
       { from: "dist", to: "ui", filter: ["**/*", "!**/*.map"] },
       { from: "dist-server", to: "server", filter: ["**/*.js", "**/*.json", "desktop-entry.mjs", "!prepare-cloudflared.js", "!tunnel-guardian.js"] },
       { from: "dist-companion", to: "companion", filter: ["**/*.js", "package.json"] },
@@ -67,8 +66,8 @@ module.exports = function masConfig({ env = process.env } = {}) {
       category: "public.app-category.productivity",
       notarize: false,
       extendInfo: {
-        // electron-builder 26.15.3 removes inherited Info.plist keys with a null value.
-        NSLocalNetworkUsageDescription: null,
+        NSLocalNetworkUsageDescription: "Seira Desktop uses your local network so your phone can find and connect to this Mac when you enable Same Wi-Fi.",
+        NSBonjourServices: ["_seira._tcp"],
       },
     },
     mas: {
