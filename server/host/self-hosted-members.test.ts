@@ -39,6 +39,7 @@ describe("members on a self-hosted server", () => {
     const m = members({}, { a: "owner", b: "owner" }, { a: ["ana", "owner"], b: ["owner"] });
     expect(m.memberOf("a")).toBe("ana");
     expect(m.memberOf("b")).toBeUndefined();
+    expect(members({}, { c: "ben" }, { c: ["ana", "ben"] }).memberOf("c")).toBe("ben");
     expect(members({ shared: () => false }, { a: "ana" }).memberOf("a")).toBeUndefined();
   });
 

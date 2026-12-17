@@ -29,11 +29,13 @@ export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
   const sends = (person: string | undefined): boolean => deps.selfHosted && deps.shared() && member(person);
   const people = (threadId: string): Set<string> =>
     new Set([deps.starter(threadId), ...deps.writers(threadId)].filter((person): person is string => member(person)));
+  /** Security invariant: who work handed on from a member's conversation opens its new conversation as, so that
+   * conversation is confined by its own record, for dispatch and for every route its turns call. People sets insert in
+   * order and the starter comes first, so with several members it is the one who opened the source, else its first writer;
+   * that member may then answer the new conversation's cards. */
+  const memberOf = (threadId: string): string | undefined => (driven(threadId) ? [...people(threadId)][0] : undefined);
   /** Security invariant: a member's turn reaches only a confined conversation (outside-lineage.ts mayReach) whose every
    * member also wrote in, or opened, the conversation it runs in, so one member's turn never reads another's words. */
-  /** Security invariant: who work handed on from a member's conversation opens its new conversation as, so that
-   * conversation is confined by its own record, for dispatch and for every route its turns call. */
-  const memberOf = (threadId: string): string | undefined => (driven(threadId) ? [...people(threadId)][0] : undefined);
   const reads = (fromThreadId: string, toThreadId: string): boolean => {
     const from = people(fromThreadId);
     return [...people(toThreadId)].every((person) => from.has(person));
