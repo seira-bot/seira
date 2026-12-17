@@ -315,6 +315,8 @@ function PaletteDialog({ close }: { close: () => void }) {
       else setCursor(rows.length ? (selected - 1 + rows.length) % rows.length : 0);
     } else if (e.key === "Enter") {
       e.preventDefault();
+      // A held key must not pick a recipient: Ask and the bot picker each need their own press.
+      if (e.repeat && (askPicked || askPicker)) return;
       if (askPicked) return ask();
       const entry = rows[selected];
       if (entry) void activate(entry);

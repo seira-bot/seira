@@ -71,7 +71,7 @@ function type(value: string) {
     input().dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-const press = (key: string) => flushSync(() => input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+const press = (key: string, repeat = false) => flushSync(() => input().dispatchEvent(new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true })));
 const rowIds = () => [...document.querySelectorAll("[data-palette-row]")].map((row) => row.getAttribute("data-palette-row")!);
 
 const sends = () => fixture.dispatch.mock.calls.filter(([action]) => (action as { type: string }).type === "send" || (action as { type: string }).type === "newTask");
@@ -148,6 +148,29 @@ describe("the Ask row", () => {
     expect(created("atlas-new")).toMatchObject({ type: "newTask", botId: "atlas" });
     expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", botId: "atlas", threadId: "atlas-new", text: "plan the week" }));
     expect(localStorage.getItem("palette.lastAsked")).toBe("atlas");
+  });
+
+  it("a held Enter opens the bot list and sends nothing", () => {
+    fixture.view = "board";
+    flushSync(() => root.unmount());
+    host.remove();
+    render();
+    type("plan the week");
+    press("Tab");
+    press("Enter");
+    press("Enter", true);
+    press("Enter", true);
+    expect(rowIds()).toEqual(["ask:meti", "ask:atlas"]);
+    expect(sends()).toEqual([]);
+    press("Enter");
+    expect(created("meti-held")).toMatchObject({ type: "newTask", botId: "meti" });
+  });
+
+  it("a held Enter on the picked Ask row sends nothing", () => {
+    type("where is billing");
+    press("Tab");
+    press("Enter", true);
+    expect(sends()).toEqual([]);
   });
 
   it("Esc in the bot list goes back to the results without sending", () => {
