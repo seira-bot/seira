@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -187,6 +187,50 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     expect(back.status, back.stdout + back.stderr).toBe(0);
     expect(readFileSync(join(box.data, legacy), "utf8")).toBe(legacy);
     for (const path of kept) expect(readFileSync(join(box.data, path), "utf8")).toBe(path);
+  });
+
+  // GNU tar delays each link with an absolute or `..` target, and then scans its delayed lists once for every hard link
+  // (tar 1.34, the server image's) and for every folder (1.35 as well).
+  it("extracts the copy without delaying links, so a bun install copies in time linear in its entries", () => {
+    const box = install();
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(box.calls().find((call) => call.includes("tar --no-recursion"))).toMatch(/\| tar [^|]*--absolute-names [^|]*-xpf - -C \/to/);
+  });
+
+  it("copies a bun install's links and its hard links into the package cache as they are, and writes nothing through a link", () => {
+    const box = install();
+    const outside = join(box.root, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "kept"), "kept\n");
+    const app = "Project/app/node_modules";
+    const cached = ".bun/install/cache/left-pad@1.3.0/index.js";
+    const stored = `${app}/.bun/left-pad@1.3.0/node_modules/left-pad/index.js`;
+    const links: Record<string, string> = {
+      [`${app}/left-pad`]: ".bun/left-pad@1.3.0/node_modules/left-pad",
+      [`${app}/.bin/left-pad`]: "../left-pad/index.js",
+      [`${app}/.bun/left-pad@1.3.0/node_modules/is-odd`]: "../../is-odd@3.0.1/node_modules/is-odd",
+      "Project/app/outside": outside,
+      "Project/app/up": "../../../../../outside",
+    };
+    for (const path of [cached, stored, ...Object.keys(links)]) mkdirSync(dirname(join(box.data, path)), { recursive: true });
+    writeFileSync(join(box.data, cached), "module.exports = 1;\n");
+    linkSync(join(box.data, cached), join(box.data, stored));
+    for (const [path, target] of Object.entries(links)) symlinkSync(target, join(box.data, path));
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    const sameShape = (root: string) => {
+      for (const [path, target] of Object.entries(links)) expect(readlinkSync(join(root, path)), path).toBe(target);
+      expect(statSync(join(root, stored)).ino).toBe(statSync(join(root, cached)).ino);
+      expect(statSync(join(root, cached)).nlink).toBe(2);
+      expect(readFileSync(join(root, stored), "utf8")).toBe("module.exports = 1;\n");
+    };
+    sameShape(box.backup());
+    expect(tree(outside)).toEqual({ kept: "kept\n" });
+    const back = box.run(["--rollback", "--yes"]);
+    expect(back.status, back.stdout + back.stderr).toBe(0);
+    sameShape(box.data);
+    expect(tree(outside)).toEqual({ kept: "kept\n" });
   });
 
   it.skipIf(process.platform !== "linux")("charges disk space for source files and leaves out generated files", () => {
