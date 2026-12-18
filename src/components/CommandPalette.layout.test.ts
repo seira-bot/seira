@@ -119,8 +119,8 @@ describe("the command palette on a phone", () => {
       flushSync(() => root.render(createElement(CommandPalette)));
       flushSync(() => openCommandPalette());
       const sheet = () => document.querySelector<HTMLElement>('[role="dialog"]')!.parentElement!;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(sheet().style.getPropertyValue("--visible-height")).toBe("740px");
+      // The hook reads the viewport in an effect and renders again; on a busy CI runner that can take more than one tick.
+      await vi.waitFor(() => expect(sheet().style.getPropertyValue("--visible-height")).toBe("740px"));
       viewport.height = 400;
       viewport.offsetTop = 30;
       flushSync(() => viewport.dispatchEvent(new Event("resize")));
