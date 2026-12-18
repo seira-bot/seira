@@ -92,3 +92,42 @@ describe("the command palette look", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 });
+
+describe("the command palette on a phone", () => {
+  const classes = (element: Element) => element.className.split(/\s+/);
+
+  it("fills the screen below the md breakpoint and keeps the 560px dialog above it", () => {
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(classes(dialog)).toEqual(expect.arrayContaining(["max-w-[560px]", "max-h-[min(520px,70vh)]", "max-md:h-full", "max-md:max-h-none", "max-md:max-w-none", "max-md:rounded-none"]));
+    expect(classes(dialog.parentElement!)).toEqual(expect.arrayContaining(["p-6", "pt-[14vh]", "max-md:p-0", "max-md:h-[var(--visible-height,100dvh)]", "max-md:top-[var(--visible-top,0px)]"]));
+  });
+
+  it("makes every row at least 44px tall hides the key-hint footer and wraps the prefix chips", () => {
+    const rows = [...document.querySelectorAll("[data-palette-row]")];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(classes(row)).toEqual(expect.arrayContaining(["min-h-10", "max-md:min-h-11"]));
+    expect(classes(document.querySelector("[data-palette-foot]")!)).toContain("max-md:hidden");
+    expect(classes(document.querySelector("[data-palette-chips]")!)).toEqual(expect.arrayContaining(["flex-wrap", "md:hidden"]));
+  });
+
+  it("sizes the sheet to the part of the page that the on-screen keyboard leaves visible", async () => {
+    flushSync(() => root.unmount());
+    const viewport = Object.assign(new EventTarget(), { height: 740, offsetTop: 0 });
+    vi.stubGlobal("visualViewport", viewport);
+    try {
+      root = createRoot(host);
+      flushSync(() => root.render(createElement(CommandPalette)));
+      flushSync(() => openCommandPalette());
+      const sheet = () => document.querySelector<HTMLElement>('[role="dialog"]')!.parentElement!;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sheet().style.getPropertyValue("--visible-height")).toBe("740px");
+      viewport.height = 400;
+      viewport.offsetTop = 30;
+      flushSync(() => viewport.dispatchEvent(new Event("resize")));
+      expect(sheet().style.getPropertyValue("--visible-height")).toBe("400px");
+      expect(sheet().style.getPropertyValue("--visible-top")).toBe("30px");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

@@ -112,6 +112,7 @@ describe("Actions in the command palette", () => {
   it("shows Ctrl+N and Ctrl+, in the desktop app and none of them on the web", () => {
     type("new bot");
     expect(keysOf("action:new-bot")).toEqual(["Ctrl", "N"]);
+    expect(row("action:new-bot")!.querySelector("[data-palette-keys]")!.className).toContain("max-md:hidden");
     type("open settings");
     expect(keysOf("action:open-settings")).toEqual(["Ctrl", ","]);
     fixture.desktop = false;
