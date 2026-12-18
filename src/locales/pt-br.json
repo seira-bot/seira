@@ -2190,6 +2190,8 @@
   "botDock.aria": "Bots fixados",
   "botDock.hide": "Ocultar bots fixados",
   "botDock.hideHint": "Ocultar bots fixados. Ative de novo em Configurações → Aparência.",
+  "botDock.choose": "Escolher bots",
+  "botDock.chooseHint": "Escolha os bots desta faixa. Seus bots fixados na barra lateral continuam como estão.",
   "settings.pinnedCircles.subtitle": "Mostra os bots fixados como avatares grandes, como no Grok Bot. Com a barra lateral mais larga, cabem mais em cada linha.",
   "settings.groupByDepartment.title": "Agrupar bots por departamento",
   "settings.groupByDepartment.subtitle": "Desativado mostra todos os bots e conversas em grupo em uma única lista, com os bots fixados no topo.",
