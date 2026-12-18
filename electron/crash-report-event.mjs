@@ -122,7 +122,7 @@ export function detectPackageType({ isPackaged, platform = process.platform, env
   if (env.SNAP) return "snap";
   if (env.APPIMAGE) return "appimage";
   const declared = typeof marker === "string" ? marker.trim().toLowerCase() : "";
-  return ["deb", "pacman", "flatpak", "snap"].includes(declared) ? declared : "linux";
+  return ["deb", "pacman", "aur", "flatpak", "snap"].includes(declared) ? declared : "linux";
 }
 
 const ENGINE_ERROR_TYPES = new Set(["TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError"]);
