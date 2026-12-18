@@ -12,7 +12,7 @@ describe("the committed model manifest", () => {
     expect(manifestProblems(committed)).toEqual([]);
     const fable = doc().engines.claude.models.find((model) => model.id === "claude-fable-5-2");
     expect(fable).toMatchObject({ contextWindow: 1_000_000, minCliVersion: "2.1.321" });
-    expect(doc().engines.claude.default).toBe("claude-sonnet-5");
+    expect(doc().engines.claude.default).toBe("claude-sonnet-5-5");
     expect(doc().prices["claude-fable-5-2"]).toMatchObject({ inputPerMillion: 8, cachedInputPerMillion: 0.2, outputPerMillion: 40 });
   });
 });
@@ -51,6 +51,12 @@ describe("what the CI check refuses", () => {
     const manifest = doc();
     manifest.engines.claude.default = "not-listed-model";
     expect(problems(manifest)[0]).toMatch(/default/);
+  });
+
+  it("a Claude default that a newer model of its family replaces", () => {
+    const manifest = doc();
+    manifest.engines.claude.default = "claude-sonnet-5";
+    expect(problems(manifest)).toEqual([expect.stringMatching(/claude-sonnet-5-5 is newer/)]);
   });
 
   it("a duplicate id or an alias that repeats one", () => {
