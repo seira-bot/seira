@@ -151,10 +151,11 @@ describe("trace service", () => {
     const coldBegin = performance.now();
     const detail = await service.detail("worker~w1", T0, () => true);
     const cold = performance.now() - coldBegin;
-    // Timed against parsing the same span files in this process: a slower machine or a busy CI runner slows both.
+    // Timed against parsing the same span files in this process: a slower machine slows both. CPU time, not wall time: on a
+    // busy CI runner a job of a few ms waits for the CPU far more often than one of half a ms, which skewed the ratio.
     const files = readdirSync(spansDir(dataDir)).map((name) => join(spansDir(dataDir), name));
     const parseOnly = async () => { for (const file of files) for (const line of (await readFile(file, "utf8")).split("\n")) if (line) JSON.parse(line); };
-    const clock = async (work: () => Promise<unknown>) => { const begin = performance.now(); await work(); return performance.now() - begin; };
+    const clock = async (work: () => Promise<unknown>) => { const begin = process.cpuUsage(); await work(); const used = process.cpuUsage(begin); return (used.user + used.system) / 1000; };
     const parsed: number[] = [];
     const built: number[] = [];
     for (let run = 0; run < 20; run += 1) {
@@ -162,7 +163,7 @@ describe("trace service", () => {
       built.push(await clock(() => service.detail("worker~w1", T0, () => true)));
     }
     const ratio = Math.min(...built) / Math.min(...parsed);
-    console.log(`trace service: 500-span trace built from disk in ${Math.min(...built).toFixed(1)} ms, ${ratio.toFixed(1)}x the ${Math.min(...parsed).toFixed(2)} ms to parse its spans (first build ${cold.toFixed(1)} ms)`);
+    console.log(`trace service: 500-span trace built from disk in ${Math.min(...built).toFixed(1)} ms of CPU, ${ratio.toFixed(1)}x the ${Math.min(...parsed).toFixed(2)} ms to parse its spans (first build ${cold.toFixed(1)} ms)`);
     expect(ratio).toBeLessThan(12);
     expect(detail!.root).toMatchObject({ id: "chief~c1", title: "Tidy the CRM please", tools: 250 });
     const worker = detail!.turns[0]!.children.find((node): node is TraceTurn => node.kind === "turn")!;

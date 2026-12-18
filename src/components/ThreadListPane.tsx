@@ -1,26 +1,15 @@
-import { Plus } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
+import { useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { endedOnFailure } from "@/lib/mascot";
-import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
-import { localizedTaskTitle } from "@/lib/task-title";
+import { setPanelThreadListHidden } from "@/lib/panel-thread-list";
+import { filterPanelThreads, PANEL_FILTERS, panelFilterCounts, panelThreads, type PanelFilter, type PanelThreadStatus } from "@/lib/panel-threads";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { visibleMessages } from "@/state/snapshot-navigation";
 import { openThread } from "@/state/thread-navigation";
 import type { Bot, Group } from "@/state/store";
-import { isArchived, threadRecency, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
-
-export type PanelThreadStatus = "running" | "waiting" | "failed" | "done";
-
-export interface PanelThread {
-  threadId: string;
-  title: string;
-  status: PanelThreadStatus;
-  at: number;
-  current: boolean;
-}
+import { threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
 
 const STATUS_LABEL: Record<PanelThreadStatus, LocaleKey> = {
   running: "panel.status.running",
@@ -29,45 +18,24 @@ const STATUS_LABEL: Record<PanelThreadStatus, LocaleKey> = {
   done: "panel.status.done",
 };
 
-interface RowTask {
-  threadId: string;
-  title: string;
-  createdAt: number;
-  updatedAt?: number;
-  archivedAt?: number;
-  activity?: string;
-  busy?: boolean;
-  routineRunId?: string;
-}
+const FILTER_LABEL: Record<PanelFilter, LocaleKey> = {
+  all: "panel.filter.all",
+  active: "panel.filter.active",
+  waiting: "panel.filter.waiting",
+  done: "panel.status.done",
+};
 
-function statusOf(task: Pick<RowTask, "busy" | "activity">, working: boolean, waiting: boolean, failed: boolean): PanelThreadStatus {
-  if (waiting || task.activity === "waiting-on-you") return "waiting";
-  if (working || task.busy || task.activity === "working") return "running";
-  return failed ? "failed" : "done";
-}
+const ICON_BUTTON = "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
-/** The threads of one bot or room as pane 2 lists them: no routine runs, no archived ones, newest first. */
-export function panelThreads(owner: Bot | Group, bots: readonly Bot[]): PanelThread[] {
-  const group = "memberIds" in owner ? owner : null;
-  const bot = group ? null : (owner as Bot);
-  const shown = owner.switchingTo ?? owner.threadId;
-  const failedShown = endedOnFailure(group ? group.messages : bot ? visibleMessages(bot) : undefined);
-  const tasks: RowTask[] = owner.tasks ?? [{ threadId: owner.threadId, title: group?.name ?? t("task.newShort"), createdAt: group?.createdAt ?? 0 }];
-  return tasks
-    .filter((task) => !task.routineRunId && !isArchived(task))
-    .map((task) => {
-      const speakerId = group ? roomThreadSpeakerId(group, task.threadId) : null;
-      const waiting = Boolean(speakerId) && bots.find((candidate) => candidate.id === speakerId)?.activity === "waiting-on-you";
-      const working = group ? roomThreadWorking(group, task.threadId) : false;
-      return {
-        threadId: task.threadId,
-        title: localizedTaskTitle(task.title),
-        status: statusOf(task, working, waiting, failedShown && task.threadId === shown),
-        at: threadRecency(task),
-        current: task.threadId === shown,
-      };
-    })
-    .sort((a, b) => b.at - a.at);
+/** The narrow strip that stands in for pane 2 while it is hidden. */
+export function ThreadListRail() {
+  return (
+    <div data-panel-pane="threads-rail" className="flex h-full w-7 shrink-0 flex-col items-center border-r border-ink/[0.07] bg-panel pt-2">
+      <button type="button" aria-expanded="false" aria-label={t("panel.show")} title={t("panel.show")} onClick={() => setPanelThreadListHidden(false)} className={cn(ICON_BUTTON, "size-6")}>
+        <PanelLeftOpen size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 /** Pane 2 of the Panel layout: the threads of the bot or room chosen in pane 1. */
@@ -77,7 +45,11 @@ export function ThreadListPane({ owner }: { owner: Bot | Group }) {
   const dispatch = useStoreDispatch();
   const now = useRelativeNow();
   const isRoom = "memberIds" in owner;
-  const rows = panelThreads(owner, bots);
+  const [filter, setFilter] = useState<PanelFilter>("all");
+  const [search, setSearch] = useState("");
+  const all = panelThreads(owner, bots);
+  const counts = panelFilterCounts(all);
+  const rows = filterPanelThreads(all, filter, search);
   const busy = isRoom && (Boolean(owner.busyBotId) || Boolean(owner.working));
   const open = (threadId: string) => openThread(dispatch, { botId: owner.id, threadId }, { bots, groups }, true);
   return (
@@ -90,8 +62,24 @@ export function ThreadListPane({ owner }: { owner: Bot | Group }) {
           className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40">
           <Plus size={14} aria-hidden="true" />{t("task.newShort")}
         </button>
+        <button type="button" aria-label={t("panel.hide")} title={t("panel.hide")} onClick={() => setPanelThreadListHidden(true)} className={ICON_BUTTON}>
+          <PanelLeftClose size={14} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="flex shrink-0 flex-col gap-2 px-3 pb-2">
+        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} aria-label={t("panel.search")} placeholder={t("panel.search")} data-panel-search=""
+          className="h-8 w-full rounded-lg bg-raised px-2.5 text-[13px] text-ink placeholder:text-ink-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" />
+        <div role="group" aria-label={t("panel.filters.aria")} className="flex flex-wrap gap-1">
+          {PANEL_FILTERS.map((name) => (
+            <button key={name} type="button" aria-pressed={filter === name} data-panel-filter={name} onClick={() => setFilter(name)}
+              className={cn("flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", filter === name ? "bg-ink text-panel" : "bg-raised text-ink-secondary hover:text-ink")}>
+              {t(FILTER_LABEL[name])}<span className="tabular-nums">{counts[name]}</span>
+            </button>
+          ))}
+        </div>
       </div>
       <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
+        {rows.length === 0 && <li data-panel-empty="" className="px-2.5 py-2 text-[13px] text-ink-secondary">{t("panel.search.empty")}</li>}
         {rows.map((row) => (
           <li key={row.threadId}>
             <button type="button" data-panel-thread={row.threadId} data-status={row.status} aria-current={row.current ? "true" : undefined} onClick={() => open(row.threadId)}

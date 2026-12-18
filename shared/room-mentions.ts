@@ -38,6 +38,28 @@ export function resolveMentions<T extends { id?: string; name: string; hidden?: 
   return { bots, ambiguous };
 }
 
+/** The tags that reach every member of a room: `@everyone`, and `@room` and `@all`, which mean the same. */
+export const ROOM_TAGS = ["everyone", "room", "all"] as const;
+
+const startsWithName = (rest: string, name: string) =>
+  rest.slice(0, name.length).toLowerCase() === name.toLowerCase() && !isMentionNameContinuation(rest.slice(name.length));
+
+/** The length of a whole-room tag at the start of `rest` (the text after an at-sign). A member whose name is tagged
+ * there and is at least as long ("All", "All Hands") is tagged instead, so a room tag never wakes more than was named. */
+export function roomTagAt(rest: string, memberNames: readonly string[] = []): number | undefined {
+  const tag = ROOM_TAGS.find((word) => startsWithName(rest, word));
+  if (!tag) return undefined;
+  return memberNames.some((name) => name.trim().length >= tag.length && startsWithName(rest, name)) ? undefined : tag.length;
+}
+
+/** Whether the line tags the whole room anywhere. */
+export function tagsWholeRoom(text: string, memberNames: readonly string[] = []): boolean {
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    if (isMentionBoundary(text, at) && roomTagAt(text.slice(at + 1), memberNames) !== undefined) return true;
+  }
+  return false;
+}
+
 /** The `mentions` a send carries: undefined when absent, null when it is not a short list of ids. */
 export function parseMentionPicks(value: unknown): string[] | undefined | null {
   if (value === undefined || value === null) return undefined;

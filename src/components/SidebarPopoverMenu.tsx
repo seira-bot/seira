@@ -16,6 +16,8 @@ export interface SidebarMenuItem {
   active?: boolean;
   /** one choice of several: announced as chosen or not; the row draws its own mark */
   checked?: boolean;
+  /** with `checked`: one of several choices that can be on together, announced as a checkbox */
+  multiple?: boolean;
   attention?: boolean;
   attentionTone?: "danger" | "accent";
   /** a destructive choice: the row and its icon use the danger colour */
@@ -123,7 +125,7 @@ function MenuRows({
           {item.heading && <div className={MENU_HEADING}>{item.heading}</div>}
           <button
             type="button"
-            role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+            role={item.checked === undefined ? "menuitem" : item.multiple ? "menuitemcheckbox" : "menuitemradio"}
             aria-checked={item.checked}
             data-tour={item.tourId}
             data-ui={item.ui}

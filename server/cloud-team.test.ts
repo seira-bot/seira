@@ -39,11 +39,11 @@ describe("the lines", () => {
     expect(personalConnectionRefusal(ACME)).toBe("Personal connections never enter Acme. Ask an admin to connect it for Acme.");
     expect(personalMoveRefusal(ACME)).toEqual({
       error: "Moving a computer's bots, chats and logins goes to My Cloud only. Nothing personal comes into Acme.",
-      errorKey: "serverError.team.personalMove", errorParams: { team: "Acme" },
+      errorKey: "serverError.team.personalMove", errorCode: "SEI-TEAM-101", errorParams: { team: "Acme" },
     });
     expect(memberLoginRefusal(ACME)).toEqual({
       error: "On Acme only an admin can save a login, and it is then used by every bot in Acme.",
-      errorKey: "serverError.team.memberLogin", errorParams: { team: "Acme" },
+      errorKey: "serverError.team.memberLogin", errorCode: "SEI-TEAM-102", errorParams: { team: "Acme" },
     });
   });
 });

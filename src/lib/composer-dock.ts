@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { createContext, useLayoutEffect, useState, type RefObject } from "react";
 
 export const TRANSCRIPT_END_GAP = "1.5rem";
 
@@ -45,3 +45,6 @@ export function useComposerDockPad(ref: RefObject<HTMLElement | null>) {
   const measured = height > 0 ? height : FALLBACK_COMPOSER_PX;
   return { pad: transcriptEndPad(measured, cover), height: measured, box: box > 0 ? box : measured };
 }
+
+/** True inside a narrow pane, such as the fork panel: the composer draws as one row with every tool under the plus. */
+export const OneRowComposer = createContext(false);

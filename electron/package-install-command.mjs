@@ -10,6 +10,14 @@ export function managedByStore(packageType) {
   return STORE_PACKAGE_TYPES.includes(packageType);
 }
 
+/** Seira's product page in the Microsoft Store app, which shows an update for this package when the Store has one. */
+export const MICROSOFT_STORE_PAGE = "ms-windows-store://pdp/?ProductId=9MVFVK4VTFDH";
+
+/** The store page that this package type can open from the app, or null. */
+export function storePage(packageType) {
+  return packageType === "msix" ? MICROSOFT_STORE_PAGE : null;
+}
+
 /** Electron sets process.windowsStore when the app runs from an AppX or MSIX package. */
 export function windowsPackageType({ platform = process.platform, windowsStore = process.windowsStore } = {}) {
   return platform === "win32" && windowsStore === true ? "msix" : null;

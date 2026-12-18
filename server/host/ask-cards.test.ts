@@ -37,6 +37,7 @@ function world(options: { inboxThread?: string; live?: string[] } = {}) {
     group: () => undefined,
     groupTaskByThread: () => undefined,
     patchGroup: () => null,
+    markGroupThreadUnread: () => null,
     groupByThread: (threadId: string) => (threadId === "room" ? { id: "room" } : undefined),
   };
   const nodes = new Map<string, HandoffView>();

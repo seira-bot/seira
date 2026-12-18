@@ -375,6 +375,7 @@ The full documentation is at [docs.seira.bot](https://docs.seira.bot).
 | Environment variables | [docs/environment-variables.md](docs/environment-variables.md) |
 | Benchmarks and how to measure your server | [docs/benchmarks.md](docs/benchmarks.md) |
 | How many jobs fit on a server, and its limits | [docs/capacity.md](docs/capacity.md) |
+| Editing video from raw footage: what bots can and cannot do | [docs/video-editing.md](docs/video-editing.md) |
 
 </details>
 

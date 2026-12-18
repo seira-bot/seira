@@ -3,12 +3,13 @@ import type { Message } from "./store.ts";
 import { toolResultPrefix } from "./tool-results.ts";
 
 export const UNTITLED_TASK = "New thread";
+export const UNTITLED_FORK = "New fork";
 
 /** Titles that older versions stored for a thread that has no name yet. */
 const LEGACY_UNTITLED_TITLES: readonly string[] = ["New task", "Untitled chat"];
 
 export function isUntitledTitle(title: string | undefined): boolean {
-  return title === UNTITLED_TASK || (title !== undefined && LEGACY_UNTITLED_TITLES.includes(title));
+  return title === UNTITLED_TASK || title === UNTITLED_FORK || (title !== undefined && LEGACY_UNTITLED_TITLES.includes(title));
 }
 
 const PASTE_WRAPPER_LINE = /^\s*<\/?pasted-text(?:\s+index="\d+")?\s*>\s*$/i;

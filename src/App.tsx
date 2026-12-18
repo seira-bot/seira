@@ -23,10 +23,11 @@ import { viewerClosedRelease } from "@/components/computer-takeover";
 import { Sidebar } from "@/components/Sidebar";
 import { ChatView } from "@/components/ChatView";
 import { GroupView } from "@/components/GroupView";
-import { ThreadListPane } from "@/components/ThreadListPane";
+import { ThreadListPane, ThreadListRail } from "@/components/ThreadListPane";
 import { BotDock, useBotDockBots } from "@/components/BotDock";
 import { useBotDock } from "@/lib/sidebar-preferences";
 import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelThreadListHidden } from "@/lib/panel-thread-list";
 import { ForkPanel } from "@/components/ForkPanel";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { preloadConnectedApps } from "@/lib/connected-apps";
@@ -105,6 +106,7 @@ import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { useThreadLocation } from "@/hooks/use-thread-location";
 import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 import { LastThreadRecorder } from "@/state/last-thread-recorder";
+import { openThread } from "@/state/thread-navigation";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
@@ -128,9 +130,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const twoSidePanelsFit = useMediaQuery(TWO_SIDE_PANELS_FIT, true);
   const sidebarAndPanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT, true);
   const sidebarInline = useMediaQuery(SIDEBAR_INLINE, false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const narrowFork = !sidebarInline ? state.forkPanel : null;
   useEffect(() => {
-    if (!sidebarInline && state.forkPanel) dispatch({ type: "closeForkPanel" });
-  }, [sidebarInline, state.forkPanel, dispatch]);
+    if (!narrowFork) return;
+    dispatch({ type: "closeForkPanel" });
+    openThread(dispatch, { botId: narrowFork.ownerId, threadId: narrowFork.threadId }, stateRef.current, showThreads);
+  }, [narrowFork, dispatch, showThreads]);
   const advanced = useAdvancedMode();
   useRememberedSidePanel(state, dispatch, { enabled: sidebarInline, inspector: !remoteClient, botPanelByDefault: !advanced && sidebarAndPanelFit && !remoteClient });
   useEffect(() => {
@@ -209,6 +216,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     && state.activeView === "chat" && !(!remoteClient && localVmWorkspaceBotId);
   const panelLayout = usePanelLayout();
   const dockBots = useBotDockBots(sideLists.bots, useBotDock() && sidebarInline && !calendarFocus && !collapseSidebar && (!panelLayout || sidebarAndPanelFit));
+  const threadListHidden = usePanelThreadListHidden();
   const firstRun = cloudFirstRun({ welcome: welcomeOnScreen, intent: cloudAsk, signIn: cloudSignIn || cloudJobWaiting });
   const team = state.config?.team ?? null;
   const invited = invitedToTeam(viewer);
@@ -391,7 +399,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         open={drawerOpen}
         onClose={closeDrawer}
       />}
-      {panelOwner && <ThreadListPane owner={panelOwner} />}
+      {panelOwner && (threadListHidden ? <ThreadListRail /> : <ThreadListPane key={panelOwner.id} owner={panelOwner} />)}
       {state.activeView === "team-map" ? (
         <TeamMapPage />
       ) : state.activeView === "files" ? (
@@ -470,8 +478,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {!remoteClient && state.activityOpen && bot && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
       {inboxShown && <InboxPanel recent={inboxRecent} />}
       {notificationTray && state.notificationsOpen && <NotificationsPanel />}
-      <BotDock bots={dockBots} />
-      {notificationTray && !framed && <NotificationRail docked={dockBots.length > 0} />}
+      <BotDock bots={dockBots.bots} candidates={dockBots.candidates} />
+      {notificationTray && !framed && <NotificationRail docked={dockBots.candidates.length > 0} />}
       </div>
       </div>
       {state.appSettingsOpen && <SettingsModal />}
