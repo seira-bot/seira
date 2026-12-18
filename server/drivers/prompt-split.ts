@@ -188,6 +188,9 @@ export function volatileNote(
   return { note: reminder(body), held: next };
 }
 
+/** The note for a session that held volatile parts and now has none. */
+export const volatileClearedNote = () => reminder(VOLATILE_CLEARED);
+
 /** The volatile half as a reminder in a Claude turn, by the CLI's own out-of-band convention: on a
  * live session when it changed, and in a new process's first message (`launch`), so the launched
  * system prompt is the stable half alone and a relaunch keeps a prefix the provider already cached.

@@ -54,7 +54,7 @@ import { appendNative } from "./native.ts";
 import { answersAlone, permissionLaunchCwd, shellRequest } from "./permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
 import { codexDeveloperInstructions, syncCodexInstructions } from "./codex-instructions.ts";
-import { volatileContextNote, withContextNote } from "./prompt-split.ts";
+import { volatilePartsOf, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
 import { codexAccountEmail, codexHome } from "./codex-identity.ts";
@@ -560,6 +560,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
       let abandoned = false;
       let codexThreadId: string | null = null;
+      // Drops the volatile parts the native thread was recorded as holding, once Codex compacts it.
+      let forgetVolatile: (() => void) | null = null;
       let codexTurnId: string | null = null;
       let startingNativeTurn = false;
       const earlyNotifications: any[] = [];
@@ -922,6 +924,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           !("threadId" in p) && !("turnId" in p);
         if (!connectionError) {
           if (!codexThreadId || p.threadId !== codexThreadId) return;
+          // A compaction summarizes the context notes away, so the next turn sends every part again.
+          if (msg.method === "thread/compacted" || (msg.method === "item/completed" && p.item?.type === "contextCompaction")) forgetVolatile?.();
           if (!codexTurnId && msg.method === "thread/tokenUsage/updated" && p.tokenUsage?.total) {
             // A total reported before this turn exists is what the process carried in: the baseline.
             const t = p.tokenUsage.total;
@@ -1357,21 +1361,17 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           startedModel = started?.model ?? null;
         }
         if (!codexThreadId) throw new Error("Codex did not return a native thread id");
-        const { deliverVolatile, hadVolatile, commitVolatile } = await syncCodexInstructions(
+        const volatile = await syncCodexInstructions(
           threadId,
           codexThreadId,
           developerInstructions,
-          promptSplit ? turn.systemVolatile ?? "" : "",
+          promptSplit ? volatilePartsOf(turn) : [],
           resumedNativeThread,
           request,
           Boolean(turn.mentionTurn),
         );
-        if (deliverVolatile) {
-          promptText = withContextNote(
-            volatileContextNote(promptSplit ? turn.systemVolatile ?? "" : "", hadVolatile),
-            promptText,
-          );
-        }
+        forgetVolatile = volatile.forgetVolatile;
+        promptText = withContextNote(volatile.note, promptText);
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: codexThreadId, model: startedModel ?? turn.model ?? null, ...(rebuiltFromReplay ? { rebuilt: true } : {}) });
         if (rebuiltFromReplay) emit({ ...base(threadId, turnId), type: "runtime.notice", message: rebuiltSessionNotice("Codex") });
         const turnInput = [
@@ -1404,7 +1404,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           await startTurn();
         }
         // Only after turn/start accepted the input may the receipt claim delivery.
-        if (commitVolatile) commitVolatile();
+        volatile.commitVolatile?.();
         releaseSlot();
       } catch (e) {
         const failure = e instanceof Error ? e : { text: String(e) };

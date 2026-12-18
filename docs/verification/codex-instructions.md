@@ -23,6 +23,14 @@ receipts (including sessions created before this change) cause one adoption
 update. Current thread configuration restores the latest rules after compaction.
 Removed rules get an explicit developer update and empty native configuration.
 
+The receipt also keeps one digest for each named part of the volatile context
+(memory, recent activity, availability and more). A resumed turn sends only the
+parts that changed, and names a part that is gone. The part digests are written
+only after `turn/start` accepts the turn. When Codex compacts the thread
+(`thread/compacted`, or a `contextCompaction` item), the driver removes the part
+digests, so the next turn sends every part again. A receipt without part digests
+also sends every part once.
+
 A rejected native resume fails the turn instead of starting an empty thread.
 The existing history and cursor remain available; automatic canonical replay is
 separate work in #759. Unknown native-update methods fail before user submission

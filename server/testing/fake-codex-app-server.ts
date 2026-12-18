@@ -60,6 +60,7 @@
 //   FAKE_CODEX_INTERRUPT_SILENT  ignore turn/interrupt
 //   FAKE_CODEX_INTERRUPT_GRACE_MS  driver-side grace before escalating an interrupt
 //   FAKE_CODEX_ROOM_PLAN  plan path: each turn runs room-handoff-agent.ts against the agents MCP server
+//   FAKE_CODEX_COMPACT  "1": each turn reports a contextCompaction item, as Codex does when it compacts the thread
 //   FAKE_CODEX_COMPLETE_BEFORE_ACK  with FAKE_CODEX_ROOM_PLAN: stream the whole turn before acknowledging turn/start
 //   FAKE_CODEX_TEXT_ROUTES  `codex exec`: JSON {"marker": "reply"}; the first marker in the prompt picks the reply
 //   FAKE_CODEX_TEXT_REPLY  `codex exec` reply when no route matches (default "fake background answer")
@@ -803,6 +804,7 @@ process.stdin.on("data", (chunk) => {
             process.exit(1);
           }
         }
+        if (process.env.FAKE_CODEX_COMPACT === "1") notify("item/completed", { item: { id: "compaction", type: "contextCompaction" } });
         if (mode === "safety-rpc") {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "HTTP 503: This task was blocked by our safety systems." } });
           break;
