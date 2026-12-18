@@ -36,7 +36,7 @@ the next turn starts small.
 
 - **When:** a direct conversation (not a room or a routine's run) whose turn
   ended with 100k tokens or more of context gets one about 3 minutes later. A
-  conversation at 80% or more of where Claude Code summarizes by itself
+  conversation within 40,000 tokens of the window Claude Code summarizes at
   (`SEIRA_CLAUDE_AUTOCOMPACT`; by default 150,000, or 200,000 for a bot given
   folders) gets one about 10 seconds
   later, because its next turn would summarize anyway. For other engines,
