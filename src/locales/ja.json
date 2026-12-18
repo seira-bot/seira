@@ -7664,6 +7664,7 @@
   "settings.page.spending": "支出",
   "settings.people.activityIn": "アクティビティはデータにあります。",
   "settings.people.members": "メンバー",
+  "linkedAgents.title": "連携エージェント",
   "settings.place.alwaysOn": "常にオン",
   "settings.place.botsMany": "ボット {count} 体",
   "settings.place.botsNone": "まだボットがありません",

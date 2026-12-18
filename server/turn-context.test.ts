@@ -240,7 +240,7 @@ describe("recordProviderSession", () => {
     } as unknown as Store;
     return { store, patches, cursors };
   }
-  const base = { threadId: "thread-1", providerInstanceId: "antigravity" } as const;
+  const base = { threadId: "thread-1", provider: "antigravity", providerInstanceId: "antigravity" } as const;
   const rejected = (invalidatedSessionId: string) => ({ ...base, type: "runtime.error", message: "failed", invalidatedSessionId }) as unknown as RuntimeEvent;
 
   it("stores the session a thread started", () => {

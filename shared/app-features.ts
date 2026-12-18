@@ -206,8 +206,15 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "linked-servers",
     name: "Linked servers",
-    place: "No page yet: an admin of a self-hosted server uses the /api/linked-servers routes (docs/linked-servers.md)",
-    does: "Links this server to a Seira of another owner by a one-time invite. Bots hand work to the bots each side exposes, run as outside work at no more than the link's approval cap. Removing a link ends it on both sides.",
+    place: "Settings → People → Linked agents, for an admin of a self-hosted server; the /api/linked-servers routes cover the rest (docs/linked-servers.md)",
+    does: "Links this server to a Seira of another owner by a one-time invite. An admin adds an A2A agent by address and token, makes a new token for it (shown once) and removes it in Settings. Bots hand work across at the link's approval cap.",
+    tools: ["coordinate_bots"],
+  },
+  {
+    id: "a2a-agents",
+    name: "Links to A2A agents",
+    place: "No page yet: an admin of a self-hosted server uses POST /api/linked-servers/a2a (docs/linked-servers.md)",
+    does: "Links an outside A2A agent by token. It calls only the exposed bots, at no more than the cap; a person here answers each approval. Bots hand it work with coordinate_bots. Limited and recorded like a linked server.",
     tools: ["coordinate_bots"],
   },
   {
@@ -594,7 +601,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-agents",
     name: "WhatsApp Agents",
     place: "Bot settings → WhatsApp Agents. In Advanced, open Bot settings → Access.",
-    does: "Shows the bot's WhatsApp connection status when the WhatsApp Agents preview is available.",
+    does: "Shows the bot's WhatsApp connection status when the WhatsApp Agents preview is available. The owner can paste a key to connect, replace it, check the connection, send a test message, and remove the key with Undo.",
   },
   {
     id: "whatsapp-app",

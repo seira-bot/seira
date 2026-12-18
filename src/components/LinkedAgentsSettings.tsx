@@ -1,0 +1,212 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Check, Copy } from "lucide-react";
+import { ApiError } from "@/state/api";
+import { api } from "@/state/store";
+import { useCopyFeedback } from "@/lib/copy-text";
+import { t } from "@/lib/i18n";
+import { SETTINGS_INPUT, SettingRow, SettingsEmptyRow, SettingsField, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
+import { SettingsSkeletonRows } from "./settings/SettingsStates";
+
+interface CardUrl { bot: string; url: string }
+
+export interface LinkedAgent {
+  id: string;
+  kind: "a2a";
+  name: string;
+  state: "online" | "offline" | "ended";
+  outbound: { url: string; hasToken: boolean } | null;
+  inbound: { urls: CardUrl[] } | null;
+  problem: string | null;
+}
+
+interface LinkedServerAnswer { id: string; kind: string }
+interface MadeAnswer { server: LinkedAgent; token?: string; urls: CardUrl[] }
+/** A token the server made. It lives only in this state: closing the card, leaving the page or removing the agent drops it. */
+interface Reveal { id: string; name: string; token: string; urls: CardUrl[] }
+
+const BASE = "/api/linked-servers";
+const isAgent = (server: LinkedServerAnswer): server is LinkedAgent => server.kind === "a2a";
+const failure = (cause: unknown) => (cause instanceof ApiError && cause.status < 500 ? cause.message : t("linkedAgents.failed"));
+
+function CopyLine({ value, label }: { value: string; label: string }) {
+  const { state, copy } = useCopyFeedback(value);
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <code className="min-w-0 select-all break-all font-mono text-[12px] leading-4 text-ink">{value}</code>
+      <button type="button" onClick={copy} aria-label={state === "failed" ? t("common.copyFailed") : label}
+        className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-secondary hover:bg-menu-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus">
+        {state === "copied" ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+      </button>
+    </span>
+  );
+}
+
+function TokenCard({ reveal, onDone }: { reveal: Reveal; onDone: () => void }) {
+  return (
+    <div data-linked-agent-token="" role="status" className="flex flex-col gap-2 px-4 py-3">
+      <p className="text-[13px] font-medium leading-[18px] text-ink">{t("linkedAgents.tokenTitle", { name: reveal.name })}</p>
+      <p className="text-[12px] leading-4 text-ink-secondary">{t("linkedAgents.tokenOnce")}</p>
+      <CopyLine value={reveal.token} label={t("linkedAgents.copyToken")} />
+      {reveal.urls.length > 0 && <>
+        <p className="mt-1 text-[12px] leading-4 text-ink-secondary">{t("linkedAgents.cardAddresses")}</p>
+        {reveal.urls.map((one) => <CopyLine key={one.url} value={one.url} label={t("linkedAgents.copyAddress")} />)}
+      </>}
+      <div className="flex justify-end">
+        <button type="button" className="ui-button ui-button-md ui-button-primary rounded-full" data-linked-agent-token-done="" onClick={onDone}>{t("linkedAgents.tokenDone")}</button>
+      </div>
+    </div>
+  );
+}
+
+export function LinkedAgentsSettings() {
+  const [agents, setAgents] = useState<LinkedAgent[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [inbound, setInbound] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [reveal, setReveal] = useState<Reveal | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    const controller = new AbortController();
+    void api(BASE, { signal: controller.signal })
+      .then((answer: { servers?: LinkedServerAnswer[] }) => {
+        if (!controller.signal.aborted) setAgents((answer.servers ?? []).filter(isAgent));
+      })
+      .catch(() => { if (!controller.signal.aborted) setLoadError(true); });
+    return () => { alive.current = false; controller.abort(); };
+  }, []);
+
+  const upsert = (server: LinkedAgent) => setAgents((now) => (now ?? []).some((one) => one.id === server.id)
+    ? (now ?? []).map((one) => (one.id === server.id ? server : one))
+    : [...(now ?? []), server]);
+
+  const hasAddress = url.trim() !== "";
+  const canAdd = name.trim() !== "" && (hasAddress || inbound) && busy === null;
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!canAdd) return;
+    const sentToken = token;
+    setBusy("add");
+    setError(null);
+    setNotice(null);
+    setReveal(null);
+    setToken("");
+    try {
+      const made: MadeAnswer = await api(`${BASE}/a2a`, {
+        method: "POST",
+        body: JSON.stringify({ name: name.trim(), inbound, ...(hasAddress ? { url: url.trim() } : {}), ...(hasAddress && sentToken ? { token: sentToken } : {}) }),
+      });
+      if (!alive.current) return;
+      upsert(made.server);
+      if (made.token) setReveal({ id: made.server.id, name: made.server.name, token: made.token, urls: made.urls });
+      setName("");
+      setUrl("");
+      setInbound(true);
+      setOpen(false);
+    } catch (cause) {
+      if (alive.current) setError(failure(cause));
+    } finally { if (alive.current) setBusy(null); }
+  };
+
+  const newToken = async (agent: LinkedAgent) => {
+    setBusy(agent.id);
+    setError(null);
+    setNotice(null);
+    setReveal(null);
+    try {
+      const made: MadeAnswer = await api(`${BASE}/${agent.id}/token`, { method: "POST" });
+      if (!alive.current) return;
+      upsert(made.server);
+      setReveal({ id: agent.id, name: made.server.name, token: made.token ?? "", urls: made.urls });
+    } catch (cause) {
+      if (alive.current) setError(failure(cause));
+    } finally { if (alive.current) setBusy(null); }
+  };
+
+  const remove = async (agent: LinkedAgent) => {
+    setBusy(agent.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await api(`${BASE}/${agent.id}`, { method: "DELETE" });
+      if (!alive.current) return;
+      setAgents((now) => (now ?? []).filter((one) => one.id !== agent.id));
+      setReveal((now) => (now?.id === agent.id ? null : now));
+      setConfirming(null);
+      setNotice(t("linkedAgents.removed"));
+    } catch (cause) {
+      if (alive.current) setError(failure(cause));
+    } finally { if (alive.current) setBusy(null); }
+  };
+
+  const stateText = (agent: LinkedAgent) => (agent.state === "online" ? t("linkedAgents.state.online") : agent.state === "offline" ? t("linkedAgents.state.offline") : t("linkedAgents.state.ended"));
+
+  return (
+    <SettingsGroup label={t("linkedAgents.title")} block="linked-agents" description={t("linkedAgents.description")}
+      actions={<button type="button" className="ui-button ui-button-sm" aria-expanded={open} data-linked-agent-open="" onClick={() => { setOpen(!open); setError(null); }}>
+        {open ? t("common.close") : t("linkedAgents.add")}
+      </button>}>
+      <SettingsRows>
+        {agents === null && !loadError && <SettingsSkeletonRows />}
+        {loadError && <SettingsEmptyRow><span role="alert" className="text-danger">{t("linkedAgents.loadFailed")}</span></SettingsEmptyRow>}
+        {agents?.length === 0 && !open && !reveal && <SettingsEmptyRow>{t("linkedAgents.empty")}</SettingsEmptyRow>}
+        {open && (
+          <form data-linked-agent-form="" onSubmit={(event) => void add(event)} className="flex flex-col gap-2 px-4 pb-4 pt-3">
+            <SettingsField label={t("linkedAgents.name")}>
+              <input type="text" value={name} disabled={busy !== null} maxLength={200} onChange={(event) => { setName(event.target.value); setError(null); }}
+                placeholder={t("linkedAgents.namePlaceholder")} autoComplete="off" spellCheck={false} className={SETTINGS_INPUT} />
+            </SettingsField>
+            <SettingsField label={t("linkedAgents.address")} hint={t("linkedAgents.addressHint")}>
+              <input type="text" value={url} disabled={busy !== null} onChange={(event) => { setUrl(event.target.value); setError(null); }}
+                placeholder="https://agent.example.com" autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} className={SETTINGS_INPUT} />
+            </SettingsField>
+            <SettingsField label={t("linkedAgents.sendToken")} hint={t("linkedAgents.sendTokenHint")}>
+              <input type="password" value={token} disabled={busy !== null || !hasAddress} onChange={(event) => setToken(event.target.value)}
+                autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} className={SETTINGS_INPUT} />
+            </SettingsField>
+            <label className="flex items-center gap-2 text-[13px] leading-[18px] text-ink">
+              <input type="checkbox" checked={inbound} disabled={busy !== null} onChange={(event) => { setInbound(event.target.checked); setError(null); }} />
+              {t("linkedAgents.inbound")}
+            </label>
+            {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
+            <div className="flex items-center justify-end gap-2" data-settings-form-foot="">
+              <button type="submit" disabled={!canAdd} className="ui-button ui-button-md ui-button-primary rounded-full">
+                {busy === "add" ? t("linkedAgents.adding") : t("linkedAgents.save")}
+              </button>
+            </div>
+          </form>
+        )}
+        {reveal && <TokenCard reveal={reveal} onDone={() => setReveal(null)} />}
+        {agents?.map((agent) => (
+          <SettingRow key={agent.id} title={agent.name}
+            subtitle={<><StatusDot tone={agent.state === "online" ? "success" : agent.state === "offline" ? "warning" : null} />{stateText(agent)}
+              {agent.outbound && <> · <span className="break-all">{agent.outbound.url}</span></>}
+              {agent.inbound && <> · {t("linkedAgents.callsIn")}</>}</>}
+            message={agent.problem ?? undefined}>
+            {confirming === agent.id ? <>
+              <span className="text-[12px] leading-4 text-ink-secondary">{t("linkedAgents.removeAsk")}</span>
+              <button type="button" disabled={busy !== null} data-danger="" data-linked-agent-remove-confirm="" onClick={() => void remove(agent)} className="ui-button ui-button-sm">{t("linkedAgents.removeConfirm")}</button>
+              <button type="button" disabled={busy !== null} onClick={() => setConfirming(null)} className="ui-button ui-button-sm">{t("linkedAgents.cancel")}</button>
+            </> : <>
+              <button type="button" disabled={busy !== null} data-linked-agent-token-button="" aria-label={t("linkedAgents.newTokenFor", { name: agent.name })} onClick={() => void newToken(agent)} className="ui-button ui-button-sm">
+                {busy === agent.id ? t("linkedAgents.making") : t("linkedAgents.newToken")}
+              </button>
+              <button type="button" disabled={busy !== null} data-linked-agent-remove="" aria-label={t("linkedAgents.removeFor", { name: agent.name })} onClick={() => setConfirming(agent.id)} className="ui-button ui-button-sm">{t("linkedAgents.remove")}</button>
+            </>}
+          </SettingRow>
+        ))}
+        {!open && error && <SettingsEmptyRow><span role="alert" className="text-danger">{error}</span></SettingsEmptyRow>}
+        {notice && <SettingsEmptyRow><span role="status">{notice}</span></SettingsEmptyRow>}
+      </SettingsRows>
+    </SettingsGroup>
+  );
+}

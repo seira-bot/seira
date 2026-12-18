@@ -8,6 +8,7 @@ import { SettingsShellContext, type SettingsShell } from "../settings-shell";
 
 vi.mock("../../PeopleSection", () => ({ PeopleSection: () => createElement("div", { "data-people-section": "" }) }));
 vi.mock("../../bot-access/AccessOverview", () => ({ AccessOverview: () => null }));
+vi.mock("../../LinkedAgentsSettings", () => ({ LinkedAgentsSettings: () => createElement("div", { "data-linked-agents": "" }) }));
 const { PeoplePage } = await import("./DataPages");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,6 +29,15 @@ it("AC-E1 shows the members block on a connected server's page in the desktop wi
 });
 
 const shareState = { value: { enabled: false, state: "off", address: null } as Record<string, unknown> | null };
+
+it("shows Linked agents to an admin on a connected server, and not to anyone else", async () => {
+  await show({ desktop: true, here: false, admin: true, cloud: false });
+  expect(host.querySelector("[data-linked-agents]")).not.toBeNull();
+  await act(async () => root!.unmount());
+  host.replaceChildren();
+  await show({ desktop: true, here: false, admin: false, cloud: false });
+  expect(host.querySelector("[data-linked-agents]")).toBeNull();
+});
 
 it("AC-01 shows the Share card and no members block on the desktop app's own computer while sharing is off", async () => {
   shareState.value = { enabled: false, state: "off", address: null };

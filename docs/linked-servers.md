@@ -145,18 +145,118 @@ invite.
 
 ## Links to A2A agents
 
-The same routes also link a bot of this server to an agent that speaks the A2A protocol. Such a link counts with the
-links above, toward the 20, in the rule against a third server and in the caps.
+The same routes also link this server to an agent that is not a Seira but speaks the
+[A2A protocol](https://a2a-protocol.org) 1.0 over JSON-RPC. One link can go both ways: the agent calls the bots this
+server exposes to it, this server's bots hand work to the agent, or both. Such a link counts with the links above,
+toward the 20, in the rule against a third server and in the caps. The rules of a link to another Seira apply to it:
+the exposed list, the approval cap, the limits and the record.
+
+### Add a link to an A2A agent
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"name":"Research agent","inbound":true,"exposed":["<bot id>"],"cap":"ask"}' \
+  https://seira.example.com/api/linked-servers/a2a
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | The name this server gives the agent. Bots here see it as the name of the one who asks. |
+| `inbound` | `true`: the agent may call this server. This needs a secure public address, as an invite does. |
+| `url` | Optional. The agent's address, for this server to call it: the address of its agent card (a `.json` address), or a base address, under which this server reads `/.well-known/agent-card.json`. |
+| `token` | Optional, with `url` only. The token this server sends to the agent's address. |
+| `exposed`, `cap` | The bots the agent may call, and the approval cap of its work, as for a link to another Seira. A new link exposes no bot. |
+
+A link needs `url`, `"inbound": true`, or both. With `"inbound": true`, the answer holds `token`, the token the agent
+uses to call this server, and `urls`, the address of each exposed bot's agent card. The token is shown only once: only
+its hash is kept. Give it to the agent's owner over a channel you trust. `POST /api/linked-servers/<link id>/token`
+makes a new token, and the old one stops at once.
+
+`GET /api/linked-servers` lists the link with `kind: "a2a"`. `inbound.urls` holds the card addresses, `outbound.url`
+the agent's address, and `problem` says why this server cannot call the agent now.
+
+### What the agent can reach
+
+- **Only the exposed bots.** Each exposed bot is its own A2A agent, with its card at
+  `/api/a2a/<bot id>/.well-known/agent-card.json` and its JSON-RPC address at `/api/a2a/<bot id>`. A bot that is not on
+  the exposed list, or is hidden, gets "There is no such agent here." The root card,
+  `/.well-known/agent-card.json`, always gets that answer: this server is not one agent.
+- **The card** holds the bot's name and description (or its title), and nothing else about this server.
+- **Every request carries the token**, as `Authorization: Bearer <token>`. A wrong token gets 401 and counts as a
+  failed try of its sender, the same as a wrong sign-in code. The token reaches the A2A addresses and nothing else.
+- **Three methods:** `SendMessage`, `GetTask` and `CancelTask`. There is no streaming, no push notification and no
+  extended card: those methods, and `ListTasks`, get an A2A "not supported" error.
+- **Text only.** A message with a file or data part gets the A2A "content type not supported" error. A request body
+  is at most 64 KB.
+- **A2A version 1.** An `A2A-Version` header must name version 1, or be left out.
+
+`SendMessage` starts the work and waits up to 55 seconds for it to end. With `"returnImmediately": true` it answers at
+once. A task that has not ended is `TASK_STATE_SUBMITTED` or `TASK_STATE_WORKING`: ask again with `GetTask`. Sending the
+same `messageId` again returns the same task, and starts no new work. A `contextId` keeps the work of one context in one
+thread of the bot, with at most 50 contexts for each agent. A message to a task that exists is not taken: send a new
+message with the same `contextId`.
+
+A task ends as one of these:
+
+| State | Meaning |
+|---|---|
+| `TASK_STATE_COMPLETED` | The result is the task's one artifact, as text. |
+| `TASK_STATE_FAILED` | The work failed here. The agent reads only "The work could not be done on the other side.", never an error of this server. |
+| `TASK_STATE_REJECTED` | This server did not take the work, for example "The other side is busy now, so try again later." |
+| `TASK_STATE_CANCELED` | The work stopped, after `CancelTask` or here. |
+
+The work runs as **outside work**, as work from another Seira does: never as a person's request on this server, and
+never on to a third server.
+
+### An approval prompt stays on this side
+
+Work from the agent runs at the bot's own approval level, but never above the link's cap. When that work needs an
+approval, the approval card shows on this server, and a person here answers it. The agent cannot answer it: this
+server never sends the agent `TASK_STATE_INPUT_REQUIRED` or `TASK_STATE_AUTH_REQUIRED`. While the card waits, the task
+stays `TASK_STATE_WORKING`.
+
+### Hand work to the agent
+
+With `url`, this server reads the agent's card and uses its JSON-RPC interface of version 1. The agent shows in the
+link's `bots` as one teammate, with the name and description of its card. A bot hands it work with `coordinate_bots`, by
+the address that `bots` lists, and the result comes back to the thread that asked.
+
+- This server asks for the result again and again for up to 6 hours, and then stops the work there.
+- When the agent asks for more input, the bot gets the question, with "The A2A agent asks for more input. Hand it
+  your answer in the same thread." Its answer in the same thread goes to the same task.
+- When the agent needs a sign-in on its side, the work fails with "The A2A agent needs a sign-in on its side before it
+  can do this."
+- At most 8 hand-offs to one agent are open at one time, and at most 30 are sent in a minute.
+- This server calls the agent only at an `https://` address that is not a local or private address, never through a
+  redirect, as for a linked server.
+
+### Limits of an A2A agent
+
+Besides the limits of every link (above):
+
+- At most 600 requests a minute from one agent, of every kind. More get 429 with "Too many requests. Try again
+  later." and a `Retry-After` header.
+- At most 8 of its requests held open at one time. One more answers at once with the task as it is.
+- At most 8 open hand-offs from one agent, and at most 30 new ones a minute. More end as `TASK_STATE_REJECTED`.
+
+### The record of an A2A agent
+
+The link writes to the same [record](#the-record), with the category `linked-server`: a link added
+(`linked-server.a2a-add`), a change (`linked-server.update`), a new token (`linked-server.token-rotate`), a removal
+(`linked-server.remove`), and each hand-off that crosses (`linked-server.handoff`) or is refused
+(`linked-server.refused`). No row holds a token, its hash or the agent's address.
+
+### Change or remove the link
 
 | Action | Route |
 |---|---|
-| Add a link to an A2A agent | `POST /api/linked-servers/a2a` with `name`, `inbound` (whether the agent may call this server), and optionally `url` (the agent's address, for this server to call it), `token` (sent to that address), `exposed` and `cap` |
+| Add a link to an A2A agent | `POST /api/linked-servers/a2a` with `name`, `inbound`, and optionally `url`, `token`, `exposed` and `cap` |
 | Give the agent a new token to call this server; the old one stops at once | `POST /api/linked-servers/<link id>/token` |
 | Change its name, address, token, exposed bots or cap, or stop its calls in (`"inbound": false`) | `PATCH /api/linked-servers/<link id>` |
 | Remove it | `DELETE /api/linked-servers/<link id>` |
 
-The token the agent uses to call this server is shown once, in the answer of the add or token route, with the address
-of each exposed bot's agent card. Only its hash is kept.
+A change of the exposed bots or the cap applies at once. Stopping its calls in, or removing the link, refuses the
+token at once and stops the work the agent started here.
 
 ## All admin routes
 
@@ -171,4 +271,5 @@ of each exposed bot's agent card. Only its hash is kept.
 | A new token for an A2A agent | `POST /api/linked-servers/<link id>/token` |
 
 The other server's own requests (`/api/linked-servers/accept`, `/api/linked-servers/sync` and
-`/api/linked-servers/file`) come before sign-in and take only the link's credential. They are not admin routes.
+`/api/linked-servers/file`) come before sign-in and take only the link's credential. An A2A agent's requests (`/api/a2a/...`)
+come before sign-in and take only its token. They are not admin routes.

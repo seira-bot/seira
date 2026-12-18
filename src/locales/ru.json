@@ -6832,6 +6832,7 @@
   "settings.page.spending": "Расходы",
   "settings.people.activityIn": "Активность — в разделе «Данные».",
   "settings.people.members": "Участники",
+  "linkedAgents.title": "Связанные агенты",
   "settings.place.alwaysOn": "Всегда включён",
   "settings.place.botsMany": "Ботов: {count}",
   "settings.place.botsNone": "Ботов пока нет",

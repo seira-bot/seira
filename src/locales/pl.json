@@ -6776,6 +6776,7 @@
   "settings.page.spending": "Wydatki",
   "settings.people.activityIn": "Aktywność jest w sekcji Dane.",
   "settings.people.members": "Członkowie",
+  "linkedAgents.title": "Powiązani agenci",
   "settings.place.alwaysOn": "Zawsze włączona",
   "settings.place.botsMany": "Boty: {count}",
   "settings.place.botsNone": "Nie ma jeszcze botów",

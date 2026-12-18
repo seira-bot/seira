@@ -56,7 +56,7 @@ describe("the WhatsApp Agents entry in Bot Settings", () => {
     fixture.api.mockResolvedValue({ available: true, state, keyTail: "1234" });
     mount();
     expect(row()).toBeNull();
-    await vi.waitFor(() => expect(row()?.textContent).toBe(`WhatsApp Agents${label}`));
+    await vi.waitFor(() => expect(row()?.textContent).toBe(`WhatsApp Agents${label}${state === "not_set_up" ? "Set up" : "Manage"}`));
   });
 
   it("does not ask for status without admin access", () => {
@@ -71,10 +71,10 @@ describe("the WhatsApp Agents entry in Bot Settings", () => {
     const next = Promise.withResolvers<{ available: boolean; state: string }>();
     fixture.api.mockReturnValueOnce(next.promise);
     mount();
-    await vi.waitFor(() => expect(row()?.textContent).toBe("WhatsApp AgentsConnected"));
+    await vi.waitFor(() => expect(row()?.textContent).toBe("WhatsApp AgentsConnectedManage"));
     mount("reader");
     expect(row()).toBeNull();
     next.resolve({ available: true, state: "not_set_up" });
-    await vi.waitFor(() => expect(row()?.textContent).toBe("WhatsApp AgentsNot set up"));
+    await vi.waitFor(() => expect(row()?.textContent).toBe("WhatsApp AgentsNot set upSet up"));
   });
 });

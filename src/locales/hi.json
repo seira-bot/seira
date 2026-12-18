@@ -3340,6 +3340,7 @@
   "settings.page.spending": "खर्च",
   "settings.people.activityIn": "गतिविधि डेटा में है।",
   "settings.people.members": "सदस्य",
+  "linkedAgents.title": "जुड़े हुए एजेंट",
   "settings.place.alwaysOn": "हमेशा चालू",
   "settings.place.botsMany": "{count} बॉट",
   "settings.place.botsNone": "अभी कोई बॉट नहीं",

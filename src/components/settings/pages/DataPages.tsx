@@ -6,6 +6,7 @@ import { AttachmentStorageSettings } from "../../AttachmentStorageSettings";
 import { AccessOverview } from "../../bot-access/AccessOverview";
 import { CompanyBackupSettings } from "../../CompanyBackupSettings";
 import { ImportSettings } from "../../ImportSettings";
+import { LinkedAgentsSettings } from "../../LinkedAgentsSettings";
 import { PeopleSection } from "../../PeopleSection";
 import { ShareComputerCard } from "../../ShareComputerCard";
 import { SettingsGroup, SettingsRows } from "../../SettingsPrimitives";
@@ -61,6 +62,7 @@ export function PeoplePage() {
   return <>
     {ctx.here && <ShareComputerCard controls={ctx.shareComputer} />}
     {members && <SettingsGroup label={t("settings.people.members")} block="members"><PeopleSection /></SettingsGroup>}
+    {members && ctx.admin && <LinkedAgentsSettings />}
     {ctx.team && <SettingsGroup label={t("settings.section.botAccess")} block="bot-access"
       footnote={!ctx.desktop ? t("settings.people.activityIn") : undefined}><AccessOverview /></SettingsGroup>}
   </>;
