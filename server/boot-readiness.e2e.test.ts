@@ -95,7 +95,7 @@ it("answers on a later start while an engine CLI is still being probed, and runs
   expect((await server.control("wait", "--bot", starter.id, "--task", starter.threadId, "--timeout", "30")).status).toBe("settled");
   expect((await server.control("wait", "--channel", room.id, "--timeout", "30")).status).toBe("settled");
   const seen = JSON.parse(readFileSync(dump, "utf8"));
-  expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("200000");
+  expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("150000");
   const { instances } = await server.get("/api/instances");
   expect(instances.find((instance: { instanceId: string }) => instance.instanceId === "claude")?.snapshot)
     .toMatchObject({ state: "available", authenticated: true });
@@ -128,7 +128,7 @@ it.skipIf(process.platform === "win32")("runs a turn on a later start once its o
   expect((await server.control("wait", "--bot", starter.id, "--task", starter.threadId, "--timeout", "6")).status).toBe("settled");
   expect(() => process.kill(held, 0)).not.toThrow();
   const seen = JSON.parse(readFileSync(dump, "utf8"));
-  expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("200000");
+  expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("150000");
   writeFileSync(slowRelease, "");
 }, 60_000);
 

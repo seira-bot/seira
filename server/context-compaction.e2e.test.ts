@@ -178,7 +178,7 @@ it.each([
   expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(compactions);
   const launch = JSON.parse(readFileSync(f.session.fixtureDumpPath, "utf8"));
   if (native === "off") expect(launch.argv).not.toContain("--autocompact");
-  else expect(launch.argv[launch.argv.indexOf("--autocompact") + 1]).toBe(native ?? "200000");
+  else expect(launch.argv[launch.argv.indexOf("--autocompact") + 1]).toBe(native ?? "150000");
   if (compactions) {
     await f.send("NEXT keep the native headroom after the first fold");
     expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(2);

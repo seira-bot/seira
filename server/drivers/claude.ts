@@ -182,17 +182,17 @@ export function readClaudeAuthSettings(
 }
 
 /** SEIRA_CLAUDE_AUTOCOMPACT: a token count, "auto" (the CLI's own window) or "off". The CLI rejects
- * a window outside 100k-1M as an argument error, so a configured value is clamped. */
-export function autoCompactWindow(env: NodeJS.ProcessEnv): string | null {
+ * a window outside 100k-1M as an argument error, so a configured value is clamped. Unset, a bot given folders gets the larger window. */
+export function autoCompactWindow(env: NodeJS.ProcessEnv, givenFolders = false): string | null {
   const raw = (env.SEIRA_CLAUDE_AUTOCOMPACT ?? "").trim().toLowerCase();
   if (raw === "off") return null;
   if (raw === "auto") return "auto";
-  const parsed = raw ? Number(raw) : DEFAULT_AUTOCOMPACT_TOKENS;
-  if (!Number.isFinite(parsed) || parsed <= 0) return String(DEFAULT_AUTOCOMPACT_TOKENS);
+  const fallback = givenFolders ? FOLDER_AUTOCOMPACT_TOKENS : CHAT_AUTOCOMPACT_TOKENS, parsed = raw ? Number(raw) : fallback;
+  if (!Number.isFinite(parsed) || parsed <= 0) return String(fallback);
   return String(Math.min(1_000_000, Math.max(100_000, Math.floor(parsed))));
 }
 
-const DEFAULT_AUTOCOMPACT_TOKENS = 200_000;
+const CHAT_AUTOCOMPACT_TOKENS = 150_000, FOLDER_AUTOCOMPACT_TOKENS = 200_000; // 120k lost facts a long chat said in passing; 150k kept them.
 
 /** The first Claude CLI to accept each flag; an unknown flag is a hard argument error. Checked
  * against the published binaries (the changelog never records --autocompact): --strict-mcp-config
@@ -1048,7 +1048,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Without these every turn gets this machine's MCP servers, connectors, skills, hooks and CLAUDE.md (one desktop: 407 tools, ~10k tokens).
       args.push(...ownConfig.args);
       args.push(...claudeFolderArgs(turn.folders));
-      const compactWindow = autoCompactWindow(turnEnvironment);
+      const compactWindow = autoCompactWindow(turnEnvironment, (turn.folders?.grants.length ?? 0) > 0);
       const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) args.push("--autocompact", compactWindow);
       // --resume keeps the recorded system prompt, so every turn refreshes it.
       if (ownCli && cliVersionChecked && claudeCliSupports(cliVersion, "--system-prompt-snapshot")) args.push("--system-prompt-snapshot", "off");

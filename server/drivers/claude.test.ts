@@ -2009,15 +2009,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("200000");
+    expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("150000");
   });
 
   it("clamps a configured compaction window into the range the CLI accepts", () => {
     expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "50000" })).toBe("100000");
     expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "9000000" })).toBe("1000000");
     expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "150000" })).toBe("150000");
-    expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "nonsense" })).toBe("200000");
-    expect(autoCompactWindow({})).toBe("200000");
+    expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "nonsense" })).toBe("150000");
+    expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "nonsense" }, true)).toBe("200000");
+    expect(autoCompactWindow({})).toBe("150000");
+    expect(autoCompactWindow({}, true)).toBe("200000");
+    expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "120000" }, true)).toBe("120000");
     expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "auto" })).toBe("auto");
     expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "off" })).toBe(null);
   });
@@ -2300,6 +2303,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       const ro = `/${folders.grants[0].path}/**)`;
       expect(seen.settings.permissions.deny).toEqual([`Edit(${ro}`, `Write(${ro}`, `NotebookEdit(${ro}`]);
       expect(seen.settings.permissions.deny.join()).not.toContain("folder-rw");
+    });
+
+    it("gives a bot with folders the larger compaction window", async () => {
+      await create("echo", { FAKE_CLAUDE_VERSION: "2.1.330" });
+      await instance.snapshot();
+      const dump = join(scratch, "folders-compact.json");
+      process.env.FAKE_CLAUDE_DUMP = dump;
+      await instance.adapter.sendTurn({ threadId: "t-folders-compact", text: "hi", folders });
+      await recorder.until((e) => e.type === "turn.completed");
+      const argv = (JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] }).argv;
+      expect(argv[argv.indexOf("--autocompact") + 1]).toBe("200000");
     });
 
     it("limits reads and writes outside the working folder when the CLI knows both settings", async () => {
