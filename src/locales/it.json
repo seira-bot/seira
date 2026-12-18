@@ -6647,6 +6647,7 @@
   "settings.page.spending": "Spese",
   "settings.people.activityIn": "L'attività è in Dati.",
   "settings.people.members": "Membri",
+  "linkedAgents.title": "Agenti collegati",
   "settings.place.alwaysOn": "Sempre acceso",
   "settings.place.botsMany": "{count} bot",
   "settings.place.botsNone": "Ancora nessun bot",

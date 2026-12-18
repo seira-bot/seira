@@ -3778,6 +3778,7 @@
   "settings.page.spending": "Витрати",
   "settings.people.activityIn": "Активність — у розділі «Дані».",
   "settings.people.members": "Учасники",
+  "linkedAgents.title": "Пов’язані агенти",
   "settings.place.alwaysOn": "Завжди увімкнений",
   "settings.place.botsMany": "Ботів: {count}",
   "settings.place.botsNone": "Ботів поки немає",

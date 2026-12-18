@@ -7343,6 +7343,7 @@
   "settings.page.spending": "지출",
   "settings.people.activityIn": "활동은 데이터에 있어요.",
   "settings.people.members": "멤버",
+  "linkedAgents.title": "연결된 에이전트",
   "settings.place.alwaysOn": "항상 켜짐",
   "settings.place.botsMany": "봇 {count}개",
   "settings.place.botsNone": "아직 봇이 없어요",

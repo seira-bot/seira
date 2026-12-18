@@ -3706,6 +3706,7 @@
   "settings.page.spending": "Ausgaben",
   "settings.people.activityIn": "Die Aktivität findest du unter Daten.",
   "settings.people.members": "Mitglieder",
+  "linkedAgents.title": "Verknüpfte Agenten",
   "settings.place.alwaysOn": "Immer an",
   "settings.place.botsMany": "{count} Bots",
   "settings.place.botsNone": "Noch keine Bots",

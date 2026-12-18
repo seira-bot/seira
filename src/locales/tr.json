@@ -5640,6 +5640,7 @@
   "settings.page.spending": "Harcamalar",
   "settings.people.activityIn": "Etkinlik Veriler bölümünde.",
   "settings.people.members": "Üyeler",
+  "linkedAgents.title": "Bağlı ajanlar",
   "settings.place.alwaysOn": "Her zaman açık",
   "settings.place.botsMany": "{count} bot",
   "settings.place.botsNone": "Henüz bot yok",

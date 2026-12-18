@@ -5640,6 +5640,7 @@
   "settings.page.spending": "Chi tiêu",
   "settings.people.activityIn": "Hoạt động nằm trong Dữ liệu.",
   "settings.people.members": "Thành viên",
+  "linkedAgents.title": "Tác nhân đã liên kết",
   "settings.place.alwaysOn": "Luôn bật",
   "settings.place.botsMany": "{count} bot",
   "settings.place.botsNone": "Chưa có bot",
