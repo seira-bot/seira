@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { botDockBots } from "./bot-dock";
+import { botDockBots, botDockCandidates, toggleBotDockChoice } from "./bot-dock";
 
 const none = { viewerEmail: null, welcoming: null, order: [] as string[] };
 const ids = (bots: Array<{ id: string }>) => bots.map((bot) => bot.id);
@@ -42,5 +42,32 @@ describe("botDockBots", () => {
     const bots = [{ id: "a", pinned: true }, { id: "b", pinned: true }];
     botDockBots(bots, { ...none, order: ["b", "a"] });
     expect(ids(bots)).toEqual(["a", "b"]);
+  });
+});
+
+describe("the device's choice of bots in the strip", () => {
+  const bots = [{ id: "a", pinned: true }, { id: "b", pinned: true }, { id: "c" }, { id: "d" }, { id: "gone", hidden: true }];
+
+  it("takes a removed pinned bot out and puts added bots after the pinned ones, in the order added", () => {
+    expect(ids(botDockBots(bots, { ...none, choice: { added: ["d", "c"], removed: ["a"] } }))).toEqual(["b", "d", "c"]);
+  });
+
+  it("ignores an added bot that is hidden, unknown, or already pinned", () => {
+    expect(ids(botDockBots(bots, { ...none, choice: { added: ["gone", "missing", "b"], removed: [] } }))).toEqual(["a", "b"]);
+  });
+
+  it("offers every listed bot, the pinned ones first", () => {
+    expect(ids(botDockCandidates(bots, { ...none, order: ["b"] }))).toEqual(["b", "a", "c", "d"]);
+  });
+
+  it("keeps the last choice for each bot", () => {
+    let choice = { added: [] as string[], removed: [] as string[] };
+    choice = toggleBotDockChoice(choice, "a", false);
+    choice = toggleBotDockChoice(choice, "c", true);
+    expect(choice).toEqual({ added: ["c"], removed: ["a"] });
+    choice = toggleBotDockChoice(choice, "a", true);
+    choice = toggleBotDockChoice(choice, "c", false);
+    expect(choice).toEqual({ added: ["a"], removed: ["c"] });
+    expect(ids(botDockBots(bots, { ...none, choice }))).toEqual(["a", "b"]);
   });
 });

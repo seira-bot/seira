@@ -7,13 +7,6 @@
       "owner": "seira-bot/maintainers",
       "reason": "Issue #937. The site list read before the import has no sites (shard 7/8). Failed, then passed on a rerun of the same commit: runs 45891345197, 45914853076, 46152041637, 46455385990, 46482007856.",
       "since": "2026-11-26"
-    },
-    {
-      "file": "electron/updater-handoff.electron.test.mjs",
-      "test": "copies the install command and launches a terminal for real",
-      "owner": "seira-bot/maintainers",
-      "reason": "Issue #939. The runner's virtual X server closes the connection before the terminal starts (XIO fatal IO error on :99). Failed, then passed on a rerun of the same commit: runs 45964838337, 46540723706.",
-      "since": "2026-11-27"
     }
   ]
 }

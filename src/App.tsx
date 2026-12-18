@@ -476,8 +476,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {!remoteClient && state.activityOpen && bot && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
       {inboxShown && <InboxPanel recent={inboxRecent} />}
       {notificationTray && state.notificationsOpen && <NotificationsPanel />}
-      <BotDock bots={dockBots} />
-      {notificationTray && !framed && <NotificationRail docked={dockBots.length > 0} />}
+      <BotDock bots={dockBots.bots} candidates={dockBots.candidates} />
+      {notificationTray && !framed && <NotificationRail docked={dockBots.candidates.length > 0} />}
       </div>
       </div>
       {state.appSettingsOpen && <SettingsModal />}

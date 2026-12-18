@@ -1797,6 +1797,7 @@
   "sidebar.menu.shortcuts": "Scorciatoie da tastiera",
   "sidebar.menu.help": "Centro assistenza",
   "sidebar.menu.feedback": "Invia feedback",
+  "sidebar.menu.requestFeature": "Suggerisci una funzionalità",
   "sidebar.update.startingDownload": "Avvio del download…",
   "sidebar.update.downloading": "Download in corso… {percent}%",
   "sidebar.update.installing": "Riavvio per aggiornare…",
