@@ -195,7 +195,7 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     const box = install();
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
-    expect(box.calls().find((call) => call.includes("tar --no-recursion"))).toMatch(/\| tar [^|]*--absolute-names [^|]*-xpf - -C \/to/);
+    expect(box.calls().find((call) => call.includes("tar --no-recursion"))).toMatch(/\|\s+tar [^|]*--absolute-names [^|]*-xpf - -C \/to"?$/);
   });
 
   it("copies a bun install's links and its hard links into the package cache as they are, and writes nothing through a link", () => {
