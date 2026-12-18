@@ -388,11 +388,17 @@ owns_new_volume() {
 discard_unfinished_copy() {
   [ -n "$J_backup" ] && owns_new_volume && docker volume rm -f "$J_backup" >/dev/null 2>&1
 }
+# Without --absolute-names, GNU tar delays every link whose target is absolute or holds `..` until the end, and scans its
+# list of delayed links for each hard link (tar 1.34, the server image's) and its list of folders for each folder (1.35
+# as well): hours for a bun install.
+# SECURITY: tar then makes such a link at once, so a later entry could write through it. None can: the server has
+# stopped, the data is read-only here, and every name comes from `find` below /from, so no name passes through a link.
+# Were that ever false, the write stays in this helper, which mounts nothing but the read-only data and the new copy.
 copy_aside() { # data backup image: copy, then check the copy against the data, file by file
   helper "$3" "$1:/from:ro" "$2:/to" -- "$BACKUP_FILES
 cd /from && backup_files -print0 |
   tar --no-recursion --null --numeric-owner --acls --xattrs --sparse -cf - -T - |
-  tar --numeric-owner --acls --xattrs -xpf - -C /to" || return 1
+  tar --numeric-owner --acls --xattrs --absolute-names -xpf - -C /to" || return 1
   helper "$3" "$1:/from:ro" "$2:/to:ro" -- "$BACKUP_FILES
 ${VERIFY}same /from /to backup_files"
 }
