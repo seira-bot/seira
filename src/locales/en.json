@@ -5967,6 +5967,8 @@
   "room.openBot": "Open {name}",
   "room.pinHint": "Pin this message to the top of the group thread",
   "room.fallbackBot": "Bot",
+  "room.threadReplies.one": "{count} reply",
+  "room.threadReplies.many": "{count} replies",
   "room.aBot": "A bot",
   "room.memberWorkingElsewhere": "{name} is working in another thread",
   "room.queue.waitingFor": "Queued · waiting for {name} ({position} of {of})",
