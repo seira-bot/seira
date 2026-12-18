@@ -1,5 +1,6 @@
 import { formatTime } from "@/lib/clock-time";
 import { tFromServer } from "@/lib/i18n";
+import { ERROR_CODE_FORMAT } from "../../shared/error-codes";
 import type { ServerTextParams } from "../../shared/server-text";
 
 function textParams(value: unknown): ServerTextParams | undefined {
@@ -12,11 +13,16 @@ function textParams(value: unknown): ServerTextParams | undefined {
   return params;
 }
 
-/** Only `serverError.*` keys are taken, so a server cannot make the app show any other catalog string. */
+function withCode(text: string, code: unknown): string {
+  return typeof code === "string" && ERROR_CODE_FORMAT.test(code) && !text.includes(code) ? `${text} (${code})` : text;
+}
+
+/** Only `serverError.*` keys are taken, so a server cannot make the app show any other catalog string. Only a well-formed
+ * `SEI-` code is shown after the sentence, so the server cannot add other text there. */
 export function serverErrorText(body: unknown, fallback: string): string {
-  const { errorKey, errorParams } = Object(body) as { errorKey?: unknown; errorParams?: unknown };
-  if (typeof errorKey !== "string" || !errorKey.startsWith("serverError.")) return fallback;
-  return tFromServer(errorKey, fallback, textParams(errorParams));
+  const { errorKey, errorParams, errorCode } = Object(body) as { errorKey?: unknown; errorParams?: unknown; errorCode?: unknown };
+  if (typeof errorKey !== "string" || !errorKey.startsWith("serverError.")) return withCode(fallback, errorCode);
+  return withCode(tFromServer(errorKey, fallback, textParams(errorParams)), errorCode);
 }
 
 export function isOutsideWorkspaceFailure(code: unknown): boolean {

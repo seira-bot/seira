@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { chiefOfStaffSystemPrompt } from "./chief-of-staff.ts";
 import { codexDeveloperInstructions, syncCodexInstructions } from "./drivers/codex-instructions.ts";
-import { volatileContextNote, withVolatileNote } from "./drivers/prompt-split.ts";
+import { withVolatileNote } from "./drivers/prompt-split.ts";
 import { meetingsUnavailablePrompt } from "./meetings/prompt.ts";
 import { REPLY_HABITS_PROMPT } from "./reply-habits.ts";
 import { setupSystemPrompt } from "./setup-mode.ts";
@@ -39,7 +39,7 @@ async function measured(): Promise<Record<string, number>> {
   const setup = buildSystemPrompt(botPersona(BOT), "", directChatParts(true));
   const chief = chiefOfStaffSystemPrompt(BOT.id, [{ ...BOT, chiefOfStaff: true }] as never, true, undefined, [] as never);
   let resumed = "";
-  await syncCodexInstructions("budget", "native-budget", chat.stable, "", true, async (_method, params) => {
+  await syncCodexInstructions("budget", "native-budget", chat.stable, [], true, async (_method, params) => {
     resumed = (params as { items: Array<{ content: Array<{ text: string }> }> }).items[0]!.content[0]!.text;
     return {};
   });
@@ -58,7 +58,7 @@ async function measured(): Promise<Record<string, number>> {
     "codex:direct-chat": bytes(codexDeveloperInstructions({}, chat.stable)),
     "codex:setup-chat": bytes(codexDeveloperInstructions({}, setup.stable)),
     "codex:resumed-instructions": bytes(resumed) - bytes(chat.stable),
-    "codex:volatile-note": bytes(volatileContextNote("x", false)) - 1,
+    "codex:volatile-note": bytes((await syncCodexInstructions("budget", "native-note", chat.stable, [{ id: "", label: "", text: "x" }], false, async () => ({}))).note) - 1,
   };
 }
 
@@ -90,7 +90,8 @@ const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   "codex:direct-chat": 9399,
   "codex:setup-chat": 11795,
   "codex:resumed-instructions": 207,
-  "codex:volatile-note": 91,
+  // Codex's note took Claude's wording on purpose (+87 bytes once per thread), so a later turn can carry only the parts that changed.
+  "codex:volatile-note": 178,
 };
 
 describe("Seira's prompt text per turn", () => {

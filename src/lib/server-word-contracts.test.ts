@@ -15,9 +15,9 @@ describe("fixed server words across transport and renderer", () => {
     const params = paramsFor(template);
     const body = userError(key as UserErrorKey, params);
     expect(body.error).toBe(template.replace(/\{(\w+)\}/g, (_, name: string) => params[name]!));
-    expect(serverErrorText(body, body.error)).toBe(body.error);
+    expect(serverErrorText(body, body.error)).toBe(`${body.error} (${body.errorCode})`);
     setLocale("pt-br");
-    expect(serverErrorText(body, body.error)).toBe(t(key as LocaleKey, params));
+    expect(serverErrorText(body, body.error)).toBe(`${t(key as LocaleKey, params)} (${body.errorCode})`);
     expect(en[key as LocaleKey]).toBe(template);
     expect(serverErrorText({ errorKey: "serverError.unknown" }, body.error)).toBe(body.error);
   });

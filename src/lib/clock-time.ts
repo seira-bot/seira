@@ -24,3 +24,13 @@ export function formatTime(at: number) {
   if (timeFormat?.locale !== locale) timeFormat = { locale, clock: new Intl.DateTimeFormat(locale, clockOptions(locale)) };
   return timeFormat.clock.format(date);
 }
+
+let dateTimeFormat: { locale: string; format: Intl.DateTimeFormat } | undefined;
+
+export function formatDateTime(at: number) {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return t("time.invalid");
+  const locale = intlLocale();
+  if (dateTimeFormat?.locale !== locale) dateTimeFormat = { locale, format: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...clockOptions(locale) }) };
+  return dateTimeFormat.format.format(date);
+}

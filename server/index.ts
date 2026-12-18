@@ -348,7 +348,7 @@ import {
   workspaceDir,
   botSettingsFile,
 } from "./workspace.ts";
-import { restorePrunedClones, startWorkspacePrune } from "./workspace-prune.ts";
+import { publicHttpsOrigin, restorePrunedClones, startWorkspacePrune } from "./workspace-prune.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -7722,7 +7722,7 @@ async function beginTurn(
       const folders = worksInWorkspace ? taskFolders(bot, threadId, instance, memberConfined) : undefined;
       let restoreNote = "";
       if (folders) {
-        const failed = (await restorePrunedClones(folders.privateWorkspace)).failed;
+        const failed = (await restorePrunedClones(folders.privateWorkspace, publicHttpsOrigin({ signIn: mayUseGithubSignIn(bot.id, threadId) }))).failed;
         for (const failure of failed) console.warn(redactSecretsInText(`task workspace: could not restore ${failure.path}: ${failure.reason}`));
         if (failed.length) restoreNote = redactSecretsInText(`\nA clone in this task folder was removed earlier to free disk, and it could not be brought back: ${failed.map((failure) => `${failure.path} (${failure.reason})`).join("; ")}. The folder may be missing or incomplete. Tell the user, and clone the repository again from its origin if the task needs it.`);
       }
@@ -12387,6 +12387,12 @@ const internalToolRoutes = createInternalToolRoutes({ engineLimits: { instances:
 function liveSignedIn(auth: RequestAuth): boolean {
   return auth.kind !== "session" || sessions.isLive(auth.session.id);
 }
+/** Security: the server uses this computer's GitHub sign-in for a task folder only where the bot's own turns can use it:
+ * outside the bot box, and outside a conversation that a guest, a member or an API caller drives. */
+function mayUseGithubSignIn(botId: string, threadId: string): boolean {
+  return !botBox.boxesBot(botId) && !teamTurnsUnboxed(CLOUD_TEAM, botBox) && !memberTurns.driven(threadId) && !cloudGuestOpened(threadId)
+    && !cloudGuestDriven(threadId) && !botApiThread(threadId) && !proactive.fence.confines(threadId);
+}
 /** The conversation's private folder and the folder its work is pinned to, if any. A chat turn and a Live call both start here. */
 function taskFolders(bot: BotRecord, threadId: string, instance: { instanceId: string; driverKind: string }, memberConfined = false): { privateWorkspace: string; pinnedCwd: string | null } {
   const privateWorkspace = ensureTaskWorkspaceWithSkills(bot.id, threadId, skillsHost.turnImports(bot, threadId, instance));
@@ -15154,7 +15160,7 @@ startWorkspacePrune({
     if (workspaceMaintenance.active || moveFreeze.frozen() || threadId === botMainThread(botId)) return null;
     const task = store.taskByThread(botId, threadId);
     if (!task) return null;
-    return { busy: threadBusy(botId, threadId), archived: task.archivedAt !== undefined, activityAt: task.updatedAt ?? task.createdAt };
+    return { busy: threadBusy(botId, threadId), archived: task.archivedAt !== undefined, activityAt: task.updatedAt ?? task.createdAt, signIn: mayUseGithubSignIn(botId, threadId) };
   },
 });
 workspaceAccess = createWorkspaceAccess({ sessions, cookieName: SESSION_COOKIE, closeSessionStreams });

@@ -38,8 +38,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   if (/^mcp-oauth\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
-  // Saved website logins, WhatsApp agent keys and the keys sealing them never leave the computer they were saved on, nor does the key sealing webhook secrets.
-  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|whatsapp-agents\.json\.enc|whatsapp-agent-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // Saved website logins, saved mailboxes, WhatsApp agent keys and the keys sealing them never leave the computer they were saved on, nor does the key sealing webhook secrets.
+  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|email\.json\.enc|email-key|webhook-key|whatsapp-agents\.json\.enc|whatsapp-agent-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A WhatsApp agent's grants stay with the destination: an old backup must never bring back a revoked one.
   if (/^whatsapp-agent-grants(?:\/|$)/.test(path)) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.

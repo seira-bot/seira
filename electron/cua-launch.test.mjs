@@ -29,6 +29,7 @@ vi.mock("@trycua/cua-driver/electron", () => ({
   requestMacOSPermissions: () => ({ accessibility: false, screenRecording: false }),
   hasRequiredMacOSPermissions: () => fixture.embeddedDelays.length > 0,
 }));
+vi.mock("./mac-control-permissions.mjs", async (original) => ({ ...await original(), MAC_PERMISSION_REREAD_MS: [] }));
 vi.mock("node:fs", async (original) => {
   const fs = await original();
   return { ...fs, default: { ...fs.default, existsSync: (file) => {

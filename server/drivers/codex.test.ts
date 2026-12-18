@@ -927,13 +927,51 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       const input = calls.find((c) => c.method === "turn/start")?.params?.input as Array<{ text?: string }> | undefined;
       return input?.[0]?.text;
     };
-    expect(turnText(first)).toBe("Context from Seira updated since this conversation started; it replaces any earlier copy:\n\nMemory: likes quiet hours.\n\nfirst");
+    expect(turnText(first)).toBe("<system-reminder>\nThis part of your instructions changes from turn to turn, so it arrives here instead of in the system prompt. It replaces any earlier copy:\n\nMemory: likes quiet hours.\n</system-reminder>\n\nfirst");
     expect(turnText(second)).toBe("second");
     expect(turnText(third)).toContain("Memory: moved to Toronto.");
     expect(turnText(third)).toContain("third");
     const fourth = await send("split-4.json", "fourth", "Memory: moved to Toronto.", "codex-thread-1", true);
     expect(turnText(fourth)).toContain("Memory: moved to Toronto.");
     expect(turnText(fourth)).toContain("fourth");
+    // Codex compacts the thread during this turn, so the next one carries the context again.
+    process.env.FAKE_CODEX_COMPACT = "1";
+    try {
+      expect(turnText(await send("split-5.json", "fifth", "Memory: moved to Toronto.", "codex-thread-1"))).toBe("fifth");
+    } finally {
+      delete process.env.FAKE_CODEX_COMPACT;
+    }
+    const sixth = await send("split-6.json", "sixth", "Memory: moved to Toronto.", "codex-thread-1");
+    expect(turnText(sixth)).toContain("Memory: moved to Toronto.");
+  });
+
+  it("sends only the volatile parts that changed on a resumed thread", async () => {
+    await create({ mode: "resume" });
+    const send = async (dumpName: string, text: string, recent: string, cursor?: string) => {
+      process.env.FAKE_CODEX_DUMP = join(scratch, dumpName);
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId: "t-volatile-parts",
+        text,
+        system: "Stable rules.",
+        systemStable: "Stable rules.",
+        systemVolatile: `Likes quiet hours.\n\n${recent}`,
+        systemVolatileParts: [
+          { id: "memory", label: "Memory", text: "Likes quiet hours." },
+          { id: "recent", label: "Recent activity", text: recent },
+        ],
+        ...(cursor ? { resumeCursor: cursor } : {}),
+      });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      const calls = JSON.parse(readFileSync(join(scratch, dumpName), "utf8")).calls as Array<{ method: string; params: { input?: Array<{ text?: string }> } }>;
+      return calls.find((c) => c.method === "turn/start")?.params.input?.[0]?.text ?? "";
+    };
+    const first = await send("parts-1.json", "first", "Fixed the build.");
+    expect(first).toContain("[Memory]\nLikes quiet hours.");
+    expect(first).toContain("[Recent activity]\nFixed the build.");
+    const second = await send("parts-2.json", "second", "Opened a PR.", "codex-thread-1");
+    expect(second).toContain("[Recent activity]\nOpened a PR.");
+    expect(second).not.toContain("Likes quiet hours.");
+    expect(second.endsWith("\n\nsecond")).toBe(true);
   });
 
   it("ignores requests received after turn completion", async () => {

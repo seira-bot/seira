@@ -267,7 +267,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The profile menu at the bottom of the sidebar → Settings. In the desktop app, press Cmd+, on macOS or Ctrl+, on Windows and Linux.",
     does: "Manage appearance, language, bot defaults, AI providers, approval history, memory and keys. Ask a bot to change a setting. Some changes offer Undo and others need Apply. You control keys and owner-only settings.",
     tools: ["app_settings"],
-    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings", "linuxUpdateWaits", "settingsSearch"],
+    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings", "linuxUpdateWaits", "settingsSearch", "storeUpdateButton"],
   },
   {
     id: "theme-gallery",
@@ -304,7 +304,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Pinned bots on the right",
     place: "Settings → Appearance, the Pinned bots on the right switch (needs a wide window)",
     does: "Off by default. Shows your pinned bots as avatars down the right edge of the window, with a mark for work or unread. A click opens the chat. It only shows them: pin and unpin in the sidebar. Kept on this device.",
-    releaseNotes: ["botDock"],
+    releaseNotes: ["botDock", "botDockHide"],
   },
   {
     id: "turn-ruler",
@@ -340,7 +340,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the model choices and each AI account's usage limits, and can ask to switch its own model. A ring in the sidebar shows how much of the AI plan is left.",
     tools: ["list_models", "propose_model", "usage_limits"],
-    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition"],
+    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition", "newThreadModel"],
   },
   {
     id: "spending",

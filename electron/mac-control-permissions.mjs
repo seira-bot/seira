@@ -15,6 +15,21 @@ export function macControlPermissions({ ask, sdk, systemPreferences, onRead }) {
   return { accessibility, screenRecording: screenRecordingStatus === "granted" };
 }
 
+/** macOS can report a grant as missing for a few seconds after a cold launch although System Settings shows it on,
+ * and the next launch reads it as granted. A launch that only reads the grants reads them again before it gives up. */
+export const MAC_PERMISSION_REREAD_MS = [500, 1_000, 2_000];
+
+export async function settledMacControlPermissions({ ask, sdk, systemPreferences, onRead, wait, delays = MAC_PERMISSION_REREAD_MS }) {
+  let permissions = macControlPermissions({ ask, sdk, systemPreferences, onRead });
+  if (ask) return permissions;
+  for (const ms of delays) {
+    if (sdk.hasRequiredMacOSPermissions(permissions)) break;
+    await wait(ms);
+    permissions = macControlPermissions({ ask, sdk, systemPreferences, onRead });
+  }
+  return permissions;
+}
+
 export function macControlBundleLocation(executable, home) {
   const contents = path.dirname(path.dirname(executable));
   const bundle = path.dirname(contents);

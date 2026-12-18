@@ -18,7 +18,6 @@ import { rememberComputerPanelOpen } from "@/lib/computer-panel-focus";
 import { useCaptionChrome, useDesktopCapabilities } from "@/components/DesktopCapabilities";
 import {
   currentTaskBot,
-  formatTime,
   openRoomThread,
   openThread,
   visibleMessages,
@@ -109,6 +108,7 @@ import { LiveCallBar } from "./LiveCallBar";
 import { effectivePlace, toolPlace, type EffectivePlace } from "@/lib/place";
 import { cn } from "@/lib/cn";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
+import { formatDateTime } from "@/lib/clock-time";
 import { ui } from "@/lib/ui-anchor";
 import { COMPACT_BUBBLE } from "@/lib/compact-chip";
 import { groupTranscript, isStatusActivity, liveWorkSteps, turnDurations, workedLabel } from "@/lib/activity-runs";
@@ -436,7 +436,7 @@ const Bubble = memo(function Bubble({
 
   return (
     <div {...{ [MESSAGE_ROW]: "" }} data-look={user ? "message-user" : "message-bot"} className={cn("group flex w-full flex-col", user ? "animate-msg-in items-end" : "items-start", simple && join?.above && (user ? SIMPLE_STACKED : BOT_STACKED), turnRow && BOT_TURN_INDENT)}>
-      {turnRow && !joinAbove && <BotTurnHead bot={bots.find((one) => one.id === botId)} name={botName} color={botColor} time={formatTime(message.at)} onOpen={() => dispatch({ type: "toggleSettings", open: true })} />}
+      {turnRow && !joinAbove && <BotTurnHead bot={bots.find((one) => one.id === botId)} name={botName} color={botColor} time={formatDateTime(message.at)} onOpen={() => dispatch({ type: "toggleSettings", open: true })} />}
       {message.relay ? <RelayLabel message={message} /> : peer && <PeerLabel peer={peer} />}
       {speaker && <div className="mb-0.5 px-1 text-right text-[13px] [overflow-wrap:anywhere] font-semibold text-ink-secondary">{speaker}</div>}
       <div className={cn("flex w-full items-center gap-1.5", user ? "justify-end" : "justify-start")}>
@@ -570,13 +570,13 @@ const Bubble = memo(function Bubble({
           )}
         </div>
         {!tabled && !turnBelow && botActions}
-        <span
+        <span data-message-time
           className={cn(
-            "self-end pb-1 text-[11px] tabular-nums text-ink-tertiary opacity-0 transition-opacity group-hover:opacity-100",
+            "shrink-0 self-end whitespace-nowrap pb-1 text-[11px] tabular-nums text-ink-tertiary",
             user ? "order-first mr-2" : "ml-2", turnRow && "hidden",
           )}
         >
-          {formatTime(message.at)}
+          {formatDateTime(message.at)}
         </span>
       </div>
       {turnBelow && !tabled && <div className="-ms-1.5 -mt-0.5 flex">{botActions}</div>}
@@ -711,7 +711,7 @@ const MessagesList = memo(function MessagesList({
             <div key={itemId} className="contents">
               {newDay && <DaySeparator at={first.at} today={today} simple={simple} />}
               {divider}
-              <AdvancedTurnCard headed={headed} bot={bots.find((one) => one.id === botId)} name={botName} color={botColor} time={formatTime(first.at)} onOpen={() => dispatch({ type: "toggleSettings", open: true })}>
+              <AdvancedTurnCard headed={headed} bot={bots.find((one) => one.id === botId)} name={botName} color={botColor} time={formatDateTime(first.at)} onOpen={() => dispatch({ type: "toggleSettings", open: true })}>
                 <ActivityRun messages={rows} label={label} forceOpen={forceOpen} status={live ? "working" : undefined} trace={traces.byItem.get(itemId)}>{steps}</ActivityRun>
               </AdvancedTurnCard>
             </div>
