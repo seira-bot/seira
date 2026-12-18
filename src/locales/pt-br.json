@@ -3342,6 +3342,7 @@
   "composer.dictation.stopHint": "Parar o ditado (Esc)",
   "composer.dictation.hint": "Ditar",
   "composer.failed.notSent": "Não enviada: “{text}”",
+  "composer.connectedTo": "Conectado a {place}",
   "composer.failed.attachment": "anexo",
   "composer.failed.dismiss": "Descartar",
   "composer.failed.dismissAria": "Descartar a mensagem não enviada",

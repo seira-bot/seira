@@ -3523,6 +3523,7 @@
   "composer.dictation.stopHint": "Stop dictation (Esc)",
   "composer.dictation.hint": "Dictate",
   "composer.failed.notSent": "Not sent: “{text}”",
+  "composer.connectedTo": "Connected to {place}",
   "composer.failed.attachment": "attachment",
   "composer.failed.dismiss": "Dismiss",
   "composer.failed.dismissAria": "Dismiss failed message",
