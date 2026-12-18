@@ -20,6 +20,7 @@ import { writeFileAtomic } from "../atomic.ts";
 import { audienceMember, type Audience } from "../audience.ts";
 import { isRestricted } from "../bot-visibility.ts";
 import type { CloudTeam } from "../cloud-team.ts";
+import { markRoomThreadUnread } from "../group-task-state.ts";
 import { peerStatus, peerStatusWords } from "../peer-roster.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store, StoreChange } from "../store.ts";
@@ -94,7 +95,7 @@ export interface PersonInboxDeps {
   confined?(threadId: string): boolean;
   team: CloudTeam | null;
   dataDir: string;
-  store: Pick<Store, "bots" | "bot" | "tasks" | "taskByThread" | "createTask" | "patchTask" | "patchGroup" | "appendMessage" | "patchMessage" | "messagesFor" | "groupByThread" | "onChange">;
+  store: Pick<Store, "bots" | "bot" | "tasks" | "taskByThread" | "createTask" | "patchTask" | "patchGroup" | "markGroupThreadUnread" | "appendMessage" | "patchMessage" | "messagesFor" | "groupByThread" | "onChange">;
   starters: { get(threadId: string): string | undefined; set(threadId: string, person: string): void };
   audienceOf(threadId: string): Audience;
   personKeyOf(email: string): string;
@@ -354,7 +355,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       if (!asker.defaultBot && deps.seesBot?.(item.person, botId) === false) return { status: 404, text: `${item.from} is no longer a bot you can use, so the answer can't reach it.` };
       if (group) {
         store.appendMessage(threadId, { role: "bot", kind: "text", text: `${label(threadId)}: ${text}`, relay, from: { botId: asker.id, name: asker.name, color: asker.color } });
-        store.patchGroup(group.id, { unread: true });
+        markRoomThreadUnread(store, group.id, threadId);
       } else {
         const quoted = JSON.stringify(oneLine(item.text, 160));
         deps.continueTurn(botId, threadId, by === "assistant"
