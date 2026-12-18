@@ -349,6 +349,7 @@ import {
   botSettingsFile,
 } from "./workspace.ts";
 import { publicHttpsOrigin, restorePrunedClones, startWorkspacePrune } from "./workspace-prune.ts";
+import { levelMayUseGithubSignIn } from "./github-git-login.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -12388,9 +12389,10 @@ function liveSignedIn(auth: RequestAuth): boolean {
   return auth.kind !== "session" || sessions.isLive(auth.session.id);
 }
 /** Security: the server uses this computer's GitHub sign-in for a task folder only where the bot's own turns can use it:
- * outside the bot box, and outside a conversation that a guest, a member or an API caller drives. */
+ * outside the bot box, outside a conversation that a guest, a member or an API caller drives, at a level that runs commands unasked. */
 function mayUseGithubSignIn(botId: string, threadId: string): boolean {
-  return !botBox.boxesBot(botId) && !teamTurnsUnboxed(CLOUD_TEAM, botBox) && !memberTurns.driven(threadId) && !cloudGuestOpened(threadId)
+  const bot = store.projectBotForTask(botId, threadId) ?? store.bot(botId);
+  return !!bot && levelMayUseGithubSignIn(approvalModeForTurn(bot, false, threadId)) && !botBox.boxesBot(botId) && !teamTurnsUnboxed(CLOUD_TEAM, botBox) && !memberTurns.driven(threadId) && !cloudGuestOpened(threadId)
     && !cloudGuestDriven(threadId) && !botApiThread(threadId) && !proactive.fence.confines(threadId);
 }
 /** The conversation's private folder and the folder its work is pinned to, if any. A chat turn and a Live call both start here. */
