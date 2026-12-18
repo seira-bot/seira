@@ -1960,6 +1960,7 @@
   "sidebar.menu.shortcuts": "키보드 단축키",
   "sidebar.menu.help": "도움말 센터",
   "sidebar.menu.feedback": "피드백 보내기",
+  "sidebar.menu.requestFeature": "기능 요청하기",
   "sidebar.menu.usageUsed": "{percent}% 사용",
   "sidebar.menu.resets": "{when} 초기화",
   "sidebar.menu.switchTo": "전환…",

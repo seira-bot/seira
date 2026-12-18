@@ -12227,6 +12227,7 @@
   "remote.tailscaleSwitch.short": "Acesse este computador pela sua rede privada. O {app} nunca a inicia sozinho.",
   "phone.code.typeThis": "Digite este código no app {app} do celular.",
   "sidebar.menu.whatsNew": "Novidades",
+  "sidebar.menu.requestFeature": "Sugerir um recurso",
   "sidebar.menu.aboutApp": "Sobre o {app}",
   "settings.inert.checkFromHere": "Procure atualizações em {place}.",
   "sidebar.menu.checkFromHere": "Procurar atualizações em {place}",

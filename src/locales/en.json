@@ -12316,6 +12316,7 @@
   "remote.tailscaleSwitch.short": "Reach this computer from your private network. {app} never starts it by itself.",
   "phone.code.typeThis": "Type this code in the {app} app on your phone.",
   "sidebar.menu.whatsNew": "What's new",
+  "sidebar.menu.requestFeature": "Request a feature",
   "sidebar.menu.aboutApp": "About {app}",
   "settings.inert.checkFromHere": "Check for updates from {place}.",
   "sidebar.menu.checkFromHere": "Check for updates from {place}",

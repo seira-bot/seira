@@ -2237,6 +2237,7 @@
   "sidebar.menu.shortcuts": "鍵盤快速鍵",
   "sidebar.menu.help": "說明中心",
   "sidebar.menu.feedback": "傳送意見回饋",
+  "sidebar.menu.requestFeature": "建議新功能",
   "sidebar.menu.usageUsed": "已使用 {percent}%",
   "sidebar.menu.resets": "{when} 重設",
   "sidebar.menu.switchTo": "切換到…",
