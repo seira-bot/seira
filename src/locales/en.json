@@ -12478,6 +12478,8 @@
   "settings.pinnedCircles.short": "Show pinned bots as large avatars at the top of the sidebar.",
   "settings.botDock.short": "Shows the bots you pinned in the sidebar, down the right edge. Pin a bot to see it here. Needs a wide window.",
   "botDock.aria": "Pinned bots",
+  "botDock.hide": "Hide pinned bots",
+  "botDock.hideHint": "Hide pinned bots. Turn them on again in Settings → Appearance.",
   "settings.toolCalls.short": "Show each tool a bot runs in the chat. Errors always show.",
   "webPanels.settings.short": "Keep a few web pages, like a local dashboard, one click away in the sidebar.",
   "webPanels.settings.addPage": "Add page",
