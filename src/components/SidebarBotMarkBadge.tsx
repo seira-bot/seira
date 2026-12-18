@@ -86,7 +86,7 @@ export function PanelRowStatus({ owner }: { owner: Bot | Group }) {
   const shown = PANEL_BADGES.filter((badge) => counts[badge.status] > 0);
   if (shown.length === 0) return null;
   return (
-    <span data-panel-row-status={owner.id} className="ml-auto flex shrink-0 items-center gap-1 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+    <span data-panel-row-status={owner.id} className="ml-auto flex shrink-0 items-center gap-1 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0">
       {shown.map((badge) => {
         const label = t(badge.label, { count: counts[badge.status] });
         return (
