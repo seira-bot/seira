@@ -244,6 +244,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "trash", page: "data", anchor: "trash", labelKey: "settings.trash.title", topFor: ["trash", "bin", "recycle bin"], synonyms: ["deleted", "deleted threads", "deleted conversations", "restore", "undelete", "recover"] },
   { id: "activity", page: "data", anchor: "activity", labelKey: "settings.section.activity", when: browserAdmin, topFor: ["activity", "audit", "audit log"], synonyms: ["history", "who did what"] },
   { id: "members", page: "people", anchor: "members", labelKey: "settings.people.members", when: (ctx) => ctx.here ? ctx.sharing === true : !ctx.cloud, synonyms: ["members", "invite", "roles", "admins"] },
+  { id: "linked-agents", page: "people", anchor: "linked-agents", labelKey: "linkedAgents.title", when: (ctx) => ctx.admin && (ctx.here ? ctx.sharing === true : !ctx.cloud), topFor: ["linked agents", "a2a"], synonyms: ["agents", "peer", "peers", "token", "other apps", "linked servers"] },
   { id: "bot-access", page: "people", anchor: "bot-access", labelKey: "settings.section.botAccess", when: (ctx) => ctx.team, synonyms: ["bot access", "who can", "share", "permissions"] },
   { id: "account", page: "account", labelKey: "settings.page.account", topFor: ["sign in", "log in", "log out", "sign out", "email"], synonyms: ["account", "seira cloud"] },
   { id: "organization", page: "account", anchor: "organization", labelKey: "settings.section.organization", when: (ctx) => ctx.organization, synonyms: ["company", "organisation", "managed"] },

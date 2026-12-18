@@ -32,6 +32,7 @@ const ROW_ONLY: Partial<Record<string, string>> = {
   "group-turns": ADMIN_LIMITS,
   "approval-history": "a place that reports how long it keeps approval history",
   members: "a self-hosted server, for admins, or on this computer while sharing is on. For Team Cloud invitations, use People → Invite someone in the sidebar",
+  "linked-agents": "a self-hosted server, for admins, or on this computer while sharing is on",
   "bot-access": "a team, for admins",
   emails: "the desktop app when it offers email preferences",
   together: "the desktop app where both places are available. Turn this on from This computer",

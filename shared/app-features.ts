@@ -206,8 +206,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "linked-servers",
     name: "Linked servers",
-    place: "No page yet: an admin of a self-hosted server uses the /api/linked-servers routes (docs/linked-servers.md)",
-    does: "Links this server to a Seira of another owner by a one-time invite. Bots hand work to the bots each side exposes, run as outside work at no more than the link's approval cap. Removing a link ends it on both sides.",
+    place: "Settings → People → Linked agents, for an admin of a self-hosted server; the /api/linked-servers routes cover the rest (docs/linked-servers.md)",
+    does: "Links this server to a Seira of another owner by a one-time invite. An admin adds an A2A agent by address and token, makes a new token for it (shown once) and removes it in Settings. Bots hand work across at the link's approval cap.",
     tools: ["coordinate_bots"],
   },
   {
