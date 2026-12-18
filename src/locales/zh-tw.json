@@ -9868,6 +9868,7 @@
   "settings.people.activityIn": "活動在「資料」中。",
   "settings.people.members": "成員",
   "linkedAgents.title": "已連結的代理",
+  "settings.storage.title": "機器人使用的空間",
   "settings.place.alwaysOn": "一直在線",
   "settings.place.botsMany": "{count} 個機器人",
   "settings.place.botsNone": "還沒有機器人",

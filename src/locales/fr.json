@@ -3462,6 +3462,7 @@
   "settings.people.activityIn": "L'activité est dans Données.",
   "settings.people.members": "Membres",
   "linkedAgents.title": "Agents liés",
+  "settings.storage.title": "Espace utilisé par les bots",
   "settings.place.alwaysOn": "Toujours allumé",
   "settings.place.botsMany": "{count} bots",
   "settings.place.botsNone": "Pas encore de bots",

@@ -8143,6 +8143,7 @@
   "settings.people.activityIn": "活动在「数据」里。",
   "settings.people.members": "成员",
   "linkedAgents.title": "已关联的智能体",
+  "settings.storage.title": "机器人占用的空间",
   "settings.place.alwaysOn": "一直在线",
   "settings.place.botsMany": "{count} 个机器人",
   "settings.place.botsNone": "还没有机器人",

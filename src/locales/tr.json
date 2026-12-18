@@ -5641,6 +5641,7 @@
   "settings.people.activityIn": "Etkinlik Veriler bölümünde.",
   "settings.people.members": "Üyeler",
   "linkedAgents.title": "Bağlı ajanlar",
+  "settings.storage.title": "Botların kullandığı alan",
   "settings.place.alwaysOn": "Her zaman açık",
   "settings.place.botsMany": "{count} bot",
   "settings.place.botsNone": "Henüz bot yok",

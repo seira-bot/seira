@@ -3779,6 +3779,7 @@
   "settings.people.activityIn": "Активність — у розділі «Дані».",
   "settings.people.members": "Учасники",
   "linkedAgents.title": "Пов’язані агенти",
+  "settings.storage.title": "Місце, зайняте ботами",
   "settings.place.alwaysOn": "Завжди увімкнений",
   "settings.place.botsMany": "Ботів: {count}",
   "settings.place.botsNone": "Ботів поки немає",
