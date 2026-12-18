@@ -1,6 +1,7 @@
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import { admit } from "../admission.ts";
 import { engineMemory, memoryStopped } from "../engine-memory.ts";
+import { clearAutoRetryPending, markAutoRetryPending } from "./auto-retry-pending.ts";
 import { outOfProcesses } from "../process-shortage.ts";
 import {
   AUTO_RETRY_LEAD, ChiefIncidentBudget, chiefForBot, INCIDENTS_THREAD_TITLE, OLD_INCIDENTS_THREAD_TITLE, IncidentLedger, incidentChip, incidentContext, incidentText, RETRY_BLOCKED, RETRY_LEAD,
@@ -271,11 +272,14 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     if (answered.startsWith(AUTO_RETRY_LEAD)) return report({ retried: true });
     if (input.kind !== "failed" || answered.startsWith(RETRY_LEAD) || !count.mayRetry || !retriesTeammateThread(input.detail, input.facts)) return report();
     const failedAt = Date.now();
+    markAutoRetryPending(threadId);
     schedule(() => {
-      if (!store.bot(bot.id) || !store.taskByThread(bot.id, threadId)) return;
-      if (store.activePath(threadId).some((line) => line.role === "user" && line.at > failedAt)) return report({ notRetried: "someone wrote in that thread since" });
+      const settled = () => clearAutoRetryPending(threadId);
+      if (!store.bot(bot.id) || !store.taskByThread(bot.id, threadId)) return settled();
+      if (store.activePath(threadId).some((line) => line.role === "user" && line.at > failedAt)) { settled(); return report({ notRetried: "someone wrote in that thread since" }); }
       retryThread({ chief, bot, threadId, unattended: true, automatic: true })
-        .catch((error) => report({ notRetried: `its retry could not start (${error instanceof Error ? error.message : String(error)})` }));
+        .catch((error) => report({ notRetried: `its retry could not start (${error instanceof Error ? error.message : String(error)})` }))
+        .finally(settled);
     });
   }
 

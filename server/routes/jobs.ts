@@ -5,6 +5,7 @@ import type { Viewer, VisibleSet } from "../bot-visibility.ts";
 import { queuedChannelSends } from "../channel-queue.ts";
 import type { Coordinator } from "../coordinator.ts";
 import { jobView, type ConversationState, type JobScope, type JobView } from "../job-view.ts";
+import { autoRetryPending } from "../host/auto-retry-pending.ts";
 import { hasQueuedSteeredMessages } from "../steer-queue.ts";
 import type { Store } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -36,7 +37,7 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
       const task = store.taskByThread(bot.id, threadId);
       return {
         kind: "bot", busy: task?.busy === true || task?.activity === "working" || task?.activity === "parked.computer",
-        ...(task?.activity ? { activity: task.activity } : {}), queued: hasQueuedSteeredMessages(bot.id, threadId) ? 1 : 0,
+        ...(task?.activity ? { activity: task.activity } : {}), queued: hasQueuedSteeredMessages(bot.id, threadId) || autoRetryPending(threadId) ? 1 : 0,
       };
     }
     const group = store.groupByThread(threadId);
