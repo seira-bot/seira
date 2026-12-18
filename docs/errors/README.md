@@ -4,7 +4,8 @@
 
 When the Seira server refuses or fails a request, its reply carries a code such as `SEI-AUTH-104` in the
 `errorCode` field, next to the message. The code stays the same in every language and in every release, so you can
-search for it, quote it in a bug report, or look it up here.
+search for it, quote it in a bug report, or look it up here. `seira explain SEI-AUTH-111` prints the same
+explanation without a server.
 
 ## Reading a code
 

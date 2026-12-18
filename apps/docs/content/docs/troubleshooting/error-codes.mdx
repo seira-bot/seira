@@ -7,6 +7,7 @@ description: Look up a SEI- error code to see which part of Seira refused, who c
 
 When the Seira server refuses or fails a request, its reply carries a code such as `SEI-AUTH-111` next to the message.
 The code stays the same in every language and in every release, so you can search for it here or quote it in a bug report.
+In a terminal, `seira explain SEI-AUTH-111` prints the same explanation, with no server running.
 
 `SEI-<AREA>-<NNN>`: `AREA` is the part of Seira that refused, and the first digit of `NNN` says who can fix it.
 
