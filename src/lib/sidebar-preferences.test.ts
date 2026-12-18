@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  BOT_DOCK_CHOICE_KEY,
   BOT_DOCK_KEY,
   PINNED_CIRCLES_KEY,
   PINNED_CIRCLE_ORDER_KEY,
@@ -18,6 +19,7 @@ import {
   SIMPLE_SIDEBAR_WIDTH_KEY,
   clampSidebarWidth,
   loadBotDock,
+  loadBotDockChoice,
   loadPinnedCircles,
   loadPinnedCircleOrder,
   loadGroupByDepartment,
@@ -30,6 +32,7 @@ import {
   loadSidebarToolsLayout,
   loadSidebarWidth,
   parseBotDock,
+  parseBotDockChoice,
   parsePinnedCircles,
   parseGroupByDepartment,
   parseUniversalPins,
@@ -38,6 +41,7 @@ import {
   parseSidebarToolsLayout,
   saveCollapsedSections,
   saveBotDock,
+  setBotDockChoice,
   savePinnedCircles,
   setPinnedCircleOrder,
   saveGroupByDepartment,
@@ -225,6 +229,22 @@ describe("bot dock preference", () => {
     expect(loadBotDock(null)).toBe(false);
     expect(() => saveBotDock(true, { setItem: () => { throw new Error("blocked"); } })).not.toThrow();
     expect(() => saveBotDock(true, null)).not.toThrow();
+  });
+});
+
+describe("bot dock choice", () => {
+  it("keeps the added and removed bots, drops malformed entries, and survives blocked storage", () => {
+    expect(parseBotDockChoice(JSON.stringify({ added: ["a", "a", 3, ""], removed: ["b"] }))).toEqual({ added: ["a"], removed: ["b"] });
+    expect(parseBotDockChoice("nope")).toEqual({ added: [], removed: [] });
+    expect(parseBotDockChoice(JSON.stringify(["a"]))).toEqual({ added: [], removed: [] });
+    expect(parseBotDockChoice(null)).toEqual({ added: [], removed: [] });
+    expect(loadBotDockChoice({ getItem: () => { throw new Error("blocked"); } })).toEqual({ added: [], removed: [] });
+
+    const setItem = vi.fn();
+    setBotDockChoice({ added: ["c", "c"], removed: ["a"] }, { setItem });
+    expect(setItem).toHaveBeenCalledWith(BOT_DOCK_CHOICE_KEY, JSON.stringify({ added: ["c"], removed: ["a"] }));
+    expect(() => setBotDockChoice({ added: ["d"], removed: [] }, { setItem: () => { throw new Error("blocked"); } })).not.toThrow();
+    expect(loadBotDockChoice()).toEqual({ added: ["d"], removed: [] });
   });
 });
 

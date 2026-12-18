@@ -12490,6 +12490,8 @@
   "botDock.aria": "Pinned bots",
   "botDock.hide": "Hide pinned bots",
   "botDock.hideHint": "Hide pinned bots. Turn them on again in Settings → Appearance.",
+  "botDock.choose": "Choose bots",
+  "botDock.chooseHint": "Choose the bots in this strip. Your pins in the sidebar stay as they are.",
   "settings.toolCalls.short": "Show each tool a bot runs in the chat. Errors always show.",
   "webPanels.settings.short": "Keep a few web pages, like a local dashboard, one click away in the sidebar.",
   "webPanels.settings.addPage": "Add page",
