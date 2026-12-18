@@ -1,5 +1,6 @@
 // Resolve spawned proxies only here: esbuild inlines modules into entry bundles, so a relative path must be anchored at the server root.
-import { existsSync, readlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readlinkSync, realpathSync } from "node:fs";
 import { dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,22 +45,81 @@ export function aliasTarget(path: string): string | null {
   }
 }
 
+const shortDirCache = new Map<string, string>();
+const WINDOWS_SHORT_PATH_SCRIPT =
+  "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:SEIRA_SHORT_PATH).ShortPath";
+
+function sameWinPath(left: string, right: string): boolean {
+  return win32.normalize(left).toLowerCase() === win32.normalize(right).toLowerCase();
+}
+
+/** Windows 8.3 short path for an existing folder, or null when unavailable. Cached per folder so each MCP descriptor in
+ * a turn does not spawn PowerShell again; the alias target itself is still verified fresh on every ownNode() call. */
+export function windowsShortPath(dir: string): string | null {
+  if (process.platform !== "win32" || !dir) return null;
+  const key = win32.normalize(dir);
+  const cached = shortDirCache.get(key);
+  if (cached !== undefined) return cached;
+  if (!existsSync(key)) return null;
+  try {
+    const out = execFileSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_SHORT_PATH_SCRIPT],
+      {
+        env: { ...process.env, SEIRA_SHORT_PATH: key },
+        encoding: "utf8",
+        timeout: 5_000,
+        windowsHide: true,
+      },
+    ).trim();
+    if (!out || /\s/.test(out)) return null;
+    if (!sameWinPath(realpathSync.native(out), realpathSync.native(key))) return null;
+    if (shortDirCache.size >= 32) shortDirCache.clear();
+    shortDirCache.set(key, out);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 function storeAlias(execPath: string, env: NodeJS.ProcessEnv): string | null {
   const folder = STORE_PACKAGE_FOLDER.exec(execPath);
   const localAppData = env.LOCALAPPDATA;
   return folder && localAppData ? win32.join(localAppData, "Microsoft", "WindowsApps", `${folder[1]}_${folder[2]}`, STORE_ALIAS) : null;
 }
 
+function shortStoreAlias(execPath: string, env: NodeJS.ProcessEnv, shortPath: (path: string) => string | null): string | null {
+  const folder = STORE_PACKAGE_FOLDER.exec(execPath);
+  const localAppData = env.LOCALAPPDATA;
+  if (!folder || !localAppData || !/\s/.test(localAppData)) return null;
+  const shortLocalAppData = shortPath(localAppData);
+  if (!shortLocalAppData || /\s/.test(shortLocalAppData)) return null;
+  return win32.join(shortLocalAppData, "Microsoft", "WindowsApps", `${folder[1]}_${folder[2]}`, STORE_ALIAS);
+}
+
 /** The program that runs Seira's scripts for another program, such as an agent engine. On Windows 10 a program outside a
  * Microsoft Store package cannot start the package's executable by its full path under WindowsApps (ERROR_ACCESS_DENIED,
  * which Node and Bun report as EPERM). The app execution alias starts it from anywhere. Windows keeps the alias of each
  * package in a folder named after its package family, also when the person turns the alias off in Settings.
+ * When the user profile path contains spaces, spawning the app execution alias can split argv[0] at the space, so the
+ * space-containing LOCALAPPDATA prefix is shortened to its Windows 8.3 path while keeping `\WindowsApps\...` intact.
  * Security: the user can write to that folder, so the alias is used only when it leads to this executable. Each call reads
  * the alias again; call it for each launch configuration and never keep the result. */
-export function ownNode(execPath: string = process.execPath, env: NodeJS.ProcessEnv = process.env, target: (path: string) => string | null = aliasTarget): string {
+export function ownNode(
+  execPath: string = process.execPath,
+  env: NodeJS.ProcessEnv = process.env,
+  target: (path: string) => string | null = aliasTarget,
+  shortPath: (path: string) => string | null = windowsShortPath,
+): string {
   const alias = storeAlias(execPath, env);
-  const leadsTo = alias && target(alias);
-  return alias && leadsTo && win32.normalize(leadsTo).toLowerCase() === win32.normalize(execPath).toLowerCase() ? alias : execPath;
+  if (!alias) return execPath;
+  if (/\s/.test(alias)) {
+    const shortened = shortStoreAlias(execPath, env, shortPath);
+    const shortLeadsTo = shortened && target(shortened);
+    if (shortened && shortLeadsTo && sameWinPath(shortLeadsTo, execPath)) return shortened;
+  }
+  const leadsTo = target(alias);
+  return leadsTo && sameWinPath(leadsTo, execPath) ? alias : execPath;
 }
 
 /** Whether a program is the executable or the app execution alias of Seira's own Microsoft Store package. A program of
@@ -69,6 +129,19 @@ export function inStorePackage(command: string): boolean {
 }
 
 /** A command that runs one of Seira's scripts. */
-export function isOwnNode(command: string, execPath: string = process.execPath, env: NodeJS.ProcessEnv = process.env): boolean {
-  return command === execPath || command === storeAlias(execPath, env);
+export function isOwnNode(
+  command: string,
+  execPath: string = process.execPath,
+  env: NodeJS.ProcessEnv = process.env,
+  shortPath: (path: string) => string | null = windowsShortPath,
+): boolean {
+  if (command === execPath) return true;
+  const alias = storeAlias(execPath, env);
+  if (!alias) return false;
+  if (command === alias) return true;
+  if (/\s/.test(alias)) {
+    const shortened = shortStoreAlias(execPath, env, shortPath);
+    if (shortened && command === shortened) return true;
+  }
+  return false;
 }

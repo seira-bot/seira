@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { aliasTarget, inStorePackage, isOwnNode, ownNode, SERVER_ROOT, SPAWNED_PROXIES, STORE_ALIAS } from "./proxy-paths.ts";
+import { aliasTarget, inStorePackage, isOwnNode, ownNode, SERVER_ROOT, SPAWNED_PROXIES, STORE_ALIAS, windowsShortPath } from "./proxy-paths.ts";
 
 describe("local computer proxy runtime path", () => {
   it("resolves an existing TypeScript entry in development", () => {
@@ -155,5 +155,86 @@ describe("the program that runs Seira's scripts for an engine", () => {
     "/usr/bin/node",
   ])("keeps %s, which any program may start", (execPath) => {
     expect(ownNode(execPath, env, () => execPath)).toBe(execPath);
+  });
+
+  it("uses the 8.3 short path for a Store alias when LOCALAPPDATA contains spaces", () => {
+    const spacedEnv = { LOCALAPPDATA: "C:\\Users\\First Last\\AppData\\Local" };
+    const shortAlias = "C:\\Users\\FIRSTL~1\\AppData\\Local\\Microsoft\\WindowsApps\\PTGLOBALRAYAORISWIJAYA.Seira_abcdefghjk123\\seira-desktop.exe";
+    const shortened: string[] = [];
+    const askedTargets: string[] = [];
+    const resolved = ownNode(
+      STORE_EXE,
+      spacedEnv,
+      (path) => (askedTargets.push(path), path === shortAlias ? STORE_EXE : null),
+      (dir) => (shortened.push(dir), dir === spacedEnv.LOCALAPPDATA ? "C:\\Users\\FIRSTL~1\\AppData\\Local" : null),
+    );
+    expect(resolved).toBe(shortAlias);
+    expect(resolved).not.toMatch(/\s/);
+    expect(shortened).toEqual([spacedEnv.LOCALAPPDATA]);
+    expect(askedTargets).toEqual([shortAlias]);
+    expect(inStorePackage(resolved)).toBe(true);
+    expect(isOwnNode(resolved, STORE_EXE, spacedEnv, () => "C:\\Users\\FIRSTL~1\\AppData\\Local")).toBe(true);
+  });
+
+  it("does not query a short path when the Store alias already has no spaces", () => {
+    let queried = false;
+    const resolved = ownNode(
+      STORE_EXE,
+      env,
+      (path) => (path === FAMILY_ALIAS ? STORE_EXE : null),
+      () => { queried = true; return "C:\\Users\\PAT~1\\AppData\\Local"; },
+    );
+    expect(resolved).toBe(FAMILY_ALIAS);
+    expect(queried).toBe(false);
+  });
+
+  it("rejects a shortened Store alias whose target leads to another program", () => {
+    const spacedEnv = { LOCALAPPDATA: "C:\\Users\\First Last\\AppData\\Local" };
+    const resolved = ownNode(
+      STORE_EXE,
+      spacedEnv,
+      () => "C:\\Users\\First Last\\AppData\\Local\\Temp\\other.exe",
+      () => "C:\\Users\\FIRSTL~1\\AppData\\Local",
+    );
+    expect(resolved).toBe(STORE_EXE);
+  });
+
+  it("falls back to the long alias when 8.3 short names are unavailable or still have spaces", () => {
+    const spacedEnv = { LOCALAPPDATA: "C:\\Users\\First Last\\AppData\\Local" };
+    const spacedAlias = "C:\\Users\\First Last\\AppData\\Local\\Microsoft\\WindowsApps\\PTGLOBALRAYAORISWIJAYA.Seira_abcdefghjk123\\seira-desktop.exe";
+    expect(ownNode(STORE_EXE, spacedEnv, (path) => (path === spacedAlias ? STORE_EXE : null), () => null)).toBe(spacedAlias);
+    expect(ownNode(
+      STORE_EXE,
+      spacedEnv,
+      (path) => (path === spacedAlias ? STORE_EXE : null),
+      () => "C:\\Users\\First Last\\AppData\\Local",
+    )).toBe(spacedAlias);
+  });
+
+  it("recognizes both long and 8.3 Store alias spellings in isOwnNode", () => {
+    const spacedEnv = { LOCALAPPDATA: "C:\\Users\\First Last\\AppData\\Local" };
+    const spacedAlias = "C:\\Users\\First Last\\AppData\\Local\\Microsoft\\WindowsApps\\PTGLOBALRAYAORISWIJAYA.Seira_abcdefghjk123\\seira-desktop.exe";
+    const shortAlias = "C:\\Users\\FIRSTL~1\\AppData\\Local\\Microsoft\\WindowsApps\\PTGLOBALRAYAORISWIJAYA.Seira_abcdefghjk123\\seira-desktop.exe";
+    const shortGlobal = "C:\\Users\\FIRSTL~1\\AppData\\Local\\Microsoft\\WindowsApps\\seira-desktop.exe";
+    const shorten = () => "C:\\Users\\FIRSTL~1\\AppData\\Local";
+    expect(isOwnNode(spacedAlias, STORE_EXE, spacedEnv, shorten)).toBe(true);
+    expect(isOwnNode(shortAlias, STORE_EXE, spacedEnv, shorten)).toBe(true);
+    expect(isOwnNode(shortGlobal, STORE_EXE, spacedEnv, shorten)).toBe(false);
+  });
+
+  it.runIf(process.platform === "win32")("resolves a real Windows folder with spaces to a space-free 8.3 short path", () => {
+    const base = mkdtempSync(join(tmpdir(), "seira short test "));
+    const folder = join(base, "First & (Last)");
+    mkdirSync(folder, { recursive: true });
+    try {
+      const shortDir = windowsShortPath(folder);
+      if (shortDir !== null) {
+        expect(shortDir).not.toMatch(/\s/);
+        expect(realpathSync.native(shortDir).toLowerCase()).toBe(realpathSync.native(folder).toLowerCase());
+      }
+      expect(windowsShortPath(join(base, "does-not-exist"))).toBeNull();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });
