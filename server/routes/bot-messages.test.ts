@@ -18,6 +18,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
 import { _queuedCount, drainSteeredMessages, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
+import { forgetPresence, takeUnwatchedSend } from "../thread-presence.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages.ts";
@@ -470,6 +471,34 @@ describe("POST /api/bots/:id/messages and who typed it", () => {
   });
 });
 
+describe("POST /api/bots/:id/messages sent unwatched", () => {
+  afterEach(() => forgetPresence());
+
+  it("marks a script's send nobody watches, and only that one", async () => {
+    const { threadId, post, state } = await fixture();
+    expect((await post({ threadId, sendId: SEND, text: "Nightly report", unwatched: true })).status).toBe(202);
+    expect(takeUnwatchedSend(threadId, SEND)).toBe(true);
+    // the mark is used up by the turn it starts
+    expect(takeUnwatchedSend(threadId, SEND)).toBe(false);
+    expect((await post({ threadId, sendId: OTHER_SEND, text: "Typed in the app" })).status).toBe(202);
+    expect(takeUnwatchedSend(threadId, OTHER_SEND)).toBe(false);
+    // one with no send id gets one, so its turn can be known
+    expect((await post({ threadId, text: "No id", unwatched: true })).status).toBe(202);
+    const minted = state.accepted.at(-1)!.sendId;
+    expect(minted).toEqual(expect.any(String));
+    expect(takeUnwatchedSend(threadId, minted)).toBe(true);
+  });
+
+  it("refuses an unwatched flag that is not true or false, or on a press", async () => {
+    const { threadId, post, show, state } = await fixture();
+    expect((await post({ threadId, sendId: SEND, text: "Go", unwatched: "yes" })).status).toBe(400);
+    const pressed = await post({ threadId, sendId: SEND, unwatched: true, widgetAction: { messageId: show("routineForm"), ref: "confirm", values: {} } });
+    expect(pressed.status).toBe(400);
+    expect(state.accepted).toEqual([]);
+    expect(takeUnwatchedSend(threadId, SEND)).toBe(false);
+  });
+});
+
 describe("POST /api/bots/:id/messages with widgetAction", () => {
   it("lets the server answer a press on its own card with no turn, refuses it for someone else, and reads no widget in another bot's chat", async () => {
     const { store, threadId, state, post, show, sent } = await fixture();
@@ -568,8 +597,8 @@ describe("POST /api/bots/:id/messages with widgetAction", () => {
     const widgetAction = { messageId: widgetId, ref: "confirm" };
     const first = post({ threadId, sendId: SEND, widgetAction });
     await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
-    expect(await post({ threadId, sendId: OTHER_SEND, widgetAction })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent" } });
-    expect(await post({ threadId, widgetAction })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent" } });
+    expect(await post({ threadId, sendId: OTHER_SEND, widgetAction })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent", errorCode: "SEI-CHAT-109" } });
+    expect(await post({ threadId, widgetAction })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent", errorCode: "SEI-CHAT-109" } });
     expect(await post({ threadId, sendId: OTHER_SEND, widgetAction: { messageId: widgetId, ref: "cancel" } })).toMatchObject({ status: 409 });
     const same = post({ threadId, sendId: SEND, widgetAction });
     await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
@@ -750,7 +779,7 @@ describe("a typed answer to a card the server refuses", () => {
   it("returns the refusal with its language-pack key, like a pressed card's", async () => {
     const error = USER_ERROR["serverError.card.cloudOwnerOnly"];
     const { threadId, post, sent } = await fixture({ typedCardAnswer: async () => ({ status: 403, error }) });
-    expect(await post({ threadId, text: "allow" })).toEqual({ status: 403, body: { error, errorKey: "serverError.card.cloudOwnerOnly" } });
+    expect(await post({ threadId, text: "allow" })).toEqual({ status: 403, body: { error, errorKey: "serverError.card.cloudOwnerOnly", errorCode: "SEI-CHAT-136" } });
     expect(sent()).toEqual([]);
   });
 });

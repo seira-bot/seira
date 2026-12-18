@@ -29,9 +29,9 @@ describe("a department refusal the store words", () => {
     const missing = store.deleteSection("Nowhere")!;
     expect(storeRefusal(store.renameSection("Nowhere", "Elsewhere")!)).toEqual(storeRefusal(missing));
     const badName = store.renameSection("Delivery", "Bad\u0001name")!;
-    expect(storeRefusal(missing)).toEqual({ error: "No such department", errorKey: "serverError.department.notFound" });
+    expect(storeRefusal(missing)).toEqual({ error: "No such department", errorKey: "serverError.department.notFound", errorCode: "SEI-BOT-101" });
     expect(storeRefusal(badName)).toEqual({
-      error: "Department name must be 1 to 60 characters without control characters", errorKey: "serverError.department.nameRule",
+      error: "Department name must be 1 to 60 characters without control characters", errorKey: "serverError.department.nameRule", errorCode: "SEI-BOT-104",
     });
   });
 
@@ -282,7 +282,7 @@ describe("a paired administrator renames a department", () => {
     folders.set("Sales", limits);
     const before = store.sections;
     const write = vi.spyOn(folders, "rename").mockImplementation(() => { throw new Error("disk full"); });
-    expect(await rename("Revenue")).toMatchObject({ status: 403, body: { errorKey: "serverError.department.moveChangesFolders" } });
+    expect(await rename("Revenue")).toMatchObject({ status: 403, body: { errorKey: "serverError.department.moveChangesFolders", errorCode: "SEI-BOT-126" } });
     expect(write).not.toHaveBeenCalled();
     expect(renamed).not.toHaveBeenCalled();
     expect(store.sections).toEqual(before);
@@ -303,7 +303,7 @@ describe("a paired administrator renames a department", () => {
     const { bot, folders, rename } = fixture();
     folders.set("Old", { limited: false, folders: [{ path: "/srv/shared", write: true }] });
     for (const name of ["Old", "__proto__", "constructor"]) {
-      expect(await rename(name)).toMatchObject({ status: 403, body: { errorKey: "serverError.department.moveChangesFolders" } });
+      expect(await rename(name)).toMatchObject({ status: 403, body: { errorKey: "serverError.department.moveChangesFolders", errorCode: "SEI-BOT-126" } });
     }
     expect(bot.section).toBe("Sales");
   });
@@ -312,7 +312,7 @@ describe("a paired administrator renames a department", () => {
     const { store, bot, unseen, rename } = fixture();
     const other = store.createBot({ name: "Other", section: "Sales" });
     unseen.add(other.id);
-    const missing = { status: 404, body: { error: "No such department", errorKey: "serverError.department.notFound" } };
+    const missing = { status: 404, body: { error: "No such department", errorKey: "serverError.department.notFound", errorCode: "SEI-BOT-101" } };
     expect(await rename("Revenue")).toEqual(missing);
     unseen.clear();
     store.patchBot(other.id, { hidden: true });

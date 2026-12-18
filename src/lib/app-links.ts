@@ -7,6 +7,8 @@ export const HELP_CENTER_URL = DOCS_URL;
 export const APPROVAL_LEVELS_URL = `${APP_REPOSITORY}/blob/main/docs/approval-levels.md`;
 export const PASSKEY_HELP_URL = `${APP_REPOSITORY}/blob/main/apps/docs/content/docs/troubleshooting/google-sign-in-cloud-browser.mdx`;
 export const FEEDBACK_URL = `${APP_REPOSITORY}/issues`;
+/** Opens with nothing about the person or workspace in it: they write and post the idea on GitHub themselves. */
+export const FEATURE_REQUEST_URL = `${APP_REPOSITORY}/discussions/categories/ideas`;
 export const RELEASES_URL = `${APP_REPOSITORY}/releases`;
 const SITE = seiraOrigin(SEIRA_HOSTS.site);
 export const PRICING_URL = `${SITE}/#pricing`;

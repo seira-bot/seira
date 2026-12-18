@@ -96,7 +96,7 @@ import { attentionHasRunningWork, attentionJumpActions, attentionUnpinAction, cr
 import { SidebarNoBots, SidebarSectionTiles, SidebarTileGrid } from "./SidebarTiles";
 import { BotContextMenu } from "./SidebarBotMenu";
 export { BotContextMenu };
-import { rowMark } from "./SidebarBotMarkBadge";
+import { PanelRowStatus, rowMark } from "./SidebarBotMarkBadge";
 import { NewThreadWithItem } from "./SidebarNewThreadWith"; import { SidebarTrashItem } from "./SidebarTrashItem";
 import { AvatarActivityDot, AvatarCornerDot, RowStatusText, rowSelectedSurface, rowSurface } from "./SidebarRowMarkers";
 
@@ -223,9 +223,8 @@ export const GroupListItem = memo(function GroupListItem({
           {group.unread && <span data-testid="unread-dot" title={t("task.unread")} className="size-2 shrink-0 rounded-full bg-accent" />}
         </div>}
       </div>)}
-      {density === "icons" && group.unread && (
-        <span className={cn("absolute size-2 rounded-full border border-panel bg-accent", railTile ? "right-1 top-1" : "bottom-1.5 right-1.5")} />
-      )}
+      {density === "icons" && group.unread && <span className={cn("absolute size-2 rounded-full border border-panel bg-accent", railTile ? "right-1 top-1" : "bottom-1.5 right-1.5")} />}
+      {panel && <PanelRowStatus owner={group} />}
     </button>
     {!group.dm && density !== "icons" && hasThreadList && <button type="button" aria-label={t(expanded ? "task.collapseNamed" : "task.expandNamed", { name: group.name })} aria-expanded={expanded}
       onClick={() => setThreadsOpen((open) => !open)} className="absolute left-0.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-ink-secondary outline-none hover:text-ink focus-visible:ring-1 focus-visible:ring-accent/60">
@@ -749,7 +748,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   const { waiting, working, failed, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued, visible);
   const { unread, noticing } = useBotUnread(bot);
   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
-  const mark = rowMark({ bot, onScreen: selected, showThreads, dispatch, dot: simpleRow && (unread || waiting), waiting, enabled: !iconOnly });
+  const mark = rowMark({ bot, onScreen: selected, showThreads, dispatch, dot: simpleRow && (unread || waiting), waiting, enabled: !iconOnly && !panel });
   const body = (
     <>
       <span className={cn("relative flex shrink-0", simpleRow && "-m-[3px]")} title={iconOnly || quiet ? undefined : [bot.name, ...details].join(" · ")}>
@@ -835,7 +834,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
             </span>
           )}
           {expanded && unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
-          {mark.slot}
+          {panel ? <PanelRowStatus owner={bot} /> : mark.slot}
         </div>
         {(!expanded || deleting) && <BotRowPreview bot={bot} visible={visible} instances={instances} last={last} advanced={advanced} advRow={advRow} simpleRow={simpleRow} deleting={Boolean(deleting)} working={working} waiting={waiting} teammateWait={teammateWait} queued={queued} failed={failed} unread={unread} />}
         {(simpleRow || advRow) && <RowStatusText working={working} failed={failed} unread={unread} />}

@@ -1210,6 +1210,32 @@ describe("a fence's wrap directive", () => {
   });
 });
 
+describe("a JSONC fence", () => {
+  it("is labeled JSONC and saves its text unchanged as snippet.jsonc", async () => {
+    const code = '{\n  // Keep this comment\n  "ok": true\n}';
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:snippet");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    let saved = "";
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved = this.download; });
+    try {
+      await act(async () => root.render(createElement(ChatMarkdown, { text: `\`\`\`jsonc\n${code}\n\`\`\`` })));
+      expect(host.querySelector('[data-look="code-block"] span[title]')?.textContent).toBe("JSONC");
+      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Download snippet as file"]')!.click());
+      expect(saved).toBe("snippet.jsonc");
+      expect(await (create.mock.calls[0]![0] as Blob).text()).toBe(code);
+    } finally {
+      click.mockRestore();
+      create.mockRestore();
+      revoke.mockRestore();
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+});
+
 describe("bidi: message content carries its own direction", () => {
   const ARABIC = "مرحبا بالعالم";
 

@@ -1,3 +1,4 @@
+import { ERROR_CODE_BY_KEY, type ErrorCode } from "../shared/error-codes.ts";
 import { PAIRING_INPUT_PROBLEM_TEXT } from "../shared/pairing-code.ts";
 import { redactParams } from "../shared/redact.ts";
 import { formatServerText, type ServerErrorBody, type ServerTextParams } from "../shared/server-text.ts";
@@ -245,12 +246,19 @@ export const USER_ERROR = {
 
 export type UserErrorKey = keyof typeof USER_ERROR;
 
-export type UserError = { error: string; errorKey: UserErrorKey; errorParams?: ServerTextParams };
+const USER_ERROR_CODE: Readonly<Record<UserErrorKey, ErrorCode>> = ERROR_CODE_BY_KEY;
+
+export type UserError = { error: string; errorKey: UserErrorKey; errorCode: ErrorCode; errorParams?: ServerTextParams };
 
 /** Security invariant: params are scrubbed like the English they fill, so a secret survives in neither. */
 export function userError(key: UserErrorKey, params?: ServerTextParams): UserError {
   const safe = params && redactParams(params);
-  return { error: formatServerText(USER_ERROR[key], safe), errorKey: key, ...(safe ? { errorParams: safe } : {}) };
+  return {
+    error: formatServerText(USER_ERROR[key], safe),
+    errorKey: key,
+    errorCode: USER_ERROR_CODE[key],
+    ...(safe ? { errorParams: safe } : {}),
+  };
 }
 
 export function userErrorThrown(key: UserErrorKey, params?: ServerTextParams): Error {
@@ -258,12 +266,12 @@ export function userErrorThrown(key: UserErrorKey, params?: ServerTextParams): E
   return Object.assign(unstatused(new PublicError(error)), fields);
 }
 
-export function userErrorFields(value: unknown): Pick<ServerErrorBody, "errorKey" | "errorParams"> {
+export function userErrorFields(value: unknown): Pick<ServerErrorBody, "errorKey" | "errorCode" | "errorParams"> {
   const { errorKey, errorParams } = Object(value) as { errorKey?: unknown; errorParams?: unknown };
   if (typeof errorKey !== "string" || !Object.hasOwn(USER_ERROR, errorKey)) return {};
   const params = errorParams && typeof errorParams === "object" && !Array.isArray(errorParams)
     ? redactParams(errorParams as ServerTextParams) : undefined;
-  return { errorKey, ...(params ? { errorParams: params } : {}) };
+  return { errorKey, errorCode: USER_ERROR_CODE[errorKey as UserErrorKey], ...(params ? { errorParams: params } : {}) };
 }
 
 /** A refusal another module words in English, with its language-pack key when it is one of these lines word for word. */

@@ -58,6 +58,13 @@ describe("roomRespondersForComposer", () => {
     );
   });
 
+  it("reads @room and @all as @everyone, as the server does", () => {
+    const mentionsOnly = { defaultResponder: { kind: "mentions" } } as const;
+    expect(roomRouteForComposer("@room hi", members, mentionsOnly)).toEqual({ responders: members, ambiguous: false });
+    expect(roomRespondersForComposer("@all hi", members, mentionsOnly)).toEqual(members);
+    expect(roomRespondersForComposer("@roomy hi", members, mentionsOnly)).toEqual([]);
+  });
+
   it("applies the shared mention boundaries to everyone", () => {
     const mentionsOnly = { defaultResponder: { kind: "mentions" } } as const;
     expect(roomRespondersForComposer("**@EVERYONE** hello", members, mentionsOnly)).toEqual(members);

@@ -134,3 +134,18 @@ it("removes copied history when registering the fork fails", async () => {
   expect(readMessage(importedThreadId, anchor.id)).toBeNull();
   expect(store.taskByThread(bot.id, importedThreadId)).toBeUndefined();
 });
+
+it("names a fork New fork until the first message sent in it", async () => {
+  const store = await freshStore();
+  const bot = store.createBot();
+  const room = store.createGroup("Review", [bot.id]);
+  const answer = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "A long answer the fork starts from" });
+  const anchor = store.appendMessage(room.threadId, { role: "user", kind: "text", text: "Review this" });
+  const fork = store.forkTask(bot.id, bot.threadId, answer.id)!;
+  const roomFork = store.forkGroupTask(room.id, room.threadId, anchor.id)!;
+  expect([fork.title, roomFork.title]).toEqual(["New fork", "New fork"]);
+
+  expect(store.titleTaskFromFirstMessage(bot.id, "Try the other library", fork.threadId)?.title).toBe("Try the other library");
+  expect(store.titleGroupTaskFromFirstMessage(room.id, "Check the tests too", roomFork.threadId)?.title).toBe("Check the tests too");
+  expect(store.titleTaskFromFirstMessage(bot.id, "A later message", fork.threadId)).toBeNull();
+});

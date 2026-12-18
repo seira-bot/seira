@@ -158,7 +158,7 @@ it("rerenders an engine-check timeout and setup/approval refusals from the store
     const refusal = userError(key);
     expect(serverErrorText(refusal, refusal.error)).not.toBe(refusal.error);
     setLocale("en");
-    expect(serverErrorText(refusal, refusal.error)).toBe(refusal.error);
+    expect(serverErrorText(refusal, refusal.error)).toBe(`${refusal.error} (${refusal.errorCode})`);
     setLocale("pt-br");
   }
 });

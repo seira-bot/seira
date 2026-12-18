@@ -13,6 +13,7 @@ import {
   shellQuote,
   stagedInstallFile,
   STORE_PACKAGE_TYPES,
+  storePage,
   windowsPackageType,
 } from "./package-install-command.mjs";
 
@@ -200,6 +201,11 @@ test("only the store package types leave updates to the store", () => {
   assert.equal(managedByStore("msix"), true);
   assert.equal(managedByStore("flatpak"), true);
   for (const type of ["deb", "rpm", "pacman", "AppImage", null, undefined]) assert.equal(managedByStore(type), false);
+});
+
+test("only a Microsoft Store package opens its store page from the app", () => {
+  assert.equal(storePage("msix"), "ms-windows-store://pdp/?ProductId=9MVFVK4VTFDH");
+  for (const type of ["snap", "flatpak", "deb", "rpm", "pacman", "AppImage", null, undefined]) assert.equal(storePage(type), null);
 });
 
 test("a Windows package is MSIX only when Electron says it runs from the Store", () => {

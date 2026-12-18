@@ -298,6 +298,9 @@ Debian 13 and Fedora), SELinux hosts and ARM64 have not been tried.
 
 ## Troubleshooting
 
+A refusal from the server carries an error code such as `SEI-AUTH-111`. Look it up in [Error codes](errors/README.md): the
+area says which part of Seira refused, and the first digit says who can fix it.
+
 | You see | It means | Do this |
 |---|---|---|
 | "That's a pairing code. Also enter the server's address, like http://192.168.1.20:8799." | A code went into the address field. | Type the server's address in the first field; the code moves to its own field. |
@@ -486,6 +489,14 @@ your original tab open until the new one works. The setting does not change
 `SEIRA_WEBHOOK_PUBLIC_URL`, existing webhook URLs, or the desktop companion's
 managed connection. This feature is for self-hosted servers, not the desktop
 app's managed phone endpoint.
+
+## Linking to a server of another owner
+
+An admin can link this server to a Seira server of another owner, so that bots
+on each side hand work to the bots the other side exposes. The server that makes
+the invite needs a secure public address (above). [Linked servers](linked-servers.md)
+covers the invite, the exposed bots, the approval cap, the limits, the record and
+how to remove a link.
 
 ## Docker (with HTTPS on your own domain)
 

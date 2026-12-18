@@ -22,7 +22,7 @@ import {
   updateLabel,
   updatePhase,
 } from "./SidebarProfileMenu";
-import { DOCS_URL, FEEDBACK_URL, HELP_CENTER_URL, platformLabel } from "@/lib/app-links";
+import { DOCS_URL, FEATURE_REQUEST_URL, FEEDBACK_URL, HELP_CENTER_URL, platformLabel } from "@/lib/app-links";
 import { profileForSession } from "@/lib/session";
 import {
   cloudPhoneDestination,
@@ -183,6 +183,10 @@ describe("outward links", () => {
   it("sends Send Feedback to the issue tracker", () => {
     expect(FEEDBACK_URL).toBe("https://github.com/seira-bot/seira/issues");
   });
+
+  it("sends Request a feature to the Discussions Ideas page the phone apps open, with nothing about the person in it", () => {
+    expect(FEATURE_REQUEST_URL).toBe("https://github.com/seira-bot/seira/discussions/categories/ideas");
+  });
 });
 
 describe("the Phone & devices row", () => {
@@ -340,6 +344,19 @@ describe("Announcements in the profile menu", () => {
       announcements: { unread: false, active: true, onSelect: noop } });
     expect(simple.map((item) => item.key)).toEqual(["account", "phone-devices", "settings", "automations", "team-map", "plan", "announcements", "support"]);
     expect(simple.find((item) => item.key === "announcements")).toMatchObject({ attention: false, active: true, separatorBefore: true });
+  });
+
+  it("puts Request a feature right after Announcements, in Simple and in Advanced", () => {
+    const request = vi.fn();
+    const announcements = { unread: false, active: false, onSelect: noop };
+    const advanced = build({ announcements, onRequestFeature: request });
+    expect(advanced.map((item) => item.key)).toEqual(["account", "phone-devices", "settings", "plan", "announcements", "request-feature", "support"]);
+    expect(advanced.find((item) => item.key === "request-feature")).toMatchObject({ label: "Request a feature" });
+    advanced.find((item) => item.key === "request-feature")!.onSelect();
+    expect(request).toHaveBeenCalledOnce();
+    const simple = build({ simple: { tools: toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onTeamMap: noop }) }, announcements, onRequestFeature: noop });
+    expect(simple.map((item) => item.key)).toEqual(["account", "phone-devices", "settings", "automations", "team-map", "plan", "announcements", "request-feature", "support"]);
+    expect(build({ onRequestFeature: noop }).find((item) => item.key === "support")!.submenu!.map((item) => item.key)).toContain("feedback");
   });
 
   it("raises the avatar's dot red, and names it on the button, while an announcement is new", () => {

@@ -187,4 +187,14 @@ describe("getSnippetFileName", () => {
     expect(getSnippetFileName("dockerfile")).toBe("dockerfile");
     expect(getSnippetFileName("makefile")).toBe("makefile");
   });
+
+  it.each([
+    ["json", "JSON", "snippet.json"],
+    ["jsonc", "JSONC", "snippet.jsonc"],
+    ["JSONC", "JSONC", "snippet.jsonc"],
+    ["json5", "JSON5", "snippet.json5"],
+  ])("keeps %s apart from the other JSON dialects", (lang, label, filename) => {
+    expect(getLanguageDisplayName(lang)).toBe(label);
+    expect(getSnippetFileName(lang)).toBe(filename);
+  });
 });

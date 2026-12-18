@@ -52,15 +52,6 @@ export function createOwnThreads(deps: {
     approvalFor(bot: BotRecord, selection: ModelSelection): "ask" | undefined {
       return modelSwitchNeedsAsk(approvalModeFor(bot), deps.registry.cliTarget(bot.modelSelection.instanceId)?.driverKind, deps.registry.cliTarget(selection.instanceId)?.driverKind) ? "ask" : undefined;
     },
-    inherited(botId: string, parentThreadId: string): { modelSelection?: ModelSelection; approvalMode?: "ask" } {
-      const bot = store.bot(botId);
-      const modelSelection = bot && store.taskByThread(bot.id, parentThreadId)?.modelSelection;
-      if (!bot || !modelSelection) return {};
-      const needsAsk = modelSwitchNeedsAsk(approvalModeFor(bot),
-        deps.registry.cliTarget(bot.modelSelection.instanceId)?.driverKind,
-        deps.registry.cliTarget(modelSelection.instanceId)?.driverKind);
-      return { modelSelection, ...(needsAsk ? { approvalMode: "ask" as const } : {}) };
-    },
     name(requester: Omit<Placed, "threadId">, child: Placed): string | undefined {
       return own(requester, child) ? `#${store.taskByThread(child.botId, child.threadId)?.title ?? "Thread"}` : undefined;
     },

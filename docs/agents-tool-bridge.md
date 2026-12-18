@@ -38,6 +38,39 @@ read a shared prompt cache, those 13k tokens cost only about $0.003 a call. By o
 busy day, so the small-window case above is the reason to use it, not cost. These are 6 runs on one model, chosen as the bridge's
 worst case. Run the eval again before changing this.
 
+### Codex
+
+Codex hides the agents catalog by itself on most models, so the bridge
+saves nothing there. On a model with tool search in Codex's own model list,
+Codex sends the agents server as one deferred name and looks tools up when it
+needs them. On any other model it sends every tool in full on every call.
+`scripts/verify-codex-catalog.mjs` measures this with the installed Codex
+binary, a loopback Responses endpoint and the catalog goldens, without a
+login. It reports the bytes of agents tool definitions in the first request
+of a turn.
+
+On Codex 0.179.0 the three launch modes (ChatGPT plan, Direct API, own API
+key) gave the same numbers:
+
+| Model | Full catalog | Bridged |
+|---|---|---|
+| gpt-5.6-sol, gpt-5.5 (tool search in Codex's list) | 0 bytes, deferred | 0 bytes, deferred |
+| gpt-5.4, gpt-5.4-mini, or a model Codex does not list | 87,846 bytes | 20,527 bytes |
+
+- Codex 0.159.0, 0.165.0, 0.170.0 and 0.175.0 sent no agents definitions
+  for gpt-5.6-sol and gpt-5.5 either.
+- `features.tool_search=false`, which the ChatGPT plan and Direct API
+  launches pass, does not change this. Codex now ignores the flag.
+
+So the bridge stays off for Codex: on Seira's default Codex model it would
+change nothing. A Codex turn on a model outside Codex's list, which includes
+Direct API and Company engines that serve other models, still pays about 22k
+tokens a call for the catalog. Bridging those turns needs Codex's own
+configuration and hooks examined first (see "Which bots and engines get it").
+
+The probe does not cover a ChatGPT sign-in: Codex may then read its model list
+from the account, so an older model could have tool search there.
+
 ## Turning it on
 
 In `~/.seira/config.json`:

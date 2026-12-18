@@ -290,7 +290,7 @@ import { createRoomAccess, PRIVATE_CHAT_ROOM_WRITE } from "./host/room-access.ts
 import { outsideRoomNote, sentRow, teammateResultRow, WAIT_CARD_CLOSED_REASON } from "./host/handoff-sent.ts"; import { createHandoffFiles, handoffFilesSchema, inboxRead, turnsRunInOwnFolder } from "./host/handoff-files.ts";
 import { createWebhookRoomPost } from "./host/webhook-room-deps.ts";
 import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./host/room-jobs.ts";
-import { findActiveGroupTurn, markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
+import { findActiveGroupTurn, markGroupThreadUnreadAfterTurn, markRoomThreadUnread } from "./group-task-state.ts";
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
 import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestTypedLine, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLineLabels } from "./host/line-labels.ts";
@@ -348,7 +348,7 @@ import {
   workspaceDir,
   botSettingsFile,
 } from "./workspace.ts";
-import { restorePrunedClones, startWorkspacePrune } from "./workspace-prune.ts";
+import { publicHttpsOrigin, restorePrunedClones, startWorkspacePrune } from "./workspace-prune.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -652,7 +652,7 @@ import { withScopeHint } from "./connector-scope-hint.ts";
 import { connectorFileDeps, connectorFileScope, prepareConnectorFiles, withMissingFileHint } from "./connector-files.ts";
 import { createConnectorCards } from "./host/connector-cards.ts";
 import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { createLateToolResults } from "./host/late-tool-results.ts"; import { internalBodyRefusal } from "./host/internal-body-ids.ts";
-import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
+import { onThreadSeen, personAsks as personAskAt, sawThread, takeUnwatchedSend } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
 import { PHONE_WIRE_NAMES, acceptsWireName, sentWireName } from "../electron/phone-wire-names.mjs";
 import { openSetupCode, takeSetupCode } from "./setup-code.ts";
 import { boardThreadsOf, createWhiteboards, dropWhiteboardsOf, endWhiteboardTurn } from "./host/whiteboard-wiring.ts";
@@ -7495,7 +7495,7 @@ async function beginTurn(
   if (opts?.trigger) turnTriggers.set(threadId, opts.trigger);
   if (!opts?.cardContinuation) {
     if (commsDepth === 0 && opts?.automationSource === undefined && !opts?.unattended && !userMessage.peerAsk) {
-      personAskAt.set(threadId, userMessage.at);
+      if (takeUnwatchedSend(threadId, userMessage.sendId ?? opts?.sendId)) personAskAt.setUnwatched(threadId, userMessage.at); else personAskAt.set(threadId, userMessage.at); // an unwatched send (seira run --json) is no sighting
       if (!userMessage.relayed) { store.setTaskAskedAt(bot.id, threadId, userMessage.at); if (opts?.ownerRows) briefing.ownerMessage(bot.id, threadId, userMessage.at, opts.ownerRows); }
       if (task.routineRunId) store.patchTask(bot.id, threadId, { routineRunId: undefined });
     } else {
@@ -7722,7 +7722,7 @@ async function beginTurn(
       const folders = worksInWorkspace ? taskFolders(bot, threadId, instance, memberConfined) : undefined;
       let restoreNote = "";
       if (folders) {
-        const failed = (await restorePrunedClones(folders.privateWorkspace)).failed;
+        const failed = (await restorePrunedClones(folders.privateWorkspace, publicHttpsOrigin({ signIn: mayUseGithubSignIn(bot.id, threadId) }))).failed;
         for (const failure of failed) console.warn(redactSecretsInText(`task workspace: could not restore ${failure.path}: ${failure.reason}`));
         if (failed.length) restoreNote = redactSecretsInText(`\nA clone in this task folder was removed earlier to free disk, and it could not be brought back: ${failed.map((failure) => `${failure.path} (${failure.reason})`).join("; ")}. The folder may be missing or incomplete. Tell the user, and clone the repository again from its origin if the task needs it.`);
       }
@@ -12387,6 +12387,12 @@ const internalToolRoutes = createInternalToolRoutes({ engineLimits: { instances:
 function liveSignedIn(auth: RequestAuth): boolean {
   return auth.kind !== "session" || sessions.isLive(auth.session.id);
 }
+/** Security: the server uses this computer's GitHub sign-in for a task folder only where the bot's own turns can use it:
+ * outside the bot box, and outside a conversation that a guest, a member or an API caller drives. */
+function mayUseGithubSignIn(botId: string, threadId: string): boolean {
+  return !botBox.boxesBot(botId) && !teamTurnsUnboxed(CLOUD_TEAM, botBox) && !memberTurns.driven(threadId) && !cloudGuestOpened(threadId)
+    && !cloudGuestDriven(threadId) && !botApiThread(threadId) && !proactive.fence.confines(threadId);
+}
 /** The conversation's private folder and the folder its work is pinned to, if any. A chat turn and a Live call both start here. */
 function taskFolders(bot: BotRecord, threadId: string, instance: { instanceId: string; driverKind: string }, memberConfined = false): { privateWorkspace: string; pinnedCwd: string | null } {
   const privateWorkspace = ensureTaskWorkspaceWithSkills(bot.id, threadId, skillsHost.turnImports(bot, threadId, instance));
@@ -13696,7 +13702,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             if (!room) {
               const opened = { botId: internalSender.id, name: internalSender.name, threadId: address.threadId, at: Date.now(), ...(lends ? { forOwner: true as const } : {}) }, startedFor = (created: { threadId: string }) => { threadStarters.set(created.threadId, opener); memberTurns.handedOn(address.threadId, created.threadId); };
               const task = continued ?? (fresh
-                ? store.createTask(target.botId, call.title ?? (call.message.replace(/\s+/g, " ").trim().slice(0, 60) || `From ${internalSender.name}`), false, call.projectId, opened, call.ownThread?.approvalMode, call.ownThread?.modelSelection, folder.cwd, startedFor)
+                ? store.createTask(target.botId, call.title ?? (call.message.replace(/\s+/g, " ").trim().slice(0, 60) || `From ${internalSender.name}`), false, call.projectId, opened, undefined, call.ownThread?.modelSelection, folder.cwd, startedFor)
                 : store.createTask(target.botId, `@${internalSender.name} · work`, false, undefined, { ...opened, kind: "work" }, undefined, undefined, folder.cwd, startedFor));
               if (!task) throw new Error("The recipient no longer exists");
               target.threadId = task.threadId;
@@ -13972,7 +13978,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         });
         internalCapability.roomPosts = (internalCapability.roomPosts ?? 0) + 1;
         detachParkedAudio?.();
-        if (!store.markGroupThreadUnread(room.id, room.threadId, true)) store.patchGroup(room.id, { unread: true });
+        markRoomThreadUnread(store, room.id, room.threadId);
         const chip: Omit<Message, "id" | "at"> = {
           role: "bot",
           kind: "activity",
@@ -14016,11 +14022,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const sourceTitle = owner.group ? owner.group.name : (store.taskByThread(from.id, fromThreadId)?.title ?? "");
         const picked = body.modelSelection === undefined ? null : checkedModelSelection(body.modelSelection, undefined, true); const refused = !picked ? null : target.id !== from.id ? "model_selection is only for threads on yourself" : !picked.ok ? picked.error : ownThreads.refusal(picked.selection, from); if (refused) return json(res, 400, { error: refused });
         if (target.id === from.id) { const selfRefused = selfThreadRefusal({ handoff: Boolean(internalCapability.roomHandoffId), requestLine: store.activePath(fromThreadId).findLast((line) => line.role === "user" && line.kind === "text") }); if (selfRefused) return json(res, 409, { error: selfRefused });
-          const inherited = picked?.ok ? { modelSelection: picked.selection, approvalMode: undefined } : ownThreads.inherited(from.id, fromThreadId);
+          const modelSelection = picked?.ok ? picked.selection : undefined;
           if (body.reportBack === true) { if (owner.group) return json(res, 400, { error: "report_back works only from your own conversation, not a room. Leave it out; the thread's result then stays in that thread." });
-            const result = await coordinateBots({ botIds: [from.id], message, rework: false, thread: "new", reply: "resume", consult: false, title, projectId, ownThread: inherited }), receipt = (result.body.receipts as PeerDeliveryReceipt[] | undefined)?.[0];
+            const result = await coordinateBots({ botIds: [from.id], message, rework: false, thread: "new", reply: "resume", consult: false, title, projectId, ownThread: { modelSelection } }), receipt = (result.body.receipts as PeerDeliveryReceipt[] | undefined)?.[0];
             return json(res, result.status === 200 ? 201 : result.status, { ...result.body, self: true, reportBack: true, title, botId: from.id, botName: from.name, threadId: receipt?.threadId, requestId: receipt?.requestId }); }
-          const task = store.createTask(from.id, title, false, projectId, { botId: from.id, name: from.name, at: Date.now() }, inherited.approvalMode, inherited.modelSelection, undefined,
+          const task = store.createTask(from.id, title, false, projectId, { botId: from.id, name: from.name, at: Date.now() }, undefined, modelSelection, undefined,
             (created) => { threadStarters.set(created.threadId, (CLOUD_TEAM ? teamConnections.handOnFor(internalCapability.threadId, internalCapability.generation) : null) ?? openerFrom(fromThreadId)); memberTurns.handedOn(fromThreadId, created.threadId); });
           if (!task) return json(res, 500, { error: "couldn't create that thread" });
           internalCapability.openedThreads += 1;
@@ -15154,7 +15160,7 @@ startWorkspacePrune({
     if (workspaceMaintenance.active || moveFreeze.frozen() || threadId === botMainThread(botId)) return null;
     const task = store.taskByThread(botId, threadId);
     if (!task) return null;
-    return { busy: threadBusy(botId, threadId), archived: task.archivedAt !== undefined, activityAt: task.updatedAt ?? task.createdAt };
+    return { busy: threadBusy(botId, threadId), archived: task.archivedAt !== undefined, activityAt: task.updatedAt ?? task.createdAt, signIn: mayUseGithubSignIn(botId, threadId) };
   },
 });
 workspaceAccess = createWorkspaceAccess({ sessions, cookieName: SESSION_COOKIE, closeSessionStreams });

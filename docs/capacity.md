@@ -64,9 +64,11 @@ Two runs on 1 vCPU measured the whole cost of one `seira run` job:
 | CPU for the whole job | about 78 s | about 96 s |
 
 The turn limit did not shorten the time after a job. A job from `seira run`,
-the app, the API or a chat channel counts as a person asking, so its engine
-stays loaded for 10 minutes. Only work that nobody watches closes after
-30 seconds (see [Turn limit](#turn-limit)). The job in the second run cost
+the app, the API or a chat channel counted as a person asking, so its engine
+stayed loaded for 10 minutes. Only work that nobody watches closes after
+30 seconds (see [Turn limit](#turn-limit)). Since then `seira run --json`
+sends its job as one nobody watches, so its engine closes 30 seconds after
+the job. The job in the second run cost
 more CPU. That is one sample, and the free model changes speed from minute to
 minute.
 
@@ -127,7 +129,9 @@ of turns at once is the smaller of:
 The turn limit also closes idle engines sooner: after 30 seconds for work
 nobody watches, such as a routine or a teammate's task. A conversation that a
 person used in the last 30 minutes keeps its engine for 10 minutes. A message
-from the app, a chat channel, the API or `seira run` counts as a person. Seira 0.1.196 and older turn
+from the app, a chat channel or the API counts as a person. `seira run --json`
+and `seira run --unwatched` do not: the engine closes 30 seconds after the job,
+unless someone opens the conversation. Seira 0.1.196 and older turn
 the limit on only in a container; set `SEIRA_TURNS_MAX_RUNNING=auto` to turn
 it on there.
 
@@ -168,6 +172,7 @@ it on there.
 - [#856](https://github.com/seira-bot/seira/issues/856): memory upkeep on
   OpenCode starts a new engine process and costs about as much CPU as the job
   it reads.
-- [#857](https://github.com/seira-bot/seira/issues/857): the engine of a
-  `seira run` or API job stays loaded for 10 minutes, also with the turn
-  limit on. `SEIRA_SESSION_IDLE_MS` shortens it for every conversation.
+- The engine of an API job, or of a `seira run` without `--json` or
+  `--unwatched`, stays loaded for 10 minutes, also with the turn limit on.
+  An API send can say `"unwatched": true` for the same effect as
+  `--unwatched`. `SEIRA_SESSION_IDLE_MS` shortens it for every conversation.

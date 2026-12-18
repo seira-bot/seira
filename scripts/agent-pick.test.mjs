@@ -589,6 +589,39 @@ describe("wipBlock", () => {
     expect(wipBlock(input({ prs, agentLogins: new Set([normalizeLogin("alice")]) }))).toMatch(/^queue limit: 10/);
   });
 
+  it("blocks an agent with 5 ready pull requests, and lets another agent claim below the queue limit", () => {
+    const ready = (count, login = "seira-lagus[bot]") => Array.from({ length: count }, (_, i) => pr(100 + i, login, [10 + i]));
+    expect(wipBlock(input({ prs: ready(4) }))).toBeNull();
+    expect(wipBlock(input({ prs: ready(5) }))).toBe("ready limit: seira-lagus already has 5 ready pull requests that wait for merge");
+    expect(wipBlock(input({ prs: [...ready(5), pr(200, "seira-lagus[bot]", [], { isDraft: true })] }))).toMatch(/^ready limit/);
+    expect(wipBlock(input({ prs: ready(5), issue: issue(50, ["P0"]) }))).toBeNull();
+    expect(wipBlock(input({ prs: ready(5), agent: "seira-m21" }))).toBeNull();
+    const others = Array.from({ length: 4 }, (_, i) => pr(300 + i, `bot-${i}`));
+    expect(wipBlock(input({ prs: [...ready(5), ...others], agent: "seira-m21" }))).toBeNull();
+    expect(wipBlock(input({ prs: [...ready(5), ...others, pr(310, "bot-x")], agent: "seira-m21" }))).toBe(
+      "queue limit: 10 agent pull requests wait for merge",
+    );
+  });
+
+  it("counts the ready pull requests of a .agent claim toward the ready limit of that agent", () => {
+    const user = (number, login, closes) => ({ number, isDraft: false, author: { login, __typename: "User" }, closes });
+    const claimsByIssue = new Map([1, 2, 3, 4, 5].map((number) => owned(number, "alice.agent")));
+    const prs = [1, 2, 3, 4, 5].map((number) => user(100 + number, "Alice", [number]));
+    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue, prs: prs.slice(0, 4) }))).toBeNull();
+    expect(wipBlock(input({ agent: "alice.agent", claimsByIssue, prs }))).toMatch(/^ready limit: alice.agent already has 5/);
+    expect(wipBlock(input({ agent: "seira-lagus", claimsByIssue, prs }))).toBeNull();
+  });
+
+  it("counts an issue again when its ready pull request goes back to a draft, and reports more than the limit", () => {
+    const claimsByIssue = new Map([1, 2, 3, 4, 5].map((number) => owned(number, "seira-lagus")));
+    const prs = (drafts) => [1, 2, 3].map((number) => pr(10 + number, "seira-lagus[bot]", [number], { isDraft: number <= drafts }));
+    expect(wipBlock(input({ claimsByIssue, prs: prs(0) }))).toBeNull();
+    expect(wipBlock(input({ claimsByIssue, prs: prs(1) }))).toBe("agent limit: seira-lagus already has 3 open items");
+    expect(wipBlock(input({ claimsByIssue, prs: prs(2) }))).toBe(
+      "agent limit: seira-lagus has 4 open items, more than the limit of 3",
+    );
+  });
+
   it("AC-12 blocks at 5 issues in progress in the same area", () => {
     const area = (number, extra = []) => issue(number, ["P1", "area: server", ...extra]);
     const issues = [
@@ -868,6 +901,14 @@ describe("claim", () => {
     const { code, out } = await run(["claim", "1", "--agent", "seira-lagus"], w);
     expect(code).toBe(1);
     expect(out[0]).toMatch(/^skip: #1: agent limit/);
+    expect(w.writes()).toEqual([]);
+  });
+  it("refuses a claim when the agent has 5 ready pull requests", async () => {
+    const prs = [2, 3, 4, 5, 6].map((number) => pr(100 + number, "seira-lagus[bot]", [number]));
+    const w = makeWorld({ issues: [issue(1, ["P1"])], prs });
+    const { code, out } = await run(["claim", "1", "--agent", "seira-lagus"], w);
+    expect(code).toBe(1);
+    expect(out[0]).toBe("skip: #1: ready limit: seira-lagus already has 5 ready pull requests that wait for merge");
     expect(w.writes()).toEqual([]);
   });
 });

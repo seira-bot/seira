@@ -13,6 +13,15 @@ function say(marker) {
   process.stdout.write(`${marker}\n`);
 }
 
+// The hand-off resolves once the terminal process spawns, not once it has run, so the receipt can come a moment later.
+async function appears(file, deadline = Date.now() + 10_000) {
+  while (!existsSync(file)) {
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return true;
+}
+
 async function main() {
   const { handOffDownloadedPackage } = await import("../updater.mjs");
   const { packageInstallCommand } = await import("../package-install-command.mjs");
@@ -40,7 +49,7 @@ async function main() {
     if (clipboard.readText() === expected) say("clipboard-holds-the-install-command");
     else say(`clipboard-mismatch:${JSON.stringify(clipboard.readText())}`);
 
-    if (existsSync(receipt)) say("terminal-really-launched");
+    if (await appears(receipt)) say("terminal-really-launched");
     if (result.terminalOpened === true) say("hand-off-reported-the-terminal");
     if (result.command === expected) say("hand-off-returned-the-command");
 

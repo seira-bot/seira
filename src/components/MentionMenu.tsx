@@ -15,15 +15,21 @@ import type { MenuMotion } from "./MenuMotion";
 import { PersonFace } from "./TeamOwner";
 import { ServiceIcon } from "./ServiceIcon";
 import { DEVS_TAG } from "../../shared/devs-mention";
+import { roomTagAt } from "../../shared/room-mentions";
 
 /** A connected app or an MCP server the bot of a direct chat can use. Tagging one only inserts its name. */
 export type MentionTool = { kind: "app" | "mcp"; slug: string; logo?: string | null; domain?: string | null; blurb?: string };
 
 /** One row of the @ list: a bot, a tool of that bot, a teammate on a Team Cloud, a whole team, everyone, or the Seira team (@devs). */
-export type MentionChoice = { id: string; name: string; bot?: Bot; tool?: MentionTool; person?: TeamPerson; team?: { count: number }; all?: { count: number }; devs?: true };
+export type MentionChoice = { id: string; name: string; bot?: Bot; tool?: MentionTool; person?: TeamPerson; team?: { count: number }; all?: { count: number }; devs?: true; aliases?: readonly string[] };
 
 /** The last row of every @ list: a message that tags it is a bug report the app sends to the Seira team. */
 export const DEVS_CHOICE: MentionChoice = { id: "__devs__", name: DEVS_TAG, devs: true };
+
+/** A room's first @ row: `@room` reaches every member, as `@everyone` and `@all` do. None when a member is named so. */
+export function roomChoices(memberNames: readonly string[]): MentionChoice[] {
+  return roomTagAt("room", memberNames) === undefined ? [] : [{ id: "__everyone__", name: "room", aliases: ["everyone", "all"] }];
+}
 
 /** The @ list's rows for a Team Cloud's teammates, after the bots. */
 export function teammateChoices(people: readonly TeamPerson[]): MentionChoice[] {

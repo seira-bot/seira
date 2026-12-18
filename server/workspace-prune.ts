@@ -10,6 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { writeFileAtomic } from "./atomic.ts";
 import { boxRefusal } from "./bot-box/egress-gate.ts";
 import { openGate, resolveTarget } from "./browser/egress/gate.ts";
+import { githubGitLogin, type GitLogin } from "./github-git-login.ts";
 import { createCacheRetention } from "./workspace-retention.ts";
 
 /** A thread folder is `<root>/<bot>/<thread>`: this returns `<root>`. */
@@ -62,6 +63,8 @@ const GIT_SAFE = [
   "-c", "core.alternateRefsCommand=true",
 ];
 const GIT_TIMEOUT_MS = 60_000;
+/** A restore brings back file contents too, which the check before the removal does not. */
+const RESTORE_TIMEOUT_MS = 180_000;
 const TRASH_PREFIX = ".seira-pruning-";
 
 const uses = new Map<string, number>();
@@ -77,6 +80,8 @@ export interface PruneThread {
   archived: boolean;
   /** Last activity in ms. null: age the clone by its own `.git` folder. */
   activityAt: number | null;
+  /** Security: true only when the thread's bot can itself use this computer's GitHub sign-in. */
+  signIn?: boolean;
 }
 
 export interface PruneDeps {
@@ -91,9 +96,10 @@ export interface PruneDeps {
   egress?: OpenEgress;
 }
 
-/** `git`: settings to put before the git command that contacts the origin. */
-export type OriginReach = { git: string[] } | { refused: "origin-not-https" | "origin-not-public" | "remote-unreachable" };
-export type OriginCheck = (origin: string) => Promise<OriginReach>;
+/** `git`: settings to put before the git command that contacts the origin. `env`: set when that command may sign in. */
+export type OriginReach = { git: string[]; env?: NodeJS.ProcessEnv } | { refused: "origin-not-https" | "origin-not-public" | "remote-unreachable" };
+/** `signIn`: whether git may use this computer's sign-in for the origin. */
+export type OriginCheck = (origin: string, signIn?: boolean) => Promise<OriginReach>;
 
 /** A way out for git that checks every connection when git makes it. */
 export interface OriginEgress {
@@ -120,10 +126,10 @@ function gitEnv(): NodeJS.ProcessEnv {
 
 /** `transport`: the one transport git may use, or "none". `GIT_ALLOW_PROTOCOL` overrides every git setting, so a local
  * command cannot reach the network (a submodule, a lazy fetch, a remote helper), whatever a setting says. */
-function git(cwd: string, args: string[], transport: "none" | "https" | "file" = "none"): Promise<string> {
+function git(cwd: string, args: string[], transport: "none" | "https" | "file" = "none", extraEnv: NodeJS.ProcessEnv = {}, timeout = GIT_TIMEOUT_MS): Promise<string> {
   return new Promise((done, fail) => {
-    const env = { ...gitEnv(), GIT_ALLOW_PROTOCOL: transport, GIT_CEILING_DIRECTORIES: dirname(resolve(cwd)) };
-    execFile("git", [...GIT_SAFE, ...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 2 ** 20, env }, (error, stdout) => {
+    const env = { ...extraEnv, ...gitEnv(), GIT_ALLOW_PROTOCOL: transport, GIT_CEILING_DIRECTORIES: dirname(resolve(cwd)) };
+    execFile("git", [...GIT_SAFE, ...args], { cwd, timeout, maxBuffer: 64 * 2 ** 20, env }, (error, stdout) => {
       if (error) fail(error); else done(stdout);
     });
   });
@@ -150,12 +156,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 export interface OriginCheckOptions {
   resolve?: (host: string) => Promise<string[]>;
+  /** The answer when a caller does not say whether git may sign in. Default: false. */
+  signIn?: boolean;
+  login?: (origin: string) => GitLogin | null;
 }
 
 /** Allows an https origin whose every address passes the bot box's egress rules. */
 export function publicHttpsOrigin(options: OriginCheckOptions = {}): OriginCheck {
-  const resolveHost = options.resolve ?? lookupAll;
-  return async (origin) => {
+  const resolveHost = options.resolve ?? lookupAll, loginFor = options.login ?? ((origin: string) => githubGitLogin(origin));
+  return async (origin, signIn = options.signIn ?? false) => {
     const groups = HTTPS_ORIGIN.exec(origin)?.groups;
     const port = Number(groups?.port ?? 443);
     if (!groups?.host || port < 1 || port > 65_535) return { refused: "origin-not-https" };
@@ -165,7 +174,8 @@ export function publicHttpsOrigin(options: OriginCheckOptions = {}): OriginCheck
     const addresses = literal !== null ? [literal] : await withTimeout(resolveHost(host), LOOKUP_TIMEOUT_MS).catch(() => []);
     if (!addresses.length) return { refused: "remote-unreachable" };
     if (await boxRefusal({ host, port }, addresses.map((address) => ({ address, family: isIP(address) })))) return { refused: "origin-not-public" };
-    return { git: HTTPS_ONLY };
+    const login = signIn ? loginFor(origin) : null;
+    return login ? { git: [...HTTPS_ONLY, ...login.git], env: login.env } : { git: HTTPS_ONLY };
   };
 }
 
@@ -197,7 +207,7 @@ export async function throughGate<T>(egress: OriginEgress, origin: string, run: 
 
 const CONFIG_ALLOWED: Array<RegExp> = [
   /^core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)$/,
-  /^remote\..+\.(url|fetch)$/,
+  /^remote\..+\.(url|fetch|promisor|partialclonefilter)$/,
   /^branch\..+\.(remote|merge|rebase)$/,
   /^user\.(name|email)$/,
 ];
@@ -215,7 +225,8 @@ async function assertConfig(clone: string, staging: string): Promise<string> {
   for (const entry of raw.split("\0").filter(Boolean)) {
     const split = entry.indexOf("\n"), key = split < 0 ? entry : entry.slice(0, split), value = split < 0 ? "" : entry.slice(split + 1);
     if (!CONFIG_ALLOWED.some((rule) => rule.test(key))) throw new Keep("clone-settings");
-    if (key === "core.repositoryformatversion" && value !== "0") throw new Keep("clone-settings");
+    // Format 1 only adds `extensions.*` settings, which the allowlist refuses. git writes it for a partial clone.
+    if (key === "core.repositoryformatversion" && value !== "0" && value !== "1") throw new Keep("clone-settings");
     if (key === "remote.origin.url") origins.push(value);
   }
   if (!origins.length) throw new Keep("no-origin");
@@ -359,26 +370,34 @@ async function withSnapshot<T>(clone: string, staging: string, strict: boolean, 
 const inSnapshot = (snap: Snapshot, args: string[]): Promise<string> => git(snap.gitDir, ["--git-dir", snap.gitDir, ...args]);
 /** A git command that also reads the clone's files, through the snapshot's folder and settings. */
 const onWorkTree = (snap: Snapshot, args: string[]): Promise<string> => git(snap.gitDir, ["--git-dir", snap.gitDir, "--work-tree", snap.workTree, ...args]);
+/** Makes a fetch bring commits and folder lists but no file contents: the check needs only the history, and a partial
+ * clone lacks contents that a full fetch expects it to have. */
+const historyOnly = (origin: string): string[] => ["-c", `remote.origin.url=${origin}`, "-c", "remote.origin.promisor=true", "-c", "remote.origin.partialclonefilter=blob:none"];
+/** Git leaves a file marked `assume-unchanged` or `skip-worktree` out of its status, so a change in it would not show. */
+async function assertNothingHidden(snap: Snapshot): Promise<void> {
+  if ((await onWorkTree(snap, ["ls-files", "-v", "-z"])).split("\0").some((entry) => /^[a-zS] /.test(entry))) throw new Keep("hidden-files");
+}
 const STATUS = ["status", "--porcelain", "--ignored=matching", "--ignore-submodules=all"];
 
-async function assertSafe(clone: string, check: OriginCheck, openEgress: OpenEgress, staging: string): Promise<Facts> {
+async function assertSafe(clone: string, check: OriginCheck, openEgress: OpenEgress, staging: string, signIn: boolean): Promise<Facts> {
   const origin = await assertConfig(clone, staging);
   return withSnapshot(clone, staging, true, async (snap) => {
     // A submodule keeps work in a repository of its own, which a restore does not bring back.
     if ((await onWorkTree(snap, ["ls-files", "--stage", "-z"])).split("\0").some((entry) => entry.startsWith("160000 "))) throw new Keep("submodules");
+    await assertNothingHidden(snap);
     for (const line of (await onWorkTree(snap, STATUS)).split("\n").filter(Boolean)) {
       throw new Keep(line.startsWith("!! ") ? "ignored-files" : "dirty");
     }
-    const reach = await check(origin);
+    const reach = await check(origin, signIn);
     if ("refused" in reach) throw new Keep(reach.refused);
     const refs = await refsOf(snap);
     const head = (await inSnapshot(snap, ["rev-parse", "HEAD"])).trim();
     const egress = await openEgress().catch(() => { throw new Keep("egress-unavailable"); });
     try {
       // The fetch writes the checked url's branches into the snapshot, which starts with no remote-tracking refs.
-      const remote = (args: string[]): Promise<string> => throughGate(egress, origin, (gate) => git(snap.gitDir, [...gate, ...reach.git, "--git-dir", snap.gitDir, ...args], transportOf(origin)))
+      const remote = (args: string[]): Promise<string> => throughGate(egress, origin, (gate) => git(snap.gitDir, [...gate, ...reach.git, ...historyOnly(origin), "--git-dir", snap.gitDir, ...args], transportOf(origin), reach.env))
         .catch((error: unknown) => { throw new Keep(error instanceof Bypassed ? "egress-bypassed" : "remote-unreachable"); });
-      await remote(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", origin, "+refs/heads/*:refs/remotes/origin/*"]);
+      await remote(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--filter=blob:none", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
       // A restore clones origin alone, so only origin counts as a safe place.
       if ((await inSnapshot(snap, ["rev-list", "-n", "1", ...new Set([head, ...refs.list.map((ref) => ref.sha)]), "--not", "--remotes=origin"])).trim()) throw new Keep("unpushed");
       const remoteTags = new Map<string, string>();
@@ -402,6 +421,8 @@ async function refsOf(snap: Snapshot): Promise<{ list: Array<{ name: string; sha
     const [name, sha, type] = line.split(" ");
     if (name.startsWith("refs/remotes/")) continue;
     if (!name.startsWith("refs/heads/") && !name.startsWith("refs/tags/")) throw new Keep("other-refs");
+    // rev-list skips a tag on a file or a folder, so the check would not see that only this clone has it.
+    if (type !== "commit" && type !== "tag") throw new Keep("other-refs");
     list.push({ name, sha });
     if (type === "tag") annotated.push(name);
   }
@@ -413,6 +434,7 @@ async function unchanged(dir: string, facts: Facts, staging: string): Promise<bo
   try {
     if (await assertConfig(dir, staging) !== facts.origin) return false;
     return await withSnapshot(dir, staging, true, async (snap) => {
+      await assertNothingHidden(snap);
       if ((await onWorkTree(snap, STATUS)).trim()) return false;
       if ((await inSnapshot(snap, ["rev-parse", "HEAD"])).trim() !== facts.head) return false;
       return JSON.stringify((await refsOf(snap)).list) === JSON.stringify(facts.refs);
@@ -608,7 +630,7 @@ export async function pruneTaskWorkspaces(deps: PruneDeps, pass = 0): Promise<Pr
           const cloneAge = state.activityAt === null ? statSync(join(clone, ".git")).mtimeMs : 0;
           if (!idleEnough(state, cloneAge)) continue;
           const identity = lstatSync(clone), folderIdentity = lstatSync(folder);
-          const facts = await assertSafe(clone, check, openEgress, staging);
+          const facts = await assertSafe(clone, check, openEgress, staging, state.signIn === true);
           const bytes = await treeBytes(clone);
           const entry: PrunedClone = { path: relative(folder, clone), ...facts, prunedAt: now() };
           const kept = readManifest(prunedManifest(folder)).filter((old) => old.path !== entry.path && !existsSync(join(folder, old.path)));
@@ -683,6 +705,16 @@ function checkedDestination(threadFolder: string, entry: PrunedClone): string {
 
 const UNREACHABLE = "The remote cannot be reached now.";
 
+/** Brings the saved commits into `stage` with this computer's sign-in.
+ * Security: a bot can write any origin into its clone. Only the history of commits it already had comes back, so a private
+ * repository that shares a commit with a public one gives the bot nothing new. */
+async function fetchSaved(stage: string, entry: PrunedClone, fetch: (args: string[]) => Promise<unknown>): Promise<void> {
+  await git(dirname(stage), ["init", "-q", "--template=", stage]);
+  await git(stage, ["config", "remote.origin.url", entry.origin]);
+  await git(stage, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+  await fetch(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", entry.origin, ...new Set([entry.head, ...(entry.refs ?? []).map((ref) => ref.sha)])]);
+}
+
 /** Clones the saved origin again and proves the exact saved commit and refs are back. Never returns a clone at another commit. */
 export async function restorePrunedClone(threadFolder: string, entry: PrunedClone, check: OriginCheck = publicHttpsOrigin(), openEgress: OpenEgress = openPublicEgress): Promise<string> {
   const folder = resolve(threadFolder), dest = resolve(folder, entry.path);
@@ -698,7 +730,9 @@ export async function restorePrunedClone(threadFolder: string, entry: PrunedClon
   const egress = await openEgress().catch(() => { throw new Error(UNREACHABLE); });
   try {
     mkdirSync(staging, { recursive: true, mode: 0o700 });
-    await throughGate(egress, entry.origin, (gate) => git(staging, [...gate, ...reach.git, "clone", "-q", "--template=", "--no-recurse-submodules", entry.origin, stage], transportOf(entry.origin)));
+    const remote = (cwd: string, args: string[]): Promise<string> => throughGate(egress, entry.origin, (gate) => git(cwd, [...gate, ...reach.git, ...args], transportOf(entry.origin), reach.env, RESTORE_TIMEOUT_MS));
+    if (reach.env) await fetchSaved(stage, entry, (args) => remote(stage, args));
+    else await remote(staging, ["clone", "-q", "--template=", "--no-recurse-submodules", entry.origin, stage]);
     await git(stage, ["cat-file", "-e", `${entry.head}^{commit}`]);
     if (entry.branch) await git(stage, ["checkout", "-q", "-B", entry.branch, entry.head]);
     else await git(stage, ["checkout", "-q", "--detach", entry.head]);

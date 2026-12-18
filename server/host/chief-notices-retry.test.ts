@@ -5,6 +5,7 @@ import "../server-line-packs.ts";
 import { engineFailureMessage } from "../drivers/engine-errors.ts";
 import { AUTO_RETRY_LEAD, RETRY_BLOCKED } from "../incidents.ts";
 import type { RoutineFailureFacts } from "../routine-recovery.ts";
+import { autoRetryPending } from "./auto-retry-pending.ts";
 import { createChiefNotices, MEMORY_RETRY_MS, MEMORY_RETRY_TEXT, ROOM_RETRY_TEXT, SERVER_MEMORY_RETRY_TEXT, type ChiefNoticeDeps } from "./chief-notices.ts";
 
 function fixture(over: Partial<ChiefNoticeDeps> = {}) {
@@ -124,6 +125,35 @@ describe("Seira's one automatic retry of a teammate's failed thread", () => {
     f.notices.reportIncident({ kind: "failed", bot: f.ada as never, threadId: "ada-job", detail: CRASH });
     expect(f.turnsOf("ada")).toHaveLength(1);
     expect(f.turnsOf("chief")).toHaveLength(1);
+  });
+
+  it("keeps the thread's work pending from the failed run's end until its retry has started or was dropped", async () => {
+    const waiting: Array<() => void> = [];
+    let started!: () => void;
+    const startTurn = vi.fn(() => new Promise<void>((resolve) => { started = resolve; }));
+    const f = fixture({ startTurn, schedule: (run) => { waiting.push(run); } });
+    f.notices.reportIncident({ kind: "failed", bot: f.ada as never, threadId: "ada-job", detail: CRASH });
+    expect(autoRetryPending("ada-job")).toBe(true);
+    waiting.shift()!();
+    expect(startTurn).toHaveBeenCalledTimes(1);
+    expect(autoRetryPending("ada-job")).toBe(true);
+    started();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(autoRetryPending("ada-job")).toBe(false);
+
+    vi.useFakeTimers({ now: 1_000 });
+    try {
+      const dropped = fixture({ schedule: (run) => { waiting.push(run); } });
+      dropped.notices.reportIncident({ kind: "failed", bot: dropped.ada as never, threadId: "ada-job", detail: CRASH });
+      expect(autoRetryPending("ada-job")).toBe(true);
+      vi.setSystemTime(2_000);
+      dropped.store.appendMessage("ada-job", { role: "user", kind: "text", text: "Never mind." });
+      waiting.shift()!();
+      expect(dropped.turnsOf("ada")).toEqual([]);
+      expect(autoRetryPending("ada-job")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("tells the Chief when its retry could not start", async () => {

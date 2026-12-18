@@ -23,7 +23,7 @@ describe("the memory limit for bots in /api/config", () => {
   it.each(["PATCH", "PUT"])("refuses 0.5 GB and more than the machine with %s", async (method) => {
     for (const botMemoryGb of [0.5, machineMemoryBytes() / GIB + 1]) {
       const replies = await send({ botMemoryGb }, method);
-      expect(replies).toEqual([{ status: 400, body: { error: `Enter a number of GB from 1 to ${machineGb}.`, errorKey: "serverError.botMemory.range", errorParams: { max: machineGb } } }]);
+      expect(replies).toEqual([{ status: 400, body: { error: `Enter a number of GB from 1 to ${machineGb}.`, errorKey: "serverError.botMemory.range", errorCode: "SEI-BOT-137", errorParams: { max: machineGb } } }]);
     }
   });
 });

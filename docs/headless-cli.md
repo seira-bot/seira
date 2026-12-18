@@ -182,6 +182,13 @@ conversation and when the job began (`since`), so a later `seira wait
 - `--export DIR` writes the job to `DIR` once it is done. `DIR` must be new or
   empty, and that is checked before anything is sent; `--force` writes into a
   folder that already has files.
+- `--unwatched` sends the job as one nobody reads after it, as from a cron
+  script or a pipeline: it is not a sighting of the conversation, so with the
+  [turn limit](capacity.md#turn-limit) on the bot's engine closes 30 seconds
+  after the job instead of staying loaded for 10 minutes. `--json` does this by
+  default; `--watched` keeps the engine loaded as for a person. Opening the
+  conversation in the app still counts, and so does a message typed there. For
+  a room it changes nothing: a room's messages never keep an engine loaded.
 
 A teammate the bot sent a one-way notice to, or one still working after the
 bot was stopped, does not hold the job open: nobody is waiting on it. A

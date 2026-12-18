@@ -40,7 +40,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "panel-mode",
     name: "Panel mode",
     place: "Settings → Appearance → View",
-    does: "Shows three panes: departments with their rooms and bots, the threads of the chosen bot or room with a status and time, and the chat. A click on a bot or room opens the thread you last had there. Kept on this device.",
+    does: "Three panes: departments with rooms and bots and their status badges, the chosen bot or room's threads with filter chips, search and a hide button, and the chat. A click on a bot or room opens your last thread there. Kept on this device.",
     releaseNotes: ["settingsViews"],
   },
   {
@@ -149,7 +149,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "mention-menu",
     name: "The @ list",
     place: "the chat box: type @",
-    does: "Lists other bots, the connected apps and MCP servers this bot can use, teammates, and @devs. In a direct chat, tagging an app or a server asks the bot to use it for that message.",
+    does: "Lists other bots, the connected apps and MCP servers this bot can use, teammates, and @devs. In a room, @room (or @all) first reaches every bot there. In a direct chat, tagging an app or a server asks the bot to use it for that message.",
     mentionRows: ["agent", "app", "mcp", "person", "team", "channel", "devs"],
     releaseNotes: ["appsInChat"],
   },
@@ -202,6 +202,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "A bot can hand work to another bot, open a separate thread on itself, or run parts of one job in parallel. Each thread has its own history and shows in the sidebar.",
     releaseNotes: ["linkedServerName"],
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
+  },
+  {
+    id: "linked-servers",
+    name: "Linked servers",
+    place: "No page yet: an admin of a self-hosted server uses the /api/linked-servers routes (docs/linked-servers.md)",
+    does: "Links this server to a Seira of another owner by a one-time invite. Bots hand work to the bots each side exposes, run as outside work at no more than the link's approval cap. Removing a link ends it on both sides.",
+    tools: ["coordinate_bots"],
   },
   {
     id: "bot-last-thread",
@@ -260,7 +267,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The profile menu at the bottom of the sidebar → Settings. In the desktop app, press Cmd+, on macOS or Ctrl+, on Windows and Linux.",
     does: "Manage appearance, language, bot defaults, AI providers, approval history, memory and keys. Ask a bot to change a setting. Some changes offer Undo and others need Apply. You control keys and owner-only settings.",
     tools: ["app_settings"],
-    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings", "linuxUpdateWaits", "settingsSearch"],
+    releaseNotes: ["updateCheckHonest", "uiMap", "placeCard", "botSettings", "linuxUpdateWaits", "settingsSearch", "storeUpdateButton"],
   },
   {
     id: "theme-gallery",
@@ -297,7 +304,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Pinned bots on the right",
     place: "Settings → Appearance, the Pinned bots on the right switch (needs a wide window)",
     does: "Off by default. Shows your pinned bots as avatars down the right edge of the window, with a mark for work or unread. A click opens the chat. It only shows them: pin and unpin in the sidebar. Kept on this device.",
-    releaseNotes: ["botDock"],
+    releaseNotes: ["botDock", "botDockHide"],
   },
   {
     id: "turn-ruler",
@@ -333,7 +340,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the model choices and each AI account's usage limits, and can ask to switch its own model. A ring in the sidebar shows how much of the AI plan is left.",
     tools: ["list_models", "propose_model", "usage_limits"],
-    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition"],
+    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition", "newThreadModel"],
   },
   {
     id: "spending",
@@ -582,6 +589,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → You and your bots → Your rhythm (Advanced or Panel, personal workspaces)",
     does: "Shows when the person is around: first and last active, busy hours, the brief time, a heat map and today's strip. Learn my rhythm turns learning off: Seira then records and uses nothing. Forget my rhythm erases it, with Undo.",
     releaseNotes: ["yourRhythm"],
+  },
+  {
+    id: "whatsapp-agents",
+    name: "WhatsApp Agents",
+    place: "Bot settings → WhatsApp Agents. In Advanced, open Bot settings → Access.",
+    does: "Shows the bot's WhatsApp connection status when the WhatsApp Agents preview is available.",
   },
   {
     id: "whatsapp-app",

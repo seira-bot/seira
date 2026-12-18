@@ -187,7 +187,7 @@ describe("one-on-one goal runs (a room of one)", () => {
     await expect.poll(() => busy(bot.id)).toBe(true);
     const refused = await sendGoal(bot, "A second goal");
     expect(refused.status).toBe(409);
-    expect(refused.body).toEqual({ error: "A goal is already running in this chat. Stop it before starting another.", errorKey: "serverError.goal.alreadyRunning" });
+    expect(refused.body).toEqual({ error: "A goal is already running in this chat. Stop it before starting another.", errorKey: "serverError.goal.alreadyRunning", errorCode: "SEI-CHAT-118" });
     // The fixture writes "Halfway." with its first tool call, then waits at its gate: once the tool row shows, the server holds that text.
     await expect.poll(async () => (await messagesIn(bot.threadId)).some((message) => message.kind === "activity" && message.tool?.summary === "echo hi"),
       { timeout: hostTimeout(15_000) }).toBe(true);

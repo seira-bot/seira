@@ -605,18 +605,130 @@ describe("review round 2 guards", () => {
     await expect(throughGate(egress, join(base, "origin.git"), async () => "local")).resolves.toBe("local");
   });
 
-  it("keeps a clone with a submodule, or with settings that ask for a lazy fetch or a background job", async () => {
+  it("keeps a clone with a submodule, or with settings that ask for a background job or an extension", async () => {
     const sub = clone("m2");
     git(sub, "update-index", "--add", "--cacheinfo", `160000,${git(sub, "rev-parse", "HEAD")},vendor`);
     git(sub, "commit", "-q", "-m", "sub");
     git(sub, "push", "-q", "origin", "HEAD:main");
-    const lazy = clone("m3"), job = clone("m4"), watch = clone("m5");
-    git(lazy, "config", "remote.origin.promisor", "true");
+    const extension = clone("m3"), job = clone("m4"), watch = clone("m5");
+    git(extension, "config", "core.repositoryformatversion", "1");
+    git(extension, "config", "extensions.worktreeConfig", "true");
     git(job, "config", "maintenance.auto", "true");
     git(watch, "config", "core.fsmonitor", "true");
     const result = await run({ m2: idle, m3: idle, m4: idle, m5: idle });
-    expect([sub, lazy, job, watch].every(existsSync)).toBe(true);
+    expect([sub, extension, job, watch].every(existsSync)).toBe(true);
     expect(result.kept.map((item) => item.reason).sort()).toEqual(["clone-settings", "clone-settings", "clone-settings", "submodules"]);
+  });
+
+  it("checks a partial clone against the history alone, without file contents", async () => {
+    const seed = join(base, "seed");
+    git(origin, "config", "uploadpack.allowFilter", "true");
+    writeFileSync(join(seed, "a.txt"), "second");
+    git(seed, "commit", "-q", "-a", "-m", "two");
+    git(seed, "push", "-q", "origin", "HEAD:main");
+    const pushed = join(root, "bot1", "pc1", "repo"), local = join(root, "bot1", "pc2", "repo");
+    for (const dir of [pushed, local]) {
+      mkdirSync(join(dir, ".."), { recursive: true });
+      git(base, "clone", "-q", "--filter=blob:none", `file://${origin}`, dir);
+      git(dir, "config", "remote.origin.url", origin);
+      expect(git(dir, "rev-list", "--objects", "--all", "--missing=print")).toMatch(/^\?/m);
+    }
+    writeFileSync(join(local, "n.txt"), "n");
+    git(local, "add", ".");
+    git(local, "commit", "-q", "-m", "local");
+    writeFileSync(join(seed, "later.txt"), "later");
+    git(seed, "add", ".");
+    git(seed, "commit", "-q", "-m", "three");
+    git(seed, "push", "-q", "origin", "HEAD:main");
+    const later = git(seed, "rev-parse", "HEAD:later.txt"), missing: string[] = [];
+    const staging = join(root, ".pruned", ".staging");
+    const watched: OpenEgress = async () => ({ git: [], connections: () => 0, close: async () => {
+      for (const name of readdirSync(staging)) missing.push(git(join(staging, name), "rev-list", "--objects", "refs/remotes/origin/main", "--missing=print"));
+    } });
+    const result = await run({ pc1: idle, pc2: idle }, { egress: watched });
+    expect(result.removed).toEqual([pushed]);
+    expect(result.kept).toEqual([{ path: local, reason: "unpushed" }]);
+    expect(missing).toHaveLength(2);
+    for (const list of missing) expect(list).toContain(`?${later}`);
+    await restorePrunedClones(join(root, "bot1", "pc1"), ANY);
+    expect(git(pushed, "log", "--format=%s")).toBe("two\none");
+  });
+
+  it("keeps a clone with a change that git status hides", async () => {
+    const assumed = clone("hf1"), skipped = clone("hf2");
+    git(assumed, "update-index", "--assume-unchanged", "a.txt");
+    git(skipped, "update-index", "--skip-worktree", "a.txt");
+    for (const dir of [assumed, skipped]) {
+      writeFileSync(join(dir, "a.txt"), "hidden edit");
+      expect(git(dir, "status", "--porcelain")).toBe("");
+    }
+    const result = await run({ hf1: idle, hf2: idle });
+    expect(result.kept.map((item) => item.reason)).toEqual(["hidden-files", "hidden-files"]);
+    expect([assumed, skipped].map((dir) => readFileSync(join(dir, "a.txt"), "utf8"))).toEqual(["hidden edit", "hidden edit"]);
+  });
+
+  it("keeps a clone with a tag on a file that only it has", async () => {
+    const dir = clone("tb1");
+    writeFileSync(join(base, "note.txt"), "only here");
+    git(dir, "tag", "note", git(dir, "hash-object", "-w", join(base, "note.txt")));
+    const result = await run({ tb1: idle });
+    expect(existsSync(dir)).toBe(true);
+    expect(result.kept[0].reason).toBe("other-refs");
+  });
+
+  it("restores with a sign-in only the history the clone had, and nothing else of the repository", async () => {
+    const dir = clone("sr1"), seed = join(base, "seed");
+    git(dir, "tag", "mine");
+    git(dir, "branch", "side");
+    const head = git(dir, "rev-parse", "HEAD");
+    expect((await run({ sr1: idle })).removed).toEqual([dir]);
+    writeFileSync(join(seed, "private.txt"), "private");
+    git(seed, "add", ".");
+    git(seed, "commit", "-q", "-m", "private");
+    git(seed, "push", "-q", "origin", "HEAD:main", "HEAD:refs/heads/private");
+    const hidden = git(seed, "rev-parse", "HEAD");
+    expect(await restorePrunedClones(join(root, "bot1", "sr1"), async () => ({ git: [], env: {} }))).toEqual({ restored: [dir], failed: [] });
+    expect(git(dir, "rev-parse", "HEAD", "mine", "side")).toBe([head, head, head].join("\n"));
+    expect(git(dir, "symbolic-ref", "--short", "HEAD")).toBe("main");
+    expect(git(dir, "status", "--porcelain")).toBe("");
+    expect(() => git(dir, "cat-file", "-e", hidden)).toThrow();
+    git(dir, "fetch", "-q");
+    expect(git(dir, "rev-parse", "origin/main")).toBe(hidden);
+    expect((await run({ sr1: idle })).removed).toEqual([dir]);
+  });
+
+  it("lets git sign in only for a thread whose bot can", async () => {
+    clone("l1"); clone("l2"); clone("l3");
+    const asked: Array<boolean | undefined> = [];
+    const check: OriginCheck = async (_origin, signIn) => { asked.push(signIn); return { refused: "remote-unreachable" }; };
+    await run({ l1: idle, l2: { ...idle, signIn: false }, l3: { ...idle, signIn: true } }, { origin: check });
+    expect(asked.sort()).toEqual([false, false, true]);
+  });
+
+  it.skipIf(process.platform === "win32")("gives the sign-in to the commands that contact the origin, and to no other", async () => {
+    const bin = join(base, "bin"), log = join(base, "git.log");
+    mkdirSync(bin);
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\t%s\\t%s\\n' "\${SEIRA_GH-none}" "$HOME" "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    const signedIn: OriginCheck = async () => ({ git: ["-c", "credential.https://github.com.helper=!gh"], env: { SEIRA_GH: "/gh", HOME: "/elsewhere" } });
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const dir = clone("l4");
+      rmSync(log);
+      expect((await run({ l4: idle }, { origin: signedIn })).removed).toEqual([dir]);
+      await restorePrunedClones(join(root, "bot1", "l4"), signedIn);
+      expect(existsSync(join(dir, ".git"))).toBe(true);
+    } finally { process.env.PATH = path; }
+    const lines = readFileSync(log, "utf8").split("\n").filter((line) => line.includes("\t-c core.fsmonitor=false "));
+    const network = lines.filter((line) => / (fetch|ls-remote|clone) /.test(line));
+    expect(network).toHaveLength(3);
+    for (const line of lines) {
+      const [gh, home, args] = line.split("\t");
+      expect(gh, line).toBe(network.includes(line) ? "/gh" : "none");
+      expect(home, line).toBe(tmpdir());
+      expect(args!.includes("credential.https://github.com.helper"), line).toBe(network.includes(line));
+    }
   });
 
   it("keeps a clone whose git files are a pipe, and does not wait on it", async () => {
@@ -773,6 +885,20 @@ describe("publicHttpsOrigin", () => {
     "https://mixed.example.com/a.git",
   ])("refuses %s because an address is not public", async (url) => {
     expect(await check(url)).toEqual({ refused: "origin-not-public" });
+  });
+
+  it("adds the sign-in only when the caller allows it", async () => {
+    const asked: string[] = [];
+    const options = { resolve: async (host: string) => dns[host] ?? [], login: (origin: string) => { asked.push(origin); return new URL(origin).hostname === "github.com" ? { git: ["-c", "x=y"], env: { A: "b" } } : null; } };
+    const url = "https://github.com/a/b.git", plain = await check(url);
+    expect(await publicHttpsOrigin(options)(url)).toEqual(plain);
+    expect(await publicHttpsOrigin({ ...options, signIn: true })(url, false)).toEqual(plain);
+    expect(await publicHttpsOrigin({ ...options, signIn: true })("https://intranet.example.com/a.git")).toEqual({ refused: "origin-not-public" });
+    expect(asked).toEqual([]);
+    const signedIn = { git: [...("git" in plain ? plain.git : []), "-c", "x=y"], env: { A: "b" } };
+    expect(await publicHttpsOrigin({ ...options, signIn: true })(url)).toEqual(signedIn);
+    expect(await publicHttpsOrigin(options)(url, true)).toEqual(signedIn);
+    expect(await publicHttpsOrigin(options)("https://git.example.com/a.git", true)).toEqual(plain);
   });
 
   it("refuses a name that does not resolve", async () => {

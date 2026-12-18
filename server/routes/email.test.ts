@@ -13,10 +13,10 @@ describe("mailbox route refusals", () => {
     return answers;
   }
   it("keeps English and identifies the owner/admin refusal", async () => {
-    expect(await call(false, {})).toEqual([[403, { error: "Only the owner or an admin can manage the mailboxes.", errorKey: "serverError.mailbox.adminOnly" }]]);
+    expect(await call(false, {})).toEqual([[403, { error: "Only the owner or an admin can manage the mailboxes.", errorKey: "serverError.mailbox.adminOnly", errorCode: "SEI-SEC-120" }]]);
   });
   it("keeps English and identifies invalid connection fields", async () => {
-    expect(await call(true, {})).toEqual([[400, { error: "Enter your email address and password.", errorKey: "serverError.mailbox.addressAndPassword" }]]);
+    expect(await call(true, {})).toEqual([[400, { error: "Enter your email address and password.", errorKey: "serverError.mailbox.addressAndPassword", errorCode: "SEI-SEC-121" }]]);
   });
   it("checks sending again with only the outgoing fields, and a test send only as JSON", async () => {
     const checked: unknown[] = [];
@@ -24,7 +24,7 @@ describe("mailbox route refusals", () => {
     const at = `/api/email/accounts/${encodeURIComponent("me@shop.example")}`;
     expect(await call(true, { smtpHost: "smtp.shop.example", smtpPort: 465, smtpSecurity: "tls" }, `${at}/outgoing`, service)).toEqual([[200, { ok: true }]]);
     expect(checked).toEqual([["me@shop.example", { smtpHost: "smtp.shop.example", smtpPort: 465, smtpSecurity: "tls" }]]);
-    expect(await call(true, { smtpHost: "smtp.shop.example", password: "x" }, `${at}/outgoing`, service)).toEqual([[400, { error: expect.stringContaining("outgoing server"), errorKey: "serverError.mailbox.outgoingFields" }]]);
+    expect(await call(true, { smtpHost: "smtp.shop.example", password: "x" }, `${at}/outgoing`, service)).toEqual([[400, { error: expect.stringContaining("outgoing server"), errorKey: "serverError.mailbox.outgoingFields", errorCode: "SEI-SEC-122" }]]);
     expect(await call(true, {}, `${at}/test`, service, "text/plain")).toEqual([[415, { error: "content-type must be application/json" }]]);
     expect(await call(true, {}, `${at}/test`, service)).toEqual([[200, { ok: true }]]);
     expect(await call(false, {}, `${at}/test`, service)).toMatchObject([[403, {}]]);

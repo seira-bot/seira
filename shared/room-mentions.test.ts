@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MENTION_PICKS_MAX, parseMentionPicks, resolveMentions } from "./room-mentions.ts";
+import { MENTION_PICKS_MAX, parseMentionPicks, resolveMentions, roomTagAt, tagsWholeRoom } from "./room-mentions.ts";
 
 const analyst = { id: "quill-analyst", name: "Quill", title: "Analyst" };
 const chief = { id: "quill-chief", name: "quill", chiefOfStaff: true };
@@ -70,5 +70,24 @@ describe("parseMentionPicks", () => {
     expect(parseMentionPicks(["x".repeat(129)])).toBeNull();
     expect(parseMentionPicks(Array.from({ length: MENTION_PICKS_MAX + 1 }, (_, i) => `bot-${i}`))).toBeNull();
     expect(parseMentionPicks(Array.from({ length: MENTION_PICKS_MAX }, (_, i) => `bot-${i}`))).toHaveLength(MENTION_PICKS_MAX);
+  });
+});
+
+describe("whole-room tags", () => {
+  it("reads @everyone, @room and @all as a tag of the whole room", () => {
+    expect(roomTagAt("everyone hi")).toBe(8);
+    expect(roomTagAt("Room, hi")).toBe(4);
+    expect(roomTagAt("all")).toBe(3);
+    expect(roomTagAt("roomy hi")).toBeUndefined();
+    expect(roomTagAt("allison")).toBeUndefined();
+    expect(tagsWholeRoom("thanks @room")).toBe(true);
+    expect(tagsWholeRoom("me@room.example `x`")).toBe(false);
+  });
+
+  it("gives the tag to a member whose name it starts", () => {
+    expect(roomTagAt("All Hands hi", ["All Hands"])).toBeUndefined();
+    expect(roomTagAt("all hi", ["All Hands"])).toBe(3);
+    expect(roomTagAt("room hi", ["Room"])).toBeUndefined();
+    expect(roomTagAt("room hi", ["Ro"])).toBe(4);
   });
 });

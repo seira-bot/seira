@@ -564,6 +564,8 @@ const __APP_VERSION__: string;
         install(): Promise<void>;
         /** The person saw the line that the app updated itself: it is not shown again. */
         seen?(): Promise<void>;
+        /** Opens the store page that updates this install. Absent in older desktop builds. */
+        openStore?(): Promise<void>;
         onState(cb: (s: UpdaterState) => void): () => void;
       };
       /** On a server's page from the Server menu: asks for this app's own update, from the person's click. The page
@@ -664,6 +666,8 @@ export interface UpdaterState {
   downloadOnly?: boolean;
   /** an app store updates this install, so the app offers no update action of its own */
   managedByStore?: boolean;
+  /** the store that updates this install, when the app can open its page */
+  store?: "microsoft";
   /** hand-off only: the install command, already on the clipboard */
   command?: string;
   /** hand-off only: whether a terminal was opened to paste it into */

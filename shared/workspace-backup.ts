@@ -16,6 +16,17 @@ export interface WorkspaceBackupSummary {
   warnings: string[];
   /** Parts the person chose to leave out of this export (for example "work-folders"). Absent when nothing was left out. */
   leftOut?: string[];
+  /** Files that an export with the skip-problems option did not carry, each with its path in the data folder and why.
+   * Absent when nothing was skipped. */
+  skipped?: WorkspaceBackupSkipped[];
+}
+
+/** Why an export left out one file. A protected authentication or runtime path is never skipped: it fails the export. */
+export const WORKSPACE_BACKUP_SKIP_REASONS = ["dangling-link", "link-outside", "user-link", "unportable-name", "case-twin", "special-file", "unreadable"] as const;
+export type WorkspaceBackupSkipReason = typeof WORKSPACE_BACKUP_SKIP_REASONS[number];
+export interface WorkspaceBackupSkipped {
+  path: string;
+  reason: WorkspaceBackupSkipReason;
 }
 
 /** What a restore from another kind of computer (Windows to Linux, say) could not bring: folders and files outside

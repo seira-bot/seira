@@ -10,6 +10,7 @@ import { allowsTool, type ToolIdentity } from "../../shared/tool-scope.ts";
 import type { OptionCardData } from "../../shared/wire.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import type { HandoffView } from "../coordinator.ts";
+import { markRoomThreadUnread } from "../group-task-state.ts";
 import { buildNotification, type Notification } from "../notify.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { isStopCommand } from "../room-holds.ts";
@@ -25,7 +26,7 @@ const NEEDS_INPUT_LINE = /^needs input:/i;
 
 export interface AskCardsDeps {
   store: Pick<Store, "bot" | "messagesFor" | "activePath" | "appendMessage" | "patchMessage" | "taskByThread" | "patchTask" | "group"
-    | "groupTaskByThread" | "patchGroup" | "groupByThread">;
+    | "groupTaskByThread" | "patchGroup" | "groupByThread" | "markGroupThreadUnread">;
   node(id: string): HandoffView | undefined;
   /** The conversation that handed this one its work, while that work is live. */
   delegatorOf(threadId: string): { threadId: string; botId?: string } | undefined;
@@ -164,10 +165,10 @@ export function createAskCards(deps: AskCardsDeps) {
         ...(node.groupId ? { comm: { groupId: node.groupId, threadId: node.threadId, withBotId: bot.id, withName: bot.name, withColor: bot.color } }
           : { threadRef: { botId: bot.id, threadId: node.threadId, title } }),
       });
-      if (group) store.patchGroup(group.id, { unread: true });
+      if (group) markRoomThreadUnread(store, group.id, liveParent.threadId);
       else store.patchTask(liveParent.botId, liveParent.threadId, { unread: true });
     }
-    if (node.groupId) store.patchGroup(node.groupId, { unread: true });
+    if (node.groupId) markRoomThreadUnread(store, node.groupId, node.threadId);
     else store.patchTask(bot.id, node.threadId, { unread: true });
     if (node.cards?.length) return;
     const room = node.groupId ? store.group(node.groupId) : undefined;
@@ -189,7 +190,7 @@ export function createAskCards(deps: AskCardsDeps) {
     notify(buildNotification("question", bot, node.threadId, body, {
       avatarUrl: bot.avatarUrl, ...(open?.card?.requestId ? { requestId: open.card.requestId } : {}), ...(room ? { group: { id: room.id, name: room.name } } : {}),
     }));
-    if (room) store.patchGroup(room.id, { unread: true });
+    if (room) markRoomThreadUnread(store, room.id, node.threadId);
     else store.patchTask(bot.id, node.threadId, { unread: true });
   }
 
