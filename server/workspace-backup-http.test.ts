@@ -166,6 +166,13 @@ it("passes the parts to leave out to the export, and refuses an unknown part wit
   expect(archive.create).toHaveBeenCalledOnce();
 });
 
+it("passes the skip-problems choice to the export, off unless asked", async () => {
+  expect((await post("/api/workspace-backup/export", { password: PASSWORD })).status).toBe(200);
+  expect(archive.create).toHaveBeenLastCalledWith(dataDir, expect.objectContaining({ skipProblems: false }));
+  expect((await post("/api/workspace-backup/export", { password: PASSWORD, skipProblems: true })).status).toBe(200);
+  expect(archive.create).toHaveBeenLastCalledWith(dataDir, expect.objectContaining({ skipProblems: true }));
+});
+
 it("names the exported file Seira-<date>.seirabackup in the reply and the download", async () => {
   const exported = await post("/api/workspace-backup/export", { password: PASSWORD }).then((response) => response.json()) as { id: string; filename: string };
   expect(exported.filename).toBe("Seira-2026-09-11.seirabackup");

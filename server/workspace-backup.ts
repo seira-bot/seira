@@ -24,7 +24,7 @@ import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, Worksp
 import { backupPartOf, LEAVE_OUT_PARTS, parseLeaveOut, type LeaveOutPart } from "./workspace-backup-parts.ts";
 import { databaseCounts } from "./workspace-backup-counts.ts";
 import { archiveBlocks, copyRegular, hashRegular, type HashScope, type StreamSource } from "./workspace-backup-stream.ts";
-import { assertBackupSpace, backupProblemsError, type FreeSpace } from "./workspace-backup-space.ts";
+import { assertBackupSpace, settleBackupProblems, skippedNote, validSkippedList, type BackupProblem, type FreeSpace } from "./workspace-backup-space.ts";
 import { userHome } from "./env-path.ts"; import { restoreBeat, withRestoreBeat } from "./restore-progress.ts"; import { cleanNeedsAction, readNeedsAction, recordNeedsAction } from "./workspace-backup-needs-action.ts";
 
 export { omittedFromWorkspaceBackup };
@@ -66,6 +66,8 @@ export interface CreateWorkspaceBackupOptions {
   appVersion?: string;
   /** Parts of the data folder to leave out. Only "work-folders" is allowed. Absent or empty: nothing is left out. */
   leaveOut?: readonly string[];
+  /** Finish without the files that cannot be backed up, and list them in the summary. A protected path still fails the export. */
+  skipProblems?: boolean;
 }
 /** `sha256` is the hash of the whole encrypted file as written, for a check after a copy or an upload. */
 type CreatedWorkspaceBackup = { id: string; path: string; summary: WorkspaceBackupSummary; sha256: string };
@@ -260,7 +262,8 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
   const job = newJob(dataDir, jobId);
   const snapshot = join(job.directory, "snapshot");
   const entries: Entry[] = []; const streams = new Map<string, StreamSource>(); const rosters = new Map<string, string>();
-  const foldedPaths = new Map<string, string>(); const problems: string[] = [];
+  const foldedPaths = new Map<string, string>(); const problems: BackupProblem[] = [];
+  const problem = (path: string, reason: BackupProblem["reason"], message: string) => { problems.push({ path, reason, message }); };
   const warnings = ["Stop external editors and managed desktops before exporting; files written outside this server cannot be frozen by the backup gate.", "Conversation text and user files are not redacted and may contain secrets you pasted. Keep the encrypted backup private.", RESTORE_WARNING];
   let bytes = 0;
   let skippedLinks = 0;
@@ -306,8 +309,8 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
         if (privacy && omittedAsTeamPrivate(path, privacy)) continue;
         if (leaveOut.length && leaveOut.includes(backupPartOf(path) as LeaveOutPart)) continue;
         // Reject noncanonical spellings: a case-sensitive host must not export auth paths active on Windows/Mac.
-        if (forbiddenArchivePath(path)) { problems.push(`A workspace filename conflicts with a protected authentication or runtime path: ${path}`); continue; }
-        if (!validRelative(path)) { problems.push(`Cannot back up a name that cannot be restored on every supported platform, such as one with ":" or "\\", a trailing dot or space, or a Windows device name like CON or AUX; rename it first: ${path}`); continue; }
+        if (forbiddenArchivePath(path)) { problem(path, "protected-path", `A workspace filename conflicts with a protected authentication or runtime path: ${path}`); continue; }
+        if (!validRelative(path)) { problem(path, "unportable-name", `Cannot back up a name that cannot be restored on every supported platform, such as one with ":" or "\\", a trailing dot or space, or a Windows device name like CON or AUX; rename it first: ${path}`); continue; }
         let source = join(directory, name);
         let stat = lstatSync(source);
         const actual = prefix === physical ? path : `${physical}/${name}`;
@@ -333,15 +336,15 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
         }
         if (stat.isSymbolicLink()) {
           let target: string;
-          try { target = realpathSync(source); } catch { problems.push(`Cannot back up dangling symbolic link: ${path}`); continue; }
+          try { target = realpathSync(source); } catch { problem(path, "dangling-link", `Cannot back up dangling symbolic link: ${path}`); continue; }
           const rel = relative(root, target);
           if (rel === ".." || rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || isAbsolute(rel)) {
-            problems.push(`Cannot back up symbolic link outside the workspace: ${path}`); continue;
+            problem(path, "link-outside", `Cannot back up symbolic link outside the workspace: ${path}`); continue;
           }
           const portableRel = rel.replaceAll("\\", "/");
           const workspace = /^workspaces\/[^/]+\//.exec(path)?.[0];
           if (!workspace || !portableRel.startsWith(workspace)) {
-            problems.push(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`); continue;
+            problem(path, "user-link", `Cannot back up user-created symbolic link; replace it with regular files first: ${path}`); continue;
           }
           if (chain.some((folder) => folder === target || folder.startsWith(`${target}${sep}`))) {
             throw userErrorThrown("serverError.backup.recursiveLink", { path });
@@ -356,7 +359,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
         }
         if (entries.length >= MAX_WORKSPACE_BACKUP_FILES) throw new Error("The workspace exceeds the 100,000-entry backup limit.");
         const caseTwin = foldedPaths.get(path.toLowerCase());
-        if (caseTwin) { problems.push(`Cannot back up names that differ only by letter case, which collide on Windows and macOS; rename one first: ${caseTwin} and ${path}`); continue; }
+        if (caseTwin) { problem(path, "case-twin", `Cannot back up names that differ only by letter case, which collide on Windows and macOS; rename one first: ${caseTwin} and ${path}`); continue; }
         foldedPaths.set(path.toLowerCase(), path);
         const destination = join(snapshot, "data", path);
         if (stat.isDirectory()) {
@@ -377,16 +380,23 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
               writeJson(destination, value);
             }
             ({ copied, stream } = hashed(destination, destination, path, { root: snapshot }));
-          } else ({ copied, stream } = hashed(SNAPSHOT_DATABASES[path] ? join(snapshot, SNAPSHOT_DATABASES[path]) : source, join(directory, name), path,
-            SNAPSHOT_DATABASES[path] ? { root: snapshot } : { root, walked: { dev: stat.dev, ino: stat.ino }, allowed: (rel) => !omittedFromWorkspaceBackup(rel) && !forbiddenArchivePath(rel) }));
+          } else if (SNAPSHOT_DATABASES[path]) ({ copied, stream } = hashed(join(snapshot, SNAPSHOT_DATABASES[path]), join(directory, name), path, { root: snapshot }));
+          else {
+            try { ({ copied, stream } = hashed(source, join(directory, name), path, { root, walked: { dev: stat.dev, ino: stat.ino }, allowed: (rel) => !omittedFromWorkspaceBackup(rel) && !forbiddenArchivePath(rel) })); }
+            catch (error) {
+              if (!["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+              problem(path, "unreadable", `Cannot read file: ${path}`); continue;
+            }
+          }
           streams.set(path, stream);
           bytes += copied.size;
           if (bytes > MAX_WORKSPACE_BACKUP_BYTES) throw new Error("The workspace exceeds the 10 GB backup limit.");
           entries.push({ path, type: "file", ...copied });
-        } else problems.push(`Cannot back up special or live runtime file: ${path}`);
+        } else problem(path, "special-file", `Cannot back up special or live runtime file: ${path}`);
       }
     };
-    walk(root); if (problems.length) throw backupProblemsError(problems);
+    walk(root); const skipped = settleBackupProblems(problems, options.skipProblems === true);
+    if (skipped.length) warnings.push(skippedNote(skipped));
     if (skippedLinks) warnings.push(`${skippedLinks} managed skill discovery link(s) were omitted and are recreated by the app.`);
     if (skippedDependencies) warnings.push(`${skippedDependencies} installed dependency folder(s) (node_modules) were omitted; reinstall them in the project after restoring.`);
     if (skippedGenerated) warnings.push(`${skippedGenerated} project cache, environment or linked item(s) were omitted. Recreate environments from the project files after restore.`);
@@ -400,7 +410,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
       bots: countJsonArray("", rosters.get("bots.json") ?? "[]"), groups: countJsonArray("", rosters.get("groups.json") ?? "[]"),
       ...databaseCounts(join(snapshot, SNAPSHOT_DATABASES["messages.db"]!)),
       exclusions: EXCLUSION_NOTES, warnings,
-      ...(leaveOut.length ? { leftOut: leaveOut } : {}),
+      ...(leaveOut.length ? { leftOut: leaveOut } : {}), ...(skipped.length ? { skipped } : {}),
     };
     const manifest: Manifest = {
       summary, sourceDataDir: resolve(dataDir), clientState: options.clientState ?? {}, entries,
@@ -438,7 +448,7 @@ function validateManifest(value: unknown): Manifest {
     value.sourceDataDir === posix.parse(value.sourceDataDir).root || value.sourceDataDir === win32.parse(value.sourceDataDir).root ||
     value.sourceDataDir.replaceAll("\\", "/").split("/").some((part) => part === "." || part === "..") ||
     Object.keys(value).some((key) => !["summary", "sourceDataDir", "clientState", "entries"].includes(key)) ||
-    Object.keys(value.summary).some((key) => !["format", "version", "id", "createdAt", "appVersion", "files", "directories", "bytes", "bots", "groups", "threads", "messages", "exclusions", "warnings", "leftOut"].includes(key)) || !record(value.clientState) ||
+    Object.keys(value.summary).some((key) => !["format", "version", "id", "createdAt", "appVersion", "files", "directories", "bytes", "bots", "groups", "threads", "messages", "exclusions", "warnings", "leftOut", "skipped"].includes(key)) || !record(value.clientState) ||
     !Object.values(value.clientState).every((item) => typeof item === "string") || !Array.isArray(value.entries) ||
     value.entries.length > MAX_WORKSPACE_BACKUP_FILES) throw new Error("Invalid or unsupported workspace backup metadata.");
   if (Object.keys(value.clientState).some((key) => !WORKSPACE_BACKUP_CLIENT_KEYS.includes(key as typeof WORKSPACE_BACKUP_CLIENT_KEYS[number])) ||
@@ -453,6 +463,7 @@ function validateManifest(value: unknown): Manifest {
     const left = value.summary.leftOut;
     if (!Array.isArray(left) || !left.every((item) => typeof item === "string" && (LEAVE_OUT_PARTS as readonly string[]).includes(item))) throw new Error("Invalid workspace backup summary.");
   }
+  if (value.summary.skipped !== undefined && !validSkippedList(value.summary.skipped, MAX_WORKSPACE_BACKUP_FILES)) throw new Error("Invalid workspace backup summary.");
   const names = new Map<string, string>();
   let bytes = 0;
   let files = 0;
