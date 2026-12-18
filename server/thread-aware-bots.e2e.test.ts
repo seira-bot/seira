@@ -363,38 +363,34 @@ describe("start_thread on yourself", () => {
     }
   }, 60_000);
 
-  it("starts on the model of the thread it was opened from, never on a teammate's", async () => {
+  it.each([false, true])("uses the bot default for a new thread (report back: %s)", async (reportBack) => {
     const pm = await createBot("Pam", "gated");
-    const qa = await createBot("Quinn", "gated");
+    const qa = await createBot("Quinn", "gated", "claude-opus-5");
     const sonnet = { instanceId: "gated", model: "claude-sonnet-5" };
-    const opus = { instanceId: "gated", model: "claude-opus-5" };
+    const { instances } = (await api("GET", "/api/instances")).body;
+    const plain = instances.find((instance: any) => instance.instanceId === "plain");
+    const source = { instanceId: "plain", model: plain.models.default || plain.models.options[0].id };
+    const ownGate = `own-default-${reportBack}`;
+    const delegateGate = `delegate-default-${reportBack}`;
     try {
-      expect((await api("PATCH", `/api/bots/${pm.id}`, { approvalMode: "edits" })).status).toBe(200);
-      expect((await api("PATCH", `/api/bots/${pm.id}/tasks/${pm.threadId}`, { modelSelection: opus })).status).toBe(200);
-      const token = await heldTurn(pm, "Split this into separate jobs.");
-      const opened = await api("POST", "/api/internal/threads", { title: "Same model", message: "go" }, token);
-      expect(opened.status).toBe(201);
-      release(opened.body.threadId);
-      expect(await taskOf(pm.id, opened.body.threadId)).toMatchObject({ modelSelection: opus, approvalMode: "edits" });
-      expect((await botState(pm.id)).modelSelection).toMatchObject(sonnet);
-      const handed = await coordinated(token, qa.id, "Check it.");
-      release(handed.threadId);
-      expect(await taskOf(qa.id, handed.threadId)).toMatchObject({ modelSelection: sonnet });
-      release(pm.threadId);
-      await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
+      expect((await api("PATCH", `/api/bots/${pm.id}/tasks/${pm.threadId}`, { modelSelection: source })).status).toBe(200);
+      const token = await mintedToken(pm.id, pm.threadId);
+      const opened = await api("POST", "/api/internal/threads",
+        { title: "Check the draft", message: `Review the draft. [[gate:${ownGate}]]`, reportBack }, token);
+      expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+      expect(await taskOf(pm.id, opened.body.threadId)).toMatchObject({ modelSelection: sonnet, followsBotModel: true });
+      await expect.poll(() => dumpOf(ownGate)?.argv, { timeout: 15_000 }).toContain(sonnet.model);
+      release(ownGate);
+
+      const handed = await coordinated(token, qa.id, `Check it. [[gate:${delegateGate}]]`);
+      expect(await taskOf(qa.id, handed.threadId)).toMatchObject({ modelSelection: qa.modelSelection, followsBotModel: true });
+      await expect.poll(() => dumpOf(delegateGate)?.argv, { timeout: 15_000 }).toContain(qa.modelSelection.model);
+      release(delegateGate);
 
       const fresh = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "From scratch" });
-      expect(fresh.body.task).toMatchObject({ modelSelection: sonnet, approvalMode: "edits" });
-      const retired = { instanceId: "retired", model: "old-model" };
-      expect((await api("PATCH", `/api/bots/${pm.id}/tasks/${fresh.body.task.threadId}`,
-        { modelSelection: retired, resetApprovalToAsk: true })).status).toBe(200);
-      const elsewhere = await api("POST", "/api/internal/threads", { title: "Retired engine", message: "go" },
-        await mintedToken(pm.id, fresh.body.task.threadId));
-      expect(elsewhere.status).toBe(201);
-      expect(await taskOf(pm.id, elsewhere.body.threadId)).toMatchObject({ modelSelection: sonnet, followsBotModel: true, approvalMode: "ask", alwaysAllow: [] });
-      expect((await messages(elsewhere.body.threadId)).filter((message) => message.tool?.name?.startsWith("notice: This thread's model (old-model)")))
-        .toHaveLength(1);
-      expect(await botState(pm.id)).toMatchObject({ modelSelection: sonnet, approvalMode: "edits" });
+      expect(fresh.status).toBe(201);
+      expect(fresh.body.task).toMatchObject({ modelSelection: sonnet, followsBotModel: true });
+      expect(await taskOf(pm.id, pm.threadId)).toMatchObject({ modelSelection: source, followsBotModel: false });
     } finally {
       await cleanup([pm.id, qa.id]);
     }

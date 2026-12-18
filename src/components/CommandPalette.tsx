@@ -1,6 +1,7 @@
 import { activeLocale, t } from "@/lib/i18n";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
+import { useVisibleViewport } from "@/hooks/use-visible-viewport";
 import { MessageCircleQuestion, MessageSquare, MessagesSquare, Pencil, Presentation, Search, Sparkles, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread, type Bot } from "@/state/store";
@@ -17,7 +18,8 @@ import { useSlashSkills } from "@/lib/use-slash-skills";
 import { restoreComposerDraft } from "@/lib/drafts";
 import { usePaletteFacts } from "@/lib/palette-facts";
 import { actionState, paletteActionItems, runPaletteAction, type PaletteEdit } from "@/lib/palette-actions";
-import { chatActionItems, chatFacts } from "@/lib/palette-chat-actions";
+import { chatActionItems, chatFacts, roomChatFacts } from "@/lib/palette-chat-actions";
+import { canWriteRoomThreads } from "@/lib/room-threads";
 import { usePageReceiver } from "@/lib/page-requests";
 import { useCanWriteIn } from "@/lib/cloud-guest";
 import { teamPeoplePage } from "@/lib/app-links";
@@ -87,6 +89,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const askPickerRef = useRef(false);
+  const visible = useVisibleViewport();
   useModalDialog(dialogRef, () => (edit ? cancelEdit() : steps ? setSteps(null) : askPickerRef.current ? setAskPicker(null) : close()));
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -166,19 +169,22 @@ function PaletteDialog({ close }: { close: () => void }) {
   const policy = state.config?.managedPolicy;
   const sidebarToggles = usePageReceiver("toggle-sidebar");
   const chatWrite = useCanWriteIn(chatBot?.threadId ?? "", chatBot?.yourAccess);
+  const roomWrite = chatGroup ? canWriteRoomThreads(chatGroup, state.bots) : false;
   const actions = useMemo(() => {
     const current = actionState({
       facts, advanced, view: state.activeView,
-      bot: chatBot ?? null, group: chatGroup ?? null,
+      bot: chatBot ?? null, group: chatGroup ? { id: chatGroup.id, threadId: chatGroup.threadId, name: chatGroup.name, canWrite: roomWrite } : null,
       inviteUrl: facts.teamInvite ? teamPeoplePage(state.config?.team) : null,
       mcpAllowed: !state.config?.macAppStore && !(policy && !policy.mcp.allowCustom && !policy.mcp.allowlist.length),
       sidebarToggles,
-      chat: chatBot ? chatFacts({ bot: chatBot, instances: state.instances, remoteClient: facts.remoteClient, canWrite: chatWrite }) : null,
+      chat: chatBot ? chatFacts({ bot: chatBot, instances: state.instances, remoteClient: facts.remoteClient, canWrite: chatWrite })
+        : chatGroup && !chatGroup.dm ? roomChatFacts({ group: chatGroup, remoteClient: facts.remoteClient, canWrite: roomWrite }) : null,
     });
     const items = paletteActionItems(current).filter(item => !state.config?.macAppStore || item.action.id !== "connect-app");
     return { current, items, chatItems: chatActionItems(current) };
-  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.config?.macAppStore, state.instances, policy, locale, sidebarToggles, chatWrite]);
-  const scope = chatBot ? (actions.current.chat?.thread ? `${chatBot.name} · ${actions.current.chat.label}` : chatBot.name) : chatGroup?.name;
+  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.config?.macAppStore, state.instances, policy, locale, sidebarToggles, chatWrite, roomWrite]);
+  const chatOwner = chatBot ?? chatGroup;
+  const scope = chatOwner && actions.current.chat?.thread ? `${chatOwner.name} · ${actions.current.chat.label}` : chatOwner?.name;
 
   const onScreen = visibleNotificationThread(state);
   const boards = useThreadWhiteboards(onScreen ?? undefined, true);
@@ -198,7 +204,7 @@ function PaletteDialog({ close }: { close: () => void }) {
     groups: state.groups,
     actions: actions.items,
     chatActions: actions.chatItems,
-    chatName: chatBot?.name,
+    chatName: chatOwner?.name,
     goTo,
     messageHits: searchText ? messageHits : [],
     boards,
@@ -367,7 +373,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       onMouseMove={() => { setCursor(index); setAskPicked(false); }}
       onMouseDown={(e) => e.preventDefault()}
       className={cn(
-        "flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-1.5 text-start",
+        "flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-1.5 text-start max-md:min-h-11",
         twoLine && "flex-col items-stretch gap-0.5",
         rowSelected(index) ? "bg-ink/[0.06]" : "hover:bg-ink/[0.04]",
       )}
@@ -390,7 +396,7 @@ function PaletteDialog({ close }: { close: () => void }) {
           <span dir="auto" className="min-w-0 truncate text-[14px] text-ink">{label}</span>
           {value && <span dir="auto" data-palette-value="" className="ms-auto min-w-0 shrink truncate text-[13px] text-ink-secondary">{value}</span>}
           {keysShown && (
-            <span data-palette-keys="" className="ms-auto flex shrink-0 items-center gap-1">
+            <span data-palette-keys="" className="ms-auto flex shrink-0 items-center gap-1 max-md:hidden">
               {keysShown.map((key, at) => (
                 <kbd key={at} className="inline-grid h-5 min-w-5 place-items-center rounded-[5px] px-1 font-sans text-[11px] text-ink-secondary shadow-[inset_0_0_0_1px_var(--color-hairline)]">{key}</kbd>
               ))}
@@ -509,7 +515,7 @@ function PaletteDialog({ close }: { close: () => void }) {
       data-palette-ask=""
       onClick={ask}
       onMouseDown={(e) => e.preventDefault()}
-      className={cn("mt-1 flex min-h-10 w-full items-center gap-3 rounded-lg border-t border-hairline/40 px-2.5 py-1.5 text-start", askPicked ? "bg-ink/[0.06]" : "hover:bg-ink/[0.04]")}
+      className={cn("mt-1 flex min-h-10 w-full items-center gap-3 rounded-lg border-t max-md:min-h-11 border-hairline/40 px-2.5 py-1.5 text-start", askPicked ? "bg-ink/[0.06]" : "hover:bg-ink/[0.04]")}
     >
       <MessageCircleQuestion size={16} strokeWidth={1.75} className="mx-1 shrink-0 text-ink-secondary" />
       <span dir="auto" className="shrink-0 text-[14px] text-ink">{askLabel}</span>
@@ -522,7 +528,8 @@ function PaletteDialog({ close }: { close: () => void }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-6 pt-[14vh] [:root[data-skin=daylight]_&]:bg-black/[0.18]"
+      style={visible}
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-6 pt-[14vh] max-md:bottom-auto max-md:top-[var(--visible-top,0px)] max-md:h-[var(--visible-height,100dvh)] max-md:p-0 [:root[data-skin=daylight]_&]:bg-black/[0.18]"
       onMouseDown={(e) => e.target === e.currentTarget && close()}
       onKeyDown={onKeyDown}
     >
@@ -531,7 +538,7 @@ function PaletteDialog({ close }: { close: () => void }) {
         role="dialog" data-look="dialog"
         aria-modal="true"
         aria-label={t("palette.label")}
-        className="popover-surface flex max-h-[min(520px,70vh)] w-full max-w-[560px] flex-col overflow-hidden ui-modal shadow-2xl shadow-black/60 motion-safe:animate-pop-in"
+        className="popover-surface flex max-h-[min(520px,70vh)] w-full max-w-[560px] flex-col overflow-hidden ui-modal shadow-2xl shadow-black/60 motion-safe:animate-pop-in max-md:h-full max-md:max-h-none max-md:max-w-none max-md:rounded-none max-md:border-0 max-md:pb-[env(safe-area-inset-bottom)] max-md:pt-[env(safe-area-inset-top)]"
       >
         <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-hairline/40 px-4">
           {edit ? <Pencil size={18} strokeWidth={1.75} className="shrink-0 text-ink-tertiary" /> : <Search size={18} strokeWidth={1.75} className="shrink-0 text-ink-tertiary" />}

@@ -208,7 +208,9 @@ describe("MCP tool execution", () => {
         const body = JSON.parse(String(options?.body));
         expect(body).toEqual(body.text === "Background investigation"
           ? { text: "Background investigation", threadId: "bot-old" }
-          : { text: "Investigate", threadId: "bot-task" });
+          : body.text === "Nightly report"
+            ? { text: "Nightly report", threadId: "bot-task", unwatched: true }
+            : { text: "Investigate", threadId: "bot-task" });
         return { ok: true };
       }
       if (path === "/api/groups/channel-1/messages") {
@@ -230,6 +232,13 @@ describe("MCP tool execution", () => {
 
     await expect(handleToolCall("send_bot_message", {
       bot_id: "bot-1", text: "Investigate",
+    }, fetcher)).resolves.toMatchObject({ success: true, taskId: "bot-task" });
+    // A script's send nobody reads after it; false sends nothing extra.
+    await expect(handleToolCall("send_bot_message", {
+      bot_id: "bot-1", text: "Nightly report", unwatched: true,
+    }, fetcher)).resolves.toMatchObject({ success: true, taskId: "bot-task" });
+    await expect(handleToolCall("send_bot_message", {
+      bot_id: "bot-1", text: "Investigate", unwatched: false,
     }, fetcher)).resolves.toMatchObject({ success: true, taskId: "bot-task" });
     await expect(handleToolCall("send_channel_message", {
       channel_id: "channel-1", text: "Ship it",

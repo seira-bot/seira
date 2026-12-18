@@ -42,13 +42,15 @@ seira doctor --data [--fix] [--data-dir DIR]
   "send-channel": "seira send-channel --channel ID (TEXT | --text TEXT) [--task new|current|ID] [--title T] [--dry-run]\n  The same as send, for a room named by id.",
   run: `seira run TARGET (TEXT | --message-file FILE | -) [--task new|current|ID] [--title T]
                 [--wait job|turn|none] [--timeout 30m] [--on-input exit|wait|stop] [--on-timeout leave|stop]
-                [--strict] [--export DIR [--force]]
+                [--strict] [--export DIR [--force]] [--unwatched | --watched]
   Give a bot or room one job and wait until it, and every teammate it asked, is done.
   It starts a new conversation unless --task says otherwise, prints progress to stderr,
   then the final reply and the files it links. --export writes the job to DIR once it ends
   (a new or empty folder, checked before anything is sent; --force writes into a used one).
   --on-input: exit (3) when someone must answer, wait for the answer, or stop the job.
   --on-timeout: leave the work running, or stop it. --strict: a teammate that failed fails the run.
+  --unwatched: nobody reads the conversation after it, so the bot's engine closes soon after the job
+  (the default with --json; --watched keeps it loaded as for a person).
   Exit 0 done, 1 failed or stopped, 3 needs you, 4 timed out, 130 Ctrl-C (the work keeps running).
   ${T}`,
   wait: `seira wait TARGET [--for job|turn] [--timeout 30m] [--on-input …] [--on-timeout …] [--strict] [--since MS]

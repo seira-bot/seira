@@ -4,15 +4,37 @@
 const SEEN_MAX = 2_000;
 const sightings = new Map<string, number>();
 const seenListeners = new Set<(threadId: string) => void>();
+/** Sends a script made with nobody reading the conversation after it (`seira run --json`), by thread and send id. */
+const unwatchedSends = new Set<string>();
 
 /** The last time a person asked something in a thread, from any channel; a turn nobody asked for clears it. Each ask is
- * also a sighting, which that clearing leaves standing. */
+ * also a sighting, which that clearing leaves standing, except an ask that came as an unwatched send. */
 export const personAsks = new (class extends Map<string, number> {
   override set(threadId: string, at: number): this {
     sight(threadId, at);
     return super.set(threadId, at);
   }
+
+  /** An ask nobody watches: recorded as an ask, but no sighting, so the thread's engine closes as an unwatched one. */
+  setUnwatched(threadId: string, at: number): this {
+    return super.set(threadId, at);
+  }
 })();
+
+const sendKey = (threadId: string, sendId: string) => `${threadId}\n${sendId}`;
+
+/** This send (by its send id) comes from a script nobody watches: the ask it starts is no sighting. */
+export function markUnwatchedSend(threadId: string, sendId: string): void {
+  const key = sendKey(threadId, sendId);
+  unwatchedSends.delete(key);
+  unwatchedSends.add(key);
+  if (unwatchedSends.size > SEEN_MAX) unwatchedSends.delete(unwatchedSends.values().next().value!);
+}
+
+/** Whether this send was marked unwatched; the mark is used up. */
+export function takeUnwatchedSend(threadId: string, sendId: string | undefined): boolean {
+  return sendId !== undefined && unwatchedSends.delete(sendKey(threadId, sendId));
+}
 
 function sight(threadId: string, at: number): void {
   sightings.delete(threadId);
@@ -43,4 +65,5 @@ export function seenWithin(threadId: string, ms: number, now: number = Date.now(
 export function forgetPresence(): void {
   sightings.clear();
   personAsks.clear();
+  unwatchedSends.clear();
 }

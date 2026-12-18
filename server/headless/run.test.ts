@@ -62,7 +62,7 @@ describe("run", () => {
     expect(code).toBe(0);
     expect(h.calls.map((call) => call.name)).toEqual(["create_task", "send_bot_message", "wait_for_conversation"]);
     expect(h.calls[0]!.args).toEqual({ target_type: "bot", target_id: "lead", title: "Rehearse the launch" });
-    expect(h.calls[1]!.args).toEqual({ bot_id: "lead", task_id: "t1", text: "Rehearse the launch\nof example.com", send_id: expect.stringMatching(/^cli-[\w-]{16}$/) });
+    expect(h.calls[1]!.args).toEqual({ bot_id: "lead", task_id: "t1", text: "Rehearse the launch\nof example.com", send_id: expect.stringMatching(/^cli-[\w-]{16}$/), unwatched: true });
     expect(h.calls[2]!.args).toEqual({ target_type: "bot", target_id: "lead", task_id: "t1", timeout_seconds: 120, scope: "job", since_ms: 1_000 });
     expect(h.requests.map((request) => request.path)).toEqual(["/api/bots?messages=0", "/api/threads/t1/job?"]);
     expect(result).toMatchObject({ ok: true, exitCode: 0, threadId: "t1", since: 1_000, state: "completed",
@@ -115,6 +115,27 @@ describe("run", () => {
     expect(code).toBe(130);
     expect(result).toMatchObject({ exitCode: 130, error: "stopped waiting; the work keeps running", hint: "wait again: seira wait --thread t1 --since 1000" });
     expect(h.calls.some((call) => call.name === "interrupt_conversation")).toBe(false);
+  });
+
+  it("sends a --json run unwatched, so its engine closes after the job, unless --watched (#857)", async () => {
+    const sendArgs = async (argv: string[]) => {
+      const h = harness([waited("settled", "completed", job("completed", "v1"))]);
+      // Without --json the output is words, which the harness cannot read back: only the send matters here.
+      await h.run(argv).catch(() => undefined);
+      return h.calls.find((call) => call.name === "send_bot_message")!.args;
+    };
+    expect(await sendArgs(["run", "--bot", "lead", "Go", "--json"])).toMatchObject({ unwatched: true });
+    expect(await sendArgs(["run", "--bot", "lead", "Go", "--json", "--watched"])).not.toHaveProperty("unwatched");
+    expect(await sendArgs(["run", "--bot", "lead", "Go"])).not.toHaveProperty("unwatched");
+    expect(await sendArgs(["run", "--bot", "lead", "Go", "--unwatched"])).toMatchObject({ unwatched: true });
+  });
+
+  it("refuses --watched with --unwatched before anything is sent (exit 2)", async () => {
+    const h = harness([]);
+    const { code, result } = await h.run(["run", "--bot", "lead", "Go", "--watched", "--unwatched", "--json"]);
+    expect(code).toBe(2);
+    expect(result).toMatchObject({ ok: false, error: "choose one of --watched and --unwatched" });
+    expect(h.calls).toEqual([]);
   });
 
   it("refuses a server that cannot report a job before sending anything (exit 5)", async () => {

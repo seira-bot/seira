@@ -125,7 +125,66 @@ describe("the pinned bot dock", () => {
     expect(items()).toHaveLength(40);
     expect(items()[0]!.getAttribute("aria-label")).toBe(long);
     expect(items()[0]!.title).toBe(long);
-    expect(dock()!.className).toContain("overflow-y-auto");
+    expect(dock()!.querySelector("[data-bot-dock-list]")!.className).toContain("overflow-y-auto");
     expect(dock()!.className).toContain("border-s-");
+    expect(dock()!.lastElementChild!.hasAttribute("data-bot-dock-hide")).toBe(true);
+  });
+});
+
+describe("hiding the pinned bot dock", () => {
+  type Prefs = typeof import("@/lib/sidebar-preferences");
+  type Rows = typeof import("./AppSettingsRows");
+  type Dock = typeof import("./BotDock");
+  type Store = typeof import("@/state/store");
+  const bots = [bot("atlas", "Atlas"), bot("nova", "Nova")];
+  const hide = () => document.querySelector<HTMLButtonElement>("[data-bot-dock-hide]");
+  const settingSwitch = () => document.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("settings.botDock.title")}"]`);
+
+  function drawApp(prefs: Prefs, rows: Rows, dockModule: Dock, store: Store) {
+    const Gate = () => (prefs.useBotDock() ? createElement(dockModule.BotDock, { bots }) : null);
+    const value = { state: state(bots), dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+    flushSync(() => root.render(createElement(store.BotEditorStore, { value, children: [createElement(rows.BotDockRow, { key: "row" }), createElement(Gate, { key: "gate" })] })));
+  }
+  const fresh = async (): Promise<[Prefs, Rows, Dock, Store]> => {
+    vi.resetModules();
+    const i18n = await import("@/lib/i18n");
+    i18n.setLocale("en");
+    return [await import("@/lib/sidebar-preferences"), await import("./AppSettingsRows"), await import("./BotDock"), await import("@/state/store")];
+  };
+
+  it("has a labeled hide button with a hint that names where to turn the strip on again", () => {
+    draw(bots);
+    expect(hide()!.type).toBe("button");
+    expect(hide()!.getAttribute("aria-label")).toBe(t("botDock.hide"));
+    expect(hide()!.title).toBe(t("botDock.hideHint"));
+    expect(t("botDock.hideHint")).toContain("Settings → Appearance");
+    expect(hide()!.querySelector("svg")!.getAttribute("aria-hidden")).toBe("true");
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("hides the strip, keeps it hidden after a restart, and Settings shows it again", async () => {
+    const live = await import("@/lib/sidebar-preferences");
+    live.setBotDock(true);
+    drawApp(live, await import("./AppSettingsRows"), await import("./BotDock"), await import("@/state/store"));
+    expect(dock()).not.toBeNull();
+    expect(settingSwitch()!.getAttribute("aria-checked")).toBe("true");
+
+    flushSync(() => hide()!.click());
+    expect(dock()).toBeNull();
+    expect(stored.get(live.BOT_DOCK_KEY)).toBe("false");
+    expect(settingSwitch()!.getAttribute("aria-checked")).toBe("false");
+    expect(dispatch).not.toHaveBeenCalled();
+
+    flushSync(() => root.render(null));
+    const [prefs, rows, dockModule, store] = await fresh();
+    expect(prefs.loadBotDock()).toBe(false);
+    drawApp(prefs, rows, dockModule, store);
+    expect(dock()).toBeNull();
+    expect(settingSwitch()!.getAttribute("aria-checked")).toBe("false");
+
+    flushSync(() => settingSwitch()!.click());
+    expect(dock()).not.toBeNull();
+    expect(stored.get(prefs.BOT_DOCK_KEY)).toBe("true");
+    flushSync(() => root.render(null));
   });
 });

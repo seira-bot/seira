@@ -204,6 +204,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
   },
   {
+    id: "linked-servers",
+    name: "Linked servers",
+    place: "No page yet: an admin of a self-hosted server uses the /api/linked-servers routes (docs/linked-servers.md)",
+    does: "Links this server to a Seira of another owner by a one-time invite. Bots hand work to the bots each side exposes, run as outside work at no more than the link's approval cap. Removing a link ends it on both sides.",
+    tools: ["coordinate_bots"],
+  },
+  {
     id: "bot-last-thread",
     name: "Open a bot where you left off",
     place: "a bot's tile or row in the sidebar; the + menu at the top of the sidebar",
@@ -582,6 +589,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → You and your bots → Your rhythm (Advanced or Panel, personal workspaces)",
     does: "Shows when the person is around: first and last active, busy hours, the brief time, a heat map and today's strip. Learn my rhythm turns learning off: Seira then records and uses nothing. Forget my rhythm erases it, with Undo.",
     releaseNotes: ["yourRhythm"],
+  },
+  {
+    id: "whatsapp-agents",
+    name: "WhatsApp Agents",
+    place: "Bot settings → WhatsApp Agents. In Advanced, open Bot settings → Access.",
+    does: "Shows the bot's WhatsApp connection status when the WhatsApp Agents preview is available.",
   },
   {
     id: "whatsapp-app",

@@ -19,6 +19,7 @@ import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnSelected, type WorksOnMode } from "../WorksOnGrid";
 import { Switch } from "../SettingsPrimitives";
 import { PhoneAppsCard } from "./PhoneAppsCard";
+import { WhatsAppAgentRow } from "./WhatsAppAgentRow";
 import { BotFolderAccess } from "../bot-panel/BotFolderAccess";
 import { ProposalStatus } from "./ProposalStatus";
 import { ToolGroupsCard } from "./ToolGroupsCard";
@@ -761,6 +762,8 @@ export function AccessSection({
 
       {shows("folder") && <WorkingFolder bot={bot} />}
       {shows("folder") && <BotFolderAccess bot={bot} variant="card" />}
+
+      {!draft && shows("apps") && <WhatsAppAgentRow botId={bot.id} card />}
 
       {shows("apps") && <div className="rounded-xl bg-card p-4">
         <div className="flex items-center justify-between gap-4">

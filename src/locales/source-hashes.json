@@ -40796,6 +40796,8 @@
       "releaseNotes.items.runReviews.body": "b0c41199dba245da1f295e36a03c1901a7d1b5ef5f9b9324a640ccee9dacdf94",
       "releaseNotes.items.forkPanel.title": "47d7e96b4893d45b986c6585faa7c24a943b63e7bbb43a6d7c8a0503ed0bf23d",
       "releaseNotes.items.forkPanel.body": "28f87756f455c09925b19048a3c764d3b71ea103e6ddb99045ca6da1ed729d53",
+      "botDock.hide": "fe43829e71bcafec869bdb98677269370d0f239aa16e72580b350f9dbe56c193",
+      "botDock.hideHint": "0197a82343187817f078cf7ce783fe3f93977d3238ae28b769f6ebacb2c808c1",
       "chat.fork.newFork": "5027281e1e95d625741259428e7cfab3fc7453f61ab625a9f9ededa84e581e37"
     },
     "zh": {
