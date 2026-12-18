@@ -204,6 +204,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
   },
   {
+    id: "linked-servers",
+    name: "Linked servers",
+    place: "No page yet: an admin of a self-hosted server uses the /api/linked-servers routes (docs/linked-servers.md)",
+    does: "Links this server to a Seira of another owner by a one-time invite. Bots hand work to the bots each side exposes, run as outside work at no more than the link's approval cap. Removing a link ends it on both sides.",
+    tools: ["coordinate_bots"],
+  },
+  {
     id: "bot-last-thread",
     name: "Open a bot where you left off",
     place: "a bot's tile or row in the sidebar; the + menu at the top of the sidebar",
