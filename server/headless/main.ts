@@ -6,6 +6,7 @@ import { connectVerb } from "./connect.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 import { engineVerb } from "./engine.ts";
 import { eventsVerb } from "./events.ts";
+import { explainCodeVerb } from "./explain-code.ts";
 import { exportVerb } from "./export.ts";
 import { Output, processIo, type HeadlessIo } from "./output.ts";
 import { runVerb, waitVerb } from "./run.ts";
@@ -100,6 +101,7 @@ seira doctor --data [--fix] [--data-dir DIR]
   Then: --url URL --token-file FILE. It is listed with seira sessions too.`,
   "token list": "seira token list\n  The access tokens, their scope, when each ends and when it was last used (never the token).",
   "token revoke": "seira token revoke ID\n  End an access token at once (seira token list shows the ids).",
+  explain: "seira explain CODE\n  What an error code such as SEI-AUTH-101 means, which part of Seira sent it and who can fix it. It needs no server.",
 };
 
 export interface HeadlessOptions {
@@ -117,7 +119,7 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   doctor, bots: list, channels: list, models: list, messages, send, "send-channel": send, run: runVerb, wait: waitVerb,
   interrupt, "new-bot": newBot, "new-channel": newChannel, "set-model": setModel, edit, export: exportVerb, events: eventsVerb,
   "team apply": teamApplyVerb, "team export": teamExportVerb, "engine set": engineVerb, "engine list": engineVerb, connect: connectVerb,
-  "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb,
+  "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb, explain: explainCodeVerb,
 };
 
 async function execute(argv: readonly string[], options: HeadlessOptions, io: HeadlessIo): Promise<{ outcome: VerbOutcome; output: Output; client?: HeadlessClient }> {
