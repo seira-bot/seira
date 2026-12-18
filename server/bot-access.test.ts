@@ -135,7 +135,7 @@ describe("what a request needs", () => {
     });
     const stream = new PassThrough();
     const req = stream as unknown as IncomingMessage;
-    const refusal = { error: "You can view Payroll, not chat with it.", errorKey: "serverError.bot.viewOnly", errorParams: { bot: "Payroll" } };
+    const refusal = { error: "You can view Payroll, not chat with it.", errorKey: "serverError.bot.viewOnly", errorCode: "SEI-BOT-143", errorParams: { bot: "Payroll" } };
     expect(gate(req, auth, "POST", "/api/bots/pay/messages", visible)).toEqual(refusal);
     expect(gate(req, auth, "POST", "/api/groups", visible)).toBeNull();
     const body = readBody(req);

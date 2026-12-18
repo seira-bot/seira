@@ -31,7 +31,7 @@ describe("voice routes", () => {
 
   it("keeps the 413 and English refusal above the utterance ceiling", async () => {
     expect((await call("POST", "/api/tts/speak", { text: "a".repeat(501) })).answers).toEqual([[413, {
-      error: "voice utterances are limited to 500 characters", errorKey: "serverError.voice.utteranceTooLong",
+      error: "voice utterances are limited to 500 characters", errorKey: "serverError.voice.utteranceTooLong", errorCode: "SEI-VOICE-101",
     }]]);
   });
 
@@ -143,7 +143,7 @@ describe("transcribe route", () => {
     vi.stubGlobal("fetch", fetchMock);
     const cfg = { tts: { provider: "deepseek", fishKey: "fish-key" } } as AppConfig;
     const { answers } = await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
-    expect(answers).toEqual([[409, { error: expect.stringContaining("DeepSeek API key"), errorKey: "serverError.voice.deepseekKeyRequired" }]]);
+    expect(answers).toEqual([[409, { error: expect.stringContaining("DeepSeek API key"), errorKey: "serverError.voice.deepseekKeyRequired", errorCode: "SEI-VOICE-201" }]]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -179,7 +179,7 @@ it("keeps the English network refusal and its translation fields", async () => {
     const { answers } = await call("POST", "/api/tts/transcribe", {}, { tts: { fishKey: "fish-key" } } as AppConfig, req as never);
     expect(answers).toEqual([[502, {
       error: "Couldn't reach Fish Audio to hear you — check your connection.",
-      errorKey: "serverError.voice.fishTranscribeConnection",
+      errorKey: "serverError.voice.fishTranscribeConnection", errorCode: "SEI-VOICE-301",
     }]]);
   } finally { vi.unstubAllGlobals(); }
 });
@@ -191,7 +191,7 @@ it("keeps the English ElevenLabs network refusal and its translation fields", as
     const { answers } = await call("POST", "/api/tts/transcribe", {}, { tts: { key: "el-own" } } as AppConfig, req as never);
     expect(answers).toEqual([[502, {
       error: "Couldn't reach ElevenLabs to hear you — check your connection.",
-      errorKey: "serverError.voice.elevenLabsTranscribeConnection",
+      errorKey: "serverError.voice.elevenLabsTranscribeConnection", errorCode: "SEI-VOICE-302",
     }]]);
   } finally { vi.unstubAllGlobals(); }
 });

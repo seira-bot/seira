@@ -4307,7 +4307,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     try {
       await expect(instance.adapter.sendTurn({ threadId: "t-root-full", text: "go", approvalMode: "full" })).rejects.toMatchObject({
         message: "Claude can't use Full access while Seira runs as the administrator account. Choose Ask for approval or Approve for me for this bot, or run Seira as a normal user.",
-        errorKey: "serverError.engine.rootFullAccess",
+        errorKey: "serverError.engine.rootFullAccess", errorCode: "SEI-ENG-207",
       });
       expect(existsSync(dump)).toBe(false);
       const { turnId } = await instance.adapter.sendTurn({ threadId: "t-root-ask", text: "go", approvalMode: "ask" });

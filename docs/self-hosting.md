@@ -298,6 +298,9 @@ Debian 13 and Fedora), SELinux hosts and ARM64 have not been tried.
 
 ## Troubleshooting
 
+A refusal from the server carries an error code such as `SEI-AUTH-111`. Look it up in [Error codes](errors/README.md): the
+area says which part of Seira refused, and the first digit says who can fix it.
+
 | You see | It means | Do this |
 |---|---|---|
 | "That's a pairing code. Also enter the server's address, like http://192.168.1.20:8799." | A code went into the address field. | Type the server's address in the first field; the code moves to its own field. |
