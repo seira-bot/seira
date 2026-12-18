@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RoutineRun, RoutineSchedule } from "@/lib/routines";
+import { upcomingRunsOf } from "../../server/routine-due";
 import * as calendar from "./automation-calendar";
 import {
   gridHours, monthCells, moveSchedule, occurrencesIn, shortSchedule,
@@ -279,5 +280,49 @@ describe("exports", () => {
   it("has one name for the short schedule phrase", () => {
     expect(Object.keys(calendar)).not.toContain("scheduleSentenceAfterMove");
     expect(Object.keys(calendar)).toContain("shortSchedule");
+  });
+});
+
+describe("upcomingRunsOf (the Board's Coming up on the server) matches occurrencesIn", () => {
+  const MINUTE = 60_000;
+  const NOW = Date.UTC(2026, 9, 24, 9, 0);
+  type Planned = Parameters<typeof upcomingRunsOf>[0][number];
+  const DAY = 24 * 60 * MINUTE;
+  const routine = (id: string, schedule: Planned["schedule"], fields: Partial<Planned> = {}): Planned =>
+    ({ id, enabled: true, schedule, nextRunAt: null, createdAt: NOW - 30 * DAY, ...fields });
+  const routines: Planned[] = [
+    routine("daily", { type: "daily", time: "08:30", weekdays: [0, 1, 2, 3, 4, 5, 6] }),
+    routine("weekdays", { type: "daily", time: "17:15", weekdays: [1, 2, 3, 4, 5] }),
+    routine("once", { type: "once", at: NOW + 3 * 60 * MINUTE }),
+    routine("past-once", { type: "once", at: NOW - MINUTE }),
+    routine("cron", { type: "cron", expression: "0 */6 * * *", timeZone: "UTC" }, { nextRunAt: NOW + 3 * 60 * MINUTE }),
+    routine("interval", { type: "interval", everyMinutes: 90, anchorAt: NOW - DAY }, { nextRunAt: NOW + 30 * MINUTE }),
+    routine("off", { type: "daily", time: "10:00", weekdays: [0, 1, 2, 3, 4, 5, 6] }, { enabled: false }),
+    routine("new", { type: "once", at: NOW + 2 * 60 * MINUTE }, { createdAt: NOW + 3 * 60 * MINUTE }),
+    routine("flow", { type: "daily", time: "12:00", weekdays: [0, 1, 2, 3, 4, 5, 6] }, { workflowId: "w1" }),
+  ];
+  const runs = [{ routineId: "once", scheduledFor: NOW + 3 * 60 * MINUTE + 20_000 }, { routineId: "daily", scheduledFor: NOW - 2 * MINUTE }];
+  const calendar = (now: number, to: number) => occurrencesIn(routines.map((r): CalendarAutomation => ({
+    id: r.workflowId ?? r.id, name: r.id, enabled: r.enabled, draft: false, manual: false, needsYou: false, statusLine: "", stepBotIds: [],
+    starts: [{ id: r.id, kind: "schedule", schedule: r.schedule as never, enabled: r.enabled, nextRunAt: r.enabled ? r.nextRunAt : null, createdAt: r.createdAt }],
+    runs: runs.filter((run) => run.routineId === r.id).map((run) => ({ id: `${run.routineId}-run`, status: "queued", createdAt: run.scheduledFor, ...run }) as never),
+  })), now, to, now).filter((occurrence) => occurrence.kind === "scheduled").map((occurrence) => ({ at: occurrence.at, id: occurrence.startId }));
+
+  it("plans the same runs as the automations calendar", () => {
+    for (const now of [NOW, NOW + 7 * 60 * MINUTE, NOW + 3 * DAY + 11 * 60 * MINUTE]) {
+      const mine = upcomingRunsOf(routines, runs, now, DAY).map(({ at, routine: r }) => ({ at, id: r.id }));
+      expect(mine.length).toBeGreaterThan(3);
+      expect(mine).toEqual(calendar(now, now + DAY));
+    }
+  });
+
+  it("leaves out paused routines, times with a run, times before the routine was made, and anything past the horizon", () => {
+    const ids = new Set(upcomingRunsOf(routines, runs, NOW, DAY).map(({ routine: r }) => r.id));
+    expect(ids.has("off")).toBe(false);
+    expect(ids.has("once")).toBe(false);
+    expect(ids.has("past-once")).toBe(false);
+    expect(ids.has("new")).toBe(false);
+    expect(upcomingRunsOf(routines, runs, NOW, 0)).toEqual([]);
+    expect(upcomingRunsOf(routines, runs, NOW, DAY).every(({ at }) => at > NOW && at < NOW + DAY)).toBe(true);
   });
 });
