@@ -2946,6 +2946,7 @@
   "chat.fork.earlier": "Mensagens anteriores ({count})",
   "chat.fork.hideEarlier": "Ocultar mensagens anteriores",
   "chat.fork.startsHere": "A bifurcação começa aqui",
+  "chat.fork.newFork": "Nova bifurcação",
   "chat.reply": "Responder",
   "chat.replyToMessage": "Responder à mensagem",
   "chat.react": "Adicionar reação",

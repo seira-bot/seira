@@ -3129,6 +3129,7 @@
   "chat.fork.earlier": "Earlier messages ({count})",
   "chat.fork.hideEarlier": "Hide earlier messages",
   "chat.fork.startsHere": "Fork starts here",
+  "chat.fork.newFork": "New fork",
   "chat.reply": "Reply",
   "chat.replyToMessage": "Reply to message",
   "chat.react": "Add reaction",

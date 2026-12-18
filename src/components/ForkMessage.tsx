@@ -2,6 +2,8 @@ import { GitFork } from "lucide-react";
 import { memo, type Dispatch } from "react";
 import { ACTION_ICON, type MessageMenuItem } from "./MessageActions";
 import { t } from "@/lib/i18n";
+import { localizedTaskTitle } from "@/lib/task-title";
+import { cn } from "@/lib/cn";
 import type { Action } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -34,16 +36,21 @@ export const ForkLinks = memo(function ForkLinks(owner: Owner & { phone: boolean
       .map((task) => ({ threadId: task.threadId, title: task.title }));
     return found?.length ? found : NO_FORKS;
   }, sameForks);
+  const openForkId = useStoreSelector((state) => state.forkPanel?.threadId);
   if (owner.phone || !forks.length) return null;
   return (
     <div className="mt-1 flex flex-wrap gap-1" data-testid="fork-links">
-      {forks.map((fork) => (
-        <button key={fork.threadId} type="button"
-          className="rounded-full border border-hairline px-2 py-0.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"
-          onClick={() => dispatch({ type: "openForkPanel", kind: owner.kind, ownerId: owner.ownerId, threadId: fork.threadId })}>
-          <GitFork size={12} className="mr-1 inline" />{t("chat.openFork", { title: fork.title })}
-        </button>
-      ))}
+      {forks.map((fork) => {
+        const title = localizedTaskTitle(fork.title), open = fork.threadId === openForkId;
+        return (
+          <button key={fork.threadId} type="button" aria-pressed={open} aria-label={t("chat.openFork", { title })}
+            className={cn("rounded-full border px-2 py-0.5 text-[12px] hover:bg-raised hover:text-ink",
+              open ? "border-ink-secondary bg-raised text-ink" : "border-hairline text-ink-secondary")}
+            onClick={() => dispatch({ type: "openForkPanel", kind: owner.kind, ownerId: owner.ownerId, threadId: fork.threadId })}>
+            <GitFork size={12} className="mr-1 inline" />{title}
+          </button>
+        );
+      })}
     </div>
   );
 });
