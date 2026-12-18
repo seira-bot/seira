@@ -19,9 +19,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.219 and its palette Ask, bot marks, run reviews and fork panel changes", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.219");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["paletteAsk", "botTaskMarks", "runReviews", "forkPanel"]);
+  it("starts with 0.1.220 and its pinned bots, Store update and new chat model changes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.220");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["botDockHide", "storeUpdateButton", "newThreadModel"]);
+  });
+  it("keeps the palette Ask, bot marks, run reviews and fork panel changes for 0.1.219", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.219")!.items.map(item => item.id)).toEqual(["paletteAsk", "botTaskMarks", "runReviews", "forkPanel"]);
   });
   it("keeps the Spending, run summary and phone admin changes for 0.1.218", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.218")!.items.map(item => item.id)).toEqual(["spendingOverview", "runSummaryLine", "phoneBotAdmin"]);

@@ -40816,7 +40816,13 @@
       "releaseNotes.items.forkPanel.body": "28f87756f455c09925b19048a3c764d3b71ea103e6ddb99045ca6da1ed729d53",
       "botDock.hide": "fe43829e71bcafec869bdb98677269370d0f239aa16e72580b350f9dbe56c193",
       "botDock.hideHint": "0197a82343187817f078cf7ce783fe3f93977d3238ae28b769f6ebacb2c808c1",
-      "chat.fork.newFork": "5027281e1e95d625741259428e7cfab3fc7453f61ab625a9f9ededa84e581e37"
+      "chat.fork.newFork": "5027281e1e95d625741259428e7cfab3fc7453f61ab625a9f9ededa84e581e37",
+      "releaseNotes.items.botDockHide.title": "b2b28e65009818d3928954804c12dcdac3c51e894cbe66b9c2a3450e5f30d10b",
+      "releaseNotes.items.botDockHide.body": "77a62c96f00cd759e73becdd156d4d6b21d52068db48383889e4748e0d43853a",
+      "releaseNotes.items.storeUpdateButton.title": "4196e46ac6897fc484eb1fb585f2fd16e7d4672ea598ea7b5ba2036b4de166e1",
+      "releaseNotes.items.storeUpdateButton.body": "85674077380efb3529884b4c22fa7cda9e66d709d9500f8e5ef61bcf0c1f09b3",
+      "releaseNotes.items.newThreadModel.title": "455207597bbcbae0543804d07ea2a062fe2a4c172d02127bfdf892d526ec68b4",
+      "releaseNotes.items.newThreadModel.body": "46d016c852682a9b76688f0dd7bdd40c88ca36f5c0e72543e4e5ace75b423a74"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
