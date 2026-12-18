@@ -487,6 +487,14 @@ your original tab open until the new one works. The setting does not change
 managed connection. This feature is for self-hosted servers, not the desktop
 app's managed phone endpoint.
 
+## Linking to a server of another owner
+
+An admin can link this server to a Seira server of another owner, so that bots
+on each side hand work to the bots the other side exposes. The server that makes
+the invite needs a secure public address (above). [Linked servers](linked-servers.md)
+covers the invite, the exposed bots, the approval cap, the limits, the record and
+how to remove a link.
+
 ## Docker (with HTTPS on your own domain)
 
 For a single rootless Podman engine running the server, Caddy, and per-bot

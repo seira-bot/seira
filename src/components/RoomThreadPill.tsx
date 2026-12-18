@@ -7,7 +7,7 @@ export function RoomThreadPill({ threadId, message, dispatch }: { threadId: stri
   if (count <= 0) return null;
   return (
     <button type="button" className="ui-pill mt-1 cursor-pointer text-[13px]" data-room-thread-pill={message.id}
-      onClick={() => dispatch({ type: "openRoomThread", threadId, rootId: message.id })}>
+      onClick={() => dispatch({ type: "selectRoomThreadRoot", threadId, rootId: message.id })}>
       <MessagesSquare className="size-3.5" aria-hidden />
       {t(count === 1 ? "room.threadReplies.one" : "room.threadReplies.many", { count })}
     </button>

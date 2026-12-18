@@ -147,6 +147,10 @@ cancellation is honored while a tool is waiting.
 return the stored message's `messageId` and `at`, or `queued: true` when the message waits behind the turn
 running there.
 
+`send_bot_message` also takes `unwatched: true` (the HTTP send takes `"unwatched": true`) for a message
+nobody reads the conversation after, as from a script: the turn it starts is not a sighting, so with the
+turn limit on the bot's engine closes soon after the work ([capacity](capacity.md#turn-limit)).
+
 ## Safety and data scope
 
 Transcript reads are paged and capped at 200 messages. Search is capped at 100 hits. Screenshot pixels and

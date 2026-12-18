@@ -43,8 +43,8 @@ it("shows the reply count", async () => {
 it("opens the thread of the message on click", async () => {
   await mount(2);
   await act(async () => { pill()!.click(); });
-  expect(dispatch).toHaveBeenCalledWith({ type: "openRoomThread", threadId: "room-thread", rootId: "root" });
+  expect(dispatch).toHaveBeenCalledWith({ type: "selectRoomThreadRoot", threadId: "room-thread", rootId: "root" });
   const opened = reducer(initialState, dispatch.mock.calls[0]![0]);
-  expect(opened.openRoomThread).toEqual({ threadId: "room-thread", rootId: "root" });
-  expect(reducer(opened, { type: "openRoomThread", threadId: "room-thread", rootId: null }).openRoomThread).toBeNull();
+  expect(opened.roomThreadRoot).toEqual({ threadId: "room-thread", rootId: "root" });
+  expect(reducer(opened, { type: "selectRoomThreadRoot", threadId: "room-thread", rootId: null }).roomThreadRoot).toBeNull();
 });

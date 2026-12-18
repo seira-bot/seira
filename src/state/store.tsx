@@ -553,7 +553,7 @@ export interface AppState {
   signInFocus: { botId: string; messageId: string; url: string; site: string; place: import("../../shared/wire").Surface; requestId: number; consumed: boolean } | null;
   dataView: import("@/lib/composer-attachments").DataViewContext | null;
   focusMessage: { threadId: string; messageId: string; matchText?: string; nonce: number; consumed: boolean } | null;
-  openRoomThread: { threadId: string; rootId: string } | null;
+  roomThreadRoot: { threadId: string; rootId: string } | null;
   unreadDivider: UnreadDivider | null;
   connected: boolean;
   hydrated?: true;
@@ -747,7 +747,7 @@ export type Action =
   | { type: "toggleActivity"; open?: boolean }
   | { type: "focusMessage"; threadId: string; messageId: string; matchText?: string }
   | { type: "focusMessageConsumed"; nonce: number }
-  | { type: "openRoomThread"; threadId: string; rootId: string | null }
+  | { type: "selectRoomThreadRoot"; threadId: string; rootId: string | null }
   | { type: "unreadDividerDone"; threadId: string }
   | { type: "toggleAppSettings"; open?: boolean; section?: AppSettingsSection; anchor?: string; cloudLink?: boolean; phonePairing?: boolean }
   | { type: "toggleShortcuts"; open?: boolean }
@@ -1411,8 +1411,8 @@ export function reducer(state: AppState, action: Action): AppState {
           consumed: false,
         },
       };
-    case "openRoomThread":
-      return { ...state, openRoomThread: action.rootId ? { threadId: action.threadId, rootId: action.rootId } : null };
+    case "selectRoomThreadRoot":
+      return { ...state, roomThreadRoot: action.rootId ? { threadId: action.threadId, rootId: action.rootId } : null };
     case "focusMessageConsumed":
       if (!state.focusMessage || state.focusMessage.nonce !== action.nonce) return state;
       return { ...state, focusMessage: { ...state.focusMessage, consumed: true } };
@@ -1850,7 +1850,7 @@ export const initialState: AppState = {
   signInFocus: null,
   dataView: null,
   focusMessage: null,
-  openRoomThread: null,
+  roomThreadRoot: null,
   unreadDivider: null,
   connected: false,
   error: null,

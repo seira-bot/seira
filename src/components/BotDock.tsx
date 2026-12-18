@@ -1,3 +1,4 @@
+import { PanelRightClose } from "lucide-react";
 import { memo, useMemo } from "react";
 
 import { cn } from "@/lib/cn";
@@ -6,7 +7,7 @@ import { botShowsUnread } from "@/lib/bot-unread";
 import { useViewerEmail, useWelcomingBot } from "@/lib/default-bot";
 import { t } from "@/lib/i18n";
 import { stateForBot } from "@/lib/mascot";
-import { usePinnedCircleOrder } from "@/lib/sidebar-preferences";
+import { setBotDock, usePinnedCircleOrder } from "@/lib/sidebar-preferences";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { openBotRow, visibleMessages, type Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -63,10 +64,20 @@ export function useBotDockBots(bots: Bot[], enabled: boolean): Bot[] {
 export function BotDock({ bots }: { bots: Bot[] }) {
   if (bots.length === 0) return null;
   return (
-    <aside aria-label={t("botDock.aria")} data-bot-dock className={cn("flex h-full shrink-0 flex-col items-center overflow-y-auto border-s-[0.5px] border-edge bg-panel py-2", BOT_DOCK_WIDTH_CLASS)}>
-      <ul className="flex min-h-0 flex-col items-center gap-1">
+    <aside aria-label={t("botDock.aria")} data-bot-dock className={cn("flex h-full shrink-0 flex-col items-center border-s-[0.5px] border-edge bg-panel py-2", BOT_DOCK_WIDTH_CLASS)}>
+      <ul data-bot-dock-list className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
         {bots.map((bot) => <DockBot key={bot.id} bot={bot} />)}
       </ul>
+      <button
+        type="button"
+        data-bot-dock-hide
+        aria-label={t("botDock.hide")}
+        title={t("botDock.hideHint")}
+        onClick={() => setBotDock(false)}
+        className="ui-icon-button mt-2 shrink-0"
+      >
+        <PanelRightClose size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+      </button>
     </aside>
   );
 }

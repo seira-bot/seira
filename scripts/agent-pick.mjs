@@ -19,6 +19,7 @@ const HOUR = 3_600_000;
 const WINDOW_HOURS = 24;
 const CLAIM_HOURS = 24;
 const AGENT_LIMIT = 3;
+const READY_LIMIT = 5;
 const QUEUE_LIMIT = 10;
 const AREA_LIMIT = 5;
 const OLD_ISSUE_DAYS = 3;
@@ -243,7 +244,8 @@ function delegatedPrs(prs, claimsByIssue, agentLogins) {
 
 export function wipBlock({ issue, agent, by = null, issues, prs, claimsByIssue, agentLogins = new Set(), now }) {
   if (priorityOf(issue.labels) === "P0") return null;
-  const agentPrs = [...prs.filter((pr) => isAgentPr(pr, agentLogins)), ...delegatedPrs(prs, claimsByIssue, agentLogins)];
+  const delegated = delegatedPrs(prs, claimsByIssue, agentLogins);
+  const agentPrs = [...prs.filter((pr) => isAgentPr(pr, agentLogins)), ...delegated];
 
   if (agent) {
     const mine = new Set();
@@ -259,7 +261,16 @@ export function wipBlock({ issue, agent, by = null, issues, prs, claimsByIssue, 
     for (const number of mine) {
       if (agentPrs.some((pr) => !pr.isDraft && pr.closes.includes(number))) count -= 1;
     }
+    // A ready pull request that goes back to a draft counts again, so an agent can hold more items than the limit.
+    if (count > AGENT_LIMIT) return `agent limit: ${agent} has ${count} open items, more than the limit of ${AGENT_LIMIT}`;
     if (count >= AGENT_LIMIT) return `agent limit: ${agent} already has ${count} open items`;
+
+    // A delegated agent owns the contributor pull requests that close its claims, the same as in the counts above.
+    const owns = (pr) =>
+      normalizeLogin(pr.author.login) === normalizeLogin(agent) ||
+      (delegated.includes(pr) && sameAgent(`${normalizeLogin(pr.author.login)}.agent`, agent));
+    const ready = agentPrs.filter((pr) => !pr.isDraft && owns(pr)).length;
+    if (ready >= READY_LIMIT) return `ready limit: ${agent} already has ${ready} ready pull requests that wait for merge`;
   }
 
   const waiting = agentPrs.filter((pr) => !pr.isDraft).length;

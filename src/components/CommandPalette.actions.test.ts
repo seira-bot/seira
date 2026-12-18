@@ -25,7 +25,7 @@ vi.mock("@/state/store", async (importOriginal) => {
         ...original.initialState,
         activeView: fixture.view,
         selectedId: "meti",
-        bots: [{ ...makeBot("meti", "Meti"), yourAccess: fixture.access }],
+        bots: [{ ...makeBot("meti", "Meti", [{ threadId: "meti-old", title: "New thread" }]), yourAccess: fixture.access }],
         groups: [],
       },
       dispatch: fixture.dispatch,
@@ -103,6 +103,13 @@ describe("Actions in the command palette", () => {
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "newTask", botId: "meti" });
   });
 
+  it("keeps an old thread titled New thread above New thread with the open bot", () => {
+    type("new thread");
+    const ids = rowIds();
+    expect(ids).toContain("thread:meti-old");
+    expect(ids.indexOf("thread:meti-old")).toBeLessThan(ids.indexOf("action:new-thread"));
+  });
+
   it("hides New thread for a view-only bot", () => {
     fixture.access = "view";
     type("new thread");
@@ -112,6 +119,7 @@ describe("Actions in the command palette", () => {
   it("shows Ctrl+N and Ctrl+, in the desktop app and none of them on the web", () => {
     type("new bot");
     expect(keysOf("action:new-bot")).toEqual(["Ctrl", "N"]);
+    expect(row("action:new-bot")!.querySelector("[data-palette-keys]")!.className).toContain("max-md:hidden");
     type("open settings");
     expect(keysOf("action:open-settings")).toEqual(["Ctrl", ","]);
     fixture.desktop = false;
