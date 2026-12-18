@@ -594,7 +594,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-agents",
     name: "WhatsApp Agents",
     place: "Bot settings → WhatsApp Agents. In Advanced, open Bot settings → Access.",
-    does: "Shows the bot's WhatsApp connection status when the WhatsApp Agents preview is available.",
+    does: "Shows the bot's WhatsApp connection status when the WhatsApp Agents preview is available. The owner can paste a key to connect, replace it, check the connection, send a test message, and remove the key with Undo.",
   },
   {
     id: "whatsapp-app",
