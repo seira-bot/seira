@@ -18,6 +18,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
 import { _queuedCount, drainSteeredMessages, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
+import { forgetPresence, takeUnwatchedSend } from "../thread-presence.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages.ts";
@@ -467,6 +468,34 @@ describe("POST /api/bots/:id/messages and who typed it", () => {
     const plain = await post({ threadId, sendId: SEND, text: words });
     expect(plain.status, JSON.stringify(plain.body)).toBe(202);
     expect(typedWords(threadId, [plain.body.message])).toBe("");
+  });
+});
+
+describe("POST /api/bots/:id/messages sent unwatched", () => {
+  afterEach(() => forgetPresence());
+
+  it("marks a script's send nobody watches, and only that one", async () => {
+    const { threadId, post, state } = await fixture();
+    expect((await post({ threadId, sendId: SEND, text: "Nightly report", unwatched: true })).status).toBe(202);
+    expect(takeUnwatchedSend(threadId, SEND)).toBe(true);
+    // the mark is used up by the turn it starts
+    expect(takeUnwatchedSend(threadId, SEND)).toBe(false);
+    expect((await post({ threadId, sendId: OTHER_SEND, text: "Typed in the app" })).status).toBe(202);
+    expect(takeUnwatchedSend(threadId, OTHER_SEND)).toBe(false);
+    // one with no send id gets one, so its turn can be known
+    expect((await post({ threadId, text: "No id", unwatched: true })).status).toBe(202);
+    const minted = state.accepted.at(-1)!.sendId;
+    expect(minted).toEqual(expect.any(String));
+    expect(takeUnwatchedSend(threadId, minted)).toBe(true);
+  });
+
+  it("refuses an unwatched flag that is not true or false, or on a press", async () => {
+    const { threadId, post, show, state } = await fixture();
+    expect((await post({ threadId, sendId: SEND, text: "Go", unwatched: "yes" })).status).toBe(400);
+    const pressed = await post({ threadId, sendId: SEND, unwatched: true, widgetAction: { messageId: show("routineForm"), ref: "confirm", values: {} } });
+    expect(pressed.status).toBe(400);
+    expect(state.accepted).toEqual([]);
+    expect(takeUnwatchedSend(threadId, SEND)).toBe(false);
   });
 });
 

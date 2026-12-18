@@ -652,7 +652,7 @@ import { withScopeHint } from "./connector-scope-hint.ts";
 import { connectorFileDeps, connectorFileScope, prepareConnectorFiles, withMissingFileHint } from "./connector-files.ts";
 import { createConnectorCards } from "./host/connector-cards.ts";
 import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { createLateToolResults } from "./host/late-tool-results.ts"; import { internalBodyRefusal } from "./host/internal-body-ids.ts";
-import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
+import { onThreadSeen, personAsks as personAskAt, sawThread, takeUnwatchedSend } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
 import { PHONE_WIRE_NAMES, acceptsWireName, sentWireName } from "../electron/phone-wire-names.mjs";
 import { openSetupCode, takeSetupCode } from "./setup-code.ts";
 import { boardThreadsOf, createWhiteboards, dropWhiteboardsOf, endWhiteboardTurn } from "./host/whiteboard-wiring.ts";
@@ -7495,7 +7495,7 @@ async function beginTurn(
   if (opts?.trigger) turnTriggers.set(threadId, opts.trigger);
   if (!opts?.cardContinuation) {
     if (commsDepth === 0 && opts?.automationSource === undefined && !opts?.unattended && !userMessage.peerAsk) {
-      personAskAt.set(threadId, userMessage.at);
+      if (takeUnwatchedSend(threadId, userMessage.sendId ?? opts?.sendId)) personAskAt.setUnwatched(threadId, userMessage.at); else personAskAt.set(threadId, userMessage.at); // an unwatched send (seira run --json) is no sighting
       if (!userMessage.relayed) { store.setTaskAskedAt(bot.id, threadId, userMessage.at); if (opts?.ownerRows) briefing.ownerMessage(bot.id, threadId, userMessage.at, opts.ownerRows); }
       if (task.routineRunId) store.patchTask(bot.id, threadId, { routineRunId: undefined });
     } else {

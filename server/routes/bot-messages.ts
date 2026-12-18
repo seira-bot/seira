@@ -40,6 +40,7 @@ import { engineSessionOutdated, startFresh } from "../fresh-start.ts";
 import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { companionAccessCurrent } from "./paired-device.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
+import { markUnwatchedSend } from "../thread-presence.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { ownerReview as sharedOwnerReview } from "./owner-review.ts";
@@ -230,6 +231,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const mentions = parseMentionPicks(body.mentions);
       if (mentions === null) return json(res, 400, { error: "mentions must be a list of up to 20 bot ids" });
       if (followUp && (guarded || pressed || fromAnApp)) return json(res, 400, { error: "only a typed message can choose how it meets the running turn" });
+      if (body.unwatched !== undefined && typeof body.unwatched !== "boolean") return json(res, 400, { error: "unwatched must be true or false" });
+      const unwatched = body.unwatched === true;
+      if (unwatched && (pressed || fromAnApp || pointing || pageOpen)) return json(res, 400, { error: "only a typed message can be sent unwatched" });
       // A distinct route, so an older server answers 404 instead of ignoring the safety preconditions.
       const guardedBody = guarded ? guardedSendSchema.safeParse(body) : null;
       if (guardedBody && !guardedBody.success) {
@@ -278,8 +282,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // Security invariant: another bot's thread answers like a missing one, before anything reads a widget in it.
       if (pressed && !store.taskByThread(bot.id, threadId)) return json(res, 409, { error: "the bot switched tasks before it could receive the message" });
       const phone = fromPhone(auth);
-      // A phone's send without an id gets one, so the turn it starts can be known as the phone's.
-      const sendId = parseSendId(body.sendId) ?? (phone ? randomUUID() : undefined);
+      // A phone's or an unwatched send without an id gets one, so the turn it starts can be known as such.
+      const sendId = parseSendId(body.sendId) ?? (phone || unwatched ? randomUUID() : undefined);
       const press = pressed ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
       const answered = press ? serverPress(bot, threadId, press.messageId, press.action, auth) : null;
@@ -360,6 +364,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (personPresent && sendId && !guarded && !press && !appSent) noteTypedSend(threadId, sendId, text);
       if (pressKey) pressesInFlight.set(pressKey, sendId);
       const ownerProof = !guarded && !appSent && (deps.ownerAdmits?.(auth) ?? false);
+      // A script nobody watches (seira run --json): the turn it starts is no sighting of the conversation.
+      if (unwatched && sendId) markUnwatchedSend(threadId, sendId);
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),

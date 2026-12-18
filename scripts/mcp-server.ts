@@ -198,6 +198,7 @@ export const TOOLS: McpToolDefinition[] = [
         task_id: { type: "string", description: "Optional owned task/thread ID. Defaults to the bot's selected task." },
         text: { type: "string", description: "The message content/instruction to send." },
         send_id: SEND_ID_SCHEMA,
+        unwatched: { type: "boolean", description: "True when nobody will read the conversation after this send (a script or a scheduled job): the bot's engine then closes soon after the work instead of staying loaded for a person." },
       },
       required: ["bot_id", "text"],
       additionalProperties: false,
@@ -848,7 +849,7 @@ export async function handleToolCall(
       }
       const receipt = await fetcher(`/api/bots/${encodeURIComponent(botId)}/messages`, {
         method: "POST",
-        body: JSON.stringify({ text, threadId: taskId, ...sendIdArg(args) }),
+        body: JSON.stringify({ text, threadId: taskId, ...sendIdArg(args), ...(args.unwatched === true ? { unwatched: true } : {}) }),
       });
       return { success: true, botId, taskId, ...sendReceipt(receipt) };
     }

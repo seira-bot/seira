@@ -1,6 +1,6 @@
 // Exit codes: 0 done, 1 failed or stopped, 3 needs you, 4 timed out, 130 Ctrl-C (the work keeps running).
 import { messageFileTargets } from "../message-file.ts";
-import { EXIT, flag, HeadlessError, oneOf, parseCount } from "./args.ts";
+import { EXIT, flag, HeadlessError, oneOf, parseCount, usageError } from "./args.ts";
 import { readJob, type HeadlessClient } from "./client.ts";
 import { conversationFor, conversationTitle, newSendId, readMessage, resolveTarget, waitPolicy, type Target, type VerbContext,
   type VerbOutcome } from "./context.ts";
@@ -162,12 +162,20 @@ const interrupted = (watching: Watching): HeadlessError =>
   new HeadlessError("stopped waiting; the work keeps running", EXIT.interrupted,
     watching.threadId ? `wait again: ${waitAgain(watching)}` : "seira wait TARGET picks it up again");
 
+/** Whether nobody reads the conversation after this run: --unwatched, or --json (a script's run) unless --watched. Its
+ * engine then closes soon after the work, as for a routine, instead of staying loaded for a person. */
+export function runsUnwatched(ctx: Pick<VerbContext, "flags">): boolean {
+  if (ctx.flags.watched === true && ctx.flags.unwatched === true) throw usageError("choose one of --watched and --unwatched");
+  return ctx.flags.unwatched === true || (ctx.flags.json === true && ctx.flags.watched !== true);
+}
+
 export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const named = Boolean(flag(ctx.flags, "bot") ?? flag(ctx.flags, "channel") ?? flag(ctx.flags, "thread"));
   const [first, second] = ctx.positionals;
   const text = await readMessage(ctx, named ? first : second);
   const mode = oneOf(flag(ctx.flags, "wait"), "--wait", ["job", "turn", "none"] as const, "job");
   waitPolicy(ctx);
+  const unwatched = runsUnwatched(ctx);
   const out = flag(ctx.flags, "export")?.trim();
   if (out) exportFolder(out, ctx.flags.force === true);
   const task = flag(ctx.flags, "task")?.trim() || (flag(ctx.flags, "thread") ? undefined : "new");
@@ -177,7 +185,8 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const since = Number((await readJob(client, threadId)).now);
   const sendId = flag(ctx.flags, "send-id") ?? newSendId();
   const tool = target.type === "bot" ? "send_bot_message" : "send_channel_message";
-  const args = { [`${target.type}_id`]: target.id, task_id: threadId, text, send_id: sendId };
+  // A room's send never counts as someone watching it, so only a bot's send says so.
+  const args = { [`${target.type}_id`]: target.id, task_id: threadId, text, send_id: sendId, ...(unwatched && target.type === "bot" ? { unwatched: true } : {}) };
   let sent: Rec | undefined;
   for (let attempt = 1; !sent; attempt++) {
     try {
