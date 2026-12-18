@@ -200,7 +200,7 @@ describe("coded voice refusals", () => {
       : Response.json(userError("serverError.voice.utteranceTooLong"), { status: 413 })));
     const speaker = new Speaker();
     await speaker.speak(text);
-    expect(speaker.state).toEqual({ status: "idle", error: expected });
+    expect(speaker.state).toEqual({ status: "idle", error: `${expected} (${userError("serverError.voice.utteranceTooLong").errorCode})` });
     expect(FakeAudio.latest).toBeNull();
   });
 
@@ -211,7 +211,7 @@ describe("coded voice refusals", () => {
       : Response.json(userError("serverError.owner.choose", { team: "Aurora" }), { status: 400 })));
     const speaker = new Speaker();
     await speaker.speak("Hello there.");
-    expect(speaker.state.error).toBe("Escolha alguém de Aurora.");
+    expect(speaker.state.error).toBe(`Escolha alguém de Aurora. (${userError("serverError.owner.choose").errorCode})`);
   });
 
   it.each([undefined, "activity.tool.team.decide", "serverError.future.voice"])("keeps the raw diagnostic for unsupported error key %s", async (errorKey) => {
