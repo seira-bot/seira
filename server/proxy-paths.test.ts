@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { aliasTarget, inStorePackage, isOwnNode, ownNode, SERVER_ROOT, SPAWNED_PROXIES, STORE_ALIAS, windowsShortPath } from "./proxy-paths.ts";
+import { aliasTarget, clearWindowsShortPathCache, inStorePackage, isOwnNode, ownNode, SERVER_ROOT, SHORT_DIR_FAILURE_TTL_MS, SPAWNED_PROXIES, STORE_ALIAS, windowsShortPath } from "./proxy-paths.ts";
 
 describe("local computer proxy runtime path", () => {
   it("resolves an existing TypeScript entry in development", () => {
@@ -202,13 +202,83 @@ describe("the program that runs Seira's scripts for an engine", () => {
   it("falls back to the long alias when 8.3 short names are unavailable or still have spaces", () => {
     const spacedEnv = { LOCALAPPDATA: "C:\\Users\\First Last\\AppData\\Local" };
     const spacedAlias = "C:\\Users\\First Last\\AppData\\Local\\Microsoft\\WindowsApps\\PTGLOBALRAYAORISWIJAYA.Seira_abcdefghjk123\\seira-desktop.exe";
+    const stillSpacedShort = "C:\\Users\\FIRST LAST~1\\AppData\\Local";
+    const stillSpacedShortAlias = "C:\\Users\\FIRST LAST~1\\AppData\\Local\\Microsoft\\WindowsApps\\PTGLOBALRAYAORISWIJAYA.Seira_abcdefghjk123\\seira-desktop.exe";
+    const askedTargets: string[] = [];
     expect(ownNode(STORE_EXE, spacedEnv, (path) => (path === spacedAlias ? STORE_EXE : null), () => null)).toBe(spacedAlias);
     expect(ownNode(
       STORE_EXE,
       spacedEnv,
-      (path) => (path === spacedAlias ? STORE_EXE : null),
-      () => "C:\\Users\\First Last\\AppData\\Local",
+      (path) => (askedTargets.push(path), STORE_EXE),
+      () => stillSpacedShort,
     )).toBe(spacedAlias);
+    expect(askedTargets).toEqual([spacedAlias]);
+    expect(isOwnNode(stillSpacedShortAlias, STORE_EXE, spacedEnv, () => stillSpacedShort)).toBe(false);
+  });
+
+  it("rejects spaced results and caches short-path failures for a short TTL", () => {
+    clearWindowsShortPathCache();
+    let clock = 1_000;
+    let calls = 0;
+    const dir = "C:\\Users\\First Last\\AppData\\Local";
+
+    // Spaced result is rejected and negatively cached.
+    expect(windowsShortPath(dir, {
+      platform: "win32",
+      exists: () => true,
+      now: () => clock,
+      query: () => { calls++; return "C:\\Users\\FIRST LAST~1\\AppData\\Local"; },
+    })).toBeNull();
+    expect(calls).toBe(1);
+
+    // Within TTL, does not invoke PowerShell/query again.
+    clock += SHORT_DIR_FAILURE_TTL_MS - 1;
+    expect(windowsShortPath(dir, {
+      platform: "win32",
+      exists: () => true,
+      now: () => clock,
+      query: () => { calls++; return "C:\\Users\\FIRSTL~1\\AppData\\Local"; },
+    })).toBeNull();
+    expect(calls).toBe(1);
+
+    // After TTL expires, throws are also negatively cached.
+    clock += 1;
+    expect(windowsShortPath(dir, {
+      platform: "win32",
+      exists: () => true,
+      now: () => clock,
+      query: () => { calls++; throw new Error("PowerShell blocked by policy"); },
+    })).toBeNull();
+    expect(calls).toBe(2);
+
+    // Still cached within the new failure window.
+    clock += 10_000;
+    expect(windowsShortPath(dir, {
+      platform: "win32",
+      exists: () => true,
+      now: () => clock,
+      query: () => { calls++; return "C:\\Users\\FIRSTL~1\\AppData\\Local"; },
+    })).toBeNull();
+    expect(calls).toBe(2);
+
+    // After TTL expires again, a valid space-free short path succeeds and is cached.
+    clock += SHORT_DIR_FAILURE_TTL_MS;
+    expect(windowsShortPath(dir, {
+      platform: "win32",
+      exists: () => true,
+      now: () => clock,
+      query: () => { calls++; return "C:\\Users\\FIRSTL~1\\AppData\\Local"; },
+    })).toBe("C:\\Users\\FIRSTL~1\\AppData\\Local");
+    expect(calls).toBe(3);
+
+    expect(windowsShortPath(dir, {
+      platform: "win32",
+      exists: () => true,
+      now: () => clock + SHORT_DIR_FAILURE_TTL_MS * 10,
+      query: () => { calls++; return "C:\\Users\\OTHER~1\\AppData\\Local"; },
+    })).toBe("C:\\Users\\FIRSTL~1\\AppData\\Local");
+    expect(calls).toBe(3);
+    clearWindowsShortPathCache();
   });
 
   it("recognizes both long and 8.3 Store alias spellings in isOwnNode", () => {

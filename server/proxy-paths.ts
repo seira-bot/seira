@@ -45,7 +45,13 @@ export function aliasTarget(path: string): string | null {
   }
 }
 
-const shortDirCache = new Map<string, string>();
+interface ShortDirCacheEntry {
+  value: string | null;
+  expiresAt: number | null;
+}
+
+const shortDirCache = new Map<string, ShortDirCacheEntry>();
+export const SHORT_DIR_FAILURE_TTL_MS = 60_000;
 const WINDOWS_SHORT_PATH_SCRIPT =
   "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:SEIRA_SHORT_PATH).ShortPath";
 
@@ -53,31 +59,66 @@ function sameWinPath(left: string, right: string): boolean {
   return win32.normalize(left).toLowerCase() === win32.normalize(right).toLowerCase();
 }
 
-/** Windows 8.3 short path for an existing folder, or null when unavailable. Cached per folder so each MCP descriptor in
- * a turn does not spawn PowerShell again; the alias target itself is still verified fresh on every ownNode() call. */
-export function windowsShortPath(dir: string): string | null {
-  if (process.platform !== "win32" || !dir) return null;
+function queryWindowsShortPath(key: string): string | null {
+  const out = execFileSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_SHORT_PATH_SCRIPT],
+    {
+      env: { ...process.env, SEIRA_SHORT_PATH: key },
+      encoding: "utf8",
+      timeout: 5_000,
+      windowsHide: true,
+    },
+  ).trim();
+  if (!out || /\s/.test(out)) return null;
+  if (!sameWinPath(realpathSync.native(out), realpathSync.native(key))) return null;
+  return out;
+}
+
+/** Clear the cached 8.3 short-path lookups (for tests). */
+export function clearWindowsShortPathCache(): void {
+  shortDirCache.clear();
+}
+
+/** Windows 8.3 short path for an existing folder, or null when unavailable. Cached per folder (with a short TTL on
+ * failures so blocked PowerShell policy does not stall every MCP descriptor in a turn); the alias target itself is
+ * still verified fresh on every ownNode() call. */
+export function windowsShortPath(
+  dir: string,
+  options?: {
+    platform?: NodeJS.Platform;
+    exists?: (path: string) => boolean;
+    query?: (normalizedDir: string) => string | null;
+    now?: () => number;
+    failureTtlMs?: number;
+  },
+): string | null {
+  const platform = options?.platform ?? process.platform;
+  if (platform !== "win32" || !dir) return null;
   const key = win32.normalize(dir);
+  const now = options?.now ?? Date.now;
   const cached = shortDirCache.get(key);
-  if (cached !== undefined) return cached;
-  if (!existsSync(key)) return null;
+  if (cached !== undefined) {
+    if (cached.expiresAt === null || now() < cached.expiresAt) return cached.value;
+    shortDirCache.delete(key);
+  }
+  const exists = options?.exists ?? existsSync;
+  if (!exists(key)) return null;
+  const query = options?.query ?? queryWindowsShortPath;
+  const failureTtlMs = options?.failureTtlMs ?? SHORT_DIR_FAILURE_TTL_MS;
   try {
-    const out = execFileSync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_SHORT_PATH_SCRIPT],
-      {
-        env: { ...process.env, SEIRA_SHORT_PATH: key },
-        encoding: "utf8",
-        timeout: 5_000,
-        windowsHide: true,
-      },
-    ).trim();
-    if (!out || /\s/.test(out)) return null;
-    if (!sameWinPath(realpathSync.native(out), realpathSync.native(key))) return null;
+    const out = query(key);
+    if (!out || /\s/.test(out)) {
+      if (shortDirCache.size >= 32) shortDirCache.clear();
+      shortDirCache.set(key, { value: null, expiresAt: now() + failureTtlMs });
+      return null;
+    }
     if (shortDirCache.size >= 32) shortDirCache.clear();
-    shortDirCache.set(key, out);
+    shortDirCache.set(key, { value: out, expiresAt: null });
     return out;
   } catch {
+    if (shortDirCache.size >= 32) shortDirCache.clear();
+    shortDirCache.set(key, { value: null, expiresAt: now() + failureTtlMs });
     return null;
   }
 }
