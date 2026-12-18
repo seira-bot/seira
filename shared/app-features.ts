@@ -211,6 +211,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: ["coordinate_bots"],
   },
   {
+    id: "a2a-agents",
+    name: "Links to A2A agents",
+    place: "No page yet: an admin of a self-hosted server uses POST /api/linked-servers/a2a (docs/linked-servers.md)",
+    does: "Links an outside A2A agent by token. It calls only the exposed bots, at no more than the cap; a person here answers each approval. Bots hand it work with coordinate_bots. Limited and recorded like a linked server.",
+    tools: ["coordinate_bots"],
+  },
+  {
     id: "bot-last-thread",
     name: "Open a bot where you left off",
     place: "a bot's tile or row in the sidebar; the + menu at the top of the sidebar",
