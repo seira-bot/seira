@@ -31,6 +31,7 @@ describe("the person's tag", () => {
   it("leaves @everyone alone, even for a person who named themselves that", () => {
     expect(tags("@everyone @all", { profileName: "everyone" })).toEqual([]);
     expect(personTagNames("everyone")).toEqual(["you"]);
+    expect(personTagNames("Room")).toEqual(["you"]);
     expect(personTagNames("You")).toEqual(["you"]);
   });
 });

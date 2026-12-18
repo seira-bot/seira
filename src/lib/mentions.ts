@@ -4,6 +4,10 @@ import { isMentionBoundary, isMentionNameContinuation } from "../../shared/menti
 import { personTagAt, personTagNames } from "../../shared/person-mention";
 import { devsTagAt } from "../../shared/devs-mention";
 import { blankCode } from "../../shared/skill-command";
+import { roomTagAt } from "../../shared/room-mentions";
+
+/** Which whole-group tag a text draws: `true` only `@everyone` (the Team map), `"room"` a room's `@everyone`, `@room` and `@all`. */
+export type EveryoneTags = boolean | "room";
 
 /** A name the @ list offers: a bot's, or (`person`) a teammate's on a Team Cloud. */
 export type MentionPeer = { name: string; hidden?: boolean; color?: SeiraColor; person?: true };
@@ -24,10 +28,12 @@ export function mentionQueryAt(text: string, caret: number): { start: number; qu
   return { start: at, query };
 }
 
-export function mentionChoicesForQuery<T extends { name: string }>(pool: readonly T[], query: string): T[] {
+/** `aliases`: other tags that mean the same row, matched like its name (`@everyone` and `@all` find `@room`). */
+export function mentionChoicesForQuery<T extends { name: string; aliases?: readonly string[] }>(pool: readonly T[], query: string): T[] {
   const normalized = query.trim().toLowerCase();
-  if (query.endsWith(" ") && pool.some((choice) => choice.name.toLowerCase() === normalized)) return [];
-  return pool.filter((choice) => !normalized || choice.name.toLowerCase().includes(normalized));
+  const names = (choice: T) => [choice.name, ...(choice.aliases ?? [])].map((name) => name.toLowerCase());
+  if (query.endsWith(" ") && pool.some((choice) => names(choice).includes(normalized))) return [];
+  return pool.filter((choice) => !normalized || names(choice).some((name) => name.includes(normalized)));
 }
 
 export type MentionRowDetail =
@@ -55,7 +61,7 @@ export function mentionRowDescription(detail: MentionRowDetail): string {
   }
 }
 
-export function mentionRanges(text: string, peers: readonly MentionPeer[], everyone = false, person?: MentionPerson): MentionRange[] {
+export function mentionRanges(text: string, peers: readonly MentionPeer[], everyone: EveryoneTags = false, person?: MentionPerson): MentionRange[] {
   // The longest name wins; a teammate wins a tie with a bot of the same name, as the server reads it.
   const candidates = peers.filter((p) => !p.hidden && p.name.trim())
     .sort((a, b) => b.name.length - a.name.length || Number(Boolean(b.person)) - Number(Boolean(a.person)));
@@ -68,15 +74,16 @@ export function mentionRanges(text: string, peers: readonly MentionPeer[], every
     const rest = text.slice(at + 1);
     const peer = candidates.find(({ name }) => rest.slice(0, name.length).toLowerCase() === name.toLowerCase()
       && !isMentionNameContinuation(rest.slice(name.length)));
-    const all = everyone && rest.slice(0, 8).toLowerCase() === "everyone"
-      && !isMentionNameContinuation(rest.slice(8));
+    const roomTag = everyone === "room" ? roomTagAt(rest, botNames) : undefined;
+    const all = roomTag !== undefined || (everyone === true && rest.slice(0, 8).toLowerCase() === "everyone"
+      && !isMentionNameContinuation(rest.slice(8)));
     const you = !all && personNames.length ? personTagAt(rest, personNames, botNames) : undefined;
     if (you !== undefined) {
       ranges.push({ start: at, end: at + you + 1, you: true });
       at += you;
       continue;
     }
-    const length = all ? 8 : peer?.name.length ?? devsTagAt(rest, botNames);
+    const length = all ? roomTag ?? 8 : peer?.name.length ?? devsTagAt(rest, botNames);
     if (length === undefined) continue;
     // Only palette values enter CSS.
     const color = !all && peer?.color && Object.hasOwn(SEIRA_COLORS, peer.color) ? SEIRA_COLORS[peer.color] : undefined;
@@ -97,7 +104,7 @@ type MarkdownNode = {
   data?: { hName: string; hProperties: { className: string; style?: string } };
 };
 
-export function remarkMentions({ peers, everyone = false, person }: { peers: readonly MentionPeer[]; everyone?: boolean; person?: MentionPerson }) {
+export function remarkMentions({ peers, everyone = false, person }: { peers: readonly MentionPeer[]; everyone?: EveryoneTags; person?: MentionPerson }) {
   return (tree: MarkdownNode) => {
     const visit = (node: MarkdownNode) => {
       if (!node.children || ["link", "linkReference", "code", "inlineCode"].includes(node.type)) return;
