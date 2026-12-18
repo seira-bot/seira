@@ -6,6 +6,8 @@ import { openThread } from "@/state/thread-navigation";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { forkView } from "@/lib/fork-view";
 import { t } from "@/lib/i18n";
+import { localizedTaskTitle } from "@/lib/task-title";
+import { OneRowComposer } from "@/lib/composer-dock";
 import { ChatView } from "./ChatView";
 import { GroupView } from "./GroupView";
 
@@ -42,8 +44,8 @@ function OpenForkPanel() {
     <aside aria-label={t("chat.forkPanel")} className="relative flex h-full w-[400px] min-w-[360px] max-w-[48vw] flex-col border-l border-hairline bg-app">
       <div className="flex items-start gap-2 border-b border-hairline px-4 py-2">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-ink">{task?.title ?? t("chat.forkPanel")}</div>
-          {sourceTitle && <div className="truncate text-[12px] text-ink-secondary">{t("chat.fork.from", { title: sourceTitle })}</div>}
+          <div className="truncate text-sm font-medium text-ink">{task ? localizedTaskTitle(task.title) : t("chat.forkPanel")}</div>
+          {sourceTitle && <div className="truncate text-[12px] text-ink-secondary">{t("chat.fork.from", { title: localizedTaskTitle(sourceTitle) })}</div>}
         </div>
         {task && <button type="button" aria-label={t("chat.fork.openAsConversation")} title={t("chat.fork.openAsConversation")} className={ICON_BUTTON}
           onClick={() => {
@@ -70,7 +72,7 @@ function OpenForkPanel() {
           </>}
         </div>
       )}
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1"><OneRowComposer.Provider value={true}>
         {panel.loading ? <p className="p-4 text-sm text-ink-secondary">{t("chat.loadingFork")}</p>
           : panel.loadFailed ? <div className="flex items-center gap-3 p-4 text-sm text-ink-secondary">
             <span>{t("chat.forkUnavailable")}</span>
@@ -82,7 +84,7 @@ function OpenForkPanel() {
           : openedBot ? <ChatView key={panel.threadId} bot={openedBot} inForkPanel />
             : openedGroup ? <GroupView key={panel.threadId} group={openedGroup} inForkPanel />
               : <p className="p-4 text-sm text-ink-secondary">{t("chat.forkUnavailable")}</p>}
-      </div>
+      </OneRowComposer.Provider></div>
     </aside>
   );
 }

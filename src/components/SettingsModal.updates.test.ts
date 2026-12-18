@@ -8,9 +8,9 @@ vi.mock("@/lib/updater", () => ({ useUpdaterState: () => fixture.state }));
 import { UpdatesRow } from "./AppSettingsRows";
 
 afterEach(() => vi.unstubAllGlobals());
-function render(state: UpdaterState | null) {
+function render(state: UpdaterState | null, bridge: Record<string, unknown> = {}) {
   fixture.state = state;
-  vi.stubGlobal("window", { ogb: { updater: { check: vi.fn(), install: vi.fn(), onState: vi.fn() } } });
+  vi.stubGlobal("window", { ogb: { updater: { check: vi.fn(), install: vi.fn(), onState: vi.fn(), ...bridge } } });
   return renderToStaticMarkup(createElement(UpdatesRow));
 }
 
@@ -34,6 +34,18 @@ it("offers no update action when an app store updates this install, and says so 
   expect(html).toContain("Updates come with your package or store.");
   expect(html).not.toContain("<button");
   expect(html).not.toContain("Check for updates");
+});
+
+it("offers to open the Microsoft Store page when the Microsoft Store updates this install", () => {
+  const html = render({ status: "idle", managedByStore: true, store: "microsoft" }, { openStore: vi.fn() });
+  expect(html).toContain("Microsoft Store installs updates for Seira. Open it to check for a new version.");
+  expect(html).toContain("Open Microsoft Store");
+  expect(html).toContain("data-open-store");
+  expect(html).not.toContain("Check for updates");
+  // An older desktop build has no way to open the store: the row only says who updates it.
+  const older = render({ status: "idle", managedByStore: true, store: "microsoft" });
+  expect(older).toContain("Updates come with your package or store.");
+  expect(older).not.toContain("<button");
 });
 
 it("says a check has not happened yet, and never claims the app is current", () => {

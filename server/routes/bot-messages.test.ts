@@ -597,8 +597,8 @@ describe("POST /api/bots/:id/messages with widgetAction", () => {
     const widgetAction = { messageId: widgetId, ref: "confirm" };
     const first = post({ threadId, sendId: SEND, widgetAction });
     await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
-    expect(await post({ threadId, sendId: OTHER_SEND, widgetAction })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent" } });
-    expect(await post({ threadId, widgetAction })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent" } });
+    expect(await post({ threadId, sendId: OTHER_SEND, widgetAction })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent", errorCode: "SEI-CHAT-109" } });
+    expect(await post({ threadId, widgetAction })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent", errorCode: "SEI-CHAT-109" } });
     expect(await post({ threadId, sendId: OTHER_SEND, widgetAction: { messageId: widgetId, ref: "cancel" } })).toMatchObject({ status: 409 });
     const same = post({ threadId, sendId: SEND, widgetAction });
     await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
@@ -779,7 +779,7 @@ describe("a typed answer to a card the server refuses", () => {
   it("returns the refusal with its language-pack key, like a pressed card's", async () => {
     const error = USER_ERROR["serverError.card.cloudOwnerOnly"];
     const { threadId, post, sent } = await fixture({ typedCardAnswer: async () => ({ status: 403, error }) });
-    expect(await post({ threadId, text: "allow" })).toEqual({ status: 403, body: { error, errorKey: "serverError.card.cloudOwnerOnly" } });
+    expect(await post({ threadId, text: "allow" })).toEqual({ status: 403, body: { error, errorKey: "serverError.card.cloudOwnerOnly", errorCode: "SEI-CHAT-136" } });
     expect(sent()).toEqual([]);
   });
 });

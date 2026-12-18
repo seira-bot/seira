@@ -18,6 +18,7 @@ import {
   Megaphone,
   MessageSquare,
   Sparkles,
+  Lightbulb,
   FolderTree,
   RefreshCw,
   Rocket,
@@ -59,7 +60,7 @@ import { meterPercent, resetLine } from "@/lib/usage-meter";
 import type { CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
 import { activeLocale, t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
-import { FEEDBACK_URL, HELP_CENTER_URL, appVersion, desktopAppVersion, openExternalLink } from "@/lib/app-links";
+import { FEATURE_REQUEST_URL, FEEDBACK_URL, HELP_CENTER_URL, appVersion, desktopAppVersion, openExternalLink } from "@/lib/app-links";
 import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { shortcutLabel } from "./ShortcutHint";
@@ -471,6 +472,7 @@ export function profileMenuItems({
   onAbout,
   onHelp,
   onFeedback,
+  onRequestFeature,
   onWhatsNew,
   announcements = null,
   signOut = null,
@@ -493,6 +495,8 @@ export function profileMenuItems({
   onAbout: () => void;
   onHelp: () => void;
   onFeedback: () => void;
+  /** Request a feature, beside Announcements in both modes */
+  onRequestFeature?: () => void;
   onWhatsNew?: () => void;
   /** Announcements, with its red dot while one is new to the person */
   announcements?: { unread: boolean; onSelect: () => void; active: boolean } | null;
@@ -522,6 +526,8 @@ export function profileMenuItems({
   const support: SidebarMenuItem = { key: "support", label: t("sidebar.menu.helpShort"), icon: <LifeBuoy size={16} />, submenu: help, onSelect: () => {} };
   const news: SidebarMenuItem | null = announcements ? { key: "announcements", label: t("announcements.title"), icon: <Megaphone size={16} />, active: announcements.active,
     attention: announcements.unread, onSelect: announcements.onSelect } : null;
+  const ideas: SidebarMenuItem | null = onRequestFeature ? { key: "request-feature", label: t("sidebar.menu.requestFeature"), icon: <Lightbulb size={16} />,
+    trailing: <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />, onSelect: onRequestFeature } : null;
   const present = (...items: Array<SidebarMenuItem | null | false>) => items.filter((item): item is SidebarMenuItem => Boolean(item));
   const out: SidebarMenuItem[] = [...accounts.filter((item) => item.key !== "accounts-sign-out"),
     ...(signOut ? [{ key: "sign-out", label: t("accounts.signOut"), icon: <LogOut size={16} />, onSelect: signOut }]
@@ -531,8 +537,8 @@ export function profileMenuItems({
       : accounts.filter((item) => item.key === "accounts-sign-out"))];
   // Plan & billing follows Settings (Simple's own places sit between them); both modes end with Help, then Sign out.
   const groups = simple
-    ? [move, present(raised), [account], present(phone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
-    : [move, present(raised), [account], present(phone, settings, plan), present(switchPlace, news, support), out];
+    ? [move, present(raised), [account], present(phone, settings), simple.tools, present(plan, switchPlace), present(news, ideas, support), out]
+    : [move, present(raised), [account], present(phone, settings, plan), present(switchPlace, news, ideas, support), out];
   return groups.filter((group) => group.length > 0)
     .flatMap((group, at) => group.map((item, index) => (at > 0 && index === 0 ? { ...item, separatorBefore: true } : item)));
 }
@@ -643,6 +649,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     onAbout: () => setAboutOpen(true),
     onHelp: () => void openExternalLink(HELP_CENTER_URL),
     onFeedback: () => void openExternalLink(FEEDBACK_URL),
+    onRequestFeature: () => void openExternalLink(FEATURE_REQUEST_URL),
     onWhatsNew: () => {
       const action = whatsNewMenuAction(desktopAppVersion());
       if (action.kind === "popup") setNotesView(action.view);

@@ -74,14 +74,14 @@ describe("shared MCP config", () => {
   it("keeps personal header and test sign-in refusals coded without changing English or status", async () => {
     const { cfg, config } = fixture({ personal: ["personal"] });
     const entry = { ...remote(), headers: { Authorization: "Bearer fixture-secret" } } as StoredMcpServer;
-    const refusal = { status: 400, error: "Personal MCP header values cannot be saved in shared configuration. Save your key in your personal connection.", errorKey: "serverError.mcp.personalHeadersShared" };
+    const refusal = { status: 400, error: "Personal MCP header values cannot be saved in shared configuration. Save your key in your personal connection.", errorKey: "serverError.mcp.personalHeadersShared", errorCode: "SEI-TOOL-101" };
     expect(config.add("personal", entry)).toEqual(refusal);
     cfg.mcpServers = { personal: remote() as never };
     expect(config.replace("personal", entry)).toEqual(refusal);
     cfg.mcpServers = {};
     expect(await config.addMany(async () => ({ servers: { personal: entry } }))).toEqual(refusal);
     cfg.mcpServers = { personal: { ...remote(), headers: { Authorization: "" } } as never };
-    expect(await config.test("personal", { signal: new AbortController().signal })).toEqual({ status: 403, error: "Sign in to the team to test your own connection.", errorKey: "serverError.mcp.testSignInFirst" });
+    expect(await config.test("personal", { signal: new AbortController().signal })).toEqual({ status: 403, error: "Sign in to the team to test your own connection.", errorKey: "serverError.mcp.testSignInFirst", errorCode: "SEI-TOOL-102" });
   });
 
   it("enabling a server the policy refuses returns 403 managed_policy and leaves it off", () => {

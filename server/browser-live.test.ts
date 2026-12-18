@@ -1249,7 +1249,7 @@ describe("opening a view while the bot holds the browser", () => {
     const { res, opening } = start();
     await opening;
     expect(res.events("waiting")).toHaveLength(0);
-    expect(res.events("error")).toEqual([{ retryable: true, message: "The browser stopped responding, so it is being restarted. The live view reconnects by itself.", errorKey: "serverError.browser.restartingUnresponsive" }]);
+    expect(res.events("error")).toEqual([{ retryable: true, message: "The browser stopped responding, so it is being restarted. The live view reconnects by itself.", errorKey: "serverError.browser.restartingUnresponsive", errorCode: "SEI-TOOL-401" }]);
     expect(nativeClose).toHaveBeenCalledTimes(1);
     expect(nativeClose).toHaveBeenCalledWith("/engine", expect.objectContaining({ AGENT_BROWSER_SESSION: "profile-a" }));
     // The next view waits for that reset, then meets the fresh session.
@@ -1285,7 +1285,7 @@ describe("opening a view while the bot holds the browser", () => {
       expect(received).toEqual({ status: 200, contentType: "text/event-stream", body: `event: error\ndata: ${JSON.stringify({
         retryable: true,
         message: "The browser stopped responding, so it is being restarted. The live view reconnects by itself.",
-        errorKey: "serverError.browser.restartingUnresponsive",
+        errorKey: "serverError.browser.restartingUnresponsive", errorCode: "SEI-TOOL-401",
       })}\n\n` });
       expect(nativeClose).toHaveBeenCalledOnce();
     } finally {

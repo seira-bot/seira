@@ -3,7 +3,7 @@ import { newId } from "./contracts.ts";
 import * as mdb from "./message-db.ts";
 import type { BotRecord, Message, TaskRecord } from "./store.ts";
 import { buildTask } from "./task-record.ts";
-import { titleFromMessage } from "./thread-title.ts";
+import { UNTITLED_FORK } from "./thread-title.ts";
 import type { ApprovalMode } from "../shared/approval-mode.ts";
 
 function forkHistory(path: Message[], messageId: string): Message[] | null {
@@ -32,7 +32,7 @@ export function createGroupFork(source: GroupTaskRecord, path: Message[], messag
   const createdAt = Date.now();
   const task: GroupTaskRecord = {
     threadId: newId(),
-    title: titleFromMessage(history.at(-1)?.text ?? ""),
+    title: UNTITLED_FORK,
     createdAt,
     updatedAt: createdAt,
     origin: { threadId: source.threadId, messageId },
@@ -48,7 +48,7 @@ export function createBotFork(bot: BotRecord, source: TaskRecord, path: Message[
   register: (task: TaskRecord) => void): TaskRecord | null {
   const history = forkHistory(path, messageId);
   if (!history) return null;
-  const task = buildTask(bot, titleFromMessage(history.at(-1)?.text ?? ""), source.projectId, undefined,
+  const task = buildTask(bot, UNTITLED_FORK, source.projectId, undefined,
     undefined, source.modelSelection, source.cwd);
   // A fork starts with the source's effective permissions, including an Ask mask for an unconfirmed grant.
   task.approvalMode = approval.mode;

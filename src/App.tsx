@@ -105,6 +105,7 @@ import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { useThreadLocation } from "@/hooks/use-thread-location";
 import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 import { LastThreadRecorder } from "@/state/last-thread-recorder";
+import { openThread } from "@/state/thread-navigation";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
@@ -128,9 +129,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const twoSidePanelsFit = useMediaQuery(TWO_SIDE_PANELS_FIT, true);
   const sidebarAndPanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT, true);
   const sidebarInline = useMediaQuery(SIDEBAR_INLINE, false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const narrowFork = !sidebarInline ? state.forkPanel : null;
   useEffect(() => {
-    if (!sidebarInline && state.forkPanel) dispatch({ type: "closeForkPanel" });
-  }, [sidebarInline, state.forkPanel, dispatch]);
+    if (!narrowFork) return;
+    dispatch({ type: "closeForkPanel" });
+    openThread(dispatch, { botId: narrowFork.ownerId, threadId: narrowFork.threadId }, stateRef.current, showThreads);
+  }, [narrowFork, dispatch, showThreads]);
   const advanced = useAdvancedMode();
   useRememberedSidePanel(state, dispatch, { enabled: sidebarInline, inspector: !remoteClient, botPanelByDefault: !advanced && sidebarAndPanelFit && !remoteClient });
   useEffect(() => {

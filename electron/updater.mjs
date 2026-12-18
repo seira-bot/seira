@@ -1,6 +1,6 @@
 // macOS auto-update requires a signed app, so this runs only when packaged. electron-updater is vendored
 // because the packaged app ships no node_modules.
-import { app, clipboard, ipcMain } from "electron";
+import { app, clipboard, ipcMain, shell } from "electron";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import {
   windowsPackageType,
   packageInstallCommand,
   stagedInstallFile,
+  storePage,
 } from "./package-install-command.mjs";
 import { canInstallElevated, installPackageElevated } from "./elevated-install.mjs";
 import { releaseSingleInstanceLock } from "./single-instance.mjs";
@@ -30,6 +31,7 @@ let updaterCoordinator = null;
 let pageAllowed = () => false;
 let quiet = null;
 let launch = null;
+let storeLink = null;
 /** Where these updaters install without asking anything: Squirrel.Mac, and the per-user NSIS installer run silently. */
 const QUIET_PLATFORMS = new Set(["darwin", "win32"]);
 
@@ -171,6 +173,7 @@ export function registerUpdaterIpc({ pageAllowed: allowed, serverPage = () => nu
   ipcMain.handle("update:get-state", guarded("update:get-state", view));
   ipcMain.handle("update:check", guarded("update:check", () => updaterCoordinator?.check(true)));
   ipcMain.handle("update:install", guarded("update:install", () => updaterCoordinator?.install()));
+  ipcMain.handle("update:open-store", guarded("update:open-store", () => (storeLink ? shell.openExternal(storeLink) : undefined)));
   ipcMain.handle("update:for-server-page", (event) => {
     const server = serverPage(event);
     if (!server) throw new Error("update:for-server-page is only available to the page this app's window shows");
@@ -216,7 +219,8 @@ export function startUpdater(signals = null) {
   const packageType = windowsPackageType() ?? linuxPackageType({ readMarker: (file) => (existsSync(file) ? readFileSync(file, "utf8") : null) });
   if (process.mas || managedByStore(packageType)) {
     updaterCoordinator = null;
-    setState({ status: "idle", managedByStore: true });
+    storeLink = storePage(packageType);
+    setState({ status: "idle", managedByStore: true, ...(storeLink ? { store: "microsoft" } : {}) });
     return;
   }
   if (!hasUpdateFeed()) {

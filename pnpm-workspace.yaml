@@ -22,6 +22,11 @@ minimumReleaseAgeExclude:
   - tar@8.0.2
   - cross-spawn@7.1.0 || 7.1.1
   - glob@14.0.6
+# semver@6.3.1 (Babel, through @vitejs/plugin-react) is the last 6.x release, published in July 2023 without
+# provenance, after 7.x releases that had it. pnpm then refuses it on any new resolve, so Dependabot security
+# updates fail (#930). The exclude names this one old version only; a new semver release stays checked.
+trustPolicyExclude:
+  - semver@6.3.1
 allowBuilds:
   electron: true # postinstall downloads the Electron dist
   esbuild: true # postinstall validates the platform binary

@@ -2,6 +2,7 @@ import { statfsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { omittedFromWorkspaceBackup } from "./workspace-backup-policy.ts";
 import { partSizes, type BackupPart } from "./workspace-backup-parts.ts";
+import { WORKSPACE_BACKUP_SKIP_REASONS, type WorkspaceBackupSkipped, type WorkspaceBackupSkipReason } from "../shared/workspace-backup.ts";
 
 export type FreeSpace = (path: string) => { bavail: number | bigint; bsize: number | bigint };
 
@@ -52,4 +53,24 @@ export function backupProblemsError(problems: string[]): Error {
   const rest = problems.length - shown.length;
   const head = problems.length === 1 ? "1 item cannot be backed up. Fix it and try again:" : `${problems.length} items cannot be backed up. Fix them and try again:`;
   return new Error([head, ...shown.map((problem) => `- ${problem}`), ...(rest > 0 ? [`- and ${rest} more`] : [])].join("\n"));
+}
+
+export type BackupProblem = { path: string; reason: WorkspaceBackupSkipReason | "protected-path"; message: string };
+
+/** The files an export leaves out. Throws for every problem, or, when the person chose to skip problems, for each protected path:
+ * an authentication or runtime path is a safety rule, never a choice. */
+export function settleBackupProblems(problems: readonly BackupProblem[], skipProblems: boolean): WorkspaceBackupSkipped[] {
+  const blocking = skipProblems ? problems.filter((problem) => problem.reason === "protected-path") : problems;
+  if (blocking.length) throw backupProblemsError(blocking.map((problem) => problem.message));
+  return problems.flatMap(({ path, reason }) => (reason === "protected-path" ? [] : [{ path, reason }]));
+}
+
+export function skippedNote(skipped: readonly WorkspaceBackupSkipped[]): string {
+  return `${skipped.length} file(s) that could not be backed up were skipped by choice. They are not in this backup, and restoring does not bring them back.`;
+}
+
+export function validSkippedList(value: unknown, limit: number): boolean {
+  return Array.isArray(value) && value.length <= limit && value.every((item) => typeof item === "object" && item !== null && !Array.isArray(item) &&
+    Object.keys(item).every((key) => key === "path" || key === "reason") && typeof item.path === "string" && item.path.length > 0 &&
+    item.path.length <= 4096 && !item.path.includes("\0") && (WORKSPACE_BACKUP_SKIP_REASONS as readonly unknown[]).includes(item.reason));
 }

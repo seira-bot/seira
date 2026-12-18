@@ -40,6 +40,9 @@ export interface ServerErrorBody {
   code?: string;
   /** A `serverError.*` catalog key a client may show instead of `error`. */
   errorKey?: string;
+  /** The stable error code people quote and look up (`SEI-AUTH-104`), documented in docs/errors. A client shows it as
+   * sent and treats a code it does not know like any other. Never translated. */
+  errorCode?: string;
   /** Values for the placeholders of `errorKey`. */
   errorParams?: ServerTextParams;
 }

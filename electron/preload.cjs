@@ -563,6 +563,7 @@ const bridge = {
     install: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("update:install") : Promise.reject(new Error("Choose Restart to update.")),
     seen: () => ipcRenderer.invoke("update:seen"),
+    openStore: () => ipcRenderer.invoke("update:open-store"),
     onState: (cb) => {
       ipcRenderer
         .invoke("update:get-state")

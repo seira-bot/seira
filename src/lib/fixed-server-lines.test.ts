@@ -130,7 +130,7 @@ describe("fixed server words", () => {
       setLocale("en");
       expect(serverErrorText(userErrorFields(error), (error as Error).message)).toBe(headText);
       expect((error as { status: number }).status).toBe(400);
-      expect(userErrorFields(error)).toEqual({ errorKey: "serverError.decider.accountFormat" });
+      expect(userErrorFields(error)).toEqual({ errorKey: "serverError.decider.accountFormat", errorCode: "SEI-ENG-108" });
       setLocale("pt-br");
       expect(serverErrorText(userErrorFields(error), original!.message)).toBe("decider.workersAiAccountId: o ID de uma conta da Cloudflare tem 32 letras e números");
     }

@@ -16,12 +16,13 @@ const CLOUD = "https://home-7f3k2.fly.dev";
 const OTHER = "https://bots.example.test";
 const OWN = "https://seira-c-a.fly.dev";
 
-const fixture = vi.hoisted(() => ({ autoUpdater: null, handlers: new Map(), home: "" }));
+const fixture = vi.hoisted(() => ({ autoUpdater: null, handlers: new Map(), home: "", openExternal: null }));
 
 vi.mock("electron", () => ({
   app: { isPackaged: true, getPath: () => fixture.home, getVersion: () => "1.0.0", hide: vi.fn() },
   clipboard: { writeText: vi.fn() },
   ipcMain: { handle: (name, handler) => fixture.handlers.set(name, handler) },
+  shell: { openExternal: (...args) => fixture.openExternal?.(...args) },
 }));
 vi.mock("node:module", () => ({
   createRequire: () => () => ({ autoUpdater: fixture.autoUpdater }),
@@ -176,7 +177,7 @@ it("rejects hosted sign-in in the Mac App Store edition", () => {
 
 it("My Cloud's page gets the update bridge, and it restarts the app only on the person's click", async () => {
   const local = bridgeFor(LOCAL);
-  expect(Object.keys(local.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
+  expect(Object.keys(local.bridge.updater).sort()).toEqual(["check", "install", "onState", "openStore", "seen"]);
   expect(local.asked, "this computer's page has the whole bridge without asking").toEqual([]);
   await local.bridge.updater.install();
   expect(local.invoked).toEqual([["update:install"]]);
@@ -184,7 +185,7 @@ it("My Cloud's page gets the update bridge, and it restarts the app only on the 
   const rule = mainRule();
   rule.show(page(CLOUD), "cloud");
   const cloud = bridgeFor(CLOUD, { rule });
-  expect(Object.keys(cloud.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
+  expect(Object.keys(cloud.bridge.updater).sort()).toEqual(["check", "install", "onState", "openStore", "seen"]);
   await expect(cloud.bridge.updater.install()).rejects.toThrow(/Restart to update/);
   await cloud.bridge.updater.check();
   cloud.bridge.updater.onState(() => {});
@@ -365,7 +366,7 @@ it("downloads an update by itself: the first check after launch starts it, and n
 it("My Cloud's page reads and drives the update channels, and another server's page is refused", async () => {
   const rule = mainRule();
   const { handlers } = await load(rule.pageAllowed);
-  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:get-state", "update:install", "update:seen", "update:way-for-server-page"]);
+  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:get-state", "update:install", "update:open-store", "update:seen", "update:way-for-server-page"]);
 
   const cloud = page(CLOUD);
   rule.show(cloud, "cloud");
@@ -525,7 +526,7 @@ for (const [name, env] of [["a Flatpak", { FLATPAK_ID: "bot.seira.Seira" }], ["a
   });
 }
 
-it.each([["win32", "windowsStore"], ["darwin", "mas"]])("leaves checks, downloads and installs to the store on %s", async (os, marker) => {
+it.each([["win32", "windowsStore", { store: "microsoft" }, ["ms-windows-store://pdp/?ProductId=9MVFVK4VTFDH"]], ["darwin", "mas", {}, []]])("leaves checks, downloads and installs to the store on %s", async (os, marker, named, opened) => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   const store = Object.getOwnPropertyDescriptor(process, marker);
   Object.defineProperty(process, "platform", { value: os });
@@ -544,14 +545,21 @@ it.each([["win32", "windowsStore"], ["darwin", "mas"]])("leaves checks, download
     expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
     expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled();
     expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
-    expect(handlers.get("update:get-state")(local.event)).toEqual({ status: "idle", managedByStore: true });
+    expect(handlers.get("update:get-state")(local.event)).toEqual({ status: "idle", managedByStore: true, ...named });
     expect(updater.appUpdateWay()).toBe("store");
     await handlers.get("update:check")(local.event);
     await handlers.get("update:install")(local.event);
     expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
     expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    // The store's own page is the only place this button goes, and only this app's window may press it.
+    const openExternal = vi.fn(async () => undefined);
+    fixture.openExternal = openExternal;
+    expect(() => handlers.get("update:open-store")(page(OTHER).event)).toThrow(/only available/);
+    await handlers.get("update:open-store")(local.event);
+    expect(openExternal.mock.calls).toEqual(opened.map((url) => [url]));
     expect(updater.unattendedUpdates()).toBe("none");
   } finally {
+    fixture.openExternal = null;
     if (platform) Object.defineProperty(process, "platform", platform);
     if (store) Object.defineProperty(process, marker, store);
     else delete process[marker];

@@ -318,7 +318,7 @@ describe("a team that changes where its apps connect", () => {
     const bare = setup({ key: null });
     expect(await bare.as(EMAILS.ada, "POST", "/api/team/my-connections/apps/gmail/connect")).toEqual({ status: 409, body: {
       error: "Your own apps can't be connected on Acme yet. Ask an admin to add the team's Composio key.",
-      errorKey: "serverError.team.ownAppsNeedKey", errorParams: { team: "Acme" }, code: "own_apps_need_key",
+      errorKey: "serverError.team.ownAppsNeedKey", errorCode: "SEI-TEAM-201", errorParams: { team: "Acme" }, code: "own_apps_need_key",
     } });
     expect((await bare.as(EMAILS.ada, "GET", "/api/team/my-connections")).body).toMatchObject({ ownApps: "needs-key", apps: [{ slug: "gmail", connected: false }] });
     expect(await bare.host.callRefusal({ threadId: "ada-chat", generation: "g" }, [{ slug: "GMAIL_FETCH_EMAILS" }]))

@@ -291,7 +291,7 @@ it("a person's own connected apps cannot be brought into the team, and the team'
     expect(moved.status, route).toBe(403);
     expect(moved.body).toEqual({
       error: "Moving a computer's bots, chats and logins goes to My Cloud only. Nothing personal comes into Acme.",
-      errorKey: "serverError.team.personalMove", errorParams: { team: "Acme" },
+      errorKey: "serverError.team.personalMove", errorCode: "SEI-TEAM-101", errorParams: { team: "Acme" },
     });
   }
   expect((await fx.onCloud("GET", "/api/cloud-send/manifest")).status).toBe(200);
@@ -317,7 +317,7 @@ it("a member cannot save a login from a sign-in card: the team's refusal arrives
   expect(refused.status).toBe(403);
   expect(refused.body).toEqual({
     error: "On Acme only an admin can save a login, and it is then used by every bot in Acme.",
-    errorKey: "serverError.team.memberLogin",
+    errorKey: "serverError.team.memberLogin", errorCode: "SEI-TEAM-102",
     errorParams: { team: "Acme" },
   });
   expect((await team.as(admin, "GET", "/api/logins")).body.logins).toEqual(before.body.logins);
