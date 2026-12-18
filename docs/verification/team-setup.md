@@ -72,6 +72,60 @@ shared instructions, folder settings, pause state and managers, so a change befo
 new review is needed. The removal and its result receipt use one `bots.json` write; a repeated confirmation returns
 the saved result and removes nothing again. Run `pnpm exec vitest run server/team-department-removal.e2e.test.ts`.
 
+## Who can create a department from chat
+
+A department is created from chat only as a `newTeams` entry in a
+`propose_team_setup` plan. Each new department needs at least one bot created or
+moved into it in the same plan (`validate` in `server/team-setup-requests.ts`;
+test "rejects unknown models, foreign teams, missing specialists and duplicate
+names" in `server/team-setup-requests.test.ts`).
+
+- **Owner.** The owner does not call the tools. The owner asks the Chief of Staff
+  in the Chief's own conversation or in a group chat. In that conversation the
+  plan applies at once at every approval level, with an Undo notice
+  (`appliesNow` in `server/direct-apply.ts`; `server/direct-apply.test.ts`; "applies at
+  Ask with no card, and Undo deletes the unused bot it created, once" in
+  `server/team-setup-requests.test.ts`). When a card waits, only the desktop app,
+  a paired device with the `admin` scope, or a local browser while every bot is
+  idle can approve it (`ownerReview` in `server/routes/owner-review.ts`, used by
+  `resolveAndSendTeamSetup` in `server/index.ts`).
+- **Chief of Staff.** Only a bot with `chiefOfStaff` set can add a new
+  department. The Chief then also manages it (`applyTeamSetup` in
+  `server/store.ts`; test "gives a new department to a Chief in charge of every
+  department once the write that made it is saved" in `server/store.test.ts`).
+  A Chief cannot use a plan to get access to a department that already exists
+  outside its scope (test "names the department and the setting that unlocks it
+  when a bot is outside the Chief's departments" in
+  `server/team-setup-requests.test.ts`).
+- **The person's Seira when it is not the Chief of Staff.** It gets the Chief
+  tools (`chiefLevel` in `server/chief-level.ts`). However, `applyTeamSetup`
+  refuses a plan with `newTeams` when the requester does not have
+  `chiefOfStaff` set, so it cannot create a department. It can still add bots to
+  its own department (`hasTeamAuthority` in `server/peer-roster.ts`). No committed test covers this refusal. A
+  throwaway test against `Store` confirmed it on 2026-12-18. The message the
+  person then sees in chat is unverified.
+- **Other bots.** The Chief-only tools (`create_bot`, `list_team_setup`,
+  `propose_team_setup`, `suggest_team` and others) are not listed for them
+  (`CHIEF_ONLY_TOOL_NAMES` in `server/drivers/agents-catalog.ts`). If such a bot
+  calls the server directly, the server refuses it (`createInternalChiefTeamRoutes`
+  in `server/routes/internal-chief-team.ts`, test "refuses any other bot before it
+  reads anything"; `TeamSetupRequestService.chief` in
+  `server/team-setup-requests.ts`; "lets only a Chief read the team library from
+  its turn" in `server/index.test.ts`).
+- **Invited members.** On a Team Cloud, a member's own Seira has Chief tools
+  only when that member is an Owner or Admin. A User's Seira has none and is
+  refused (`chiefLevel`; "holds a Chief's tools, never more than its member: a
+  User's Seira holds none" in `server/default-bot.test.ts`; "refuses a Team
+  Cloud User's Seira, which holds no more than its member" in
+  `server/team-setup-requests.test.ts`). A Cloud home turn that its owner did
+  not drive, such as a guest's turn, does not apply the plan. It shows a card
+  that waits for the owner (`appliesDirectly` in `server/index.ts`;
+  `server/direct-apply.test.ts`; "waits on the owner's card when the turn is not
+  the owner's, and applies only after their answer" in
+  `server/team-setup-requests.test.ts`). Unverified: what happens when a member
+  of a self-hosted shared desktop asks the owner's Chief to create a department.
+  No test for that case was found.
+
 ## Assertions and failure boundaries
 
 The deterministic scenario checks unknown models, spoofed caller identity,
