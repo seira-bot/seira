@@ -1,22 +1,22 @@
 import {
-  Bot as BotIcon, Keyboard, ListTodo, Palette, PanelLeft, Puzzle, Search, Server, Settings, SlidersHorizontal, Smartphone, SquarePen, UserPlus, Users, Workflow, Zap,
+  Bot as BotIcon, Keyboard, ListTodo, Palette, PanelLeft, Puzzle, Search, Server, Settings, Smartphone, SquarePen, UserPlus, Users, Workflow, Zap,
   type LucideIcon,
 } from "lucide-react";
 import { pageById, SETTINGS_INDEX } from "@/components/settings/settings-index";
 import type { CallMode } from "@/lib/call-mode";
 import { requestChatFind } from "@/lib/chat-find";
 import { t } from "@/lib/i18n";
-import { readInterfaceMode, setInterfaceMode, type InterfaceMode } from "@/lib/interface-mode-core";
+import { readInterfaceMode, type InterfaceMode } from "@/lib/interface-mode-core";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { requestPage } from "@/lib/page-requests";
 import { isMacPlatform, SHORTCUT_GROUPS, shortcutKeysForPlatform, type ShortcutItem } from "@/lib/keyboard-shortcuts";
 import { activateGoTo, type GoToItem, type PaletteFacts } from "@/lib/palette-places";
 import type { PaletteCandidate } from "@/lib/palette-rank";
 import { clearToast, dismissToast, showToast } from "@/lib/power";
-import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { applySkinChoice, readSkinChoice, resolveSkin, SKIN_MODE, THEME_SKINS } from "@/lib/skins";
 import type { LocaleKey } from "@/locales";
 import type { Action, Bot, Group } from "@/state/store";
+import { VIEW_ACTIONS } from "./palette-view-actions";
 
 export type ActionScope = "global" | "chat" | "thread";
 
@@ -63,6 +63,12 @@ export interface PaletteAction {
   words: readonly string[];
   lead?: readonly string[];
   alias?: (state: ActionState) => LocaleKey | null;
+  /** Whole queries, in any language, that the row answers to as if they were its name. */
+  aliases?: readonly string[];
+  /** The palette section of its own that the row is listed in, ahead of the other actions. */
+  section?: "views";
+  /** True on the row of the state you are already in: it says "Current". */
+  current?: (state: ActionState) => boolean;
   /** Secondary text on the row, such as the model a row changes. */
   value?: (state: ActionState) => string | null;
   /** Ids of the Go to rows that open the same place: the row replaces them. */
@@ -198,20 +204,12 @@ export const PALETTE_ACTIONS: readonly PaletteAction[] = [
     run: (_dispatch, state) => applySkinChoice(state.dark ? THEME_SKINS.light : THEME_SKINS.dark),
   },
   {
-    id: "switch-mode", labelKey: (state) => (state.advanced ? "palette.action.switchToSimple" : "palette.action.switchToAdvanced"), icon: SlidersHorizontal,
-    keys: null, desktopOnlyKeys: false, scope: "global",
-    words: ["simple", "advanced", "mode", "easy", "expert"],
-    lead: ["simple", "advanced", "simple mode", "advanced mode"],
-    undo: { textKey: (state) => (state.advanced ? "palette.action.nowSimple" : "palette.action.nowAdvanced"), run: (state) => setInterfaceMode(state.previousMode ?? (state.advanced ? "advanced" : "simple")) },
-    visible: () => !SIMPLE_ONLY,
-    run: (_dispatch, state) => setAdvancedMode(!state.advanced),
-  },
-  {
     id: "toggle-sidebar", labelKey: "shortcuts.toggle-sidebar", icon: PanelLeft, keys: shortcutById("toggle-sidebar"), desktopOnlyKeys: false, scope: "global",
     words: ["sidebar", "collapse", "expand", "hide sidebar", "show sidebar", "icons"],
     visible: (state) => state.sidebarToggles,
     run: () => requestPage("toggle-sidebar"),
   },
+  ...VIEW_ACTIONS,
 ];
 
 export const labelOf = (action: PaletteAction, state: ActionState): string =>
@@ -231,13 +229,16 @@ export interface PaletteActionItem extends PaletteCandidate {
   label: string;
   keysShown: string[] | null;
   value?: string | null;
+  current?: boolean;
 }
 
 export function actionItemsOf(actions: readonly PaletteAction[], state: ActionState): PaletteActionItem[] {
   return actions.filter((action) => action.visible(state)).map((action) => {
     const label = labelOf(action, state);
-    const alias = action.alias?.(state);
-    return { id: `action:${action.id}`, name: label, words: action.words, lead: action.lead, alias: alias ? [t(alias)] : undefined, action, icon: typeof action.icon === "function" ? (action.icon as (state: ActionState) => LucideIcon)(state) : action.icon, label, keysShown: actionKeys(action, state), value: action.value?.(state) ?? null };
+    const own = action.alias?.(state);
+    const alias = [...(own ? [t(own)] : []), ...(action.aliases ?? [])];
+    const current = action.current?.(state) ?? false;
+    return { id: `action:${action.id}`, name: label, words: action.words, lead: action.lead, alias: alias.length ? alias : undefined, action, icon: typeof action.icon === "function" ? (action.icon as (state: ActionState) => LucideIcon)(state) : action.icon, label, keysShown: actionKeys(action, state), value: action.value?.(state) ?? (current ? t("palette.view.current") : null), current };
   });
 }
 

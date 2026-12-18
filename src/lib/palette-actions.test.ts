@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { clearToast, getPowerToast } from "./power";
 import { fullContext } from "@/components/settings/settings-index";
 import { fullFacts, makeBot, makeRoom } from "@/testing/palette-fixtures";
 import { readInterfaceMode, setInterfaceMode } from "./interface-mode-core";
@@ -129,21 +130,28 @@ describe("who sees which action", () => {
     const initial = readInterfaceMode();
     try {
       setInterfaceMode("panel");
-      const state = stateOf();
-      const change = action("switch-mode");
-      change.run(() => {}, state);
+      action("view-simple").run(() => {}, stateOf());
       expect(readInterfaceMode()).toBe("simple");
-      change.undo?.run(state, () => {});
+      getPowerToast()!.actions[0]!.run();
       expect(readInterfaceMode()).toBe("panel");
     } finally {
+      clearToast();
       setInterfaceMode(initial);
     }
   });
 
-  it("names Switch to Simple or Advanced after the other mode, and New thread after the bot", () => {
-    expect(labelOf(action("switch-mode"), stateOf({ advanced: true }))).toBe("Switch to Simple mode");
-    expect(labelOf(action("switch-mode"), stateOf({ advanced: false }))).toBe("Switch to Advanced mode");
+  it("names one row per view and marks the view you are in, and names New thread after the bot", () => {
+    const items = paletteActionItems(stateOf({ previousMode: "panel" })).filter((item) => item.action.section === "views");
+    expect(items.map((item) => [item.label, item.value])).toEqual([
+      ["View: Simple", null], ["View: Advanced", null], ["View: Panel", "Current"], ["Compare views…", null],
+    ]);
     expect(labelOf(action("new-thread"), stateOf())).toBe("New thread with Meti");
+  });
+
+  it("opens Settings › Appearance › View from Compare views…", () => {
+    const dispatch = vi.fn();
+    action("compare-views").run(dispatch, stateOf());
+    expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "appearance", anchor: "view" });
   });
 
   it("gives every action a name from the locale", () => {
@@ -174,6 +182,32 @@ describe("ranking of the actions", () => {
     expect(top("kanban")).toBe("place:sidebar.board");
     expect(top("bord")).toBe("place:sidebar.board");
     expect(top("theme")).toBe("setting:theme");
+  });
+
+  const viewRows = ["action:view-simple", "action:view-advanced", "action:view-panel", "action:compare-views"];
+  const firstRows = (query: string, count: number) => buildPaletteSections(input(query)).flatMap((section) => section.rows).slice(0, count).map((row) => row.id);
+
+  it("puts View: Panel first for panel, and only that view row", () => {
+    for (const query of ["panel", "Panel", "panels", "three panes", "columns", "panel view"]) {
+      const sections = buildPaletteSections(input(query));
+      expect(sections[0]!.id, query).toBe("views");
+      expect(sections[0]!.rows.map((row) => row.id), query).toEqual(["action:view-panel"]);
+    }
+  });
+
+  it("lists all four view rows first for view, layout, mode and interface", () => {
+    for (const query of ["view", "views", "layout", "mode", "interface", "change view"]) expect(firstRows(query, 4), query).toEqual(viewRows);
+  });
+
+  it("still finds Simple with easy and Advanced with expert", () => {
+    expect(top("easy")).toBe("action:view-simple");
+    expect(top("simple")).toBe("action:view-simple");
+    expect(top("expert")).toBe("action:view-advanced");
+    expect(top("advanced mode")).toBe("action:view-advanced");
+  });
+
+  it("lists the view rows under the > prefix once a word follows it", () => {
+    expect(buildPaletteSections(input(">panel")).map((section) => section.id)).toContain("views");
   });
 
   it("caps the section at five rows", () => {

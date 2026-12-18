@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { usePanelLayout } from "./panel-layout";
 
 export const PANEL_THREAD_LIST_KEY = "seira-panel-thread-list";
 
@@ -50,4 +51,10 @@ export function setPanelThreadListHidden(hidden: boolean): void {
 
 export function usePanelThreadListHidden(): boolean {
   return useSyncExternalStore(subscribe, readPanelThreadListHidden, () => false);
+}
+
+/** True while pane 2 lists the threads: it is then the one place to switch threads. */
+export function usePanelThreadsShown(): boolean {
+  const hidden = usePanelThreadListHidden();
+  return usePanelLayout() && !hidden;
 }
