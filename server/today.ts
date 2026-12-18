@@ -14,6 +14,7 @@ import { classifyToolCall, isReportRoutine, minutesSaved, OUTCOME_CATEGORIES, to
 import { NEEDS_YOU_WINDOW_MS, TODAY_MAX_LINES, TODAY_MAX_WINDOW_MS, type NeedsYouItem, type TodayLine, type TodayReport, type TodayStarter } from "../shared/today.ts";
 import { trialCreditKind } from "../shared/trial-credit.ts";
 import { toolkitName } from "./activity.ts";
+import { failedWork, type BoardSources } from "./board.ts";
 import { classifyError } from "./drivers/retry.ts";
 import { attentionRows, requestSenders, successfulCallsMentioning, workRows, type AttentionRow, type WorkRow } from "./message-db.ts";
 
@@ -42,6 +43,10 @@ export interface TodaySources {
   /** Work parked on a question for the person (a NEEDS INPUT line rather than a card); one its requester decides
    * (`decide`) waits on no person. */
   parked: ReadonlyArray<{ id: string; botId: string; threadId: string; question?: string; decide?: unknown; createdAt: number }>;
+  /** Hand-offs not finished before the time given; absent, no failed hand-off is listed. */
+  handoffs?: BoardSources["handoffs"];
+  /** A Board card moved to Done, whose failure then waits on nobody. */
+  closed?: BoardSources["closed"];
 }
 
 /** Place failures a person fixes by changing a setting or plan; the rest pass or retry by themselves. */
@@ -51,7 +56,7 @@ const OWNER_PLACES: ReadonlySet<PlaceState> = new Set([
 ]);
 /** A connected app refusing for want of a working sign-in, as Composio and the apps behind it word it. */
 const BROKEN_CONNECTION = /\b(?:401|unauthori[sz]ed|invalid[_ ]grant|(?:token|credentials?) (?:has |have )?(?:expired|been revoked)|expired (?:token|credentials?)|re-?authori[sz]e|re-?authenticate|reconnect|no (?:active )?connected account|connected ?account (?:not found|is (?:inactive|expired|disabled))|connection (?:is )?(?:inactive|expired|revoked|not found)|insufficient[_ ](?:scopes?|permissions?)|ACCESS_TOKEN_SCOPE_INSUFFICIENT|not connected)\b/i;
-const KIND_ORDER: Record<NeedsYouItem["kind"], number> = { "signed-out": 0, "out-of-credit": 1, "usage-limit": 2, connection: 3, place: 4, question: 5, message: 6 };
+const KIND_ORDER: Record<NeedsYouItem["kind"], number> = { "signed-out": 0, "out-of-credit": 1, "usage-limit": 2, connection: 3, place: 4, question: 5, "failed-handoff": 6, "failed-run": 7, message: 8 };
 const TITLE_CHARS = 160;
 /** A failed row and the summary its turn ends with are written this close together. */
 const FAILURE_SETTLES_MS = 30_000;
@@ -352,6 +357,14 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   for (const work of sources.parked) {
     if (!work.question || work.decide || items.has(`question:${work.threadId}`) || !seen(work.threadId, work.createdAt) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
     keep(`question:${work.threadId}`, { kind: "question", id: work.id, at: work.createdAt, botId: work.botId, threadId: work.threadId, text: plainTitle(work.question) });
+  }
+
+  const failed = failedWork({ handoffs: sources.handoffs ?? (() => []), runs: (from) => sources.routines?.listRuns(from) ?? [], ...(sources.closed ? { closed: sources.closed } : {}) },
+    { thread: (threadId) => viewer.thread(threadId), bot: () => false, routine: (run) => viewer.run(run) }, now);
+  for (const card of failed) {
+    const error = card.error ? { error: card.error } : {};
+    if (card.kind === "handoff" && card.threadId) keep(card.id, { kind: "failed-handoff", id: card.id, at: card.updatedAt, botId: card.botId, threadId: card.threadId, text: card.title, ...error });
+    else if (card.kind === "routine" && card.routineId) keep(card.id, { kind: "failed-run", id: card.id, at: card.updatedAt, botId: card.botId, routineId: card.routineId, ...(card.threadId ? { threadId: card.threadId } : {}), text: card.title, ...error });
   }
 
   return [...items.values()].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || b.at - a.at);

@@ -38,6 +38,11 @@ export type NeedsYouItem =
   | { kind: "connection"; id: string; at: number; app: string; botIds: string[]; threadId: string; text: string }
   | { kind: "place"; id: string; at: number; place: PlaceRow; botIds: string[]; threadId: string }
   | { kind: "question"; id: string; at: number; botId: string; threadId: string; text: string }
+  /** Work one bot handed to another that failed; `id` is its Board card's id, `text` what was asked for and `error` the
+   * failure's own words. It goes once the card moves to Done. */
+  | { kind: "failed-handoff"; id: string; at: number; botId: string; threadId: string; text: string; error?: string }
+  /** A routine run that failed; `id` is its Board card's id and `text` the routine's name. It goes as the hand-off's does. */
+  | { kind: "failed-run"; id: string; at: number; botId: string; routineId: string; threadId?: string; text: string; error?: string }
   /** On a Team Cloud: a teammate tagged this person, or a bot passed them a message. `from` names who, and `fromEmail`
    * is that teammate's address when a person (not a bot) sent it; `messageId` is the line to open. It goes once they
    * open that conversation or write in it. */

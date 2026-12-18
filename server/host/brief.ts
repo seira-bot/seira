@@ -266,7 +266,8 @@ export function createBrief(deps: BriefDeps) {
   }
 
   function needsYouRows(w: BriefWords): NeedRow[] {
-    return deps.needsYou().map((item): NeedRow => {
+    // routineRows lists the day's failed runs, each with Run again.
+    return deps.needsYou().filter((item) => item.kind !== "failed-run").map((item): NeedRow => {
       const open = item.threadId ? { botId: "botId" in item ? item.botId : item.botIds[0]!, threadId: item.threadId } : undefined;
       const row = (about: string, text: string, note: string, said: BriefRow["said"]): NeedRow =>
         ({ key: `${item.kind}:${about}`, text, note, said, ...(open && deps.store.taskByThread(open.botId, open.threadId) ? { open } : {}) });
@@ -278,6 +279,7 @@ export function createBrief(deps: BriefDeps) {
         case "place": return row("", w.unreachable, w.chooseAnother, { text: words("brief.row.place"), note: words("brief.row.placeNote") });
         case "question": { const bot = deps.store.bot(item.botId)?.name; return row(bot ?? "", w.asked(bot ?? w.aBot), clip(item.text, 140), { text: words("brief.row.asked", { name: bot ?? words("brief.part.aBot") }) }); }
         case "message": return row(item.from, w.asked(item.from), clip(item.text, 140), { text: words("brief.row.asked", { name: item.from }) });
+        case "failed-handoff": { const name = oneLine(item.text, 80); return row(item.id, w.failed(name), clip(oneLine(item.error ?? "", 140) || w.didNotFinish, 140), { text: words("brief.row.failed", { name }), ...(item.error ? {} : { note: words("brief.row.didNotFinish") }) }); }
       }
     });
   }

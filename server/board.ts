@@ -82,7 +82,7 @@ function plainTitle(text: string): string {
   return plain(first, BOARD_TITLE_CHARS);
 }
 
-function handoffCards(rows: readonly HandoffRow[], viewer: BoardViewer): BoardCard[] {
+function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "thread" | "bot">): BoardCard[] {
   const botOf = new Map(rows.map((row) => [row.id, row.botId]));
   const cards: BoardCard[] = [];
   for (const row of rows) {
@@ -125,7 +125,7 @@ function threadCards(sources: BoardSources["threads"], taken: ReadonlySet<string
   return cards;
 }
 
-function runCards(runs: readonly RunRow[], viewer: BoardViewer): BoardCard[] {
+function runCards<Run extends RunRow>(runs: readonly Run[], viewer: { routine(run: Run): boolean }): BoardCard[] {
   const cards: BoardCard[] = [];
   for (const run of runs) {
     if (run.status === "cancelled" || run.status === "missed") continue;
@@ -208,6 +208,19 @@ export function botMayClose(
   if (!teamCloud) return true;
   const section = bot.section?.trim();
   return Boolean(section) && cardBot?.section?.trim() === section;
+}
+
+/** The failed hand-offs and routine runs still on the Board's Needs you column: not moved to Done, and not older than
+ * BOARD_DONE_WINDOW_MS. */
+export function failedWork<Run extends RunRow>(
+  sources: Pick<BoardSources, "handoffs" | "closed"> & { runs(from: number): readonly Run[] },
+  viewer: Pick<BoardViewer, "thread" | "bot"> & { routine(run: Run): boolean },
+  now = Date.now(),
+): BoardCard[] {
+  const cutoff = now - BOARD_DONE_WINDOW_MS;
+  return [...handoffCards(sources.handoffs(cutoff), viewer), ...runCards(sources.runs(cutoff), viewer)]
+    .map((card) => withClosure(card, sources.closed))
+    .filter((card) => card.state === "failed" && card.updatedAt >= cutoff);
 }
 
 export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date.now()): BoardView {
