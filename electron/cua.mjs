@@ -17,7 +17,7 @@ import { driverFailure } from "./cua-failure.mjs";
 import { createHelperRestarts, followLinuxConnection } from "./cua-restart.mjs";
 import { watchDriver } from "./cua-watch.mjs";
 import { missingPermissions } from "./lent-screen-failures.mjs";
-import { macControlBundleLocation, macControlPermissions } from "./mac-control-permissions.mjs";
+import { MAC_PERMISSION_REREAD_MS, macControlBundleLocation, settledMacControlPermissions } from "./mac-control-permissions.mjs";
 
 const { localOnly } = localOriginModule;
 
@@ -274,10 +274,12 @@ async function startEmbedded(binary, signal, ask, logMacPermissions) {
   signal.throwIfAborted();
   // CUA's embedding contract needs grants before the daemon starts, asked from Electron main so macOS attributes them here.
   if (process.platform === "darwin") {
-    const permissionStatus = macControlPermissions({
+    const permissionStatus = await settledMacControlPermissions({
       ask,
       sdk,
       systemPreferences,
+      wait: (ms) => delay(ms, undefined, { signal }),
+      delays: MAC_PERMISSION_REREAD_MS,
       onRead: logMacPermissions && ((permissions) => {
         const details = {
           ...permissions,
@@ -394,8 +396,10 @@ export async function startCua({ attempt = 0, ask = false, logMacPermissions } =
   signal.throwIfAborted();
   if (nextConnection.mode === "embedded") watchEmbeddedHost(embeddedHost, embeddedGeneration);
   if (nextConnection.mode === "embedded" || nextConnection.mode === "standalone") helperRestarts.started();
-  if (process.platform === "win32" && nextConnection.mode === "unavailable" && !driverBlocked(nextConnection.reason) && attempt < RETRY_AFTER_MS.length) {
-    retryTimer = setTimeout(() => { retryTimer = null; void startCua({ attempt: attempt + 1 }).catch(() => {}); }, RETRY_AFTER_MS[attempt]);
+  const retries = process.platform === "win32" ? !driverBlocked(nextConnection.reason)
+    : process.platform === "darwin" && !ask && missingPermissions(nextConnection.reason).length > 0;
+  if (nextConnection.mode === "unavailable" && retries && attempt < RETRY_AFTER_MS.length) {
+    retryTimer = setTimeout(() => { retryTimer = null; void startCua({ attempt: attempt + 1, logMacPermissions }).catch(() => {}); }, RETRY_AFTER_MS[attempt]);
     retryTimer.unref?.();
   }
   watchMacDriver(nextConnection);
