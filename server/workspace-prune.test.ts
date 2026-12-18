@@ -889,7 +889,7 @@ describe("publicHttpsOrigin", () => {
 
   it("adds the sign-in only when the caller allows it", async () => {
     const asked: string[] = [];
-    const options = { resolve: async (host: string) => dns[host] ?? [], login: (origin: string) => { asked.push(origin); return origin.includes("github.com") ? { git: ["-c", "x=y"], env: { A: "b" } } : null; } };
+    const options = { resolve: async (host: string) => dns[host] ?? [], login: (origin: string) => { asked.push(origin); return new URL(origin).hostname === "github.com" ? { git: ["-c", "x=y"], env: { A: "b" } } : null; } };
     const url = "https://github.com/a/b.git", plain = await check(url);
     expect(await publicHttpsOrigin(options)(url)).toEqual(plain);
     expect(await publicHttpsOrigin({ ...options, signIn: true })(url, false)).toEqual(plain);
