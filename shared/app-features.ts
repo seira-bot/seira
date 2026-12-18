@@ -40,7 +40,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "panel-mode",
     name: "Panel mode",
     place: "Settings → Appearance → View",
-    does: "Shows three panes: departments with their rooms and bots with status badges, the threads of the chosen bot or room with filter chips, search, a hide button, and a status and time on each, and the chat. A click on a bot or room opens the thread you last had there. Kept on this device.",
+    does: "Three panes: departments with rooms and bots and their status badges, the chosen bot or room's threads with filter chips, search and a hide button, and the chat. A click on a bot or room opens your last thread there. Kept on this device.",
     releaseNotes: ["settingsViews"],
   },
   {
