@@ -1,6 +1,6 @@
 import { cn } from "@/lib/cn";
 import { useCallback, useLayoutEffect, useRef, type RefObject, type TextareaHTMLAttributes } from "react";
-import { type MentionPeer } from "@/lib/mentions";
+import { type EveryoneTags, type MentionPeer } from "@/lib/mentions";
 import { MentionText } from "./MentionText";
 
 export const TEXT_LAYOUT = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-feature-settings", "font-variation-settings",
@@ -11,7 +11,7 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
   wrapperClassName?: string;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   peers: readonly MentionPeer[];
-  everyone?: boolean;
+  everyone?: EveryoneTags;
 }) {
   const mirrorRef = useRef<HTMLDivElement>(null);
   const sync = useCallback(() => {

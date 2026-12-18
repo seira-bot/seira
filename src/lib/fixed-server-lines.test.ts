@@ -103,7 +103,7 @@ describe("fixed server words", () => {
   it("words a generic Chief conflict without gendered fallback params", () => {
     setLocale("pt-br");
     const body = userError("serverError.owner.unassignedChiefConflict");
-    expect(serverErrorText(body, body.error)).toBe("Essa pessoa já tem um chefe de gabinete. Remova a coroa de um deles primeiro.");
+    expect(serverErrorText(body, body.error)).toBe(`Essa pessoa já tem um chefe de gabinete. Remova a coroa de um deles primeiro. (${body.errorCode})`);
     const named = userError("serverError.owner.choose", { team: secret });
     expect(JSON.stringify(named)).not.toContain(secret);
     expect(serverErrorText(named, named.error)).not.toContain(secret);
@@ -112,9 +112,9 @@ describe("fixed server words", () => {
   it("words a recursive backup link refusal while keeping its path as redacted string data", () => {
     const body = userError("serverError.backup.recursiveLink", { path: "workspaces/ws/project/loop" });
     expect(body.error).toBe("Cannot back up a symbolic link to the folder that contains it: workspaces/ws/project/loop");
-    expect(serverErrorText(body, body.error)).toBe(body.error);
+    expect(serverErrorText(body, body.error)).toBe(`${body.error} (${body.errorCode})`);
     setLocale("pt-br");
-    expect(serverErrorText(body, body.error)).toBe("Não é possível incluir no backup um link simbólico para a pasta que o contém: workspaces/ws/project/loop");
+    expect(serverErrorText(body, body.error)).toBe(`Não é possível incluir no backup um link simbólico para a pasta que o contém: workspaces/ws/project/loop (${body.errorCode})`);
     expect(JSON.stringify(userError("serverError.backup.recursiveLink", { path: secret }))).not.toContain(secret);
   });
 
@@ -128,11 +128,11 @@ describe("fixed server words", () => {
       expect(original!.message).toBe(headText);
       expect((error as Error).message).toBe(headText);
       setLocale("en");
-      expect(serverErrorText(userErrorFields(error), (error as Error).message)).toBe(headText);
+      expect(serverErrorText(userErrorFields(error), (error as Error).message)).toBe(`${headText} (SEI-ENG-108)`);
       expect((error as { status: number }).status).toBe(400);
       expect(userErrorFields(error)).toEqual({ errorKey: "serverError.decider.accountFormat", errorCode: "SEI-ENG-108" });
       setLocale("pt-br");
-      expect(serverErrorText(userErrorFields(error), original!.message)).toBe("decider.workersAiAccountId: o ID de uma conta da Cloudflare tem 32 letras e números");
+      expect(serverErrorText(userErrorFields(error), original!.message)).toBe("decider.workersAiAccountId: o ID de uma conta da Cloudflare tem 32 letras e números (SEI-ENG-108)");
     }
     expect(() => parseConfigPatchForPerson({ decider: { workersAiBaseUrl: "bad" } })).toThrow();
     expect(USER_ERROR["serverError.decider.accountFormat"]).toBe("decider.workersAiAccountId a Cloudflare account ID is 32 letters and digits");
@@ -149,7 +149,7 @@ describe("fixed server words", () => {
     const body = userError(key);
     setLocale("en");
     expect(body.error).toBe(headText);
-    expect(serverErrorText(body, body.error)).toBe(headText);
+    expect(serverErrorText(body, body.error)).toBe(`${headText} (${body.errorCode})`);
   });
 
   it("translates only the app-owned agent-default sentinel", () => {

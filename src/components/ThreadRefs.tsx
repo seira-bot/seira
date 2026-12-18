@@ -1,5 +1,5 @@
 import { MentionText } from "./MentionText";
-import type { MentionPeer } from "@/lib/mentions";
+import type { EveryoneTags, MentionPeer } from "@/lib/mentions";
 import { createContext, Fragment, useContext, useMemo, useRef, type ReactNode } from "react";
 import { botOpensTo, openBot, openThread, useStore, type Action, type AppState, type Bot, type Group, type ThreadTarget } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -134,7 +134,7 @@ export function threadLinkFromProps(props: Record<string, unknown>): { target: T
 }
 
 export function ThreadRefText({ text, peers, everyone = false }: {
-  text: string; peers?: readonly MentionPeer[]; everyone?: boolean;
+  text: string; peers?: readonly MentionPeer[]; everyone?: EveryoneTags;
 }) {
   const { threads, currentBotId } = useThreadRefs();
   const spans = useMemo(() => splitThreadRefsForDisplay(text, threads, currentBotId), [text, threads, currentBotId]);

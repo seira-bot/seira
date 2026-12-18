@@ -1,8 +1,8 @@
 import { Fragment, type CSSProperties } from "react";
-import { mentionClassName, mentionRanges, type MentionPeer, type MentionPerson } from "@/lib/mentions";
+import { mentionClassName, mentionRanges, type EveryoneTags, type MentionPeer, type MentionPerson } from "@/lib/mentions";
 
 export function MentionText({ text, peers, everyone = false, person }: {
-  text: string; peers: readonly MentionPeer[]; everyone?: boolean; person?: MentionPerson;
+  text: string; peers: readonly MentionPeer[]; everyone?: EveryoneTags; person?: MentionPerson;
 }) {
   let end = 0;
   const parts = mentionRanges(text, peers, everyone, person).map((range) => {

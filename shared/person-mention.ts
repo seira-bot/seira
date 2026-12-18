@@ -2,7 +2,7 @@ import { isMentionBoundary, isMentionNameContinuation } from "./mention-boundary
 
 export const PERSON_TAG = "you";
 
-const RESERVED = new Set(["everyone", "all"]);
+const RESERVED = new Set(["everyone", "room", "all"]);
 
 export function personTagNames(profileName?: string | null): string[] {
   const name = profileName?.replace(/^@+/, "").replace(/\s+/g, " ").trim() ?? "";

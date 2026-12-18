@@ -3,6 +3,7 @@
  * room model rather than copied.
  */
 import { isMentionBoundary, isMentionNameContinuation } from "../shared/mention-boundary.ts";
+import { ROOM_TAGS } from "../shared/room-mentions.ts";
 import type { RoomHold, RoomHeldMessage } from "../shared/wire.ts";
 import { isServerLine, serverLine } from "./server-lines.ts";
 
@@ -70,7 +71,7 @@ export function stopWordPlacement(text: string): "adjacent" | "distant" | null {
 
 export function addressesEveryone(text: string): boolean {
   const surface = maskQuotedAndCode(text);
-  for (const word of ["everyone", "all"]) {
+  for (const word of ROOM_TAGS) {
     for (let at = surface.indexOf("@"); at !== -1; at = surface.indexOf("@", at + 1)) {
       const candidate = surface.slice(at + 1, at + 1 + word.length);
       if (

@@ -36,7 +36,7 @@ import {
   type ComposerSendSnapshot,
   type FailedComposerSend,
 } from "@/lib/drafts";
-import { DEVS_CHOICE, MentionMenu, teammateChoices, type MentionChoice } from "./MentionMenu"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
+import { DEVS_CHOICE, MentionMenu, roomChoices, teammateChoices, type MentionChoice } from "./MentionMenu"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
 import { todoSlashCommand, useTodoCommand } from "./todo/TodoCommand";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { MentionTextarea } from "./MentionTextarea"; import { EmojiMenu, useEmojiShortcodes } from "./EmojiMenu";
@@ -72,6 +72,7 @@ import {
 } from "@/lib/composer-attachments";
 import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer } from "@/lib/group-routing";
 import { composerPlaceholder, QUIET_CALL, sendLabels, SIMPLE_CARD_ONE_LINE, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSlot, type SlotState } from "./ComposerSlot"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
+import { ConnectedInstallLine } from "./ConnectedInstallLine";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
 import { CallButton } from "./CallView";
 import { GroupCallButton } from "./GroupCallView";
@@ -344,7 +345,7 @@ export function Composer({
     if (!mention || mention.start === dismissedAt) return [];
     const pool: MentionChoice[] = group
       ? [
-          ...(!group.dm ? [{ id: "__everyone__", name: "everyone" }] : []),
+          ...(!group.dm ? roomChoices((members ?? []).filter((member) => !member.hidden).map(({ name }) => name)) : []),
           ...(members ?? []).map((member) => ({ id: member.id, name: member.name, bot: member })),
         ]
       : bots
@@ -875,7 +876,7 @@ export function Composer({
           inputRef={inputRef}
           maxRows={card ? 8 : 6}
           peers={[...(group ? members ?? [] : bots.filter((member) => member.id !== bot?.id)), ...(group ? [] : mentionTools.map(({ name }) => ({ name }))), ...teammates.peers]}
-          everyone={Boolean(group && !group.dm)}
+          everyone={group && !group.dm ? "room" : false}
           dir="auto"
           rows={1}
           value={text}
@@ -988,6 +989,7 @@ export function Composer({
         </div>
         </div>
       </div>
+      <ConnectedInstallLine />
       <div className="pointer-events-auto">
       {approvalDialogs}
       </div>

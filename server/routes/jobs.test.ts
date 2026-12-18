@@ -11,6 +11,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { requiredScope } from "../request-auth.ts";
 import type { Assignment } from "../runtime/types.ts";
 import { Store } from "../store.ts";
+import { clearAutoRetryPending, markAutoRetryPending } from "../host/auto-retry-pending.ts";
 import { createJobRoutes } from "./jobs.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -107,6 +108,19 @@ describe("GET /api/threads/:id/job", () => {
     expect((await get(base, `/api/threads/${f.threadId}/job?scope=all`)).status).toBe(400);
     expect((await get(base, `/api/threads/${f.threadId}/job?wait=999999`)).status).toBe(400);
     expect((await get(base, `/api/threads/${f.threadId}/job?since=-1`)).status).toBe(400);
+  });
+
+  it("reads a failed run whose automatic retry has not started yet as still running", async () => {
+    const f = fixture();
+    f.rows = [f.root({ status: "failed", outcome: "provider_error", finishedAt: 4_000 })];
+    const base = await serve(f);
+    markAutoRetryPending(f.threadId);
+    try {
+      expect((await get(base, `/api/threads/${f.threadId}/job?since=0`)).body).toMatchObject({ state: "running", conversation: { busy: false, queued: 1 } });
+    } finally {
+      clearAutoRetryPending(f.threadId);
+    }
+    expect((await get(base, `/api/threads/${f.threadId}/job?since=0`)).body).toMatchObject({ state: "failed", conversation: { queued: 0 } });
   });
 
   it("holds a read until the job changes, waking on the store's change feed", async () => {

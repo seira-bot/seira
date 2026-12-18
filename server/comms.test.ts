@@ -81,6 +81,22 @@ describe("roomResponders", () => {
     expect(roomResponders("@everyone hello", members, { kind: "mentions" })).toEqual(members);
   });
 
+  it("reaches every room member through @room and @all, as through @everyone", () => {
+    const mentionsOnly = { kind: "mentions" } as const;
+    expect(roomResponders("@room hi", members, mentionsOnly)).toEqual(members);
+    expect(roomResponders("hi @ALL", members, { kind: "member", botId: "atlas" })).toEqual(members);
+    expect(roomResponders("@roomy @allison hi", members, mentionsOnly)).toEqual([]);
+  });
+
+  it("skips an archived member and lets a member named like a room tag take the tag", () => {
+    const mentionsOnly = { kind: "mentions" } as const;
+    const archived = { id: "old", name: "Old", hidden: true };
+    expect(roomResponders("@room hi", [...members, archived], mentionsOnly)).toEqual(members);
+    const allHands = { id: "all-hands", name: "All Hands" };
+    expect(roomResponders("@All Hands hi", [...members, allHands], mentionsOnly)).toEqual([allHands]);
+    expect(roomResponders("@all hi", [...members, allHands], mentionsOnly)).toEqual([...members, allHands]);
+  });
+
   it("applies the shared mention boundaries to everyone", () => {
     const mentionsOnly = { kind: "mentions" } as const;
     expect(roomResponders("**@EVERYONE** hello", members, mentionsOnly)).toEqual(members);

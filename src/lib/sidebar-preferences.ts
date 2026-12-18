@@ -18,6 +18,7 @@ export const SIMPLE_SIDEBAR_SECTION_ORDER_KEY = "seira.sidebarSectionOrder.simpl
 export const PINNED_CIRCLES_KEY = "seira.pinnedCircles";
 export const UNIVERSAL_PINS_KEY = "seira.universalPins";
 export const BOT_DOCK_KEY = "seira.botDock";
+export const BOT_DOCK_CHOICE_KEY = "seira.botDockChoice.v1";
 export const GROUP_BY_DEPARTMENT_KEY = "seira.groupByDepartment";
 export const PINNED_CIRCLE_ORDER_KEY = "seira.pinnedCircleOrder.v1";
 
@@ -349,6 +350,75 @@ export function setBotDock(enabled: boolean): void {
 
 export function useBotDock(): boolean {
   return useSyncExternalStore(subscribeBotDock, loadBotDock, () => false);
+}
+
+/** The bots this device adds to the right strip, and the pinned bots it leaves out. The sidebar's pins stay as they are. */
+export type BotDockChoice = { added: string[]; removed: string[] };
+
+const botDockChoiceSchema = z.object({ added: z.array(z.unknown()), removed: z.array(z.unknown()) });
+const EMPTY_BOT_DOCK_CHOICE: BotDockChoice = { added: [], removed: [] };
+const choiceList = (values: unknown[]) =>
+  [...new Set(values.filter((value): value is string => typeof value === "string" && value.length > 0 && value.length <= 240))].slice(0, 100);
+
+export function parseBotDockChoice(raw: string | null): BotDockChoice {
+  if (!raw) return EMPTY_BOT_DOCK_CHOICE;
+  try {
+    const result = botDockChoiceSchema.safeParse(JSON.parse(raw));
+    return result.success ? { added: choiceList(result.data.added), removed: choiceList(result.data.removed) } : EMPTY_BOT_DOCK_CHOICE;
+  } catch {
+    return EMPTY_BOT_DOCK_CHOICE;
+  }
+}
+
+let sessionBotDockChoice: BotDockChoice | undefined;
+const botDockChoiceListeners = new Set<() => void>();
+
+function onBotDockChoiceStorage(event: StorageEvent): void {
+  if (event.key !== BOT_DOCK_CHOICE_KEY && event.key !== null) return;
+  sessionBotDockChoice = undefined;
+  for (const listener of botDockChoiceListeners) listener();
+}
+
+function subscribeBotDockChoice(listener: () => void): () => void {
+  botDockChoiceListeners.add(listener);
+  if (botDockChoiceListeners.size === 1 && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", onBotDockChoiceStorage);
+  }
+  return () => {
+    botDockChoiceListeners.delete(listener);
+    if (botDockChoiceListeners.size === 0 && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("storage", onBotDockChoiceStorage);
+    }
+  };
+}
+
+export function loadBotDockChoice(storage?: Pick<Storage, "getItem"> | null): BotDockChoice {
+  if (storage === undefined && sessionBotDockChoice !== undefined) return sessionBotDockChoice;
+  try {
+    const target = storage === undefined ? (globalThis.localStorage ?? null) : storage;
+    const choice = parseBotDockChoice(target?.getItem(BOT_DOCK_CHOICE_KEY) ?? null);
+    if (storage === undefined) sessionBotDockChoice = choice;
+    return choice;
+  } catch {
+    return EMPTY_BOT_DOCK_CHOICE;
+  }
+}
+
+export function setBotDockChoice(choice: BotDockChoice, storage?: Pick<Storage, "setItem"> | null): void {
+  const safe = { added: choiceList(choice.added), removed: choiceList(choice.removed) };
+  sessionBotDockChoice = safe;
+  try {
+    const target = storage === undefined ? (globalThis.localStorage ?? null) : storage;
+    target?.setItem(BOT_DOCK_CHOICE_KEY, JSON.stringify(safe));
+  } catch {
+  }
+  for (const listener of botDockChoiceListeners) listener();
+}
+
+const currentBotDockChoice = (): BotDockChoice => loadBotDockChoice();
+
+export function useBotDockChoice(): BotDockChoice {
+  return useSyncExternalStore(subscribeBotDockChoice, currentBotDockChoice, () => EMPTY_BOT_DOCK_CHOICE);
 }
 
 let sessionPinnedCircleOrder: string[] | undefined;

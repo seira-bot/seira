@@ -52,6 +52,8 @@ describe("room member holds", () => {
   it("holds and resumes everyone through @everyone / @all", () => {
     expect(addressesEveryone("@all stop")).toBe(true);
     expect(addressesEveryone("@everyone resume")).toBe(true);
+    expect(addressesEveryone("@room stop")).toBe(true);
+    expect(addressesEveryone("@roomba stop")).toBe(false);
     expect(addressesEveryone("@allison hi")).toBe(false);
     expect(addressesEveryone("mail me@all.example")).toBe(false);
     expect(classifyHoldDirective("@all stop", []).holdAll).toBe(true);

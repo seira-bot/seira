@@ -273,3 +273,22 @@ describe("channel tasks", () => {
     expect(store.deleteGroupTasks("no-such-group", ["a"])).toBeNull();
   });
 });
+
+describe("room thread unread", () => {
+  it("marks the room thread a line landed in, not the one the room has open", async () => {
+    const { store } = await freshStore();
+    const { markRoomThreadUnread } = await import("./group-task-state.ts");
+    const bot = store.createBot();
+    const room = store.createGroup("Product", [bot.id]);
+    const open = room.threadId;
+    const other = store.createGroupTask(room.id, "Pricing", false)!;
+    expect(store.group(room.id)!.threadId).toBe(open);
+
+    markRoomThreadUnread(store, room.id, other.threadId);
+
+    const unread = (threadId: string) => store.groupTasks(room.id).find((task) => task.threadId === threadId)?.unread ?? false;
+    expect(unread(other.threadId)).toBe(true);
+    expect(unread(open)).toBe(false);
+    expect(store.group(room.id)!.unread).toBe(true);
+  });
+});

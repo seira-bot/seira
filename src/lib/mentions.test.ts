@@ -49,6 +49,11 @@ describe("mention display ranges", () => {
     expect(matches("@everyone @Everyone! @everyone_else @everyone2", true)).toEqual(["@everyone", "@Everyone"]);
     expect(matches("@everyone")).toEqual([]);
   });
+  it("decorates @room and @all only in a room", () => {
+    const room = (text: string) => mentionRanges(text, peers, "room").map(({ start, end }) => text.slice(start, end));
+    expect(room("@room @All! @everyone @roomy @allison")).toEqual(["@room", "@All", "@everyone"]);
+    expect(matches("@room @all", true)).toEqual([]);
+  });
   it("rejects Unicode letters, numbers, combining marks and underscores after names", () => {
     expect(matches("@調査担当者 @everyone調査 @Atlasé @Atlas２ @Atlas𐐀 @Atlas𝟙 @Atlas\u0301 @Atlas_else", true)).toEqual([]);
     expect(matches("@everyoneé @everyone２ @everyone𐐀 @everyone𝟙 @everyone\u0301", true)).toEqual([]);
@@ -123,6 +128,13 @@ describe("mention picker choices", () => {
   it("filters before display and closes after a completed exact tag", () => {
     expect(mentionChoicesForQuery(choices, "si").map((choice) => choice.name)).toEqual(["Six"]);
     expect(mentionChoicesForQuery(choices, "Six ")).toEqual([]);
+  });
+
+  it("finds a row by an alias and closes after a completed alias", () => {
+    const room = [{ id: "r", name: "room", aliases: ["everyone", "all"] }, { id: "a", name: "Atlas" }];
+    expect(mentionChoicesForQuery(room, "ever").map((choice) => choice.name)).toEqual(["room"]);
+    expect(mentionChoicesForQuery(room, "al").map((choice) => choice.name)).toEqual(["room"]);
+    expect(mentionChoicesForQuery(room, "all ")).toEqual([]);
   });
 
   it("filters by name only, so a title never opens a row the insert would not match", () => {

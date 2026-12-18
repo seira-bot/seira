@@ -81,6 +81,10 @@ export function refreshGroupUnread(group: GroupRecord): void {
   group.unread = Boolean(group.tasks?.some((task) => task.unread && isLiveTask(task)));
 }
 
+export function markRoomThreadUnread(store: Pick<Store, "patchGroup" | "markGroupThreadUnread">, groupId: string, threadId: string): void {
+  if (!store.markGroupThreadUnread(groupId, threadId, true)) store.patchGroup(groupId, { unread: true });
+}
+
 export function markGroupThreadUnreadAfterTurn(store: Pick<Store, "patchGroup" | "markGroupThreadUnread">,
   groupId: string, threadId: string, busyBotId: string | null): void {
   store.patchGroup(groupId, { busyBotId });
