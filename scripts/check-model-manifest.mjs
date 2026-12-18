@@ -16,6 +16,19 @@ export const MANIFEST_PATH = join(root, MANIFEST_RELATIVE_PATH);
 /** Well under what an install accepts (server/model-manifest/manifest.ts), so a growing file fails here first. */
 const MAX_BYTES = 128 * 1024;
 
+/** A Claude default that a newer model of its own family (listed newest first) already replaces: new bots would start
+ * on the older one. */
+function supersededClaudeDefault(manifest) {
+  const claude = manifest.engines.claude;
+  if (!claude) return [];
+  const family = (id) => /^claude-([a-z]+)-/.exec(id)?.[1];
+  const wanted = family(claude.default);
+  const newest = claude.models.find((model) => model.status === "current" && family(model.id) === wanted);
+  return newest && newest.id !== claude.default
+    ? [`engines.claude.default is ${claude.default}, but ${newest.id} is newer in the same family; new bots should start on the newest`]
+    : [];
+}
+
 /** Problems with the manifest's text, or an empty list when it is sound. */
 export function manifestProblems(text, { previous = null, now = Date.now() } = {}) {
   if (Buffer.byteLength(text) > MAX_BYTES) return [`the manifest is larger than ${MAX_BYTES} bytes`];
@@ -28,6 +41,7 @@ export function manifestProblems(text, { previous = null, now = Date.now() } = {
   const parsed = parseModelManifest(doc, { strict: true, nowMs: now });
   if (!parsed.ok) return [parsed.error];
   const problems = MANIFEST_ENGINES.filter((engine) => !doc.engines[engine]).map((engine) => `engines.${engine} is missing`);
+  problems.push(...supersededClaudeDefault(parsed.manifest));
   if (!parsed.manifest.prices || Object.keys(parsed.manifest.prices).length === 0) problems.push("prices is empty");
   if (previous !== null && text !== previous) {
     let before;
