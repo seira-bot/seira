@@ -780,6 +780,36 @@ The workflow stops when Partner Center already has a submission in progress.
 Until the secrets exist, a run fails in the `publish` job with a message that
 names each missing secret.
 
+## Publish to the AUR
+
+The AUR package `seira-bin` repacks the release's `Seira-<version>-amd64.deb`. Its PKGBUILD and `.SRCINFO` come from
+`scripts/aur-package.mjs`, so nobody edits them by hand. Publish a new version after the GitHub release is published
+(step 7), because the package downloads the DEB from the release:
+
+```sh
+gh release download v<version> --repo seira-bot/seira --pattern SHA256SUMS-linux-x64.txt --dir /tmp/seira-aur-sums
+git clone ssh://aur@aur.archlinux.org/seira-bin.git /tmp/seira-bin
+node scripts/aur-package.mjs --version <version> --sums /tmp/seira-aur-sums/SHA256SUMS-linux-x64.txt --out /tmp/seira-bin
+cd /tmp/seira-bin
+git add PKGBUILD .SRCINFO
+git commit -m "Update to <version>"
+git push
+```
+
+- The script reads the checksum of the versioned DEB from the release's checksum list, and refuses a list without
+  exactly one entry for it.
+- Pass `--pkgrel 2` (and so on) to fix the package without a new Seira version.
+- Before the first push, build it once on Arch with `makepkg -si` in the output folder and start the app.
+- The package writes `aur` to `resources/package-type`, so the app leaves updates to pacman.
+
+### One-time AUR setup
+
+A maintainer does this once:
+
+1. Create an account on [aur.archlinux.org](https://aur.archlinux.org) and add an SSH public key to it.
+2. Clone `ssh://aur@aur.archlinux.org/seira-bin.git`. The first push of the name creates the package.
+3. Add the other maintainers as co-maintainers on the package page.
+
 ## macOS signing secrets
 
 The `Package macOS` workflow reads five secrets from the GitHub environment

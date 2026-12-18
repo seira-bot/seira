@@ -3,8 +3,8 @@ import { join } from "node:path";
 
 // Never installs the package itself: stock Ubuntu 24.04 hands a .deb to App Center, which may not install a local one.
 
-/** Package types whose store updates the app: the app never checks, downloads or installs an update itself there. */
-export const STORE_PACKAGE_TYPES = Object.freeze(["snap", "flatpak", "msix"]);
+/** Package types whose store or package manager updates the app: the app never checks, downloads or installs an update itself there. `aur` is the marker the AUR package seira-bin writes. */
+export const STORE_PACKAGE_TYPES = Object.freeze(["snap", "flatpak", "msix", "aur"]);
 
 export function managedByStore(packageType) {
   return STORE_PACKAGE_TYPES.includes(packageType);
