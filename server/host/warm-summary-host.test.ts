@@ -6,7 +6,7 @@ import type { Message } from "../store.ts";
 import { createJobSlots } from "../job-slots.ts";
 import { WARM_SUMMARY_GIVE_UP_MS, WARM_SUMMARY_IDLE_MS, WARM_SUMMARY_RETRY_MS, WARM_SUMMARY_SOON_MS } from "../warm-summary.ts";
 import { addServerLinePacks } from "../server-lines.ts";
-import { createWarmSummaryHost, keptAfterSummary, PRESENCE_HOLD_MS, summaryInstructions, type WarmSummaryHostDeps } from "./warm-summary-host.ts";
+import { createWarmSummaryHost, keptAfterSummary, NATIVE_SOON_BELOW, PRESENCE_HOLD_MS, summaryInstructions, type WarmSummaryHostDeps } from "./warm-summary-host.ts";
 
 let at = 0;
 const line = (role: "user" | "bot", text: string, extra: Partial<Message> = {}): Message =>
@@ -238,6 +238,19 @@ describe("warm summaries for a Claude conversation", () => {
     f.finishTurn();
     await f.advance(WARM_SUMMARY_IDLE_MS);
     expect(f.fold).toHaveBeenCalledWith({ threadId: "t1", botId: "b1", instanceId: "claude" }, expect.any(AbortSignal));
+  });
+
+  it.each([200_000, 150_000, 100_000])("starts a summary at once from 40k below a %i compaction window, not before", async (at) => {
+    const asked: unknown[][] = [];
+    const soon = setup({ nativeCompactAt: (...args) => { asked.push(args); return at; } }, { tokens: at - NATIVE_SOON_BELOW });
+    soon.finishTurn();
+    await soon.advance(15_000);
+    expect(soon.compactCalls).toHaveLength(1);
+    expect(asked[0]).toEqual(["claude", "b1", "t1"]);
+    const later = setup({ nativeCompactAt: () => at }, { tokens: at - NATIVE_SOON_BELOW - 1 });
+    later.finishTurn();
+    await later.advance(15_000);
+    expect(later.compactCalls).toHaveLength(0);
   });
 
   it("keeps the conversation's process alive while the person has it open, and starts a summary the next turn needs", async () => {

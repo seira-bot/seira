@@ -17,7 +17,7 @@ import { z } from "zod";
 import { selectReplay, replayToolCalls, DEFAULT_REBUILD_BYTES, MAX_SUMMARY_BYTES } from "./context-rebuild.ts";
 import { draftSummary, foldPoint } from "./compaction-summary.ts"; import { contextFull, contextFullStop } from "./context-full.ts";
 import { compactBudget, compactionReading, contextWindowFor, shouldCompact } from "./context-budget.ts";
-import { autoCompactWindow } from "./drivers/claude.ts";
+import { createCompactWindows } from "./compact-windows.ts";
 import { RoomContextTracker, roomResetNote } from "./room-context.ts";
 import { createRoomTranscript, GROUP_CONTEXT_MESSAGES, inScope, latestPersonLine, scopedMessages, type RoomScope } from "./host/room-transcript.ts";
 import { createThreadScopeResets } from "./host/thread-scope-resets.ts";
@@ -5237,7 +5237,7 @@ cacheKeepWarmStatus = (threadId) => cacheKeepWarm.status(threadId);
 // Warm summaries (server/host/warm-summary-host.ts): a long conversation is summarized while it is idle, not at its next turn.
 const warmSummaries = createWarmSummaryHost({ store, instance: (id) => registry.get(id), queued: hasQueuedSteeredMessages, coordinator, waits: () => botWaits, routines: () => routines,
   enabled: () => cfg.context?.autoCompact !== false && process.env.SEIRA_WARM_SUMMARY !== "0" && spendState(cfg, DATA_DIR)?.exceeded !== true, memoryShort: () => engineMemory.headroom() < 0.3,
-  nativeCompactAt: (id, botId) => { const instance = registry.get(id), at = instance ? nativeCompactTokens(instance, botId) : undefined; return at && Number.isFinite(at) ? at : undefined; },
+  nativeCompactAt: (id, botId, threadId) => { const instance = registry.get(id), at = instance ? nativeCompactTokens(instance, botId, threadId) : undefined; return at && Number.isFinite(at) ? at : undefined; },
   busy: (botId, threadId) => threadBusy(botId, threadId) || botHasActiveTurn(botId), keepWarmUntil: (threadId) => cacheKeepWarm.status(threadId)?.until, book: bookForkUsage, log: (line) => console.info(line), language: threadLanguage,
   fold: async ({ botId, threadId, instanceId }, idle) => { const bot = store.projectBotForTask(botId, threadId), model = store.taskByThread(botId, threadId)?.lastContextModel, instance = registry.get(instanceId), before = latestCompaction(store.activePath(threadId))?.id;
     if (bot && instance && model?.startsWith(`${instanceId}:`)) await compactConversation({ bot, threadId, generation: `idle:${randomUUID()}`, instance, model: model.slice(instanceId.length + 1), excludedIds: new Set(), manual: false, idle });
@@ -6848,7 +6848,7 @@ async function compactConversation(input: {
     floor = measurement.tokens;
     store.patchTask(bot.id, threadId, { contextFloor: floor });
   }
-  const nativeCompactAt = nativeCompactTokens(instance, bot.id);
+  const nativeCompactAt = nativeCompactTokens(instance, bot.id, threadId);
   if (!manual && !forced && !shouldCompact({ contextTokens: measurement?.tokens, estimatedBytes: bytes,
     budget: compactBudget(window, cfg.context?.compactAt, nativeCompactAt) * (idle ? HARNESS_IDLE_FRACTION : 1), floor, window, nativeCompactAt })) return;
   const fold = manual ? { folded: history, firstKeptId: "" } : foldPoint(history);
@@ -6886,7 +6886,7 @@ const handoffs = new Handoffs({
     .filter((m) => m.role === "bot" && m.kind === "text" && !m.from && m.turnId === turnId).map((m) => m.id),
 });
 const roomSessions = createRoomSessions({ settings: () => cfg.context, messagesFor: (threadId) => store.messagesFor(threadId) });
-const nativeCompactTokens = (instance: { driverKind: string; instanceId: string }, botId: string) => instance.driverKind === "claudeAgent" ? Number(autoCompactWindow({ ...process.env, ...cfg.instances?.[instance.instanceId]?.environment }, (botFolderAccess.forTurn(botId)?.grants.length ?? 0) > 0)) : undefined;
+const compactWindows = createCompactWindows({ forTurn: (botId) => botFolderAccess.forTurn(botId) }), nativeCompactTokens = (instance: { driverKind: string; instanceId: string }, botId: string, threadId: string) => instance.driverKind === "claudeAgent" ? compactWindows.nativeAt({ ...process.env, ...cfg.instances?.[instance.instanceId]?.environment }, botId, threadId) : undefined;
 
 const loopingEngine = (threadId: string, bot = store.botByThread(threadId)) => bot ? runningTurnInstance(botForThread(bot.id, threadId), threadId)?.adapter : undefined;
 const canSteerThread = (threadId: string) => {
@@ -8235,7 +8235,7 @@ async function beginTurn(
         ...(integrations.browser && browserIsThePlace(turnSurfacePlan(bot, undefined, threadId, true)) ? { preloadBrowserTools: true } : {}),
         ...memberTurnSettings(memberConfined, skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp())),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
-        botSettingsFile: botSettingsFile(bot), ...((folders) => folders ? { folders } : {})(memberConfined ? null : botFolderAccess.forTurn(bot.id)),
+        botSettingsFile: botSettingsFile(bot), ...((folders) => folders ? { folders } : {})(compactWindows.turnFolders(bot.id, threadId, memberConfined)),
       }, (input) => quickFallback.sendTurn(instance, input, route.quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
@@ -10055,7 +10055,7 @@ async function runClaimedGroupMemberTurn(
     const scopeTurn = threadScopeResets.begin(threadId, readyBot.id, instance.instanceId, threadTurn);
     const roomSession = roomSessions.dispatch({
       threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined || roomBoxConfined, reset: turnReaders.turns.begin(threadId, readyBot.id) || Boolean(roomReset) || scopeTurn.reset, scoped: threadTurn, hooks: Boolean(integrations.hooks),
-      context: () => ({ ...roomMemberContexts.forThread(threadId)?.[readyBot.id], compactAt: nativeCompactTokens(instance, readyBot.id) }),
+      context: () => ({ ...roomMemberContexts.forThread(threadId)?.[readyBot.id], compactAt: nativeCompactTokens(instance, readyBot.id, threadId) }),
       config: [roomSystem.stable, cwd, readyBot.modelSelection, turnApprovalMode, roomToolScope, roomUserMcp, integrations],
       window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, roomPick + attachmentsForBox(body, cwd, boxedConversation(readyBot.id, threadId)) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
     });
@@ -10076,7 +10076,7 @@ async function runClaimedGroupMemberTurn(
         integrations,
         ...(integrations.browser && browserIsThePlace(roomPlan) ? { preloadBrowserTools: true } : {}),
         ...memberTurnSettings(roomMemberConfined, skillsHost.turnSettings(readyBot, threadId, instance, managedPolicy.restrictsMcp())),
-        botSettingsFile: botSettingsFile(readyBot), ...((folders) => folders ? { folders } : {})(botFolderAccess.forTurn(readyBot.id)),
+        botSettingsFile: botSettingsFile(readyBot), ...((folders) => folders ? { folders } : {})(compactWindows.turnFolders(readyBot.id, threadId)),
         ...(instance.instanceId === readyBot.modelSelection.instanceId
           ? memberTurnSelection(readyBot.modelSelection)
           : { model: instance.models.default }),

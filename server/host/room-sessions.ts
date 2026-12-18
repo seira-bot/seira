@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 
 import { MAX_WINDOW_MINUTES } from "../cache-keepwarm.ts";
+import { NATIVE_SOON_BELOW } from "../context-budget.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { Handoffs, handedStateUsable, sessionStart, unseenMessages, type HandedState, type HandoffStore, type SessionStart } from "../delta-context.ts";
 import { sessionIdlePolicy } from "../drivers/session-idle.ts";
@@ -16,6 +17,7 @@ export function roomSessionIdleMs(driverKind: string, env: Record<string, string
   return Object.hasOwn(ROOM_SESSION_ENGINES, driverKind) ? sessionIdlePolicy(ROOM_SESSION_ENGINES[driverKind]!, env).idleMs : undefined;
 }
 
+/** Of a model window, for an engine that compacts at no window of Seira's choosing. */
 const NEAR_COMPACTION = 0.8;
 
 const ABANDONED_TURN_MS = 24 * 60 * 60_000;
@@ -210,8 +212,9 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
 
   function nearCompaction(context: Reading): boolean {
     const tokens = usable(context?.tokens);
-    const threshold = usable(context?.compactAt) ?? usable(context?.window);
-    return tokens !== undefined && threshold !== undefined && tokens >= NEAR_COMPACTION * threshold;
+    const compactAt = usable(context?.compactAt), window = usable(context?.window);
+    if (tokens === undefined) return false;
+    return compactAt !== undefined ? tokens >= compactAt - NATIVE_SOON_BELOW : window !== undefined && tokens >= NEAR_COMPACTION * window;
   }
 
   function contextFell(trace: Trace | undefined, context: () => Reading): boolean {

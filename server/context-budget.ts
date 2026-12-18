@@ -38,3 +38,8 @@ export function shouldCompact(input: { contextTokens?: number; estimatedBytes: n
   const threshold = Math.min(ceiling, positive(input.floor) ? Math.max(input.budget, input.floor * 1.25) : input.budget);
   return size >= threshold;
 }
+
+/** Claude Code summarizes at the start of a turn once its context is about 33k below its window (162k to 167k of 200k,
+ * under 117k of 150k, under 87k of 120k measured): from 40k below, the next turn would summarize anyway, so the warm
+ * summary starts almost at once. A fixed gap, not a fraction, since the CLI keeps a fixed reserve. */
+export const NATIVE_SOON_BELOW = 40_000;

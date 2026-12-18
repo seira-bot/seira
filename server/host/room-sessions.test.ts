@@ -927,7 +927,9 @@ describe("room sessions: a native compaction", () => {
   });
 
   it("starts instead of resuming a session that is close to the engine's own compaction", () => {
-    // 80% of the threshold the engine compacts at (Claude's --autocompact window).
+    // 40k below the window Claude compacts at (--autocompact); the CLI keeps a fixed reserve, not a fraction.
+    expect(ready().dispatch("editor", { context: () => ({ tokens: 110_000, window: 1_000_000, compactAt: 150_000 }) }).result.mode).toBe("start");
+    expect(ready().dispatch("editor", { context: () => ({ tokens: 109_999, window: 1_000_000, compactAt: 150_000 }) }).result.mode).toBe("resume");
     const near = ready();
     expect(near.dispatch("editor", { context: () => ({ tokens: 160_000, window: 1_000_000, compactAt: 200_000 }) }).result.mode).toBe("start");
     const below = ready();
