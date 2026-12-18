@@ -324,7 +324,7 @@ import { narrateTool, toUtterances } from "./tts/speech-text.ts";
 import { createTtsRoutes } from "./routes/tts.ts"; import { createCallVoicePreviewRoutes } from "./routes/call-voice-preview.ts";
 import { turnStartLogLine } from "./turn-log.ts";
 import { TurnStops, outwardActions, stoppedTurnOutcome, turnEvidence } from "./turn-outcome.ts";
-import { buildRecoveryText, buildTurnContext, engineIsFresh, recordProviderSession, replaysNatively } from "./turn-context.ts";
+import { buildRecoveryText, buildTurnContext, engineIsFresh, recordProviderSession, replaysNatively } from "./turn-context.ts"; import { recordEngineSession } from "./engine-sessions.ts";
 import { Handoffs, handedStateUsable, isContextMessage, recordHanded, renderUnseen, sessionStart, unseenMessages, withUnseenMessages, type ContextMessage } from "./delta-context.ts"; import { isFreshStart, sinceFreshStart } from "./fresh-start.ts";
 import { extractReplayImages, extractTurnImages, videoFramesWithin } from "./turn-images.ts";
 import { callTitleExcerpt } from "./thread-title.ts";
@@ -6198,7 +6198,7 @@ bus.subscribe((event: RuntimeEvent) => {
 
   if (coordinatorVisibleText) pushAssistantText(coordinatorVisibleText, completedTurnId);
   if (bot) handoffs.onEvent(event); else roomSessions.onEvent(event);
-  if (bot) recordProviderSession(store, bot.id, event);
+  if (bot) recordProviderSession(store, bot.id, event); else if (speaker) recordEngineSession(speaker.botId, event);
 
   if (event.turnId) liveTurnByThread.set(event.threadId, event.turnId);
   const requestOwner = bot ? directRequestOwners.get(event.threadId) : undefined;
