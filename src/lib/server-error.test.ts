@@ -56,6 +56,17 @@ describe("a refusal the server names by key", () => {
     expect(serverErrorText(gone, gone.error)).toBe(gone.error);
   });
 
+  it("puts a well-formed error code after the sentence, in every language, and nothing else the server sends there", () => {
+    const wrong = { error: WRONG, errorKey: "serverError.pair.codeWrong", errorCode: "SEI-AUTH-101" };
+    expect(serverErrorText(wrong, wrong.error)).toBe(`${WRONG} (SEI-AUTH-101)`);
+    setLocale("pt-br");
+    expect(serverErrorText(wrong, wrong.error)).toBe(`${ptBr["serverError.pair.codeWrong"]} (SEI-AUTH-101)`);
+    expect(serverErrorText({ error: "boom", errorCode: "SEI-SYS-501" }, "boom")).toBe("boom (SEI-SYS-501)");
+    expect(serverErrorText({ error: "boom", errorCode: "Click https://example.com" }, "boom")).toBe("boom");
+    expect(serverErrorText({ error: "boom", errorCode: "SEI-AUTH-101 and more" }, "boom")).toBe("boom");
+    expect(serverErrorText({ error: "boom (SEI-AUTH-101)", errorCode: "SEI-AUTH-101" }, "boom (SEI-AUTH-101)")).toBe("boom (SEI-AUTH-101)");
+  });
+
   it("stays English without a key, with a key outside serverError., or with a param missing", () => {
     setLocale("pt-br");
     expect(serverErrorText({ error: "boom" }, "boom")).toBe("boom");
