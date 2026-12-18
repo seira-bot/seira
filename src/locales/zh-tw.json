@@ -10021,6 +10021,8 @@
   "settings.ai.needsKey": "使用金鑰",
   "settings.overview.groupedBrowser": "設定現已分組：{place}、你的帳號和此瀏覽器。",
   "settings.updates.fromPackage": "更新會隨你的安裝套件或商店一起提供。",
+  "settings.updates.fromMicrosoftStore": "{app} 的更新由 Microsoft Store 安裝。開啟 Microsoft Store 來檢查是否有新版本。",
+  "settings.updates.openMicrosoftStore": "開啟 Microsoft Store",
   "settings.app.languageNotifications": "語言和通知",
   "settings.app.introSimple": "更新、語言、通知和說明。外觀在「外觀」中。",
   "connectedWorkspaces.defaultFolderShort": "預設資料夾",

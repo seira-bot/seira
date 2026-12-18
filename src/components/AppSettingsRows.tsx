@@ -29,6 +29,16 @@ export function UpdatesRow({ title = t("settings.updates.title") }: { title?: st
   const s = useUpdaterState();
   const updater = window.ogb?.updater;
   if (!s || !updater) return null;
+  if (s.managedByStore && s.store === "microsoft" && updater.openStore) {
+    const openStore = updater.openStore;
+    return (
+      <SettingRow title={title} subtitle={t("settings.updates.fromMicrosoftStore", { app: productName() })}>
+        <button type="button" onClick={() => void openStore()} className="ui-button" data-open-store="">
+          {t("settings.updates.openMicrosoftStore")}
+        </button>
+      </SettingRow>
+    );
+  }
   if (s.managedByStore) return <SettingRow title={title} subtitle={t("settings.updates.fromPackage")}>{null}</SettingRow>;
   const label =
     s.status === "checking"

@@ -6803,6 +6803,8 @@
   "settings.ai.needsKey": "Con una chiave",
   "settings.overview.groupedBrowser": "Le impostazioni ora sono raggruppate: {place}, il tuo account e questo browser.",
   "settings.updates.fromPackage": "Gli aggiornamenti arrivano con il tuo pacchetto o store.",
+  "settings.updates.fromMicrosoftStore": "Microsoft Store installa gli aggiornamenti di {app}. Aprilo per cercare una nuova versione.",
+  "settings.updates.openMicrosoftStore": "Apri Microsoft Store",
   "settings.app.languageNotifications": "Lingua e notifiche",
   "settings.app.introSimple": "Aggiornamenti, lingua, notifiche e aiuto. L'aspetto è in Aspetto.",
   "connectedWorkspaces.defaultFolderShort": "Cartella predefinita",

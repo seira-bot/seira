@@ -6988,6 +6988,8 @@
   "settings.ai.needsKey": "Нужен ключ",
   "settings.overview.groupedBrowser": "Настройки теперь сгруппированы: {place}, ваш аккаунт и этот браузер.",
   "settings.updates.fromPackage": "Обновления приходят с вашим пакетом или магазином.",
+  "settings.updates.fromMicrosoftStore": "Обновления {app} устанавливает Microsoft Store. Откройте его, чтобы проверить новую версию.",
+  "settings.updates.openMicrosoftStore": "Открыть Microsoft Store",
   "settings.app.languageNotifications": "Язык и уведомления",
   "settings.app.introSimple": "Обновления, язык, уведомления и помощь. Внешний вид — в разделе «Оформление».",
   "connectedWorkspaces.defaultFolderShort": "Папка по умолчанию",

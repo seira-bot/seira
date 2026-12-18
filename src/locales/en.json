@@ -12507,6 +12507,8 @@
   "settings.ai.needsKey": "Use a key",
   "settings.overview.groupedBrowser": "Settings are now grouped: {place}, your account and this browser.",
   "settings.updates.fromPackage": "Updates come with your package or store.",
+  "settings.updates.fromMicrosoftStore": "Microsoft Store installs updates for {app}. Open it to check for a new version.",
+  "settings.updates.openMicrosoftStore": "Open Microsoft Store",
   "settings.app.languageNotifications": "Language and notifications",
   "settings.app.introSimple": "Updates, language, notifications and help. Looks are in Appearance.",
   "connectedWorkspaces.defaultFolderShort": "Default folder",

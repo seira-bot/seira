@@ -6932,6 +6932,8 @@
   "settings.ai.needsKey": "Użyj klucza",
   "settings.overview.groupedBrowser": "Ustawienia są teraz pogrupowane: {place}, Twoje konto i ta przeglądarka.",
   "settings.updates.fromPackage": "Aktualizacje przychodzą z Twoim pakietem lub sklepem.",
+  "settings.updates.fromMicrosoftStore": "Microsoft Store instaluje aktualizacje {app}. Otwórz go, aby sprawdzić, czy jest nowa wersja.",
+  "settings.updates.openMicrosoftStore": "Otwórz Microsoft Store",
   "settings.app.languageNotifications": "Język i powiadomienia",
   "settings.app.introSimple": "Aktualizacje, język, powiadomienia i pomoc. Wygląd jest w sekcji Wygląd.",
   "connectedWorkspaces.defaultFolderShort": "Folder domyślny",

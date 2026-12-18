@@ -6296,6 +6296,8 @@
   "settings.ai.needsKey": "Usa una clave",
   "settings.overview.groupedBrowser": "Los ajustes ahora están agrupados: {place}, tu cuenta y este navegador.",
   "settings.updates.fromPackage": "Las actualizaciones llegan con tu paquete o tu tienda.",
+  "settings.updates.fromMicrosoftStore": "Microsoft Store instala las actualizaciones de {app}. Ábrela para buscar una versión nueva.",
+  "settings.updates.openMicrosoftStore": "Abrir Microsoft Store",
   "settings.app.languageNotifications": "Idioma y notificaciones",
   "settings.app.introSimple": "Actualizaciones, idioma, notificaciones y ayuda. El aspecto está en Apariencia.",
   "connectedWorkspaces.defaultFolderShort": "Carpeta predeterminada",

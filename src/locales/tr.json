@@ -5796,6 +5796,8 @@
   "settings.ai.needsKey": "Bir anahtar kullan",
   "settings.overview.groupedBrowser": "Ayarlar artık gruplandı: {place}, hesabın ve bu tarayıcı.",
   "settings.updates.fromPackage": "Güncellemeler paketinle veya mağazanla gelir.",
+  "settings.updates.fromMicrosoftStore": "{app} güncellemelerini Microsoft Store yükler. Yeni bir sürüm olup olmadığına bakmak için onu aç.",
+  "settings.updates.openMicrosoftStore": "Microsoft Store'u aç",
   "settings.app.languageNotifications": "Dil ve bildirimler",
   "settings.app.introSimple": "Güncellemeler, dil, bildirimler ve yardım. Görünüm, Görünüm bölümünde.",
   "connectedWorkspaces.defaultFolderShort": "Varsayılan klasör",

@@ -3864,6 +3864,8 @@
   "settings.ai.needsKey": "Mit einem Schlüssel",
   "settings.overview.groupedBrowser": "Die Einstellungen sind jetzt gruppiert: {place}, dein Konto und dieser Browser.",
   "settings.updates.fromPackage": "Updates kommen mit deinem Paket oder Store.",
+  "settings.updates.fromMicrosoftStore": "Der Microsoft Store installiert Updates für {app}. Öffne ihn, um nach einer neuen Version zu suchen.",
+  "settings.updates.openMicrosoftStore": "Microsoft Store öffnen",
   "settings.app.languageNotifications": "Sprache und Mitteilungen",
   "settings.app.introSimple": "Updates, Sprache, Mitteilungen und Hilfe. Das Aussehen findest du unter Darstellung.",
   "connectedWorkspaces.defaultFolderShort": "Standardordner",

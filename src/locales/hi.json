@@ -3498,6 +3498,8 @@
   "settings.ai.needsKey": "कुंजी इस्तेमाल करें",
   "settings.overview.groupedBrowser": "सेटिंग्स अब समूहों में हैं: {place}, आपका खाता और यह ब्राउज़र।",
   "settings.updates.fromPackage": "अपडेट आपके पैकेज या स्टोर के साथ आते हैं।",
+  "settings.updates.fromMicrosoftStore": "Microsoft Store {app} के अपडेट इंस्टॉल करता है। नया वर्शन देखने के लिए इसे खोलें।",
+  "settings.updates.openMicrosoftStore": "Microsoft Store खोलें",
   "settings.app.languageNotifications": "भाषा और सूचनाएँ",
   "settings.app.introSimple": "अपडेट, भाषा, सूचनाएँ और मदद। रूप-रंग Appearance में है।",
   "connectedWorkspaces.defaultFolderShort": "डिफ़ॉल्ट फ़ोल्डर",

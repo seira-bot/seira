@@ -3619,6 +3619,8 @@
   "settings.ai.needsKey": "Avec une clé",
   "settings.overview.groupedBrowser": "Les réglages sont maintenant regroupés : {place}, votre compte et ce navigateur.",
   "settings.updates.fromPackage": "Les mises à jour arrivent avec votre paquet ou votre boutique.",
+  "settings.updates.fromMicrosoftStore": "Le Microsoft Store installe les mises à jour de {app}. Ouvrez-le pour chercher une nouvelle version.",
+  "settings.updates.openMicrosoftStore": "Ouvrir le Microsoft Store",
   "settings.app.languageNotifications": "Langue et notifications",
   "settings.app.introSimple": "Mises à jour, langue, notifications et aide. L'apparence est dans Apparence.",
   "connectedWorkspaces.defaultFolderShort": "Dossier par défaut",

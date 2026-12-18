@@ -7498,6 +7498,8 @@
   "settings.ai.needsKey": "키 사용",
   "settings.overview.groupedBrowser": "이제 설정이 묶여 있습니다: {place}, 내 계정, 이 브라우저.",
   "settings.updates.fromPackage": "업데이트는 패키지나 스토어와 함께 제공됩니다.",
+  "settings.updates.fromMicrosoftStore": "{app} 업데이트는 Microsoft Store가 설치합니다. 새 버전을 확인하려면 Microsoft Store를 여세요.",
+  "settings.updates.openMicrosoftStore": "Microsoft Store 열기",
   "settings.app.languageNotifications": "언어 및 알림",
   "settings.app.introSimple": "업데이트, 언어, 알림, 도움말. 모양은 화면 모양에 있습니다.",
   "connectedWorkspaces.defaultFolderShort": "기본 폴더",

@@ -5796,6 +5796,8 @@
   "settings.ai.needsKey": "Dùng khóa",
   "settings.overview.groupedBrowser": "Cài đặt giờ được nhóm lại: {place}, tài khoản của bạn và trình duyệt này.",
   "settings.updates.fromPackage": "Bản cập nhật đi kèm gói hoặc cửa hàng của bạn.",
+  "settings.updates.fromMicrosoftStore": "Microsoft Store cài đặt bản cập nhật cho {app}. Hãy mở nó để kiểm tra phiên bản mới.",
+  "settings.updates.openMicrosoftStore": "Mở Microsoft Store",
   "settings.app.languageNotifications": "Ngôn ngữ và thông báo",
   "settings.app.introSimple": "Cập nhật, ngôn ngữ, thông báo và trợ giúp. Giao diện nằm ở mục Giao diện.",
   "connectedWorkspaces.defaultFolderShort": "Thư mục mặc định",

@@ -8527,6 +8527,8 @@
   "settings.ai.needsKey": "使用密钥",
   "settings.overview.groupedBrowser": "设置现已分组：{place}、你的账号和此浏览器。",
   "settings.updates.fromPackage": "更新随你的安装包或应用商店一起提供。",
+  "settings.updates.fromMicrosoftStore": "{app} 的更新由 Microsoft Store 安装。打开 Microsoft Store 检查是否有新版本。",
+  "settings.updates.openMicrosoftStore": "打开 Microsoft Store",
   "settings.app.languageNotifications": "语言和通知",
   "settings.app.introSimple": "更新、语言、通知和帮助。外观在“外观”中。",
   "connectedWorkspaces.defaultFolderShort": "默认文件夹",

@@ -7819,6 +7819,8 @@
   "settings.ai.needsKey": "キーを使用",
   "settings.overview.groupedBrowser": "設定はグループ分けされました：{place}、あなたのアカウント、このブラウザ。",
   "settings.updates.fromPackage": "アップデートはパッケージやストアと一緒に届きます。",
+  "settings.updates.fromMicrosoftStore": "{app} のアップデートは Microsoft Store がインストールします。新しいバージョンを確認するには Microsoft Store を開いてください。",
+  "settings.updates.openMicrosoftStore": "Microsoft Store を開く",
   "settings.app.languageNotifications": "言語と通知",
   "settings.app.introSimple": "アップデート、言語、通知、ヘルプ。見た目は「外観」にあります。",
   "connectedWorkspaces.defaultFolderShort": "既定のフォルダ",
