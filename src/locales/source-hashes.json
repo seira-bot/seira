@@ -40893,7 +40893,15 @@
       "releaseNotes.items.storeUpdateButton.title": "4196e46ac6897fc484eb1fb585f2fd16e7d4672ea598ea7b5ba2036b4de166e1",
       "releaseNotes.items.storeUpdateButton.body": "85674077380efb3529884b4c22fa7cda9e66d709d9500f8e5ef61bcf0c1f09b3",
       "releaseNotes.items.newThreadModel.title": "455207597bbcbae0543804d07ea2a062fe2a4c172d02127bfdf892d526ec68b4",
-      "releaseNotes.items.newThreadModel.body": "46d016c852682a9b76688f0dd7bdd40c88ca36f5c0e72543e4e5ace75b423a74"
+      "releaseNotes.items.newThreadModel.body": "46d016c852682a9b76688f0dd7bdd40c88ca36f5c0e72543e4e5ace75b423a74",
+      "releaseNotes.items.macControlGrants.title": "07ee259ffec15bde87592804c3a8698c296d74ec8213c19ab7fee9f67ff5925d",
+      "releaseNotes.items.macControlGrants.body": "7729f8f046d91373d632f7f40463eb1d045a074eb26daf0b5c35cf4eac30be76",
+      "releaseNotes.items.roomThreadPill.title": "79a954f381d265877f01b2e0fa17e83c7b76d8df9e8e2994907ac336ffa511ca",
+      "releaseNotes.items.roomThreadPill.body": "fd3348a5823565a6d3fc604de8792f95ec39f7aa54eb633146c6c965b72399b2",
+      "releaseNotes.items.linkedAgents.title": "db3cfa72df4ef5d94d1db940d204ef35121ebe905cb0abaa0491dd1394e2b689",
+      "releaseNotes.items.linkedAgents.body": "717e2056915a20b299606d25e12efa3e044877c106a2df4a99085b150f3ac4ee",
+      "releaseNotes.items.needsYouFailures.title": "2e5b9f9183934bc0c2f6b2508d97c8a1a37c6e5e2e9a74e6e700f78493fb854c",
+      "releaseNotes.items.needsYouFailures.body": "333a76c7d95fab87bbf0bf9c7f586871ddb2201020e339d6601a4c74e5d1f214"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

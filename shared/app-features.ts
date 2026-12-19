@@ -209,6 +209,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked agents, for an admin of a self-hosted server; the /api/linked-servers routes cover the rest (docs/linked-servers.md)",
     does: "Links this server to a Seira of another owner by a one-time invite. An admin adds an A2A agent by address and token, makes a new token for it (shown once) and removes it in Settings. Bots hand work across at the link's approval cap.",
     tools: ["coordinate_bots"],
+    releaseNotes: ["linkedAgents"],
   },
   {
     id: "a2a-agents",
@@ -229,7 +230,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Group chats in the sidebar",
     does: "A shared chat where several bots and people talk together. A bot can post to a group chat it belongs to.",
     tools: ["list_rooms", "post_to_room", "manage_room"],
-    releaseNotes: ["pictures", "roomThreadRead"],
+    releaseNotes: ["pictures", "roomThreadRead", "roomThreadPill"],
   },
   {
     id: "chats",
@@ -418,7 +419,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Computer tab of a bot's panel",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["boatGone", "browserSignIn", "cloudComputerDocker"],
+    releaseNotes: ["boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants"],
   },
   {
     id: "pages-apps",
@@ -510,7 +511,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Board in the sidebar, above Automations",
     does: "Shows all bot work in To do, Working, Needs you and Done, by column or by bot. New todo, Add a todo or the N key adds work, by default for the Chief, now, later or on chosen days. Open a card to answer, start, stop, finish or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["board", "boardDone", "boardTodos", "boardQuickTodo"],
+    releaseNotes: ["board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
   {
     id: "inbox",
