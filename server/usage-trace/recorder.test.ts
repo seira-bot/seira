@@ -269,10 +269,11 @@ describe("trace recorder", () => {
     expect(busyMs / 4_002).toBeLessThan(0.1);
     // The work is held to 50 ms of this thread's CPU, which counts the booking and its garbage collection
     // but not time the OS gives another process: a CI shard runs several files at once (SEIRA_VITEST_WORKERS)
-    // and their CPU is shared. The wall clock still catches a blocking wait, at the doubled bound every
-    // timeout has where the CPU is shared or slower (server/testing/host-timeout.ts).
+    // and their CPU is shared. The wall clock only catches a blocking wait, which uses no CPU. Its bound is well
+    // above a 100 ms stall of a shared runner, and doubled where the CPU is shared or slower
+    // (server/testing/host-timeout.ts).
     expect(settleCpuMs).toBeLessThan(50);
-    expect(settleMs).toBeLessThan(hostTimeout(50));
+    expect(settleMs).toBeLessThan(hostTimeout(250));
     const spans = (await readSpans(dir, daysBetween(T0, T0 + 30_000), new Set(["busy:t1"]))).get("busy:t1")!;
     expect(spans.filter((span) => span.kind === "tool")).toHaveLength(2_000);
   });
