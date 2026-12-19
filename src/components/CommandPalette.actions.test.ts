@@ -38,7 +38,7 @@ vi.mock("@/lib/palette-facts", () => ({
 }));
 
 import { clearToast, getPowerToast } from "@/lib/power";
-import { readAdvancedMode, setAdvancedMode } from "@/lib/interface-mode";
+import { readInterfaceMode, setInterfaceMode } from "@/lib/interface-mode";
 import { readSkinChoice } from "@/lib/skins";
 import { CommandPalette, openCommandPalette } from "./CommandPalette";
 import { useSidebarToggle } from "./sidebar-toggle";
@@ -178,22 +178,52 @@ describe("Actions in the command palette", () => {
     expect(keysOf("action:new-todo")).toEqual(["N"]);
   });
 
-  it("shows an Undo toast for 8 seconds when the mode changes, and Undo puts the mode back", () => {
+  it("lists the four view rows for panel, view and layout, and panel puts View: Panel first", () => {
+    setInterfaceMode("simple");
+    type("panel");
+    expect(rowIds()[0]).toBe("action:view-panel");
+    expect(document.querySelector("[data-palette-section]")!.textContent).toBe("Views");
+    for (const word of ["view", "layout"]) {
+      type(word);
+      expect(rowIds().slice(0, 4), word).toEqual(["action:view-simple", "action:view-advanced", "action:view-panel", "action:compare-views"]);
+    }
+    expect(row("action:view-simple")!.getAttribute("aria-label")).toContain("View: Simple, current view");
+    expect(row("action:view-simple")!.querySelector("[data-palette-value]")!.textContent).toBe("Current");
+    expect(row("action:view-panel")!.getAttribute("aria-label")).not.toContain("current view");
+  });
+
+  it("switches the view with an announcement and Undo for 8 seconds, and Undo puts back the exact view", () => {
     vi.useFakeTimers();
-    setAdvancedMode(true);
-    type("simple mode");
-    expect(rowIds()[0]).toBe("action:switch-mode");
+    setInterfaceMode("panel");
+    type("simple");
+    expect(rowIds()[0]).toBe("action:view-simple");
     press("Enter");
     expect(dialog()).toBeNull();
-    expect(readAdvancedMode()).toBe(false);
+    expect(readInterfaceMode()).toBe("simple");
     const toast = getPowerToast();
-    expect(toast?.text).toBe("Switched to Simple mode");
+    expect(toast?.text).toBe("Switched to Simple view");
     expect(toast?.actions.map((one) => one.label)).toEqual(["Undo"]);
     vi.advanceTimersByTime(7999);
     expect(getPowerToast()).not.toBeNull();
     toast!.actions[0]!.run();
-    expect(readAdvancedMode()).toBe(true);
-    expect(getPowerToast()).toBeNull();
+    expect(readInterfaceMode()).toBe("panel");
+    expect(getPowerToast()?.text).toBe("Undone. Back to Panel view.");
+  });
+
+  it("says Already in Panel, with no Undo, for the view you are in", () => {
+    setInterfaceMode("panel");
+    type("panel");
+    press("Enter");
+    expect(readInterfaceMode()).toBe("panel");
+    expect(getPowerToast()?.text).toBe("Already in Panel");
+    expect(getPowerToast()?.actions).toEqual([]);
+  });
+
+  it("opens Settings › Appearance › View from Compare views…", () => {
+    type("compare views");
+    expect(rowIds()[0]).toBe("action:compare-views");
+    press("Enter");
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "appearance", anchor: "view" });
   });
 });
 

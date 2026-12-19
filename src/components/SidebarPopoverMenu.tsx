@@ -6,6 +6,7 @@ import { useMenuMotion } from "./MenuMotion";
 import { popoverClosesOnKey, usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { submenuIntent, type Point, type SubmenuIntent } from "@/lib/submenu-intent";
 import { MENU_HEADING, MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
+import { menuStops, MenuSegments, segmentStep, type MenuSegment } from "./MenuSegments";
 
 export interface SidebarMenuItem {
   key: string;
@@ -29,6 +30,8 @@ export interface SidebarMenuItem {
   value?: string;
   keepOpen?: boolean;
   submenu?: SidebarMenuItem[];
+  /** choices side by side, named by `label` and described by `note`, in place of a row */
+  segments?: MenuSegment[];
   chevron?: boolean;
   /** a 32 px leading picture and a 48 px row: the account at the top of the menu */
   large?: boolean;
@@ -86,7 +89,7 @@ const isRtl = (element: Element | null) =>
   typeof getComputedStyle === "function" && element ? getComputedStyle(element).direction === "rtl" : false;
 
 const menuItems = (menu: HTMLElement | null) =>
-  menu ? [...menu.querySelectorAll<HTMLElement>(':scope > div > [role^="menuitem"]:not(:disabled)')] : [];
+  menu ? menuStops([...menu.querySelectorAll<HTMLElement>(':scope > div > [role^="menuitem"]:not(:disabled), :scope > div > [role="group"] [role^="menuitem"]:not(:disabled)')]) : [];
 
 export function nextMenuIndex(key: string, current: number, count: number): number | null {
   if (count === 0) return null;
@@ -123,7 +126,8 @@ function MenuRows({
         <div key={item.key} className={cn("flex flex-col", !dense || item.separatorBefore || item.heading ? "gap-1" : undefined, dense && item.separatorBefore && "pt-1")}>
           {item.separatorBefore && <div role="separator" className={MENU_ITEM_SEPARATOR} />}
           {item.heading && <div className={MENU_HEADING}>{item.heading}</div>}
-          <button
+          {item.segments ? <MenuSegments name={item.label} help={item.note} segments={item.segments}
+            onPick={(segment, element) => onItem({ key: segment.key, label: segment.label, onSelect: segment.onSelect }, element, false)} /> : <button
             type="button"
             role={item.checked === undefined ? "menuitem" : item.multiple ? "menuitemcheckbox" : "menuitemradio"}
             aria-checked={item.checked}
@@ -171,7 +175,7 @@ function MenuRows({
               />
             )}
             {(item.submenu || item.chevron) && <ChevronRight size={14} aria-hidden className="-me-0.5 shrink-0 text-ink-secondary rtl:-scale-x-100" />}
-          </button>
+          </button>}
         </div>
       ))}
     </>
@@ -319,7 +323,8 @@ export function SidebarPopoverMenu({
   useEffect(() => {
     if (!open || !focusFirst.current || (anchored && !position)) return;
     focusFirst.current = false;
-    menuItems(menuRef.current)[0]?.focus();
+    const stops = menuItems(menuRef.current);
+    (stops.find((stop) => stop.matches('[data-menu-segment][aria-checked="true"]')) ?? stops[0])?.focus();
   }, [open, anchored, position]);
 
   const openSub = (item: SidebarMenuItem, row: HTMLElement, focus = false) => {
@@ -346,6 +351,12 @@ export function SidebarPopoverMenu({
     const menu = event.currentTarget;
     const list = menuItems(menu);
     const current = list.indexOf(document.activeElement as HTMLElement);
+    const segment = segmentStep(event.key, list[current] ?? null, isRtl(menu));
+    if (segment) {
+      event.preventDefault();
+      segment.focus();
+      return;
+    }
     const next = nextMenuIndex(event.key, current, list.length);
     if (next != null) {
       event.preventDefault();

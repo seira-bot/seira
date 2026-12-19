@@ -7,6 +7,7 @@ import { BotAvatar } from "./Avatar";
 import { api, openBot, openBotThread, openRoomThread, useStore, visibleNotificationThread, type Bot } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useAdvancedMode, setAdvancedMode } from "@/lib/interface-mode";
+import { useInterfaceMode } from "@/lib/interface-mode-core";
 import { cn } from "@/lib/cn";
 import type { SearchHit } from "@/lib/search-hit";
 import { landOnSearchHit } from "@/lib/focus-message";
@@ -81,7 +82,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
 function PaletteDialog({ close }: { close: () => void }) {
   const { state, dispatch } = useStore();
   const showThreads = useShowThreads();
-  const advanced = useAdvancedMode();
+  const advanced = useAdvancedMode(), mode = useInterfaceMode();
   const facts = usePaletteFacts();
   const [query, setQuery] = useState("");
   const [steps, setSteps] = useState<PlaceSteps | null>(null);
@@ -182,7 +183,7 @@ function PaletteDialog({ close }: { close: () => void }) {
     });
     const items = paletteActionItems(current).filter(item => !state.config?.macAppStore || item.action.id !== "connect-app");
     return { current, items, chatItems: chatActionItems(current) };
-  }, [facts, advanced, state.activeView, chatBot, chatGroup, state.config?.team, state.config?.macAppStore, state.instances, policy, locale, sidebarToggles, chatWrite, roomWrite]);
+  }, [facts, advanced, mode, state.activeView, chatBot, chatGroup, state.config?.team, state.config?.macAppStore, state.instances, policy, locale, sidebarToggles, chatWrite, roomWrite]);
   const chatOwner = chatBot ?? chatGroup;
   const scope = chatOwner && actions.current.chat?.thread ? `${chatOwner.name} · ${actions.current.chat.label}` : chatOwner?.name;
 
@@ -332,7 +333,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const threadDate = (thread: PaletteThread) => (datedTitles.has(thread.title) ? formatUpdatedAt(thread.at) : threadUpdatedLabel(thread.at, now));
 
   const rowText = (entry: PaletteRow): string => {
-    if (entry.kind === "action") return entry.item.label;
+    if (entry.kind === "action") return entry.item.current ? `${entry.item.label}, ${t("palette.view.currentAria")}` : entry.item.label;
     if (entry.kind === "place" || entry.kind === "setting") {
       const { item } = entry;
       const gated = item.target.type === "setting" && item.target.advanced && !advanced;

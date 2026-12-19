@@ -44,6 +44,10 @@ import { useCloudPlanSnapshot } from "./CloudTrialNotice";
 import type { WorkspacePlace } from "./DesktopWorkspaceSwitcher";
 import { railShown, usePlaces } from "@/lib/places";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { useInterfaceMode } from "@/lib/interface-mode-core";
+import { SIMPLE_ONLY } from "@/lib/simple-only";
+import { switchView } from "@/lib/view-switch";
+import { viewButtonLine, viewMenuItems } from "./ProfileViewSwitch";
 import { useAutomationsNeedYou } from "./SidebarFooterNav";
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
@@ -466,6 +470,7 @@ export function profileMenuItems({
   plan = null,
   switchPlace = null,
   accounts = [],
+  view = [],
   simple,
   onSettings,
   onShortcuts,
@@ -489,6 +494,8 @@ export function profileMenuItems({
   switchPlace?: SidebarMenuItem | null;
   /** who is signed in on this device, and Sign out: the last rows */
   accounts?: SidebarMenuItem[];
+  /** the quick switch between the views and Compare views…, right under the account */
+  view?: SidebarMenuItem[];
   simple?: { tools: SidebarMenuItem[] };
   onSettings: () => void;
   onShortcuts: () => void;
@@ -537,8 +544,8 @@ export function profileMenuItems({
       : accounts.filter((item) => item.key === "accounts-sign-out"))];
   // Plan & billing follows Settings (Simple's own places sit between them); both modes end with Help, then Sign out.
   const groups = simple
-    ? [move, present(raised), [account], present(phone, settings), simple.tools, present(plan, switchPlace), present(news, ideas, support), out]
-    : [move, present(raised), [account], present(phone, settings, plan), present(switchPlace, news, ideas, support), out];
+    ? [move, present(raised), [account], view, present(phone, settings), simple.tools, present(plan, switchPlace), present(news, ideas, support), out]
+    : [move, present(raised), [account], view, present(phone, settings, plan), present(switchPlace, news, ideas, support), out];
   return groups.filter((group) => group.length > 0)
     .flatMap((group, at) => group.map((item, index) => (at > 0 && index === 0 ? { ...item, separatorBefore: true } : item)));
 }
@@ -566,7 +573,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const { state, dispatch } = useStore();
   const simple = account !== undefined;
   const [menuOpen, setMenuOpen] = useState(false);
-  const advancedMode = useAdvancedMode();
+  const advancedMode = useAdvancedMode(), mode = useInterfaceMode();
   const automationsNeedYou = useAutomationsNeedYou();
   const planSnapshot = useCloudPlanSnapshot(usageBridge(state.config?.cloudHome === true) ?? (window.ogb?.remoteClient?.active ? undefined : window.ogb?.cloudPlan));
   const cloudUsage = cloudUsageSummary(planSnapshot);
@@ -628,6 +635,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     switchPlace: !besideRail && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
     accounts: accountMenuItems(accounts),
+    view: SIMPLE_ONLY ? [] : viewMenuItems(mode, { onSwitch: switchView, onCompare: () => dispatch({ type: "toggleAppSettings", open: true, section: "appearance", anchor: "view" }) }),
     // Simple's own places to go, at every width: the phone's round avatar has them too.
     ...(account || (circle && !advancedMode) ? { simple: {
       tools: toolMenuItems({
@@ -666,7 +674,8 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   });
   const noteworthy = update && updateNoteworthy(update.phase, update.pending) && !updateHasButton(update.phase);
   const needsYou = account?.automationsNeedYou === true;
-  const label = accountLabel(name, { automationsNeedYou: needsYou, update: simple && noteworthy && update ? update.label : null, move: move.kind, announcements: news.unread });
+  const viewLine = viewButtonLine(mode);
+  const label = [accountLabel(name, { automationsNeedYou: needsYou, update: simple && noteworthy && update ? update.label : null, move: move.kind, announcements: news.unread }), viewLine].filter(Boolean).join(", ");
   const dot = accountDot({ automationsNeedYou: needsYou, update: noteworthy ? (update.phase === "error" ? "failed" : "news") : null, move: move.kind, announcements: news.unread });
   // Advanced's full row has its own update badge: its avatar's dot is the move's and the announcements' alone.
   const moveDot = accountDot({ automationsNeedYou: false, update: null, move: move.kind, announcements: news.unread });
@@ -728,7 +737,8 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-[14px] font-medium leading-5 text-ink">{name}</span>
-              <AccountMoveStatus kind={move.kind} place={move.place} />
+              {move.kind || !viewLine ? <AccountMoveStatus kind={move.kind} place={move.place} />
+                : <span data-account-view="" aria-hidden="true" className="truncate text-[12px] leading-4 text-ink-secondary">{viewLine}</span>}
             </span>
             {noteworthy && (
               <span

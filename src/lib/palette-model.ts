@@ -8,7 +8,7 @@ import type { LocaleKey } from "@/locales";
 import type { Bot, Group } from "@/state/store";
 import type { WhiteboardSummary } from "../../shared/whiteboard";
 
-export type PaletteSectionId = "chat" | "suggested" | "actions" | "goto" | "people" | "threads" | "messages" | "recent" | "bots" | "rooms" | "whiteboards" | "skills";
+export type PaletteSectionId = "chat" | "views" | "suggested" | "actions" | "goto" | "people" | "threads" | "messages" | "recent" | "bots" | "rooms" | "whiteboards" | "skills";
 
 /** `>` actions, `@` bots and people, `#` group chats and threads, `/` the open bot's skills, `?` pages and Settings places. */
 export const PALETTE_PREFIXES = [">", "@", "#", "/", "?"] as const;
@@ -75,9 +75,9 @@ export interface PaletteInput {
   skills?: readonly SlashSkill[];
 }
 
-export const SECTION_CAPS = { chat: 3, chatEmpty: 4, actions: 5, goto: 5, people: 4, threads: 5, recent: 4, whiteboards: 5, prefixed: 8 } as const;
+export const SECTION_CAPS = { chat: 3, chatEmpty: 4, views: 4, actions: 5, goto: 5, people: 4, threads: 5, recent: 4, whiteboards: 5, prefixed: 8 } as const;
 
-const TIE_ORDER: readonly PaletteSectionId[] = ["chat", "actions", "whiteboards", "goto", "people", "threads"];
+const TIE_ORDER: readonly PaletteSectionId[] = ["views", "chat", "actions", "whiteboards", "goto", "people", "threads"];
 
 /** The rows of the empty palette's Suggested section, in order; one that is not offered is left out. */
 const SUGGESTED = ["action:new-thread", "action:new-todo", "place:sidebar.inbox", "place:sidebar.board", "action:switch-theme"] as const;
@@ -116,7 +116,7 @@ const rowsOrAll = <T extends PaletteCandidate>(items: readonly T[], query: strin
   query ? rowsOf(items, query, recent, cap) : items.slice(0, cap).map((item) => ({ item, tier: 0 }));
 
 /** The sections of the palette, top to bottom. Typing sorts the local sections by their best match (a tie keeps the order
- * This chat, Actions, Whiteboards, Go to, Bots, Threads) and puts the messages of the server last. With nothing typed it lists
+ * Views, This chat, Actions, Whiteboards, Go to, Bots, Threads) and puts the messages of the server last. With nothing typed it lists
  * This chat, the whiteboards of the chat on screen, Suggested and recent threads; bots and group chats show once there is a query.
  * A prefix keeps only its own sections; once text follows it, the messages that contain the full query come last. */
 export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
@@ -136,9 +136,14 @@ export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
   const cap = (own: number) => (prefix ? Math.max(own, SECTION_CAPS.prefixed) : own);
   const rank = prefix ? rowsOrAll : rowsOf;
   const chat = (): PaletteSection => ({ id: "chat", ...chatTitle, rows: rank(chatActions, query, recent, prefix ? SECTION_CAPS.chatEmpty : SECTION_CAPS.chat).map(({ item, tier }) => actionRow({ item, tier })) });
+  const views = actions.filter((item) => item.action.section === "views");
+  const viewSection = (): PaletteSection => ({
+    id: "views", titleKey: "palette.views",
+    rows: rank(views, query, recent, SECTION_CAPS.views).map(({ item, tier }) => actionRow({ item, tier })),
+  });
   const actionSection = (): PaletteSection => ({
     id: "actions", titleKey: "palette.actions",
-    rows: rank(actions, query, recent, cap(SECTION_CAPS.actions)).map(({ item, tier }) => actionRow({ item, tier })),
+    rows: rank(actions.filter((item) => !item.action.section), query, recent, cap(SECTION_CAPS.actions)).map(({ item, tier }) => actionRow({ item, tier })),
   });
   const goToSection = (): PaletteSection => {
     const places = withoutActionTwins(goTo, actions, chatActions);
@@ -165,7 +170,7 @@ export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
       .map(({ item, tier }): PaletteRow => ({ kind: "skill", id: item.id, tier, command: item.command })),
   });
   const narrowed: Record<PalettePrefix, () => PaletteSection[]> = {
-    ">": () => [chat(), actionSection()],
+    ">": () => (query ? [chat(), viewSection(), actionSection()] : [chat(), actionSection()]),
     "@": () => [people()],
     "#": () => [threads()],
     "/": () => [skillSection()],
@@ -181,6 +186,7 @@ export function buildPaletteSections(input: PaletteInput): PaletteSection[] {
     return sections;
   }
   const local: PaletteSection[] = [
+    viewSection(),
     chat(),
     actionSection(),
     {

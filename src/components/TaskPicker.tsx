@@ -19,6 +19,7 @@ import { ThreadTitleField } from "./ThreadTitleField";
 import { ui } from "@/lib/ui-anchor";
 import { tasksOfSide } from "@/state/team-side";
 import { useConversationSide } from "./TeamSideSwitch";
+import { usePanelThreadsShown } from "@/lib/panel-thread-list";
 
 export const TASK_PICKER_DISMISS_MS = 500;
 
@@ -128,6 +129,7 @@ function ConversationTaskPicker({
   const now = useRelativeNow();
 
   const current = tasks.find((t) => t.threadId === threadId);
+  const titleOnly = usePanelThreadsShown() && chip;
   const chipTitle = !current?.title || isUntitledTaskTitle(current.title) ? untitledLabel ?? t("task.newShort") : localizedTaskTitle(current.title);
 
   const clearDismiss = () => {
@@ -274,6 +276,8 @@ function ConversationTaskPicker({
     <div className={cn("relative", chip && "inline-block min-w-0 max-w-full")} ref={ref}>
       {rename?.active && current ? (
         <ThreadTitleField title={current.title} onCommit={(title) => onRename(threadId, title)} onDone={rename.onDone} />
+      ) : titleOnly ? (
+        <span data-thread-title="" dir="auto" title={chipTitle} className="flex h-8 min-w-0 max-w-full items-center truncate px-3 text-[13px] font-medium text-ink">{chipTitle}</span>
       ) : capsule ? (
         <div data-thread-switcher className={cn("flex h-8 min-w-0 max-w-full items-center rounded-full", ELEVATED_FLOAT)}>
           {trigger}
