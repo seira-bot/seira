@@ -5641,6 +5641,7 @@
   "settings.people.activityIn": "Hoạt động nằm trong Dữ liệu.",
   "settings.people.members": "Thành viên",
   "linkedAgents.title": "Tác nhân đã liên kết",
+  "settings.storage.title": "Dung lượng bot đang dùng",
   "settings.place.alwaysOn": "Luôn bật",
   "settings.place.botsMany": "{count} bot",
   "settings.place.botsNone": "Chưa có bot",

@@ -3341,6 +3341,7 @@
   "settings.people.activityIn": "गतिविधि डेटा में है।",
   "settings.people.members": "सदस्य",
   "linkedAgents.title": "जुड़े हुए एजेंट",
+  "settings.storage.title": "बॉट्स द्वारा उपयोग की गई जगह",
   "settings.place.alwaysOn": "हमेशा चालू",
   "settings.place.botsMany": "{count} बॉट",
   "settings.place.botsNone": "अभी कोई बॉट नहीं",

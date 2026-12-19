@@ -18,6 +18,7 @@ import { PermissionsSection } from "./bot-settings/PermissionsSection";
 import { VoiceSection } from "./bot-settings/VoiceSection";
 import { HistorySection } from "./bot-settings/HistorySection";
 import { UsageSection } from "./bot-settings/UsageSection";
+import { BotStorageCard } from "./StorageReport";
 import { VisibilitySection } from "./bot-settings/VisibilitySection";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -156,7 +157,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
           />
         );
       case "usage":
-        return <UsageSection bot={bot} />;
+        return <><UsageSection bot={bot} /><BotStorageCard botId={bot.id} /></>;
       default:
         return null;
     }

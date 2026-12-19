@@ -58,6 +58,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["threadTrash"],
   },
   {
+    id: "storage-report",
+    name: "Space used by bots",
+    place: "Settings → Data → Space used by bots; one bot's size is also under Usage in its advanced settings",
+    does: "Disk space per bot, biggest first: its folder (memory, skills), its thread files and its engine sessions, plus old update downloads and temporary files. Only the owner or an admin sees it. It removes nothing.",
+  },
+  {
     id: "create-server-at-hetzner",
     name: "On a new server Seira makes for me at Hetzner",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server, then On a new server Seira makes for me at Hetzner (desktop app only)",

@@ -3707,6 +3707,7 @@
   "settings.people.activityIn": "Die Aktivität findest du unter Daten.",
   "settings.people.members": "Mitglieder",
   "linkedAgents.title": "Verknüpfte Agenten",
+  "settings.storage.title": "Von Bots belegter Speicher",
   "settings.place.alwaysOn": "Immer an",
   "settings.place.botsMany": "{count} Bots",
   "settings.place.botsNone": "Noch keine Bots",
