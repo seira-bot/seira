@@ -69,7 +69,8 @@ export function useThreadLocation(state: AppState, dispatch: (action: Action) =>
   const handled = useRef<typeof address>(null);
   const owner = state.groups.find((group) => group.id === state.selectedId) ?? state.bots.find((bot) => bot.id === state.selectedId);
   const { id, threadId, switchingTo } = owner ?? {};
-  const { activeView, hydrated } = state;
+  const { activeView, hydrated, revealThread } = state;
+  const lastReveal = useRef(revealThread?.nonce);
 
   useEffect(() => {
     const restore = () => {
@@ -94,6 +95,8 @@ export function useThreadLocation(state: AppState, dispatch: (action: Action) =>
   }, [address, state, hydrated, threadsShown, dispatch]);
 
   useEffect(() => {
+    const requested = revealThread?.nonce !== lastReveal.current && revealThread?.threadId === threadId;
+    lastReveal.current = revealThread?.nonce;
     if (!hydrated || address || activeView !== "chat" || !id || !threadId || switchingTo) return;
     const update = replace.current ? "replaceState" : "pushState";
     replace.current = false;
@@ -103,7 +106,9 @@ export function useThreadLocation(state: AppState, dispatch: (action: Action) =>
     const position = readPosition();
     const current: Pane | undefined = window.history.state?.seiraPane;
     const changed = !sameThread && update === "pushState";
-    const target = narrow ? (changed || (!current && sameThread && position) ? "chat" : pane) : undefined;
+    // History restoration also reveals the row. Keep the pane saved in that entry.
+    const openRequested = requested && update === "pushState";
+    const target = narrow ? (changed || openRequested || (!current && sameThread && position) ? "chat" : pane) : undefined;
     if (sameThread && position && current === target) return;
     let previous = boundsRef.current;
     url.searchParams.set("bot", id);
@@ -134,7 +139,7 @@ export function useThreadLocation(state: AppState, dispatch: (action: Action) =>
       write(target, push);
     }
     if (target && target !== pane) setPane(target);
-  }, [address, hydrated, activeView, id, threadId, switchingTo, recordBounds, narrow, pane]);
+  }, [address, hydrated, activeView, id, threadId, switchingTo, recordBounds, narrow, pane, revealThread]);
 
   const canGoBack = Boolean(bounds && bounds.index > 0);
   const canGoForward = Boolean(bounds && bounds.index < bounds.last);

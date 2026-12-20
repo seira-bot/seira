@@ -2,7 +2,8 @@
 import { act, createElement, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initialState, openBot, openBotThread, reducer, type Action, type AppState, type Bot, type Group } from "@/state/store";
+import { initialState, openBot, openBotThread, openThread, reducer, type Action, type AppState, type Bot, type Group } from "@/state/store";
+import { openChatLink } from "@/components/ThreadRefs";
 import { SidebarThreadHistory } from "@/components/SidebarThreadHistory";
 import { useThreadLocation } from "./use-thread-location";
 
@@ -219,6 +220,26 @@ describe("Narrow Panel history", () => {
     expect(controls.pane).toBe("threads");
     await traverse("forward");
     expect(controls.pane).toBe("chat");
+  });
+
+  it.each(["notification", "link"])("opens the current chat from either list on a %s", async (source) => {
+    await mount(true, ready, true);
+    const open = () => act(async () => {
+      if (source === "notification") openThread(dispatch, { botId: scout.id, threadId: scout.threadId }, current, true);
+      else openChatLink(dispatch, "seira://thread/scout-main?bot=scout", current, true);
+    });
+    expect(controls.pane).toBe("owners");
+    await open();
+    expect(controls.pane).toBe("chat");
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    await open();
+    expect(controls.pane).toBe("chat");
+    expect(query().get("thread")).toBe("scout-main");
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    await traverse("back");
+    expect(controls.pane).toBe("owners");
   });
 
   it("opens the chosen bot and returns to its own list", async () => {
