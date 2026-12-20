@@ -36,12 +36,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function mount(threadsShown: boolean, start = ready) {
+async function mount(threadsShown: boolean, start = ready, narrow = false) {
   function Chat() {
     const [state, update] = useReducer(reducer, start);
     dispatch = update;
     current = state;
-    controls = useThreadLocation(state, update, threadsShown);
+    controls = useThreadLocation(state, update, threadsShown, narrow);
     return createElement(SidebarThreadHistory, { controls, compact: false });
   }
   host = document.createElement("div");
@@ -200,4 +200,44 @@ it("uses the visible buttons to revisit a room and a bot, including after reload
   await visit("Forward");
   expect(current.selectedId).toBe(room.id);
   expect(button("Forward").disabled).toBe(true);
+});
+
+describe("Narrow Panel history", () => {
+  it("puts the owner and thread lists behind a chat and restores them after reload", async () => {
+    await mount(true, ready, true);
+    expect(controls.pane).toBe("owners");
+    await act(async () => controls.openChat());
+    expect(controls.pane).toBe("chat");
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    await act(async () => root?.unmount());
+    await mount(true, ready, true);
+    expect(controls.pane).toBe("threads");
+    await traverse("back");
+    expect(controls.pane).toBe("owners");
+    await traverse("forward");
+    expect(controls.pane).toBe("threads");
+    await traverse("forward");
+    expect(controls.pane).toBe("chat");
+  });
+
+  it("opens the chosen bot and returns to its own list", async () => {
+    await mount(true, ready, true);
+    await act(async () => openBot(dispatch, writer, true));
+    expect(controls.pane).toBe("chat");
+    expect(query().get("thread")).toBe("writer-main");
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    expect(current.selectedId).toBe("writer");
+  });
+
+  it("opens a room link with its thread list one step back", async () => {
+    history.replaceState(null, "", "/chat?bot=room&thread=room-main");
+    await mount(true, ready, true);
+    expect(current.selectedId).toBe("room");
+    expect(controls.pane).toBe("chat");
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    expect(query().get("bot")).toBe("room");
+  });
 });

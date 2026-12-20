@@ -172,7 +172,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(state.config?.team));
-  const threadHistory = useThreadLocation(state, dispatch, showThreads);
   const sideLists = useTeamSideLists(state);
   useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useGlance(); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence(state, dispatch); useTeamPresence(state);
@@ -214,7 +213,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const welcome = useCloudWelcome();
   const welcomeOnScreen = cloudWelcomeVisible({ viewer, connected: state.connected, enginesKnown: state.instances.length > 0, onboarding: state.config?.onboarding }, welcome)
     && state.activeView === "chat" && !(!remoteClient && localVmWorkspaceBotId);
-  const panelLayout = usePanelLayout();
+  const panelLayout = usePanelLayout(true);
   const dockBots = useBotDockBots(sideLists.bots, useBotDock() && sidebarInline && !calendarFocus && !collapseSidebar && (!panelLayout || sidebarAndPanelFit));
   const threadListHidden = usePanelThreadListHidden();
   const firstRun = cloudFirstRun({ welcome: welcomeOnScreen, intent: cloudAsk, signIn: cloudSignIn || cloudJobWaiting });
@@ -223,6 +222,19 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const teamWelcomeRecord = useTeamWelcomeRecord(team && invited ? team.id : null);
   const teamWelcomeOn = teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && state.activeView === "chat";
   const panelOwner = panelLayout && !firstRun && !teamWelcomeOn && !chiefStep && !(!remoteClient && localVmWorkspaceBotId) ? group ?? bot : undefined;
+  const narrowPanel = !sidebarInline && Boolean(panelOwner);
+  const threadHistory = useThreadLocation(state, dispatch, showThreads, narrowPanel);
+  const pane = narrowPanel ? threadHistory.pane : null;
+  const ownersOpen = pane === "owners" || (!pane && drawerOpen);
+  useEffect(() => {
+    if (!pane) return;
+    if (pane === "chat") menuButtonRef.current?.focus();
+    else {
+      const scope = pane === "owners" ? "[data-sidebar-root]" : '[data-panel-pane="threads"]';
+      document.querySelector<HTMLElement>(scope + " button:not(:disabled)")?.focus();
+    }
+  }, [pane]);
+
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -364,18 +376,18 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <BriefingDeckHost />
       {!framed && strips}
       <div className="relative flex min-h-0 flex-1">
-      {!calendarFocus && <button
+      {!calendarFocus && (!pane || pane === "chat") && <button
         type="button"
         ref={menuButtonRef}
-        aria-label={t("app.openBotList")}
-        aria-expanded={drawerOpen}
-        onClick={openDrawer}
+        aria-label={t(pane ? "panel.show" : "app.openBotList")}
+        aria-expanded={pane ? undefined : drawerOpen}
+        onClick={pane ? threadHistory.back : openDrawer}
         className="absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden"
       >
         <Menu size={18} className="max-md:hidden" />
         <ChevronLeft size={20} aria-hidden="true" className="hidden max-md:block" />
       </button>}
-      {drawerOpen && !calendarFocus && (
+      {drawerOpen && !pane && !calendarFocus && (
         <div
           aria-hidden
           onMouseDown={(e) => e.target === e.currentTarget && hideDrawer()}
@@ -396,11 +408,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {!calendarFocus && <Sidebar
         threadHistory={threadHistory}
         collapseToIcons={collapseSidebar}
-        open={drawerOpen}
-        onClose={closeDrawer}
+        open={ownersOpen}
+        onClose={pane ? threadHistory.openChat : closeDrawer}
       />}
-      {panelOwner && (threadListHidden ? <ThreadListRail /> : <ThreadListPane key={panelOwner.id} owner={panelOwner} />)}
-      {state.activeView === "team-map" ? (
+      {panelOwner && !pane && (threadListHidden ? <ThreadListRail /> : <ThreadListPane key={panelOwner.id} owner={panelOwner} />)}
+      {pane === "threads" && panelOwner ? (
+        <ThreadListPane key={panelOwner.id} owner={panelOwner} onBack={threadHistory.back} onOpen={threadHistory.openChat} />
+      ) : pane === "owners" ? null : state.activeView === "team-map" ? (
         <TeamMapPage />
       ) : state.activeView === "files" ? (
         <FilesView />
