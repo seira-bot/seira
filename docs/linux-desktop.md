@@ -288,8 +288,8 @@ Chat, Cloud desktops, the Private desktop, and the screen preview work on them. 
 
 ### Glance on tiling Wayland compositors
 
-On Wayland, Glance runs in a small helper window on XWayland so it can stay on top. The helper window is an X11
-splash window, so Hyprland, Sway and other tiling compositors float it without a border instead of tiling it (a tiled
+On Wayland, Glance runs in a small helper window on XWayland so it can stay on top. On Hyprland and Sway the
+helper window is an X11 splash window, so the compositor floats it without a border instead of tiling it (a tiled
 visor would stretch across the screen and blur the windows behind it). Tiling compositors such as
 Hyprland and Sway do not tell XWayland where a top panel (Waybar and similar) sits, so Seira asks the compositor
 for the panel's height when the visor opens and each time it appears again:

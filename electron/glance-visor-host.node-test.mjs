@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { HOST_ACT_WAIT_MS, runGlanceVisorHost } from "./glance-visor-host.mjs";
+import { HOST_ACT_WAIT_MS, runGlanceVisorHost, visorX11Type } from "./glance-visor-host.mjs";
 import { createGlanceWindow } from "./glance-window.mjs";
 
-function world({ real = false, argv = ["--seira-glance-visor=/tmp-x/seira-glance-ABC"] } = {}) {
+function world({ real = false, argv = ["--seira-glance-visor=/tmp-x/seira-glance-ABC"], env = {} } = {}) {
   const handlers = {}, written = [], quits = [], paths = [], timers = [];
   const app = Object.assign(new EventEmitter(), { setPath: (k, v) => paths.push([k, v]), whenReady: () => Promise.resolve(), quit: () => quits.push(1) });
   const input = new EventEmitter(), output = { write: (s) => written.push(s) };
@@ -21,7 +21,7 @@ function world({ real = false, argv = ["--seira-glance-visor=/tmp-x/seira-glance
   const started = runGlanceVisorHost({
     app, BrowserWindow: FakeWindow, screen, ipcMain: { handle: (c, f) => { handlers[c] = f; }, listen: () => listens.push(1) },
     input, output, createVisor: real ? createGlanceWindow : () => visor,
-    argv,
+    argv, env,
     setTimer: (fn, ms) => { const t = { fn, ms, unref() {} }; timers.push(t); return t; }, clearTimer: () => {},
   });
   const feedLine = (obj) => input.emit("data", `${typeof obj === "string" ? obj : JSON.stringify(obj)}\n`);
@@ -48,13 +48,23 @@ test("AC-09 with no flag value, or a relative path, the host quits and makes no 
   }
 });
 
-test("the helper's visor is an X11 splash window, so a tiling compositor such as Hyprland floats it instead of stretching it into a tile", async () => {
-  const w = world({ real: true });
+test("on Hyprland or Sway the helper's visor is an X11 splash window, so the compositor floats it instead of stretching it into a tile", async () => {
+  for (const env of [{ HYPRLAND_INSTANCE_SIGNATURE: "abc_123" }, { SWAYSOCK: "/run/user/1000/sway-ipc.sock" }]) {
+    const w = world({ real: true, env });
+    await w.started;
+    w.feedLine({ t: "render", payload: { entries: [] } });
+    assert.equal(w.made.length, 1);
+    assert.equal(w.made[0].type, "splash");
+    assert.equal(w.made[0].transparent, true);
+  }
+});
+
+test("on GNOME or KDE Wayland the helper's visor keeps the plain window type", async () => {
+  const w = world({ real: true, env: { XDG_CURRENT_DESKTOP: "GNOME" } });
   await w.started;
   w.feedLine({ t: "render", payload: { entries: [] } });
-  assert.equal(w.made.length, 1);
-  assert.equal(w.made[0].type, "splash");
-  assert.equal(w.made[0].transparent, true);
+  assert.equal(w.made[0].type, undefined);
+  assert.equal(visorX11Type({}), null);
 });
 
 test("the visor of an X11 session or another platform keeps its plain window type", () => {
