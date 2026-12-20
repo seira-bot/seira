@@ -3880,6 +3880,8 @@
   "panel.badge.running": "{count} चल रहे हैं",
   "panel.badge.waiting": "{count} आपका इंतज़ार कर रहे हैं",
   "panel.badge.failed": "{count} विफल",
+  "panel.row.unread": "अपठित",
+  "panel.row.muted": "म्यूट",
   "task.deleteConfirm": "थ्रेड को ट्रैश में भेजें?",
   "task.deleteBody": "“{title}” ट्रैश में चला जाएगा। आप इसे 30 दिन तक वापस ला सकते हैं।",
   "task.deleteAllConversationsConfirm": "सभी बातचीत ({count}) ट्रैश में भेजें?",

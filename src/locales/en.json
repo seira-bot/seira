@@ -13901,6 +13901,8 @@
   "panel.badge.running": "{count} running",
   "panel.badge.waiting": "{count} waiting on you",
   "panel.badge.failed": "{count} failed",
+  "panel.row.unread": "unread",
+  "panel.row.muted": "muted",
   "ruler.aria": "Turns in this chat",
   "ruler.turn": "Turn {n} of {total}",
   "ruler.position": "{n}/{total}",

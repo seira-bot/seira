@@ -6108,6 +6108,8 @@
   "panel.badge.running": "{count} đang chạy",
   "panel.badge.waiting": "{count} đang chờ bạn",
   "panel.badge.failed": "{count} thất bại",
+  "panel.row.unread": "chưa đọc",
+  "panel.row.muted": "đã tắt thông báo",
   "task.deleteAllConversationsConfirm": "Chuyển tất cả cuộc trò chuyện ({count}) vào Thùng rác?",
   "task.trash.moved": "Đã chuyển vào Thùng rác.",
   "task.trash.undoFailed": "Không hoàn tác được. Hãy khôi phục từ Thùng rác.",

@@ -8058,6 +8058,8 @@
   "panel.badge.running": "{count} 件実行中",
   "panel.badge.waiting": "{count} 件があなたの返答待ち",
   "panel.badge.failed": "{count} 件失敗",
+  "panel.row.unread": "未読",
+  "panel.row.muted": "ミュート中",
   "settings.trash.title": "ゴミ箱",
   "settings.trash.subtitle": "削除した会話は30日間ここに残り、その後完全に削除されます。",
   "settings.trash.empty": "ゴミ箱は空です。",

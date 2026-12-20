@@ -7755,6 +7755,8 @@
   "panel.badge.running": "{count}개 실행 중",
   "panel.badge.waiting": "{count}개 답변 대기 중",
   "panel.badge.failed": "{count}개 실패",
+  "panel.row.unread": "읽지 않음",
+  "panel.row.muted": "음소거됨",
   "settings.trash.title": "휴지통",
   "settings.trash.subtitle": "삭제한 대화는 30일 동안 여기에 남아 있다가 완전히 삭제돼요.",
   "settings.trash.empty": "휴지통이 비어 있어요.",

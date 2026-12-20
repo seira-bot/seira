@@ -13888,6 +13888,8 @@
   "panel.badge.running": "{count} em execução",
   "panel.badge.waiting": "{count} aguardando você",
   "panel.badge.failed": "{count} falharam",
+  "panel.row.unread": "não lido",
+  "panel.row.muted": "silenciado",
   "ruler.aria": "Turnos nesta conversa",
   "ruler.turn": "Turno {n} de {total}",
   "ruler.position": "{n}/{total}",

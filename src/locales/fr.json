@@ -4000,6 +4000,8 @@
   "panel.badge.running": "{count} en cours",
   "panel.badge.waiting": "{count} en attente de vous",
   "panel.badge.failed": "{count} en échec",
+  "panel.row.unread": "non lu",
+  "panel.row.muted": "en sourdine",
   "task.deleteConfirm": "Déplacer le fil dans la Corbeille ?",
   "task.deleteBody": "« {title} » va dans la Corbeille. Vous pouvez le restaurer pendant 30 jours.",
   "task.deleteAllConversationsConfirm": "Déplacer toutes les conversations ({count}) dans la Corbeille ?",

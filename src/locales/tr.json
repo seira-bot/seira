@@ -6108,6 +6108,8 @@
   "panel.badge.running": "{count} çalışıyor",
   "panel.badge.waiting": "{count} sizi bekliyor",
   "panel.badge.failed": "{count} başarısız oldu",
+  "panel.row.unread": "okunmadı",
+  "panel.row.muted": "sessize alındı",
   "task.deleteAllConversationsConfirm": "Tüm sohbetler ({count}) Çöp Kutusu'na taşınsın mı?",
   "task.trash.moved": "Çöp Kutusu'na taşındı.",
   "task.trash.undoFailed": "Geri alınamadı. Çöp Kutusu'ndan geri yükle.",

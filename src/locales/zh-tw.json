@@ -10269,6 +10269,8 @@
   "panel.badge.running": "{count} 個執行中",
   "panel.badge.waiting": "{count} 個等待你",
   "panel.badge.failed": "{count} 個失敗",
+  "panel.row.unread": "未讀",
+  "panel.row.muted": "已靜音",
   "settings.trash.title": "資源回收筒",
   "settings.trash.subtitle": "刪除的對話會在這裡保留 30 天，之後將被永久刪除。",
   "settings.trash.empty": "資源回收筒裡沒有內容。",

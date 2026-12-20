@@ -4296,6 +4296,8 @@
   "panel.badge.running": "Виконується: {count}",
   "panel.badge.waiting": "Чекають на вас: {count}",
   "panel.badge.failed": "Не вдалося: {count}",
+  "panel.row.unread": "не прочитано",
+  "panel.row.muted": "без звуку",
   "task.deleteAllConversationsConfirm": "Перемістити всі розмови ({count}) у Кошик?",
   "task.bulk.confirmTitle": "Перемістити вибрані гілки ({count}) у Кошик?",
   "task.bulk.confirmBody": "Ці розмови можна відновити протягом 30 днів. Згенеровані файли проєкту збережуться.",

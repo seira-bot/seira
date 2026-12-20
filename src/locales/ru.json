@@ -7290,6 +7290,8 @@
   "panel.badge.running": "Выполняется: {count}",
   "panel.badge.waiting": "Ждут вас: {count}",
   "panel.badge.failed": "Ошибок: {count}",
+  "panel.row.unread": "не прочитано",
+  "panel.row.muted": "без звука",
   "task.deleteAllConversationsConfirm": "Переместить все переписки ({count}) в Корзину?",
   "task.trash.moved": "Перемещено в Корзину.",
   "task.trash.undoFailed": "Не удалось отменить. Восстановите её из Корзины.",

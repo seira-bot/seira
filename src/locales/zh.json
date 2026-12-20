@@ -10179,6 +10179,8 @@
   "panel.badge.running": "{count} 个运行中",
   "panel.badge.waiting": "{count} 个等待你",
   "panel.badge.failed": "{count} 个失败",
+  "panel.row.unread": "未读",
+  "panel.row.muted": "已静音",
   "settings.trash.title": "回收站",
   "settings.trash.subtitle": "删除的对话会在这里保留 30 天，之后将被永久删除。",
   "settings.trash.empty": "回收站里没有内容。",

@@ -27,6 +27,7 @@ import { ThreadListPane, ThreadListRail } from "@/components/ThreadListPane";
 import { BotDock, useBotDockBots } from "@/components/BotDock";
 import { useBotDock } from "@/lib/sidebar-preferences";
 import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelSidebar } from "@/lib/panel-sidebar";
 import { usePanelThreadListHidden } from "@/lib/panel-thread-list";
 import { ForkPanel } from "@/components/ForkPanel";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
@@ -197,7 +198,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const sidePanelOpen = (Boolean(bot) && (state.settingsOpen || state.computerOpen || state.inspectorOpen || state.activityOpen)) || Boolean(state.forkPanel) || roomPanelOpen || (notificationFeed && state.notificationsOpen) || inboxShown;
   const collapseSidebar = sidePanelOpen && !sidebarAndPanelFit;
   const workflowsUnavailable = useWorkflowsUnavailable();
-  const calendarFocus = state.activeView === "routines" && (state.routinesFocus.view === "calendar" || (state.routinesFocus.view === "workflows" && !workflowsUnavailable));
+  const panelSidebar = usePanelSidebar();
+  // Panel keeps pane 1 on every page, so the calendar does not take the whole window there.
+  const calendarFocus = !panelSidebar && state.activeView === "routines" && (state.routinesFocus.view === "calendar" || (state.routinesFocus.view === "workflows" && !workflowsUnavailable));
   const notificationTray = notificationFeed && !calendarFocus;
 
   const noEngines =

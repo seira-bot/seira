@@ -69,8 +69,6 @@ const type = (value: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search(), value);
   flushSync(() => search().dispatchEvent(new Event("input", { bubbles: true })));
 };
-const badges = (ownerId: string) => Object.fromEntries([...document.querySelectorAll<HTMLElement>(`[data-panel-row-status="${ownerId}"] [data-panel-badge]`)]
-  .map((badge) => [badge.dataset.panelBadge!, Number(badge.textContent)]));
 const rowCounts = () => {
   const counts: Record<string, number> = {};
   for (const row of rows()) if (row.dataset.status !== "done") counts[row.dataset.status!] = (counts[row.dataset.status!] ?? 0) + 1;
@@ -164,35 +162,33 @@ describe("Panel thread list filters and search", () => {
   });
 });
 
-describe("Panel sidebar status badges", () => {
-  it("shows the counts of the bot's threads that match pane 2", async () => {
+describe("Panel sidebar waiting pill", () => {
+  const pill = (ownerId: string) => document.querySelector(`[data-panel-row-button="${ownerId}"] [data-panel-waiting-pill]`);
+
+  it("counts the bot's threads that pane 2 shows as waiting, and nothing else", async () => {
     await draw();
-    expect(badges("atlas")).toEqual({ waiting: 1, running: 2 });
     expect(rowCounts()).toEqual({ waiting: 1, running: 2 });
-    const wait = document.querySelector('[data-panel-row-status="atlas"] [data-panel-badge="waiting"]')!;
-    expect(wait.getAttribute("aria-label")).toBe("1 waiting on you");
-    expect(document.querySelector('[data-panel-row-status="atlas"] [data-panel-badge="running"]')!.getAttribute("aria-label")).toBe("2 running");
-    expect(document.querySelector('[data-panel-row-status="atlas"] [data-panel-badge="failed"]')).toBeNull();
+    expect(pill("atlas")?.textContent).toBe(String(rowCounts().waiting));
+    expect(document.querySelector('[data-panel-row-button="atlas"]')!.getAttribute("aria-label")).toBe("Atlas, 1 waiting on you");
+    expect(document.querySelector("[data-panel-row-status], [data-panel-badge]")).toBeNull();
   });
 
-  it("shows the same for a room", async () => {
+  it("does the same for a room", async () => {
     await draw("room-1");
-    expect(badges("room-1")).toEqual({ waiting: 1, running: 1 });
     expect(rowCounts()).toEqual({ waiting: 1, running: 1 });
+    expect(pill("room-1")?.textContent).toBe("1");
   });
 
-  it("keeps the badge a plain label that is not a button", async () => {
+  it("keeps the pill out of the accessibility tree and out of the Tab order", async () => {
     await draw();
-    const status = document.querySelector('[data-panel-row-status="atlas"]')!;
-    expect(status.closest("button")).toBeNull();
-    expect(status.querySelector("button")).toBeNull();
+    expect(pill("atlas")!.getAttribute("aria-hidden")).toBe("true");
+    expect(pill("atlas")!.closest("button")?.getAttribute("data-panel-row-button")).toBe("atlas");
     expect(document.querySelector("[data-bot-mark-badge]")).toBeNull();
   });
 
-  it("shows no status badges in Advanced", async () => {
+  it("shows no pill in Advanced", async () => {
     setInterfaceMode("advanced");
     await draw();
-    expect(document.querySelector("[data-panel-row-status]")).toBeNull();
-    expect(document.querySelector("[data-panel-badge]")).toBeNull();
+    expect(document.querySelector("[data-panel-waiting-pill]")).toBeNull();
   });
 });
