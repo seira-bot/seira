@@ -1,30 +1,36 @@
 import { endedOnFailure } from "@/lib/mascot";
-import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
+import { roomThreadQueue, roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { t } from "@/lib/i18n";
+import { cachedRecentMessages } from "@/lib/thread-recent-messages";
+import { panelSection, threadStatus, type PanelSection, type ThreadStatus } from "@/lib/thread-status";
 import { visibleMessages } from "@/state/snapshot-navigation";
-import { isListedThread } from "@/state/thread-navigation";
-import type { Bot, Group } from "@/state/store";
+import { currentTaskBot, type AppState, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { threadRecency } from "@/components/SidebarThreadRow";
-
-export type PanelThreadStatus = "running" | "waiting" | "failed" | "done";
+import { groupPreview, lastLine, lastPreviewable } from "@/components/sidebar-preview";
+import { isSnoozed } from "../../shared/wire";
 
 export interface PanelThread {
   threadId: string;
   title: string;
-  status: PanelThreadStatus;
+  status: ThreadStatus;
+  section: PanelSection;
+  unread: boolean;
   at: number;
   current: boolean;
 }
-
-export type PanelFilter = "all" | "active" | "waiting" | "done";
-
-export const PANEL_FILTERS: readonly PanelFilter[] = ["all", "active", "waiting", "done"];
 
 export interface PanelStatusCounts {
   running: number;
   waiting: number;
   failed: number;
+}
+
+export interface PanelThreadContext {
+  bots: readonly Bot[];
+  pendingQueued?: AppState["pendingQueued"];
+  /** The newest messages of a thread, when known; the open thread's come from the chat. */
+  messagesOf?: (threadId: string) => readonly Message[] | undefined;
 }
 
 interface RowTask {
@@ -33,36 +39,69 @@ interface RowTask {
   createdAt: number;
   updatedAt?: number;
   archivedAt?: number;
+  snoozedUntil?: number;
+  pinned?: boolean;
+  unread?: boolean;
   activity?: string;
   busy?: boolean;
+  waitingForTeammates?: boolean;
   routineRunId?: string;
   openedBy?: { burstId?: unknown };
   closedBy?: unknown;
 }
 
-function statusOf(task: Pick<RowTask, "busy" | "activity">, working: boolean, waiting: boolean, failed: boolean): PanelThreadStatus {
-  if (waiting || task.activity === "waiting-on-you") return "waiting";
-  if (working || task.busy || task.activity === "working") return "running";
-  return failed ? "failed" : "done";
+const isRoom = (owner: Bot | Group): owner is Group => "memberIds" in owner;
+
+export const shownThreadId = (owner: Bot | Group): string => owner.switchingTo ?? owner.threadId;
+
+export function ownerTasks(owner: Bot | Group): RowTask[] {
+  const tasks: RowTask[] = owner.tasks ?? [{ threadId: owner.threadId, title: isRoom(owner) ? owner.name : t("task.newShort"), createdAt: isRoom(owner) ? owner.createdAt ?? 0 : 0 }];
+  return tasks.filter((task) => !task.routineRunId && !task.openedBy?.burstId);
 }
 
-/** The threads of one bot or room as pane 2 lists them: only listed threads, newest first. */
-export function panelThreads(owner: Bot | Group, bots: readonly Bot[]): PanelThread[] {
-  const group = "memberIds" in owner ? owner : null;
-  const bot = group ? null : (owner as Bot);
-  const shown = owner.switchingTo ?? owner.threadId;
-  const failedShown = endedOnFailure(group ? group.messages : bot ? visibleMessages(bot) : undefined);
-  const tasks: RowTask[] = owner.tasks ?? [{ threadId: owner.threadId, title: group?.name ?? t("task.newShort"), createdAt: group?.createdAt ?? 0 }];
+export function openMessages(owner: Bot | Group): readonly Message[] {
+  return isRoom(owner) ? owner.messages : visibleMessages(owner);
+}
+
+function knownMessages(owner: Bot | Group, tasks: readonly RowTask[]): (threadId: string) => readonly Message[] | undefined {
+  const shown = shownThreadId(owner);
+  return (threadId) => {
+    if (threadId === shown) return openMessages(owner);
+    const task = tasks.find((candidate) => candidate.threadId === threadId);
+    return task && cachedRecentMessages(task);
+  };
+}
+
+/** The one status predicate: pane 2's rows, Activity and pane 1's counts all read a thread's state from here. */
+export function panelThreadStatus(owner: Bot | Group, task: RowTask, context: PanelThreadContext, messages: readonly Message[] | undefined): ThreadStatus {
+  const room = isRoom(owner) ? owner : null;
+  const speakerId = room ? roomThreadSpeakerId(room, task.threadId) : null;
+  const speakerWaits = Boolean(speakerId) && context.bots.find((candidate) => candidate.id === speakerId)?.activity === "waiting-on-you";
+  const roomWorking = room ? roomThreadWorking(room, task.threadId) : false;
+  const queued = room ? roomThreadQueue(room, task.threadId).length > 0 : Boolean(context.pendingQueued?.[task.threadId]?.length);
+  return threadStatus({
+    waiting: speakerWaits || task.activity === "waiting-on-you",
+    running: roomWorking || Boolean(task.busy) || task.activity === "working" || task.waitingForTeammates === true,
+    queued,
+    failed: endedOnFailure(messages as Message[] | undefined),
+    closed: Boolean(task.closedBy),
+  });
+}
+
+/** Every thread of one bot or room that pane 2 lists, each in its section, newest first. */
+export function panelThreads(owner: Bot | Group, context: PanelThreadContext): PanelThread[] {
+  const shown = shownThreadId(owner);
+  const tasks = ownerTasks(owner);
+  const messagesOf = context.messagesOf ?? knownMessages(owner, tasks);
   return tasks
-    .filter(isListedThread)
     .map((task) => {
-      const speakerId = group ? roomThreadSpeakerId(group, task.threadId) : null;
-      const waiting = Boolean(speakerId) && bots.find((candidate) => candidate.id === speakerId)?.activity === "waiting-on-you";
-      const working = group ? roomThreadWorking(group, task.threadId) : false;
+      const status = panelThreadStatus(owner, task, context, messagesOf(task.threadId));
       return {
         threadId: task.threadId,
         title: localizedTaskTitle(task.title),
-        status: statusOf(task, working, waiting, failedShown && task.threadId === shown),
+        status,
+        section: panelSection({ archived: task.archivedAt !== undefined, snoozed: isSnoozed(task), pinned: task.pinned === true, status }),
+        unread: task.unread === true,
         at: threadRecency(task),
         current: task.threadId === shown,
       };
@@ -70,26 +109,21 @@ export function panelThreads(owner: Bot | Group, bots: readonly Bot[]): PanelThr
     .sort((a, b) => b.at - a.at);
 }
 
-export function panelStatusCounts(owner: Bot | Group, bots: readonly Bot[]): PanelStatusCounts {
+/** The thread's newest line as "Speaker: text", or empty while its messages are not known. */
+export function panelThreadPreview(owner: Bot | Group, threadId: string, messages: readonly Message[] | undefined, bots: Bot[], instances: InstanceInfo[]): string {
+  if (!messages) return "";
+  if (isRoom(owner)) return groupPreview({ ...owner, threadId, messages: [...messages], working: false, busyBotId: undefined, queue: [] }, bots, instances, false);
+  const text = lastLine(currentTaskBot(owner, threadId), [...messages], instances, false);
+  if (!text) return "";
+  return lastPreviewable(messages)?.role === "user" ? t("sidebar.preview.you", { text }) : `${owner.name}: ${text}`;
+}
+
+/** How many of a bot's or room's listed threads run, wait on you or failed: the counts pane 1 shows. */
+export function panelStatusCounts(owner: Bot | Group, bots: readonly Bot[], pendingQueued?: AppState["pendingQueued"]): PanelStatusCounts {
   const counts: PanelStatusCounts = { running: 0, waiting: 0, failed: 0 };
-  for (const row of panelThreads(owner, bots)) if (row.status !== "done") counts[row.status] += 1;
+  for (const row of panelThreads(owner, { bots, pendingQueued })) {
+    if (row.section === "archived" || row.section === "snoozed") continue;
+    if (row.status === "running" || row.status === "waiting" || row.status === "failed") counts[row.status] += 1;
+  }
   return counts;
-}
-
-export function matchesPanelFilter(status: PanelThreadStatus, filter: PanelFilter): boolean {
-  if (filter === "all") return true;
-  if (filter === "active") return status !== "done";
-  if (filter === "waiting") return status === "waiting";
-  return status === "done";
-}
-
-export function panelFilterCounts(rows: readonly PanelThread[]): Record<PanelFilter, number> {
-  const counts: Record<PanelFilter, number> = { all: 0, active: 0, waiting: 0, done: 0 };
-  for (const row of rows) for (const filter of PANEL_FILTERS) if (matchesPanelFilter(row.status, filter)) counts[filter] += 1;
-  return counts;
-}
-
-export function filterPanelThreads(rows: readonly PanelThread[], filter: PanelFilter, search: string): PanelThread[] {
-  const needle = search.trim().toLowerCase();
-  return rows.filter((row) => matchesPanelFilter(row.status, filter) && (!needle || row.title.toLowerCase().includes(needle)));
 }

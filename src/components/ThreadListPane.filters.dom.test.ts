@@ -62,9 +62,7 @@ async function draw(selectedId = "atlas") {
   await settle();
 }
 const rows = () => [...document.querySelectorAll<HTMLElement>("[data-panel-thread]")];
-const chip = (name: string) => document.querySelector<HTMLButtonElement>(`[data-panel-filter="${name}"]`)!;
 const search = () => document.querySelector<HTMLInputElement>("[data-panel-search]")!;
-const click = (element: Element | null) => flushSync(() => (element as HTMLElement).click());
 const type = (value: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search(), value);
   flushSync(() => search().dispatchEvent(new Event("input", { bubbles: true })));
@@ -73,7 +71,7 @@ const badges = (ownerId: string) => Object.fromEntries([...document.querySelecto
   .map((badge) => [badge.dataset.panelBadge!, Number(badge.textContent)]));
 const rowCounts = () => {
   const counts: Record<string, number> = {};
-  for (const row of rows()) if (row.dataset.status !== "done") counts[row.dataset.status!] = (counts[row.dataset.status!] ?? 0) + 1;
+  for (const row of rows()) if (row.dataset.status !== "idle") counts[row.dataset.status!] = (counts[row.dataset.status!] ?? 0) + 1;
   return counts;
 };
 
@@ -95,51 +93,19 @@ beforeEach(() => {
   setInterfaceMode("panel");
 });
 
-describe("Panel thread list filters and search", () => {
-  it("counts each chip and starts on All", async () => {
+describe("Panel thread list search", () => {
+  it("has no filter chips: the sections do that job", async () => {
     await draw();
-    expect(["all", "active", "waiting", "done"].map((name) => chip(name).textContent)).toEqual(["All5", "Active3", "Waiting on me1", "Done2"]);
-    expect(chip("all").getAttribute("aria-pressed")).toBe("true");
-    expect(chip("done").getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelector("[data-panel-filter]")).toBeNull();
     expect(rows()).toHaveLength(5);
   });
 
-  it("filters the rows by each chip", async () => {
-    await draw();
-    click(chip("active"));
-    expect(rows().map((row) => row.dataset.status).sort()).toEqual(["running", "running", "waiting"]);
-    click(chip("waiting"));
-    expect(rows().map((row) => row.dataset.panelThread)).toEqual(["a-ask"]);
-    click(chip("done"));
-    expect(rows().map((row) => row.dataset.panelThread)).toEqual(["a-main", "a-old"]);
-    expect(rows().every((row) => row.dataset.status === "done")).toBe(true);
-    expect(rows()).toHaveLength(2);
-    expect(chip("done").getAttribute("aria-pressed")).toBe("true");
-    click(chip("all"));
-    expect(rows()).toHaveLength(5);
-  });
-
-  it("uses real buttons for the chips, so Tab, Enter and Space work", async () => {
-    await draw();
-    const group = document.querySelector('[role="group"]');
-    expect(group?.getAttribute("aria-label")).toBe(t("panel.filters.aria"));
-    for (const name of ["all", "active", "waiting", "done"]) {
-      expect(chip(name).tagName).toBe("BUTTON");
-      expect(chip(name).getAttribute("type")).toBe("button");
-      expect(chip(name).getAttribute("tabindex")).toBeNull();
-      expect(group!.contains(chip(name))).toBe(true);
-    }
-  });
-
-  it("searches the shown titles without regard to case, together with a chip", async () => {
+  it("searches the shown titles without regard to case", async () => {
     await draw();
     type("DRAFTING");
     expect(rows().map((row) => row.dataset.panelThread)).toEqual(["a-run", "a-run2"]);
     type("memo");
     expect(rows().map((row) => row.dataset.panelThread)).toEqual(["a-run"]);
-    type("drafting");
-    click(chip("waiting"));
-    expect(rows()).toHaveLength(0);
     expect(search().getAttribute("aria-label")).toBe(t("panel.search"));
   });
 
@@ -153,12 +119,10 @@ describe("Panel thread list filters and search", () => {
     expect(document.querySelector("[data-panel-empty]")).toBeNull();
   });
 
-  it("starts again on All with an empty search for another bot or room", async () => {
+  it("starts again with an empty search for another bot or room", async () => {
     await draw();
-    click(chip("waiting"));
     type("pick");
     await draw("room-1");
-    expect(chip("all").getAttribute("aria-pressed")).toBe("true");
     expect(search().value).toBe("");
     expect(rows()).toHaveLength(3);
   });
