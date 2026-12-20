@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
-  openPanelSlots, PANEL_CHAT_MIN, PANEL_PANE_VIEWS, PANEL_PANE_WIDTH, PANEL_RAIL_WIDTH, PANEL_THREADS_WIDTH, panelFoldsPlaces, panelPaneTier, slotsToClose,
+  openPanelSlots, PANEL_CHAT_MIN, PANEL_PANE_VIEWS, PANEL_PANE_WIDTH, PANEL_THREADS_WIDTH, panelFoldsPlaces, panelPaneTier, slotsToClose,
   type PanelColumns,
 } from "./panel-pane";
+
+/** The sidebar's widest rail of avatars. */
+const RAIL_WIDTH = 92;
 
 /** What the layout in App draws: pane 1 (or its rail), pane 2, the chat and, docked, pane 4. Below 1024 px the chat
  * is a step of its own, so null. */
 function chatWidth(columns: Omit<PanelColumns, "tier">): number | null {
   const tier = panelPaneTier(columns.width);
   if (tier === "step") return null;
-  const places = panelFoldsPlaces({ ...columns, tier }) ? PANEL_RAIL_WIDTH : columns.placesWidth;
+  const places = panelFoldsPlaces({ ...columns, tier }) ? RAIL_WIDTH : columns.placesWidth;
   return columns.width - places - columns.threadsWidth - (tier === "dock" && columns.paneOpen ? PANEL_PANE_WIDTH : 0);
 }
 

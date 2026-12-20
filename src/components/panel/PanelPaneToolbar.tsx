@@ -57,7 +57,6 @@ function Toolbar({ owner }: { owner: Bot | Group }) {
       return;
     }
     openPanelView(view, owner, dispatch, button, slots);
-    // Docked, focus stays on the button; over the chat or as its own step the pane takes it (PanelSidePane).
     if (tier === "dock") requestAnimationFrame(() => { if (button.isConnected) button.focus(); });
   };
   const label = open ? t(PANEL_VIEW_LABEL[open]) : "";

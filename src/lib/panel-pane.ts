@@ -20,9 +20,6 @@ export function panelPaneTier(width: number): PanelPaneTier {
   return width >= PANEL_DOCK_MIN ? "dock" : width >= PANEL_OVERLAY_MIN ? "overlay" : "step";
 }
 
-/** Pane 1 folded to its rail of avatars (the sidebar's widest rail). */
-export const PANEL_RAIL_WIDTH = 92;
-
 export interface PanelColumns { tier: PanelPaneTier; width: number; placesWidth: number; threadsWidth: number; paneOpen: boolean }
 
 /** Whether pane 1 folds to its rail: always below 1280 px, and above it while the docked pane 4 would leave the chat

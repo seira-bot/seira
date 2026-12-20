@@ -137,7 +137,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const stateRef = useRef(state);
   stateRef.current = state;
   const panelLayout = usePanelLayout();
-  // In Panel a fork is a thread: it opens in the chat and lists in pane 2, not in a panel of its own.
   const narrowFork = !sidebarInline || panelLayout ? state.forkPanel : null;
   useEffect(() => {
     if (!narrowFork) return;
@@ -233,7 +232,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const teamWelcomeRecord = useTeamWelcomeRecord(team && invited ? team.id : null);
   const teamWelcomeOn = teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && state.activeView === "chat";
   const panelOwner = panelLayout && !firstRun && !teamWelcomeOn && !chiefStep && !(!remoteClient && localVmWorkspaceBotId) ? group ?? bot : undefined;
-  // Below 1024 px Panel shows one of pane 2, the chat and pane 4 at a time.
   const panelStepShown = panelOwner && panelTier === "step" ? panelPaneOpen ? "context" : !threadListHidden && panelStep === "threads" ? "threads" : "chat" : undefined;
   usePanelF6(panelLayout);
 

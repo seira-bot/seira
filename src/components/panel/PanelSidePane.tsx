@@ -184,7 +184,6 @@ export function PanelThreadsSlot({ owner, threadId, paneOpen, children }: { owne
   const step = usePanelStep();
   const dispatch = useStoreDispatch();
   const slots = usePanelSlots(owner);
-  // Picking a thread, here or anywhere else, moves on to the chat.
   useEffect(() => setPanelStep("chat"), [owner.id, threadId]);
   if (tier !== "step") return <>{children}</>;
   if (step === "chat") {

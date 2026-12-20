@@ -72,11 +72,10 @@ export function useOneSlot(slots: readonly PanelPaneSlot[], enabled: boolean): v
   const before = useRef<readonly PanelPaneSlot[]>(slots);
   const key = slots.join(" ");
   useEffect(() => {
+    const now = key ? key.split(" ") as PanelPaneSlot[] : [];
     const previous = before.current;
-    before.current = slots;
+    before.current = now;
     if (!enabled) return;
-    for (const slot of slotsToClose(previous, slots)) closePanelSlot(slot, dispatch);
-    // `key` stands for `slots`, which is a new array on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    for (const slot of slotsToClose(previous, now)) closePanelSlot(slot, dispatch);
   }, [key, enabled, dispatch]);
 }

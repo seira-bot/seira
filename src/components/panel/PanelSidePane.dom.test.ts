@@ -73,7 +73,7 @@ beforeEach(() => {
   });
   Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
   window.history.replaceState(null, "", "/");
-  for (const name of [...stored.keys()]) if (name !== "seira-skin") stored.delete(name);
+  for (const name of Array.from(stored.keys())) if (name !== "seira-skin") stored.delete(name);
   setPanelThreadListHidden(false);
   setPanelFilesOpen(false);
   setPanelStep("chat");
