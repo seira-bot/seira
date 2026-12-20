@@ -11,9 +11,9 @@ function world({ real = false, argv = ["--seira-glance-visor=/tmp-x/seira-glance
   const input = new EventEmitter(), output = { write: (s) => written.push(s) };
   const frame = {}, contents = { mainFrame: frame };
   const visor = { renders: [], hides: 0, closed: 0, sizes: [], contents: () => contents, render(p) { visor.renders.push(p); }, hide() { visor.hides++; }, close() { visor.closed++; }, setSize(s) { visor.sizes.push(s); return true; } };
-  const loads = [], listens = [];
+  const loads = [], listens = [], made = [];
   class FakeWindow extends EventEmitter {
-    constructor() { super(); this.webContents = Object.assign(new EventEmitter(), { mainFrame: frame, setWindowOpenHandler() {}, executeJavaScript: async () => {}, loadURL: async (u) => { loads.push(u); } }); }
+    constructor(options) { super(); made.push(options); this.webContents = Object.assign(new EventEmitter(), { mainFrame: frame, setWindowOpenHandler() {}, executeJavaScript: async () => {}, loadURL: async (u) => { loads.push(u); } }); }
     isDestroyed() { return false; } setBounds() {} setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} showInactive() {} hide() {} destroy() {}
     loadURL(u) { loads.push(u); return Promise.resolve(); }
   }
@@ -26,7 +26,7 @@ function world({ real = false, argv = ["--seira-glance-visor=/tmp-x/seira-glance
   });
   const feedLine = (obj) => input.emit("data", `${typeof obj === "string" ? obj : JSON.stringify(obj)}\n`);
   const lines = () => written.map((s) => JSON.parse(s));
-  return { app, input, handlers, written, quits, paths, timers, visor, contents, frame, started, feedLine, lines, loads, listens };
+  return { app, input, handlers, written, quits, paths, timers, visor, contents, frame, started, feedLine, lines, loads, listens, made };
 }
 
 test("AC-09 the userData path is the flag folder", async () => {
@@ -46,6 +46,27 @@ test("AC-09 with no flag value, or a relative path, the host quits and makes no 
     assert.equal(w.app.listenerCount("window-all-closed"), 0);
     assert.equal(w.written.length, 0);
   }
+});
+
+test("the helper's visor is an X11 splash window, so a tiling compositor such as Hyprland floats it instead of stretching it into a tile", async () => {
+  const w = world({ real: true });
+  await w.started;
+  w.feedLine({ t: "render", payload: { entries: [] } });
+  assert.equal(w.made.length, 1);
+  assert.equal(w.made[0].type, "splash");
+  assert.equal(w.made[0].transparent, true);
+});
+
+test("the visor of an X11 session or another platform keeps its plain window type", () => {
+  const made = [];
+  class FakeWindow extends EventEmitter {
+    constructor(options) { super(); made.push(options); this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, executeJavaScript: async () => {} }); }
+    isDestroyed() { return false; } setBounds() {} setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} loadURL() { return Promise.resolve(); }
+  }
+  const screen = Object.assign(new EventEmitter(), { getPrimaryDisplay: () => ({ id: 1, bounds: { x: 0, y: 0, width: 1000, height: 800 }, workArea: { x: 0, y: 0, width: 1000, height: 800 } }) });
+  for (const platform of ["linux", "win32"]) createGlanceWindow({ BrowserWindow: FakeWindow, screen, platform, preload: "p.cjs" }).render({ entries: [] });
+  createGlanceWindow({ BrowserWindow: FakeWindow, screen, platform: "win32", x11Type: "splash", preload: "p.cjs" }).render({ entries: [] });
+  assert.deepEqual(made.map((options) => options.type), [undefined, undefined, undefined]);
 });
 
 test("AC-01 the helper reports ready and shows render and hide on its visor", async () => {

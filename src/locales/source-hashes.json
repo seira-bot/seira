@@ -40901,7 +40901,13 @@
       "releaseNotes.items.linkedAgents.title": "db3cfa72df4ef5d94d1db940d204ef35121ebe905cb0abaa0491dd1394e2b689",
       "releaseNotes.items.linkedAgents.body": "717e2056915a20b299606d25e12efa3e044877c106a2df4a99085b150f3ac4ee",
       "releaseNotes.items.needsYouFailures.title": "2e5b9f9183934bc0c2f6b2508d97c8a1a37c6e5e2e9a74e6e700f78493fb854c",
-      "releaseNotes.items.needsYouFailures.body": "333a76c7d95fab87bbf0bf9c7f586871ddb2201020e339d6601a4c74e5d1f214"
+      "releaseNotes.items.needsYouFailures.body": "333a76c7d95fab87bbf0bf9c7f586871ddb2201020e339d6601a4c74e5d1f214",
+      "computer.linux.setupInTerminal": "e3bfc77284a988470f443b5cfcfdfaa675b4d14e3a0af946af257e3334233e9f",
+      "computer.linux.setupOpened": "2436e334b0ef53aa92f5876f1b092a66c280fee03b9d5a98f4ac2bd1dcd9050f",
+      "computer.linux.setupCopied": "fe1555c59f1c05a22d2a93d270aa0acc27f870675f5238807180ecf7da788bb6",
+      "computer.linux.setupCopyFailed": "4ea7908b9a53607fb559ccc35c0a89c7944e865360c755b24bb9121f4c45a13f",
+      "computer.linux.setupShow": "0a1c2b18ce83de64ce29368fd244e08f63e34807d1abaec180fb8bafc93756c0",
+      "computer.linux.setupHide": "ca097cf07cb0f07d076ba4ff87fb9ded133f2e69ebb7fd61d76c6230b07a020e"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 
-import { openBlankTerminal } from "./terminal-launch.mjs";
+import { LINUX_TERMINALS, openBlankTerminal } from "./terminal-launch.mjs";
 
 function launcher(outcomes) {
   const calls = [];
@@ -55,9 +55,16 @@ describe("blank terminal launcher", () => {
     expect(fake.calls.every((call) => call.args.length === 0)).toBe(true);
   });
 
+  it("reaches Omarchy's terminal through xdg-terminal-exec when the Debian, GNOME and KDE launchers are missing", async () => {
+    const fake = launcher(["throw", "throw", "throw", "spawn"]);
+    await expect(openBlankTerminal("linux", fake.run)).resolves.toBe(true);
+    expect(fake.calls.at(-1)).toMatchObject({ executable: "xdg-terminal-exec", args: [] });
+  });
+
   it("returns false when no Linux terminal launches", async () => {
-    const fake = launcher(["throw", "throw", "throw", "throw"]);
+    const fake = launcher(Array(9).fill("throw"));
     await expect(openBlankTerminal("linux", fake.run)).resolves.toBe(false);
+    expect(fake.calls.map((call) => call.executable)).toEqual([...LINUX_TERMINALS]);
   });
 
   it("returns false when the launcher throws synchronously", async () => {

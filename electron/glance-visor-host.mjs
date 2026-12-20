@@ -81,7 +81,7 @@ export function runGlanceVisorHost({ app, BrowserWindow, ipcMain, screen, input 
   input.on("close", finish);
 
   return Promise.resolve(app.whenReady()).then(() => {
-    visor = createVisor({ BrowserWindow, screen, platform: "linux" });
+    visor = createVisor({ BrowserWindow, screen, platform: "linux", x11Type: "splash" });
     send({ t: "ready" });
   });
 }

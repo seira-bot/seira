@@ -22,6 +22,8 @@ function launch(executable, args, options, run = execFile) {
   });
 }
 
+export const LINUX_TERMINALS = Object.freeze(["x-terminal-emulator", "gnome-terminal", "konsole", "xdg-terminal-exec", "alacritty", "ghostty", "kitty", "foot", "xterm"]);
+
 /** Installer text is deliberately not accepted, so renderer-controlled input never becomes a process argument. */
 export async function openBlankTerminal(platform = process.platform, run = execFile) {
   if (process.mas) return false;
@@ -44,7 +46,8 @@ export async function openBlankTerminal(platform = process.platform, run = execF
     );
   }
   if (platform === "linux") {
-    for (const terminal of ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"]) {
+    // xdg-terminal-exec and the terminals after it: Omarchy and other Hyprland setups, which ship none of the first three.
+    for (const terminal of LINUX_TERMINALS) {
       if (await launch(terminal, [], undefined, run)) return true;
     }
   }

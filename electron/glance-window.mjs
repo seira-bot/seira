@@ -45,8 +45,10 @@ export function glancePlacement({ position, displays, primary, platform, size, t
  * `position`: the spot saved by the last drag, or null for the default. `onMoved(position)`: the person dropped the visor
  * somewhere; main saves the spot. Without it the visor cannot be dragged (the Wayland helper has no settings to keep it in).
  * `onContextMenu(win)`: a right-click on the visor; main pops its menu over `win`.
+ * `x11Type`: the X11 window type the Wayland helper asks for. A tiling compositor such as Hyprland tiles a plain window,
+ * stretching the visor across the screen with the main window blurred behind it; it floats a splash window, without a border.
  */
-export function createGlanceWindow({ BrowserWindow, screen, platform = process.platform, topInset = 0, preload = fileURLToPath(new URL("./glance-preload.cjs", import.meta.url)), setTimer = setTimeout, position = null, onMoved = null, onContextMenu = null }) {
+export function createGlanceWindow({ BrowserWindow, screen, platform = process.platform, x11Type = null, topInset = 0, preload = fileURLToPath(new URL("./glance-preload.cjs", import.meta.url)), setTimer = setTimeout, position = null, onMoved = null, onContextMenu = null }) {
   let win = null, loaded = false, shown = false, payload = null, size = GLANCE_WINDOW.start, tracking = null, inset = topInset;
   // `gesture`: the drag main is following, { id, grab, at }. `round` goes up each time main cancels one; the page sends it
   // with every step, so a late step from a cancelled gesture, even a start still on its way, is turned away.
@@ -80,6 +82,7 @@ export function createGlanceWindow({ BrowserWindow, screen, platform = process.p
     const target = new BrowserWindow({
       // Electron/macOS: a panel does not take focus from the app in front.
       ...(platform === "darwin" ? { type: "panel" } : {}),
+      ...(platform === "linux" && x11Type ? { type: x11Type } : {}),
       ...bounds(),
       frame: false,
       transparent: true,
