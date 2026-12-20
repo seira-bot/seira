@@ -1,6 +1,6 @@
 import { createContext, memo, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from "react";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelLayout } from "@/lib/panel-layout"; import { PanelPaneToolbar } from "./panel/PanelPaneToolbar";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -828,7 +828,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   useEffect(() => setRenaming(false), [bot.threadId]);
   const renameBot = renameBotWith(bot, dispatch);
   const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess);
-  const modelInComposer = usePanelLayout() && canWrite !== false && !bot.awaitingThreadSnapshot;
+  const panelLayout = usePanelLayout(), modelInComposer = panelLayout && canWrite !== false && !bot.awaitingThreadSnapshot;
   const modelPicker = !phone && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} chip={modelInComposer} />;
 
   const computerStarting = computerStartLine(state.computerStart, bot.name); useScreensWhile(Boolean(computerStarting));
@@ -1104,7 +1104,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             onJump={(messageId) => dispatch({ type: "focusMessage", threadId: bot.threadId, messageId })}
             onUnpin={remoteClient ? undefined : () => dispatch({ type: "updateTask", botId: bot.id, threadId: bot.threadId, patch: { pinnedMessageId: "" } })}
           />
-          {!phoneMenu && !state.config?.macAppStore && <button
+          {!phoneMenu && !state.config?.macAppStore && !panelLayout && <button
             data-tour="computer"
             onClick={(event) => { if (!state.computerOpen) rememberComputerPanelOpen({ botId: bot.id, opener: event.currentTarget, tabs: event.detail === 0 }); dispatch({ type: "toggleComputer" }); }}
             className={cn(
@@ -1116,7 +1116,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           >
             <Monitor size={16} />{busy && place === "browser" && <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 animate-pulse rounded-full bg-success" data-testid="computer-button-live" />}
           </button>}
-          <HeaderShare bot={bot} />{phoneMenu ? <ChatMoreMenu bot={bot} phoneHeader /> : (advanced || remoteClient) && <ChatHeaderMenu key={`menu:${bot.threadId}`} bot={bot} onRename={() => setRenaming(true)} />}
+          <PanelPaneToolbar owner={bot} /><HeaderShare bot={bot} />{phoneMenu ? <ChatMoreMenu bot={bot} phoneHeader /> : (advanced || remoteClient) && <ChatHeaderMenu key={`menu:${bot.threadId}`} bot={bot} onRename={() => setRenaming(true)} />}
         </div>
         </div>
       </div>

@@ -12,6 +12,7 @@ import { activeLocale, t } from "@/lib/i18n";
 import { capital } from "@/lib/automations";
 import type { LocaleKey } from "@/locales";
 import { appendInspectorRuntime, mergeInspectorSnapshot, INSPECTOR_WINDOW_LIMIT } from "@/lib/inspector-window";
+import { SidePaneRoot } from "./panel/side-pane-root";
 
 const tabLabel = (key: LocaleKey) => (activeLocale() === "en" ? t(key) : capital(t(key)));
 
@@ -164,7 +165,7 @@ export function InspectorPanel({ bot }: { bot: Bot }) {
   const total = lens === "raw" ? (page?.total.native ?? 0) : (page?.total.runtime ?? 0);
 
   return (
-    <aside aria-label={t("inspector.title")} className="animate-panel-in absolute inset-0 z-40 flex h-full min-w-0 flex-col border-l border-hairline/40 bg-panel md:static md:z-auto md:w-[min(460px,45vw)] md:shrink-0">
+    <SidePaneRoot aria-label={t("inspector.title")} className="animate-panel-in absolute inset-0 z-40 flex h-full min-w-0 flex-col border-l border-hairline/40 bg-panel md:static md:z-auto md:w-[min(460px,45vw)] md:shrink-0">
       <div {...dragProps} className="flex items-center justify-between px-4 py-3">
         <span className="flex items-center gap-2 text-[15px] font-semibold text-ink">
           <Bug size={16} className="text-ink-secondary" /> {t("inspector.title")}
@@ -232,7 +233,7 @@ export function InspectorPanel({ bot }: { bot: Bot }) {
         ))}
       </div>}
       </div>
-    </aside>
+    </SidePaneRoot>
   );
 }
 
