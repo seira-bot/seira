@@ -41,7 +41,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Panel mode",
     place: "Settings → Appearance → View",
     does: "Three panes: departments with rooms and bots and their status badges, the chosen bot or room's threads with filter chips, search and a hide button, and the chat. A click on a bot or room opens your last thread there. Kept on this device.",
-    releaseNotes: ["settingsViews"],
+    releaseNotes: ["settingsViews", "viewSwitchMenu"],
   },
   {
     id: "install-on-my-server",
@@ -253,7 +253,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Apps → MCP servers",
     does: "Tool servers the person adds to give bots more abilities. They are separate from Connected apps such as Gmail, which the person signs in to. Tag one with @ in a direct chat.",
     tools: ["mcp_server"],
-    releaseNotes: ["antigravityMcp"],
+    releaseNotes: ["antigravityMcp", "windowsMcpSpace"],
   },
   {
     id: "connected-apps",
@@ -419,7 +419,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Computer tab of a bot's panel",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants"],
+    releaseNotes: ["boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
   },
   {
     id: "pages-apps",
@@ -568,7 +568,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Glance",
     place: "At the top centre of the desktop or in the Linux tray. Use Settings → Appearance → Look → Glance, View → Glance or Show Glance in the tray menu where available.",
     does: "Shows which bots work, need you, failed or just finished, outside the Seira window. Click it to see the card and answer an approval or a question without opening the window. Desktop notifications are separate.",
-    releaseNotes: ["glance", "glanceWayland", "glanceSetting", "glanceMenu"],
+    releaseNotes: ["glance", "glanceWayland", "glanceSetting", "glanceMenu", "omarchyLocalControl"],
   },
   {
     id: "github-app",

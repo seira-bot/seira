@@ -19,9 +19,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.221 and its Mac computer control, room thread, linked agents and Needs you changes", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.221");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["macControlGrants", "roomThreadPill", "linkedAgents", "needsYouFailures"]);
+  it("starts with 0.1.222 and its view switch, Windows MCP and Omarchy changes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.222");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["viewSwitchMenu", "windowsMcpSpace", "omarchyLocalControl"]);
+  });
+  it("keeps the Mac computer control, room thread, linked agents and Needs you changes for 0.1.221", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.221")!.items.map(item => item.id)).toEqual(["macControlGrants", "roomThreadPill", "linkedAgents", "needsYouFailures"]);
   });
   it("keeps the pinned bots, Store update and new chat model changes for 0.1.220", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.220")!.items.map(item => item.id)).toEqual(["botDockHide", "storeUpdateButton", "newThreadModel"]);
