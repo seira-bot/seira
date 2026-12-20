@@ -613,7 +613,7 @@
   "releaseNotes.items.viewSwitchMenu.title": "Troque de visualização no menu do perfil",
   "releaseNotes.items.viewSwitchMenu.body": "Escolha Simples, Avançado ou Painel no menu do perfil, ou digite \"view\" no Ctrl K. Desfazer volta para a visualização de antes.",
   "releaseNotes.items.windowsMcpSpace.title": "Ferramentas locais no Windows com espaço no nome de usuário",
-  "releaseNotes.items.windowsMcpSpace.body": "No app da Microsoft Store, os bots voltam a usar as ferramentas locais quando a pasta de usuário do Windows tem um espaço no nome, desde que o Windows mantenha nomes curtos (8.3) nessa unidade.",
+  "releaseNotes.items.windowsMcpSpace.body": "No app da Microsoft Store, os bots voltam a usar as ferramentas locais quando a pasta de usuário do Windows tem um espaço no nome, quando o Windows consegue fornecer um caminho curto (8.3) sem espaços.",
   "releaseNotes.items.omarchyLocalControl.title": "Glance e controle do computador no Omarchy",
   "releaseNotes.items.omarchyLocalControl.body": "No Hyprland, o Glance mantém o tamanho pequeno em vez de cobrir a janela. No Controle local, Configurar em um terminal copia os comandos e abre um terminal: cole-os lá, leia e execute você mesmo. Eles instalam o plugin com sudo e pedem sua senha.",
   "releaseNotes.items.macControlGrants.title": "Controle do computador no Mac após reiniciar",

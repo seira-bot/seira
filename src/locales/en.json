@@ -637,7 +637,7 @@
   "releaseNotes.items.viewSwitchMenu.title": "Switch views from the profile menu",
   "releaseNotes.items.viewSwitchMenu.body": "Choose Simple, Advanced or Panel in the profile menu, or type \"view\" in Ctrl K. Undo brings back the view you had before.",
   "releaseNotes.items.windowsMcpSpace.title": "Local tools on Windows with a space in your user name",
-  "releaseNotes.items.windowsMcpSpace.body": "On the Microsoft Store app, bots can use their local tools again when your Windows user folder has a space in its name, as long as Windows keeps short (8.3) names for that drive.",
+  "releaseNotes.items.windowsMcpSpace.body": "On the Microsoft Store app, bots can use their local tools again when your Windows user folder has a space in its name, when Windows can supply a short (8.3) path without spaces.",
   "releaseNotes.items.omarchyLocalControl.title": "Glance and computer control on Omarchy",
   "releaseNotes.items.omarchyLocalControl.body": "On Hyprland, Glance keeps its small size instead of covering the window. In Local control, Set it up in a terminal copies the setup and opens a terminal: paste it there, read it and run it yourself. It installs the plugin with sudo and asks for your password.",
   "releaseNotes.items.macControlGrants.title": "Computer control on a Mac after a restart",
