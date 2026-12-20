@@ -355,9 +355,9 @@ startup phase and measures the median of each phase on the packaged Linux app.
 ## Measure the time to submit an issue report
 
 Use a synthetic draft in an isolated fixture. Keep the network offline.
-Use the existing sender cases in [devs-report-send.test.ts](../../server/devs-report-send.test.ts)
-and the [draft fixture](../../server/host/devs-reports.test.ts). Do not open
-a generated URL or send a report to a live service.
+Use the sender cases in `server/devs-report-send.test.ts` and the draft
+fixture in `server/host/devs-reports.test.ts`. Do not open a generated URL
+or send a report to a live service.
 
 Record the app version, revision, path, and observer (API or UI). Use one
 monotonic clock per observer. Start at the person's Submit action for a UI
