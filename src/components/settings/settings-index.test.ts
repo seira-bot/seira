@@ -118,6 +118,13 @@ describe("the pages", () => {
     expect(JSON.stringify(SETTINGS_PAGES)).not.toContain("thisServer");
   });
 
+  it.each([false, true])("finds linked servers only for admins (advanced=%s)", (advanced) => {
+    const server = fullContext({ here: false, advanced });
+    expect(first("linked servers", server)).toMatchObject({ page: "people", anchor: "linked-servers" });
+    expect(find("linked servers", { ...server, admin: false })).toEqual([]);
+    expect(find("linked servers", { ...server, cloud: true })).toEqual([]);
+  });
+
   it("shows People to admins of a team or a self-hosted server only, and Plan & billing where the plan can be read", () => {
     expect(ids(PEOPLE["a team admin"])).toContain("people");
     expect(ids(PEOPLE["a team member"])).not.toContain("people");

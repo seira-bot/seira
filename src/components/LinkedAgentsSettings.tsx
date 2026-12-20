@@ -19,7 +19,16 @@ export interface LinkedAgent {
   problem: string | null;
 }
 
-interface LinkedServerAnswer { id: string; kind: string }
+interface LinkedServer {
+  id: string;
+  kind: "seira";
+  name: string;
+  state: LinkedAgent["state"];
+  noBots: boolean;
+}
+
+type ServerLink = Omit<LinkedServer, "noBots"> & { exposed: string[] };
+type LinkedServerAnswer = LinkedAgent | ServerLink;
 interface MadeAnswer { server: LinkedAgent; token?: string; urls: CardUrl[] }
 /** A token the server made. It lives only in this state: closing the card, leaving the page or removing the agent drops it. */
 interface Reveal { id: string; name: string; token: string; urls: CardUrl[] }
@@ -59,6 +68,7 @@ function TokenCard({ reveal, onDone }: { reveal: Reveal; onDone: () => void }) {
 }
 
 export function LinkedAgentsSettings() {
+  const [servers, setServers] = useState<LinkedServer[] | null>(null);
   const [agents, setAgents] = useState<LinkedAgent[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [open, setOpen] = useState(false);
@@ -78,7 +88,11 @@ export function LinkedAgentsSettings() {
     const controller = new AbortController();
     void api(BASE, { signal: controller.signal })
       .then((answer: { servers?: LinkedServerAnswer[] }) => {
-        if (!controller.signal.aborted) setAgents((answer.servers ?? []).filter(isAgent));
+        if (controller.signal.aborted) return;
+        const links = answer.servers ?? [];
+        setServers(links.filter((link): link is ServerLink => link.kind === "seira")
+          .map(({ id, kind, name, state, exposed }) => ({ id, kind, name, state, noBots: exposed.length === 0 })));
+        setAgents(links.filter(isAgent));
       })
       .catch(() => { if (!controller.signal.aborted) setLoadError(true); });
     return () => { alive.current = false; controller.abort(); };
@@ -148,9 +162,21 @@ export function LinkedAgentsSettings() {
     } finally { if (alive.current) setBusy(null); }
   };
 
-  const stateText = (agent: LinkedAgent) => (agent.state === "online" ? t("linkedAgents.state.online") : agent.state === "offline" ? t("linkedAgents.state.offline") : t("linkedAgents.state.ended"));
+  const stateText = (agent: LinkedAgent | LinkedServer) => (agent.state === "online" ? t("linkedAgents.state.online") : agent.state === "offline" ? t("linkedAgents.state.offline") : t("linkedAgents.state.ended"));
 
-  return (
+  return <>
+    <SettingsGroup label={t("linkedServers.title")} block="linked-servers">
+      <SettingsRows>
+        {servers === null && !loadError && <SettingsSkeletonRows />}
+        {loadError && <SettingsEmptyRow><span role="alert" className="text-danger">{t("linkedServers.loadFailed")}</span></SettingsEmptyRow>}
+        {servers?.length === 0 && <SettingsEmptyRow>{t("linkedServers.empty")}</SettingsEmptyRow>}
+        {servers?.map((server) => (
+          <SettingRow key={server.id} title={server.name} subtitle={server.noBots ? t("linkedServers.noBots") : undefined}>
+            <span className="text-[12px] leading-4 text-ink-secondary">{stateText(server)}</span>
+          </SettingRow>
+        ))}
+      </SettingsRows>
+    </SettingsGroup>
     <SettingsGroup label={t("linkedAgents.title")} block="linked-agents" description={t("linkedAgents.description")}
       actions={<button type="button" className="ui-button ui-button-sm" aria-expanded={open} data-linked-agent-open="" onClick={() => { setOpen(!open); setError(null); }}>
         {open ? t("common.close") : t("linkedAgents.add")}
@@ -208,5 +234,5 @@ export function LinkedAgentsSettings() {
         {notice && <SettingsEmptyRow><span role="status">{notice}</span></SettingsEmptyRow>}
       </SettingsRows>
     </SettingsGroup>
-  );
+  </>;
 }

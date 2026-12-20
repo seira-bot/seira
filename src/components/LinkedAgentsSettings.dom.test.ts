@@ -68,13 +68,28 @@ afterEach(async () => {
 });
 
 describe("the list", () => {
-  it("shows only A2A agents, with their state and address", async () => {
+  it("keeps Seira servers separate from A2A agents and their controls", async () => {
     await mount([seiraLink, agent(ID, "Partner agent", { outbound: { url: "https://agent.example/rpc", hasToken: true }, inbound: { urls: [] } })]);
     expect(host.textContent).toContain("Partner agent");
     expect(host.textContent).toContain("Online");
     expect(host.textContent).toContain("https://agent.example/rpc");
     expect(host.textContent).toContain("Can call this server");
-    expect(host.textContent).not.toContain("Other Seira");
+    const links = host.querySelector('[data-settings-block="linked-servers"]');
+    expect(links?.textContent).toContain("Other Seira");
+    expect(links?.textContent).toContain("Online");
+    expect(links?.textContent).toContain("This server cannot reach any bot here.");
+    expect(links?.textContent).not.toContain("Partner agent");
+    expect(links?.querySelector("button")).toBeNull();
+    expect(host.querySelector('[data-settings-block="linked-agents"]')?.textContent).not.toContain("Other Seira");
+    expect(fixture.api).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the state without listing shared bot IDs", async () => {
+    await mount([{ ...seiraLink, state: "offline", exposed: ["private-bot-id"] }]);
+    const links = host.querySelector('[data-settings-block="linked-servers"]');
+    expect(links?.textContent).toContain("Offline");
+    expect(links?.textContent).not.toContain("cannot reach");
+    expect(links?.innerHTML).not.toContain("private-bot-id");
   });
 
   it("says why an agent is offline", async () => {
@@ -85,12 +100,14 @@ describe("the list", () => {
 
   it("says so when the list is empty and when it cannot load", async () => {
     await mount([]);
+    expect(host.textContent).toContain("No linked servers yet.");
     expect(host.textContent).toContain("No linked agents yet.");
     await act(async () => root.unmount());
     root = createRoot(host);
     fixture.api.mockRejectedValueOnce(new Error("boom"));
     await act(async () => { root.render(createElement(LinkedAgentsSettings)); });
     await vi.waitFor(() => expect(host.textContent).toContain("Linked agents could not be loaded."));
+    expect(host.textContent).toContain("Linked servers could not be loaded.");
   });
 });
 
