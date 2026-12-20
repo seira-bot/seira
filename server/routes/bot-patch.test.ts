@@ -66,14 +66,15 @@ function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
     ...extra,
   } as unknown as BotPatchRouteDeps;
   const handler = createBotPatchRoutes(deps);
-  const patch = async (botId: string, body: Record<string, unknown>, as: { auth?: RequestAuth; headers?: Record<string, string> } = {}) => {
+  const patch = async (botId: string, body: Record<string, unknown>, as: { auth?: RequestAuth; headers?: Record<string, string>; chief?: boolean } = {}) => {
     const sent: Array<{ status: number; body: any }> = [];
+    const path = `/api/bots/${botId}${as.chief ? "/chief-of-staff" : ""}`;
     const out = await handler({
       req: { headers: as.headers ?? {} } as unknown as IncomingMessage,
       res: {} as ServerResponse,
-      url: new URL(`http://localhost/api/bots/${botId}`),
-      path: `/api/bots/${botId}`,
-      method: "PATCH",
+      url: new URL(path, "http://localhost"),
+      path,
+      method: as.chief ? "POST" : "PATCH",
       auth: as.auth ?? ({ kind: "loopback", scopes: ["admin"] } as RequestAuth),
       json: ((_res: ServerResponse, status: number, response: unknown) => {
         sent.push({ status, body: response });
@@ -569,6 +570,65 @@ describe("PATCH /api/bots/:id takes the paired-device limits from the pairing re
   const phone = (scopes = ["admin", "client"]) => session(scopes, { pairedDevice: true });
   const teamPhone = session(["client"], { email: "ada@example.com", membershipAuthority: "team", teamRole: "member", memberCheckedAt: 1 });
   const companionPhone = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" } as RequestAuth;
+
+  const chiefRequest = { auth: phone(), chief: true };
+  const chiefDeps = (agentsMcp: boolean): Partial<BotPatchRouteDeps> => ({
+    sessions: { isLive: () => true },
+    checkedModelSelection: () => ({ ok: true, selection: sonnet }),
+    registry: { get: () => ({ adapter: { capabilities: { agentsMcp } } }) } as unknown as BotPatchRouteDeps["registry"],
+  });
+
+  it("replaces only the Chief in the same scope and clears responsibilities on removal", async () => {
+    const { store, bot, patch } = fixture(chiefDeps(true));
+    const previous = store.createBot({ name: "Previous" });
+    const other = store.createBot({ name: "Other" });
+    store.patchBot(other.id, { section: "Design" });
+    store.setChiefOfStaff(other.id);
+    store.setChiefOfStaff(previous.id);
+    expect((await patch(bot.id, { chiefOfStaff: true }, chiefRequest)).status).toBe(200);
+    expect(store.bot(previous.id)?.chiefOfStaff).toBe(false);
+    expect(new Store(() => sonnet).bot(bot.id)?.chiefOfStaff).toBe(true);
+    store.patchBot(bot.id, { managedSections: ["Support"] });
+    expect((await patch(bot.id, { chiefOfStaff: false }, chiefRequest)).status).toBe(200);
+    const saved = new Store(() => sonnet);
+    expect(saved.bot(bot.id)?.chiefOfStaff).toBe(false);
+    expect(saved.bot(bot.id)?.managedSections ?? []).toEqual([]);
+    expect(saved.bot(other.id)?.chiefOfStaff).toBe(true);
+  });
+
+  it("refuses unpaired, non-admin, revoked, mixed and general edits", async () => {
+    const { bot, patch } = fixture({ sessions: { isLive: () => false } });
+    const body = { chiefOfStaff: true };
+    for (const auth of [phone(["client"]), session(["admin"]), teamPhone, companionPhone]) {
+      expect((await patch(bot.id, body, { auth, chief: true, headers: { "x-seira-companion": "1" } })).status).toBe(403);
+    }
+    expect((await patch(bot.id, body, { auth: phone() })).status).toBe(403);
+    expect((await patch(bot.id, body, chiefRequest)).status).toBe(401);
+    expect((await patch(bot.id, { ...body, section: "Other" }, chiefRequest)).status).toBe(400);
+    expect((await patch(bot.id, { chiefOfStaff: "true" }, chiefRequest)).status).toBe(400);
+  });
+
+  it("refuses missing and archived bots and models that cannot coordinate", async () => {
+    const { bot, patch, store } = fixture(chiefDeps(false));
+    const promote = { chiefOfStaff: true };
+    expect((await patch("missing", promote, chiefRequest)).status).toBe(404);
+    expect((await patch(bot.id, promote, chiefRequest)).status).toBe(400);
+    store.setChiefOfStaff(bot.id);
+    expect((await patch(bot.id, { chiefOfStaff: false }, chiefRequest)).status).toBe(200);
+    store.patchBot(bot.id, { hidden: true });
+    expect((await patch(bot.id, promote, chiefRequest)).status).toBe(409);
+    expect(store.bot(bot.id)?.chiefOfStaff).toBe(false);
+    store.patchBot(bot.id, { movedTo: { state: "moved", team: { id: "other", name: "Other" }, at: 1 } });
+    expect((await patch(bot.id, { chiefOfStaff: false }, chiefRequest)).status).toBe(409);
+  });
+
+  it("requires the selected model to be available before promotion", async () => {
+    const check = vi.fn(() => ({ ok: false as const, status: 400, error: "unavailable" }));
+    const { bot, patch, store } = fixture({ ...chiefDeps(true), checkedModelSelection: check });
+    expect((await patch(bot.id, { chiefOfStaff: true }, chiefRequest)).status).toBe(400);
+    expect(check).toHaveBeenCalledWith(bot.modelSelection, undefined, true);
+    expect(store.bot(bot.id)?.chiefOfStaff).toBeFalsy();
+  });
 
   it("holds a paired phone to the limits when it sends no companion header", async () => {
     const { store, bot, patch } = fixture({ levelOf: () => "edit" } as Partial<BotPatchRouteDeps>);

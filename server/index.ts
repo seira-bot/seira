@@ -540,7 +540,7 @@ import {
   acceptLegacyOrigins, publicUrlOrigin,
   ownerOrAdmin, resolveRequestAuth, type RequestAuth,
 } from "./request-auth.ts";
-import { cookieMaxAgeSeconds, formatPairingCode, pairingRequest, SessionRegistry, type SessionRecord } from "./sessions.ts"; import type { PairingErrorCode } from "../shared/pairing-code.ts"; import { canArchiveBotsFromPhone, fromPairedDevice } from "./routes/paired-device.ts";
+import { cookieMaxAgeSeconds, formatPairingCode, pairingRequest, SessionRegistry, type SessionRecord } from "./sessions.ts"; import type { PairingErrorCode } from "../shared/pairing-code.ts"; import { isPairedAdmin, fromPairedDevice } from "./routes/paired-device.ts";
 import { ThreadStarters } from "./thread-starters.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
 import { startPhoneRelay } from "./phone-relay.ts";
 import {
@@ -14637,7 +14637,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           kind: "hello",
           cursor: `${STREAM_ID}:${lastSeq}`,
           resumed,
-          ...(canArchiveBotsFromPhone(auth) ? { botArchiveRestore: true as const } : {}),
+          ...(isPairedAdmin(auth) ? { botArchiveRestore: true as const, botChiefOfStaff: true as const } : {}),
         } satisfies ServerFrame)}\n\n`,
       );
       if (resumed) {
