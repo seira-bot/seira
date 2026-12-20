@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { aliasTarget, inStorePackage, isOwnNode, ownNode, SERVER_ROOT, SPAWNED_PROXIES, STORE_ALIAS } from "./proxy-paths.ts";
+import { aliasTarget, inStorePackage, isOwnNode, ownNode, SERVER_ROOT, SPAWNED_PROXIES, STORE_ALIAS, windowsShortPath } from "./proxy-paths.ts";
 
 describe("local computer proxy runtime path", () => {
   it("resolves an existing TypeScript entry in development", () => {
@@ -116,6 +116,49 @@ describe("the program that runs Seira's scripts for an engine", () => {
     expect(isOwnNode(FAMILY_ALIAS, STORE_EXE, env)).toBe(true);
     expect(isOwnNode(GLOBAL_ALIAS, STORE_EXE, env)).toBe(false);
     expect(isOwnNode("C:\\Windows\\System32\\cmd.exe", STORE_EXE, env)).toBe(false);
+  });
+
+  describe("a profile folder with a space", () => {
+    const spacedEnv = { LOCALAPPDATA: "C:\\Users\\First Last\\AppData\\Local" };
+    const SPACED_ALIAS = "C:\\Users\\First Last\\AppData\\Local\\Microsoft\\WindowsApps\\PTGLOBALRAYAORISWIJAYA.Seira_abcdefghjk123\\seira-desktop.exe";
+    const SHORT_ALIAS = "C:\\Users\\FIRSTL~1\\AppData\\Local\\Microsoft\\WindowsApps\\PTGLOBALRAYAORISWIJAYA.Seira_abcdefghjk123\\seira-desktop.exe";
+    const leadsHere = (path: string) => (path === SPACED_ALIAS ? STORE_EXE : null);
+    const shortName = (path: string) => (path === spacedEnv.LOCALAPPDATA ? "C:\\Users\\FIRSTL~1\\AppData\\Local" : null);
+
+    it("shortens only the LOCALAPPDATA prefix, so an engine cannot split the command", () => {
+      const command = ownNode(STORE_EXE, spacedEnv, leadsHere, shortName);
+      expect(command).toBe(SHORT_ALIAS);
+      expect(command).not.toMatch(/\s/);
+    });
+
+    it("still checks the alias before it shortens it", () => {
+      expect(ownNode(STORE_EXE, spacedEnv, () => "C:\\Evil\\other.exe", shortName)).toBe(STORE_EXE);
+    });
+
+    it("keeps the long alias when Windows has no short name", () => {
+      expect(ownNode(STORE_EXE, spacedEnv, leadsHere, () => null)).toBe(SPACED_ALIAS);
+    });
+
+    it("keeps the long alias when the short form still has whitespace", () => {
+      expect(ownNode(STORE_EXE, spacedEnv, leadsHere, () => spacedEnv.LOCALAPPDATA)).toBe(SPACED_ALIAS);
+    });
+
+    it("asks for no short name when the alias has no whitespace", () => {
+      let asked = 0;
+      expect(ownNode(STORE_EXE, env, (path) => (path === FAMILY_ALIAS ? STORE_EXE : null), () => { asked += 1; return null; })).toBe(FAMILY_ALIAS);
+      expect(asked).toBe(0);
+    });
+
+    it("knows the short alias as its own command", () => {
+      expect(isOwnNode(SHORT_ALIAS, STORE_EXE, spacedEnv, shortName)).toBe(true);
+      expect(isOwnNode(SPACED_ALIAS, STORE_EXE, spacedEnv, shortName)).toBe(true);
+      expect(isOwnNode("C:\\Users\\OTHER~1\\AppData\\Local\\Microsoft\\WindowsApps\\PTGLOBALRAYAORISWIJAYA.Seira_abcdefghjk123\\seira-desktop.exe", STORE_EXE, spacedEnv, shortName)).toBe(false);
+    });
+
+    it("never starts cmd off Windows or for a path cmd would expand", () => {
+      expect(windowsShortPath("C:\\Users\\a%PATH%b")).toBeNull();
+      if (process.platform !== "win32") expect(windowsShortPath("C:\\Users\\First Last")).toBeNull();
+    });
   });
 
   it("tells a Store package's program or alias from any other program", () => {

@@ -1,4 +1,5 @@
 // Resolve spawned proxies only here: esbuild inlines modules into entry bundles, so a relative path must be anchored at the server root.
+import { spawnSync } from "node:child_process";
 import { existsSync, readlinkSync } from "node:fs";
 import { dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,16 +51,51 @@ function storeAlias(execPath: string, env: NodeJS.ProcessEnv): string | null {
   return folder && localAppData ? win32.join(localAppData, "Microsoft", "WindowsApps", `${folder[1]}_${folder[2]}`, STORE_ALIAS) : null;
 }
 
+const shortPaths = new Map<string, string | null>();
+
+/** The 8.3 short form of a Windows folder, or null when cmd cannot run. cmd prints the long path again when the drive has
+ * 8.3 names off. A failure is kept too, so a blocked cmd does not start again for each launch. */
+export function windowsShortPath(path: string): string | null {
+  if (process.platform !== "win32" || /["%!\r\n]/.test(path)) return null;
+  const known = shortPaths.get(path);
+  if (known !== undefined) return known;
+  const result = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"for %I in ("${path}") do @echo %~sI"`], {
+    encoding: "utf8", timeout: 5_000, windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "ignore"],
+  });
+  const output = result.status === 0 ? result.stdout.trim() : "";
+  const short = output && !output.includes("\n") ? output : null;
+  shortPaths.set(path, short);
+  return short;
+}
+
+/** Claude Code CLI (2.1.346 to 2.1.352) splits an MCP server command at a space on Windows, so
+ * a profile folder whose name has a space breaks every local stdio server. Without a short name the long alias stays. */
+function spacelessAlias(alias: string, env: NodeJS.ProcessEnv, shorten: (path: string) => string | null): string {
+  const localAppData = env.LOCALAPPDATA;
+  if (!/\s/.test(alias) || !localAppData || !alias.toLowerCase().startsWith(localAppData.toLowerCase())) return alias;
+  const short = shorten(localAppData);
+  if (!short || /\s/.test(short)) return alias;
+  const command = short + alias.slice(localAppData.length);
+  return /\s/.test(command) ? alias : command;
+}
+
 /** The program that runs Seira's scripts for another program, such as an agent engine. On Windows 10 a program outside a
  * Microsoft Store package cannot start the package's executable by its full path under WindowsApps (ERROR_ACCESS_DENIED,
  * which Node and Bun report as EPERM). The app execution alias starts it from anywhere. Windows keeps the alias of each
  * package in a folder named after its package family, also when the person turns the alias off in Settings.
  * Security: the user can write to that folder, so the alias is used only when it leads to this executable. Each call reads
  * the alias again; call it for each launch configuration and never keep the result. */
-export function ownNode(execPath: string = process.execPath, env: NodeJS.ProcessEnv = process.env, target: (path: string) => string | null = aliasTarget): string {
+export function ownNode(
+  execPath: string = process.execPath,
+  env: NodeJS.ProcessEnv = process.env,
+  target: (path: string) => string | null = aliasTarget,
+  shorten: (path: string) => string | null = windowsShortPath,
+): string {
   const alias = storeAlias(execPath, env);
   const leadsTo = alias && target(alias);
-  return alias && leadsTo && win32.normalize(leadsTo).toLowerCase() === win32.normalize(execPath).toLowerCase() ? alias : execPath;
+  return alias && leadsTo && win32.normalize(leadsTo).toLowerCase() === win32.normalize(execPath).toLowerCase()
+    ? spacelessAlias(alias, env, shorten)
+    : execPath;
 }
 
 /** Whether a program is the executable or the app execution alias of Seira's own Microsoft Store package. A program of
@@ -69,6 +105,13 @@ export function inStorePackage(command: string): boolean {
 }
 
 /** A command that runs one of Seira's scripts. */
-export function isOwnNode(command: string, execPath: string = process.execPath, env: NodeJS.ProcessEnv = process.env): boolean {
-  return command === execPath || command === storeAlias(execPath, env);
+export function isOwnNode(
+  command: string,
+  execPath: string = process.execPath,
+  env: NodeJS.ProcessEnv = process.env,
+  shorten: (path: string) => string | null = windowsShortPath,
+): boolean {
+  if (command === execPath) return true;
+  const alias = storeAlias(execPath, env);
+  return alias !== null && (command === alias || command === spacelessAlias(alias, env, shorten));
 }
