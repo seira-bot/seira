@@ -1,3 +1,4 @@
+import type { ApprovalMode } from "../shared/approval-mode.ts";
 import { homeProgramsDistrusted, serverMayRunFrom } from "./bot-box/program-trust.ts";
 import { findCliCandidates, runnableFile, userHome } from "./env-path.ts";
 
@@ -34,4 +35,11 @@ export function githubGitLogin(origin: string, find: () => string[] = () => find
   const env: NodeJS.ProcessEnv = { SEIRA_GH: gh, SEIRA_GH_HOME: userHome(source), GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" };
   for (const key of GH_ENV) if (source[key]) env[key] = source[key];
   return { git: ["-c", `credential.https://github.com.helper=!HOME="$SEIRA_GH_HOME" "$SEIRA_GH" auth git-credential`], env };
+}
+
+/** Security: the server signs in to GitHub for a bot's task folder only at a level where the bot runs commands without
+ * asking you (Approve for me, Full access). Ask and Auto-accept edits ask before each command, and Custom is the person's
+ * own rules, which the server cannot read, so all three get none. */
+export function levelMayUseGithubSignIn(level: ApprovalMode): boolean {
+  return level === "auto" || level === "full";
 }

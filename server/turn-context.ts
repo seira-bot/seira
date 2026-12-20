@@ -1,12 +1,14 @@
 import type { DriverKind, RuntimeEvent } from "./contracts.ts";
 import { replaysTranscriptNatively } from "./runtime/capabilities.ts";
 import type { Store } from "./store.ts";
+import { recordEngineSession } from "./engine-sessions.ts";
 
 export function recordProviderSession(store: Store, botId: string, event: RuntimeEvent): void {
   const { providerInstanceId, threadId } = event;
   if (!providerInstanceId) return;
   if (event.type === "session.started" && event.sessionId) {
     store.setResumeCursor(botId, providerInstanceId, event.sessionId, threadId);
+    recordEngineSession(botId, event);
   } else if (event.type === "runtime.error" && event.invalidatedSessionId) {
     const task = store.taskByThread(botId, threadId);
     if (task?.resumeCursors[providerInstanceId] !== event.invalidatedSessionId) return;

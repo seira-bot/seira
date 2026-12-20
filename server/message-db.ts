@@ -9,7 +9,7 @@ import { peerProvenanceAuthor, type WorkOrigin } from "./peer-provenance.ts";
 import type { ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { Message } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
-import { ensureMemoryIndex } from "./message-db-memory-index.ts";
+import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { ensureEngineSessions } from "./message-db-engine-sessions.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
 import { attachmentCarried, attentionSelect } from "./message-db-attention.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts";
@@ -113,7 +113,7 @@ function open(): DatabaseSync {
   const notificationColumns = db.prepare("PRAGMA table_info(notification_log)").all() as Array<{ name: string }>;
   for (const added of ["for_person", "read_by", "request_id"]) if (!notificationColumns.some((column) => column.name === added)) db.exec(`ALTER TABLE notification_log ADD COLUMN ${added} TEXT`);
   ensureRecallIndex(db);
-  ensureMemoryIndex(db);
+  ensureMemoryIndex(db); ensureEngineSessions(db);
   return db;
 }
 

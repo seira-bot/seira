@@ -8,6 +8,8 @@ import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { Store, type Message } from "./store.ts";
 import { needsYouNow, todayReport, type TodaySources, type TodayViewer } from "./today.ts";
+import { boardView, type BoardSources } from "./board.ts";
+import type { Todo } from "../shared/todo.ts";
 
 const MIDNIGHT = new Date(2026, 9, 17).getTime();
 const NOW = new Date(2026, 9, 17, 15, 0).getTime();
@@ -331,5 +333,49 @@ describe("needs you", () => {
     expect(member.needsYou.map((item) => item.kind)).toEqual(["question", "question", "question"]);
     w.fail(w.atlas.threadId, NOW - 8 * 24 * HOUR, TRIAL_CREDIT_REFUSED.ended);
     expect(kinds(todayReport(w.sources(), ADMIN, NOW - HOUR, NOW).needsYou)).toContainEqual(["out-of-credit", "used_up"]);
+  });
+});
+
+describe("failed work in needs you", () => {
+  type Handoff = ReturnType<NonNullable<TodaySources["handoffs"]>>[number];
+  const handoff = (botId: string, threadId: string, extra: Partial<Handoff> = {}): Handoff => ({
+    id: "h1", parentId: "h0", botId, threadId, text: "Draft the launch post\nUse the pricing page.", createdAt: at(10), startedAt: at(10, 5),
+    status: "failed", result: "", outcomeDetail: "The pricing page did not load", mode: "work", ...extra,
+  });
+  const failedRun = (botId: string, threadId: string, extra: Partial<Run> = {}): Run => ({
+    id: "run-1", routineId: "r-1", routineName: "Weekly report", botId, status: "failed", manual: false, threadId,
+    scheduledFor: at(9), startedAt: at(9), finishedAt: at(9, 10), error: "Sheet not found", ...extra,
+  });
+
+  it("lists one item for a failed hand-off and one for a failed routine run", () => {
+    const w = world();
+    const task = w.store.createTask(w.pepper.id, "Launch post", false)!;
+    const report = w.store.createTask(w.atlas.id, "Weekly report", false)!;
+    const handoffs: Handoff[] = [handoff(w.pepper.id, task.threadId), handoff(w.atlas.id, w.atlas.threadId, { id: "h0", parentId: undefined, status: "source" })];
+    w.runs.push(failedRun(w.atlas.id, report.threadId), failedRun(w.atlas.id, report.threadId, { id: "run-0", status: "completed", error: undefined }));
+    expect(needsYouNow({ ...w.sources(), handoffs: () => handoffs }, ADMIN, NOW)).toEqual([
+      { kind: "failed-handoff", id: "handoff:h1", at: at(10, 5), botId: w.pepper.id, threadId: task.threadId, text: "Draft the launch post", error: "The pricing page did not load" },
+      { kind: "failed-run", id: "routine:run-1", at: at(9, 10), botId: w.atlas.id, routineId: "r-1", threadId: report.threadId, text: "Weekly report", error: "Sheet not found" },
+    ]);
+  });
+
+  it("drops one moved to Done, one older than a week, and one the viewer may not see", () => {
+    const w = world();
+    const task = w.store.createTask(w.pepper.id, "Launch post", false)!;
+    w.runs.push(failedRun(w.atlas.id, w.atlas.threadId), failedRun(w.atlas.id, w.atlas.threadId, { id: "run-old", finishedAt: NOW - 8 * 24 * HOUR }));
+    const sources = { ...w.sources(), handoffs: () => [handoff(w.pepper.id, task.threadId)] };
+    expect(needsYouNow({ ...sources, closed: (id: string) => (id === "handoff:h1" ? { at: at(11), by: { kind: "person" as const, name: "Ana" } } : undefined) }, ADMIN, NOW)
+      .map((item) => item.id)).toEqual(["routine:run-1"]);
+    expect(needsYouNow(sources, { ...ADMIN, admin: false, thread: (threadId) => threadId !== task.threadId, run: () => false }, NOW)).toEqual([]);
+  });
+
+  it("leaves out a to-do with no bot, though the Board lists it under Needs you", () => {
+    const w = world();
+    const todo = { id: "t1", title: "Plan the offsite", status: "open", start: { kind: "free" }, rank: 1, madeBy: { kind: "person", name: "R" },
+      attempts: 0, depth: 0, createdAt: at(9), updatedAt: at(9) } as unknown as Todo;
+    const board: BoardSources = { handoffs: () => [], threads: [], runs: () => w.runs, todos: () => ({ todos: [todo], picker: null }) };
+    const everyone = { thread: () => true, bot: () => true, audience: () => true, routine: () => true };
+    expect(boardView(board, everyone, NOW).cards).toEqual([expect.objectContaining({ column: "needs-you", state: "unassigned", todoId: "t1" })]);
+    expect(needsYouNow({ ...w.sources(), handoffs: board.handoffs }, ADMIN, NOW)).toEqual([]);
   });
 });

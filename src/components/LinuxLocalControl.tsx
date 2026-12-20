@@ -7,23 +7,36 @@ import {
   MonitorCog,
   Power,
   RotateCcw,
+  SquareTerminal,
 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
+import { OMARCHY_CUA_SETUP, OMARCHY_DOCS_URL } from "./omarchy-cua-setup";
 
 const LINUX_GUIDE_URL =
   "https://github.com/seira-bot/seira/blob/main/docs/linux-desktop.md#enable-local-control";
-const OMARCHY_DOCS_URL =
-  "https://github.com/seira-bot/seira/blob/main/docs/linux-desktop.md#omarchy-hyprland-experimental";
-const CUA_OMARCHY_GUIDE_URL = "https://cua.ai/docs/cua-sdk/guides/omarchy";
+
+type SetupNote = "computer.linux.setupOpened" | "computer.linux.setupCopied" | "computer.linux.setupCopyFailed";
+
+/** Copies the setup and opens a blank terminal to paste it into; the person reads and runs it there. */
+async function handOffSetup(): Promise<SetupNote> {
+  const ogb = window.ogb;
+  try {
+    if (ogb?.openInstallTerminal) return (await ogb.openInstallTerminal(OMARCHY_CUA_SETUP)) ? "computer.linux.setupOpened" : "computer.linux.setupCopied";
+    if (ogb?.copyText && (await ogb.copyText(OMARCHY_CUA_SETUP))) return "computer.linux.setupCopied";
+  } catch {}
+  return "computer.linux.setupCopyFailed";
+}
 
 export function LinuxLocalControl() {
   const { capabilities } = useDesktopCapabilities();
   const local = capabilities.localComputer;
   const [pending, setPending] = useState<"enable" | "disable" | "retry" | null>(null);
   const [error, setError] = useState<string | { key: "computer.linux.stopFailed" } | null>(null);
+  const [setupNote, setSetupNote] = useState<SetupNote | null>(null);
+  const [showSetup, setShowSetup] = useState(false);
 
   if (capabilities.host.platform !== "linux") return null;
   const busy = pending !== null || local.status === "checking" || local.status === "starting";
@@ -113,11 +126,29 @@ export function LinuxLocalControl() {
           </div>
           <button
             type="button"
-            onClick={() => window.open(CUA_OMARCHY_GUIDE_URL, "_blank", "noopener,noreferrer")}
-            className="mt-2 flex items-center gap-1.5 text-[12px] font-medium text-accent hover:underline"
+            onClick={() => void handOffSetup().then((note) => { setSetupNote(note); if (note === "computer.linux.setupCopyFailed") setShowSetup(true); })}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-accent py-2 text-[13px] font-medium text-white hover:opacity-90"
+            data-omarchy-setup
           >
-            {t("computer.linux.omarchyGuide")} <ExternalLink size={11} />
+            <SquareTerminal size={14} />
+            {t("computer.linux.setupInTerminal")}
           </button>
+          {setupNote && (
+            <div className="mt-2 text-[12px] leading-relaxed text-ink" aria-live="polite">{t(setupNote)}</div>
+          )}
+          <button
+            type="button"
+            aria-expanded={showSetup}
+            onClick={() => setShowSetup((open) => !open)}
+            className="mt-2 text-[12px] font-medium text-accent hover:underline"
+          >
+            {t(showSetup ? "computer.linux.setupHide" : "computer.linux.setupShow")}
+          </button>
+          {showSetup && (
+            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre rounded-md bg-panel p-2 font-mono text-[10px] leading-relaxed text-ink-secondary select-text">
+              {OMARCHY_CUA_SETUP}
+            </pre>
+          )}
         </div>
       ) : !local.enabled ? (
         <div className="mt-3 rounded-lg border border-warning/20 bg-warning/5 p-3">

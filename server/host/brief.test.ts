@@ -80,6 +80,17 @@ describe("the brief", () => {
     expect(s.shown()).not.toContain("Before midnight");
   });
 
+  it("names a failed hand-off, and leaves a failed run to the routine rows so it shows once", async () => {
+    const s = setup({ needsYou: [
+      { kind: "failed-handoff", id: "handoff:h1", at: 0, botId: "b1", threadId: "t1", text: "Draft the launch post", error: "The pricing page did not load" },
+      { kind: "failed-run", id: "routine:run-1", at: 0, botId: "b1", routineId: "r1", text: "Weekly report", error: "Sheet not found" },
+    ] });
+    await s.brief.active("desktop", "UTC", "en");
+    expect(s.shown()).toContain(ENGLISH_BRIEF.failed("Draft the launch post"));
+    expect(s.shown()).toContain("The pricing page did not load");
+    expect(s.shown()).not.toContain("Weekly report");
+  });
+
   it("counts only the emails it leaves out, and still says how many new ones wait", () => {
     const emails = Array.from({ length: 8 }, (_, at) => ({ messageId: `m${at}`, threadId: `t${at}`, from: `Sender ${at} <s${at}@x.test>`, subject: `Subject ${at}`, needsReply: false }));
     const shown = JSON.stringify(briefCard({ now: Date.parse("2026-10-22T08:00:00Z"), timeZone: "UTC", intro: false, needs: [], meetings: null, emails, waiting: 3, routines: [] }).card);

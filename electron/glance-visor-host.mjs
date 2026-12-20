@@ -7,12 +7,18 @@ export const HOST_ACT_WAIT_MS = 10_000;
 export const HOST_LINE_LIMIT = 4 * 1024 * 1024;
 
 /**
+ * Hyprland and Sway tile a plain XWayland window and float a splash window. GNOME and KDE keep a plain window where it
+ * asks to be, while Mutter may move a splash window to the centre, so they keep the plain type.
+ */
+export const visorX11Type = (env) => (env.HYPRLAND_INSTANCE_SIGNATURE || env.SWAYSOCK ? "splash" : null);
+
+/**
  * Runs in the helper process that the main process starts with `--ozone-platform=x11`.
  * It reads one JSON command per line from `input` and writes one JSON event per line to `output`.
  * The main process chooses the settings folder that the flag names, and every helper start reuses it.
  * It opens no port and loads only the page of `createGlanceWindow`. Every check of an action stays in the main process.
  */
-export function runGlanceVisorHost({ app, BrowserWindow, ipcMain, screen, input = process.stdin, output = process.stdout, argv = process.argv, createVisor = createGlanceWindow, setTimer = setTimeout, clearTimer = clearTimeout }) {
+export function runGlanceVisorHost({ app, BrowserWindow, ipcMain, screen, input = process.stdin, output = process.stdout, argv = process.argv, env = process.env, createVisor = createGlanceWindow, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const flag = argv.find((entry) => entry.startsWith(`${VISOR_FLAG}=`));
   const folder = flag ? flag.slice(VISOR_FLAG.length + 1) : "";
   if (!folder || !isAbsolute(folder)) {
@@ -81,7 +87,7 @@ export function runGlanceVisorHost({ app, BrowserWindow, ipcMain, screen, input 
   input.on("close", finish);
 
   return Promise.resolve(app.whenReady()).then(() => {
-    visor = createVisor({ BrowserWindow, screen, platform: "linux" });
+    visor = createVisor({ BrowserWindow, screen, platform: "linux", x11Type: visorX11Type(env) });
     send({ t: "ready" });
   });
 }

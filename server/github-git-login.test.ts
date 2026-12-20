@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { distrustHomePrograms, distrustLimitedBoxFolders } from "./bot-box/program-trust.ts";
-import { githubGitLogin } from "./github-git-login.ts";
+import { githubGitLogin, levelMayUseGithubSignIn } from "./github-git-login.ts";
 
 const ORIGIN = "https://github.com/owner/private.git";
 let base: string, gh: string;
@@ -67,5 +67,24 @@ describe("githubGitLogin", () => {
     });
     expect(fill("github.com")).toContain(`username=user-of-${join(base, "home")}\npassword=from-gh\n`);
     expect(() => fill("example.com")).toThrow();
+  });
+});
+
+describe("levelMayUseGithubSignIn", () => {
+  it.each(["ask", "edits", "custom"] as const)("gives no sign-in to a bot that asks before commands (%s)", (level) => {
+    expect(levelMayUseGithubSignIn(level)).toBe(false);
+  });
+
+  it.each(["auto", "full"] as const)("keeps the sign-in for a bot that runs commands without asking (%s)", (level) => {
+    expect(levelMayUseGithubSignIn(level)).toBe(true);
+  });
+
+  it("is checked against the conversation's own level for both the prune check and the restore", () => {
+    const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+    const start = source.indexOf("function mayUseGithubSignIn(");
+    expect(start).toBeGreaterThan(0);
+    expect(source.slice(start, source.indexOf("\n}\n", start))).toMatch(/levelMayUseGithubSignIn\(approvalModeForTurn\(bot, false, threadId\)\)/);
+    expect(source).toMatch(/restorePrunedClones\([^;]*publicHttpsOrigin\(\{ signIn: mayUseGithubSignIn\(bot\.id, threadId\) \}\)/);
+    expect(source).toMatch(/startWorkspacePrune\(\{[\s\S]*?signIn: mayUseGithubSignIn\(botId, threadId\)/);
   });
 });

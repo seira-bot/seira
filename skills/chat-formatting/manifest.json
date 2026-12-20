@@ -1,0 +1,33 @@
+{
+  "id": "chat-formatting",
+  "name": "Chat Formatting",
+  "version": "0.1.0",
+  "description": "Which formatting Seira chat shows, and what to write instead of the rest.",
+  "defaultEnabled": true,
+  "triggerTerms": [
+    "markdown",
+    "mrkdwn",
+    "formatting",
+    "format the reply",
+    "format your reply",
+    "format the answer",
+    "format your answer",
+    "format the message",
+    "format your message",
+    "format it as",
+    "bold",
+    "italic",
+    "strikethrough",
+    "strike through",
+    "bullet point",
+    "bullet list",
+    "bulleted list",
+    "numbered list",
+    "code block",
+    "headings",
+    "as a table",
+    "in a table",
+    "spoiler"
+  ],
+  "requiredCapabilities": []
+}

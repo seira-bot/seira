@@ -288,7 +288,9 @@ Chat, Cloud desktops, the Private desktop, and the screen preview work on them. 
 
 ### Glance on tiling Wayland compositors
 
-On Wayland, Glance runs in a small helper window on XWayland so it can stay on top. Tiling compositors such as
+On Wayland, Glance runs in a small helper window on XWayland so it can stay on top. On Hyprland and Sway the
+helper window is an X11 splash window, so the compositor floats it without a border instead of tiling it (a tiled
+visor would stretch across the screen and blur the windows behind it). Tiling compositors such as
 Hyprland and Sway do not tell XWayland where a top panel (Waybar and similar) sits, so Seira asks the compositor
 for the panel's height when the visor opens and each time it appears again:
 
@@ -368,7 +370,12 @@ Support is experimental, like the plugin itself, which Omarchy leaves off by def
 3. Check it: `hyprctl -j cua:status` should report `"state":"input_v3_candidate"`, `"configured":true`, and an input
    transport that is ready.
 4. In Seira, open **Local control**, choose **Enable local control (Beta)**, wait for **Ready**, then assign a bot
-   to **This computer**. Until the plugin is on, the card says how to turn it on, and **Try again** checks again.
+   to **This computer**. Until the plugin is on, the card offers **Set it up in a terminal**: it copies a short setup,
+   shown in full under **Show what it runs**, and opens a terminal to paste it into. The setup does steps 2 and 3 for
+   you: it installs both packages with `pacman` (your password is asked in the terminal), adds the plugin to
+   `~/.config/hypr/hyprland.lua` or, without one, `~/.config/hypr/hyprland.conf` once, reloads Hyprland and prints the
+   plugin's status. If no repository on your machine has `cua-hyprland-plugin`, it stops and says so. Then choose
+   **Try again**.
 
 How Seira decides:
 
