@@ -54,7 +54,13 @@ function readAddress() {
   return { link: threadLinkFromSearch(window.location.search) };
 }
 
-export function useThreadLocation(state: AppState, dispatch: (action: Action) => void, threadsShown: boolean, narrow = false) {
+export function useThreadLocation(
+  state: AppState,
+  dispatch: (action: Action) => void,
+  threadsShown: boolean,
+  narrow = false,
+  lists: Pick<AppState, "bots" | "groups"> = state,
+) {
   const [pane, setPane] = useState(readPane);
   const openChat = useCallback(() => setPane("chat"), []);
   const [address, setAddress] = useState<ReturnType<typeof readAddress> | null>(readAddress);
@@ -149,11 +155,15 @@ export function useThreadLocation(state: AppState, dispatch: (action: Action) =>
     traversing.current = true;
     window.history[direction]();
   }, []);
+  const threadOwner = narrow && pane === "threads"
+    ? lists.groups.find((group) => group.id === id) ?? lists.bots.find((bot) => bot.id === id)
+    : undefined;
+  const visiblePane: Pane = narrow && pane === "threads" && !threadOwner ? "owners" : pane;
   return useMemo(() => ({
-    pane, openChat,
+    pane: visiblePane, threadOwner, openChat,
     canGoBack,
     canGoForward,
     back: () => traverse("back"),
     forward: () => traverse("forward"),
-  }), [canGoBack, canGoForward, traverse, pane, openChat]);
+  }), [canGoBack, canGoForward, traverse, visiblePane, threadOwner, openChat]);
 }

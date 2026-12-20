@@ -223,7 +223,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const teamWelcomeOn = teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && state.activeView === "chat";
   const panelOwner = panelLayout && !firstRun && !teamWelcomeOn && !chiefStep && !(!remoteClient && localVmWorkspaceBotId) ? group ?? bot : undefined;
   const narrowPanel = !sidebarInline && Boolean(panelOwner);
-  const threadHistory = useThreadLocation(state, dispatch, showThreads, narrowPanel);
+  const threadHistory = useThreadLocation(state, dispatch, showThreads, narrowPanel, sideLists);
+  const { threadOwner } = threadHistory;
   const pane = narrowPanel ? threadHistory.pane : null;
   const ownersOpen = pane === "owners" || (!pane && drawerOpen);
   useEffect(() => {
@@ -412,8 +413,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         onClose={pane ? threadHistory.openChat : closeDrawer}
       />}
       {panelOwner && !pane && (threadListHidden ? <ThreadListRail /> : <ThreadListPane key={panelOwner.id} owner={panelOwner} />)}
-      {pane === "threads" && panelOwner ? (
-        <ThreadListPane key={panelOwner.id} owner={panelOwner} onBack={threadHistory.back} onOpen={threadHistory.openChat} />
+      {pane === "threads" && threadOwner ? (
+        <ThreadListPane key={threadOwner.id} owner={threadOwner} onBack={threadHistory.back} onOpen={threadHistory.openChat} />
       ) : pane === "owners" ? null : state.activeView === "team-map" ? (
         <TeamMapPage />
       ) : state.activeView === "files" ? (

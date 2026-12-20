@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, openBot, openBotThread, openThread, reducer, type Action, type AppState, type Bot, type Group } from "@/state/store";
 import { openChatLink } from "@/components/ThreadRefs";
 import { SidebarThreadHistory } from "@/components/SidebarThreadHistory";
+import { botForSide } from "@/state/team-side";
+import { panelStatusCounts, panelThreads } from "@/lib/panel-threads";
 import { useThreadLocation } from "./use-thread-location";
 
 const scout: Bot = {
@@ -37,12 +39,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function mount(threadsShown: boolean, start = ready, narrow = false) {
+async function mount(threadsShown: boolean, start = ready, narrow = false, lists?: Pick<AppState, "bots" | "groups">) {
   function Chat() {
     const [state, update] = useReducer(reducer, start);
     dispatch = update;
     current = state;
-    controls = useThreadLocation(state, update, threadsShown, narrow);
+    controls = useThreadLocation(state, update, threadsShown, narrow, lists);
     return createElement(SidebarThreadHistory, { controls, compact: false });
   }
   host = document.createElement("div");
@@ -204,6 +206,30 @@ it("uses the visible buttons to revisit a room and a bot, including after reload
 });
 
 describe("Narrow Panel history", () => {
+  it.each(["me", "team"] as const)("shows only the %s titles and counts after Back", async (side) => {
+    const bot: Bot = { ...scout, yourAccess: "chat", tasks: [
+      { threadId: "scout-main", title: "Shared report", createdAt: 1, sharedChat: true, busy: true },
+      { threadId: "notes", title: "Private notes", createdAt: 2, private: true, activity: "waiting-on-you" },
+    ] };
+    const bots = [writer, botForSide(bot, side)];
+    await mount(true, { ...ready, bots: [bot, writer] }, true, { bots, groups: [] });
+    await act(async () => controls.openChat());
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    const owner = controls.threadOwner;
+    if (!owner) throw new Error("Missing thread list");
+    expect(panelThreads(owner, bots).map((row) => row.title)).toEqual([side === "me" ? "Private notes" : "Shared report"]);
+    expect(panelStatusCounts(owner, bots)).toEqual({ running: Number(side === "team"), waiting: Number(side === "me"), failed: 0 });
+  });
+
+  it("returns to the owner list when the selected room is absent on this side", async () => {
+    await mount(true, { ...ready, selectedId: room.id }, true, { bots: [scout], groups: [] });
+    await act(async () => controls.openChat());
+    await traverse("back");
+    expect(controls.pane).toBe("owners");
+    expect(controls.threadOwner).toBeUndefined();
+  });
+
   it("puts the owner and thread lists behind a chat and restores them after reload", async () => {
     await mount(true, ready, true);
     expect(controls.pane).toBe("owners");
