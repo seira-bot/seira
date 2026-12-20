@@ -3,9 +3,9 @@ import { roomThreadQueue, roomThreadSpeakerId, roomThreadWorking } from "@/lib/r
 import { localizedTaskTitle } from "@/lib/task-title";
 import { t } from "@/lib/i18n";
 import { cachedRecentMessages } from "@/lib/thread-recent-messages";
-import { panelSection, threadStatus, type PanelSection, type ThreadStatus } from "@/lib/thread-status";
+import { needsYou, panelSection, threadStatus, type PanelSection, type ThreadStatus } from "@/lib/thread-status";
 import { visibleMessages } from "@/state/snapshot-navigation";
-import { currentTaskBot, type AppState, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
+import { currentTaskBot, type AppState, type Bot, type Group, type InstanceInfo, type Message, type ThreadTarget } from "@/state/store";
 import { threadRecency } from "@/components/SidebarThreadRow";
 import { groupPreview, lastLine, lastPreviewable } from "@/components/sidebar-preview";
 import { isSnoozed } from "../../shared/wire";
@@ -116,6 +116,24 @@ export function panelThreadPreview(owner: Bot | Group, threadId: string, message
   const text = lastLine(currentTaskBot(owner, threadId), [...messages], instances, false);
   if (!text) return "";
   return lastPreviewable(messages)?.role === "user" ? t("sidebar.preview.you", { text }) : `${owner.name}: ${text}`;
+}
+
+/** What Panel mode's Activity and Recent lists show, across visible bots and rooms. */
+export function panelActivity(bots: readonly Bot[], groups: readonly Group[], opened: readonly ThreadTarget[], context: Omit<PanelThreadContext, "bots"> = {}) {
+  const owners = [...bots.filter((bot) => !bot.hidden), ...groups];
+  const rows = owners.flatMap((owner) =>
+    panelThreads(owner, { ...context, bots }).map((row) => ({ ...row, botId: owner.id, ownerName: owner.name })),
+  );
+  // Filter by status, not by section: a pinned thread that waits on you still needs you. Archived and snoozed threads stay out.
+  const activity = rows
+    .filter((row) => needsYou(row.status) && row.section !== "archived" && row.section !== "snoozed")
+    .sort((a, b) => b.at - a.at);
+  // Recent history is already unique by owner and thread, so each target matches at most one row.
+  const recent = opened.flatMap(({ botId, threadId }) => {
+    const match = rows.find((row) => row.botId === botId && row.threadId === threadId);
+    return match && match.section !== "archived" && match.status !== "closed" ? [match] : [];
+  });
+  return { activity, recent };
 }
 
 /** How many of a bot's or room's listed threads run, wait on you or failed: the counts pane 1 shows. */

@@ -17,6 +17,7 @@ vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? nul
   removeItem: (key: string) => void stored.delete(key) });
 const { setInterfaceMode } = await import("@/lib/interface-mode");
 const { Sidebar } = await import("./Sidebar");
+const { panelActivity } = await import("@/lib/panel-threads");
 const { ThreadListPane } = await import("./ThreadListPane");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { LAST_THREAD_KEY } = await import("@/lib/last-thread");
@@ -75,6 +76,29 @@ beforeEach(() => {
   dispatch.mockClear();
   stored.delete(LAST_THREAD_KEY);
   setInterfaceMode("panel");
+});
+
+describe("Panel activity", () => {
+  it("lists only waiting and failed threads across visible owners, newest first", () => {
+    const room = { ...launch, messages: [{ kind: "activity", tool: { ok: false } }] } as unknown as Group;
+    const hidden = { ...atlas, id: "hidden", hidden: true };
+    const { activity } = panelActivity([atlas, hidden], [room], []);
+    expect(activity).toMatchObject([
+      { botId: "room-1", ownerName: "Launch", threadId: "r-main", status: "failed" },
+      { botId: "atlas", ownerName: "Atlas", threadId: "a-ask", status: "waiting" },
+    ]);
+  });
+
+  it("keeps read threads in opening order and skips missing or unlisted targets", () => {
+    const { recent } = panelActivity([atlas], [launch], [
+      { botId: "room-1", threadId: "r-plan" },
+      { botId: "atlas", threadId: "a-gone" },
+      { botId: "atlas", threadId: "a-routine" },
+      { botId: "room-1", threadId: "a-main" },
+      { botId: "atlas", threadId: "a-main" },
+    ]);
+    expect(recent.map((row) => row.threadId)).toEqual(["r-plan", "a-main"]);
+  });
 });
 
 describe("Panel mode panes", () => {
