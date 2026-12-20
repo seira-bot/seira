@@ -26,7 +26,7 @@ import { lastChangeRequestUrl } from "../shared/thread-link.ts";
 import { REMOVED_COMPUTER_DRIVER, type ComputerEngineMove } from "./computer-engine-removal.ts";
 import type { TeamSetupRequest, TeamSetupResult } from "../shared/team-setup.ts";
 import type { GroupGoalRunCardData } from "../shared/group-goal-run.ts";
-import { resolveMentions, tagsWholeRoom } from "../shared/room-mentions.ts";
+import { resolveMentions, resolveRoomMentions } from "../shared/room-mentions.ts";
 import type { HandedState } from "./delta-context.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
 import type {
@@ -222,16 +222,16 @@ export function normalizeGroupDefaultResponder(
   return { kind: "member", botId: memberIds[0] };
 }
 
-export function roomResponders<T extends { id: string; name: string; hidden?: boolean }>(
+export function roomResponders<T extends { id: string; name: string; section?: string; hidden?: boolean }>(
   text: string,
   members: T[],
   defaultResponder: GroupDefaultResponder,
   picked: readonly string[] = [],
 ): T[] {
   const available = members.filter((member) => !member.hidden);
-  if (tagsWholeRoom(text, available.map(({ name }) => name))) return available;
-  const { bots, ambiguous } = resolveMentions(text, available, picked);
-  const mentioned = bots.filter((bot) => !ambiguous.some((sharing) => sharing.includes(bot)));
+  const { bots, ambiguous, departmentMembers, wholeRoom } = resolveRoomMentions(text, available, picked);
+  if (wholeRoom) return available;
+  const mentioned = [...new Set([...bots.filter((bot) => !ambiguous.some((sharing) => sharing.includes(bot))), ...departmentMembers])];
   if (mentioned.length) return mentioned;
   if (defaultResponder.kind === "everyone") return available;
   if (defaultResponder.kind === "member") {

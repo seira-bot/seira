@@ -15,20 +15,24 @@ import type { MenuMotion } from "./MenuMotion";
 import { PersonFace } from "./TeamOwner";
 import { ServiceIcon } from "./ServiceIcon";
 import { DEVS_TAG } from "../../shared/devs-mention";
-import { roomTagAt } from "../../shared/room-mentions";
+import { roomDepartments, roomTagAt } from "../../shared/room-mentions";
 
 /** A connected app or an MCP server the bot of a direct chat can use. Tagging one only inserts its name. */
 export type MentionTool = { kind: "app" | "mcp"; slug: string; logo?: string | null; domain?: string | null; blurb?: string };
 
 /** One row of the @ list: a bot, a tool of that bot, a teammate on a Team Cloud, a whole team, everyone, or the Seira team (@devs). */
-export type MentionChoice = { id: string; name: string; bot?: Bot; tool?: MentionTool; person?: TeamPerson; team?: { count: number }; all?: { count: number }; devs?: true; aliases?: readonly string[] };
+export type MentionChoice = { id: string; name: string; bot?: Bot; tool?: MentionTool; person?: TeamPerson; team?: { count: number; inRoom?: true }; all?: { count: number }; devs?: true; aliases?: readonly string[] };
 
 /** The last row of every @ list: a message that tags it is a bug report the app sends to the Seira team. */
 export const DEVS_CHOICE: MentionChoice = { id: "__devs__", name: DEVS_TAG, devs: true };
 
-/** A room's first @ row: `@room` reaches every member, as `@everyone` and `@all` do. None when a member is named so. */
-export function roomChoices(memberNames: readonly string[]): MentionChoice[] {
-  return roomTagAt("room", memberNames) === undefined ? [] : [{ id: "__everyone__", name: "room", aliases: ["everyone", "all"] }];
+/** A room's first @ rows: `@room` reaches every member, as `@everyone` and `@all` do (none when a member is named so),
+ * then each department of the room's members, which reaches its members here. */
+export function roomChoices(members: readonly Pick<Bot, "name" | "section" | "hidden">[]): MentionChoice[] {
+  const active = members.filter((member) => !member.hidden);
+  const departments = roomDepartments(active);
+  const room: MentionChoice[] = roomTagAt("room", [...active, ...departments].map(({ name }) => name)) === undefined ? [] : [{ id: "__everyone__", name: "room", aliases: ["everyone", "all"] }];
+  return [...room, ...departments.map((department) => ({ id: `team:${department.name}`, name: department.name, team: { count: department.members.length, inRoom: true as const } }))];
 }
 
 /** The @ list's rows for a Team Cloud's teammates, after the bots. */
@@ -77,7 +81,7 @@ export function MentionMenu({ listRef, motion, choices, highlight, everyoneCount
     >
       {choices.map((choice, i) => {
         const description = choice.person ? "" : choice.tool ? choice.tool.blurb ?? "" : choice.devs ? t("composer.mention.devsDesc") : mentionRowDescription(choice.bot ? { kind: "bot", title: choice.bot.title.trim() || (choice.bot.chiefOfStaff ? t("chat.chiefOfStaff") : "") }
-          : choice.team ? { kind: "team", count: choice.team.count }
+          : choice.team ? { kind: choice.team.inRoom ? "roomTeam" : "team", count: choice.team.count }
             : choice.all ? { kind: "all", count: choice.all.count } : { kind: "everyone", count: everyoneCount });
         return (
           <ComposerMenuRow

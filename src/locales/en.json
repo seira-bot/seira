@@ -3559,6 +3559,8 @@
   "composer.mention.team": "Department",
   "composer.mention.teamOne": "1 bot in this department",
   "composer.mention.teamMany": "{count} bots in this department",
+  "composer.mention.roomTeamOne": "1 bot here",
+  "composer.mention.roomTeamMany": "{count} bots here",
   "composer.mention.allOne": "The only bot here",
   "composer.mention.allMany": "All {count} bots",
   "composer.mention.devs": "Developers",

@@ -27164,6 +27164,8 @@
       "settings.glanceSwitch.subtitle": "849a1f2df0ced143f93470168a3a117cc9d46d3c7fd38dc7c16fe637e994ee1f"
     },
     "pt-br": {
+      "composer.mention.roomTeamOne": "aa676b8f86231c7cb9b04aeb6fa82f0751984d948d401820cb30e17f09e0bd4c",
+      "composer.mention.roomTeamMany": "a420b3e790254c9e45d6cb38db7b317a1b78e172aeffb4ac6267732c1f01fdbc",
       "voice.gemini.keyPlaceholder": "8c87ba2043a4a89d63c90cae8a6dafd5cbd193652e923b97988e381a74773e10",
       "voice.gemini.model": "da23d132c90fadd03238ffb38f5868d70d02895b07a7b75508cfdd4454d37fe2",
       "keys.label.geminiTts": "fa50097b6e379a37f644a1ee7ff626d6f5604753afd04d4a6dc0cc3dc0f45e55",

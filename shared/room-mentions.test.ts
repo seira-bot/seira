@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MENTION_PICKS_MAX, parseMentionPicks, resolveMentions, roomTagAt, tagsWholeRoom } from "./room-mentions.ts";
+import { MENTION_PICKS_MAX, parseMentionPicks, resolveMentions, resolveRoomMentions, roomDepartments, roomTagAt, tagsWholeRoom } from "./room-mentions.ts";
 
 const analyst = { id: "quill-analyst", name: "Quill", title: "Analyst" };
 const chief = { id: "quill-chief", name: "quill", chiefOfStaff: true };
@@ -89,5 +89,51 @@ describe("whole-room tags", () => {
     expect(roomTagAt("all hi", ["All Hands"])).toBe(3);
     expect(roomTagAt("room hi", ["Room"])).toBeUndefined();
     expect(roomTagAt("room hi", ["Ro"])).toBe(4);
+  });
+});
+
+describe("department tags", () => {
+  const atlas = { id: "atlas", name: "Atlas", section: "Operations" };
+  const milind = { id: "milind", name: "Milind", section: " Operations " };
+  const quill = { id: "quill", name: "Quill", section: "Writing" };
+  const pepper = { id: "pepper", name: "Pepper" };
+  const archived = { id: "old", name: "Old", section: "Operations", hidden: true };
+  const crew = [atlas, milind, quill, pepper, archived];
+
+  it("lists each named department of the room's active members, with those members", () => {
+    expect(roomDepartments(crew).map(({ name, members }) => [name, ids(members)])).toEqual([
+      ["Operations", ["atlas", "milind"]],
+      ["Writing", ["quill"]],
+    ]);
+  });
+
+  it("reaches only the active members of a tagged department in the room", () => {
+    expect(ids(resolveRoomMentions("@operations check the deploy", crew).departmentMembers)).toEqual(["atlas", "milind"]);
+    expect(ids(resolveRoomMentions("@Writing and @Pepper", crew).departmentMembers)).toEqual(["quill"]);
+    expect(ids(resolveRoomMentions("@Writing and @Pepper", crew).bots)).toEqual(["pepper"]);
+    expect(resolveRoomMentions("@Operationsx and me@Operations", crew).departmentMembers).toEqual([]);
+  });
+
+  it("is no tag when a member or a reserved tag has its name", () => {
+    const named = [...crew, { id: "ops-bot", name: "operations" }];
+    expect(roomDepartments(named).map(({ name }) => name)).toEqual(["Writing"]);
+    expect(ids(resolveRoomMentions("@Operations hi", named).bots)).toEqual(["ops-bot"]);
+    for (const reserved of ["Room", "all", "Everyone", "you", "Devs"]) {
+      expect(roomDepartments([{ id: "a", name: "A", section: reserved }]), reserved).toEqual([]);
+    }
+  });
+
+  it("wins over a shorter member name, and loses to a longer one", () => {
+    const ops = { id: "ops", name: "Ops" };
+    const team = [{ id: "a", name: "A", section: "Ops Team" }, ops];
+    expect(resolveRoomMentions("@Ops Team hi", team)).toMatchObject({ bots: [], departmentMembers: [team[0]] });
+    const lead = { id: "lead", name: "Ops Team Lead" };
+    expect(resolveRoomMentions("@Ops Team Lead hi", [...team, lead])).toMatchObject({ bots: [lead], departmentMembers: [] });
+  });
+
+  it("keeps a department named like the start of a room tag from waking the whole room", () => {
+    const hands = [{ id: "a", name: "A", section: "All Hands" }, pepper];
+    expect(resolveRoomMentions("@All Hands hi", hands)).toMatchObject({ wholeRoom: false, departmentMembers: [hands[0]] });
+    expect(resolveRoomMentions("@all hi", hands).wholeRoom).toBe(true);
   });
 });
