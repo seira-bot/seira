@@ -639,7 +639,7 @@
   "releaseNotes.items.windowsMcpSpace.title": "Local tools on Windows with a space in your user name",
   "releaseNotes.items.windowsMcpSpace.body": "On the Microsoft Store app, bots can use their local tools again when your Windows user folder has a space in its name, as long as Windows keeps short (8.3) names for that drive.",
   "releaseNotes.items.omarchyLocalControl.title": "Glance and computer control on Omarchy",
-  "releaseNotes.items.omarchyLocalControl.body": "On Hyprland, Glance keeps its small size instead of covering the window. In Local control, Set it up in a terminal copies the setup and opens a terminal: paste it there and run it to add the plugin.",
+  "releaseNotes.items.omarchyLocalControl.body": "On Hyprland, Glance keeps its small size instead of covering the window. In Local control, Set it up in a terminal copies the setup and opens a terminal: paste it there, read it and run it yourself. It installs the plugin with sudo and asks for your password.",
   "releaseNotes.items.macControlGrants.title": "Computer control on a Mac after a restart",
   "releaseNotes.items.macControlGrants.body": "Seira now checks the macOS Accessibility and Screen Recording permissions again for a few seconds after launch. Computer control no longer reports them as missing when both are on.",
   "releaseNotes.items.roomThreadPill.title": "See thread replies in group chats",
