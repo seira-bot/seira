@@ -52,4 +52,9 @@ describe("trusted users", () => {
     expect(mergeSignInPatch(stored, { trusted: ["ben@x.io", "eve@x.io"] })).toEqual({ ...stored, trusted: ["ben@x.io"] });
     expect(mergeSignInPatch({ ...stored, trusted: ["ben@x.io"] }, { trusted: [] })).toEqual({ ...stored, trusted: [] });
   });
+
+  it("trusts a user the environment lists, though the saved users list is empty", () => {
+    const env = { SEIRA_SIGNIN_MEMBER_EMAILS: "ana@x.io" };
+    expect(mergeSignInPatch({}, { trusted: ["ana@x.io", "ben@x.io"] }, env)).toEqual({ trusted: ["ana@x.io"] });
+  });
 });

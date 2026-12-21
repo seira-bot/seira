@@ -46,7 +46,7 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
       expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
       return result;
     };
-    const confinedTurn = async (threadId: string) => {
+    const turnArgv = async (threadId: string) => {
       for (const name of readdirSync(dumps)) rmSync(join(dumps, name));
       await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello", threadId });
       let argv: string[] = [];
@@ -55,6 +55,10 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
         argv = files.length ? JSON.parse(readFileSync(join(dumps, files.at(-1)!), "utf8")).argv : [];
         return argv.length > 0;
       }, { timeout: hostTimeout(30_000) }).toBe(true);
+      return argv;
+    };
+    const confinedTurn = async (threadId: string) => {
+      const argv = await turnArgv(threadId);
       expect(argv).toContain("--restricted");
       expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("default");
       expect(argv[argv.indexOf("--tools") + 1]).not.toMatch(/Bash/);
@@ -86,6 +90,16 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
     const proposed = await owner("POST", "/api/internal/profile-requests", { fromBotId: peer.id, fromThreadId: opened, changes: { title: "Scout" }, reason: "asked" },
       { authorization: `Bearer ${await capability(peer.id, opened!)}` });
     expect(proposed.body.state, JSON.stringify(proposed.body)).toBe("pending");
+
+    // An admin always allows the member: Settings reads the trust back, the member does not, and their next conversation keeps the bot's level.
+    expect((await owner("PUT", "/api/config", { signIn: { trusted: [MEMBER] } })).status).toBe(200);
+    expect((await owner("GET", "/api/config")).body.signIn.trusted).toEqual([MEMBER]);
+    expect((await api("GET", "/api/config")).signIn.trusted).toBeUndefined();
+    const trustedThread = ((await api("POST", `/api/bots/${bot.id}/tasks`, { title: "trusted" })).task as { threadId: string }).threadId;
+    expect(await turnArgv(trustedThread)).not.toContain("--restricted");
+    expect((await owner("PUT", "/api/config", { signIn: { trusted: [] } })).status).toBe(200);
+    expect((await owner("GET", "/api/config")).body.signIn.trusted).toEqual([]);
+    await confinedTurn(trustedThread);
   } finally {
     if (restarted) await waitForExit(server, { signal: "SIGTERM" });
     await fixture.close();

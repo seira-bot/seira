@@ -180,7 +180,8 @@ import {
   onConfigSaved,
   CLAUDE_API_INSTANCE,
   openCodeProviderKeys,
-} from "./config.ts"; import { trustedUsers } from "./sign-in-env.ts";
+} from "./config.ts";
+import { trustedUsers } from "./sign-in-env.ts";
 import { serveStatic } from "./static-files.ts";
 import { startUpkeep } from "./host/start-upkeep.ts";
 import { ComputerControl, type ControlSnapshot } from "./computer-control.ts"; import { createSharedVmControl } from "./host/shared-vm-control.ts";
@@ -11587,7 +11588,7 @@ function configStatus() {
     // partitionId is read-only routing metadata: config PATCH rejects callers that try to choose it.
     browserProfiles: cfg.browserProfiles ?? [],
     signIn: {
-      admins: cfg.signIn?.admins ?? [], members: cfg.signIn?.members ?? [],
+      admins: cfg.signIn?.admins ?? [], members: cfg.signIn?.members ?? [], trusted: trustedUsers(cfg.signIn),
       mailThroughSeira: cfg.signIn?.mailThroughSeira === true,
       ownMailServer: Boolean(process.env.SEIRA_SIGNIN_SMTP_URL?.trim()),
       seiraMailAvailable: seiraMailOffered(emailSignIn, phonePushAccess.relay),

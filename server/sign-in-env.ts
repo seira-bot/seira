@@ -39,9 +39,9 @@ export function signInEnvRefusal(asked: Partial<Record<SignInList, string[]>> | 
   return null;
 }
 
-/** A save of the lists replaces them and keeps the switch and the trusted users still on the users list; a save of
- * the switch or the trusted users alone keeps the lists. */
-export function mergeSignInPatch(stored: JsonObject, patch: { admins?: string[]; members?: string[]; trusted?: string[]; mailThroughSeira?: boolean }): JsonObject {
+/** A save of the lists replaces them and keeps the switch and the trusted users still on the users list (the
+ * environment's, when it names one); a save of the switch or the trusted users alone keeps the lists. */
+export function mergeSignInPatch(stored: JsonObject, patch: { admins?: string[]; members?: string[]; trusted?: string[]; mailThroughSeira?: boolean }, env: NodeJS.ProcessEnv = process.env): JsonObject {
   const { mailThroughSeira, trusted, ...lists } = patch;
   const listsSent = lists.admins !== undefined || lists.members !== undefined;
   const next: JsonObject = listsSent ? { ...lists } : { ...stored };
@@ -49,7 +49,7 @@ export function mergeSignInPatch(stored: JsonObject, patch: { admins?: string[];
   else if (listsSent && stored.mailThroughSeira !== undefined) next.mailThroughSeira = stored.mailThroughSeira;
   const kept = trusted ?? (Array.isArray(stored.trusted) ? stored.trusted.filter((entry): entry is string => typeof entry === "string") : undefined);
   if (kept !== undefined) {
-    const members = Array.isArray(next.members) ? next.members.filter((entry): entry is string => typeof entry === "string") : [];
+    const members = signInFromEnv(env).members ?? (Array.isArray(next.members) ? next.members.filter((entry): entry is string => typeof entry === "string") : []);
     next.trusted = trustedUsers({ members, trusted: kept });
   }
   return next;
