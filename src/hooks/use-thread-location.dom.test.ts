@@ -218,7 +218,7 @@ describe("Narrow Panel history", () => {
     expect(controls.pane).toBe("threads");
     const owner = controls.threadOwner;
     if (!owner) throw new Error("Missing thread list");
-    expect(panelThreads(owner, bots).map((row) => row.title)).toEqual([side === "me" ? "Private notes" : "Shared report"]);
+    expect(panelThreads(owner, { bots }).map((row) => row.title)).toEqual([side === "me" ? "Private notes" : "Shared report"]);
     expect(panelStatusCounts(owner, bots)).toEqual({ running: Number(side === "team"), waiting: Number(side === "me"), failed: 0 });
   });
 

@@ -25,6 +25,7 @@ vi.mock("react", async (original) => ({
 const store = vi.hoisted(() => ({ state: {} as Record<string, unknown>, api: vi.fn() }));
 vi.mock("@/state/store", () => ({ api: store.api, useStore: () => ({ state: store.state, dispatch: vi.fn() }) }));
 vi.mock("./Spotlight", () => ({ Spotlight: () => null }));
+vi.mock("@/lib/panel-layout", () => ({ usePanelLayout: () => false }));
 import { GuidedTour } from "./GuidedTour";
 import { Spotlight } from "./Spotlight";
 

@@ -97,6 +97,14 @@ describe("roomResponders", () => {
     expect(roomResponders("@all hi", [...members, allHands], mentionsOnly)).toEqual([...members, allHands]);
   });
 
+  it("reaches a tagged department's active members in the room and no one else", () => {
+    const ops = [{ id: "a", name: "Ana", section: "Operations" }, { id: "b", name: "Bo", section: "Operations" }, { id: "c", name: "Cy", section: "Operations", hidden: true }];
+    const room = [...members, ...ops];
+    expect(roomResponders("@Operations check the deploy", room, { kind: "member", botId: "atlas" })).toEqual(ops.slice(0, 2));
+    expect(roomResponders("@Milind and @operations", room, { kind: "mentions" })).toEqual([members[1], ...ops.slice(0, 2)]);
+    expect(roomResponders("@Operations hi", members, { kind: "mentions" })).toEqual([]);
+  });
+
   it("applies the shared mention boundaries to everyone", () => {
     const mentionsOnly = { kind: "mentions" } as const;
     expect(roomResponders("**@EVERYONE** hello", members, mentionsOnly)).toEqual(members);

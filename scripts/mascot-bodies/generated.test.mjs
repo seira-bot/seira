@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -20,9 +22,7 @@ const TS_PATH = "../../packages/phone-protocol/src/mascot-bodies.ts";
 
 // Normalised to LF: a clone whose git config disagrees with .gitattributes must
 // fail over generated content, not line endings.
-const read = (p) =>
-  readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const write = (p, contents) => writeFileSync(new URL(p, import.meta.url), contents);
+const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 
 /** Which lines differ, bounded so the message stays readable against ~100KB. */
 function describeDrift(label, before, after) {
@@ -42,46 +42,39 @@ function describeDrift(label, before, after) {
 
 describe("generated catalogs", () => {
   it("match a fresh run of the generator", () => {
-    const before = {
-      ts: read(TS_PATH),
-    };
-
+    // The fresh run goes to a temp file, never over the tracked catalog: other test files in
+    // the same run import it, and a rewrite in place shows them an empty module.
+    const dir = mkdtempSync(join(tmpdir(), "mascot-bodies-"));
     try {
-      // process.execPath, not "node": runs the same interpreter as the test and does
-      // not depend on `node` being resolvable on PATH.
-      execFileSync(process.execPath, ["--experimental-strip-types", "scripts/gen-mascot-bodies.ts"], {
-        cwd: root,
-        stdio: "pipe",
-      });
-    } catch (err) {
-      throw new Error(
-        `Running \`pnpm gen:bodies\` failed while checking the catalogs for drift. ` +
-          `The working tree may now hold a partially-written or reverted file — run ` +
-          `\`git status\` / \`git diff -- packages/phone-protocol/src/mascot-bodies.ts\` ` +
-          `before trusting either file. Original error:\n${err.stderr?.toString() ?? err.message}`
-      );
-    }
+      const fresh = join(dir, "mascot-bodies.ts");
+      try {
+        // process.execPath, not "node": runs the same interpreter as the test and does
+        // not depend on `node` being resolvable on PATH.
+        execFileSync(process.execPath, ["--experimental-strip-types", "scripts/gen-mascot-bodies.ts", "--ts", fresh], {
+          cwd: root,
+          stdio: "pipe",
+        });
+      } catch (err) {
+        throw new Error(
+          `Running \`pnpm gen:bodies\` failed while checking the catalogs for drift. ` +
+            `Original error:\n${err.stderr?.toString() ?? err.message}`
+        );
+      }
 
-    const after = {
-      ts: read(TS_PATH),
-    };
+      const drifts = [
+        describeDrift("packages/phone-protocol/src/mascot-bodies.ts", read(new URL(TS_PATH, import.meta.url)), read(fresh)),
+      ].filter(Boolean);
 
-    // The generator rewrote both tracked files: restore the checked-in bytes
-    // whether or not this passes, so a failure never leaves the tree dirty.
-    write(TS_PATH, before.ts);
-
-    const drifts = [
-      describeDrift("packages/phone-protocol/src/mascot-bodies.ts", before.ts, after.ts),
-    ].filter(Boolean);
-
-    if (drifts.length > 0) {
-      throw new Error(
-        `A fresh \`pnpm gen:bodies\` run produced output that does not match the ` +
-          `checked-in catalog(s). Either a catalog was hand-edited after it was ` +
-          `generated, or the generator is non-deterministic — in either case, fix the ` +
-          `cause, never this assertion. The working tree has been restored to the ` +
-          `checked-in bytes; the divergence was:\n\n${drifts.join("\n\n")}`
-      );
+      if (drifts.length > 0) {
+        throw new Error(
+          `A fresh \`pnpm gen:bodies\` run produced output that does not match the ` +
+            `checked-in catalog(s). Either a catalog was hand-edited after it was ` +
+            `generated, or the generator is non-deterministic — in either case, fix the ` +
+            `cause, never this assertion. The divergence was:\n\n${drifts.join("\n\n")}`
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
 });

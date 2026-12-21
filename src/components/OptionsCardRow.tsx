@@ -8,6 +8,7 @@ import { QuestionCard } from "./QuestionCard";
 import { isQuestionCard } from "@/lib/question-card";
 import type { Asker } from "./AskCard";
 import { AskingLine } from "./TeamOwner";
+import { PanelNeedsYou } from "./panel/PanelNeedsYou";
 
 /**
  * Called, not mounted: a quiz that dropped out must come back as null so the transcript draws no row and no day
@@ -45,7 +46,7 @@ export function optionsCardRow({ message: m, transcript, botId, botName, botColo
   return (
     <MessageBoundary fallbackText={m.card?.subtitle || m.card?.title || ""}>
       {waiting && <AskingLine botId={botId} threadId={threadId} />}
-      {card}
+      {waiting && isQuestionCard(m.card) ? <PanelNeedsYou kind="question" active>{card}</PanelNeedsYou> : card}
     </MessageBoundary>
   );
 }

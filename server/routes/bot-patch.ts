@@ -34,7 +34,7 @@ import { sayBackToOwnLevel, type Lowered } from "../host/keeps-own-level.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
 import { pairedDeviceWorksOnChange } from "../phone-works-on.ts";
-import { canArchiveBotsFromPhone, fromPairedDevice } from "./paired-device.ts";
+import { isPairedAdmin, fromPairedDevice } from "./paired-device.ts";
 import { memberBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts"; import { memberReadingPatch } from "../shared-desktop.ts"; import { defaultBotPatchRefusal, ownsDefaultBot } from "../default-bot.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SessionRegistry } from "../sessions.ts";
@@ -139,6 +139,36 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
     let m: RegExpMatchArray | null = null;
     const routines = deps.routines();
     const requirePinnedClientThread = pinnedClientThread(auth, req);
+    const chief = path.match(/^\/api\/bots\/([\w-]+)\/chief-of-staff$/);
+    if (chief && method === "POST") {
+      if (auth.kind !== "session" || !isPairedAdmin(auth)) {
+        return json(res, 403, { error: "A paired administrator is required." });
+      }
+      const body = await readBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
+          !Object.hasOwn(body, "chiefOfStaff") || typeof body.chiefOfStaff !== "boolean") {
+        return json(res, 400, { error: "Send only chiefOfStaff as a boolean." });
+      }
+      if (!sessions.isLive(auth.session.id)) return json(res, 401, { error: "This session has expired or was revoked." });
+      const bot = store.bots.find(candidate => candidate.id === chief[1]);
+      if (!bot) return json(res, 404, { error: "no such bot" });
+      if (bot.movedTo) return json(res, 409, { error: "This bot is moving or has moved to another workspace." });
+      if (body.chiefOfStaff) {
+        if (bot.hidden) return json(res, 409, { error: "Restore this bot first." });
+        const checked = checkedModelSelection(bot.modelSelection, undefined, true);
+        if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+        if (registry.get(checked.selection.instanceId)?.adapter.capabilities.agentsMcp !== true) {
+          return json(res, 400, { error: "Select a model provider that supports bot coordination." });
+        }
+        const changed = store.setChiefOfStaff(bot.id);
+        if (!changed) return json(res, 404, { error: "no such bot" });
+        if (changed.length) deps.chiefChanged?.(changed);
+      } else if (bot.chiefOfStaff) {
+        store.patchBot(bot.id, { chiefOfStaff: false, managedSections: [] });
+        deps.chiefChanged?.([bot]);
+      }
+      return json(res, 200, { bot: wireBot(store.bot(bot.id)!) } satisfies BotUpdateResponse);
+    }
     m = path.match(/^\/api\/bots\/([\w-]+)$/);
     if (m && method === "PATCH") {
       const body = await readBody(req);
@@ -152,7 +182,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (worksOn === "own-server" && !vpsSshAliasForBot(cfg, store.bot(m[1]))) {
         return json(res, 409, { error: "Set up your own server for this bot on the computer first." });
       }
-      const phoneArchive = canArchiveBotsFromPhone(auth) && Object.hasOwn(body, "hidden") &&
+      const phoneArchive = isPairedAdmin(auth) && Object.hasOwn(body, "hidden") &&
         typeof body.hidden === "boolean" && Object.keys(body).length === 1;
       if (!worksOn) {
         const session = auth.kind === "session" ? auth.session : undefined;

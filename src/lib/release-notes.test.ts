@@ -19,9 +19,18 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.221 and its Mac computer control, room thread, linked agents and Needs you changes", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.221");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["macControlGrants", "roomThreadPill", "linkedAgents", "needsYouFailures"]);
+  it("starts with 0.1.224 and its suggested next message, one Panel side pane and Estates changes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.224");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["nextMessage", "panelOnePane", "estates"]);
+  });
+  it("keeps the department tag, bot storage, thread list, usage card and Panel sections changes for 0.1.223", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.223")!.items.map(item => item.id)).toEqual(["departmentMention", "botStorage", "singleThreadList", "apiKeyUsage", "panelSections"]);
+  });
+  it("keeps the view switch, Windows MCP and Omarchy changes for 0.1.222", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.222")!.items.map(item => item.id)).toEqual(["viewSwitchMenu", "windowsMcpSpace", "omarchyLocalControl"]);
+  });
+  it("keeps the Mac computer control, room thread, linked agents and Needs you changes for 0.1.221", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.221")!.items.map(item => item.id)).toEqual(["macControlGrants", "roomThreadPill", "linkedAgents", "needsYouFailures"]);
   });
   it("keeps the pinned bots, Store update and new chat model changes for 0.1.220", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.220")!.items.map(item => item.id)).toEqual(["botDockHide", "storeUpdateButton", "newThreadModel"]);

@@ -60,8 +60,24 @@ export interface BoardCard {
   updatedAt: number;
 }
 
+/** One planned routine run, as the automations calendar shows it. */
+export interface BoardComingUp {
+  routineId: string;
+  /** Plain text, at most BOARD_TITLE_CHARS. */
+  name: string;
+  botId: string;
+  /** Set when the routine runs in a group chat. */
+  groupId?: string;
+  at: number;
+}
+
 export interface BoardView {
   cards: BoardCard[];
+  /** The next BOARD_COMING_UP_MAX planned routine runs within BOARD_COMING_UP_MS, soonest first. Absent from an older
+   * server. */
+  comingUp?: BoardComingUp[];
+  /** How many more planned runs fall within BOARD_COMING_UP_MS. */
+  comingUpMore?: number;
 }
 
 export const BOARD_TITLE_CHARS = 120;
@@ -70,3 +86,7 @@ export const BOARD_CLOSE_REASON_CHARS = 200;
 export const BOARD_DONE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 /** The Done column keeps at most this many cards, newest first. */
 export const BOARD_DONE_MAX = 100;
+/** Coming up looks this far ahead. */
+export const BOARD_COMING_UP_MS = 24 * 60 * 60_000;
+/** Coming up lists at most this many runs; the rest are counted in `comingUpMore`. */
+export const BOARD_COMING_UP_MAX = 3;

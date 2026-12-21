@@ -1,4 +1,4 @@
-// Apps on the hosting the Cloud plan includes, on the Published apps page of the real renderer against a launched
+// Apps on the hosting the Cloud plan includes, on the Estates page of the real renderer against a launched
 // server. A loopback stand-in is the Admin's relay and serves what is published; a second one is Netlify, for a site on
 // the person's own account beside them. The bot publishes folders of its own through its tool's route; the page shows
 // the plan's count, each card's source, the preview beside the chat, an app Seira took down, and Delete through the
@@ -85,8 +85,8 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     const shot = async (name: string) => { await new Promise((done) => setTimeout(done, 500)); await ui("screenshot", "--out", join(evidenceDir, `${name}.png`)); };
     const press = (selector: string) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`);
     const openPage = async () => {
-      if (!await press('[data-sidebar-nav="published-apps"]')) throw new Error("the Tools section has no Published apps entry");
-      await until(() => evaluate(`Boolean(document.querySelector('[data-published-apps]:not([data-published-apps="loading"])'))`), "the Published apps page to load");
+      if (!await press('[data-sidebar-nav="published-apps"]')) throw new Error("the Tools section has no Estates entry");
+      await until(() => evaluate(`Boolean(document.querySelector('[data-published-apps]:not([data-published-apps="loading"])'))`), "the Estates page to load");
     };
     const reopen = async () => { await press('button[aria-label="Back"]'); await openPage(); };
     const cards = () => evaluate(`[...document.querySelectorAll('[data-published-app]')].map((card) => card.querySelector('h2').textContent)`) as Promise<string[]>;
@@ -95,7 +95,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     mkdirSync(evidenceDir, { recursive: true });
     await viewport(1280, 860);
     await evaluate(`localStorage.setItem("seira-advanced-mode", "1"); window.dispatchEvent(new StorageEvent("storage", { key: "seira-advanced-mode" })); true`);
-    await until(() => evaluate(`Boolean(document.querySelector('[data-sidebar-nav="published-apps"]'))`), "the Tools section's Published apps entry");
+    await until(() => evaluate(`Boolean(document.querySelector('[data-sidebar-nav="published-apps"]'))`), "the Tools section's Estates entry");
 
     // Nothing published yet: the page already says what the plan includes.
     await openPage();

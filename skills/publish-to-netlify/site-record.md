@@ -88,5 +88,5 @@ behind it that the person can open, so there is no `adminUrl`, and `name` is abs
 - The key is made from the bot and the project folder, so one project folder is one app, and a record copied to
   another folder names nothing there. A reader that lists apps takes the address, title and state from the plan's
   hosting by that key, never from the record.
-- `publish_app` with `action: "delete"`, and Delete on the Published apps page, delete the app and then remove the
+- `publish_app` with `action: "delete"`, and Delete on the Estates page, delete the app and then remove the
   record.

@@ -28,6 +28,10 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
       { id: "r3", routineId: "rt", routineName: "Digest", botId: "atlas", status: "running", threadId: "t-secret", scheduledFor: NOW - 10 },
     ],
     ...(options.todos ? { todos: () => ({ todos: options.todos as never, picker: null }) } : {}),
+    routines: () => [
+      { id: "rt-open", name: "Morning brief", botId: "atlas", enabled: true, schedule: { type: "once", at: NOW + 60_000 }, nextRunAt: NOW + 60_000, createdAt: NOW - 10 },
+      { id: "rt-ghost", name: "Ghost brief", botId: "ghost", enabled: true, schedule: { type: "once", at: NOW + 60_000 }, nextRunAt: NOW + 60_000, createdAt: NOW - 10 },
+    ],
   };
   const visible = {
     everything: false,
@@ -70,9 +74,16 @@ describe("GET /api/board", () => {
     const { status, body } = await call("GET", "/api/board");
     expect(status).toBe(200);
     expect(body.cards).toEqual([]);
+    expect(body.comingUp).toEqual([]);
     expect(await call("POST", "/api/board/close", { cardId: "thread:t-chat" })).toMatchObject({ status: 403, body: { error: "Ask the owner." } });
     expect(closed.size).toBe(0);
     expect((await call("GET", "/api/boards")).out).toBe(PASS);
+  });
+
+  it("lists Coming up only from routines the viewer may see", async () => {
+    const { body } = await setup({ bots: ["ghost"] }).call("GET", "/api/board");
+    expect(body.comingUp).toEqual([{ routineId: "rt-open", name: "Morning brief", botId: "atlas", at: NOW + 60_000 }]);
+    expect(body.comingUpMore).toBe(0);
   });
 
   it("refuses other methods and leaves other paths alone", async () => {

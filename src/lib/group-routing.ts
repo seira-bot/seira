@@ -1,5 +1,5 @@
 import type { Bot, ConfigStatus, Group, GroupDefaultResponder } from "@/state/store";
-import { resolveMentions, tagsWholeRoom } from "../../shared/room-mentions";
+import { resolveRoomMentions } from "../../shared/room-mentions";
 import { t } from "./i18n";
 
 export function jevRoomRoutingOn(config: ConfigStatus | null | undefined): boolean {
@@ -54,24 +54,25 @@ export function openTaskWorking(group: Pick<Group, "threadId" | "working" | "tas
 
 /** Who answers this line, as the room reads it. `ambiguous`: it @-tags a name several members share and none of them
  * was picked from the @ list, so the room refuses it and nobody answers. */
-export function roomRouteForComposer<T extends { id: string; name: string; hidden?: boolean }>(
+export function roomRouteForComposer<T extends { id: string; name: string; section?: string; hidden?: boolean }>(
   text: string,
   members: T[],
   group: Pick<Group, "defaultResponder">,
   picked: readonly string[] = [],
 ): { responders: T[]; ambiguous: boolean } {
   const available = members.filter((member) => !member.hidden);
-  if (tagsWholeRoom(text, available.map(({ name }) => name))) return { responders: available, ambiguous: false };
-  const mentioned = resolveMentions(text, available, picked);
+  const mentioned = resolveRoomMentions(text, available, picked);
+  if (mentioned.wholeRoom) return { responders: available, ambiguous: false };
   if (mentioned.ambiguous.length) return { responders: [], ambiguous: true };
-  if (mentioned.bots.length) return { responders: mentioned.bots, ambiguous: false };
+  const tagged = [...new Set([...mentioned.bots, ...mentioned.departmentMembers])];
+  if (tagged.length) return { responders: tagged, ambiguous: false };
   const fallback = effectiveDefaultResponder(group, available);
   if (fallback.kind === "everyone" || fallback.kind === "auto") return { responders: available, ambiguous: false };
   const lead = fallback.kind === "member" ? available.find((member) => member.id === fallback.botId) : undefined;
   return { responders: lead ? [lead] : [], ambiguous: false };
 }
 
-export function roomRespondersForComposer<T extends { id: string; name: string; hidden?: boolean }>(
+export function roomRespondersForComposer<T extends { id: string; name: string; section?: string; hidden?: boolean }>(
   text: string,
   members: T[],
   group: Pick<Group, "defaultResponder">,
@@ -81,7 +82,7 @@ export function roomRespondersForComposer<T extends { id: string; name: string; 
 }
 
 export function goalCoordinatorForComposer<
-  T extends { id: string; name: string; hidden?: boolean; chiefOfStaff?: boolean },
+  T extends { id: string; name: string; section?: string; hidden?: boolean; chiefOfStaff?: boolean },
 >(
   text: string,
   members: T[],

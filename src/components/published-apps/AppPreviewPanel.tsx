@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n";
 import { useStore } from "@/state/store";
 import { PANEL_MIN_WIDTH, useComputerPanelResize } from "../computer-panel-resize";
 import { SiteFrame } from "./SiteFrame";
+import { SidePaneRoot } from "../panel/side-pane-root";
 
 /** The published app a card's Preview or a link in a message opened, beside the conversation where the Computer panel
  * sits. One panel has that side at a time: it gives way when another one opens. */
@@ -30,7 +31,7 @@ function PreviewPanel({ url, title, loginOnly }: { url: string; title: string; l
   const [attempt, setAttempt] = useState(0);
   const [dragging, setDragging] = useState(false);
   return (
-    <aside aria-label={t("publishedApps.preview.aria", { name: title })} data-app-preview={url} style={{ width: panelWidth }}
+    <SidePaneRoot aria-label={t("publishedApps.preview.aria", { name: title })} data-app-preview={url} style={{ width: panelWidth }}
       className="animate-panel-in relative flex h-full shrink-0 flex-col border-l border-hairline/40 bg-panel max-md:absolute max-md:inset-0 max-md:z-40 max-md:w-full!">
       <div
         ref={separatorRef}
@@ -61,6 +62,6 @@ function PreviewPanel({ url, title, loginOnly }: { url: string; title: string; l
       <div className={dragging ? "pointer-events-none flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col"}>
         <SiteFrame url={url} title={title} loginOnly={loginOnly} attempt={attempt} />
       </div>
-    </aside>
+    </SidePaneRoot>
   );
 }

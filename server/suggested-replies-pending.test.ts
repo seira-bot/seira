@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OUTSIDE, requestWorkOrigin } from "./peer-provenance.ts";
-import { PendingSuggestedReplies, personStartedTurn, type SuggestionRequest } from "./suggested-replies-pending.ts";
+import { engineSuggestion, PendingSuggestedReplies, personStartedTurn, type SuggestionRequest } from "./suggested-replies-pending.ts";
 
 const G = "gen-1";
 const person = (over: Partial<SuggestionRequest> = {}): SuggestionRequest =>
@@ -134,5 +134,43 @@ describe("the host's own origin decides which turn a person started", () => {
     expect(started(requestWorkOrigin({ guest: true, line: line() }))).toBe(false);
     expect(started(requestWorkOrigin({ handed: OUTSIDE, line: line() }))).toBe(false);
     expect(started(requestWorkOrigin({ continued: OUTSIDE, line: line() }))).toBe(false);
+  });
+});
+
+describe("the engine's own guess after a turn", () => {
+  it("joins the landed line after the bot's chips, once, and only while no newer turn started", () => {
+    const pending = new PendingSuggestedReplies();
+    pending.offer("t", G, person(), [chip(1)]);
+    pending.take("t", G, person());
+    expect(pending.land("t", "m1")).toEqual([chip(1)]);
+    expect(pending.engine("t", "Send the reminder now")).toEqual({ messageId: "m1", replies: [chip(1), { title: "Send the reminder now", prompt: "Send the reminder now" }] });
+    expect(pending.engine("t", "Send the reminder now")).toBeUndefined();
+    pending.clear("t");
+    expect(pending.engine("t", "Another guess")).toBeUndefined();
+  });
+
+  it("lands a line with no chips of its own, so the guess alone can show", () => {
+    const pending = new PendingSuggestedReplies();
+    pending.take("t", G, person());
+    expect(pending.land("t", "m1")).toBeUndefined();
+    expect(pending.engine("t", "What changed?")?.replies).toEqual([{ title: "What changed?", prompt: "What changed?" }]);
+  });
+
+  it("never lands a turn a person did not start, and drops a guess that holds a command or a secret", () => {
+    const pending = new PendingSuggestedReplies();
+    pending.take("t", G, person({ origin: { kind: "routine" } }));
+    expect(pending.land("t", "m1")).toBeUndefined();
+    expect(pending.engine("t", "Looks good")).toBeUndefined();
+    pending.take("u", G, person());
+    pending.land("u", "m2");
+    expect(pending.engine("u", "git push --force")).toBeUndefined();
+    expect(pending.engine("u", "Use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 here")).toBeUndefined();
+  });
+
+  it("titles a long guess with its first words", () => {
+    const reply = engineSuggestion("Please add a test for the empty composer and run the whole suite again");
+    expect(reply.prompt).toBe("Please add a test for the empty composer and run the whole suite again");
+    expect([...reply.title].length).toBeLessThanOrEqual(40);
+    expect(reply.title).toBe("Please add a test for the empty…");
   });
 });

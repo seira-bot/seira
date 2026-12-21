@@ -104,6 +104,7 @@ import { RoomHeader } from "./RoomHeader";
 import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { advancedRoomHeader, simpleRoomHeader } from "@/lib/room-panel";
 import { AdvancedRoomHeader } from "./AdvancedRoomHeader";
+import { roomDepartments } from "../../shared/room-mentions";
 
 export function RoomToolChip({ message, roomId, threadId, live = false }: { message: Message; roomId?: string; threadId?: string; live?: boolean }) {
   const { state, dispatch } = useStore();
@@ -177,7 +178,7 @@ function RoomTextMessage({
   const speakerBot = members.find((member) => member.id === m.from?.botId);
   const tts = state.config?.macAppStore ? undefined : state.config?.tts;
   const localVoice = !state.config?.macAppStore && localSystemVoiceActive();
-  const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...teammates.peers], [members, teammates]);
+  const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...(group.dm ? [] : roomDepartments(members).map(({ name }) => ({ name }))), ...teammates.peers], [group.dm, members, teammates]);
   const pin = roomPin(group, m, dispatch);
   const forkAction = !phone && !group.dm && m.kind === "text" && !m.id.startsWith("optimistic-")
     ? [forkMessageItem({ kind: "group", ownerId: group.id, threadId: group.threadId, messageId: m.id }, dispatch, roomThreadWorking(group, group.threadId))] : [];

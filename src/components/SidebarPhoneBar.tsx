@@ -1,4 +1,4 @@
-import { FolderOpen, LayoutGrid, Puzzle, Rocket, Search, UsersRound, X, Zap } from "lucide-react";
+import { FolderOpen, LayoutGrid, Puzzle, Landmark, Search, UsersRound, X, Zap } from "lucide-react";
 
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { t } from "@/lib/i18n";
@@ -41,7 +41,7 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
     {
       key: "published-apps",
       label: t("sidebar.nav.publishedApps"),
-      icon: <Rocket size={18} />,
+      icon: <Landmark size={18} />,
       active: state.activeView === "published-apps",
       onSelect: () => dispatch({ type: "showPublishedApps" }),
     },

@@ -10,6 +10,7 @@ import { RoomPicture } from "./RoomPicture";
 import { useCaptionChrome } from "./DesktopCapabilities";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
 import { RoomHeaderCallButton } from "./GroupCallView";
+import { PanelPaneToolbar } from "./panel/PanelPaneToolbar";
 import { PinnedMessagesMenu, pinnedPreview } from "./PinnedMessagesMenu";
 import { RoomMoreMenu } from "./RoomMoreMenu";
 import { GroupTaskPicker } from "./TaskPicker";
@@ -92,6 +93,7 @@ export function AdvancedRoomHeader({ group, members, working, folderOpen, onTogg
             onJump={(messageId) => dispatch({ type: "focusMessage", threadId: group.threadId, messageId })}
             onUnpin={() => dispatch({ type: "patchGroup", groupId: group.id, patch: { pinnedMessageId: "" } })}
           />
+          <PanelPaneToolbar owner={group} />
           <RoomMoreMenu group={group} folder={{ open: folderOpen, onToggle: onToggleFolder }} />
         </div>
       </div>

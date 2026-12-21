@@ -24,9 +24,11 @@ export function createCompactWindows(deps: { forTurn(botId: string): TurnFolders
       if (withFolders.size > max) withFolders.delete(withFolders.keys().next().value!);
       return folders;
     },
-    // Before the thread's first turn since start, the bot's own folders stand in for the turn's.
+    // The larger window needs both a turn of this thread that got folders and folders the bot still has. A thread with no
+    // turn since start may be member-confined, and folders taken away since its last turn are gone from its next one, so
+    // either plans with the smaller window: never one larger than the next turn launches with.
     nativeAt(env, botId, threadId) {
-      return Number(autoCompactWindow(env, withFolders.get(key(botId, threadId)) ?? hasGrants(deps.forTurn(botId))));
+      return Number(autoCompactWindow(env, withFolders.get(key(botId, threadId)) === true && hasGrants(deps.forTurn(botId))));
     },
   };
 }
