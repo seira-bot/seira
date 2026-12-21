@@ -4272,6 +4272,7 @@
   "onboarding.tour.model": "Every bot has its own brain. This chip shows the model; click it to switch, even mid-conversation.",
   "onboarding.tour.computer": "Bots have hands. This button opens the bot's screen, where you watch it work. Let's open it.",
   "onboarding.tour.model-simple": "Click the bot's name up here to open its panel. Its instructions, schedules and apps are on the Details tab, and you can change them any time.",
+  "onboarding.tour.computer-panel": "Bots have hands. Screen, in this side pane toolbar, opens the bot's screen, where you watch it work. Files, Details and Run log open in the same side pane, one at a time. Let's open Screen.",
   "onboarding.tour.computer-simple": "Bots have hands. The bot's panel shows where it works, and you can watch its screen as it goes. Let's open that.",
   "onboarding.tour.computer-browser": "The bot's screen. Switch between its desktop and its own browser here. The browser is where it reads the web and fills in forms for you.",
   "onboarding.tour.tools": "The Tools menu. Connected apps, Automations, and the team map all live behind it. Let's open it.",

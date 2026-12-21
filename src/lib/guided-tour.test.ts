@@ -89,6 +89,21 @@ describe("guided tour", () => {
     expect(simple.find((s) => s.id === "tour.computer-browser")!.onEnter).toBe("openComputer");
   });
 
+  it("walks Panel through Screen in the side pane toolbar, where its header has no Computer button", () => {
+    const panel = tourSteps(true, true);
+    expect(panel.map((s) => s.id)).toEqual(TOUR_STEPS.map((s) => s.id));
+    expect(panel.map((s) => s.anchor)).toEqual(TOUR_STEPS.map((s) => s.anchor));
+    const computer = panel.find((s) => s.id === "tour.computer")!;
+    expect(computer).toMatchObject({ anchor: "computer", onExit: "openComputer", copy: "onboarding.tour.computer-panel" });
+    const words = (en as Record<string, string>)[computer.copy!]!;
+    for (const label of ["sidePane.view.screen", "sidePane.view.files", "sidePane.view.details", "sidePane.view.log", "sidePane.toolbar"]) {
+      expect(words.toLowerCase(), label).toContain((en as Record<string, string>)[label]!.toLowerCase());
+    }
+    expect(tourSteps(false, true)).toEqual(tourSteps(false));
+    expect(currentStep(withDone(["tour.composer", "tour.model"]), true, true)?.copy).toBe("onboarding.tour.computer-panel");
+    expect(stepNumber(currentStep(withDone(["tour.composer", "tour.model"]), true, true)!).current).toBe(3);
+  });
+
   it("resumes at the same step and number in either mode", () => {
     const record = withDone(["tour.composer"]);
     expect(currentStep(record, false)).toMatchObject({ id: "tour.model", anchor: "bot-pill" });

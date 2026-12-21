@@ -69,6 +69,7 @@ function Toolbar({ owner }: { owner: Bot | Group }) {
           const name = t(PANEL_VIEW_LABEL[view]);
           return (
             <button key={view} type="button" data-panel-pane-button={view} aria-pressed={open === view} tabIndex={view === stop ? 0 : -1}
+              data-tour={view === "screen" ? "computer" : undefined}
               aria-label={name} title={name} onClick={(event) => toggle(view, event.currentTarget)}
               className={cn("flex size-8 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
                 open === view ? "bg-card text-ink shadow-sm" : "text-ink-secondary hover:bg-raised hover:text-ink")}>

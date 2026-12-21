@@ -39,9 +39,15 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "panel-mode",
     name: "Panel mode",
-    place: "Settings → Appearance → View",
-    does: "Three panes: departments with rooms and bots and their status, the chosen bot or room's threads in Pinned, Needs you, In progress and Recent sections, and the chat. A click on a bot or room opens your last thread there.",
+    place: "Settings → Appearance → View, then Panel. Its panes show in a window at least 768 px wide; narrower, it looks like Advanced. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it",
+    does: "Pane 1: bots and rooms by name, an amber pill for threads waiting on you, a muted icon; it stays on Board, Inbox and Automations. Pane 2: threads in Pinned, Needs you, In progress, Recent, then folded Archived and Snoozed. Then the chat.",
     releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections"],
+  },
+  {
+    id: "panel-side-pane",
+    name: "Side pane",
+    place: "Panel mode: the Screen, Files, Details and Run log buttons at the right of the chat header (a group chat has Details only). Details is the bot's or group chat's panel",
+    does: "One pane right of the chat, one view at a time; the newest one opened wins, the Inbox too. Docked from 1280 px wide, over the chat from 1024 px, below that a step after the chat with a back button. Esc or the pressed button closes it.",
   },
   {
     id: "install-on-my-server",
@@ -423,7 +429,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "computers",
     name: "Computers",
-    place: "the Computer tab of a bot's panel",
+    place: "the Computer tab of a bot's panel; in Panel mode, Screen at the right of the chat header",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
     releaseNotes: ["boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
