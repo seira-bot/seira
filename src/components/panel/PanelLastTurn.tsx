@@ -18,7 +18,8 @@ export function PanelLastTurn({ bot, trace = false }: { bot: Bot; trace?: boolea
   const messages = useMemo(() => visibleMessages(bot), [bot]);
   const digest = useMemo(() => messages.findLast((message) => message.kind === "digest" && message.digest)?.digest, [messages]);
   if (!inPane) return null;
-  const context = contextReading(currentContext(bot, messages)?.tokens, currentContext(bot, messages)?.window);
+  const reading = currentContext(bot, messages);
+  const context = contextReading(reading?.tokens, reading?.window);
   const parts: string[] = [];
   if (digest) {
     parts.push(stepCountLabel(digest.toolCalls ?? digest.tools.reduce((sum, tool) => sum + tool.count, 0)));
