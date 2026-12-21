@@ -157,14 +157,12 @@ describe("Panel pane 2 status", () => {
     expect(rowsIn("inProgress")).toEqual(["r-queue", "r-build"]);
   });
 
-  it("feeds pane 1's counts from the same predicate", async () => {
+  it("feeds pane 1's waiting pill from the same predicate", async () => {
     await draw();
-    const badges = Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-panel-row-status="nova"] [data-panel-badge]')]
-      .map((badge) => [badge.dataset.panelBadge!, Number(badge.textContent)]));
+    const pill = document.querySelector<HTMLElement>('[data-panel-row-button="nova"] [data-panel-waiting-pill]');
     const shown = (status: string) => [...document.querySelectorAll<HTMLElement>(`[data-panel-thread][data-status="${status}"]`)].length;
-    expect(badges.waiting).toBe(shown("waiting"));
-    expect(badges.running).toBe(shown("running"));
-    expect(badges).toMatchObject({ waiting: 2, running: 1 });
+    expect(Number(pill?.textContent)).toBe(shown("waiting"));
+    expect(Number(pill?.textContent)).toBe(2);
   });
 });
 
