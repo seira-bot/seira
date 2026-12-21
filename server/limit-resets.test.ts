@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { codexLimitResetsAt } from "./drivers/codex-errors.ts";
-import { engineLimitFromUsage, LimitResetClock, nearLimitNote, UNNAMED_LIMIT_MS } from "./limit-resets.ts";
+import { engineLabel, engineLimitFromUsage, LimitResetClock, nearLimitNote, UNNAMED_LIMIT_MS } from "./limit-resets.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { parseClaudeUsage, parseCodexUsage, parseGrokUsage, parseOpenCodeUsage, planAccountsFromInstances, type PlanProviderRow, type PlanUsageReport, type PlanWindows } from "./plan-usage.ts";
 
@@ -16,7 +16,7 @@ const iso = (at: number) => new Date(at).toISOString();
 
 /** A plan-usage row for one driver, named as the usage panel names it. */
 function row(id: string, driver: PlanProviderRow["driver"], windows: PlanWindows): PlanProviderRow {
-  const name = driver === "claude" ? "Claude" : driver === "codex" ? "Codex" : driver === "opencode" ? "OpenCode" : "Grok";
+  const name = driver === "claude" ? "Claude" : driver === "codex" ? "Codex" : driver === "opencode" ? "OpenCode" : driver === "antigravity" ? "Antigravity" : "Grok";
   return { id, name, driver, ok: true, error: null, ...windows };
 }
 /** As the Claude usage endpoint answers (utilization, resets_at). */
@@ -329,14 +329,43 @@ describe("LimitResetClock", () => {
 
   it("does not ask for the usage of an engine whose usage holds nothing here", async () => {
     const load = vi.fn(async (_asked: Array<{ id: string }>) => report(claude([50, NOW + HOUR], [5, NOW + 90 * HOUR])));
-    const antigravity = { id: "antigravity", name: "Antigravity", driver: "antigravity" as const, environment: {} };
-    let current = [...accounts, antigravity];
+    const other = { id: "other", name: "Other", driver: "other" as never, environment: {} };
+    let current = [...accounts, other];
     const instance = new LimitResetClock({ accounts: () => current, now: () => NOW, loadUsage: load });
     await instance.refresh(true);
     expect(load.mock.calls.map(([asked]) => asked.map((account) => account.id))).toEqual([["claude"]]);
-    current = [antigravity];
+    current = [other];
     await instance.refresh(true);
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for Antigravity usage and reports both limit windows", async () => {
+    const antigravity = { id: "antigravity", name: "Antigravity", driver: "antigravity" as const, environment: {} };
+    const antigravityRow = row("antigravity", "antigravity", {
+      plan: null,
+      fiveHour: { available: true, usedPercent: 6, remainingPercent: 94, resetsAt: new Date(NOW + 2 * HOUR).toISOString() },
+      weekly: { available: true, usedPercent: 45, remainingPercent: 55, resetsAt: new Date(NOW + 3 * 24 * HOUR).toISOString() },
+      extra: [],
+      models: [],
+    });
+    const load = vi.fn(async (_asked: Array<{ id: string }>) => report(antigravityRow));
+    const instance = new LimitResetClock({ accounts: () => [antigravity], now: () => NOW, loadUsage: load });
+    await instance.refresh(true);
+    expect(load.mock.calls.map(([asked]) => asked.map((account) => account.id))).toEqual([["antigravity"]]);
+    expect(instance.limit("antigravity")).toMatchObject({
+      engine: "antigravity",
+      name: "Antigravity",
+      driver: "antigravity",
+      window: "weekly",
+      usedPercent: 45,
+      resetsAt: NOW + 3 * 24 * HOUR,
+      blocked: false,
+    });
+    expect(instance.limit("antigravity")?.windows).toEqual([
+      { window: "5-hour", usedPercent: 6, resetsAt: NOW + 2 * HOUR },
+      { window: "weekly", usedPercent: 45, resetsAt: NOW + 3 * 24 * HOUR },
+    ]);
+    expect(engineLabel("antigravity", { driverKind: "antigravityAgent" })).toBe("Antigravity");
   });
 });
 

@@ -48,7 +48,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Panel mode",
     place: "Settings → Appearance → View, then Panel. Its panes show in a window at least 768 px wide; narrower, it looks like Advanced. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it",
     does: "Pane 1: bots and rooms by name, an amber pill for threads waiting on you, a muted icon; it stays on Board, Inbox and Automations. Pane 2: threads in Pinned, Needs you, In progress, Recent, then folded Archived and Snoozed. Then the chat.",
-    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections"],
+    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat"],
+  },
+  {
+    id: "panel-activity",
+    name: "Activity in Panel",
+    place: "Panel mode: Activity at the top of pane 1",
+    does: "Pane 2 lists the threads waiting on you or failed in every bot and room, newest first, then Recently opened. A row, or a thread picked with Ctrl or Cmd + K, selects its bot or room in pane 1, lists its threads in pane 2 and opens it.",
   },
   {
     id: "panel-side-pane",
@@ -62,6 +68,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Panel chat",
     place: "Panel mode: the chat right of the thread list. The turn's receipt is in the side pane under Details, Last turn, and under Run log, with View trace",
     does: "Flat rows with a head per run of messages; one closed tools line per turn that opens its steps; amber Needs-you cards for a question, an approval or a failed turn, with Retry and Reply instead. Simple's message box with the model picker.",
+  },
+  {
+    id: "panel-thread-actions",
+    name: "Thread actions in Panel",
+    place: "Panel view, the thread list next to the sidebar: a thread's ••• button or right-click, its pin and archive buttons, and Sort and Select under Search threads",
+    does: "Rename, pin, mark read, snooze until tomorrow, archive, move to a folder or delete a thread; sort the list; select several. Delete always asks and offers Archive instead. Archive and snooze show Undo, and Ctrl or Cmd + Z undoes them.",
   },
   {
     id: "install-on-my-server",
@@ -260,6 +272,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["pictures", "roomThreadRead", "roomThreadPill"],
   },
   {
+    id: "room-message-replies",
+    name: "Replies to a group chat message",
+    place: "A group chat: the replies pill under a message that has replies",
+    does: "Opens a pane right of the group chat with that message pinned on top, its replies below and a box to reply. A reply sent from the box joins those replies. Esc or the close button closes the pane.",
+  },
+  {
     id: "chats",
     name: "Chats",
     place: "a conversation with a bot",
@@ -452,9 +470,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "pages-apps",
     name: "Estates (pages and apps)",
     place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
-    does: "A page or a small app that a bot made and put online at a link. Every one lands on the Estates page with its link, who can open it, a preview and Delete. Publishing needs the person's request. Hosting of apps is part of a Cloud plan.",
+    does: "A page or small app a bot put online at a link, listed on the Estates page with who can open it, a preview and Delete. Whiteboards from chats show there as Drafts. Publishing needs the person's request; app hosting is in Cloud plans.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
-    releaseNotes: ["estates"],
+    releaseNotes: ["estates", "estatesDrafts"],
   },
   {
     id: "widgets",

@@ -85,7 +85,7 @@ const nextSixPm = () => {
   return when.getTime();
 };
 
-const tomorrowNineAm = () => {
+export const tomorrowNineAm = () => {
   const when = new Date();
   when.setDate(when.getDate() + 1);
   when.setHours(9, 0, 0, 0);

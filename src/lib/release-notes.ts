@@ -9,6 +9,10 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest first. A version with no entry here shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.225", items: [
+    { id: "estatesDrafts", icon: Landmark },
+    { id: "panelChat", icon: MessagesSquare },
+  ] },
   { version: "0.1.224", items: [
     { id: "nextMessage", icon: Sparkles },
     { id: "panelOnePane", icon: LayoutGrid },

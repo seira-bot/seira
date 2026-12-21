@@ -8,7 +8,7 @@ import { approvalModeFor } from "../../shared/approval-mode";
 import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
 import { ADV_ACTIONS_PAD_1, ADV_ACTIONS_PAD_3, AdvancedRoomStack, AdvancedRoomText, AdvancedThreadText } from "./SidebarAdvancedRows"; import { advancedSectionAdd } from "./sidebar-advanced-add"; import { formatRowTime } from "./sidebar-row-time"; import { BotRowPreview } from "./SidebarBotRowPreview";
 import { openBotRow, openRoomRow } from "@/state/thread-navigation";
-import { usePanelLayout } from "@/lib/panel-layout"; import { usePanelSidebar } from "@/lib/panel-sidebar"; import { PanelBotRow, PanelRoomRow } from "./PanelSidebarRows"; import { commitBotName } from "./sidebar-bot-rename";
+import { usePanelLayout } from "@/lib/panel-layout"; import { usePanelSidebar } from "@/lib/panel-sidebar"; import { PanelActivityRow, PanelBotRow, PanelRoomRow } from "./PanelSidebarRows"; import { commitBotName } from "./sidebar-bot-rename";
 
 import { BotAvatar } from "./Avatar";
 import { BotModelBadge, botTooltip } from "./BotModelBadge"; import { SidebarBotRole } from "./BotRole";
@@ -1311,7 +1311,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
           />
         </div>
       </div>}
-      {!q && <TeamSideSwitch compact={density === "icons"} listOnly={phone} />}{!q && <SidebarInboxRow icons={density === "icons"} large={!advanced || advDesk} running={attentionHasRunningWork(attention)} onOpened={phone ? onClose : undefined} />}{!q && deskLook && <><SimpleBoardRow /><SimpleAutomationsRow /></>}
+      {!q && panel && <PanelActivityRow icons={density === "icons"} />}{!q && <TeamSideSwitch compact={density === "icons"} listOnly={phone} />}{!q && <SidebarInboxRow icons={density === "icons"} large={!advanced || advDesk} running={attentionHasRunningWork(attention)} onOpened={phone ? onClose : undefined} />}{!q && deskLook && <><SimpleBoardRow /><SimpleAutomationsRow /></>}
       {universalPins && pinnedBots.length > 0 && !simpleDesk && (
         <div
           data-sidebar-universal-pins=""

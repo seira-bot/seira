@@ -325,16 +325,19 @@ const claudePrompts = (file = fakeClaudePrompts): string[] =>
   existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 
 const readJsonFileWhenReady = async <T = unknown>(file: string, timeout = 5_000): Promise<T> => {
-  let parsed: unknown;
-  await expect.poll(() => {
+  const deadline = Date.now() + timeout;
+  let lastError: unknown;
+  for (;;) {
     try {
-      parsed = JSON.parse(readFileSync(file, "utf8"));
-      return true;
-    } catch {
-      return false;
+      return JSON.parse(readFileSync(file, "utf8")) as T;
+    } catch (error) {
+      lastError = error;
     }
-  }, { timeout }).toBe(true);
-  return parsed as T;
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const reason = lastError instanceof Error ? lastError.message : String(lastError);
+  throw new Error(`${file} held no JSON ${timeout} ms after the wait began (${reason}). The shared server's stderr, last 4000 characters:\n${stderr.slice(-4_000)}`);
 };
 
 // Claude Code announces its permission mode in init before it can ask anything; the fake CLI writes its turn dump before init.
@@ -1110,6 +1113,9 @@ beforeAll(async () => {
       // the real CLI runs Manual for these even when asked for auto
       FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS: "claude-haiku-4-5",
       SEIRA_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
+      // On Linux the turn gate reads the runner's memory, which the other vitest workers share: under load it held turns
+      // past the tests' waits. engine-memory.test.ts and process-room.test.ts test the gate.
+      SEIRA_TURNS_MAX_RUNNING: "off",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

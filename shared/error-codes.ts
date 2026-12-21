@@ -275,6 +275,38 @@ export const ERROR_CODE_BY_KEY = {
   "serverError.file.tooLarge": "SEI-FILE-107",
 } as const satisfies Record<string, ErrorCode>;
 
+/** Every check of `seira doctor --host` (`host.<id>`) and `seira doctor --data` (`data.<id>`) that can fail or warn: its
+ * error code and what it found. The same rules as `ERROR_CODE_BY_KEY`: a code never moves to another check, and the code
+ * of a removed check moves to `RETIRED_ERROR_CODES`. */
+export const ERROR_CODE_BY_CHECK = {
+  "host.platform": { code: "SEI-SYS-402", text: "doctor --host ran on macOS or Windows; it checks the Linux server that will host Seira." },
+  "host.system": { code: "SEI-SYS-403", text: "The server's Linux is not one Seira is tested on (Ubuntu 24.04 or 22.04, or Debian 12)." },
+  "host.arch": { code: "SEI-SYS-404", text: "The processor is not x86_64: Seira's images are built for x86_64 and arm64, and a self-hosted Team server runs on x86_64 only." },
+  "host.user": { code: "SEI-SYS-201", text: "The server runs as root, and Claude Code refuses Full access for a root process." },
+  "host.containers": { code: "SEI-INST-408", text: "Docker or Podman is missing, not running, or out of this user's reach; the bots' box needs one of them." },
+  "host.userns": { code: "SEI-SYS-405", text: "Bot sandbox: the kernel, AppArmor or a kernel setting does not allow unprivileged user namespaces." },
+  "host.seccomp": { code: "SEI-SYS-406", text: "Bot sandbox: the kernel has no seccomp." },
+  "host.cgroup": { code: "SEI-SYS-407", text: "Only cgroup v1 is mounted; the bots' box needs cgroup v2." },
+  "host.disk": { code: "SEI-SYS-408", text: "The disk of the data folder has too little free space (the server needs 10 GB, a Team server 100 GB), or it could not be read." },
+  "host.encryption": { code: "SEI-SYS-409", text: "The data folder is not on an encrypted disk, or the doctor could not tell." },
+  "host.size": { code: "SEI-SYS-410", text: "Too little memory or too few CPUs: the server needs 2 GB, a Team server 4 CPUs and 8 GB." },
+  "host.port": { code: "SEI-NET-401", text: "Another program holds the server's port." },
+  "host.web-ports": { code: "SEI-NET-402", text: "Ports 80 and 443 are in use; serving on your own domain (--domain) needs them." },
+  "host.clock": { code: "SEI-SYS-411", text: "The clock is off network time or not kept synchronised; signed requests allow 300 seconds." },
+  "host.connector": { code: "SEI-INST-201", text: "A check of the Seira connector on this server fails or warns." },
+  "data.data-format": { code: "SEI-FILE-403", text: "The data was written by a newer Seira, or data-format.json cannot be read." },
+  "data.lease": { code: "SEI-FILE-404", text: "The data folder's lease was left by a process that stopped, names another machine, or cannot be read." },
+  "data.folders": { code: "SEI-FILE-405", text: "The data folder or a folder in it is missing, is a file, or this user cannot write to it." },
+  "data.registry": { code: "SEI-FILE-406", text: "bots.json or groups.json is damaged, or this user cannot read it." },
+  "data.temp-files": { code: "SEI-FILE-407", text: "Temp files are left from saves that did not finish." },
+  "data.engine-runs": { code: "SEI-FILE-408", text: "Engine-run records are left without the server that started them." },
+  "data.messages-db": { code: "SEI-FILE-409", text: "messages.db is damaged, could not be checked, or has a large write-ahead log." },
+  "data.secret-modes": { code: "SEI-FILE-410", text: "Other users can read private files in the data folder." },
+  "data.settings-file": { code: "SEI-FILE-411", text: "config.json cannot be read or understood." },
+} as const satisfies Record<string, { code: ErrorCode; text: string }>;
+
+export type DoctorCheckKey = keyof typeof ERROR_CODE_BY_CHECK;
+
 /** Codes that Seira no longer sends. They stay documented so that an old report can still be read. */
 export const RETIRED_ERROR_CODES: Readonly<Record<ErrorCode, string>> = {};
 

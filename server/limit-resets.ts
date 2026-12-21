@@ -18,7 +18,7 @@ const SOON_AFTER_REFUSAL_MS = 5_000;
 type Driver = EngineLimit["driver"];
 
 /** The drivers whose plan usage gives a limit to show and to route around. */
-const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "grok", "opencode"]);
+const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "grok", "opencode", "antigravity"]);
 
 interface WindowReading { window: LimitWindowName; used: number; resetsAt: number | null; decides: boolean }
 
@@ -70,7 +70,13 @@ function holdGone(row: PlanProviderRow, limit: EngineLimit, held: number | undef
   return windows.every((line) => line.resetsAt !== null && Math.abs(line.resetsAt - held) > SAME_RESET_MS);
 }
 
-const PRODUCT_NAMES: Record<string, string> = { claudeAgent: "Claude", codex: "Codex", grokAgent: "Grok", opencodeGo: "OpenCode" };
+const PRODUCT_NAMES: Record<string, string> = {
+  claudeAgent: "Claude",
+  codex: "Codex",
+  grokAgent: "Grok",
+  opencodeGo: "OpenCode",
+  antigravityAgent: "Antigravity",
+};
 
 /** "Claude", "Codex", or the name the person gave that engine. */
 export function engineLabel(engine: string, instance?: { displayName?: string; driverKind: string }): string {
