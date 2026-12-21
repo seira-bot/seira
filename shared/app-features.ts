@@ -44,6 +44,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections"],
   },
   {
+    id: "panel-thread-actions",
+    name: "Thread actions in Panel",
+    place: "Panel view, the thread list next to the sidebar: a thread's ••• button or right-click, its pin and archive buttons, and Sort and Select under Search threads",
+    does: "Rename, pin, mark read, snooze until tomorrow, archive, move to a folder or delete a thread; sort the list; select several. Delete always asks and offers Archive instead. Archive and snooze show Undo, and Ctrl or Cmd + Z undoes them.",
+  },
+  {
     id: "install-on-my-server",
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",

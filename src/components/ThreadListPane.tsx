@@ -1,5 +1,5 @@
-import { ChevronRight, CircleAlert, CircleX, Clock, Loader2, Lock, PanelLeftClose, PanelLeftOpen, Plus, type LucideIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { Archive, Check, ChevronRight, CircleAlert, CircleX, Clock, Loader2, Lock, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, type LucideIcon } from "lucide-react";
+import { useCallback, useId, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -7,11 +7,16 @@ import type { LocaleKey } from "@/locales";
 import { setPanelThreadListHidden } from "@/lib/panel-thread-list";
 import { openMessages, ownerTasks, panelThreadPreview, panelThreads, shownThreadId, type PanelThread } from "@/lib/panel-threads";
 import { PANEL_SECTIONS, type PanelSection, type ThreadStatus } from "@/lib/thread-status";
+import { offerPanelUndo, panelThreadOps, selectableRow, sortPanelRows, type PanelSort } from "@/lib/panel-thread-actions";
+import { opensRowMenuFromKey } from "@/lib/bulk-select";
 import { useRecentMessages } from "@/lib/thread-recent-messages";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { openThread } from "@/state/thread-navigation";
 import type { Bot, Group } from "@/state/store";
 import { threadRecency, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
+import { deleteThreadsInBulk, useBulkSelect } from "./BulkSelectBar";
+import { PanelDeleteDialog, PanelRenameDialog, PanelThreadMenu } from "./panel/PanelThreadMenu";
+import { PanelSelectBar, PanelThreadTools } from "./panel/PanelThreadTools";
 
 const STATUS_LABEL: Record<ThreadStatus, LocaleKey> = {
   running: "panel.status.running",
@@ -57,30 +62,72 @@ export function ThreadListRail() {
 
 type Row = PanelThread & { preview: string };
 
-function ThreadRow({ row, now, onOpen }: { row: Row; now: number; onOpen: (threadId: string) => void }) {
+/** What a row can do; `selecting` turns the row into a checkbox. */
+interface RowHandlers {
+  onOpen: (threadId: string) => void;
+  selecting: boolean;
+  picked: ReadonlySet<string>;
+  onPick: (threadId: string, shiftKey: boolean) => void;
+  onMenu: (row: Row, x: number, y: number) => void;
+  onPin: (row: Row) => void;
+  onArchive: (row: Row) => void;
+  onRename: (row: Row) => void;
+  onDelete: (row: Row) => void;
+}
+
+const HOVER_ONLY = "hidden group-hover/row:flex group-focus-within/row:flex";
+const ROW_ACTION = "size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-secondary hover:bg-panel hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
+
+function ThreadRow({ row, now, handlers }: { row: Row; now: number; handlers: RowHandlers }) {
+  const { onOpen, selecting, picked, onPick, onMenu, onPin, onArchive, onRename, onDelete } = handlers;
   const badge = STATUS_BADGE[row.status];
   const word = t(STATUS_LABEL[row.status]);
+  const running = row.status === "running";
+  const checked = picked.has(row.threadId);
+  const openMenuAt = (element: HTMLElement) => { const box = element.getBoundingClientRect(); onMenu(row, box.left, box.bottom); };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (opensRowMenuFromKey(event.key, event.shiftKey, selecting)) { event.preventDefault(); openMenuAt(event.currentTarget); }
+    else if (!selecting && event.key === "F2") { event.preventDefault(); onRename(row); }
+    else if (!selecting && event.key === "Delete" && !running) { event.preventDefault(); onDelete(row); }
+  };
+  const onContextMenu = (event: ReactMouseEvent) => { if (selecting) return; event.preventDefault(); onMenu(row, event.clientX, event.clientY); };
   return (
-    <li>
-      <button type="button" data-panel-thread={row.threadId} data-status={row.status} data-unread={row.unread ? "" : undefined} aria-current={row.current ? "true" : undefined} onClick={() => onOpen(row.threadId)}
-        className={cn("flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus", row.current ? "bg-raised" : "hover:bg-raised/60")}>
-        <span className="flex items-baseline justify-between gap-2">
-          <span dir="auto" className={cn("min-w-0 truncate text-[13px] leading-5 text-ink", row.unread && "font-semibold")}>{row.title}</span>
-          <span className="shrink-0 text-[12px] leading-4 text-ink-secondary">{row.at > 0 ? threadUpdatedLabel(row.at, now) : ""}</span>
-        </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-ink-secondary">
-          {badge
-            ? <span data-panel-status={row.status} className={cn("flex shrink-0 items-center gap-1", badge.tone)}><badge.icon size={12} aria-hidden="true" />{word}</span>
-            : <span data-panel-status={row.status} className="sr-only">{word}</span>}
-          {row.unread && <span className="sr-only">{t("panel.unread")}</span>}
-          {row.preview && <span dir="auto" data-panel-preview="" className="min-w-0 flex-1 truncate">{row.preview}</span>}
+    <li className="group/row relative">
+      <button type="button" data-panel-thread={row.threadId} data-status={row.status} data-unread={row.unread ? "" : undefined} aria-current={row.current && !selecting ? "true" : undefined}
+        {...(selecting ? { role: "checkbox", "aria-checked": checked, "aria-disabled": running || undefined } : {})}
+        onClick={(event) => { if (!selecting) onOpen(row.threadId); else if (!running) onPick(row.threadId, event.shiftKey); }} onKeyDown={onKeyDown} onContextMenu={onContextMenu}
+        className={cn("flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus", selecting && checked ? "bg-accent/10" : row.current && !selecting ? "bg-raised" : "hover:bg-raised/60", selecting && running && "cursor-not-allowed opacity-60")}>
+        {selecting && <span aria-hidden="true" className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border", checked ? "border-accent bg-accent text-white" : "border-ink-tertiary")}>{checked && <Check size={11} strokeWidth={3} />}</span>}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className={cn("flex items-baseline justify-between gap-2", !selecting && "touch:pe-7 group-hover/row:pe-[88px] group-focus-within/row:pe-[88px]")}>
+            <span dir="auto" className={cn("min-w-0 truncate text-[13px] leading-5 text-ink", row.unread && "font-semibold")}>{row.title}</span>
+            <span className={cn("shrink-0 text-[12px] leading-4 text-ink-secondary", !selecting && "group-hover/row:invisible group-focus-within/row:invisible")}>{row.at > 0 ? threadUpdatedLabel(row.at, now) : ""}</span>
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-ink-secondary">
+            {badge
+              ? <span data-panel-status={row.status} className={cn("flex shrink-0 items-center gap-1", badge.tone)}><badge.icon size={12} aria-hidden="true" />{word}</span>
+              : <span data-panel-status={row.status} className="sr-only">{word}</span>}
+            {row.unread && <span className="sr-only">{t("panel.unread")}</span>}
+            {row.preview && <span dir="auto" data-panel-preview="" className="min-w-0 flex-1 truncate">{row.preview}</span>}
+          </span>
         </span>
       </button>
+      {!selecting && <span data-panel-row-actions="" className="absolute end-1.5 top-1 flex items-center gap-0.5">
+        <button type="button" data-panel-row-pin="" aria-label={t(row.pinned ? "panel.action.unpinNamed" : "panel.action.pinNamed", { title: row.title })} title={t(row.pinned ? "sidebar.bot.unpin" : "sidebar.bot.pin")} onClick={() => onPin(row)} className={cn(ROW_ACTION, HOVER_ONLY)}>
+          {row.pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
+        </button>
+        {row.section !== "archived" && !running && <button type="button" data-panel-row-archive="" aria-label={t("panel.action.archiveNamed", { title: row.title })} title={t("task.archive")} onClick={() => onArchive(row)} className={cn(ROW_ACTION, HOVER_ONLY)}>
+          <Archive size={14} aria-hidden="true" />
+        </button>}
+        <button type="button" data-panel-row-menu="" aria-haspopup="menu" aria-label={t("task.actions", { title: row.title })} title={t("task.actions", { title: row.title })} onClick={(event) => openMenuAt(event.currentTarget)} className={cn(ROW_ACTION, HOVER_ONLY, "touch:flex")}>
+          <MoreHorizontal size={14} aria-hidden="true" />
+        </button>
+      </span>}
     </li>
   );
 }
 
-function FoldedSection({ section, rows, now, onOpen }: { section: PanelSection; rows: Row[]; now: number; onOpen: (threadId: string) => void }) {
+function FoldedSection({ section, rows, now, handlers }: { section: PanelSection; rows: Row[]; now: number; handlers: RowHandlers }) {
   const [open, setOpen] = useState(false);
   const list = useId();
   if (rows.length === 0) return null;
@@ -91,7 +138,7 @@ function FoldedSection({ section, rows, now, onOpen }: { section: PanelSection; 
         <ChevronRight size={12} aria-hidden="true" className={cn("shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
         {t(SECTION_LABEL[section], { count: rows.length })}
       </button>
-      {open && <ul id={list} className="flex flex-col gap-0.5">{rows.map((row) => <ThreadRow key={row.threadId} row={row} now={now} onOpen={onOpen} />)}</ul>}
+      {open && <ul id={list} className="flex flex-col gap-0.5">{rows.map((row) => <ThreadRow key={row.threadId} row={row} now={now} handlers={handlers} />)}</ul>}
     </div>
   );
 }
@@ -111,12 +158,55 @@ export function ThreadListPane({ owner }: { owner: Bot | Group }) {
   const fetchedFor = tasks.filter((task) => task.archivedAt === undefined).sort((a, b) => threadRecency(b) - threadRecency(a)).slice(0, PREVIEWS_FETCHED);
   const messagesOf = useRecentMessages(shownThreadId(owner), openMessages(owner), fetchedFor);
   const needle = search.trim().toLowerCase();
-  const rows: Row[] = panelThreads(owner, { bots, pendingQueued, messagesOf })
+  const [sort, setSort] = useState<PanelSort>("recent");
+  const [menu, setMenu] = useState<{ row: Row; x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState<Row | null>(null);
+  const [deleting, setDeleting] = useState<Row | null>(null);
+  const bulk = useBulkSelect();
+  const ops = useMemo(() => panelThreadOps(owner, dispatch), [owner, dispatch]);
+  const rows: Row[] = sortPanelRows(panelThreads(owner, { bots, pendingQueued, messagesOf })
     .map((row) => ({ ...row, preview: panelThreadPreview(owner, row.threadId, messagesOf(row.threadId), bots, instances) }))
-    .filter((row) => !needle || row.title.toLowerCase().includes(needle) || row.preview.toLowerCase().includes(needle));
+    .filter((row) => !needle || row.title.toLowerCase().includes(needle) || row.preview.toLowerCase().includes(needle)), sort);
   const busy = isRoom && (Boolean(owner.busyBotId) || Boolean(owner.working));
   const open = (threadId: string) => openThread(dispatch, { botId: owner.id, threadId }, { bots, groups }, true);
   const inSection = (section: PanelSection) => rows.filter((row) => row.section === section);
+  const shownOrder = [...PANEL_SECTIONS, ...FOLDED].flatMap(inSection);
+  const selectable = shownOrder.map(selectableRow);
+  const picked = bulk.forRows(selectable);
+  const focusRowAfter = (threadId: string) => {
+    const at = shownOrder.findIndex((row) => row.threadId === threadId);
+    const next = shownOrder.slice(at + 1).concat(shownOrder.slice(0, Math.max(0, at)).reverse()).find((row) => row.threadId !== threadId && row.section !== "archived");
+    requestAnimationFrame(() => {
+      const target = next && document.querySelector<HTMLElement>(`[data-panel-thread="${CSS.escape(next.threadId)}"]`);
+      (target ?? document.querySelector<HTMLElement>("[data-panel-search]"))?.focus();
+    });
+    return next;
+  };
+  const leaveRow = (row: Row) => {
+    const next = focusRowAfter(row.threadId);
+    if (row.current && next) open(next.threadId);
+  };
+  const archive = (row: Row) => {
+    leaveRow(row);
+    ops.archive(row.threadId, true);
+    offerPanelUndo(t("panel.undo.archived", { title: row.title }), () => ops.archive(row.threadId, false));
+  };
+  const snooze = (row: Row) => {
+    leaveRow(row);
+    ops.snooze?.(row.threadId, true);
+    offerPanelUndo(t("panel.undo.snoozed", { title: row.title }), () => ops.snooze?.(row.threadId, false));
+  };
+  const archiveMany = (threadIds: string[]) => {
+    for (const threadId of threadIds) ops.archive(threadId, true);
+    offerPanelUndo(t("panel.undo.archivedMany", { count: threadIds.length }), () => { for (const threadId of threadIds) ops.archive(threadId, false); });
+  };
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const handlers: RowHandlers = {
+    onOpen: open, selecting: bulk.active, picked, onPick: (threadId, shiftKey) => bulk.toggle({ threadId }, shiftKey),
+    onMenu: (row, x, y) => setMenu({ row, x, y }), onPin: (row) => ops.pin(row.threadId, row.title, !row.pinned),
+    onArchive: archive, onRename: setRenaming, onDelete: setDeleting,
+  };
+  const ownTask = (threadId: string) => (owner.tasks as ReadonlyArray<{ threadId: string; projectId?: string }> | undefined)?.find((task) => task.threadId === threadId);
   return (
     <section data-panel-pane="threads" aria-label={t("panel.threads.aria", { name: owner.name })}
       className="flex h-full w-[280px] shrink-0 flex-col border-r border-ink/[0.07] bg-panel">
@@ -134,6 +224,7 @@ export function ThreadListPane({ owner }: { owner: Bot | Group }) {
       <div className="flex shrink-0 flex-col gap-2 px-3 pb-2">
         <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} aria-label={t("panel.search")} placeholder={t("panel.search")} data-panel-search=""
           className="h-8 w-full rounded-lg bg-raised px-2.5 text-[13px] text-ink placeholder:text-ink-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" />
+        <PanelThreadTools sort={sort} onSort={setSort} selecting={bulk.active} onSelect={bulk.start} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
         {rows.length === 0 && <p data-panel-empty="" className="px-2.5 py-2 text-[13px] text-ink-secondary">{t("panel.search.empty")}</p>}
@@ -144,12 +235,21 @@ export function ThreadListPane({ owner }: { owner: Bot | Group }) {
           return (
             <div key={section} data-panel-section={section}>
               <h3 id={id} className="px-2.5 pb-1 pt-1 text-[12px] font-medium text-ink-secondary">{t(SECTION_LABEL[section])}</h3>
-              <ul aria-labelledby={id} className="flex flex-col gap-0.5">{shown.map((row) => <ThreadRow key={row.threadId} row={row} now={now} onOpen={open} />)}</ul>
+              <ul aria-labelledby={id} className="flex flex-col gap-0.5">{shown.map((row) => <ThreadRow key={row.threadId} row={row} now={now} handlers={handlers} />)}</ul>
             </div>
           );
         })}
-        {FOLDED.map((section) => <FoldedSection key={section} section={section} rows={inSection(section)} now={now} onOpen={open} />)}
+        {FOLDED.map((section) => <FoldedSection key={section} section={section} rows={inSection(section)} now={now} handlers={handlers} />)}
       </div>
+      {bulk.active && <PanelSelectBar bulk={bulk} rows={selectable} selected={picked} unreadIds={new Set(rows.filter((row) => row.unread).map((row) => row.threadId))}
+        maxDeletable={isRoom ? Math.max(0, tasks.length - 1) : undefined} freshConversation={!isRoom}
+        onMarkRead={(threadIds) => { for (const threadId of threadIds) ops.markRead(threadId); }} onArchive={archiveMany}
+        onDelete={(threadIds) => deleteThreadsInBulk(isRoom ? { groupId: owner.id } : { botId: owner.id }, threadIds, dispatch)} />}
+      {menu && <PanelThreadMenu row={menu.row} at={{ x: menu.x, y: menu.y }} ops={ops} folders={isRoom ? undefined : owner.projects} folderId={ownTask(menu.row.threadId)?.projectId}
+        onClose={closeMenu} onRename={() => setRenaming(menu.row)} onArchive={() => archive(menu.row)} onSnooze={ops.snooze ? () => snooze(menu.row) : undefined} onDelete={() => setDeleting(menu.row)} />}
+      {renaming && <PanelRenameDialog title={renaming.title} onSave={(title) => ops.rename(renaming.threadId, title)} onClose={() => setRenaming(null)} />}
+      {deleting && <PanelDeleteDialog title={deleting.title} canArchive={deleting.section !== "archived"} onClose={() => setDeleting(null)}
+        onArchive={() => archive(deleting)} onDelete={() => { leaveRow(deleting); ops.delete(deleting.threadId); }} />}
     </section>
   );
 }
