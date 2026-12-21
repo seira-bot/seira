@@ -40,6 +40,7 @@ export type MentionRowDetail =
   | { kind: "bot"; title: string }
   | { kind: "everyone"; count: number }
   | { kind: "team"; count: number }
+  | { kind: "roomTeam"; count: number }
   | { kind: "all"; count: number };
 
 export function mentionRowDescription(detail: MentionRowDetail): string {
@@ -52,6 +53,8 @@ export function mentionRowDescription(detail: MentionRowDetail): string {
         : t("composer.mention.everyoneMany", { count: detail.count });
     case "team":
       return detail.count === 1 ? t("composer.mention.teamOne") : t("composer.mention.teamMany", { count: detail.count });
+    case "roomTeam":
+      return detail.count === 1 ? t("composer.mention.roomTeamOne") : t("composer.mention.roomTeamMany", { count: detail.count });
     case "all":
       return detail.count === 1 ? t("composer.mention.allOne") : t("composer.mention.allMany", { count: detail.count });
     default: {

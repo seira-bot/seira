@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PublishedApp } from "../../../shared/published-apps";
+import type { WhiteboardSummary } from "../../../shared/whiteboard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -16,6 +17,7 @@ const fixture = vi.hoisted(() => ({
   api: vi.fn(),
   opened: [] as string[],
   previews: [] as unknown[],
+  boardsOpened: [] as unknown[],
 }));
 class FakeApiError extends Error {
   status: number; body?: Record<string, unknown>;
@@ -24,6 +26,7 @@ class FakeApiError extends Error {
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api, ApiError: FakeApiError }));
 vi.mock("@/lib/app-links", () => ({ openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
+vi.mock("@/lib/whiteboard-open", () => ({ openWhiteboard: (threadId: string, ref: unknown) => { fixture.boardsOpened.push({ threadId, ref }); } }));
 vi.mock("@/lib/app-preview", () => ({ openAppPreview: (preview: unknown) => { fixture.previews.push(preview); }, closeAppPreview: () => {}, useAppPreview: () => null }));
 
 const { chatFor, PublishedAppsPage } = await import("./PublishedAppsPage");
@@ -45,12 +48,19 @@ let host: HTMLElement;
 let apps: PublishedApp[];
 let included: { used: number; max: number } | undefined;
 let deleteAnswer: () => Promise<unknown>;
+let boards: WhiteboardSummary[];
+const board = (id: string, threadId: string, title: string): WhiteboardSummary => ({
+  id, threadId, title, pages: [{ id: "p1", name: "Page 1" }], seq: 3, elementCount: 4, createdBy: { kind: "bot", id: "mira" },
+  createdAt: NOW - 86_400_000, updatedAt: NOW - 3_600_000,
+} as WhiteboardSummary);
 const deletes: string[] = [];
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
   apps = [SITE, PAGE, TEAM_ONLY, ORPHAN];
   included = undefined;
+  boards = [];
+  fixture.boardsOpened.length = 0;
   deleteAnswer = async () => ({ ok: true });
   deletes.length = 0;
   fixture.opened.length = 0;
@@ -67,6 +77,7 @@ beforeEach(() => {
       return answer;
     }
     if (path.startsWith("/api/published-apps/framing")) return { framing: "allowed" };
+    if (path === "/api/whiteboards?recent=1") return { whiteboards: boards };
     throw new Error(`unexpected ${path}`);
   });
   host = document.createElement("div");
@@ -80,18 +91,20 @@ const card = (id: string) => host.querySelector<HTMLElement>(`[data-published-ap
 const button = (within: ParentNode, name: string) => [...within.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === name)!;
 const dialog = () => document.body.querySelector<HTMLElement>('[role="alertdialog"]');
 
-describe("the Published apps page", () => {
+describe("the Estates page", () => {
   it("says what it is for and how to get the first app when nothing is published", async () => {
     apps = [];
     await show();
-    expect(host.querySelector("h1")?.textContent).toBe("Published apps");
-    expect(host.textContent).toContain("Nothing published yet");
+    expect(host.querySelector("h1")?.textContent).toBe("Estates");
+    expect(host.textContent).toContain("No Estates yet");
+    expect(host.textContent).not.toContain("Everything your bots put online, in one place");
     expect(host.textContent).toContain("Ask a bot to build a site or app and publish it.");
     expect(host.querySelector("[data-published-app]")).toBeNull();
   });
 
   it("shows one card for each app from both sources, with its name, bot, when it was published and who can see it", async () => {
     await show();
+    expect(host.textContent).toContain("Everything your bots put online, in one place");
     expect([...host.querySelectorAll("[data-published-app]")].map((one) => `${one.getAttribute("data-source")}:${one.querySelector("h2")?.textContent}`))
       .toEqual(["netlify:Bakery order page", "page:Sales report", "netlify:Staff rota", "page:Old page"]);
     expect(card(SITE.id).textContent).toContain("Mira · 2 hr ago");
@@ -200,7 +213,7 @@ describe("the Published apps page", () => {
   it("says the list could not be loaded and loads it on Try again", async () => {
     fixture.api.mockRejectedValueOnce(new Error("offline"));
     await show();
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Your published apps couldn't be loaded.");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Your Estates couldn't be loaded.");
     await act(async () => button(host, "Try again").click());
     expect(host.querySelectorAll("[data-published-app]")).toHaveLength(4);
   });
@@ -277,7 +290,48 @@ describe("apps on the hosting the Cloud plan includes", () => {
     included = { used: 0, max: 5 };
     await show();
     expect(host.querySelector("[data-included-apps]")?.textContent).toBe("0 of 5 apps included in your plan");
-    expect(host.textContent).toContain("Nothing published yet");
+    expect(host.textContent).toContain("No Estates yet");
   });
 });
 
+
+describe("drafts on the Estates page", () => {
+  it("lists the whiteboards of the person's chats under Drafts, with the chat's name, and opens one beside its chat", async () => {
+    boards = [board("b-task", "ada-chat", "Launch plan"), board("b-room", "room-thread", "Room map")];
+    fixture.state.groups[0] = { ...fixture.state.groups[0], name: "Launch" } as typeof fixture.state.groups[0];
+    await show();
+    const drafts = host.querySelector<HTMLElement>("[data-estates-drafts]")!;
+    expect(drafts.getAttribute("data-estates-drafts")).toBe("2");
+    expect(drafts.querySelector("h2")?.textContent).toBe("Drafts");
+    const task = drafts.querySelector<HTMLElement>('[data-draft-board="b-task"]')!;
+    expect(task.textContent).toContain("Launch plan");
+    expect(task.textContent).toContain("Mira · 1 hr ago");
+    expect(task.querySelector("[data-draft-badge]")?.textContent).toBe("Draft");
+    await act(async () => button(task, "Open Launch plan beside its chat").click());
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "mira", threadId: "ada-chat" });
+    expect(fixture.boardsOpened).toEqual([{ threadId: "ada-chat", ref: { boardId: "b-task" } }]);
+    const room = drafts.querySelector<HTMLElement>('[data-draft-board="b-room"]')!;
+    await act(async () => button(room, "Open Room map beside its chat").click());
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "select", id: "launch" });
+  });
+
+  it("shows drafts instead of the empty page when nothing is online, and no Open for a chat that is gone", async () => {
+    apps = [];
+    boards = [board("b-gone", "gone-thread", "Old sketch")];
+    await show();
+    expect(host.textContent).not.toContain("No Estates yet");
+    const gone = host.querySelector<HTMLElement>('[data-draft-board="b-gone"]')!;
+    expect(gone.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("still lists what is online when whiteboards can't be read", async () => {
+    const real = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
+      if (path === "/api/whiteboards?recent=1") throw new FakeApiError("unavailable", 503);
+      return real(path, init);
+    });
+    await show();
+    expect(host.querySelectorAll("[data-published-app]")).toHaveLength(4);
+    expect(host.querySelector("[data-estates-drafts]")).toBeNull();
+  });
+});

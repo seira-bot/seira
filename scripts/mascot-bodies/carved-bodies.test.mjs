@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -9,7 +11,7 @@ import { MASCOT_BODY_IDS } from "../../shared/mascot-bodies.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const CATALOG = new URL("../../packages/phone-protocol/src/carved-bodies.ts", import.meta.url);
-const read = () => readFileSync(CATALOG, "utf8").replace(/\r\n/g, "\n");
+const read = (file) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 
 /** Even-odd point-in-path over the flattened outline. */
 function inside(d, x, y) {
@@ -26,16 +28,20 @@ function inside(d, x, y) {
 
 describe("carved catalog", () => {
   it("matches a fresh run of the generator", () => {
-    const before = read();
+    // The fresh run goes to a temp file, never over the tracked catalog: other test files in
+    // the same run import it, and a rewrite in place shows them an empty module.
+    const dir = mkdtempSync(join(tmpdir(), "carved-bodies-"));
     try {
-      execFileSync(process.execPath, ["--experimental-strip-types", "scripts/gen-carved-bodies.ts"], { cwd: root, stdio: "pipe" });
-    } catch (err) {
-      writeFileSync(CATALOG, before);
-      throw new Error(`\`pnpm gen:carved\` failed: ${err.stderr?.toString() ?? err.message}`);
+      const fresh = join(dir, "carved-bodies.ts");
+      try {
+        execFileSync(process.execPath, ["--experimental-strip-types", "scripts/gen-carved-bodies.ts", "--ts", fresh], { cwd: root, stdio: "pipe" });
+      } catch (err) {
+        throw new Error(`\`pnpm gen:carved\` failed: ${err.stderr?.toString() ?? err.message}`);
+      }
+      expect(read(fresh) === read(CATALOG), "packages/phone-protocol/src/carved-bodies.ts was hand-edited or the generator is non-deterministic").toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-    const after = read();
-    writeFileSync(CATALOG, before);
-    expect(after === before, "packages/phone-protocol/src/carved-bodies.ts was hand-edited or the generator is non-deterministic").toBe(true);
   }, 120_000);
 
   it("uses ids that never collide with each other or the gradient catalog", () => {

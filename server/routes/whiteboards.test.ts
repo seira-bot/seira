@@ -144,6 +144,21 @@ describe("the whiteboard routes", () => {
     expect((await call("POST", "/api/whiteboards", {})).status).toBe(400);
   });
 
+  it("lists the newest boards across the conversations the person can see, never a hidden or deleted one", async () => {
+    const first = await create("t-1");
+    const hiddenBoard = await create("t-2");
+    const gone = await create("t-3");
+    const roomBoard = await create("t-room");
+    await write(first, [add({ id: "a" })]);
+    expect((await call("DELETE", `/api/whiteboards/${gone}`)).status).toBe(200);
+    hidden = ["t-2"];
+    const listed = (await call("GET", "/api/whiteboards?recent=1")).body.whiteboards.map((one: { id: string }) => one.id);
+    expect(listed).toContain(first);
+    expect(listed).toContain(roomBoard);
+    expect(listed).not.toContain(hiddenBoard);
+    expect(listed).not.toContain(gone);
+  });
+
   it("writes, reads a page and answers with the result of the write", async () => {
     const id = await create();
     const out = await write(id, [add({ id: "a", text: "hello" }), add({ id: "b", x: 300 })]);

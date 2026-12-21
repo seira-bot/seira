@@ -7,6 +7,8 @@ import { describeRun, runHeadline, runStatus, stepCountLabel, type RunStatus } f
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { usePanelLayout } from "@/lib/panel-layout";
+import { useStoreDispatch } from "@/state/store-select";
 import { toolStepLabel } from "@/lib/tool-step-label";
 import { BOT_TURN_INDENT } from "./chat-bubble";
 import { StepRowContext } from "./step-row";
@@ -50,23 +52,27 @@ export function ActivityRun({
   botId?: string;
   /** Simple mode: how long the turn took, shown at the end of the head. */
   durationMs?: number;
-  /** Advanced mode: "working" while the turn runs; otherwise the card says "failed" when a step did. */
+  /** Advanced mode and Panel: "working" while the turn runs; otherwise Advanced's card says "failed" when a step did. */
   status?: RunStatus;
   /** Advanced mode: the recorded trace of this turn, reached from the foot of the open card. */
   trace?: { id: string; at: number; durationMs?: number };
   children: React.ReactNode;
 }) {
-  const advanced = useAdvancedMode();
+  // Panel draws one collapsed line per turn, Simple's, that opens in place; every step is in pane 4's Run log.
+  const panel = usePanelLayout(), advanced = useAdvancedMode() && !panel;
   const [open, setOpen] = useState(forceOpen || advanced);
   const [tracing, setTracing] = useState(false);
   const bodyId = useId();
   const state = status ?? runStatus(messages);
-  const summary = advanced ? runHeadline(messages, state, label, trace?.durationMs) : (durationMs === undefined ? label : undefined) ?? describeRun(messages, toolStepLabel);
+  const working = panel && state === "working";
+  const summary = advanced ? runHeadline(messages, state, label, trace?.durationMs)
+    : panel ? t(working ? (messages.length === 1 ? "panel.activity.workingOne" : "panel.activity.workingMany") : messages.length === 1 ? "panel.activity.usedOne" : "panel.activity.usedMany", { count: messages.length })
+      : (durationMs === undefined ? label : undefined) ?? describeRun(messages, toolStepLabel);
   useEffect(() => {
     if (forceOpen) setOpen(true);
   }, [forceOpen]);
   return (
-    <div data-activity-run data-run-status={advanced ? state : undefined} className={cn("flex min-w-0 justify-start", BOT_TURN_INDENT)}>
+    <div data-activity-run data-run-status={advanced || panel ? state : undefined} data-panel-activity={panel ? "" : undefined} className={cn("flex min-w-0 justify-start", BOT_TURN_INDENT)}>
       <div className="min-w-0 max-w-[44rem] flex-1 overflow-hidden rounded-xl border border-hairline">
         <button
           type="button"
@@ -76,7 +82,7 @@ export function ActivityRun({
           title={open ? undefined : t("chat.run.showSteps")}
           className="flex h-10 w-full items-center gap-2.5 ps-3 pe-2.5 text-start text-[13px] text-ink-secondary transition-colors duration-[120ms] hover:bg-ink/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus motion-reduce:transition-none"
         >
-          {advanced && state === "working" ? <WorkingDots size={3.5} className="shrink-0 text-accent" />
+          {(advanced || working) && state === "working" ? <WorkingDots size={3.5} className="shrink-0 text-accent" />
             : advanced && state === "failed" ? <X size={16} aria-hidden="true" className="shrink-0 text-danger" />
               : <Check size={16} aria-hidden="true" className="shrink-0 text-success" />}
           <span className={cn("min-w-0 truncate font-medium", advanced ? (state === "failed" ? "text-danger" : "text-ink") : "flex-1")}>{summary}</span>
@@ -97,6 +103,9 @@ export function ActivityRun({
             ) : (
               <div data-step-list className="mx-3 mb-3 mt-0.5 flex flex-col gap-2.5 border-s border-hairline ps-3">{children}</div>
             )}
+            {panel && window.ogb?.remoteClient?.active !== true && (
+              <OpenRunLog />
+            )}
             {advanced && trace && (
               <div className="px-3 pb-2.5">
                 <button type="button" onClick={() => setTracing(true)} data-testid="view-trace" className="text-[12px] text-ink-tertiary hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
@@ -108,6 +117,19 @@ export function ActivityRun({
         )}
         {tracing && trace && <TraceDialog id={trace.id} at={trace.at} onClose={() => setTracing(false)} />}
       </div>
+    </div>
+  );
+}
+
+/** Panel: the foot of an open activity line, which opens the turn's full Run log in pane 4. */
+function OpenRunLog() {
+  const dispatch = useStoreDispatch();
+  return (
+    <div className="px-3 pb-2.5">
+      <button type="button" data-open-run-log="" onClick={() => dispatch({ type: "toggleInspector", open: true })}
+        className="text-[12px] text-ink-secondary hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+        {t("panel.activity.openRunLog")}
+      </button>
     </div>
   );
 }

@@ -13,6 +13,10 @@ const WRITE_BODY_BYTES = 3_000_000;
 const CACHE_BYTES = 24 * 1024 * 1024;
 const IMAGE_BYTES = 10 * 1024 * 1024;
 const IMAGE_MIME = /^image\/(png|jpeg|gif|webp)$/;
+/** The Estates page lists the newest boards across conversations: this many are read, and this many of those the
+ * person can see are sent. */
+const RECENT_READ = 2_000;
+const RECENT_SENT = 200;
 const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; sandbox";
 
 export interface WhiteboardRoutesDeps {
@@ -104,6 +108,11 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
     if (!boardId) {
       if (method === "GET") {
         const threadId = url.searchParams.get("threadId");
+        // Security: across conversations, a board is listed only when the person can see its conversation, the same
+        // rule as opening it.
+        if (!threadId && url.searchParams.get("recent") === "1") {
+          return json(res, 200, { whiteboards: host.recent(RECENT_READ).filter((summary) => visible.thread(summary.threadId)).slice(0, RECENT_SENT) });
+        }
         if (!threadId) return json(res, 400, { error: "Say which conversation to list." });
         if (!visible.thread(threadId)) return json(res, 404, { error: "This conversation does not exist.", code: "whiteboard_not_found" });
         return json(res, 200, { whiteboards: host.list(threadId) });

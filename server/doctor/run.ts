@@ -5,6 +5,7 @@
 // more after; those looks skip what is slow to read (SQLite's check of messages.db) and take it from the first look.
 import { statSync } from "node:fs";
 
+import { ERROR_CODE_BY_CHECK, type DoctorCheckKey, type ErrorCode } from "../../shared/error-codes.ts";
 import { acquireDataDirLease, type DataDirLeaseHolder } from "../data-dir-lease.ts";
 import { DoctorBackup } from "./backup.ts";
 import { dataFormatCheck } from "./checks/data-format.ts";
@@ -49,10 +50,17 @@ function look(check: DoctorCheck, ctx: DoctorContext): Finding & { failed?: bool
   }
 }
 
+export function dataCheckCode(id: string): ErrorCode | undefined {
+  const key = `data.${id}`;
+  return Object.hasOwn(ERROR_CODE_BY_CHECK, key) ? ERROR_CODE_BY_CHECK[key as DoctorCheckKey].code : undefined;
+}
+
 function resultOf(check: DoctorCheck, finding: Finding & { failed?: boolean }): CheckResult {
+  const code = finding.failed || finding.status !== "ok" ? dataCheckCode(check.id) : undefined;
   return {
     id: check.id, title: check.title, looksAt: check.looksAt,
     status: finding.failed ? "failed" : finding.status,
+    ...(code ? { code } : {}),
     summary: finding.summary,
     // The lease is repaired by taking it, which the runner does itself before any fix.
     fixable: Boolean(finding.fixable && (check.fix || check.id === "lease")),

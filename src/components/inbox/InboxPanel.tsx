@@ -19,6 +19,7 @@ import { inboxItems, isDecision, isNews, listedRows, waitingCount } from "./inbo
 import { useInboxActions } from "./use-inbox-actions";
 import { roundButtonCls } from "../bot-panel/rows";
 import { SeiraCharacter } from "../seira-character";
+import { SidePaneRoot } from "../panel/side-pane-root";
 
 
 export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }) {
@@ -165,11 +166,11 @@ export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }
     );
   }
   return (
-    <aside aria-label={t("inbox.panel.title")} data-inbox-panel="side" data-look="inbox" data-wide={panel.wide ? "" : undefined} onKeyDown={onKeyDown}
+    <SidePaneRoot aria-label={t("inbox.panel.title")} data-inbox-panel="side" data-look="inbox" data-wide={panel.wide ? "" : undefined} onKeyDown={onKeyDown}
       className={cn("animate-panel-in motion-reduce:animate-none flex h-full max-w-full shrink-0 flex-col max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30",
         simple ? "border-l-[0.5px] border-ink/[0.06] bg-app" : "border-l border-hairline/40 bg-panel",
         panel.wide ? "w-[min(640px,60vw)]" : simple ? "w-[320px]" : "w-[380px]")}>
       {body}
-    </aside>
+    </SidePaneRoot>
   );
 }

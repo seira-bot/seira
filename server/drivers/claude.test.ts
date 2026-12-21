@@ -2012,6 +2012,26 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("150000");
   });
 
+  it("asks a CLI that offers prompt suggestions for one and passes it on after the turn, with no turn of its own", async () => {
+    const dump = join(scratch, "suggest.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_SUGGESTION: "Run the tests again" });
+    await instance.snapshot();
+    await instance.adapter.sendTurn({ threadId: "t-suggest", text: "hi" });
+    const suggestion = await recorder.until((e) => e.type === "turn.suggestion");
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain("--prompt-suggestions=true");
+    expect(suggestion).toMatchObject({ type: "turn.suggestion", threadId: "t-suggest", text: "Run the tests again" });
+    expect(suggestion.turnId).toBeUndefined();
+  });
+
+  it("passes no prompt-suggestions flag to a CLI whose help does not list it", async () => {
+    const dump = join(scratch, "suggest-off.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump });
+    await instance.snapshot();
+    await instance.adapter.sendTurn({ threadId: "t-suggest-off", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).not.toContain("--prompt-suggestions=true");
+  });
+
   it("clamps a configured compaction window into the range the CLI accepts", () => {
     expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "50000" })).toBe("100000");
     expect(autoCompactWindow({ SEIRA_CLAUDE_AUTOCOMPACT: "9000000" })).toBe("1000000");

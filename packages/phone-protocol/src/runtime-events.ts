@@ -51,6 +51,9 @@ export type RuntimeEvent = RuntimeEventBase &
     | { type: "session.model-variants"; model: string; variants: ModelVariantState }
     | { type: "session.exited"; reason?: string }
     | { type: "turn.started" }
+    /** The engine's guess at the person's next message, sent after its turn ended (Claude Code's
+     * `prompt_suggestion`). Carries no turnId: the turn it follows is already over. */
+    | { type: "turn.suggestion"; text: string }
     | {
         type: "turn.retrying";
         /** 1-based: the retry about to be launched (1 = first relaunch). */

@@ -14,7 +14,7 @@ import { ELEVATED_CARD, ELEVATED_FLOAT } from "./elevated";
 import { uploadDraftImage } from "@/lib/composer-uploads";
 import { intakeFilesWithNotice } from "@/lib/attach-notice";
 import { activeLocale, t } from "@/lib/i18n";
-import { useAdvancedMode } from "@/lib/interface-mode";
+import { useAdvancedMode } from "@/lib/interface-mode"; import { usePanelLayout } from "@/lib/panel-layout";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
 import { runComposerFormat } from "@/lib/composer-format";
 import { alternateSend, alternateSendLabel, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
@@ -36,7 +36,7 @@ import {
   type ComposerSendSnapshot,
   type FailedComposerSend,
 } from "@/lib/drafts";
-import { DEVS_CHOICE, MentionMenu, roomChoices, teammateChoices, type MentionChoice } from "./MentionMenu"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
+import { roomDepartments } from "../../shared/room-mentions"; import { DEVS_CHOICE, MentionMenu, roomChoices, teammateChoices, type MentionChoice } from "./MentionMenu"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
 import { todoSlashCommand, useTodoCommand } from "./todo/TodoCommand";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { MentionTextarea } from "./MentionTextarea"; import { EmojiMenu, useEmojiShortcodes } from "./EmojiMenu";
@@ -73,7 +73,7 @@ import {
 import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer } from "@/lib/group-routing";
 import { composerPlaceholder, QUIET_CALL, sendLabels, SIMPLE_CARD_ONE_LINE, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSlot, type SlotState } from "./ComposerSlot"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
 import { ConnectedInstallLine } from "./ConnectedInstallLine";
-import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
+import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval"; import { PanelNeedsYou } from "./panel/PanelNeedsYou";
 import { CallButton } from "./CallView";
 import { GroupCallButton } from "./GroupCallView";
 import { ApprovalChip, AttachButton, ComposerPlusMenu, GoalToggle, TeachTaskButton, WhiteboardButton } from "./ComposerPlusMenu";
@@ -104,7 +104,7 @@ import {
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { useMentionTools } from "@/lib/use-mention-tools";
-import { randomUuid } from "@/lib/random-uuid";
+import { randomUuid } from "@/lib/random-uuid"; import { useGhostSuggestion } from "@/lib/ghost-suggestion";
 
 const supportsAgents = (instances: InstanceInfo[], candidate?: Bot) =>
   Boolean(candidate && instances.find((instance) => instance.instanceId === candidate.modelSelection.instanceId)?.capabilities?.agentsMcp);
@@ -140,7 +140,8 @@ export function Composer({
   const locked = setupLocked || Boolean(bot?.awaitingThreadSnapshot);
   const state = useStoreSelector((s) => ({ instances: s.instances, config: s.config, queued: s.pendingQueued[group?.threadId ?? bot?.threadId ?? ""] }), sameFields), dispatch = useStoreDispatch(), store = useStoreRef(), bots = useStoreSelector((s) => s.bots, sameDrawnBots);
   const { threads, currentBotId } = useThreadRefs();
-  const advanced = useAdvancedMode();
+  // Panel's chat takes Simple's composer, with the model picker inside and no context chip.
+  const panelChat = usePanelLayout(), advanced = useAdvancedMode() && !panelChat;
   // On a phone the composer is a dock: a round + (attach and every other tool), then one pill with the field, the mic and the voice button.
   const phoneLayout = useMediaQuery(PHONE_LAYOUT), oneRowPane = useContext(OneRowComposer);
   const singleRow = phoneLayout || oneRowPane;
@@ -155,6 +156,7 @@ export function Composer({
   const groupBusyBotId = currentGroupTask?.busyBotId ?? (currentGroupTask?.working ? group?.busyBotId : (group?.threadId === threadId ? group?.busyBotId : null));
   const groupWorking = group ? openTaskWorking(group) : false;
   const busy = group ? Boolean(groupWorking || groupBusyBotId) : Boolean(bot?.busy);
+  const ghost = useGhostSuggestion(group ? undefined : bot?.messages, busy);
   const steerInstanceId = group
     ? members?.find((member) => member.id === groupBusyBotId)?.modelSelection.instanceId
     : bot?.modelSelection.instanceId;
@@ -345,7 +347,7 @@ export function Composer({
     if (!mention || mention.start === dismissedAt) return [];
     const pool: MentionChoice[] = group
       ? [
-          ...(!group.dm ? roomChoices((members ?? []).filter((member) => !member.hidden).map(({ name }) => name)) : []),
+          ...(!group.dm ? roomChoices(members ?? []) : []),
           ...(members ?? []).map((member) => ({ id: member.id, name: member.name, bot: member })),
         ]
       : bots
@@ -787,7 +789,7 @@ export function Composer({
           everyoneCount={mentionEveryoneCount} onPick={pickMention} onHighlight={setHighlight} />
         <EmojiMenu {...emoji.menu} />
         {approval && (
-          <div className={cn("mb-2 overflow-hidden rounded-[18px]", advanced ? ELEVATED_FLOAT : ELEVATED_CARD)}>
+          <div className={cn("mb-2 overflow-hidden rounded-[18px]", panelChat ? "bg-app" : advanced ? ELEVATED_FLOAT : ELEVATED_CARD)}><PanelNeedsYou kind="approval" active>
             <PendingApprovalPanel
               key={approval.requestId}
               pending={approval}
@@ -798,7 +800,7 @@ export function Composer({
               locale={activeLocale()}
               actions={<PendingApprovalActions part="primary" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
               more={approval.message.inbox ? undefined : <PendingApprovalActions part="more" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
-            />
+            /></PanelNeedsYou>
           </div>
         )}
         <PointedChips threadId={threadId} />{!group && bot && <SetupRequestChip bot={bot} threadId={threadId} />}
@@ -875,7 +877,7 @@ export function Composer({
           wrapperClassName={card ? "col-span-2 mb-2" : undefined}
           inputRef={inputRef}
           maxRows={card ? 8 : 6}
-          peers={[...(group ? members ?? [] : bots.filter((member) => member.id !== bot?.id)), ...(group ? [] : mentionTools.map(({ name }) => ({ name }))), ...teammates.peers]}
+          peers={[...(group ? members ?? [] : bots.filter((member) => member.id !== bot?.id)), ...(group ? group.dm ? [] : roomDepartments(members ?? []).map(({ name }) => ({ name })) : mentionTools.map(({ name }) => ({ name }))), ...teammates.peers]}
           everyone={group && !group.dm ? "room" : false}
           dir="auto"
           rows={1}
@@ -894,7 +896,7 @@ export function Composer({
             // An input method's confirming Enter and arrows pick its own candidates, not a mention or command.
             if (imeComposing(e.nativeEvent)) return;
             if (runComposerFormat(e, text, (edit) => { editText(edit.text); setCaret(edit.end); })) return;
-            if (emoji.keyDown(e)) return;
+            if (emoji.keyDown(e) || (!commandPickerOpen && !mentionPickerOpen && ghost.keyDown(e, text, (next) => { editText(next); setCaret(next.length); }))) return;
             if (commandPickerOpen) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
@@ -961,7 +963,7 @@ export function Composer({
           // is pending.
           disabled={blocking || locked}
           aria-busy={bot?.awaitingThreadSnapshot || undefined}
-          placeholder={composerPlaceholder({
+          placeholder={(!replyTo && !recording && !attachmentPending && ghost.placeholder) || composerPlaceholder({
             simple: !advanced, locked: setupLocked, approval: blocking, attaching: attachmentPending, listening: recording,
             replying: Boolean(replyTo), busy, canSteer: steersNow, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
             jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
@@ -977,7 +979,7 @@ export function Composer({
           {card && leading}
           <div data-composer-actions className={cn("flex items-center gap-1", card && "col-start-2")}>
             {!stopInSlot && stopControl}
-            {!locked && <ComposerContextMenu bot={bot} group={group} members={members} chip={advanced && card} className={advanced && card ? undefined : cn("size-8", singleRow ? "text-ink-secondary hover:bg-raised hover:text-ink" : SIMPLE_CONTROL)} />}
+            {!locked && !panelChat && <ComposerContextMenu bot={bot} group={group} members={members} chip={advanced && card} className={advanced && card ? undefined : cn("size-8", singleRow ? "text-ink-secondary hover:bg-raised hover:text-ink" : SIMPLE_CONTROL)} />}
             {micControl}
             {singleRow ? <>{callControl}{sendControl}</> : <>
               {slotState !== "voice" && callControl}

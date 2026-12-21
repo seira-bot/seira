@@ -299,7 +299,10 @@ Debian 13 and Fedora), SELinux hosts and ARM64 have not been tried.
 ## Troubleshooting
 
 A refusal from the server carries an error code such as `SEI-AUTH-111`. Look it up in [Error codes](errors/README.md): the
-area says which part of Seira refused, and the first digit says who can fix it.
+area says which part of Seira refused, and the first digit says who can fix it. `seira doctor --host` and
+`seira doctor --data` end each problem or warning with a code as well: `SEI-SYS-`, `SEI-NET-` and `SEI-INST-` codes for
+the machine ([doctor --host](headless-cli.md#doctor---host)), `SEI-FILE-` codes for the data folder
+([the doctor](#the-doctor-checking-and-repairing-the-data)).
 
 | You see | It means | Do this |
 |---|---|---|
@@ -2426,22 +2429,23 @@ seira doctor --data --json          # the report as JSON
 docker compose exec seira seira doctor --data   # Docker
 ```
 
-`--data-dir DIR` points it at another folder. It exits 0 when everything is
-fine (after `--fix`, fine now) and 8 when a problem is left. `--fix` changes
-nothing when it runs as a user other than the data folder's owner (Linux and
-macOS).
+Each line that reports a problem ends with the check's error code, such as
+`(SEI-FILE-407)`, and `--json` has it as `code`. `--data-dir DIR` points it at
+another folder. It exits 0 when everything is fine (after `--fix`, fine now)
+and 8 when a problem is left. `--fix` changes nothing when it runs as a user
+other than the data folder's owner (Linux and macOS).
 
-| Check | Looks at | Repaired by `--fix` |
-|---|---|---|
-| Data format | `data-format.json` | Never. Data from a newer version stops every repair: install that version, or roll back. |
-| Data folder lease | `seira-server.lease` | A lease a dead process on this machine left is retired. A live server means nothing is changed. |
-| Folders | the data folder, `events`, `native` | Missing folders are made. |
-| Bots and rooms | `bots.json`, `groups.json` | A damaged file (not a whole list) is put back from the whole temp file of a save that was cut short. With no such copy, a copy of the damaged file is kept and you are told how to restore it. A file this user cannot read at all is reported as not checked and left alone. |
-| Unfinished saves | `<file>.<pid>.<id>.tmp` at the top of the data folder | Moved into the backup. |
-| Engine-run records | `engine-runs/` | Records with neither a server nor a process to stop are moved into the backup. |
-| Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
-| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
-| Settings file | `config.json` | Never: it tells you `seira config restore latest` when dated copies exist. |
+| Check | Code | Looks at | Repaired by `--fix` |
+|---|---|---|---|
+| Data format | `SEI-FILE-403` | `data-format.json` | Never. Data from a newer version stops every repair: install that version, or roll back. |
+| Data folder lease | `SEI-FILE-404` | `seira-server.lease` | A lease a dead process on this machine left is retired. A live server means nothing is changed. |
+| Folders | `SEI-FILE-405` | the data folder, `events`, `native` | Missing folders are made. |
+| Bots and rooms | `SEI-FILE-406` | `bots.json`, `groups.json` | A damaged file (not a whole list) is put back from the whole temp file of a save that was cut short. With no such copy, a copy of the damaged file is kept and you are told how to restore it. A file this user cannot read at all is reported as not checked and left alone. |
+| Unfinished saves | `SEI-FILE-407` | `<file>.<pid>.<id>.tmp` at the top of the data folder | Moved into the backup. |
+| Engine-run records | `SEI-FILE-408` | `engine-runs/` | Records with neither a server nor a process to stop are moved into the backup. |
+| Messages database | `SEI-FILE-409` | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
+| Private files | `SEI-FILE-410` | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
+| Settings file | `SEI-FILE-411` | `config.json` | Never: it tells you `seira config restore latest` when dated copies exist. |
 
 Before changing anything, a repair copies it into
 `<data>/doctor-backups/<time>/`, with a `manifest.json` that lists what changed

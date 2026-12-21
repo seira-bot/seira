@@ -12,6 +12,7 @@ import { threadUpdatedLabel } from "./SidebarThreadRow";
 import type { NotificationLogEntry, NotifyKind } from "../../shared/notification";
 import { plainPreviewText } from "../../shared/plain-preview";
 import { Select } from "./Select";
+import { SidePaneRoot } from "./panel/side-pane-root";
 
 const KIND_LOOK: Record<NotifyKind, { Icon: LucideIcon; className: string; status: LocaleKey }> = {
   done: { Icon: CheckCircle2, className: "text-success", status: "notifications.status.done" },
@@ -178,7 +179,7 @@ export function NotificationsPanel() {
   };
 
   return (
-    <aside
+    <SidePaneRoot
       ref={panelRef}
       aria-label={t("notifications.title")}
       className="animate-panel-in flex h-full w-[300px] max-w-full shrink-0 flex-col border-l border-hairline/40 bg-panel max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30"
@@ -254,7 +255,7 @@ export function NotificationsPanel() {
       <div className="border-t border-hairline/40 px-3.5 py-2 text-center text-[12px] text-ink-tertiary">
         {t("notifications.retention")}
       </div>
-    </aside>
+    </SidePaneRoot>
   );
 }
 

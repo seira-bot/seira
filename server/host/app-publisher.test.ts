@@ -339,7 +339,7 @@ describe("what included hosting leaves to the person's own Netlify account", () 
     expect((await made.publish({ botId: "mira", roots: roots("mira"), path: "first", title: "First" })).body).toMatchObject({ ok: true, apps: "1 of 1" });
     const full = await made.publish({ botId: "mira", roots: roots("mira"), path: "second", title: "Second" });
     expect(full).toEqual({ status: 409, body: { code: "apps_limit_reached", offerOwnNetlify: true,
-      error: `The plan's included hosting is full: 1 of 1 apps are in use. The person can delete one on the Published apps page to make room. Tell the person, and ${OFFER}` } });
+      error: `The plan's included hosting is full: 1 of 1 apps are in use. The person can delete one on the Estates page to make room. Tell the person, and ${OFFER}` } });
     expect(existsSync(join(workspace("mira"), "second", SITE_FILE))).toBe(false);
     fake.plan.publishes = 1;
     const used = await made.publish({ botId: "mira", roots: roots("mira"), path: "first", title: "First" });

@@ -163,7 +163,8 @@ describe("the pinned bot dock in the app", () => {
     setInterfaceMode("panel");
     mediaAt(840);
     let view = mounted([pinned]);
-    expect(view.container.querySelector('[data-panel-pane="threads"]')).not.toBeNull();
+    // Below 1024 px the chat is a step of its own, with the way back to pane 2 beside it.
+    expect(view.container.querySelector('[data-panel-step="chat"] [data-panel-step-back]')).not.toBeNull();
     expect(place(view).dock).toBeNull();
     view.done();
     mediaAt(1280);

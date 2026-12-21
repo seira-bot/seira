@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { createConnection, createServer as createTcpServer, type AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AuditEvent } from "../src/audit.ts";
 import { parseHead, RequestGate, serveRequest } from "../src/home-requests.ts";
@@ -94,8 +94,7 @@ describe("the Admin's requests to the home", () => {
     expect(text).toBe("HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
     expect(requests).toEqual([]);
     // The home's connection, asked for when the first head arrived, is dropped once the stream was refused.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(counts.opened).toBe(counts.closed);
+    await vi.waitFor(() => expect(counts).toEqual({ opened: 1, closed: 1 }), { timeout: 5_000 });
     const two = admin.openStream();
     const second = read(two);
     two.end("GET /api/cloud/health?token=secret HTTP/1.1\r\nhost: home.example\r\n\r\n");

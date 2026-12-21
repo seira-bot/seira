@@ -74,6 +74,61 @@ GNOME/Wayland additionally requires WinRects v8 plus the exact Cua health-report
 | axstream / cliclick / robotjs-class | ✗ rejected — CUA-only policy |
 | **cua-driver binary, embedded mode** | ✓ THE provider: one contract, 20+ tools, its own stdio MCP proxy + socket daemon + TS SDK (`@trycua/cua-driver`), agent-cursor overlay, permission tooling |
 
+### This PC on GNOME Wayland
+
+This access contract is a design for the embedded driver. It does not certify a
+GNOME release. A screen preview alone never authorizes control.
+
+#### Start and stop access
+
+When the person selects **This PC**, explain that the bot can see the shared
+screen, move the pointer, click and type. Input can affect the focused app even
+outside the shared view. Ask the person to close sensitive windows first.
+
+The driver opens one [RemoteDesktop session](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html).
+Use `CreateSession`, then `SelectDevices` for the keyboard and pointer. Call
+[ScreenCast.SelectSources](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html)
+on that session before `RemoteDesktop.Start`. The person chooses the screen and
+approves control in the system dialog. Check the returned devices and streams.
+Use `ScreenCast.OpenPipeWireRemote` for the approved stream. Do not request
+clipboard access, touch input or persistent access. Do not save a restore token.
+
+| Access | How to allow it | How to stop it |
+| --- | --- | --- |
+| Screen contents | Select the screen to share in the system dialog. | Stop sharing in GNOME or select **Stop control** in Seira. |
+| Pointer and keyboard | Allow both devices in the system dialog. | Stop sharing in GNOME or select **Stop control** in Seira. This releases both devices and the stream. |
+| Accessible app controls and window positions | The driver needs the AT-SPI bus and the WinRects v8 extension. Explain this before start. These are separate from the portal grant. | Stop control to disconnect the driver from AT-SPI. Disable WinRects in GNOME Extensions to remove its window access. |
+
+On **Stop control**, close the portal session with `Session.Close`. On that
+action, a portal `Closed` signal, or loss of a required capability, reject new
+actions, discard queued input, close the stream and stop the driver. Do not wait
+for the next periodic check. Require a new user action before another prompt.
+
+#### Decide whether control is available
+
+Use the existing [Wayland report validator](../electron/cua-linux-runtime.cjs).
+The driver returns `health_report` with schema version `"1"`, platform `linux`,
+the expected driver version and one entry per check. Each entry has a unique
+name, a status and a message. Include a recovery hint for each failure.
+
+| Required check | Report a failure when |
+| --- | --- |
+| `ax_capability` | The driver cannot reach AT-SPI. |
+| `screen_capture_capability` | The person refused capture or the selected stream is unusable. |
+| `wayland_backend` | Either input device is missing, the portal closed, or WinRects cannot activate the target. |
+
+Report `degraded` for partial access and `failed` for refusal of all access.
+Use `skip` for checks that could not run. Only `overall: ok` with all three
+checks set to `pass` permits control. Treat a missing or invalid report as
+unavailable. If the person cancels before a report exists, close the session.
+
+For example, if the screen is available but the pointer is missing, report
+`wayland_backend` as `fail`, close the stream and show “This PC needs mouse
+and keyboard access. Select This PC to try again.” After cancellation, show
+“Sharing stopped.” If a required component is missing, show “This PC is
+unavailable. Choose another computer.” Keep driver messages out of the chat.
+Never switch computers automatically.
+
 ### The rules (from `cua/libs/cua-driver/rust/Skills/cua-driver/EMBEDDING.md` — read it end to end)
 
 1. **Spawn from the Electron main process, never from the server/gateway

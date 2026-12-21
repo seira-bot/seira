@@ -1,12 +1,4 @@
 {
   "$comment": "Known flaky tests that get two retries in CI only (process.env.CI), never locally. Each entry names its file, its full test name (describe blocks and test joined with ' > '), an owner and the evidence. A retried test is listed in its vitest job's summary. Fix the test, then delete its entry. docs/ci.md, 'Flaky tests'.",
-  "tests": [
-    {
-      "file": "server/chrome-import.e2e.test.ts",
-      "test": "importing sign-ins from Chrome > copies chosen sites into a running bot browser, lists them, and signs out of them",
-      "owner": "seira-bot/maintainers",
-      "reason": "Issue #937. The site list read before the import has no sites (shard 7/8). Failed, then passed on a rerun of the same commit: runs 45891345197, 45914853076, 46152041637, 46455385990, 46482007856.",
-      "since": "2026-11-26"
-    }
-  ]
+  "tests": []
 }

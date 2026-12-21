@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { anchorFor, cardAnswered, nextSpotlight, placementFor, SPOTLIGHTS, tourComplete, type ChatObservation } from "./first-conversation";
 
-const quiet: ChatObservation = { replyStarted: false, replyFinished: false, approvalVisible: false, connectorVisible: false };
+const quiet: ChatObservation = { replyStarted: false, replyFinished: false, approvalVisible: false, connectorVisible: false, suggestionVisible: false };
 
 describe("first conversation spotlights", () => {
   it("shows nothing until the first reply starts", () => {
@@ -33,9 +33,18 @@ describe("first conversation spotlights", () => {
     expect(nextSpotlight({ ...quiet, approvalVisible: true, connectorVisible: true }, ["spot.approval"], null)).toBe("spot.connector");
   });
 
+  it("points at the chat box the first time it suggests a next message, after any waiting card", () => {
+    expect(nextSpotlight({ ...quiet, suggestionVisible: true }, ["spot.composer", "spot.model"], null)).toBe("spot.suggestion");
+    expect(nextSpotlight({ ...quiet, suggestionVisible: true, approvalVisible: true }, ["spot.composer", "spot.model"], null)).toBe("spot.approval");
+    expect(anchorFor("spot.suggestion")).toBe("composer");
+    expect(placementFor("spot.suggestion")).toBe("above");
+    expect(cardAnswered("spot.suggestion", quiet)).toBe(true);
+    expect(cardAnswered("spot.suggestion", { ...quiet, suggestionVisible: true })).toBe(false);
+  });
+
   it("shows each spotlight once", () => {
     const all = [...SPOTLIGHTS];
-    expect(nextSpotlight({ replyStarted: true, replyFinished: true, approvalVisible: true, connectorVisible: true }, all, null)).toBeNull();
+    expect(nextSpotlight({ replyStarted: true, replyFinished: true, approvalVisible: true, connectorVisible: true, suggestionVisible: true }, all, null)).toBeNull();
     expect(tourComplete(all)).toBe(true);
     expect(tourComplete(all.slice(1))).toBe(false);
   });

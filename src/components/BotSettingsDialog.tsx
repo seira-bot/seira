@@ -18,6 +18,7 @@ import { PermissionsSection } from "./bot-settings/PermissionsSection";
 import { VoiceSection } from "./bot-settings/VoiceSection";
 import { HistorySection } from "./bot-settings/HistorySection";
 import { UsageSection } from "./bot-settings/UsageSection";
+import { BotStorageCard } from "./StorageReport";
 import { VisibilitySection } from "./bot-settings/VisibilitySection";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -29,6 +30,7 @@ import { BOT_PANEL_ID, sidePanelCls } from "./bot-panel/side-panel";
 import { HistoryRollbackDialog, useBotHistory, useBotOverview } from "./bot-settings/useBotOverview";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useTeamName } from "./bot-access/ShareBotButton";
+import { PanelLastTurn } from "./panel/PanelLastTurn";
 
 /** Where the Library's memory, skills and folder rows lead in Advanced settings. */
 const LIBRARY_LINKS: Partial<Record<SimplePageId, BotSettingsSection>> = { memory: "memory", skills: "skills", folder: "access" };
@@ -156,7 +158,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
           />
         );
       case "usage":
-        return <UsageSection bot={bot} />;
+        return <><UsageSection bot={bot} /><BotStorageCard botId={bot.id} /></>;
       default:
         return null;
     }
@@ -204,6 +206,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
             onClose={() => dispatch({ type: "toggleSettings", open: false })}
           />
         )}
+        <PanelLastTurn bot={bot} />
       </aside>
       <HistoryRollbackDialog history={history} returnFocusRef={dialogRef} />
     </>

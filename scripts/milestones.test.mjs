@@ -416,8 +416,9 @@ describe("scripts/milestones.mjs", () => {
 describe("askForRelease", () => {
   const NOW = Date.parse("2026-12-11T00:00:00Z");
   const milestone = { number: 35, title: "v0.1.207" };
-  function releaseApi({ latest = { tag_name: "v0.1.206", published_at: "2026-12-08T09:05:46Z" }, current = {}, open = [], closed = [], concurrent = [], missing = false } = {}) {
+  function releaseApi({ latest = { tag_name: "v0.1.206", published_at: "2026-12-08T09:05:46Z" }, current = {}, open = [], closed = [], concurrent = [], missing = false, lag = 0 } = {}) {
     const calls = [];
+    let listReads = 0;
     const api = {
       async rest(method, path, body) {
         calls.push({ method, path, body });
@@ -430,7 +431,9 @@ describe("askForRelease", () => {
           if (!path.endsWith("page=1")) return [];
           if (!calls.some((call) => call.method === "POST")) return open;
           if (concurrent === null) throw httpError(503);
-          return missing ? [] : [{ number: 900, title: "Release v0.1.207" }, ...concurrent];
+          listReads += 1;
+          if (missing || listReads <= lag) return [];
+          return [{ number: 900, title: "Release v0.1.207" }, ...concurrent];
         }
         if (method === "POST" && path.endsWith("/issues/900/labels")) return [];
         if (method === "PATCH" && path.endsWith("/issues/900")) return {};
@@ -443,7 +446,7 @@ describe("askForRelease", () => {
   }
   const ask = (fake, version = "0.1.206", now = NOW) => {
     const lines = [];
-    return askForRelease({ api: fake.api, repository: REPO, version, milestone, log: (line) => lines.push(line), now }).then(() => lines);
+    return askForRelease({ api: fake.api, repository: REPO, version, milestone, log: (line) => lines.push(line), now, sleep: async () => {} }).then(() => lines);
   };
 
   it("opens the Release issue for an agent when the milestone has no open item and enough changes", async () => {
@@ -481,6 +484,13 @@ describe("askForRelease", () => {
       expect(fake.posts()).toHaveLength(1);
       expect(fake.posts()[0].body).not.toHaveProperty("labels");
     }
+  });
+
+  it("labels the new issue when the issue list lags a few reads behind the create", async () => {
+    const fake = releaseApi({ lag: 2 });
+    await ask(fake);
+    expect(fake.posts()).toHaveLength(2);
+    expect(fake.posts()[1]).toEqual({ method: "POST", path: `/repos/${REPO}/issues/900/labels`, body: { labels: RELEASE_ISSUE_LABELS } });
   });
 
   it("opens it after RELEASE_AFTER_HOURS with fewer changes, and waits before that", async () => {

@@ -53,7 +53,7 @@ import { approvalModeFor } from "../../shared/approval-mode";
 import { openPlaceAction, placeBlocked, placeFacts, placeHasIssue, placeViewFor, usePlaceSeat, worksOnSimpleLabel } from "@/lib/place-view";
 import type { PlaceActionId, PlaceFacts, PlaceView } from "../../shared/place-view";
 import { t } from "@/lib/i18n";
-import { LocalizedPanelError, panelErrorText } from "@/lib/computer-messages";
+import { LocalizedPanelError, panelErrorText } from "@/lib/computer-messages"; import { SidePaneRoot } from "./panel/side-pane-root";
 
 interface VpsComputerStatus {
   configured: boolean;
@@ -1063,7 +1063,7 @@ export function ComputerPanel({
 
   return (
     <>
-    <aside
+    <SidePaneRoot
       className={cn(
         "animate-panel-in relative flex h-full shrink-0 flex-col border-l border-hairline/40 bg-panel",
         "max-md:absolute max-md:inset-0 max-md:z-40 max-md:w-full!",
@@ -1600,7 +1600,7 @@ export function ComputerPanel({
       </div>
       )}
 
-    </aside>
+    </SidePaneRoot>
     <LocalComputerAutoWarning
       open={localAutoWarningTarget !== null}
       onCancel={() => setLocalAutoWarningTarget(null)}

@@ -1,6 +1,7 @@
 // The doctor's parts: a check looks at one thing in a server's data folder and says ok or what is wrong; a check whose
 // problem has a repair that cannot lose data also has `fix`, which the runner calls only after the data is this
 // process's (it holds the folder's lease) and after the backup has taken a copy of what the repair changes.
+import type { ErrorCode } from "../../shared/error-codes.ts";
 import type { DoctorBackup } from "./backup.ts";
 
 export interface DoctorContext {
@@ -50,6 +51,8 @@ export type CheckResult = {
   title: string;
   looksAt: string;
   status: "ok" | "problem" | "fixed" | "failed";
+  /** When the check found something: its SEI- code in the error catalog. */
+  code?: ErrorCode;
   summary: string;
   fixable: boolean;
   blocking: boolean;

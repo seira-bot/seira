@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_TITLE_CHARS } from "../shared/board.ts";
+import { BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_TITLE_CHARS } from "../shared/board.ts";
 import type { BoardClosure } from "./board-closed.ts";
 import { boardView, botMayClose, type BoardSources, type BoardViewer } from "./board.ts";
 
@@ -268,5 +268,38 @@ describe("todo cards and the viewer", () => {
     const cards = view([queued("private-1", 1, "member:other"), queued("shared", 2, "team")], viewer);
     expect(cards.map((card) => card.todoId)).toEqual(["shared"]);
     expect(cards[0]).toMatchObject({ state: "queued", place: 1 });
+  });
+});
+
+describe("Coming up", () => {
+  type Routine = ReturnType<NonNullable<BoardSources["routines"]>>[number];
+  const routine = (id: string, inMinutes: number, over: Partial<Routine> = {}): Routine => ({
+    id, name: `Routine ${id}`, botId: "atlas", enabled: true, schedule: { type: "once", at: NOW + inMinutes * 60_000 },
+    nextRunAt: NOW + inMinutes * 60_000, createdAt: NOW - BOARD_DONE_WINDOW_MS, ...over,
+  });
+  const view = (routines: Routine[], viewer = everyone, runs: Run[] = []) =>
+    boardView({ handoffs: () => [], threads: [], runs: () => runs, routines: () => routines }, viewer, NOW);
+
+  it("lists the next three planned runs soonest first and counts the rest within a day", () => {
+    const result = view([routine("d", 240), routine("a", 30, { name: "**Morning** brief", groupId: "g1" }), routine("c", 120), routine("b", 60), routine("e", 600), routine("late", BOARD_COMING_UP_MS / 60_000 + 5)]);
+    expect(result.comingUp).toEqual([
+      { routineId: "a", name: "Morning brief", botId: "atlas", groupId: "g1", at: NOW + 30 * 60_000 },
+      { routineId: "b", name: "Routine b", botId: "atlas", at: NOW + HOUR },
+      { routineId: "c", name: "Routine c", botId: "atlas", at: NOW + 2 * HOUR },
+    ]);
+    expect(result.comingUpMore).toBe(2);
+  });
+
+  it("leaves out paused routines, routines the viewer may not see, and a time that already has a run", () => {
+    const viewer: BoardViewer = { ...everyone, routine: (ref) => ref.botId !== "hidden" };
+    const result = view([routine("off", 30, { enabled: false }), routine("secret", 40, { botId: "hidden" }), routine("ran", 50), routine("shown", 60)], viewer,
+      [run({ id: "x", routineId: "ran", scheduledFor: NOW + 50 * 60_000 })]);
+    expect(result.comingUp?.map((item) => item.routineId)).toEqual(["shown"]);
+    expect(result.comingUpMore).toBe(0);
+  });
+
+  it("is absent when the server gives no routines", () => {
+    const result = boardView({ handoffs: () => [], threads: [], runs: () => [] }, everyone, NOW);
+    expect(result).toEqual({ cards: [] });
   });
 });

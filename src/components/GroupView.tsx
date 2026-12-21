@@ -37,6 +37,7 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "./MessageActions";
 import { ReactAction, ReactionChips, useCanReact } from "./Reactions";
 import { RoomThreadPill } from "./RoomThreadPill";
+import { RoomThreadPanel } from "./RoomThreadPanel";
 import { ClusterLabel } from "./RoomClusterLabel";
 import { replyAndCopy, roomPin, useBotMessageMenu, userMessageMenu, userSaveItems } from "./message-menu";
 import { forkMessageItem, ForkLinks } from "./ForkMessage";
@@ -104,6 +105,7 @@ import { RoomHeader } from "./RoomHeader";
 import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { advancedRoomHeader, simpleRoomHeader } from "@/lib/room-panel";
 import { AdvancedRoomHeader } from "./AdvancedRoomHeader";
+import { roomDepartments } from "../../shared/room-mentions";
 
 export function RoomToolChip({ message, roomId, threadId, live = false }: { message: Message; roomId?: string; threadId?: string; live?: boolean }) {
   const { state, dispatch } = useStore();
@@ -177,7 +179,7 @@ function RoomTextMessage({
   const speakerBot = members.find((member) => member.id === m.from?.botId);
   const tts = state.config?.macAppStore ? undefined : state.config?.tts;
   const localVoice = !state.config?.macAppStore && localSystemVoiceActive();
-  const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...teammates.peers], [members, teammates]);
+  const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...(group.dm ? [] : roomDepartments(members).map(({ name }) => ({ name }))), ...teammates.peers], [group.dm, members, teammates]);
   const pin = roomPin(group, m, dispatch);
   const forkAction = !phone && !group.dm && m.kind === "text" && !m.id.startsWith("optimistic-")
     ? [forkMessageItem({ kind: "group", ownerId: group.id, threadId: group.threadId, messageId: m.id }, dispatch, roomThreadWorking(group, group.threadId))] : [];
@@ -677,6 +679,9 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       <CallSurface />
       {membersOpen && !remoteClient && !group.dm && (
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
+      )}
+      {!inForkPanel && state.roomThreadRoot?.threadId === group.threadId && (
+        <RoomThreadPanel key={state.roomThreadRoot.rootId} group={group} rootId={state.roomThreadRoot.rootId} dispatch={dispatch} />
       )}
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
       {/* z-[25]: above the room set-up card (z-20), below the GroupCallOverlay (z-30). */}

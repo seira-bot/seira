@@ -159,6 +159,7 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
   const q = {
     board: db.prepare("SELECT * FROM boards WHERE id = ?"),
     byThread: db.prepare("SELECT * FROM boards WHERE thread_id = ? AND deleted_at IS NULL ORDER BY created_at, id"),
+    recent: db.prepare("SELECT * FROM boards WHERE deleted_at IS NULL ORDER BY updated_at DESC, id LIMIT ?"),
     insertBoard: db.prepare("INSERT INTO boards (id, thread_id, title, pages, brand, seq, element_count, next_e, creator, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, NULL, 0, 0, 1, ?, ?, ?, NULL)"),
     updateBoard: db.prepare("UPDATE boards SET title = ?, pages = ?, brand = ?, seq = ?, element_count = ?, next_e = ?, updated_at = ? WHERE id = ?"),
     markDeleted: db.prepare("UPDATE boards SET deleted_at = ?, updated_at = ? WHERE id = ?"),
@@ -295,6 +296,10 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     summary: summaryFor,
     listByThread(threadId: string): WhiteboardSummary[] {
       return q.byThread.all(threadId).map((row) => cache.get((row as { id: string }).id)?.summary ?? summaryOf(row as Record<string, unknown>));
+    },
+    /** The boards of every conversation, the most recently changed first: at most `limit`. Deleted boards are left out. */
+    listRecent(limit: number): WhiteboardSummary[] {
+      return q.recent.all(limit).map((row) => cache.get((row as { id: string }).id)?.summary ?? summaryOf(row as Record<string, unknown>));
     },
     /** The elements of one page, lowest `z` first. A board that is not in memory is read page by page. */
     pageElements(id: string, page: string): WhiteboardElement[] {

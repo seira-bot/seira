@@ -21,6 +21,16 @@ The conversations previously called **Tasks** are now **Threads**. Expand a bot 
 
 Each thread has its own progress, approvals, and Stop control. Start another thread while one is working; stopping one does not redirect its siblings. Up to three direct threads can run per bot, including threads waiting for your approval.
 
+In Panel, the second pane lists the threads of the chosen bot or group chat in sections: **Pinned**, **Needs you** (waiting on you or failed), **In progress** (running or queued) and **Recent** (idle or closed), with **Archived** and **Snoozed** folded at the end. Each thread is in one section only, and its row shows its state and the newest message. **Search threads** at the top filters the list. **Activity** at the top of the first pane lists instead the threads that wait on you or failed in every bot and group chat, then the ones you opened last; opening one selects its bot or group chat.
+
+### Manage threads in Panel
+
+In Panel view, the thread list next to the sidebar manages the threads of the bot or group you picked. Hover a thread for its pin and archive buttons, or open its **•••** button, right-click it, or press Shift+F10 for the rest: **Rename thread**, **Pin**, **Mark as read**, **Snooze until tomorrow** (bots only), **Archive**, **Move to folder** (bots with folders) and **Delete**. F2 renames and Delete deletes the thread that has focus.
+
+**Delete** always asks first and offers **Archive instead**. A deleted thread goes to the Trash. **Archive** and **Snooze** show an **Undo** bar; Ctrl+Z (⌘Z on macOS) also undoes them while the bar shows, unless you are typing in a text box.
+
+Under **Search threads**, **Sort** orders each section by **Recent activity**, **Unread first** or **Title A–Z**. **Select** lets you pick several threads, then **Select all**, **Mark read**, **Archive** or move them to the Trash. Press Esc or **Done** to leave.
+
 ## Threads use their bot's model
 
 In Simple mode there is nothing to pick: every bot uses the default AI, and a bot with no working AI says so in its panel with **Connect an AI**. Model choices are in Advanced mode.
@@ -49,7 +59,7 @@ A Claude bot has one settings file for all its threads: `.claude/settings.json` 
 
 Groups are the conversations previously called channels or rooms. They let multiple bots share context. Use a group when several specialists need the same brief or should hand work to one another. Membership, instructions and thread history are retained. The existing multi-bot turn-taking behavior is unchanged.
 
-To reach every bot in a group at once, write **@room** (or **@everyone** or **@all**); the @ list offers it first, with the number of bots it reaches. An archived bot is left out, and a bot whose name starts with the tag (such as "All Hands") is tagged instead.
+To reach every bot in a group at once, write **@room** (or **@everyone** or **@all**); the @ list offers it first, with the number of bots it reaches. An archived bot is left out, and a bot whose name starts with the tag (such as "All Hands") is tagged instead. To reach one department, write its name, such as **@Operations**: it reaches the bots of that department who are in the group, and the @ list shows how many. A department named like a bot in the group, or like @room, @all, @everyone, @you or @devs, is not a tag.
 
 To pause one bot without stopping the group, write **stop @Bot** (or *halt* / *pause* next to its name), or press **Stop Bot** under the bot that is working. A held bot's running turn ends, and it is skipped by @mentions, the lead, Everyone and Auto until you address it again (**@Bot …**), say **resume**, or press **Resume**. **@everyone stop** and **@everyone resume** act on the whole group. Messages addressed to a held bot are shown to it when it comes back. Holds are kept across restarts.
 

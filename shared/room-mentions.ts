@@ -1,4 +1,6 @@
+import { DEVS_TAG } from "./devs-mention.ts";
 import { isMentionBoundary, isMentionNameContinuation } from "./mention-boundary.ts";
+import { PERSON_TAG } from "./person-mention.ts";
 
 /** The most bot ids one send may carry as picks from the @ list. */
 export const MENTION_PICKS_MAX = 20;
@@ -58,6 +60,57 @@ export function tagsWholeRoom(text: string, memberNames: readonly string[] = [])
     if (isMentionBoundary(text, at) && roomTagAt(text.slice(at + 1), memberNames) !== undefined) return true;
   }
   return false;
+}
+
+/** A department as a room's @ tag: its name, and the room's active members in it. */
+export interface RoomDepartment<T> {
+  name: string;
+  members: T[];
+}
+
+const NOT_DEPARTMENT_TAGS = new Set<string>([...ROOM_TAGS, PERSON_TAG, DEVS_TAG]);
+
+/** The departments that the room's active members are in, each a tag that reaches only those members. A department
+ * named like a whole-room tag, `@you`, `@devs` or a member is no tag: that name keeps meaning what it means today. */
+export function roomDepartments<T extends { name: string; section?: string; hidden?: boolean }>(members: readonly T[]): RoomDepartment<T>[] {
+  const available = members.filter((member) => !member.hidden);
+  const taken = new Set(available.map((member) => member.name.trim().toLowerCase()));
+  const byName = new Map<string, RoomDepartment<T>>();
+  for (const member of available) {
+    const name = member.section?.trim();
+    const key = name?.toLowerCase();
+    if (!name || !key || NOT_DEPARTMENT_TAGS.has(key) || taken.has(key)) continue;
+    const department = byName.get(key) ?? { name, members: [] };
+    department.members.push(member);
+    byName.set(key, department);
+  }
+  return [...byName.values()];
+}
+
+/** Who a room line tags: every active member for a whole-room tag (`wholeRoom`); else the members it names, as
+ * resolveMentions reads them, and (`departmentMembers`) each member of a department it tags. A department tag wins over a
+ * shorter member name at the same at-sign ("@Ops Team" over "Ops"). */
+export function resolveRoomMentions<T extends { id?: string; name: string; section?: string; hidden?: boolean }>(
+  text: string,
+  members: readonly T[],
+  picked: readonly string[] = [],
+): ResolvedMentions<T> & { departmentMembers: T[]; wholeRoom: boolean } {
+  const available = members.filter((member) => !member.hidden);
+  const departments = roomDepartments(available).sort((a, b) => b.name.length - a.name.length);
+  const memberNames = available.map(({ name }) => name);
+  if (tagsWholeRoom(text, [...memberNames, ...departments.map(({ name }) => name)])) return { bots: available, ambiguous: [], departmentMembers: [], wholeRoom: true };
+  let named = text;
+  const departmentMembers: T[] = [];
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    if (!isMentionBoundary(text, at)) continue;
+    const rest = text.slice(at + 1);
+    const department = departments.find(({ name }) => startsWithName(rest, name));
+    if (!department || memberNames.some((name) => name.trim().length >= department.name.length && startsWithName(rest, name))) continue;
+    named = `${named.slice(0, at)}${" ".repeat(department.name.length + 1)}${named.slice(at + 1 + department.name.length)}`;
+    for (const member of department.members) if (!departmentMembers.includes(member)) departmentMembers.push(member);
+    at += department.name.length;
+  }
+  return { ...resolveMentions(named, available, picked), departmentMembers, wholeRoom: false };
 }
 
 /** The `mentions` a send carries: undefined when absent, null when it is not a short list of ids. */

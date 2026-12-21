@@ -24,10 +24,18 @@ import { Sidebar } from "@/components/Sidebar";
 import { ChatView } from "@/components/ChatView";
 import { GroupView } from "@/components/GroupView";
 import { ThreadListPane, ThreadListRail } from "@/components/ThreadListPane";
+import { PanelActivityPane } from "@/components/panel/PanelActivityPane";
+import { usePanelActivityOpen, usePanelActivityRouting } from "@/lib/panel-activity";
+import { shownThreadId } from "@/lib/panel-threads";
 import { BotDock, useBotDockBots } from "@/components/BotDock";
 import { useBotDock } from "@/lib/sidebar-preferences";
 import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelSidebar } from "@/lib/panel-sidebar";
 import { usePanelThreadListHidden } from "@/lib/panel-thread-list";
+import { panelFoldsPlaces, PANEL_THREADS_WIDTH, usePanelPaneTier, usePanelStep, useWindowWidth } from "@/lib/panel-pane";
+import { loadSidebarWidth } from "@/lib/sidebar-preferences";
+import { PanelSidePane, PanelThreadsSlot, usePanelF6 } from "@/components/panel/PanelSidePane";
+import { usePanelSlots } from "@/components/panel/use-panel-pane";
 import { ForkPanel } from "@/components/ForkPanel";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { preloadConnectedApps } from "@/lib/connected-apps";
@@ -132,7 +140,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const sidebarInline = useMediaQuery(SIDEBAR_INLINE, false);
   const stateRef = useRef(state);
   stateRef.current = state;
-  const narrowFork = !sidebarInline ? state.forkPanel : null;
+  const panelLayout = usePanelLayout();
+  const narrowFork = !sidebarInline || panelLayout ? state.forkPanel : null;
   useEffect(() => {
     if (!narrowFork) return;
     dispatch({ type: "closeForkPanel" });
@@ -195,9 +204,17 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const notificationFeed = useNotificationFeed() && !remoteClient;
   const roomPanelOpen = useRoomPanelShown({ group, state, simple: !advanced && !remoteClient, advanced: advanced && !remoteClient });
   const sidePanelOpen = (Boolean(bot) && (state.settingsOpen || state.computerOpen || state.inspectorOpen || state.activityOpen)) || Boolean(state.forkPanel) || roomPanelOpen || (notificationFeed && state.notificationsOpen) || inboxShown;
-  const collapseSidebar = sidePanelOpen && !sidebarAndPanelFit;
+  const threadListHidden = usePanelThreadListHidden();
+  const panelTier = usePanelPaneTier(), panelStep = usePanelStep(), windowWidth = useWindowWidth();
+  const panelSlots = usePanelSlots(panelLayout ? group ?? bot : undefined, notificationFeed);
+  const panelPaneOpen = panelLayout && panelSlots.length > 0;
+  const collapseSidebar = panelLayout
+    ? panelFoldsPlaces({ tier: panelTier, width: windowWidth, placesWidth: loadSidebarWidth() ?? 320, threadsWidth: threadListHidden ? 28 : PANEL_THREADS_WIDTH, paneOpen: panelPaneOpen && panelTier === "dock" })
+    : sidePanelOpen && !sidebarAndPanelFit;
   const workflowsUnavailable = useWorkflowsUnavailable();
-  const calendarFocus = state.activeView === "routines" && (state.routinesFocus.view === "calendar" || (state.routinesFocus.view === "workflows" && !workflowsUnavailable));
+  const panelSidebar = usePanelSidebar();
+  // Panel keeps pane 1 on every page, so the calendar does not take the whole window there.
+  const calendarFocus = !panelSidebar && state.activeView === "routines" && (state.routinesFocus.view === "calendar" || (state.routinesFocus.view === "workflows" && !workflowsUnavailable));
   const notificationTray = notificationFeed && !calendarFocus;
 
   const noEngines =
@@ -214,15 +231,17 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const welcome = useCloudWelcome();
   const welcomeOnScreen = cloudWelcomeVisible({ viewer, connected: state.connected, enginesKnown: state.instances.length > 0, onboarding: state.config?.onboarding }, welcome)
     && state.activeView === "chat" && !(!remoteClient && localVmWorkspaceBotId);
-  const panelLayout = usePanelLayout();
-  const dockBots = useBotDockBots(sideLists.bots, useBotDock() && sidebarInline && !calendarFocus && !collapseSidebar && (!panelLayout || sidebarAndPanelFit));
-  const threadListHidden = usePanelThreadListHidden();
+  const dockBots = useBotDockBots(sideLists.bots, useBotDock() && sidebarInline && !calendarFocus && !collapseSidebar && (!panelLayout || sidebarAndPanelFit) && !panelPaneOpen);
   const firstRun = cloudFirstRun({ welcome: welcomeOnScreen, intent: cloudAsk, signIn: cloudSignIn || cloudJobWaiting });
   const team = state.config?.team ?? null;
   const invited = invitedToTeam(viewer);
   const teamWelcomeRecord = useTeamWelcomeRecord(team && invited ? team.id : null);
   const teamWelcomeOn = teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && state.activeView === "chat";
   const panelOwner = panelLayout && !firstRun && !teamWelcomeOn && !chiefStep && !(!remoteClient && localVmWorkspaceBotId) ? group ?? bot : undefined;
+  const panelStepShown = panelOwner && panelTier === "step" ? panelPaneOpen ? "context" : !threadListHidden && panelStep === "threads" ? "threads" : "chat" : undefined;
+  usePanelF6(panelLayout);
+  const panelActivityOpen = usePanelActivityOpen();
+  usePanelActivityRouting(panelOwner && { ownerId: panelOwner.id, threadId: shownThreadId(panelOwner) });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -392,14 +411,16 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <div data-window-card={framed ? "" : undefined}
         className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-clip rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
-      <div className={framed ? "relative flex min-h-0 flex-1" : "contents"}>
+      <div data-panel-step={panelStepShown} className={cn(framed ? "relative flex min-h-0 flex-1" : "contents", "data-[panel-step=threads]:[&>main]:hidden data-[panel-step=context]:[&>main]:hidden")}>
       {!calendarFocus && <Sidebar
         threadHistory={threadHistory}
         collapseToIcons={collapseSidebar}
         open={drawerOpen}
         onClose={closeDrawer}
       />}
-      {panelOwner && (threadListHidden ? <ThreadListRail /> : <ThreadListPane key={panelOwner.id} owner={panelOwner} />)}
+      {panelOwner && (threadListHidden ? <ThreadListRail /> : (
+        <PanelThreadsSlot owner={panelOwner} threadId={panelOwner.threadId} paneOpen={panelPaneOpen}>{panelActivityOpen ? <PanelActivityPane recent={inboxRecent} /> : <ThreadListPane key={`thread-list:${panelOwner.id}`} owner={panelOwner} />}</PanelThreadsSlot>
+      ))}
       {state.activeView === "team-map" ? (
         <TeamMapPage />
       ) : state.activeView === "files" ? (
@@ -434,7 +455,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       ) : chiefStep ? (
         <EmptyChatShell />
       ) : group ? (
-        <GroupView key={group.id} group={group} />
+        <GroupView key={`group:${group.id}`} group={group} />
       ) : bot ? (
         <ChatView bot={bot} />
       ) : noEngines ? (
@@ -453,6 +474,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         </main>
       )}
       {/* Sibling panels need distinct keys: two keyed `bot.id` collide in React's keyed reconciliation. */}
+      <PanelSidePane enabled={Boolean(panelOwner)} owner={panelOwner} notificationsShown={notificationTray}>
       {state.settingsOpen && bot && (
         remoteClient
           ? <RemoteAgentSettingsPanel bot={bot} overlay={state.computerOpen && !twoSidePanelsFit} />
@@ -478,6 +500,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {!remoteClient && state.activityOpen && bot && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
       {inboxShown && <InboxPanel recent={inboxRecent} />}
       {notificationTray && state.notificationsOpen && <NotificationsPanel />}
+      </PanelSidePane>
       <BotDock bots={dockBots.bots} candidates={dockBots.candidates} />
       {notificationTray && !framed && <NotificationRail docked={dockBots.candidates.length > 0} />}
       </div>
