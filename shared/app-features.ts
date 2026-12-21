@@ -51,6 +51,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat"],
   },
   {
+    id: "panel-activity",
+    name: "Activity in Panel",
+    place: "Panel mode: Activity at the top of pane 1",
+    does: "Pane 2 lists the threads waiting on you or failed in every bot and room, newest first, then Recently opened. A row, or a thread picked with Ctrl or Cmd + K, selects its bot or room in pane 1, lists its threads in pane 2 and opens it.",
+  },
+  {
     id: "panel-side-pane",
     name: "Side pane",
     place: "Panel mode: the Screen, Files, Details and Run log buttons at the right of the chat header (a group chat has Details only). Details is the bot's or group chat's panel",

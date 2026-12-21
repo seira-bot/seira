@@ -18,7 +18,7 @@ import { deleteThreadsInBulk, useBulkSelect } from "./BulkSelectBar";
 import { PanelDeleteDialog, PanelRenameDialog, PanelThreadMenu } from "./panel/PanelThreadMenu";
 import { PanelSelectBar, PanelThreadTools } from "./panel/PanelThreadTools";
 
-const STATUS_LABEL: Record<ThreadStatus, LocaleKey> = {
+export const STATUS_LABEL: Record<ThreadStatus, LocaleKey> = {
   running: "panel.status.running",
   waiting: "panel.status.waiting",
   queued: "panel.status.queued",
@@ -27,7 +27,7 @@ const STATUS_LABEL: Record<ThreadStatus, LocaleKey> = {
   failed: "panel.status.failed",
 };
 
-const STATUS_BADGE: Partial<Record<ThreadStatus, { icon: LucideIcon; tone: string }>> = {
+export const STATUS_BADGE: Partial<Record<ThreadStatus, { icon: LucideIcon; tone: string }>> = {
   running: { icon: Loader2, tone: "text-success" },
   waiting: { icon: CircleAlert, tone: "text-warning" },
   queued: { icon: Clock, tone: "text-ink-secondary" },
@@ -47,7 +47,7 @@ const SECTION_LABEL: Record<PanelSection, LocaleKey> = {
 const FOLDED: readonly PanelSection[] = ["archived", "snoozed"];
 const PREVIEWS_FETCHED = 60;
 
-const ICON_BUTTON = "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+export const ICON_BUTTON = "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
 /** The narrow strip that stands in for pane 2 while it is hidden. */
 export function ThreadListRail() {

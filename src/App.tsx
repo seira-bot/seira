@@ -24,6 +24,9 @@ import { Sidebar } from "@/components/Sidebar";
 import { ChatView } from "@/components/ChatView";
 import { GroupView } from "@/components/GroupView";
 import { ThreadListPane, ThreadListRail } from "@/components/ThreadListPane";
+import { PanelActivityPane } from "@/components/panel/PanelActivityPane";
+import { usePanelActivityOpen, usePanelActivityRouting } from "@/lib/panel-activity";
+import { shownThreadId } from "@/lib/panel-threads";
 import { BotDock, useBotDockBots } from "@/components/BotDock";
 import { useBotDock } from "@/lib/sidebar-preferences";
 import { usePanelLayout } from "@/lib/panel-layout";
@@ -237,6 +240,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const panelOwner = panelLayout && !firstRun && !teamWelcomeOn && !chiefStep && !(!remoteClient && localVmWorkspaceBotId) ? group ?? bot : undefined;
   const panelStepShown = panelOwner && panelTier === "step" ? panelPaneOpen ? "context" : !threadListHidden && panelStep === "threads" ? "threads" : "chat" : undefined;
   usePanelF6(panelLayout);
+  const panelActivityOpen = usePanelActivityOpen();
+  usePanelActivityRouting(panelOwner && { ownerId: panelOwner.id, threadId: shownThreadId(panelOwner) });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -414,7 +419,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         onClose={closeDrawer}
       />}
       {panelOwner && (threadListHidden ? <ThreadListRail /> : (
-        <PanelThreadsSlot owner={panelOwner} threadId={panelOwner.threadId} paneOpen={panelPaneOpen}><ThreadListPane key={`thread-list:${panelOwner.id}`} owner={panelOwner} /></PanelThreadsSlot>
+        <PanelThreadsSlot owner={panelOwner} threadId={panelOwner.threadId} paneOpen={panelPaneOpen}>{panelActivityOpen ? <PanelActivityPane recent={inboxRecent} /> : <ThreadListPane key={`thread-list:${panelOwner.id}`} owner={panelOwner} />}</PanelThreadsSlot>
       ))}
       {state.activeView === "team-map" ? (
         <TeamMapPage />
