@@ -48,7 +48,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Panel mode",
     place: "Settings → Appearance → View, then Panel. Its panes show in a window at least 768 px wide; narrower, it looks like Advanced. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it",
     does: "Pane 1: bots and rooms by name, an amber pill for threads waiting on you, a muted icon; it stays on Board, Inbox and Automations. Pane 2: threads in Pinned, Needs you, In progress, Recent, then folded Archived and Snoozed. Then the chat.",
-    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections"],
+    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat"],
   },
   {
     id: "panel-side-pane",
@@ -454,7 +454,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
     does: "A page or small app a bot put online at a link, listed on the Estates page with who can open it, a preview and Delete. Whiteboards from chats show there as Drafts. Publishing needs the person's request; app hosting is in Cloud plans.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
-    releaseNotes: ["estates"],
+    releaseNotes: ["estates", "estatesDrafts"],
   },
   {
     id: "widgets",
