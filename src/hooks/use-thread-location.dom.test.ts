@@ -250,14 +250,19 @@ describe("Narrow Panel history", () => {
 
   it.each(["notification", "link"])("opens the current chat from either list on a %s", async (source) => {
     await mount(true, ready, true);
-    const open = () => act(async () => {
-      if (source === "notification") openThread(dispatch, { botId: scout.id, threadId: scout.threadId }, current, true);
-      else openChatLink(dispatch, "seira://thread/scout-main?bot=scout", current, true);
-    }).then(() => settleBot(scout, "scout-main"));
+    // The act() result is not a real promise: await each call instead of chaining .then().
+    const open = async () => {
+      await act(async () => {
+        if (source === "notification") openThread(dispatch, { botId: scout.id, threadId: scout.threadId }, current, true);
+        else openChatLink(dispatch, "seira://thread/scout-main?bot=scout", current, true);
+      });
+      await settleBot(scout, "scout-main");
+    };
     expect(controls.pane).toBe("owners");
     await open();
     expect(controls.pane).toBe("chat");
     await traverse("back");
+    await settleBot(scout, "scout-main");
     expect(controls.pane).toBe("threads");
     await open();
     expect(controls.pane).toBe("chat");
