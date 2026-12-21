@@ -100,6 +100,17 @@ describe("a room's @ list", () => {
     expect(sent().map((action) => action.mentions)).toEqual([[analyst.id], []]);
   });
 
+  it("offers each department of the room's bots with its count here, and sends it as a typed tag", () => {
+    const research = [{ ...analyst, section: "Research" }, { ...chief, section: "Research" }];
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [scout, ...research] })));
+    type(drafts[0]!, "@Res");
+    expect(options().map((one) => one.textContent)).toEqual([expect.stringContaining("2 bots here")]);
+    pick("Research", "Department");
+    expect(input().value).toBe("@Research ");
+    send();
+    expect(sent()).toEqual([expect.objectContaining({ type: "sendGroup", text: "@Research", mentions: [] })]);
+  });
+
   it("keeps the pick with words a failed send hands back", () => {
     type(drafts[0]!, "@Qu");
     pick("Quill", "Chief of Staff");

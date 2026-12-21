@@ -29,9 +29,9 @@ const MAX_DEPTH = 6;
 
 /** Folder names as Claude Code 2.1 keeps a session's files: `projects/<folder>/<session>.jsonl` and its session
  * folder, and one entry named after the session in each of the others. */
-const CLAUDE_SESSION_FOLDERS = ["file-history", "session-env", "todos", "debug"] as const;
+export const CLAUDE_SESSION_FOLDERS = ["file-history", "session-env", "todos", "debug"] as const;
 /** Codex 0.16 keeps a session as `sessions/<year>/<month>/<day>/rollout-<time>-<session>.jsonl`. */
-const CODEX_SESSION_FOLDERS = ["sessions", "archived_sessions"] as const;
+export const CODEX_SESSION_FOLDERS = ["sessions", "archived_sessions"] as const;
 
 export interface EngineSessionFolders {
   claude: readonly string[];
@@ -116,7 +116,7 @@ export function removeUnder(root: string, path: string): boolean {
   return true;
 }
 
-const sessionIdIn = (name: string) => SESSION_ID.exec(name)?.[0]?.toLowerCase();
+export const sessionIdIn = (name: string) => SESSION_ID.exec(name)?.[0]?.toLowerCase();
 
 function removeClaudeSessions(root: string, sessions: ReadonlySet<string>): number {
   let removed = 0;

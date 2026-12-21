@@ -11,8 +11,8 @@ export const fromPairedDevice = (req: IncomingMessage, auth: RequestAuth): boole
   (auth.kind === "session" ? isPairedDeviceSession(auth.session) : Boolean(auth.companionDevice)) ||
   req.headers["x-seira-companion"] === "1";
 
-/** Only the server's pairing record can grant archive access. A companion header cannot grant it. */
-export function canArchiveBotsFromPhone(auth: RequestAuth): boolean {
+/** Only the server's pairing record can identify a paired admin. A companion header cannot grant it. */
+export function isPairedAdmin(auth: RequestAuth): boolean {
   return auth.kind === "session" && auth.session.pairedDevice === true && auth.scopes.includes("admin");
 }
 

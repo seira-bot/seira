@@ -152,6 +152,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap): PlanAcc
     const configDir = typeof config?.configDir === "string" ? config.configDir : undefined;
     const externalLogin = config?.authMode === "chatgpt-plan" ||
       (driver === "antigravity" && typeof config?.cli === "string" && usesAntigravityCli(config.cli));
+    const apiKeyOnly = entry.access === "api" || config?.requireApiKey === true;
     accounts.push({
       id,
       name: entry.displayName?.trim() || PRODUCT_NAME[driver],
@@ -159,7 +160,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap): PlanAcc
       environment: { ...entry.environment },
       ...(configDir ? { configDir } : {}),
       // The managed login can belong to another account.
-      ...(externalLogin || (driver === "claude" && config?.usageMeter === false) ? { noUsage: true as const } : {}),
+      ...(externalLogin || apiKeyOnly || (driver === "claude" && config?.usageMeter === false) ? { noUsage: true as const } : {}),
     });
   }
   return accounts;

@@ -1,0 +1,78 @@
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "@/lib/i18n";
+
+const fixture = vi.hoisted(() => ({ answers: new Map<string, unknown>(), read: [] as string[] }));
+vi.mock("@/state/store", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/state/store")>(),
+  api: async (path: string) => {
+    fixture.read.push(path);
+    const answer = fixture.answers.get(path);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  },
+}));
+
+const { BotStorageCard, StorageReportSettings, storageSize } = await import("./StorageReport");
+
+const MB = 1024 * 1024;
+const alpha = { botId: "alpha", name: "Alpha", botFolderBytes: 314 * MB, threadFilesBytes: 1586 * MB, engineSessionsBytes: 2 * MB, totalBytes: 1902 * MB };
+const beta = { botId: "beta", name: "Beta", botFolderBytes: 2048, threadFilesBytes: 0, engineSessionsBytes: 0, totalBytes: 2048 };
+
+let host: HTMLDivElement;
+let root: Root;
+const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const mount = async (element: ReturnType<typeof createElement>) => { flushSync(() => root.render(element)); await settle(); };
+
+beforeEach(() => {
+  setLocale("en");
+  fixture.answers.clear();
+  fixture.read = [];
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => { flushSync(() => root.unmount()); host.remove(); });
+
+describe("StorageReportSettings", () => {
+  it("lists each bot in the order the server gives, biggest first, with its split, then the space no bot owns", async () => {
+    fixture.answers.set("/api/storage", { bots: [alpha, beta], updaterBytes: 540 * MB, tmpBytes: 0, measuredAt: 1 });
+    await mount(createElement(StorageReportSettings));
+    const rows = [...host.querySelectorAll("[data-storage-bot]")].map((row) => row.getAttribute("data-storage-bot"));
+    expect(rows).toEqual(["alpha", "beta"]);
+    expect(host.querySelector("[data-storage-bot=alpha]")!.textContent).toContain("Bot folder 314 MB · Thread files 1.5 GB · Engine sessions 2 MB");
+    expect(host.querySelector("[data-storage-bot=alpha]")!.textContent).toContain("1.9 GB");
+    expect(host.querySelector("[data-storage-other=updater]")!.textContent).toBe("Old update downloads540 MB");
+    expect(host.querySelector("[data-storage-other=tmp]")!.textContent).toBe("Temporary files0 B");
+  });
+
+  it("shows nothing when the server refuses the report", async () => {
+    fixture.answers.set("/api/storage", new Error("forbidden"));
+    await mount(createElement(StorageReportSettings));
+    expect(host.innerHTML).toBe("");
+  });
+});
+
+describe("BotStorageCard", () => {
+  it("shows one bot's total and split", async () => {
+    fixture.answers.set("/api/bots/beta/storage", { bot: beta });
+    await mount(createElement(BotStorageCard, { botId: "beta" }));
+    expect(fixture.read).toEqual(["/api/bots/beta/storage"]);
+    expect(host.querySelector("[data-bot-storage]")!.textContent).toContain("Storage2 KB");
+  });
+
+  it("shows nothing to someone who may not manage the bot", async () => {
+    fixture.answers.set("/api/bots/beta/storage", new Error("forbidden"));
+    await mount(createElement(BotStorageCard, { botId: "beta" }));
+    expect(host.innerHTML).toBe("");
+  });
+});
+
+describe("storageSize", () => {
+  it("picks a unit that keeps the number short", () => {
+    expect([0, 1000, 1536, 10 * 1024, 1.5 * MB, 2.25 * 1024 * MB].map(storageSize)).toEqual(["0 B", "1,000 B", "1.5 KB", "10 KB", "1.5 MB", "2.3 GB"]);
+  });
+});

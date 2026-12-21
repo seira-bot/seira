@@ -9,6 +9,10 @@ export const RELEASE_AFTER_ITEMS = 25;
 export const RELEASE_AFTER_HOURS = 24;
 export const RELEASE_ISSUE_LABELS = ["agent-ready", "P2", "area: ci"];
 const LISTED_CHANGES = 200;
+// The issue list can lag a few seconds behind a create, so the confirm step reads it again before it gives up.
+const CONFIRM_READS = 5;
+const CONFIRM_WAIT_MS = 3000;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function nextPatch(version) {
   const match = PLAIN_VERSION.exec(String(version));
@@ -208,7 +212,7 @@ export function releaseIssueBody(title, changes) {
 // Opens the `Release v<next>` issue for an agent once the next milestone has no open item,
 // and it holds RELEASE_AFTER_ITEMS changes or the last release is RELEASE_AFTER_HOURS old.
 // It waits while the version on main is not published yet, so it never asks twice for one release.
-export async function askForRelease({ api, repository, version, milestone, log, now = Date.now() }) {
+export async function askForRelease({ api, repository, version, milestone, log, now = Date.now(), sleep = wait }) {
   let latest;
   try {
     latest = await api.rest("GET", `/repos/${repository}/releases/latest`);
@@ -244,7 +248,11 @@ export async function askForRelease({ api, repository, version, milestone, log, 
     body: releaseIssueBody(current.title, changes),
     milestone: current.number,
   });
-  const concurrent = await listPages(api, `/repos/${repository}/issues?state=open`);
+  let concurrent = await listPages(api, `/repos/${repository}/issues?state=open`);
+  for (let read = 1; read < CONFIRM_READS && !concurrent.some((each) => each.number === issue.number); read += 1) {
+    await sleep(CONFIRM_WAIT_MS);
+    concurrent = await listPages(api, `/repos/${repository}/issues?state=open`);
+  }
   if (concurrent.some((each) => each.title === title && each.number < issue.number)) {
     await api.rest("PATCH", `/repos/${repository}/issues/${issue.number}`, { state: "closed", state_reason: "not_planned" });
     log(`Closed duplicate issue #${issue.number}.`);

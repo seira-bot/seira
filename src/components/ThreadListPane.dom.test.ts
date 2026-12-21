@@ -78,16 +78,16 @@ beforeEach(() => {
 });
 
 describe("Panel mode panes", () => {
-  it("lists the threads of the chosen bot newest first, each with a title, a status and a time", async () => {
+  it("lists the threads of the chosen bot by section, newest first in each, with a title, a status and a time", async () => {
     await draw();
     expect(pane()).not.toBeNull();
-    expect(rows().map((row) => row.dataset.panelThread)).toEqual(["a-main", "a-run", "a-ask", "a-old"]);
-    expect(rows().map((row) => row.dataset.status)).toEqual(["done", "running", "waiting", "done"]);
-    expect(rows()[0]!.textContent).toContain("New thread");
+    expect(rows().map((row) => row.dataset.panelThread)).toEqual(["a-ask", "a-run", "a-main", "a-old"]);
+    expect(rows().map((row) => row.dataset.status)).toEqual(["waiting", "running", "idle", "idle"]);
+    expect(rows()[0]!.textContent).toContain("Waiting on you");
     expect(rows()[1]!.textContent).toContain("Running");
-    expect(rows()[2]!.textContent).toContain("Waiting on you");
+    expect(rows()[2]!.textContent).toContain("New thread");
     expect(rows()[3]!.textContent).toMatch(/3\s*h|hour/i);
-    expect(rows()[0]!.getAttribute("aria-current")).toBe("true");
+    expect(rows()[2]!.getAttribute("aria-current")).toBe("true");
   });
 
   it("names the pane once, so a screen reader does not read the name twice", async () => {

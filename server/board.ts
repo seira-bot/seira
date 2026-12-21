@@ -1,9 +1,14 @@
 import type { Audience } from "./audience.ts";
 import type { BoardClosure } from "./board-closed.ts";
 import type { RoutineRunRef } from "./bot-visibility.ts";
+import type { Routine } from "./routines.ts";
 import type { Todo } from "../shared/todo.ts";
 import { readyQueue, todoVisible } from "./todos.ts";
-import { BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_TITLE_CHARS, type BoardCard, type BoardColumn, type BoardView } from "../shared/board.ts";
+import { upcomingRunsOf } from "./routine-due.ts";
+import {
+  BOARD_COMING_UP_MAX, BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_TITLE_CHARS,
+  type BoardCard, type BoardColumn, type BoardComingUp, type BoardView,
+} from "../shared/board.ts";
 
 interface HandoffRow {
   id: string;
@@ -56,7 +61,12 @@ export interface BoardSources {
   closed?: (cardId: string) => BoardClosure | undefined;
   /** The todos and the bot picker (null: nobody hands out open todos, so they wait for the person). */
   todos?: () => { todos: ReadonlyArray<Todo & { audience?: Audience }>; picker: string | null };
+  /** The routines, for Coming up. Absent: the view has no Coming up. */
+  routines?: () => readonly RoutineRow[];
 }
+
+type RoutineRow = RoutineRunRef & Pick<Routine, "id" | "name" | "botId" | "enabled" | "schedule" | "nextRunAt" | "createdAt"> &
+  Partial<Pick<Routine, "groupId" | "workflowId">>;
 
 export interface BoardViewer {
   thread(threadId: string): boolean;
@@ -210,6 +220,16 @@ export function botMayClose(
   return Boolean(section) && cardBot?.section?.trim() === section;
 }
 
+function comingUp(routines: readonly RoutineRow[], runs: readonly RunRow[], viewer: BoardViewer, now: number): Pick<BoardView, "comingUp" | "comingUpMore"> {
+  const upcoming = upcomingRunsOf(routines.filter((routine) => viewer.routine(routine)), runs, now, BOARD_COMING_UP_MS);
+  return {
+    comingUp: upcoming.slice(0, BOARD_COMING_UP_MAX).map(({ at, routine }): BoardComingUp => ({
+      routineId: routine.id, name: plainTitle(routine.name), botId: routine.botId, ...(routine.groupId ? { groupId: routine.groupId } : {}), at,
+    })),
+    comingUpMore: Math.max(0, upcoming.length - BOARD_COMING_UP_MAX),
+  };
+}
+
 /** The failed hand-offs and routine runs still on the Board's Needs you column: not moved to Done, and not older than
  * BOARD_DONE_WINDOW_MS. */
 export function failedWork<Run extends RunRow>(
@@ -248,5 +268,5 @@ export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date
       cards.push(card);
     }
   }
-  return { cards };
+  return { cards, ...(sources.routines ? comingUp(sources.routines(), runs, viewer, now) : {}) };
 }

@@ -134,6 +134,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/bots/:id/soul/apply-file
 /api/bots/:id/soul/discard-file
 /api/bots/:id/start-fresh
+/api/bots/:id/storage
 /api/bots/:id/system-prompt
 /api/bots/:id/task-suggestions
 /api/bots/:id/tasks
@@ -515,6 +516,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/slack/team/messages/:id/stop
 /api/starter/awake
 /api/stop-line
+/api/storage
 /api/sync
 /api/sync/changes
 /api/sync/folders

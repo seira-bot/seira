@@ -133,7 +133,12 @@ const daemonize = "const d = require('node:child_process').spawn(process.execPat
 const starter = spawn(process.execPath, ["-e", daemonize], { stdio: ["ignore", "pipe", "ignore"] });
 let said = "";
 starter.stdout.on("data", (chunk) => { said += chunk; });
-starter.on("close", () => require("node:fs").writeFileSync(process.argv[2], JSON.stringify({ child: child.pid, daemon: Number(said.trim()) })));
+// Written aside and renamed: the test reads the file as soon as it exists, and a plain write shows it empty first.
+starter.on("close", () => {
+  const fs = require("node:fs");
+  fs.writeFileSync(process.argv[2] + ".tmp", JSON.stringify({ child: child.pid, daemon: Number(said.trim()) }));
+  fs.renameSync(process.argv[2] + ".tmp", process.argv[2]);
+});
 setInterval(() => {}, 60000);
 `;
 

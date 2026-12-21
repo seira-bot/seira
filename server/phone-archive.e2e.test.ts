@@ -34,9 +34,12 @@ it("offers archive only to a paired admin and sends both changes to another clie
     const { bot } = await api("POST", "/api/bots", { name: "Archive probe" });
     const desktop = await connect();
     const hello = (stream: SseRecorder) => stream.until(frame => frame.kind === "hello");
-    expect(await hello(phone)).toMatchObject({ botArchiveRestore: true });
-    expect(await hello(reader)).not.toHaveProperty("botArchiveRestore");
-    expect(await hello(desktop)).not.toHaveProperty("botArchiveRestore");
+    expect(await hello(phone)).toMatchObject({ botArchiveRestore: true, botChiefOfStaff: true });
+    for (const stream of [reader, desktop]) {
+      const frame = await hello(stream);
+      expect(frame).not.toHaveProperty("botArchiveRestore");
+      expect(frame).not.toHaveProperty("botChiefOfStaff");
+    }
     for (const hidden of [true, false]) {
       const saved = await api("PATCH", `/api/bots/${bot.id}`, { hidden }, admin);
       expect(saved.bot).toMatchObject({ id: bot.id, hidden });

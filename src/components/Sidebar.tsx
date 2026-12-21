@@ -8,7 +8,7 @@ import { approvalModeFor } from "../../shared/approval-mode";
 import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
 import { ADV_ACTIONS_PAD_1, ADV_ACTIONS_PAD_3, AdvancedRoomStack, AdvancedRoomText, AdvancedThreadText } from "./SidebarAdvancedRows"; import { advancedSectionAdd } from "./sidebar-advanced-add"; import { formatRowTime } from "./sidebar-row-time"; import { BotRowPreview } from "./SidebarBotRowPreview";
 import { openBotRow, openRoomRow } from "@/state/thread-navigation";
-import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelLayout } from "@/lib/panel-layout"; import { usePanelSidebar } from "@/lib/panel-sidebar"; import { PanelBotRow, PanelRoomRow } from "./PanelSidebarRows"; import { commitBotName } from "./sidebar-bot-rename";
 
 import { BotAvatar } from "./Avatar";
 import { BotModelBadge, botTooltip } from "./BotModelBadge"; import { SidebarBotRole } from "./BotRole";
@@ -714,7 +714,6 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   const { bot, selected, deleting, mascotMotion, reveal, pendingQueued, instances, liveCall, density, query, dispatch, onMenu, renameRequest, botDrag: drag, botDrop: drop, botDragging: dragging } = props;
   const showThreads = useShowThreads();
   const liveMedia = useLiveMedia();
-  const remoteClient = typeof window !== "undefined" && window.ogb?.remoteClient?.active === true;
   const [renaming, setRenaming] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
   const [threadsOpen, setThreadsOpen] = useSearchDisclosure(`bot:${bot.id}`, showThreads ? query : "", searchMatchesThreads(query, bot.tasks, bot.projects));
@@ -799,15 +798,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
               value={bot.name}
               editRequest={renameRequest}
               title={tooltip}
-              onCommit={(name) => {
-                if (remoteClient) {
-                  void api(`/api/bots/${bot.id}/profile`, { method: "PATCH", body: JSON.stringify({ name }) })
-                    .then(({ bot: updated }) => dispatch({ type: "botPatched", bot: updated }))
-                    .catch((cause) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
-                } else {
-                  dispatch({ type: "updateBot", botId: bot.id, patch: { name } });
-                }
-              }}
+              onCommit={(name) => commitBotName(dispatch, bot.id, name)}
               onEditingChange={setRenaming}
               className="truncate"
               inputClassName={cn("w-full rounded bg-inset px-1 py-0.5", simpleRow ? "text-[14px] font-medium" : advRow ? "text-[14px] font-semibold" : "text-[15px] font-semibold")}
@@ -964,7 +955,8 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const deletingRoom = deletingRoomId ? state.groups.find((g) => g.id === deletingRoomId) : undefined;
   const [plusOpen, setPlusOpen] = useState(false);
   const plusMotion = useMenuMotion(plusOpen);
-  const advanced = useAdvancedMode(), panel = usePanelLayout();
+  const advanced = useAdvancedMode(), panel = usePanelSidebar();
+  const BotRow = panel ? PanelBotRow : BotListItem, RoomRow = panel ? PanelRoomRow : GroupListItem;
   const attentionPinned = useAttentionPinned();
   const inboxSupport = useInboxSupport();
   const [newRoom, setNewRoom] = useState(false);
@@ -1336,7 +1328,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
             density={density}
             circles={pinnedCircles}
             row={botRow}
-            listItem={BotListItem}
+            listItem={BotRow}
           />
         </div>
       )}
@@ -1378,7 +1370,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
             <PhoneHero bot={unsectionedChief} selected={botRow(unsectionedChief).selected} onOpen={() => openBotRow(dispatch, unsectionedChief, showThreads)} onMenu={setMenu} />
           ) : (
             <div className="mb-1.5">
-              <BotListItem {...botRow(unsectionedChief)} />
+              <BotRow {...botRow(unsectionedChief)} />
             </div>
           ))}
           {sectionIds.map((id, index) => {
@@ -1452,9 +1444,9 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
                 {!collapsed && (
                   <>
                     {id === BOTS_SECTION_ID && drops.slot}
-                    {simpleDesk && sectionName ? <SidebarSectionTiles bots={[...sectionChiefItems, ...sectionBotItems]} row={botRow} /> : sectionChiefItems.map((bot) => <BotListItem key={bot.id} {...botRow(bot)} />)}
+                    {simpleDesk && sectionName ? <SidebarSectionTiles bots={[...sectionChiefItems, ...sectionBotItems]} row={botRow} /> : sectionChiefItems.map((bot) => <BotRow key={bot.id} {...botRow(bot)} />)}
                     {sectionGroupItems.map((group) => roomDrag.wrap(group.id, (
-                      <GroupListItem
+                      <RoomRow
                         key={group.id}
                         group={group}
                         density={density}
@@ -1468,9 +1460,9 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
                         density={density}
                         circles={pinnedCircles}
                         row={botRow}
-                        listItem={BotListItem}
+                        listItem={BotRow}
                       />
-                    ) : simpleDesk && sectionName ? null : sectionBotItems.map((bot) => <BotListItem key={bot.id} {...botRow(bot)} />)}
+                    ) : simpleDesk && sectionName ? null : sectionBotItems.map((bot) => <BotRow key={bot.id} {...botRow(bot)} />)}
                     {!remoteClient && sectionName && layoutInteractive && !drops.naming(sectionName) && ((!simple && !advDesk) || sectionChiefItems.length + sectionGroupItems.length + sectionBotItems.length === 0) && (
                       <button onClick={() => setMoveToTeam(sectionName)} aria-label={t(state.bots.some(bot => !bot.hidden && bot.section?.trim() === sectionName) ? "team.manageBotsIn" : "team.addBotsTo", { name: sectionName })}
                         className="mx-3 my-1 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink">

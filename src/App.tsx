@@ -27,6 +27,7 @@ import { ThreadListPane, ThreadListRail } from "@/components/ThreadListPane";
 import { BotDock, useBotDockBots } from "@/components/BotDock";
 import { useBotDock } from "@/lib/sidebar-preferences";
 import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelSidebar } from "@/lib/panel-sidebar";
 import { usePanelThreadListHidden } from "@/lib/panel-thread-list";
 import { panelFoldsPlaces, PANEL_THREADS_WIDTH, usePanelPaneTier, usePanelStep, useWindowWidth } from "@/lib/panel-pane";
 import { loadSidebarWidth } from "@/lib/sidebar-preferences";
@@ -208,7 +209,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     ? panelFoldsPlaces({ tier: panelTier, width: windowWidth, placesWidth: loadSidebarWidth() ?? 320, threadsWidth: threadListHidden ? 28 : PANEL_THREADS_WIDTH, paneOpen: panelPaneOpen && panelTier === "dock" })
     : sidePanelOpen && !sidebarAndPanelFit;
   const workflowsUnavailable = useWorkflowsUnavailable();
-  const calendarFocus = state.activeView === "routines" && (state.routinesFocus.view === "calendar" || (state.routinesFocus.view === "workflows" && !workflowsUnavailable));
+  const panelSidebar = usePanelSidebar();
+  // Panel keeps pane 1 on every page, so the calendar does not take the whole window there.
+  const calendarFocus = !panelSidebar && state.activeView === "routines" && (state.routinesFocus.view === "calendar" || (state.routinesFocus.view === "workflows" && !workflowsUnavailable));
   const notificationTray = notificationFeed && !calendarFocus;
 
   const noEngines =
@@ -411,7 +414,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         onClose={closeDrawer}
       />}
       {panelOwner && (threadListHidden ? <ThreadListRail /> : (
-        <PanelThreadsSlot owner={panelOwner} threadId={panelOwner.threadId} paneOpen={panelPaneOpen}><ThreadListPane key={panelOwner.id} owner={panelOwner} /></PanelThreadsSlot>
+        <PanelThreadsSlot owner={panelOwner} threadId={panelOwner.threadId} paneOpen={panelPaneOpen}><ThreadListPane key={`thread-list:${panelOwner.id}`} owner={panelOwner} /></PanelThreadsSlot>
       ))}
       {state.activeView === "team-map" ? (
         <TeamMapPage />
@@ -447,7 +450,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       ) : chiefStep ? (
         <EmptyChatShell />
       ) : group ? (
-        <GroupView key={group.id} group={group} />
+        <GroupView key={`group:${group.id}`} group={group} />
       ) : bot ? (
         <ChatView bot={bot} />
       ) : noEngines ? (
