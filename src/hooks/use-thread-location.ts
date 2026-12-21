@@ -62,6 +62,8 @@ export function useThreadLocation(
   lists: Pick<AppState, "bots" | "groups"> = state,
 ) {
   const [pane, setPane] = useState(readPane);
+  const paneRef = useRef(pane);
+  paneRef.current = pane;
   const openChat = useCallback(() => setPane("chat"), []);
   const [address, setAddress] = useState<ReturnType<typeof readAddress> | null>(readAddress);
   const [bounds, setBounds] = useState(readBounds);
@@ -84,6 +86,8 @@ export function useThreadLocation(
       traversing.current = false;
       const position = readPosition();
       const previous = boundsRef.current;
+      // Opening or closing Panel's phone sheet moves through an entry of the same step.
+      if (position && previous?.trail === position.trail && previous.index === position.index && readPane() === paneRef.current) return;
       recordBounds(position && previous?.trail === position.trail ? { ...position, last: previous.last } : readBounds(position));
       setPane(readPane());
       setAddress(readAddress());

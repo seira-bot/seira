@@ -11,14 +11,14 @@ const RAIL_WIDTH = 92;
  * is a step of its own, so null. */
 function chatWidth(columns: Omit<PanelColumns, "tier">): number | null {
   const tier = panelPaneTier(columns.width);
-  if (tier === "step") return null;
+  if (tier === "step" || tier === "sheet") return null;
   const places = panelFoldsPlaces({ ...columns, tier }) ? RAIL_WIDTH : columns.placesWidth;
   return columns.width - places - columns.threadsWidth - (tier === "dock" && columns.paneOpen ? PANEL_PANE_WIDTH : 0);
 }
 
 describe("pane 4's width rules", () => {
-  it("docks from 1280 px, lies over the chat from 1024 px and is its own step below", () => {
-    expect([1440, 1280, 1279, 1024, 1023, 800].map(panelPaneTier)).toEqual(["dock", "dock", "overlay", "overlay", "step", "step"]);
+  it("docks from 1280 px, lies over the chat from 1024 px, is its own step below and a sheet on a phone", () => {
+    expect([1440, 1280, 1279, 1024, 1023, 800, 768, 767, 390].map(panelPaneTier)).toEqual(["dock", "dock", "overlay", "overlay", "step", "step", "step", "sheet", "sheet"]);
   });
 
   it.each([1280, 1024, 800])("keeps the chat at least 480 px at %i px with every view, or shows the drill-down", (width) => {

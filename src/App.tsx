@@ -111,7 +111,7 @@ import { PairPage } from "./pair/PairPage";
 import { WebPanelPage } from "@/components/WebPanelPage";
 import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
 import { refreshPublishedApps } from "@/lib/own-published-apps";
-import { useThreadLocation } from "@/hooks/use-thread-location";
+import { useThreadLocation } from "@/hooks/use-thread-location"; import { usePanelStepFocus } from "@/hooks/use-panel-step-focus";
 import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 import { LastThreadRecorder } from "@/state/last-thread-recorder";
 import { openThread } from "@/state/thread-navigation";
@@ -243,15 +243,12 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const threadHistory = useThreadLocation(state, dispatch, showThreads, Boolean(narrowOwner), sideLists);
   const { threadOwner } = threadHistory;
   const pane = narrowOwner ? threadHistory.pane : null;
+  const sidePaneOwner = panelOwner ?? (pane === "chat" ? narrowOwner : undefined);
   const ownersOpen = pane === "owners" || (!pane && drawerOpen);
-  useEffect(() => {
-    if (!pane) return;
-    if (pane === "chat") menuButtonRef.current?.focus();
-    else {
-      const scope = pane === "owners" ? "[data-sidebar-root]" : '[data-panel-pane="threads"]';
-      document.querySelector<HTMLElement>(scope + " button:not(:disabled)")?.focus();
-    }
-  }, [pane]);
+  usePanelStepFocus(pane, narrowOwner, (step) => {
+    if (step === "chat") menuButtonRef.current?.focus();
+    else document.querySelector<HTMLElement>((step === "owners" ? "[data-sidebar-root]" : '[data-panel-pane="threads"]') + " button:not(:disabled)")?.focus();
+  });
   const panelStepShown = panelOwner && panelTier === "step" ? panelPaneOpen ? "context" : !threadListHidden && panelStep === "threads" ? "threads" : "chat" : undefined;
   usePanelF6(panelLayout);
   const panelActivityOpen = usePanelActivityOpen();
@@ -490,7 +487,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         </main>
       )}
       {/* Sibling panels need distinct keys: two keyed `bot.id` collide in React's keyed reconciliation. */}
-      <PanelSidePane enabled={Boolean(panelOwner)} owner={panelOwner} notificationsShown={notificationTray}>
+      <PanelSidePane enabled={Boolean(sidePaneOwner)} owner={sidePaneOwner} notificationsShown={notificationTray}>
       {state.settingsOpen && bot && (
         remoteClient
           ? <RemoteAgentSettingsPanel bot={bot} overlay={state.computerOpen && !twoSidePanelsFit} />

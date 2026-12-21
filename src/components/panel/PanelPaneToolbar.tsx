@@ -1,4 +1,4 @@
-import { FolderOpen, Info, ListChecks, Monitor, type LucideIcon } from "lucide-react";
+import { FolderOpen, Info, ListChecks, Monitor, PanelBottomOpen, type LucideIcon } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 
 import { cn } from "@/lib/cn";
@@ -19,11 +19,30 @@ export const PANEL_VIEW_LABEL: Record<PanelPaneView, LocaleKey> = {
 
 const ICON: Record<PanelPaneView, LucideIcon> = { screen: Monitor, files: FolderOpen, details: Info, log: ListChecks };
 
-/** Pane 4's only door: one toolbar in the chat header, one Tab stop, the open view pressed. */
-export function PanelPaneToolbar({ owner }: { owner: Bot | Group }) {
-  const panel = usePanelLayout();
+/** Pane 4's only door: one toolbar in the chat header, one Tab stop, the open view pressed. On a phone the header has
+ * one button that opens the sheet, and the toolbar sits in the sheet. */
+export function PanelPaneToolbar({ owner, inSheet = false }: { owner: Bot | Group; inSheet?: boolean }) {
+  const panel = usePanelLayout(true);
+  const tier = usePanelPaneTier();
   if (!panel) return null;
+  if (tier === "sheet" && !inSheet) return <SheetButton owner={owner} />;
   return <Toolbar owner={owner} />;
+}
+
+function SheetButton({ owner }: { owner: Bot | Group }) {
+  const dispatch = useStoreDispatch();
+  const macAppStore = useStoreSelector((state) => state.config?.macAppStore === true);
+  const slots = usePanelSlots(owner);
+  const views = panelViewsFor(owner, macAppStore);
+  const open = views.some((view) => slots.includes(view));
+  const name = t("sidePane.toolbar");
+  return (
+    <button type="button" data-panel-pane-button="sheet" data-tour="computer" aria-haspopup="dialog" aria-expanded={open} aria-label={name} title={name}
+      onClick={(event) => { if (!open) openPanelView(views[0]!, owner, dispatch, event.currentTarget, slots); }}
+      className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+      <PanelBottomOpen size={18} aria-hidden="true" />
+    </button>
+  );
 }
 
 function Toolbar({ owner }: { owner: Bot | Group }) {
@@ -71,7 +90,7 @@ function Toolbar({ owner }: { owner: Bot | Group }) {
             <button key={view} type="button" data-panel-pane-button={view} aria-pressed={open === view} tabIndex={view === stop ? 0 : -1}
               data-tour={view === "screen" ? "computer" : undefined}
               aria-label={name} title={name} onClick={(event) => toggle(view, event.currentTarget)}
-              className={cn("flex size-8 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+              className={cn("flex cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", tier === "sheet" ? "size-11" : "size-8",
                 open === view ? "bg-card text-ink shadow-sm" : "text-ink-secondary hover:bg-raised hover:text-ink")}>
               <Icon size={16} aria-hidden="true" />
             </button>
@@ -79,7 +98,7 @@ function Toolbar({ owner }: { owner: Bot | Group }) {
         })}
       </div>
       <span role="status" className="sr-only" data-panel-pane-announce="">
-        {label ? t(tier === "step" ? "sidePane.openedStep" : "sidePane.opened", { view: label }) : ""}
+        {label ? t(tier === "step" ? "sidePane.openedStep" : tier === "sheet" ? "sidePane.openedSheet" : "sidePane.opened", { view: label }) : ""}
       </span>
     </>
   );

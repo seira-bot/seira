@@ -10,6 +10,7 @@ import { useStoreDispatch } from "@/state/store-select";
 import type { Bot, Group } from "@/state/store";
 import { ComputerFilesPane } from "../ComputerFilesPane";
 import { PANEL_VIEW_LABEL } from "./PanelPaneToolbar";
+import { PanelSheet } from "./PanelSheet";
 import { InPanelSidePane } from "./side-pane-root";
 import { closePanelSlot, isRoom, useOneSlot, usePanelSlots } from "./use-panel-pane";
 
@@ -49,7 +50,7 @@ function useFocusBack(slot: PanelPaneSlot | null) {
     if (slot !== null || was === null) return;
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
-    document.querySelector<HTMLElement>(`[data-panel-pane-button="${was}"]`)?.focus();
+    document.querySelector<HTMLElement>(`[data-panel-pane-button="${was}"], [data-panel-pane-button="sheet"]`)?.focus();
   }, [slot]);
 }
 
@@ -90,6 +91,16 @@ function Pane({ slot, owner, children }: { slot: PanelPaneSlot; owner: Bot | Gro
     close();
   };
   const filesOnly = slot === "files" && !isRoom(owner) && !preview;
+  if (tier === "sheet") return (
+    <PanelSheet owner={owner} label={t("sidePane.aria", { view: name })} onClose={close}>
+      <div data-panel-sheet-body="" className={cn("flex min-h-0 flex-1 flex-col", FILL_CHILD)}>
+        <InPanelSidePane value={true}>
+          {children}
+          {filesOnly && <FilesView bot={owner as Bot} onClose={close} />}
+        </InPanelSidePane>
+      </div>
+    </PanelSheet>
+  );
   return (
     <>
       {tier === "step" && <StepBack label="sidePane.back" onBack={close} />}
