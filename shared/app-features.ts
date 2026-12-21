@@ -293,6 +293,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Opens a pane right of the group chat with that message pinned on top, its replies below and a box to reply. A reply sent from the box joins those replies. Esc or the close button closes the pane.",
   },
   {
+    id: "room-thread-summaries",
+    name: "Active threads in a group chat",
+    place: "A group chat: the lines under its header, one for each message that has replies",
+    does: "One line per message that has replies: its start, the reply count and the last reply time, newest first. Three show at first; the more button shows the rest. A click on a line opens that message's replies pane.",
+  },
+  {
     id: "chats",
     name: "Chats",
     place: "a conversation with a bot",
