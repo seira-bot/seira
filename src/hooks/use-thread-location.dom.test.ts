@@ -253,7 +253,7 @@ describe("Narrow Panel history", () => {
     const open = () => act(async () => {
       if (source === "notification") openThread(dispatch, { botId: scout.id, threadId: scout.threadId }, current, true);
       else openChatLink(dispatch, "seira://thread/scout-main?bot=scout", current, true);
-    });
+    }).then(() => settleBot(scout, "scout-main"));
     expect(controls.pane).toBe("owners");
     await open();
     expect(controls.pane).toBe("chat");

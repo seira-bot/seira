@@ -77,6 +77,7 @@ export function useThreadLocation(
   const { id, threadId, switchingTo } = owner ?? {};
   const { activeView, hydrated, revealThread } = state;
   const lastReveal = useRef(revealThread?.nonce);
+  const revealPending = useRef(false);
 
   useEffect(() => {
     const restore = () => {
@@ -101,9 +102,12 @@ export function useThreadLocation(
   }, [address, state, hydrated, threadsShown, dispatch]);
 
   useEffect(() => {
-    const requested = revealThread?.nonce !== lastReveal.current && revealThread?.threadId === threadId;
+    // A reveal made while the thread is still switching is kept until the switch ends.
+    if (revealThread?.nonce !== lastReveal.current) revealPending.current = true;
     lastReveal.current = revealThread?.nonce;
     if (!hydrated || address || activeView !== "chat" || !id || !threadId || switchingTo) return;
+    const requested = revealPending.current && revealThread?.threadId === threadId;
+    revealPending.current = false;
     const update = replace.current ? "replaceState" : "pushState";
     replace.current = false;
     const url = new URL(window.location.href);

@@ -1227,7 +1227,9 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       data-sidebar
       onClick={(event) => {
         // The phone's list covers the whole screen: choosing the bot that is already open has to dismiss it too.
-        if (phone && open && event.target instanceof Element && !(event.target instanceof HTMLInputElement) && event.target.closest("[data-sidebar-bot-row], [data-sidebar-hero]") || (panel && event.target.closest("[data-sidebar-group-row]"))) onClose();
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+        if ((phone && open && !(target instanceof HTMLInputElement) && target.closest("[data-sidebar-bot-row], [data-sidebar-hero]")) || (panel && target.closest("[data-sidebar-group-row]"))) onClose();
       }}
       style={{ "--sidebar-width": `${sizing.width}px`, "--sidebar-max": sidePanelOpen ? advanced ? "320px" : "280px" : "calc(100vw - 320px)" } as CSSProperties}
       className={cn(
