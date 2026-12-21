@@ -40,14 +40,15 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "suggested-next-message",
     name: "Suggested next message",
     place: "The chat box of a bot's own chat, in grey while the box is empty, after the bot answers",
-    does: "A guess at what you might say next, from the bot or from Claude Code. Tab or → puts it in the box and Tab again shows the next one; edit it, then send. It is never sent for you, and typing hides it.",
+    does: "A guess at what you might say next, from the bot or Claude Code. Tab or → puts it in the box, Tab again shows the next. On the phone apps, Space puts it in and other suggestions are rows to tap. Never sent for you.",
+    releaseNotes: ["nextMessage"],
   },
   {
     id: "panel-mode",
     name: "Panel mode",
     place: "Settings → Appearance → View",
     does: "Three panes: departments with rooms and bots and their status, the chosen bot or room's threads in Pinned, Needs you, In progress and Recent sections, and the chat. A click on a bot or room opens your last thread there.",
-    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections"],
+    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelOnePane"],
   },
   {
     id: "install-on-my-server",
