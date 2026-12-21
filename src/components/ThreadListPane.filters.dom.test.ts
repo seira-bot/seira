@@ -182,7 +182,7 @@ describe("Panel sidebar waiting pill", () => {
   it("keeps the pill out of the accessibility tree and out of the Tab order", async () => {
     await draw();
     expect(pill("atlas")!.getAttribute("aria-hidden")).toBe("true");
-    expect(pill("atlas")!.closest("button")?.getAttribute("data-panel-row-button")).toBe("atlas");
+    expect(pill("atlas")!.closest("button, [tabindex]")?.getAttribute("data-panel-row-button")).toBe("atlas");
     expect(document.querySelector("[data-bot-mark-badge]")).toBeNull();
   });
 

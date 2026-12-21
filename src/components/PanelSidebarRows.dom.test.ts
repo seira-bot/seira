@@ -16,7 +16,8 @@ vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? nul
 const { default: App } = await import("@/App");
 const { setInterfaceMode } = await import("@/lib/interface-mode");
 const { BotEditorStore } = await import("@/state/store");
-const { openInbox, closeInbox } = await import("@/state/inbox");
+const { openInbox, closeInbox, setInboxView } = await import("@/state/inbox");
+const { inboxView } = await import("@/testing/inbox-fixture");
 
 const at = Date.now() - 60_000;
 const message = (id: string, text: string) => ({ id, role: "assistant", text, at, parentId: null });
@@ -47,6 +48,10 @@ const render = (patch: Partial<AppState> = {}) => {
   }
   flushSync(() => root!.render(createElement(BotEditorStore, { value, children: createElement(App) })));
 };
+const setValue = (input: HTMLInputElement, value: string) => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  flushSync(() => input.dispatchEvent(new Event("input", { bubbles: true })));
+};
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const rows = () => [...document.querySelectorAll<HTMLElement>("[data-panel-row]")];
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-panel-row-button="${id}"]`)!.closest<HTMLElement>("[data-panel-row]")!;
@@ -61,6 +66,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   closeInbox();
+  setInboxView(null);
   if (root) flushSync(() => root!.unmount());
   container?.remove();
   root = null;
@@ -116,6 +122,39 @@ describe("Panel's pane 1 shows names, not status", () => {
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
   });
 
+  it("moves a bot with Alt+ArrowDown, as Advanced's rows do", async () => {
+    render();
+    await settle();
+    const atlasRow = document.querySelector<HTMLElement>('[data-panel-row-button="atlas"]')!;
+    expect(atlasRow.getAttribute("aria-keyshortcuts")).toBe("Alt+ArrowUp Alt+ArrowDown");
+    expect(row("atlas").getAttribute("draggable")).toBe("true");
+    dispatch.mockClear();
+    flushSync(() => atlasRow.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true })));
+    await settle();
+    expect(dispatch.mock.calls.map(([action]) => action.type)).toContain("botsOrdered");
+    const order = dispatch.mock.calls.find(([action]) => action.type === "botsOrdered")![0].botIds as string[];
+    expect(order.indexOf("atlas")).toBeGreaterThan(order.indexOf("nova"));
+  });
+
+  it("renames a bot with a double-click on its name and keeps the name's look", async () => {
+    render();
+    await settle();
+    const name = row("nova").querySelector<HTMLElement>('[data-panel-row-name] [role="button"]')!;
+    expect(name.textContent).toBe("Nova");
+    flushSync(() => name.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    const input = row("nova").querySelector<HTMLInputElement>("input")!;
+    expect(input.value).toBe("Nova");
+    expect(row("nova").querySelector("[data-panel-row-button]")!.getAttribute("role")).toBeNull();
+    expect(row("nova").getAttribute("draggable")).toBeNull();
+    setValue(input, "Nova Prime");
+    dispatch.mockClear();
+    flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(dispatch.mock.calls).toEqual([[{ type: "updateBot", botId: "nova", patch: { name: "Nova Prime" } }]]);
+    expect(row("nova").querySelector("input")).toBeNull();
+    expect(row("nova").querySelector("[data-panel-row-name]")!.className).toContain("font-semibold");
+    expect(row("nova").querySelector("[data-panel-row-name]")!.className).toContain("opacity-60");
+  });
+
   it("keeps Advanced's rows, previews and status marks", async () => {
     setInterfaceMode("advanced");
     render();
@@ -142,11 +181,14 @@ describe("pages keep Panel's pane 1", () => {
   });
 
   it("leaves pane 1's DOM as it is while Inbox opens", async () => {
+    setInboxView(inboxView());
     render();
     await settle();
+    expect(document.querySelector("[data-inbox-panel]")).toBeNull();
     const before = paneOne();
     flushSync(() => openInbox());
-    await settle();
+    await vi.waitFor(() => expect(document.querySelector("[data-inbox-panel]")).not.toBeNull());
+    expect(rows().length).toBe(3);
     expect(paneOne()).toBe(before);
   });
 });
