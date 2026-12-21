@@ -25,7 +25,7 @@ export interface BoardRouteDeps {
   now?: () => number;
 }
 
-const NO_WORK: BoardSources = { handoffs: () => [], threads: [], runs: () => [] };
+const NO_WORK: BoardSources = { handoffs: () => [], threads: [], runs: () => [], routines: () => [] };
 
 const closeBody = z.object({ cardId: z.string().min(1).max(200), reason: z.string().max(BOARD_CLOSE_REASON_CHARS).optional() });
 

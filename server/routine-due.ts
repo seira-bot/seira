@@ -1,7 +1,8 @@
 // When routines next need this machine: the desktop's keep-awake (`wakeHold`) and a Cloud home's sleep check
-// (server/cloud-power.ts). Pure over RoutineManager's routines and runs.
+// (server/cloud-power.ts); and when they next run, for the Board's Coming up. Pure over RoutineManager's routines and runs.
 import type { Routine, RoutineRun } from "./routines.ts";
 import { runLimitAt } from "./routine-bounds.ts";
+import { nextCronRuns } from "../shared/routine-schedule.ts";
 
 type Due = Pick<Routine, "enabled" | "nextRunAt" | "checks" | "wakeAt" | "checkedAt"> & Partial<Pick<Routine, "id">>;
 type Run = Pick<RoutineRun, "status" | "retryAt"> & Partial<Pick<RoutineRun, "routineId">>;
@@ -73,4 +74,40 @@ export function schedulerDueOf<R extends Due>(routines: readonly R[], runs: read
     else at = Math.min(at, runLimitAt(run, now) ?? Infinity);
   }
   return at === Infinity ? null : at;
+}
+
+type Upcoming = Pick<Routine, "id" | "enabled" | "schedule" | "nextRunAt" | "createdAt"> & Partial<Pick<Routine, "workflowId">>;
+/** A run within this of a planned time is that time's run (the calendar's rule). */
+const RUN_TOLERANCE_MS = 60_000;
+const MAX_CRON_PER_RANGE = 400;
+const dayStart = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+const nextDay = (at: number) => { const date = new Date(at); date.setDate(date.getDate() + 1); return date.getTime(); };
+const atTime = (day: number, time: string) => { const [hour, minute] = time.split(":").map(Number); return new Date(day).setHours(hour!, minute, 0, 0); };
+
+function plannedTimes(routine: Upcoming, now: number, to: number): number[] {
+  const { schedule } = routine;
+  const inRange = (at: number) => at > now && at < to && at >= routine.createdAt;
+  if (schedule.type === "once") return inRange(schedule.at) ? [schedule.at] : [];
+  if (schedule.type === "daily") {
+    const times: number[] = [];
+    for (let day = dayStart(now); day < to; day = nextDay(day)) if (schedule.weekdays.includes(new Date(day).getDay())) times.push(atTime(day, schedule.time));
+    return times.filter(inRange);
+  }
+  if (schedule.type === "cron") return nextCronRuns(schedule, Math.max(now, routine.createdAt, routine.nextRunAt ?? 0) - 1, MAX_CRON_PER_RANGE).filter(inRange);
+  return routine.nextRunAt != null && inRange(routine.nextRunAt) ? [routine.nextRunAt] : [];
+}
+
+/** The planned runs of enabled routines after `now` and within the horizon, soonest first: the same times the
+ * automations calendar shows as scheduled (`occurrencesIn` in src/lib/automation-calendar.ts). A time that already has
+ * a run is left out. */
+export function upcomingRunsOf<R extends Upcoming>(routines: readonly R[], runs: readonly Pick<RoutineRun, "routineId" | "scheduledFor">[], now: number, horizonMs: number): { at: number; routine: R }[] {
+  const found: { at: number; routine: R; key: string }[] = [];
+  for (const routine of routines) {
+    if (!routine.enabled) continue;
+    const own = runs.filter((run) => run.routineId === routine.id);
+    for (const at of plannedTimes(routine, now, now + horizonMs)) {
+      if (!own.some((run) => Math.abs(run.scheduledFor - at) < RUN_TOLERANCE_MS)) found.push({ at, routine, key: `${routine.workflowId || routine.id}|${routine.id}|${at}` });
+    }
+  }
+  return found.sort((left, right) => left.at - right.at || left.key.localeCompare(right.key)).map(({ at, routine }) => ({ at, routine }));
 }

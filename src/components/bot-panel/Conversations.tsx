@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Search, SquarePen } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
-import { api, currentTaskBot, openBotThread, useStore, visibleMessages, type Bot, type Message } from "@/state/store";
+import { currentTaskBot, openBotThread, useStore, visibleMessages, type Bot } from "@/state/store";
+import { forgetRecentMessages, useRecentMessages } from "@/lib/thread-recent-messages";
 import { lastLine } from "../sidebar-preview";
 import { isArchived, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, useRelativeNow } from "../SidebarThreadRow";
 import { filterTasks } from "../TaskPicker";
@@ -14,45 +15,8 @@ import { CardLabel, panelActionCls } from "./rows";
 
 export const CONVERSATIONS_SHOWN = 3;
 const PANEL_ROW_LOOK = "[&_.font-semibold]:font-medium [&_time]:text-[12px] [&_time]:text-ink-tertiary [&_span.bg-accent]:size-2";
-const LAST_LINE_PAGE = 8;
-const MAX_CACHED = 200;
-
-type Page = { messages?: Message[]; activeLeafId?: string | null };
-const fetched = new Map<string, Message[]>();
-const asked = new Set<string>();
-
-const lineKey = (task: { threadId: string; updatedAt?: number; createdAt?: number }) => `${task.threadId}@${threadRecency(task)}`;
-
-/** Each listed conversation's newest messages: the open one from the chat, the rest fetched once per change. */
-function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updatedAt?: number; createdAt?: number }[]): (threadId: string) => Message[] | undefined {
-  const [, settle] = useState(0);
-  const wanted = threads.filter((task) => task.threadId !== bot.threadId).map(lineKey);
-  const missing = wanted.filter((key) => !fetched.has(key) && !asked.has(key)).join(",");
-  useEffect(() => {
-    if (!missing) return;
-    for (const key of missing.split(",")) {
-      asked.add(key);
-      const threadId = key.slice(0, key.lastIndexOf("@"));
-      void api<Page>(`/api/threads/${encodeURIComponent(threadId)}/messages?limit=${LAST_LINE_PAGE}`, { background: true })
-        .then((page) => {
-          fetched.set(key, visibleMessages({ messages: page.messages ?? [], activeLeafId: page.activeLeafId ?? undefined }));
-          if (fetched.size > MAX_CACHED) fetched.delete(fetched.keys().next().value!);
-          settle((count) => count + 1);
-        })
-        .catch(() => {})
-        .finally(() => asked.delete(key));
-    }
-  }, [missing]);
-  const open = visibleMessages(bot);
-  const byThread = new Map(threads.map((task) => [task.threadId, lineKey(task)]));
-  return (threadId) => threadId === bot.threadId ? open : fetched.get(byThread.get(threadId) ?? "");
-}
-
 /** Tests only. */
-export function forgetConversationLines(): void {
-  fetched.clear();
-  asked.clear();
-}
+export const forgetConversationLines = forgetRecentMessages;
 
 export function BotConversations({ bot }: { bot: Bot }) {
   const { state, dispatch } = useStore();
@@ -82,7 +46,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
   const archived = orderedThreadList(threads.filter((task) => isArchived(task) && task.threadId !== bot.threadId));
   const needle = query.trim();
   const collapsed = conversations.filter((task, index) => index < CONVERSATIONS_SHOWN || task.threadId === bot.threadId);
-  const recent = useRecentMessages(bot, [...(needle || expanded ? conversations : collapsed), ...(showArchived ? archived : [])]);
+  const recent = useRecentMessages(bot.threadId, visibleMessages(bot), [...(needle || expanded ? conversations : collapsed), ...(showArchived ? archived : [])]);
   const preview = (threadId: string) => {
     const messages = recent(threadId);
     return messages ? lastLine(currentTaskBot(bot, threadId), messages, state.instances, false) : undefined;

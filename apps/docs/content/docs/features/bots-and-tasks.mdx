@@ -49,7 +49,7 @@ A Claude bot has one settings file for all its threads: `.claude/settings.json` 
 
 Groups are the conversations previously called channels or rooms. They let multiple bots share context. Use a group when several specialists need the same brief or should hand work to one another. Membership, instructions and thread history are retained. The existing multi-bot turn-taking behavior is unchanged.
 
-To reach every bot in a group at once, write **@room** (or **@everyone** or **@all**); the @ list offers it first, with the number of bots it reaches. An archived bot is left out, and a bot whose name starts with the tag (such as "All Hands") is tagged instead.
+To reach every bot in a group at once, write **@room** (or **@everyone** or **@all**); the @ list offers it first, with the number of bots it reaches. An archived bot is left out, and a bot whose name starts with the tag (such as "All Hands") is tagged instead. To reach one department, write its name, such as **@Operations**: it reaches the bots of that department who are in the group, and the @ list shows how many. A department named like a bot in the group, or like @room, @all, @everyone, @you or @devs, is not a tag.
 
 To pause one bot without stopping the group, write **stop @Bot** (or *halt* / *pause* next to its name), or press **Stop Bot** under the bot that is working. A held bot's running turn ends, and it is skipped by @mentions, the lead, Everyone and Auto until you address it again (**@Bot …**), say **resume**, or press **Resume**. **@everyone stop** and **@everyone resume** act on the whole group. Messages addressed to a held bot are shown to it when it comes back. Holds are kept across restarts.
 

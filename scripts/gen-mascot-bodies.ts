@@ -497,19 +497,28 @@ function main(): void {
     )
   }
 
-  const out = fileURLToPath(new URL("../packages/phone-protocol/src/mascot-bodies.ts", import.meta.url))
+  // `--ts <file>` writes the TypeScript catalog elsewhere. The drift test uses it, so it never
+  // rewrites the tracked file that other test files and fixture servers import at the same time.
+  const out = argAfter("--ts") ?? fileURLToPath(new URL("../packages/phone-protocol/src/mascot-bodies.ts", import.meta.url))
   writeFileSync(out, emit(baked))
   console.log(`wrote ${out}`)
 
   // `--swift <file>` and `--kotlin <file>` also write the native catalogs.
   for (const [flag, emitNative] of [["--swift", emitSwift], ["--kotlin", emitKotlin]] as const) {
-    const at = process.argv.indexOf(flag)
-    if (at === -1) continue
-    const nativeOut = process.argv[at + 1]
-    if (!nativeOut) throw new Error(`${flag} needs an output file`)
+    const nativeOut = argAfter(flag)
+    if (!nativeOut) continue
     writeFileSync(nativeOut, emitNative(baked))
     console.log(`wrote ${nativeOut}`)
   }
+}
+
+/** The value after `flag` in argv, or null when the flag is absent. */
+function argAfter(flag: string): string | null {
+  const at = process.argv.indexOf(flag)
+  if (at === -1) return null
+  const value = process.argv[at + 1]
+  if (!value) throw new Error(`${flag} needs an output file`)
+  return value
 }
 
 try {

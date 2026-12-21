@@ -411,7 +411,7 @@ describe("search", () => {
 
   it("lists no import, export or backup row under Data", () => {
     const data = SETTINGS_INDEX.filter((entry) => entry.page === "data").map((entry) => entry.id);
-    expect(data).toEqual(["storage", "cleanup", "approval-history", "trash", "activity"]);
+    expect(data).toEqual(["storage", "storage-report", "cleanup", "approval-history", "trash", "activity"]);
   });
 
   it("finds Advanced rows from Simple too, so they can be used in place", () => {

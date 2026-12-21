@@ -9,6 +9,7 @@ import { ImportSettings } from "../../ImportSettings";
 import { LinkedAgentsSettings } from "../../LinkedAgentsSettings";
 import { PeopleSection } from "../../PeopleSection";
 import { ShareComputerCard } from "../../ShareComputerCard";
+import { StorageReportSettings } from "../../StorageReport";
 import { SettingsGroup, SettingsRows } from "../../SettingsPrimitives";
 import { ThreadCleanupSettings } from "../../ThreadCleanupSettings";
 import { TrashSettings } from "../../TrashSettings";
@@ -50,6 +51,7 @@ export function DataPage() {
     {manages && <SettingsGroup label={t("settings.data.storage")} block="storage">
       <SettingsRows><AttachmentStorageSettings /></SettingsRows>
     </SettingsGroup>}
+    {manages && <StorageReportSettings />}
     {manages && ctx.advanced && <><ThreadCleanupSettings /><ApprovalHistorySetting /></>}
     <TrashSettings />
     {!ctx.desktop && ctx.admin && <ActivitySection />}

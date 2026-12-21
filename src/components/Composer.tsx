@@ -36,7 +36,7 @@ import {
   type ComposerSendSnapshot,
   type FailedComposerSend,
 } from "@/lib/drafts";
-import { DEVS_CHOICE, MentionMenu, roomChoices, teammateChoices, type MentionChoice } from "./MentionMenu"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
+import { roomDepartments } from "../../shared/room-mentions"; import { DEVS_CHOICE, MentionMenu, roomChoices, teammateChoices, type MentionChoice } from "./MentionMenu"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
 import { todoSlashCommand, useTodoCommand } from "./todo/TodoCommand";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { MentionTextarea } from "./MentionTextarea"; import { EmojiMenu, useEmojiShortcodes } from "./EmojiMenu";
@@ -345,7 +345,7 @@ export function Composer({
     if (!mention || mention.start === dismissedAt) return [];
     const pool: MentionChoice[] = group
       ? [
-          ...(!group.dm ? roomChoices((members ?? []).filter((member) => !member.hidden).map(({ name }) => name)) : []),
+          ...(!group.dm ? roomChoices(members ?? []) : []),
           ...(members ?? []).map((member) => ({ id: member.id, name: member.name, bot: member })),
         ]
       : bots
@@ -875,7 +875,7 @@ export function Composer({
           wrapperClassName={card ? "col-span-2 mb-2" : undefined}
           inputRef={inputRef}
           maxRows={card ? 8 : 6}
-          peers={[...(group ? members ?? [] : bots.filter((member) => member.id !== bot?.id)), ...(group ? [] : mentionTools.map(({ name }) => ({ name }))), ...teammates.peers]}
+          peers={[...(group ? members ?? [] : bots.filter((member) => member.id !== bot?.id)), ...(group ? group.dm ? [] : roomDepartments(members ?? []).map(({ name }) => ({ name })) : mentionTools.map(({ name }) => ({ name }))), ...teammates.peers]}
           everyone={group && !group.dm ? "room" : false}
           dir="auto"
           rows={1}
