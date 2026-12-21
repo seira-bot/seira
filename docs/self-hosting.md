@@ -1504,7 +1504,9 @@ can't change settings, people or keys, and a department limit still holds.
 - A conversation another, untrusted user opened or wrote in still runs in
   Ask, also when a trusted user writes there.
 - The list lives in `config.json` under `signIn.trusted`. An address there
-  that is not also in `signIn.members` is ignored.
+  that is not also on the users list is ignored, and the server drops it when
+  it starts. So an address you take out of `SEIRA_SIGNIN_MEMBER_EMAILS` and put
+  back later comes back untrusted too.
 
 ### Who may answer a card
 

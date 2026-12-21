@@ -61,3 +61,11 @@ export function trustedUsers(signIn: { members?: readonly string[]; trusted?: re
   const members = new Set(splitEmails((signIn?.members ?? []).join(",")).filter((entry) => !entry.startsWith("@")));
   return [...new Set(splitEmails((signIn?.trusted ?? []).join(",")))].filter((entry) => members.has(entry));
 }
+
+/** Security invariant: the saved trust, kept to the users the server lets in at start, or null when it already is. Run
+ * at start, so an address taken out of SEIRA_SIGNIN_MEMBER_EMAILS and later put back comes back untrusted. */
+export function staleTrustPruned(signIn: { members?: readonly string[]; trusted?: readonly string[] } | undefined): string[] | null {
+  const saved = signIn?.trusted ?? [];
+  const kept = trustedUsers(signIn);
+  return saved.length === kept.length ? null : kept;
+}

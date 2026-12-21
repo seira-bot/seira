@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mergeSignInPatch, signInEnvRefusal, signInFromEnv, trustedUsers } from "./sign-in-env.ts";
+import { mergeSignInPatch, signInEnvRefusal, signInFromEnv, staleTrustPruned, trustedUsers } from "./sign-in-env.ts";
 
 describe("sign-in lists from the environment", () => {
   it("leaves Settings in charge of a list whose variable is absent, empty or blank, as a compose file's ${X:-} passes it", () => {
@@ -56,5 +56,12 @@ describe("trusted users", () => {
   it("trusts a user the environment lists, though the saved users list is empty", () => {
     const env = { SEIRA_SIGNIN_MEMBER_EMAILS: "ana@x.io" };
     expect(mergeSignInPatch({}, { trusted: ["ana@x.io", "ben@x.io"] }, env)).toEqual({ trusted: ["ana@x.io"] });
+  });
+
+  it("drops at start the trust of users no longer let in, so adding them back to the environment brings no trust back", () => {
+    expect(staleTrustPruned({ members: ["ana@x.io"], trusted: ["ana@x.io", "ben@x.io"] })).toEqual(["ana@x.io"]);
+    expect(staleTrustPruned({ members: ["ana@x.io"], trusted: ["ana@x.io"] })).toBeNull();
+    expect(staleTrustPruned({ members: ["ana@x.io"] })).toBeNull();
+    expect(staleTrustPruned(undefined)).toBeNull();
   });
 });

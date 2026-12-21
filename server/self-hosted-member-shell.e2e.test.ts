@@ -26,7 +26,7 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
     const peer = (await runControlSeira(["new-bot", "--name", "Peer", "--url", url]) as any).bot as { id: string };
     await waitForExit(server, { signal: "SIGTERM" });
     const configPath = join(dataDir, "config.json");
-    writeFileSync(configPath, JSON.stringify({ ...JSON.parse(readFileSync(configPath, "utf8")), signIn: { admins: [], members: [MEMBER] } }, null, 2));
+    writeFileSync(configPath, JSON.stringify({ ...JSON.parse(readFileSync(configPath, "utf8")), signIn: { admins: [], members: [MEMBER], trusted: ["gone@example.test"] } }, null, 2));
     const registry = new SessionRegistry({ file: join(dataDir, "sessions.json"), emailScopes: () => ["client"] });
     const token = registry.issue({ label: MEMBER, email: MEMBER, scopes: ["client"] }).token;
     registry.close();
@@ -38,6 +38,8 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
     await expect.poll(async () => {
       try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     }, { timeout: hostTimeout(30_000) }).toBe(true);
+    // Trust saved for someone no longer on the users list is gone once the server has started.
+    expect(JSON.parse(readFileSync(configPath, "utf8")).signIn.trusted).toEqual([]);
 
     const api = async (method: string, path: string, body?: unknown) => {
       const response = await fetch(url + path, { method, headers: { "content-type": "application/json", origin: url, authorization: `Bearer ${token}` },

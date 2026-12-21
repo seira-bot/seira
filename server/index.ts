@@ -181,7 +181,7 @@ import {
   CLAUDE_API_INSTANCE,
   openCodeProviderKeys,
 } from "./config.ts";
-import { trustedUsers } from "./sign-in-env.ts";
+import { staleTrustPruned, trustedUsers } from "./sign-in-env.ts";
 import { serveStatic } from "./static-files.ts";
 import { startUpkeep } from "./host/start-upkeep.ts";
 import { ComputerControl, type ControlSnapshot } from "./computer-control.ts"; import { createSharedVmControl } from "./host/shared-vm-control.ts";
@@ -796,7 +796,7 @@ delete process.env.SEIRA_CLI_OWNER_STDIN;
 let desktopMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 let companionMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 const FALLBACK_PUBLIC_URL = process.env.SEIRA_PUBLIC_URL?.trim().replace(/\/+$/, "") || null; const tailnetShare = createTailnetShare({ port: PORT, handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), log: (line) => console.log(line) });
-retireBoatFromFiles(DATA_DIR); const cfg = loadConfig(); if (!CLOUD_TEAM) ensureProfileLook(cfg);
+retireBoatFromFiles(DATA_DIR); const cfg = loadConfig(); if (!CLOUD_TEAM) ensureProfileLook(cfg); const prunedTrust = staleTrustPruned(cfg.signIn); if (prunedTrust) { saveConfig({ signIn: { trusted: prunedTrust } }); Object.assign(cfg, loadConfig()); }
 const isDesktopShared = () => desktopShared(DESKTOP_MANAGED, cfg);
 const hostedModels = hostedModelPolicy(DATA_DIR);
 const providerConfigs = () => hostedModels ? hostedModels.configs() : instanceConfigs(cfg);
