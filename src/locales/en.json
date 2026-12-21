@@ -642,6 +642,8 @@
   "releaseNotes.items.singleThreadList.body": "After you open a group chat and then a bot, the thread list no longer shows twice.",
   "releaseNotes.items.apiKeyUsage.title": "No duplicate usage card for an API key",
   "releaseNotes.items.apiKeyUsage.body": "An AI that signs in with an API key no longer shows a second copy of your subscription's usage limits.",
+  "releaseNotes.items.panelSections.title": "Panel threads in sections",
+  "releaseNotes.items.panelSections.body": "In Panel mode, the thread pane now has the sections Pinned, Needs you, In progress and Recent. Archived and Snoozed threads are folded. The All, Active, Waiting on me and Done chips are gone.",
   "releaseNotes.items.viewSwitchMenu.title": "Switch views from the profile menu",
   "releaseNotes.items.viewSwitchMenu.body": "Choose Simple, Advanced or Panel in the profile menu, or type \"view\" in Ctrl K. Undo brings back the view you had before.",
   "releaseNotes.items.windowsMcpSpace.title": "Local tools on Windows with a space in your user name",

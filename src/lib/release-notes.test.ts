@@ -19,9 +19,9 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.223 and its department tag, bot storage, thread list and usage card changes", () => {
+  it("starts with 0.1.223 and its department tag, bot storage, thread list, usage card and Panel sections changes", () => {
     expect(RELEASE_NOTES[0]!.version).toBe("0.1.223");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["departmentMention", "botStorage", "singleThreadList", "apiKeyUsage"]);
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["departmentMention", "botStorage", "singleThreadList", "apiKeyUsage", "panelSections"]);
   });
   it("keeps the view switch, Windows MCP and Omarchy changes for 0.1.222", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.222")!.items.map(item => item.id)).toEqual(["viewSwitchMenu", "windowsMcpSpace", "omarchyLocalControl"]);

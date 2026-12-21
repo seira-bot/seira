@@ -618,6 +618,8 @@
   "releaseNotes.items.singleThreadList.body": "Depois de abrir um chat em grupo e depois um bot, a lista de threads não aparece mais duas vezes.",
   "releaseNotes.items.apiKeyUsage.title": "Sem cartão de uso duplicado para chave de API",
   "releaseNotes.items.apiKeyUsage.body": "Uma IA que entra com chave de API não mostra mais uma segunda cópia dos limites de uso da sua assinatura.",
+  "releaseNotes.items.panelSections.title": "Threads do Panel em seções",
+  "releaseNotes.items.panelSections.body": "No modo Panel, o painel de threads agora tem as seções Fixadas, Precisa de você, Em andamento e Recentes. As threads Arquivadas e Adiadas ficam recolhidas. Os chips Todas, Ativas, Aguardando eu e Concluídas foram removidos.",
   "releaseNotes.items.viewSwitchMenu.title": "Troque de visualização no menu do perfil",
   "releaseNotes.items.viewSwitchMenu.body": "Escolha Simples, Avançado ou Painel no menu do perfil, ou digite \"view\" no Ctrl K. Desfazer volta para a visualização de antes.",
   "releaseNotes.items.windowsMcpSpace.title": "Ferramentas locais no Windows com espaço no nome de usuário",

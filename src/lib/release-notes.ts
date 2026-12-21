@@ -14,6 +14,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     { id: "botStorage", icon: HardDrive },
     { id: "singleThreadList", icon: LayoutGrid },
     { id: "apiKeyUsage", icon: Gauge },
+    { id: "panelSections", icon: Inbox },
   ] },
   { version: "0.1.222", items: [
     { id: "viewSwitchMenu", icon: LayoutGrid },
