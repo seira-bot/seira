@@ -60,7 +60,6 @@ export function ActivityRun({
 }) {
   // Panel draws one collapsed line per turn, Simple's, that opens in place; every step is in pane 4's Run log.
   const panel = usePanelLayout(), advanced = useAdvancedMode() && !panel;
-  const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(forceOpen || advanced);
   const [tracing, setTracing] = useState(false);
   const bodyId = useId();
@@ -105,12 +104,7 @@ export function ActivityRun({
               <div data-step-list className="mx-3 mb-3 mt-0.5 flex flex-col gap-2.5 border-s border-hairline ps-3">{children}</div>
             )}
             {panel && window.ogb?.remoteClient?.active !== true && (
-              <div className="px-3 pb-2.5">
-                <button type="button" data-open-run-log="" onClick={() => dispatch({ type: "toggleInspector", open: true })}
-                  className="text-[12px] text-ink-secondary hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
-                  {t("panel.activity.openRunLog")}
-                </button>
-              </div>
+              <OpenRunLog />
             )}
             {advanced && trace && (
               <div className="px-3 pb-2.5">
@@ -123,6 +117,19 @@ export function ActivityRun({
         )}
         {tracing && trace && <TraceDialog id={trace.id} at={trace.at} onClose={() => setTracing(false)} />}
       </div>
+    </div>
+  );
+}
+
+/** Panel: the foot of an open activity line, which opens the turn's full Run log in pane 4. */
+function OpenRunLog() {
+  const dispatch = useStoreDispatch();
+  return (
+    <div className="px-3 pb-2.5">
+      <button type="button" data-open-run-log="" onClick={() => dispatch({ type: "toggleInspector", open: true })}
+        className="text-[12px] text-ink-secondary hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+        {t("panel.activity.openRunLog")}
+      </button>
     </div>
   );
 }

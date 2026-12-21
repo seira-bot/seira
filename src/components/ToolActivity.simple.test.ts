@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mode = vi.hoisted(() => ({ advanced: false }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => mode.advanced }));
+vi.mock("@/lib/panel-layout", () => ({ usePanelLayout: () => false }));
 
 const { ToolActivity } = await import("./ToolActivity");
 const { ActivityRun } = await import("./ActivityRun");
