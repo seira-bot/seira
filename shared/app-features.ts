@@ -215,6 +215,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
   },
   {
+    id: "trusted-users",
+    name: "Always allow a trusted user",
+    place: "Settings → People, on a self-hosted server that users sign in to",
+    does: "A user's conversations run in Ask without a shell. An admin chooses Always allow beside a listed user so theirs run at the bot's own level, as an admin's do; Ask first again takes it back.",
+  },
+  {
     id: "cloud-team-people",
     name: "Seira Cloud team people",
     place: "Settings → Plan & billing in the desktop app, on this computer, signed in to Seira Cloud",

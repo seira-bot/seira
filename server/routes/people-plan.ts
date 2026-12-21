@@ -16,13 +16,15 @@ export interface PeoplePlanRouteDeps {
   audit?(auth: RequestAuth, req: IncomingMessage, row: Omit<AdminActionRow, "at" | "actor">): void;
   /** Bots whose engine can't run a user's conversation without a shell, on a self-hosted server that users sign in to. */
   shellBots?: () => string[];
+  /** Users' conversations run in Ask without a shell here, so an admin may trust some of them with the bot's own level. */
+  usersAsk?: () => boolean;
 }
 
-export function createPeoplePlanRoutes({ people, audit, premiumPrice, shellBots }: PeoplePlanRouteDeps): RouteHandler {
+export function createPeoplePlanRoutes({ people, audit, premiumPrice, shellBots, usersAsk }: PeoplePlanRouteDeps): RouteHandler {
   return async ({ req, res, path, method, json, readBody, auth }) => {
     if (path === "/api/people/plan" && method === "GET") {
       const shell = shellBots?.() ?? [];
-      const status = { ...people.status(), ...(shell.length ? { shellBots: shell } : {}) };
+      const status = { ...people.status(), ...(shell.length ? { shellBots: shell } : {}), ...(usersAsk?.() ? { usersAsk: true } : {}) };
       if (!premiumPrice || !status.applies || status.plan !== "free") return json(res, 200, status);
       const price = await premiumPrice();
       return json(res, 200, price ? { ...status, premiumPrice: price } : status);

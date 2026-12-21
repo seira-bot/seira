@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { signInEnvRefusal, signInFromEnv } from "./sign-in-env.ts";
+import { mergeSignInPatch, signInEnvRefusal, signInFromEnv, trustedUsers } from "./sign-in-env.ts";
 
 describe("sign-in lists from the environment", () => {
   it("leaves Settings in charge of a list whose variable is absent, empty or blank, as a compose file's ${X:-} passes it", () => {
@@ -32,5 +32,24 @@ describe("a Settings change the environment would overrule", () => {
     expect(signInEnvRefusal({ admins: ["boss@example.test"], members: ["ADA@example.test"] }, env)).toBeNull();
     expect(signInEnvRefusal({ members: ["new@example.test"] }, { SEIRA_SIGNIN_EMAILS: "", SEIRA_SIGNIN_MEMBER_EMAILS: "" })).toBeNull();
     expect(signInEnvRefusal(undefined, env)).toBeNull();
+  });
+});
+
+describe("trusted users", () => {
+  it("trusts only exact addresses still on the users list", () => {
+    expect(trustedUsers({ members: ["Ana@x.io", "@x.io", "ben@x.io"], trusted: ["ana@x.io", "@x.io", "cid@x.io", "ANA@x.io"] })).toEqual(["ana@x.io"]);
+    expect(trustedUsers(undefined)).toEqual([]);
+  });
+
+  it("keeps trust across a save of the lists only for users who stay on it", () => {
+    const stored = { admins: ["o@x.io"], members: ["ana@x.io", "ben@x.io"], trusted: ["ana@x.io", "ben@x.io"], mailThroughSeira: true };
+    expect(mergeSignInPatch(stored, { admins: ["o@x.io"], members: ["ana@x.io"] })).toEqual({ admins: ["o@x.io"], members: ["ana@x.io"], trusted: ["ana@x.io"], mailThroughSeira: true });
+    expect(mergeSignInPatch(stored, { admins: ["o@x.io", "ben@x.io"], members: ["ana@x.io"] }).trusted).toEqual(["ana@x.io"]);
+  });
+
+  it("saves the trusted users alone without touching the lists", () => {
+    const stored = { admins: ["o@x.io"], members: ["ana@x.io", "ben@x.io"] };
+    expect(mergeSignInPatch(stored, { trusted: ["ben@x.io", "eve@x.io"] })).toEqual({ ...stored, trusted: ["ben@x.io"] });
+    expect(mergeSignInPatch({ ...stored, trusted: ["ben@x.io"] }, { trusted: [] })).toEqual({ ...stored, trusted: [] });
   });
 });

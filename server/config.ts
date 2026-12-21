@@ -307,7 +307,7 @@ const appConfigSchema = z.object({
   /** Set only by the verified domain endpoint, never by a config patch. */
   customDomain: z.string().optional(),
   /** Who may sign in with an emailed code: addresses or `@domain` entries; admins get every scope, members chat only. */
-  signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional(), mailThroughSeira: z.boolean().optional() }).optional(),
+  signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional(), trusted: z.array(z.string().max(320)).max(500).optional(), mailThroughSeira: z.boolean().optional() }).optional(),
   defaultModelSelection: defaultModelSelectionSchema.optional(),
   automaticRecovery: automaticRecoverySchema.optional(),
   /** Tried in order after `automaticRecovery.backup`; see laterRecoveryBackupsSchema. */
@@ -429,8 +429,10 @@ const jsonObjectSchema = z.record(z.string(), z.json());
 
 export interface AppConfig extends HelperConfig {
   customDomain?: string;
-  /** `mailThroughSeira`: off by default; while true and no own mail server is set, sign-in codes go out through Seira's mail service, which sees each address and code and keeps neither. */
-  signIn?: { admins?: string[]; members?: string[]; mailThroughSeira?: boolean };
+  /** `mailThroughSeira`: off by default; while true and no own mail server is set, sign-in codes go out through Seira's mail service, which sees each address and code and keeps neither.
+   * `trusted`: users (exact addresses on `members`) whose conversations on a self-hosted server run at the bot's own
+   * level instead of Ask without a shell; an address not on `members` is ignored. */
+  signIn?: { admins?: string[]; members?: string[]; trusted?: string[]; mailThroughSeira?: boolean };
   /** Preferred selection for newly created bots; existing bots keep theirs. */
   defaultModelSelection?: ModelSelection;
   /** Off by default; before any work starts, `backup` and then each of `automaticRecoveryLaterBackups` is tried once.

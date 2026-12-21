@@ -1481,9 +1481,27 @@ A bot on another engine (Grok, or another ACP engine) still answers a user,
 but its engine keeps its own shell, so it can run commands on the
 server for them. Settings → People names such bots to admins; move them to
 one of those engines, or invite only people you trust with them. To give a
-person a shell again, make them an admin. A server one
+person a shell again, make them an admin, or, to keep them a user, choose
+**Always allow** beside them in Settings → People (below). A server one
 person uses, the desktop app (see "Share this computer") and Seira Cloud keep
 their own rules.
+
+#### Always allow a trusted user
+
+A user you trust as much as an admin does not have to work in Ask. In
+Settings → People, choose **Always allow** beside them and confirm. Their
+conversations then run at each bot's own level, as an admin's do, Full
+access and the shell included. They stay a user everywhere else: they still
+can't change settings, people or keys, and a department limit still holds.
+**Ask first again** takes it back at once, for their next turn.
+
+- Only an address on the users list can be trusted, never a whole `@domain`.
+  A person taken off the list loses the trust, and comes back untrusted if
+  you add them again.
+- A conversation another, untrusted user opened or wrote in still runs in
+  Ask, also when a trusted user writes there.
+- The list lives in `config.json` under `signIn.trusted`. An address there
+  that is not also in `signIn.members` is ignored.
 
 ### Who may answer a card
 
