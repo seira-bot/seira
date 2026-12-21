@@ -266,6 +266,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["pictures", "roomThreadRead", "roomThreadPill"],
   },
   {
+    id: "room-message-replies",
+    name: "Replies to a group chat message",
+    place: "A group chat: the replies pill under a message that has replies",
+    does: "Opens a pane right of the group chat with that message pinned on top, its replies below and a box to reply. A reply sent from the box joins those replies. Esc or the close button closes the pane.",
+  },
+  {
     id: "chats",
     name: "Chats",
     place: "a conversation with a bot",

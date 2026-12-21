@@ -631,7 +631,7 @@ export type Action =
       groupId: string;
       text: string;
       sendId?: string;
-      replyToId?: string;
+      replyToId?: string; threadRootId?: string;
       threadId?: string;
       mode?: "chat" | "goal"; mentions?: string[]; pointed?: import("../../shared/app-frame/point").PointedElement[];
       onError?: () => void;
@@ -1780,6 +1780,7 @@ export function reducer(state: AppState, action: Action): AppState {
         null,
         action.mode ?? "chat",
       );
+      if (action.threadRootId) message.threadRootId = action.threadRootId;
       message.optimisticThreadOrderAt = group.tasks?.find((task) => task.threadId === threadId)?.lastThreadOrderAt;
       const stamped = bumpThreadUpdatedAt(withPanel, threadId, message.at, threadId === group.threadId);
       if (threadId !== group.threadId) return stamped;
@@ -2617,7 +2618,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
                 replyToId: action.replyToId,
                 threadId,
                 sendId,
-                mode: action.mode ?? "chat", ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}),
+                mode: action.mode ?? "chat", ...(action.threadRootId ? { threadRootId: action.threadRootId } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}),
               }),
             }), arrived))
             .then((sent) => {

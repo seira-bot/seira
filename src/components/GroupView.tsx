@@ -37,6 +37,7 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "./MessageActions";
 import { ReactAction, ReactionChips, useCanReact } from "./Reactions";
 import { RoomThreadPill } from "./RoomThreadPill";
+import { RoomThreadPanel } from "./RoomThreadPanel";
 import { ClusterLabel } from "./RoomClusterLabel";
 import { replyAndCopy, roomPin, useBotMessageMenu, userMessageMenu, userSaveItems } from "./message-menu";
 import { forkMessageItem, ForkLinks } from "./ForkMessage";
@@ -678,6 +679,9 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       <CallSurface />
       {membersOpen && !remoteClient && !group.dm && (
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
+      )}
+      {!inForkPanel && state.roomThreadRoot?.threadId === group.threadId && (
+        <RoomThreadPanel key={state.roomThreadRoot.rootId} group={group} rootId={state.roomThreadRoot.rootId} dispatch={dispatch} />
       )}
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
       {/* z-[25]: above the room set-up card (z-20), below the GroupCallOverlay (z-30). */}
