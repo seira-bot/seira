@@ -62,7 +62,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Side pane",
     place: "Panel mode: the Screen, Files, Details and Run log buttons at the right of the chat header (a group chat has Details only). Details is the bot's or group chat's panel. On a phone, one Side pane button in the chat header opens a sheet with those buttons at its top",
     does: "One view at a time, the Inbox too. Docked from 1280 px, over the chat from 1024 px, a step after the chat below that; on a phone a half-height sheet the handle makes full. Esc closes it; on a phone also Back, ×, swipe down or a tap above.",
-    releaseNotes: ["panelOnePane"],
+    releaseNotes: ["panelOnePane", "panelPhoneSheet"],
   },
   {
     id: "panel-chat",
@@ -82,6 +82,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Thread list keys in Panel",
     place: "Panel view, the thread list next to the sidebar. The switch is in Keyboard Shortcuts (Ctrl or Cmd + /), under Single-key shortcuts",
     does: "One Tab stop: ↑/↓, Home and End move between threads, Enter opens. N starts a thread while the list has focus, / jumps to Search threads. The switch turns N, / and ? off.",
+    releaseNotes: ["panelThreadKeys"],
   },
   {
     id: "install-on-my-server",
@@ -298,12 +299,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Replies to a group chat message",
     place: "A group chat: the replies pill under a message, or Reply in thread beside any message (point at it or right-click it)",
     does: "Opens a pane with the message on top, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. Reply on a message with replies posts into them.",
+    releaseNotes: ["roomThreadReply"],
   },
   {
     id: "room-thread-summaries",
     name: "Active threads in a group chat",
     place: "A group chat: the lines under its header, one for each message that has replies",
     does: "One line per message that has replies: its start, the reply count and the last reply time, newest first. Three show at first; the more button shows the rest. A click on a line opens that message's replies pane.",
+    releaseNotes: ["roomThreadSummaries"],
   },
   {
     id: "chats",
