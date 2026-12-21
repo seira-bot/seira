@@ -11,6 +11,10 @@ const refusedTokens = new Map<string, Set<string>>();
 /** Security: token identities written by a sign-in the browser session that started it never took. Accepting another
  * sign-in does not clear one: only a token of its own, or none, replaces it. */
 const unacceptedTokens = new Map<string, Set<string>>();
+/** Accounts the owner signed out since their last accepted sign-in. A token a runtime rewrites after that sign-out is a
+ * leftover, not a new credential: a new sign-in may remove it. A token for an account that is not in this set stays set
+ * aside. */
+const signedOutAccounts = new Set<string>();
 const addStamp = (stamps: Map<string, Set<string>>, tokenPath: string, stamp: string) => stamps.set(tokenPath, (stamps.get(tokenPath) ?? new Set<string>()).add(stamp));
 /** Security: the stamp of the one stored token a sign-in accepted, by token path. Once an account has stored state, no
  * other token is usable after a restart, whatever the token file looks like. */
@@ -140,6 +144,7 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
 /** Forgets what this process holds about every account, as a restart does. The stored state stays. */
 export function dropAntigravitySignInMemory(): void {
   for (const memory of [refusedTokens, unacceptedTokens, acceptedTokens, tokenWatchers, signInsUnderWay, confirmedSignIns, signInGenerations, signInRuntimes]) memory.clear();
+  signedOutAccounts.clear();
   loadedStates.clear();
   accountsWithState.clear();
   uncertainAccounts.clear();
@@ -372,8 +377,14 @@ export function holdAntigravitySignIn(tokenPath: string, key: object): void {
   if (pendingTransitions.has(tokenPath)) throw new PublicError(SIGN_IN_UNAVAILABLE, 503);
   if (leaseFailed.has(tokenPath) && !persistSignInState(tokenPath)) throw new PublicError(SIGN_IN_UNAVAILABLE, 503);
   if (signInsUnderWay.has(tokenPath) || signInRuntimes.get(tokenPath)?.size) throw new PublicError(SIGN_IN_STOPPING, 409);
-  const before = currentTokenStamp(tokenPath);
-  if (before !== null && unacceptedTokens.get(tokenPath)?.has(before)) throw new PublicError(UNACCEPTED_TOKEN, 409);
+  let before = currentTokenStamp(tokenPath);
+  if (before !== null && unacceptedTokens.get(tokenPath)?.has(before)) {
+    // The owner signed this account out, and no runtime of it is left to write again: what a runtime wrote after the
+    // sign-out is a leftover. Remove it so the new sign-in starts clean. A token of any other account stays set aside.
+    if (!signedOutAccounts.has(tokenPath) || tokenWatchers.get(tokenPath)?.size || !removeStoredToken(tokenPath)) throw new PublicError(UNACCEPTED_TOKEN, 409);
+    unacceptedTokens.delete(tokenPath);
+    before = null;
+  }
   signInsUnderWay.set(tokenPath, { key, before });
   if (!persistSignInState(tokenPath)) {
     signInsUnderWay.delete(tokenPath);
@@ -415,6 +426,7 @@ export function confirmAntigravitySignIn(tokenPath: string, owner: object, runti
   const earlier = { accepted: acceptedTokens.get(tokenPath) ?? null, refused: refusedTokens.get(tokenPath), unaccepted: unacceptedTokens.get(tokenPath), confirmed: confirmedSignIns.get(tokenPath) };
   refusedTokens.delete(tokenPath);
   signInsUnderWay.delete(tokenPath);
+  signedOutAccounts.delete(tokenPath);
   nextSignInGeneration(tokenPath);
   const token = tokenSnapshot(tokenPath);
   const setAside = token !== null && unacceptedTokens.get(tokenPath)?.has(token.stamp) === true;
@@ -467,6 +479,7 @@ export function signOutAntigravity(tokenPath: string): boolean {
   loadSignInState(tokenPath);
   const hadConfirmation = confirmedSignIns.delete(tokenPath);
   acceptedTokens.set(tokenPath, null);
+  signedOutAccounts.add(tokenPath);
   nextSignInGeneration(tokenPath);
   return commitTransition(tokenPath, { stamp: "any", revoke: hadConfirmation });
 }
