@@ -55,6 +55,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Activity in Panel",
     place: "Panel mode: Activity at the top of pane 1",
     does: "Pane 2 lists the threads waiting on you or failed in every bot and room, newest first, then Recently opened. A row, or a thread picked with Ctrl or Cmd + K, selects its bot or room in pane 1, lists its threads in pane 2 and opens it.",
+    releaseNotes: ["panelActivity"],
   },
   {
     id: "panel-side-pane",
@@ -74,6 +75,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Thread actions in Panel",
     place: "Panel view, the thread list next to the sidebar: a thread's ••• button or right-click, its pin and archive buttons, and Sort and Select under Search threads",
     does: "Rename, pin, mark read, snooze until tomorrow, archive, move to a folder or delete a thread; sort the list; select several. Delete always asks and offers Archive instead. Archive and snooze show Undo, and Ctrl or Cmd + Z undoes them.",
+    releaseNotes: ["panelThreadActions"],
   },
   {
     id: "install-on-my-server",
@@ -270,6 +272,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "A shared chat where several bots and people talk together. A bot can post to a group chat it belongs to.",
     tools: ["list_rooms", "post_to_room", "manage_room"],
     releaseNotes: ["pictures", "roomThreadRead", "roomThreadPill"],
+  },
+  {
+    id: "room-thread-pane",
+    name: "Thread in a group chat",
+    place: "A group chat: the replies count under a message opens its thread at the right of the chat",
+    does: "The message on top, its replies below and a reply box at the bottom; Enter sends and Shift+Enter adds a line. It is for reading and replying only. The close button or Esc closes it.",
+    releaseNotes: ["roomThreadPanel"],
   },
   {
     id: "room-message-replies",

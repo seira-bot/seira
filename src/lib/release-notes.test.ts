@@ -19,9 +19,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.225 and its Estates drafts and Panel chat changes", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.225");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["estatesDrafts", "panelChat"]);
+  it("starts with 0.1.226 and its Panel thread actions, Activity and group chat thread changes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.226");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["panelThreadActions", "panelActivity", "roomThreadPanel"]);
+  });
+  it("keeps the Estates drafts and Panel chat changes for 0.1.225", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.225")!.items.map(item => item.id)).toEqual(["estatesDrafts", "panelChat"]);
   });
   it("keeps the suggested next message, one Panel side pane and Estates changes for 0.1.224", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.224")!.items.map(item => item.id)).toEqual(["nextMessage", "panelOnePane", "estates"]);

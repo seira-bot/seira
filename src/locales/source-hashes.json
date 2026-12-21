@@ -40995,7 +40995,13 @@
       "releaseNotes.items.estatesDrafts.title": "9cb035ad33e4a47c61522abbb05eafb91c1471dcf04708da95ee8af4201e479a",
       "releaseNotes.items.estatesDrafts.body": "a2a2ed582744a2e6d3db73c771aa05764615b4602144ce9958a6d0a946ef47c2",
       "releaseNotes.items.panelChat.title": "b12b95545effbf6052d378a092b1d82701e222631d61ce2069dcb716b69892cc",
-      "releaseNotes.items.panelChat.body": "39bd7eace9075f96c6b4baaa16e9fb64704ccb9ad987e327ef879d2b028b1992"
+      "releaseNotes.items.panelChat.body": "39bd7eace9075f96c6b4baaa16e9fb64704ccb9ad987e327ef879d2b028b1992",
+      "releaseNotes.items.panelThreadActions.title": "96978323d666743998d0ead8625bdf277a112692e7f4bc5dc4e569a24eed1622",
+      "releaseNotes.items.panelThreadActions.body": "0f29b41bd7747ee76850416d8f1b06085012e848ee7114c063d5e76d8c1c0b07",
+      "releaseNotes.items.panelActivity.title": "450ba3e32dec02e8696b47a0d7628aac298d88657768f1f9aa6e3433a9fde648",
+      "releaseNotes.items.panelActivity.body": "3344cee0f2519a9f49f0ab3be9d58c60a5c17b841a682e543c6f7e38ee6f297e",
+      "releaseNotes.items.roomThreadPanel.title": "7a6fb337dc1bc0291b3152d1347ee466edd3fa9d5a6e94f439f0e268fad4479d",
+      "releaseNotes.items.roomThreadPanel.body": "79ac4e4e8469fdf9d8cf378aa993585066e43aa8d5a04faf3a56feea1fa21777"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
