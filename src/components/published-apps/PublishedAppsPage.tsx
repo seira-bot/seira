@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { PublishedApp, PublishedAppDeleteRefusal, PublishedAppsList } from "../../../shared/published-apps";
+import type { WhiteboardSummary } from "../../../shared/whiteboard";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { showAppBesideChat } from "@/lib/page-open";
+import { openWhiteboard } from "@/lib/whiteboard-open";
 import { rememberPublishedApps } from "@/lib/published-apps";
 import { api, ApiError } from "@/state/api";
 import { useStore, type AppState } from "@/state/store";
 import { SeiraCharacter } from "../seira-character";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "../ToolPageShell";
+import { chatForThread, DraftBoardCard } from "./DraftBoardCard";
 import { PublishedAppCard, type DeleteProblem } from "./PublishedAppCard";
 
 const DELETE_PROBLEMS: Record<PublishedAppDeleteRefusal, LocaleKey> = {
@@ -33,6 +36,7 @@ export function PublishedAppsPage() {
   const [apps, setApps] = useState<PublishedApp[] | null>(null);
   const [included, setIncluded] = useState<PublishedAppsList["included"]>();
   const [failed, setFailed] = useState(false);
+  const [boards, setBoards] = useState<WhiteboardSummary[]>([]);
   const back = useRef<HTMLButtonElement>(null);
   const loading = useRef<AbortController | null>(null);
 
@@ -52,6 +56,13 @@ export function PublishedAppsPage() {
     }
   }, []);
   useEffect(() => { void load(); return () => loading.current?.abort(); }, [load]);
+  // Drafts are extra: when whiteboards can't be read the page still lists what is online.
+  useEffect(() => {
+    const controller = new AbortController();
+    api<{ whiteboards: WhiteboardSummary[] }>("/api/whiteboards?recent=1", { signal: controller.signal })
+      .then((list) => { if (!controller.signal.aborted) setBoards(list.whiteboards); }, () => undefined);
+    return () => controller.abort();
+  }, []);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
 
   const open = (url: string) => void openExternalLink(url).catch(() => undefined);
@@ -63,6 +74,12 @@ export function PublishedAppsPage() {
   const preview = (app: PublishedApp) => {
     if (!openChat(app)) dispatch({ type: "showChat" });
     showAppBesideChat(dispatch, { url: app.url, title: app.title, ...(app.access === "netlify-team" ? { loginOnly: true } : {}) });
+  };
+  const openBoard = (board: WhiteboardSummary) => {
+    const chat = chatForThread(board.threadId, state);
+    if (!chat) return;
+    dispatch(chat.action);
+    openWhiteboard(board.threadId, { boardId: board.id });
   };
   const remove = async (app: PublishedApp): Promise<DeleteProblem | null> => {
     try {
@@ -91,13 +108,13 @@ export function PublishedAppsPage() {
               <p className="text-[14px] text-ink-secondary">{t("publishedApps.loadFailed")}</p>
               <button type="button" className="ui-button mt-4" onClick={() => void load()}>{t("common.tryAgain")}</button>
             </section>
-          ) : apps && apps.length === 0 ? (
+          ) : apps && apps.length === 0 && boards.length === 0 ? (
             <section aria-label={t("publishedApps.empty.title")} className="px-6 py-16 text-center">
               <SeiraCharacter state="sleep" size={96} className="mx-auto mb-2" />
               <h2 className="text-[17px] font-semibold text-ink">{t("publishedApps.empty.title")}</h2>
               <p className="mx-auto mt-2 max-w-sm text-[14px] leading-relaxed text-ink-secondary">{t("publishedApps.empty.body")}</p>
             </section>
-          ) : apps ? (
+          ) : apps && apps.length > 0 ? (
             <ul aria-label={t("publishedApps.title")} className="grid grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))] gap-4">
               {apps.map((app) => (
                 <PublishedAppCard key={app.id} app={app} onOpen={open} onPreview={() => preview(app)}
@@ -105,6 +122,18 @@ export function PublishedAppsPage() {
               ))}
             </ul>
           ) : null}
+          {apps && boards.length > 0 && (
+            <section aria-labelledby="estates-drafts" data-estates-drafts={boards.length} className={apps.length > 0 ? "mt-8" : ""}>
+              <h2 id="estates-drafts" className="text-[15px] font-semibold text-ink">{t("publishedApps.drafts.title")}</h2>
+              <p className="mt-1 mb-3 text-[13px] leading-relaxed text-ink-secondary">{t("publishedApps.drafts.body")}</p>
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-4">
+                {boards.map((board) => {
+                  const chat = chatForThread(board.threadId, state);
+                  return <DraftBoardCard key={board.id} board={board} place={chat?.name} onOpen={chat ? () => openBoard(board) : undefined} />;
+                })}
+              </ul>
+            </section>
+          )}
         </div>
       </div>
     </ToolPage>

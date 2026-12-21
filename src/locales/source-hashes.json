@@ -40935,7 +40935,12 @@
       "computer.linux.setupShow": "0a1c2b18ce83de64ce29368fd244e08f63e34807d1abaec180fb8bafc93756c0",
       "computer.linux.setupHide": "ca097cf07cb0f07d076ba4ff87fb9ded133f2e69ebb7fd61d76c6230b07a020e",
       "publishedApps.subtitle": "e64d2413785e366ddc65fb4ad9f5f93fa908f61471fcd5f8ad9563f1db3244dd",
-      "onboarding.tour.estates": "9457864be57a9396af717f160373a2f5e1c8ce9f08cb0a98c939827f3492fbcd"
+      "onboarding.tour.estates": "9457864be57a9396af717f160373a2f5e1c8ce9f08cb0a98c939827f3492fbcd",
+      "publishedApps.drafts.title": "f592e6a4db3c6638e1c6ce47797d4919cfb9ede30ae233939e44de189f6a5347",
+      "publishedApps.drafts.body": "23b3fdb2888848672cbbf4a453844ecd7d2acef0090741898861f3ff7fab1064",
+      "publishedApps.drafts.badge": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
+      "publishedApps.drafts.whiteboard": "40295e7054aafca3b6c4ff5c5235252caac11319a283dc6c730e931831288e68",
+      "publishedApps.drafts.openOf": "b2b365541e1bd54d52cffb6b13558927e7fe2795d9638be97df093ca5dc1bb82"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
