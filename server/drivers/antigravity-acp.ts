@@ -696,6 +696,7 @@ export async function probeAntigravityModels(input: {
   // The lookup is an account runtime too: a token it refreshes stays the accepted one, as for a turn's runtime, but only
   // once the lookup has found the account's models. Until then a status read does not take its token.
   const watch = watchAntigravityAccountRuntime(input.profile.tokenPath, client.exited, false);
+  let catalogReceived = false;
   try {
     const initialized = await client.initialize(remaining(), deadline);
     if (input.runtime.source !== "cli") await client.request("authenticate", { methodId: "oauth-personal" }, remaining());
@@ -706,6 +707,7 @@ export async function probeAntigravityModels(input: {
     );
     const catalog = catalogFromAntigravityConfigOptions(session?.configOptions, input.fallbackDefault);
     if (!catalog) throw new Error("Antigravity did not return a model catalog for this Google account.");
+    catalogReceived = true;
     const budget = Math.min(VARIANT_SURVEY_MS, deadline - Date.now());
     if (budget <= 0) {
       watch.vouch();
@@ -727,6 +729,9 @@ export async function probeAntigravityModels(input: {
     };
   } catch (error) {
     if (noteIfSignInRefused(error, input.runtime, input.profile.tokenPath, seen)) watch.refuse();
+    // Security: a lookup that got the catalog and failed for another reason (a timeout, say) showed that the account is
+    // signed in. A refusal always wins: `vouch` does nothing for a refused watcher.
+    else if (catalogReceived) watch.vouch();
     throw error;
   } finally {
     client.close();
