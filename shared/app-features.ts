@@ -46,9 +46,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "panel-mode",
     name: "Panel mode",
-    place: "Settings → Appearance → View, then Panel. Its panes show in a window at least 768 px wide; narrower, it looks like Advanced. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it",
+    place: "Settings → Appearance → View, then Panel. Its panes show side by side in a window at least 768 px wide; narrower, the bot list, the thread list and the chat show one at a time, and Back moves one level up. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it",
     does: "Pane 1: bots and rooms by name, an amber pill for threads waiting on you, a muted icon; it stays on Board, Inbox and Automations. Pane 2: threads in Pinned, Needs you, In progress, Recent, then folded Archived and Snoozed. Then the chat.",
-    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat"],
+    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat", "panelNarrow"],
   },
   {
     id: "panel-activity",
@@ -227,6 +227,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Always allow a trusted user",
     place: "Settings → People, on a self-hosted server that users sign in to",
     does: "A user's conversations run in Ask without a shell. An admin chooses Always allow beside a listed user so theirs run at the bot's own level, as an admin's do; Ask first again takes it back.",
+    releaseNotes: ["trustedUsers"],
   },
   {
     id: "cloud-team-people",
@@ -256,7 +257,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked servers and Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
     does: "Admins see linked Seira server names and states. They link servers with a one-time admin API invite. In Settings, they add or remove A2A agents and replace tokens. Bots can hand off work up to the link's approval limit.",
     tools: ["coordinate_bots"],
-    releaseNotes: ["linkedAgents"],
+    releaseNotes: ["linkedAgents", "linkedServersList"],
   },
   {
     id: "a2a-agents",
