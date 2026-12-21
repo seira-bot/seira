@@ -112,7 +112,7 @@ function FilesView({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-        <h2 className="text-[14px] font-semibold text-ink">{t("sidePane.view.files")}</h2>
+        <h2 className="text-[0.875rem] font-semibold text-ink">{t("sidePane.view.files")}</h2>
         <button type="button" onClick={onClose} aria-label={t("sidePane.close")} title={t("sidePane.close")}
           className="flex size-8 cursor-pointer items-center justify-center rounded-full text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
           <X size={16} aria-hidden="true" />

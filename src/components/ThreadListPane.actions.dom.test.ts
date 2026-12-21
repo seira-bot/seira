@@ -234,12 +234,14 @@ describe("Panel pane 2 thread actions, for a bot", () => {
   it("selects several: Mark read, Archive with Undo, Delete asks first, Esc leaves", async () => {
     await draw();
     click(document.querySelector("[data-panel-select]"));
-    expect(row("n-alpha").getAttribute("role")).toBe("checkbox");
+    expect(row("n-alpha").getAttribute("role")).toBe("option");
+    expect(row("n-alpha").closest('[role="listbox"]')!.getAttribute("aria-multiselectable")).toBe("true");
     click(row("n-alpha"));
     click(row("n-beta"));
     click(row("n-run"));
-    expect(row("n-alpha").getAttribute("aria-checked")).toBe("true");
-    expect(row("n-run").getAttribute("aria-checked")).toBe("false");
+    expect(row("n-alpha").getAttribute("aria-selected")).toBe("true");
+    expect(row("n-run").getAttribute("aria-selected")).toBe("false");
+    expect(row("n-run").getAttribute("aria-disabled")).toBe("true");
     expect(document.querySelector("[data-panel-select-bar]")?.textContent).toContain(t("task.bulk.selected", { count: 2 }));
     click(document.querySelector('[data-panel-bulk="read"]'));
     expect(requests.filter((request) => request.url === "/api/bots/nova/read").map((request) => request.body)).toEqual([JSON.stringify({ threadId: "n-beta" })]);
@@ -253,7 +255,8 @@ describe("Panel pane 2 thread actions, for a bot", () => {
     ]);
     key(document.body, { key: "Escape" });
     expect(document.querySelector("[data-panel-select-bar]")).toBeNull();
-    expect(row("n-alpha").getAttribute("role")).toBeNull();
+    expect(row("n-alpha").getAttribute("aria-selected")).toBe("false");
+    expect(row("n-alpha").closest('[role="listbox"]')!.hasAttribute("aria-multiselectable")).toBe(false);
   });
 
   it("deletes several only after the bulk confirm", async () => {

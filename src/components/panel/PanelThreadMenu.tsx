@@ -131,14 +131,14 @@ export function PanelRenameDialog({ title, onSave, onClose }: { title: string; o
         onSubmit={(event) => { event.preventDefault(); save(); }}
         onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); } }}
         className="w-full max-w-[400px] rounded-2xl border border-hairline/50 bg-panel p-5 shadow-2xl">
-        <h2 id={heading} className="text-[15px] font-semibold text-ink">{t("task.renameAria")}</h2>
+        <h2 id={heading} className="text-[0.9375rem] font-semibold text-ink">{t("task.renameAria")}</h2>
         <input ref={input} value={draft} maxLength={80} dir="auto" aria-label={t("panel.rename.label")} aria-invalid={blank || undefined} aria-describedby={blank ? error : undefined}
           onChange={(event) => { setDraft(event.target.value); if (blank && event.target.value.trim()) setBlank(false); }}
-          className="mt-3 h-9 w-full rounded-lg border border-hairline/60 bg-inset px-2.5 text-[14px] text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus aria-[invalid]:border-danger" />
-        {blank && <p id={error} role="alert" className="mt-1.5 text-[13px] text-danger">{t("panel.rename.empty")}</p>}
+          className="mt-3 h-9 w-full rounded-lg border border-hairline/60 bg-inset px-2.5 text-[0.875rem] text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus aria-[invalid]:border-danger" />
+        {blank && <p id={error} role="alert" className="mt-1.5 text-[0.8125rem] text-danger">{t("panel.rename.empty")}</p>}
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="h-8 rounded-lg px-3 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink">{t("common.cancel")}</button>
-          <button type="submit" className="h-8 rounded-lg bg-accent px-3 text-[13px] font-medium text-white hover:brightness-110">{t("common.save")}</button>
+          <button type="button" onClick={onClose} className="h-8 rounded-lg px-3 text-[0.8125rem] text-ink-secondary hover:bg-raised hover:text-ink">{t("common.cancel")}</button>
+          <button type="submit" className="h-8 rounded-lg bg-accent px-3 text-[0.8125rem] font-medium text-white hover:brightness-110">{t("common.save")}</button>
         </div>
       </form>
     </div>,

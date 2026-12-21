@@ -10,8 +10,8 @@ export function PersonTurnHead({ name, own, time }: { name: string; own: boolean
       <span aria-hidden="true" className="absolute -start-[46px] top-0 flex">
         <PersonAvatar profile={own ? profile : undefined} size={32} />
       </span>
-      <span dir="auto" className="text-[14px] font-semibold text-ink">{name}</span>
-      <span className="text-[12px] tabular-nums text-ink-tertiary">{time}</span>
+      <span dir="auto" className="text-[0.875rem] font-semibold text-ink">{name}</span>
+      <span className="text-[0.75rem] tabular-nums text-ink-tertiary">{time}</span>
     </div>
   );
 }

@@ -14,7 +14,7 @@ const SORT_LABEL: Record<PanelSort, LocaleKey> = {
   title: "panel.sort.title",
 };
 
-const TOOL = "flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink";
+const TOOL = "flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] text-ink-secondary hover:bg-raised hover:text-ink";
 
 /** Sort and Select, under pane 2's search. */
 export function PanelThreadTools({ sort, onSort, selecting, onSelect }: { sort: PanelSort; onSort: (sort: PanelSort) => void; selecting: boolean; onSelect: () => void }) {

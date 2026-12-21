@@ -78,6 +78,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["panelThreadActions"],
   },
   {
+    id: "panel-thread-keys",
+    name: "Thread list keys in Panel",
+    place: "Panel view, the thread list next to the sidebar. The switch is in Keyboard Shortcuts (Ctrl or Cmd + /), under Single-key shortcuts",
+    does: "One Tab stop: ↑/↓, Home and End move between threads, Enter opens. N starts a thread while the list has focus, / jumps to Search threads. The switch turns N, / and ? off.",
+  },
+  {
     id: "install-on-my-server",
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",

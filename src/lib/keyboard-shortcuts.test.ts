@@ -168,6 +168,13 @@ describe("keyboard shortcut opening guard", () => {
     expect(shouldOpenKeyboardShortcuts(event("k", { metaKey: true }))).toBe(false);
   });
 
+  it("leaves ? alone while single-key shortcuts are off, and keeps Ctrl or Cmd + /", () => {
+    vi.stubGlobal("localStorage", { getItem: (key: string) => (key === "seira-single-key-shortcuts" ? "off" : null) });
+    expect(shouldOpenKeyboardShortcuts(event("?", { shiftKey: true }))).toBe(false);
+    expect(shouldOpenKeyboardShortcuts(event("/", { metaKey: true }))).toBe(true);
+    expect(shouldOpenKeyboardShortcuts(event("/", { ctrlKey: true }))).toBe(true);
+  });
+
   it.each(["input", "textarea", "select", "dialog", "[role=dialog]"])("does not open from %s", (selector) => {
     const target = new Target(selector);
     expect(shouldOpenKeyboardShortcuts(event("?", { target }))).toBe(false);
