@@ -18,6 +18,7 @@ const CHARACTER: Record<TourStep["id"], SeiraState> = {
   "tour.tools": "idle",
   "tour.apps": "happy",
   "tour.apps-panel": "happy",
+  "tour.estates": "happy",
   "tour.automations": "happy",
   "tour.automations-page": "sleep",
   "tour.done": "happy",

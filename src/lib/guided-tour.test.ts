@@ -41,6 +41,13 @@ describe("guided tour", () => {
     for (const s of TOUR_STEPS.filter((x) => x.anchor?.startsWith("nav-"))) expect(s.skipIfMissing).toBe(true);
   });
 
+  it("shows Estates in the Tools menu after the apps, without opening its page", () => {
+    const ids = TOUR_STEPS.map((s) => s.id);
+    expect(ids.indexOf("tour.estates")).toBe(ids.indexOf("tour.apps-panel") + 1);
+    expect(step("tour.estates")).toMatchObject({ anchor: "nav-estates", onEnter: "openTools", skipIfMissing: true });
+    expect(step("tour.estates").onExit).toBeUndefined();
+  });
+
   it("rebuilds the scene on enter so a reload mid-tour resumes cleanly", () => {
     expect(step("tour.computer-browser").onEnter).toBe("openComputer");
     expect(step("tour.computer-browser").fallbackAnchor).toBe("computer-tabs");
@@ -73,7 +80,7 @@ describe("guided tour", () => {
     const simple = tourSteps(false);
     expect(simple.map((s) => s.id)).toEqual(TOUR_STEPS.map((s) => s.id));
     expect(simple.map((s) => s.anchor)).toEqual([
-      "composer", "bot-pill", "bot-pill", "computer-browser", "tools", "nav-apps", "apps-panel", "nav-automations", "automations-page", "composer",
+      "composer", "bot-pill", "bot-pill", "computer-browser", "tools", "nav-apps", "apps-panel", "nav-estates", "nav-automations", "automations-page", "composer",
     ]);
     // Simple's header renders neither "model" nor "computer"; a step that needs them would wait forever.
     for (const s of simple) expect(["model", "computer"]).not.toContain(s.anchor);

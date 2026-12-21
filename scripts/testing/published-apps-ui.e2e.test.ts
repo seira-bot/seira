@@ -1,4 +1,4 @@
-// The Published apps page and the preview beside the chat, in the real renderer against a launched server. A bot's
+// The Estates page (formerly Published apps) and the preview beside the chat, in the real renderer against a launched server. A bot's
 // folder gets two sites from the real publish helper, on a loopback stand-in for Netlify that also serves them. The
 // page lists them, the preview frames one beside the chat (from its card and from a link in the bot's message), the
 // framed site reports what it could reach of the app (nothing), and Delete removes the site on the stand-in and its
@@ -102,8 +102,8 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     const shot = async (name: string) => { await new Promise((done) => setTimeout(done, 500)); await ui("screenshot", "--out", join(evidenceDir, `${name}.png`)); };
     const press = (selector: string) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`);
     const openPage = async () => {
-      if (!await press('[data-sidebar-nav="published-apps"]')) throw new Error("the Tools section has no Published apps entry");
-      await until(() => evaluate(`Boolean(document.querySelector('[data-published-apps]:not([data-published-apps="loading"])'))`), "the Published apps page to load");
+      if (!await press('[data-sidebar-nav="published-apps"]')) throw new Error("the Tools section has no Estates entry");
+      await until(() => evaluate(`Boolean(document.querySelector('[data-published-apps]:not([data-published-apps="loading"])'))`), "the Estates page to load");
     };
     const cards = () => evaluate(`[...document.querySelectorAll('[data-published-app]')].map((card) => card.querySelector('h2').textContent)`) as Promise<string[]>;
     mkdirSync(evidenceDir, { recursive: true });
@@ -112,11 +112,11 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await evaluate(`localStorage.setItem("seira-advanced-mode", "1"); window.dispatchEvent(new StorageEvent("storage", { key: "seira-advanced-mode" })); true`);
 
     // Nothing published yet: the page says what it is and how to get the first app.
-    await until(() => evaluate(`Boolean(document.querySelector('[data-sidebar-nav="published-apps"]'))`), "the Tools section's Published apps entry");
+    await until(() => evaluate(`Boolean(document.querySelector('[data-sidebar-nav="published-apps"]'))`), "the Tools section's Estates entry");
     await shot("tools-menu-desktop");
     await openPage();
     expect(await cards()).toEqual([]);
-    expect(await evaluate(`document.querySelector('main[aria-label="Published apps"]').textContent`)).toContain("Ask a bot to build a site or app and publish it.");
+    expect(await evaluate(`document.querySelector('main[aria-label="Estates"]').textContent`)).toContain("Ask a bot to build a site or app and publish it.");
     await shot("empty-desktop");
 
     // The bot publishes two sites from its own folder with the real helper; the second one asks for a Netlify login.
@@ -232,7 +232,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await evaluate(`(document.querySelector('[data-sidebar-nav="published-apps"]') ?? document.querySelector('button[aria-label="Tools"], [data-sidebar-phone-bar] button'))?.click(); true`);
     if (!await evaluate(`Boolean(document.querySelector('[data-published-apps]'))`)) {
       await shot("tools-menu-phone");
-      await evaluate(`[...document.querySelectorAll('[role="menuitem"], button')].find((item) => item.textContent.trim() === "Published apps")?.click(); true`);
+      await evaluate(`[...document.querySelectorAll('[role="menuitem"], button')].find((item) => item.textContent.trim() === "Estates")?.click(); true`);
     }
     await until(() => evaluate(`Boolean(document.querySelector('[data-published-apps]:not([data-published-apps="loading"])'))`), "the page at phone width");
     await shot("page-phone");
@@ -244,7 +244,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     // Automations' own controls wrap under its title at this width, so only its header is taller.
     expect({ ...phoneChrome, sidebar: null, header: null }).toEqual({ ...await chrome(), sidebar: null, header: null });
     await evaluate(`document.querySelector('[data-sidebar-phone-bar] button')?.click(); true`);
-    await evaluate(`[...document.querySelectorAll('[role="menuitem"], button')].find((item) => item.textContent.trim() === "Published apps")?.click(); true`);
+    await evaluate(`[...document.querySelectorAll('[role="menuitem"], button')].find((item) => item.textContent.trim() === "Estates")?.click(); true`);
     await until(() => evaluate(`Boolean(document.querySelector('[data-published-apps]:not([data-published-apps="loading"])'))`), "the page at phone width again");
     await press(`${card(bakery.siteId)} button[aria-label="Preview Bakery order page"]`);
     await until(() => evaluate(`Boolean(document.querySelector('aside[data-app-preview] iframe'))`), "the preview at phone width");

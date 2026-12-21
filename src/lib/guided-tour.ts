@@ -9,6 +9,7 @@ export type TourStepId =
   | "tour.tools"
   | "tour.apps"
   | "tour.apps-panel"
+  | "tour.estates"
   | "tour.automations"
   | "tour.automations-page"
   | "tour.done";
@@ -45,6 +46,7 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "tour.tools", anchor: "tools", skipIfMissing: true, placement: "right", onExit: "openTools" },
   { id: "tour.apps", anchor: "nav-apps", skipIfMissing: true, placement: "right", onEnter: "openTools", onExit: "openApps" },
   { id: "tour.apps-panel", anchor: "apps-panel", placement: "below", onEnter: "openApps", onExit: "closeApps" },
+  { id: "tour.estates", anchor: "nav-estates", skipIfMissing: true, placement: "right", onEnter: "openTools" },
   { id: "tour.automations", anchor: "nav-automations", skipIfMissing: true, placement: "right", onEnter: "openTools", onExit: "openAutomations" },
   { id: "tour.automations-page", anchor: "automations-page", skipIfMissing: true, placement: "below", onEnter: "openAutomations", onExit: "backToChat" },
   { id: "tour.done", anchor: "composer", placement: "above" },

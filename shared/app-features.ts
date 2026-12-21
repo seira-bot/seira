@@ -40,7 +40,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "suggested-next-message",
     name: "Suggested next message",
     place: "The chat box of a bot's own chat, in grey while the box is empty, after the bot answers",
-    does: "A guess at what you might say next, from the bot or from Claude Code. Tab or → puts it in the box and Tab again shows the next one; edit it, then send. It is never sent for you, and typing hides it.",
+    does: "A guess at what you might say next, from the bot or Claude Code. Tab or → puts it in the box, Tab again shows the next. On the phone apps, Space puts it in and other suggestions are rows to tap. Never sent for you.",
+    releaseNotes: ["nextMessage"],
   },
   {
     id: "panel-mode",
@@ -54,6 +55,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Side pane",
     place: "Panel mode: the Screen, Files, Details and Run log buttons at the right of the chat header (a group chat has Details only). Details is the bot's or group chat's panel",
     does: "One pane right of the chat, one view at a time; the newest one opened wins, the Inbox too. Docked from 1280 px wide, over the chat from 1024 px, below that a step after the chat with a back button. Esc or the pressed button closes it.",
+    releaseNotes: ["panelOnePane"],
+  },
+  {
+    id: "panel-chat",
+    name: "Panel chat",
+    place: "Panel mode: the chat right of the thread list. The turn's receipt is in the side pane under Details, Last turn, and under Run log, with View trace",
+    does: "Flat rows with a head per run of messages; one closed tools line per turn that opens its steps; amber Needs-you cards for a question, an approval or a failed turn, with Retry and Reply instead. Simple's message box with the model picker.",
   },
   {
     id: "panel-thread-actions",
@@ -448,10 +456,11 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "pages-apps",
-    name: "Pages and apps",
-    place: "Published apps in the sidebar",
-    does: "A page or a small app that a bot made and put online at a link. Publishing needs the person's request. Hosting of apps is part of a Cloud plan.",
+    name: "Estates (pages and apps)",
+    place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
+    does: "A page or small app a bot put online at a link, listed on the Estates page with who can open it, a preview and Delete. Whiteboards from chats show there as Drafts. Publishing needs the person's request; app hosting is in Cloud plans.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
+    releaseNotes: ["estates"],
   },
   {
     id: "widgets",

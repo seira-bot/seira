@@ -50,6 +50,8 @@ export interface WhiteboardHost {
   create(input: { threadId: string; title?: string; creator: WhiteboardAuthor }): WhiteboardSummary;
   summary(id: string): WhiteboardSummary | null;
   list(threadId: string): WhiteboardSummary[];
+  /** The boards of every conversation, the most recently changed first, at most `limit`. The caller filters by access. */
+  recent(limit: number): WhiteboardSummary[];
   /** The board with the elements of `page` (the first page when absent); null when the board or the page is missing. */
   board(id: string, page?: string): Whiteboard | null;
   changes(id: string, since: number): WhiteboardChanges | null;
@@ -208,6 +210,7 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
     },
     summary: (id) => store.summary(id),
     list: (threadId) => store.listByThread(threadId),
+    recent: (limit) => store.listRecent(limit),
     board(id, page) {
       const summary = store.summary(id);
       if (!summary) return null;
