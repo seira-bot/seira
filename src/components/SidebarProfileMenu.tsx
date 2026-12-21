@@ -21,7 +21,7 @@ import {
   Lightbulb,
   FolderTree,
   RefreshCw,
-  Rocket,
+  Landmark,
   Settings as SettingsIcon,
   Smartphone,
   UsersRound,
@@ -351,7 +351,7 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
     { key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, onSelect: onAutomations },
     { key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap },
     ...(onFiles ? [{ key: "files", ui: ui("sidebar.files"), label: t("sidebar.nav.files"), icon: <FolderOpen size={16} />, active: activeView === "files", onSelect: onFiles }] : []),
-    ...(onPublishedApps ? [{ key: "published-apps", ui: ui("sidebar.published-apps"), label: t("sidebar.nav.publishedApps"), icon: <Rocket size={16} />, active: activeView === "published-apps", onSelect: onPublishedApps }] : []),
+    ...(onPublishedApps ? [{ key: "published-apps", ui: ui("sidebar.published-apps"), label: t("sidebar.nav.publishedApps"), icon: <Landmark size={16} />, active: activeView === "published-apps", onSelect: onPublishedApps }] : []),
     ...(onTeamFiles ? [{ key: "team-files", label: t("sidebar.nav.teamFiles"), icon: <FolderTree size={16} />, active: activeView === "team-files", onSelect: onTeamFiles }] : []),
     ...(archived?.count ? [{ key: "archived", label: t("sidebar.archived.title"), icon: <Archive size={16} />, value: String(archived.count), onSelect: archived.open }] : []),
   ];

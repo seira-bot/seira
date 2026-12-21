@@ -5,7 +5,7 @@ hosting account. The key to that account stays on the Admin. A Cloud home gets t
 of its own (`SEIRA_CLOUD_HOSTING_URL` and `SEIRA_CLOUD_HOSTING_TOKEN`), held in the server's memory and never given to a
 bot, the bot box, a client, a record or a log. A bot publishes with the `publish_app` tool: the server reads the folder
 from the bot's own working folder, sends it through the relay and leaves a `.netlify-site.json` record
-(`skills/publish-to-netlify/site-record.md`, "Included hosting"), which the [Published apps](published-apps.md) page
+(`skills/publish-to-netlify/site-record.md`, "Included hosting"), which the [Estates](published-apps.md) page
 lists with the plan's count. Where the Admin gave no relay (off a Cloud, a trial, an older Admin) nothing changes: no
 tool, no count, and the skill uses the person's own Netlify account.
 

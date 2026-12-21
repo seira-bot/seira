@@ -45,9 +45,21 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "panel-mode",
     name: "Panel mode",
-    place: "Settings → Appearance → View",
-    does: "Panes: places; the bot or room's threads in Pinned, Needs you, In progress and Recent; the chat in flat rows, one tools line per turn and Needs-you cards; a side pane with Screen, Files, Details (Last turn) and Run log (View trace).",
+    place: "Settings → Appearance → View, then Panel. Its panes show in a window at least 768 px wide; narrower, it looks like Advanced. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it",
+    does: "Pane 1: bots and rooms by name, an amber pill for threads waiting on you, a muted icon; it stays on Board, Inbox and Automations. Pane 2: threads in Pinned, Needs you, In progress, Recent, then folded Archived and Snoozed. Then the chat.",
     releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections"],
+  },
+  {
+    id: "panel-side-pane",
+    name: "Side pane",
+    place: "Panel mode: the Screen, Files, Details and Run log buttons at the right of the chat header (a group chat has Details only). Details is the bot's or group chat's panel",
+    does: "One pane right of the chat, one view at a time; the newest one opened wins, the Inbox too. Docked from 1280 px wide, over the chat from 1024 px, below that a step after the chat with a back button. Esc or the pressed button closes it.",
+  },
+  {
+    id: "panel-chat",
+    name: "Panel chat",
+    place: "Panel mode: the chat right of the thread list. The turn's receipt is in the side pane under Details, Last turn, and under Run log, with View trace",
+    does: "Flat rows with a head per run of messages; one closed tools line per turn that opens its steps; amber Needs-you cards for a question, an approval or a failed turn, with Retry and Reply instead. Simple's message box with the model picker.",
   },
   {
     id: "install-on-my-server",
@@ -429,16 +441,16 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "computers",
     name: "Computers",
-    place: "the Computer tab of a bot's panel",
+    place: "the Computer tab of a bot's panel; in Panel mode, Screen at the right of the chat header",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
     releaseNotes: ["boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
   },
   {
     id: "pages-apps",
-    name: "Pages and apps",
-    place: "Published apps in the sidebar",
-    does: "A page or a small app that a bot made and put online at a link. Publishing needs the person's request. Hosting of apps is part of a Cloud plan.",
+    name: "Estates (pages and apps)",
+    place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
+    does: "A page or a small app that a bot made and put online at a link. Every one lands on the Estates page with its link, who can open it, a preview and Delete. Publishing needs the person's request. Hosting of apps is part of a Cloud plan.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
   },
   {

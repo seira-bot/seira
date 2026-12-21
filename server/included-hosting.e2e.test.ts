@@ -143,7 +143,7 @@ it("tells the bot in plain words when the plan's apps are used up, and publishes
   site(join(f.workspace(bot), "second"), "Second");
   expect((await f.turn(bot, [{ tool: "publish_app", arguments: { path: "first", title: "First" } }])).results[0]!.error).toBe(false);
   const full = await f.turn(bot, [{ tool: "publish_app", arguments: { path: "second", title: "Second" } }], { refusals: true });
-  expect(full.results).toEqual([{ error: true, text: "The plan's included hosting is full: 1 of 1 apps are in use. The person can delete one on the Published apps page to make room. "
+  expect(full.results).toEqual([{ error: true, text: "The plan's included hosting is full: 1 of 1 apps are in use. The person can delete one on the Estates page to make room. "
     + "Tell the person, and offer to publish on their own Netlify account instead (deploy.mjs in the publish-to-netlify skill)." }]);
   const removed = await f.turn(bot, [{ tool: "publish_app", arguments: { action: "delete", path: "first" } }]);
   expect(JSON.parse(removed.results[0]!.text)).toMatchObject({ ok: true, deleted: true, title: "First", apps: "0 of 1" });
