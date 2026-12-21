@@ -104,7 +104,7 @@ import {
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { useMentionTools } from "@/lib/use-mention-tools";
-import { randomUuid } from "@/lib/random-uuid";
+import { randomUuid } from "@/lib/random-uuid"; import { useGhostSuggestion } from "@/lib/ghost-suggestion";
 
 const supportsAgents = (instances: InstanceInfo[], candidate?: Bot) =>
   Boolean(candidate && instances.find((instance) => instance.instanceId === candidate.modelSelection.instanceId)?.capabilities?.agentsMcp);
@@ -155,6 +155,7 @@ export function Composer({
   const groupBusyBotId = currentGroupTask?.busyBotId ?? (currentGroupTask?.working ? group?.busyBotId : (group?.threadId === threadId ? group?.busyBotId : null));
   const groupWorking = group ? openTaskWorking(group) : false;
   const busy = group ? Boolean(groupWorking || groupBusyBotId) : Boolean(bot?.busy);
+  const ghost = useGhostSuggestion(group ? undefined : bot?.messages, busy);
   const steerInstanceId = group
     ? members?.find((member) => member.id === groupBusyBotId)?.modelSelection.instanceId
     : bot?.modelSelection.instanceId;
@@ -894,7 +895,7 @@ export function Composer({
             // An input method's confirming Enter and arrows pick its own candidates, not a mention or command.
             if (imeComposing(e.nativeEvent)) return;
             if (runComposerFormat(e, text, (edit) => { editText(edit.text); setCaret(edit.end); })) return;
-            if (emoji.keyDown(e)) return;
+            if (emoji.keyDown(e) || (!commandPickerOpen && !mentionPickerOpen && ghost.keyDown(e, text, (next) => { editText(next); setCaret(next.length); }))) return;
             if (commandPickerOpen) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
@@ -961,7 +962,7 @@ export function Composer({
           // is pending.
           disabled={blocking || locked}
           aria-busy={bot?.awaitingThreadSnapshot || undefined}
-          placeholder={composerPlaceholder({
+          placeholder={(!replyTo && !recording && !attachmentPending && ghost.placeholder) || composerPlaceholder({
             simple: !advanced, locked: setupLocked, approval: blocking, attaching: attachmentPending, listening: recording,
             replying: Boolean(replyTo), busy, canSteer: steersNow, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
             jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",

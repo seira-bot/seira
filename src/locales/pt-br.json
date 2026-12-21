@@ -3470,6 +3470,7 @@
   "composer.placeholder.goalSolo": "Descreva o que {name} deve concluir",
   "composer.placeholder.group": "Mensagem para {name} ({hint})",
   "composer.placeholder.bot": "Mensagem para {name}",
+  "composer.suggestion.placeholder": "{suggestion}  ⇥ Tab",
   "composer.hint.dm": "continuar a conversa",
   "composer.hint.everyone": "todos respondem",
   "composer.hint.mentions": "@ para chamar um bot",

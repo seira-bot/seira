@@ -796,13 +796,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     }))?.pending ?? null;
 
     // Whether `claude --help` lists --autocompact (2.1.129 rejects it despite the floor); a launch refusing it keeps it off for that version (every refusing version is remembered).
-    let [cliHasAutocompact, cliHelpVersion]: [boolean | null, string | null] = [null, null], autocompactRefusedBy = new Set<string>(), cliProbedAt: string | undefined;
+    let [cliHasAutocompact, cliHelpVersion]: [boolean | null, string | null] = [null, null], cliHasSuggestions = false, autocompactRefusedBy = new Set<string>(), cliProbedAt: string | undefined;
     const readCliVersion = cliVersionProbe(config.cli);
     const ensureCliVersion = async (env: NodeJS.ProcessEnv): Promise<void> => { // and again once PATH finds another copy (an nvm one ahead of Homebrew's)
       const at = findCliCandidates(config.cli, env.PATH ?? "")[0], reprobed = cliVersionChecked, seen = cliProbedAt !== undefined;
       if (reprobed && at === cliProbedAt) { await helpRead?.done; return; } // a help read for this copy may still be running
       const probe = await readCliVersion(env);
-      if ("version" in probe) [cliVersion, cliVersionChecked, cliProbedAt] = [parseClaudeCliVersion(probe.version), true, at]; else if (reprobed) [cliVersion, cliVersionChecked, cliHasAutocompact, cliHelpVersion, helpRead] = [null, false, null, null, null]; // another copy that could not be checked: none of the old copy's flags (nor a running read of its help), check again next turn
+      if ("version" in probe) [cliVersion, cliVersionChecked, cliProbedAt] = [parseClaudeCliVersion(probe.version), true, at]; else if (reprobed) [cliVersion, cliVersionChecked, cliHasAutocompact, cliHelpVersion, helpRead, cliHasSuggestions] = [null, false, null, null, null, false]; // another copy that could not be checked: none of the old copy's flags (nor a running read of its help), check again next turn
       if (seen && "version" in probe && (probe.version !== cliHelpVersion || helpRead)) await readCliHelp(probe.version, env); // a running read of another copy's help (a late answer started it) is replaced
     };
     let helpRead: { version: string; done: Promise<void> } | null = null;
@@ -813,7 +813,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         done: new Promise<string | null>((resolve) => {
           execCli(cliToLaunch(config.cli, findCliCandidates(config.cli, env.PATH ?? "")[0]), ["--help"], { timeout: 8000, env }, (err, stdout) => resolve(err ? null : stdout)); // on Windows the copy this env finds, not the app PATH's
         }).then((help) => { // a read another copy's read or a failed re-probe replaced since must not bring back its flags
-          if (helpRead === read) [cliHasAutocompact, cliHelpVersion, helpRead] = [help === null ? null : !autocompactRefusedBy.has(version) && /^\s*--autocompact\b/m.test(help), version, null];
+          if (helpRead === read) [cliHasAutocompact, cliHelpVersion, helpRead, cliHasSuggestions] = [help === null ? null : !autocompactRefusedBy.has(version) && /^\s*--autocompact\b/m.test(help), version, null, help !== null && /^\s*--prompt-suggestions\b/m.test(help)];
         }),
       };
       helpRead = read;
@@ -1049,7 +1049,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       args.push(...ownConfig.args);
       args.push(...claudeFolderArgs(turn.folders));
       const compactWindow = autoCompactWindow(turnEnvironment, (turn.folders?.grants.length ?? 0) > 0);
-      const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) args.push("--autocompact", compactWindow);
+      const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) args.push("--autocompact", compactWindow); if (ownCli && cliHasSuggestions && !turn.guestConfined) args.push("--prompt-suggestions=true");
       // --resume keeps the recorded system prompt, so every turn refreshes it.
       if (ownCli && cliVersionChecked && claudeCliSupports(cliVersion, "--system-prompt-snapshot")) args.push("--system-prompt-snapshot", "off");
       const turnModel = config.managed ? turn.model : await resolveClaudeTurnModel(turn.model, turnEnvironment, config.endpointModels);
@@ -1575,9 +1575,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             break;
           }
-          case "rate_limit_event":
-            if (session.turn) session.turn.limit = claudeLimitRefusal(o.rate_limit_info);
-            break;
+          case "rate_limit_event": if (session.turn) session.turn.limit = claudeLimitRefusal(o.rate_limit_info); break;
+          case "prompt_suggestion": if (typeof o.suggestion === "string") emit({ eventId: newEventId(), provider: DRIVER_KIND, threadId, createdAt: new Date().toISOString(), type: "turn.suggestion", text: o.suggestion }); break; // Claude Code 2.1.353 sends it after `result`, with no turn of its own
           case "tool_progress":
             // Claude Code 2.1.306 sends one every 30 s while a tool runs: proof the turn is alive.
             emit({ ...base(threadId, currentTurnId()), type: "item.updated", itemType: "tool" });

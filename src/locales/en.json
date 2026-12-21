@@ -3649,6 +3649,7 @@
   "composer.placeholder.goalSolo": "Describe what {name} should finish",
   "composer.placeholder.group": "Message {name} ({hint})",
   "composer.placeholder.bot": "Message {name}",
+  "composer.suggestion.placeholder": "{suggestion}  ⇥ Tab",
   "composer.hint.dm": "continue the conversation",
   "composer.hint.everyone": "everyone responds",
   "composer.hint.mentions": "@ to bring a bot in",

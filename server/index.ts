@@ -6092,6 +6092,7 @@ async function localVmInventoryPayload() {
 
 const usageTrace = createTraceRecorder({ dataDir: DATA_DIR });
 bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) usageTrace.observe(event); });
+bus.subscribe((event: RuntimeEvent) => { const landed = event.type === "turn.suggestion" && !shouldIgnoreProviderEvent(event) ? suggestedReplies.engine(event.threadId, event.text) : undefined; if (landed) store.patchMessage(event.threadId, landed.messageId, { suggestedReplies: landed.replies }); });
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
   const localVmTarget = localVmThreadTargets.get(event.threadId);
@@ -6495,13 +6496,13 @@ bus.subscribe((event: RuntimeEvent) => {
       const stopped = event.stopReason === "interrupted" || clientStopped;
       landParkedFiles(); if (contextFullStop(event.stopReason)) contextFull.mark(event.threadId);
       taskCardTurns.clear(event.threadId);
-      const offered = suggestedReplies.take(event.threadId, directTurnGenerationByThread.get(event.threadId), directRequestOwners.get(event.threadId));
+      suggestedReplies.take(event.threadId, directTurnGenerationByThread.get(event.threadId), directRequestOwners.get(event.threadId));
       if (bot && !internal) { const line = personTaskLine(event.threadId, { stopped: true }); if (line) botTaskMarks.turnEnded(event.threadId, line, bot, { ok: event.ok, stopped, continues: awaitsTeammate(event.threadId) }); }
       if (completedTurnId) {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
         if (terminal) store.patchMessage(event.threadId, terminal.id, { turnSucceeded: event.ok });
         // Chips go on the last text line of a turn that ended well in the bot's own chat, nowhere else, and never before the turn ends.
-        if (offered && terminal && event.ok && !stopped && bot && !internal && !routineRun && !coordinator.assignerOf(event.threadId)) store.patchMessage(event.threadId, terminal.id, { suggestedReplies: offered });
+        const offered = terminal && event.ok && !stopped && bot && !internal && !routineRun && !coordinator.assignerOf(event.threadId) ? suggestedReplies.land(event.threadId, terminal.id) : undefined; if (offered && terminal) store.patchMessage(event.threadId, terminal.id, { suggestedReplies: offered });
         if (bot && event.ok) store.suggestTaskLink(bot.id, event.threadId, store.activePath(event.threadId)
           .filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === completedTurnId)
           .map((message) => message.text ?? "").join("\n"));
