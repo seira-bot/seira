@@ -40959,6 +40959,10 @@
       "room.thread.replyLabel": "a236732715648b31ac8834059279b44d4e676c02820de6e47e0d6f5d0e512760",
       "room.thread.replyPlaceholder": "1d627af010c02edc925b7b1728137ad404934d128245ae3fd188ffe8f42b7a16",
       "room.thread.send": "625aafc3a9bd3c323c7f1b2efb36dcfb15bf62afd31f5ff69d6eb1202a7f056c",
+      "room.threadSummary.label": "e451d9eac88f7595cbe6f1fe2fdbf1b55cdd84d0a47b36f0dcf2f8fcacd7d02d",
+      "room.threadSummary.meta": "4b14835c12edbeaf2a9abd1341f1df52e26d77dc33d665c1431f38628eb536a8",
+      "room.threadSummary.more.one": "3d29d5f98db8195c8b370501047768e7d79f83f8c30e397fc93bc557c597016f",
+      "room.threadSummary.more.many": "2e0668e5d37596ad45c146a6d9c6b6b8c94375c08dcc91ecf634c55dce14a475",
       "releaseNotes.items.botDockHide.title": "b2b28e65009818d3928954804c12dcdac3c51e894cbe66b9c2a3450e5f30d10b",
       "releaseNotes.items.botDockHide.body": "77a62c96f00cd759e73becdd156d4d6b21d52068db48383889e4748e0d43853a",
       "releaseNotes.items.storeUpdateButton.title": "4196e46ac6897fc484eb1fb585f2fd16e7d4672ea598ea7b5ba2036b4de166e1",
@@ -41033,7 +41037,13 @@
       "releaseNotes.items.panelActivity.title": "450ba3e32dec02e8696b47a0d7628aac298d88657768f1f9aa6e3433a9fde648",
       "releaseNotes.items.panelActivity.body": "3344cee0f2519a9f49f0ab3be9d58c60a5c17b841a682e543c6f7e38ee6f297e",
       "releaseNotes.items.roomThreadPanel.title": "7a6fb337dc1bc0291b3152d1347ee466edd3fa9d5a6e94f439f0e268fad4479d",
-      "releaseNotes.items.roomThreadPanel.body": "79ac4e4e8469fdf9d8cf378aa993585066e43aa8d5a04faf3a56feea1fa21777"
+      "releaseNotes.items.roomThreadPanel.body": "79ac4e4e8469fdf9d8cf378aa993585066e43aa8d5a04faf3a56feea1fa21777",
+      "releaseNotes.items.trustedUsers.title": "be0136cccf82d9e1ff0280bf6e76ebc5e672e6e89259dae6f30d129b16b07dc9",
+      "releaseNotes.items.trustedUsers.body": "aa4daf3a5cfea0f32ccfd0d22eb9c488ce39abb4ad32329420a2bd5bdecb958f",
+      "releaseNotes.items.linkedServersList.title": "02e782d56239fc0bff00e06783720c3df6039a634f2bda55a9dca47626e8da0e",
+      "releaseNotes.items.linkedServersList.body": "53dca474a4e717d1675b8fcf1eae7664eae508f03b22e8aeaeb71b75d575b17a",
+      "releaseNotes.items.panelNarrow.title": "c760a98bb34a084acc2c91947696be6531ab496ab20ae4534debbb0fadb844a0",
+      "releaseNotes.items.panelNarrow.body": "cb9f58dfa189ad763b507baea6c762e0eda7493bbd012c625fc836ad613e0132"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
