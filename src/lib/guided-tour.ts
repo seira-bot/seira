@@ -59,17 +59,26 @@ const SIMPLE_STEPS: Partial<Record<TourStepId, Partial<TourStep>>> = {
 
 const SIMPLE_TOUR_STEPS: TourStep[] = TOUR_STEPS.map((step) => ({ ...step, ...SIMPLE_STEPS[step.id] }));
 
-/** The steps as the current mode draws them: the same ids and order, so progress carries across a mode switch. */
-export function tourSteps(advanced: boolean): TourStep[] {
-  return advanced ? TOUR_STEPS : SIMPLE_TOUR_STEPS;
+// Panel's chat header has no Computer button: Screen in its side pane toolbar opens the bot's screen, and Files,
+// Details and Run log share that one pane. The Screen button carries the same `computer` anchor.
+const PANEL_STEPS: Partial<Record<TourStepId, Partial<TourStep>>> = {
+  "tour.computer": { copy: "onboarding.tour.computer-panel" },
+};
+
+const PANEL_TOUR_STEPS: TourStep[] = TOUR_STEPS.map((step) => ({ ...step, ...PANEL_STEPS[step.id] }));
+
+/** The steps as the current mode draws them: the same ids and order, so progress carries across a mode switch.
+ * `panel` is true while Panel's three panes are on screen. */
+export function tourSteps(advanced: boolean, panel = false): TourStep[] {
+  return !advanced ? SIMPLE_TOUR_STEPS : panel ? PANEL_TOUR_STEPS : TOUR_STEPS;
 }
 
 function stepDone(record: OnboardingStatus | undefined, id: TourStepId): boolean {
   return (record?.hintsSeen ?? []).includes(id);
 }
 
-export function currentStep(record: OnboardingStatus | undefined, advanced = true): TourStep | null {
-  return tourSteps(advanced).find((step) => !stepDone(record, step.id)) ?? null;
+export function currentStep(record: OnboardingStatus | undefined, advanced = true, panel = false): TourStep | null {
+  return tourSteps(advanced, panel).find((step) => !stepDone(record, step.id)) ?? null;
 }
 
 export function stepNumber(step: TourStep): { current: number; total: number } {

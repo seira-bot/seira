@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
+import { usePanelLayout } from "@/lib/panel-layout";
 import { ANCHOR_EFFECTS, currentStep, stepNumber, TOUR_STEPS, withTourFinished, type TourEffect, type TourStep } from "@/lib/guided-tour";
 import { t } from "@/lib/i18n";
 import { hintSeenPatch } from "@/lib/onboarding";
@@ -46,7 +47,7 @@ export function GuidedTour() {
   const { state, dispatch } = useStore();
   const record = state.config?.onboarding;
   const store = state.config?.macAppStore;
-  const step = currentStep(store && record ? { ...record, hintsSeen: [...(record.hintsSeen ?? []), ...nativeSteps] } : record, useAdvancedMode());
+  const step = currentStep(store && record ? { ...record, hintsSeen: [...(record.hintsSeen ?? []), ...nativeSteps] } : record, useAdvancedMode(), usePanelLayout());
   const saving = useRef(false);
   const pending = useRef<Promise<unknown>>(Promise.resolve());
   const latestRecord = useRef(record);

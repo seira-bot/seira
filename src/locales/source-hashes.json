@@ -27149,6 +27149,8 @@
       "settings.glanceSwitch.subtitle": "849a1f2df0ced143f93470168a3a117cc9d46d3c7fd38dc7c16fe637e994ee1f"
     },
     "pt-br": {
+      "shortcuts.use-suggestion": "33c6485e700f41e356524a9a8dd7773a597540a0e0645d15c6ac4d2eaea70bd1",
+      "onboarding.spot.suggestion": "f7d62bad09bf025b284a96ed95807f651b6f80cdb77fcd687feaa8ba905ebab1",
       "composer.suggestion.placeholder": "000d4025bf3a4ae682e4874a64c4ef8d8124c24e7dc1422e41d8b0f510c48fe3",
       "composer.mention.roomTeamOne": "aa676b8f86231c7cb9b04aeb6fa82f0751984d948d401820cb30e17f09e0bd4c",
       "composer.mention.roomTeamMany": "a420b3e790254c9e45d6cb38db7b317a1b78e172aeffb4ac6267732c1f01fdbc",
@@ -31082,6 +31084,7 @@
       "onboarding.tour.computer": "f279abf0e3490f4d817375bdeb6aea6aa5699f3a44f21e0fb5c9ed09d0965186",
       "onboarding.tour.model-simple": "ac91334ba5fe8132394d9dc1ea9823a7b5631fbed89d23d33afebc788d30b540",
       "onboarding.tour.computer-simple": "c7fa600916d3fa88e9903d2ae4550107cf659c3ac008dc2624f23c0767690855",
+      "onboarding.tour.computer-panel": "a7636d5f6741cbdf6b1d2c507de83213c728135580685c1688b4041203be21e5",
       "onboarding.tour.computer-browser": "60e5e4230d14f4a078f77e8309373982e3fb9416ab9af0c0c0a40983913b45c3",
       "onboarding.tour.tools": "d2000325232bf272d143972ace217aff5bf148b8d747dfb07893e4137abe0a8d",
       "onboarding.tour.apps": "ab67e3cb62027f398a503d8323d3af816f5ab9e345c110d85255983f13d77178",

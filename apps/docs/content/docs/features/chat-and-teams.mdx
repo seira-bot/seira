@@ -10,6 +10,16 @@ A bot is a durable agent identity. A thread is one conversation with that bot an
 
 Use separate threads when you want fresh context or independent work without duplicating the bot. Messages sent to a busy thread are queued, and supported providers can be steered while they work. Other threads can continue independently. See [Bots, folders, and threads](/docs/features/bots-and-tasks) for limits and shared-resource behavior.
 
+## Suggested next message
+
+After a bot answers in its own chat, the empty chat box can show a guess at what you might say next, in grey. The guess comes from the bot itself, or from Claude Code when the bot runs on it.
+
+- Press **Tab** or **→** to put the suggestion in the box. Press **Tab** again to see the next suggestion, if there is more than one.
+- Change the words if you like, then send as usual. A suggestion is never sent for you.
+- Start typing to hide it. It also goes away when the bot starts working again.
+
+A suggestion only appears after a turn you started that ended well. Routines, webhooks, hand-offs between bots and stopped turns never get one. Claude Code skips some turns on its own, such as the first turn of a chat, so not every answer has a suggestion.
+
 ## Reactions
 
 Point at a bot's message (or press and hold it on a touch screen) and choose the smiley to react with 👍, 👎, ❤️, 😂, 🎉 or 👀. Everyone in that conversation or group sees the reaction under the message, with who chose it. Each person has one reaction per message: picking another replaces yours, and choosing yours again takes it away.
