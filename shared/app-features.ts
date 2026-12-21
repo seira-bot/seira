@@ -41,7 +41,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Panel mode",
     place: "Settings → Appearance → View",
     does: "Three panes: departments with rooms and bots and their status badges, the chosen bot or room's threads with filter chips, search and a hide button, and the chat. A click on a bot or room opens your last thread there. Kept on this device.",
-    releaseNotes: ["settingsViews", "viewSwitchMenu"],
+    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList"],
   },
   {
     id: "install-on-my-server",
@@ -62,6 +62,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Space used by bots",
     place: "Settings → Data → Space used by bots; one bot's size is also under Usage in its advanced settings",
     does: "Disk space per bot, biggest first: its folder (memory, skills), its thread files and its engine sessions, plus old update downloads and temporary files. Only the owner or an admin sees it. It removes nothing.",
+    releaseNotes: ["botStorage"],
   },
   {
     id: "create-server-at-hetzner",
@@ -157,7 +158,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the chat box: type @",
     does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room (or @all) reaches every bot there and a department (@Operations) its bots there. In a direct chat, tagging an app or server asks the bot to use it.",
     mentionRows: ["agent", "app", "mcp", "person", "team", "channel", "devs"],
-    releaseNotes: ["appsInChat"],
+    releaseNotes: ["appsInChat", "departmentMention"],
   },
   {
     id: "emoji-menu",
@@ -354,7 +355,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the model choices and each AI account's usage limits, and can ask to switch its own model. A ring in the sidebar shows how much of the AI plan is left.",
     tools: ["list_models", "propose_model", "usage_limits"],
-    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition", "newThreadModel"],
+    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition", "newThreadModel", "apiKeyUsage"],
   },
   {
     id: "spending",

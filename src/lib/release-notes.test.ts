@@ -19,9 +19,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.222 and its view switch, Windows MCP and Omarchy changes", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.222");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["viewSwitchMenu", "windowsMcpSpace", "omarchyLocalControl"]);
+  it("starts with 0.1.223 and its department tag, bot storage, thread list and usage card changes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.223");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["departmentMention", "botStorage", "singleThreadList", "apiKeyUsage"]);
+  });
+  it("keeps the view switch, Windows MCP and Omarchy changes for 0.1.222", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.222")!.items.map(item => item.id)).toEqual(["viewSwitchMenu", "windowsMcpSpace", "omarchyLocalControl"]);
   });
   it("keeps the Mac computer control, room thread, linked agents and Needs you changes for 0.1.221", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.221")!.items.map(item => item.id)).toEqual(["macControlGrants", "roomThreadPill", "linkedAgents", "needsYouFailures"]);
