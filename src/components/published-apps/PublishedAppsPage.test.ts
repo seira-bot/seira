@@ -80,18 +80,20 @@ const card = (id: string) => host.querySelector<HTMLElement>(`[data-published-ap
 const button = (within: ParentNode, name: string) => [...within.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === name)!;
 const dialog = () => document.body.querySelector<HTMLElement>('[role="alertdialog"]');
 
-describe("the Published apps page", () => {
+describe("the Estates page", () => {
   it("says what it is for and how to get the first app when nothing is published", async () => {
     apps = [];
     await show();
-    expect(host.querySelector("h1")?.textContent).toBe("Published apps");
-    expect(host.textContent).toContain("Nothing published yet");
+    expect(host.querySelector("h1")?.textContent).toBe("Estates");
+    expect(host.textContent).toContain("No Estates yet");
+    expect(host.textContent).not.toContain("Everything your bots put online, in one place");
     expect(host.textContent).toContain("Ask a bot to build a site or app and publish it.");
     expect(host.querySelector("[data-published-app]")).toBeNull();
   });
 
   it("shows one card for each app from both sources, with its name, bot, when it was published and who can see it", async () => {
     await show();
+    expect(host.textContent).toContain("Everything your bots put online, in one place");
     expect([...host.querySelectorAll("[data-published-app]")].map((one) => `${one.getAttribute("data-source")}:${one.querySelector("h2")?.textContent}`))
       .toEqual(["netlify:Bakery order page", "page:Sales report", "netlify:Staff rota", "page:Old page"]);
     expect(card(SITE.id).textContent).toContain("Mira · 2 hr ago");
@@ -200,7 +202,7 @@ describe("the Published apps page", () => {
   it("says the list could not be loaded and loads it on Try again", async () => {
     fixture.api.mockRejectedValueOnce(new Error("offline"));
     await show();
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Your published apps couldn't be loaded.");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Your Estates couldn't be loaded.");
     await act(async () => button(host, "Try again").click());
     expect(host.querySelectorAll("[data-published-app]")).toHaveLength(4);
   });
@@ -277,7 +279,7 @@ describe("apps on the hosting the Cloud plan includes", () => {
     included = { used: 0, max: 5 };
     await show();
     expect(host.querySelector("[data-included-apps]")?.textContent).toBe("0 of 5 apps included in your plan");
-    expect(host.textContent).toContain("Nothing published yet");
+    expect(host.textContent).toContain("No Estates yet");
   });
 });
 

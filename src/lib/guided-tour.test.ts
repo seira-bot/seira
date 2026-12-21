@@ -41,6 +41,13 @@ describe("guided tour", () => {
     for (const s of TOUR_STEPS.filter((x) => x.anchor?.startsWith("nav-"))) expect(s.skipIfMissing).toBe(true);
   });
 
+  it("shows Estates in the Tools menu after the apps, without opening its page", () => {
+    const ids = TOUR_STEPS.map((s) => s.id);
+    expect(ids.indexOf("tour.estates")).toBe(ids.indexOf("tour.apps-panel") + 1);
+    expect(step("tour.estates")).toMatchObject({ anchor: "nav-estates", onEnter: "openTools", skipIfMissing: true });
+    expect(step("tour.estates").onExit).toBeUndefined();
+  });
+
   it("rebuilds the scene on enter so a reload mid-tour resumes cleanly", () => {
     expect(step("tour.computer-browser").onEnter).toBe("openComputer");
     expect(step("tour.computer-browser").fallbackAnchor).toBe("computer-tabs");
@@ -73,7 +80,7 @@ describe("guided tour", () => {
     const simple = tourSteps(false);
     expect(simple.map((s) => s.id)).toEqual(TOUR_STEPS.map((s) => s.id));
     expect(simple.map((s) => s.anchor)).toEqual([
-      "composer", "bot-pill", "bot-pill", "computer-browser", "tools", "nav-apps", "apps-panel", "nav-automations", "automations-page", "composer",
+      "composer", "bot-pill", "bot-pill", "computer-browser", "tools", "nav-apps", "apps-panel", "nav-estates", "nav-automations", "automations-page", "composer",
     ]);
     // Simple's header renders neither "model" nor "computer"; a step that needs them would wait forever.
     for (const s of simple) expect(["model", "computer"]).not.toContain(s.anchor);
@@ -87,6 +94,21 @@ describe("guided tour", () => {
     // The computer step still opens the Computer panel for the next step, as its Advanced button did.
     expect(simple.find((s) => s.id === "tour.computer")!.onExit).toBe("openComputer");
     expect(simple.find((s) => s.id === "tour.computer-browser")!.onEnter).toBe("openComputer");
+  });
+
+  it("walks Panel through Screen in the side pane toolbar, where its header has no Computer button", () => {
+    const panel = tourSteps(true, true);
+    expect(panel.map((s) => s.id)).toEqual(TOUR_STEPS.map((s) => s.id));
+    expect(panel.map((s) => s.anchor)).toEqual(TOUR_STEPS.map((s) => s.anchor));
+    const computer = panel.find((s) => s.id === "tour.computer")!;
+    expect(computer).toMatchObject({ anchor: "computer", onExit: "openComputer", copy: "onboarding.tour.computer-panel" });
+    const words = (en as Record<string, string>)[computer.copy!]!;
+    for (const label of ["sidePane.view.screen", "sidePane.view.files", "sidePane.view.details", "sidePane.view.log", "sidePane.toolbar"]) {
+      expect(words.toLowerCase(), label).toContain((en as Record<string, string>)[label]!.toLowerCase());
+    }
+    expect(tourSteps(false, true)).toEqual(tourSteps(false));
+    expect(currentStep(withDone(["tour.composer", "tour.model"]), true, true)?.copy).toBe("onboarding.tour.computer-panel");
+    expect(stepNumber(currentStep(withDone(["tour.composer", "tour.model"]), true, true)!).current).toBe(3);
   });
 
   it("resumes at the same step and number in either mode", () => {

@@ -114,7 +114,7 @@ export function hostingRefusal(status: number, body: Record<string, unknown>): H
     case "apps_limit_reached": {
       const used = count(apps.used), max = count(apps.max);
       const numbers = used !== null && max !== null ? `${used} of ${max} apps are in use` : "every app the plan includes is in use";
-      return new HostingRefusal("apps_limit_reached", `The plan's included hosting is full: ${numbers}. The person can delete one on the Published apps page to make room. ${OWN_NETLIFY}`, true);
+      return new HostingRefusal("apps_limit_reached", `The plan's included hosting is full: ${numbers}. The person can delete one on the Estates page to make room. ${OWN_NETLIFY}`, true);
     }
     case "publishes_limit_reached": {
       const max = count(publishes.max);
@@ -140,7 +140,7 @@ export function hostingRefusal(status: number, body: Record<string, unknown>): H
     case "invalid_files":
       return new HostingRefusal("invalid_files", `Included hosting can't publish ${shownPath(body.path)}: it takes plain static files with an index.html at the top. Fix or leave that file out, then publish again.`);
     case "app_taken_down":
-      return new HostingRefusal("taken_down", "This app was taken down by Seira, so it can't be published again. Tell the person; they can delete it on the Published apps page, and Seira support can say why.");
+      return new HostingRefusal("taken_down", "This app was taken down by Seira, so it can't be published again. Tell the person; they can delete it on the Estates page, and Seira support can say why.");
     case "change_in_progress":
       return new HostingRefusal("in_progress", "Another change to this app is still running. Wait a minute, then check it with check_app_hosting.");
     case "busy":

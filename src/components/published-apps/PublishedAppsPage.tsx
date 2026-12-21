@@ -84,6 +84,7 @@ export function PublishedAppsPage() {
       </ToolPageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto" data-published-apps={apps ? apps.length : "loading"}>
         <div className="mx-auto w-full max-w-5xl p-4 sm:p-6">
+          {apps && apps.length > 0 && <p className="mb-3 text-[14px] leading-relaxed text-ink-secondary">{t("publishedApps.subtitle")}</p>}
           {apps && included && <p data-included-apps={`${included.used}/${included.max}`} className="mb-3 text-[13px] text-ink-secondary">{t("publishedApps.included.used", included)}</p>}
           {failed && !apps ? (
             <section role="alert" className="px-6 py-16 text-center">
