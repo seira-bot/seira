@@ -38,6 +38,7 @@ import { CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyActio
 import { ReactAction, ReactionChips, useCanReact } from "./Reactions";
 import { RoomThreadPill } from "./RoomThreadPill";
 import { RoomThreadPanel } from "./RoomThreadPanel";
+import { RoomThreadSummaries } from "./RoomThreadSummaries";
 import { ClusterLabel } from "./RoomClusterLabel";
 import { replyAndCopy, roomPin, useBotMessageMenu, userMessageMenu, userSaveItems } from "./message-menu";
 import { forkMessageItem, ForkLinks } from "./ForkMessage";
@@ -726,6 +727,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       {!setupPending && !group.dm && <RoomHoldsBanner group={group} members={members} />}
 
       {!setupPending && !simpleHeader && !advancedHeader && <RoomBulletin group={group} remoteClient={remoteClient} />}
+      {!setupPending && !inForkPanel && <RoomThreadSummaries group={group} dispatch={dispatch} />}
 
       {!setupPending && folderOpen && !group.dm && (
         <div className="w-full px-5">
