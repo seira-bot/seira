@@ -28,6 +28,8 @@ export interface FailedTurnTool {
   nameCode?: string;
   /** Values for the placeholders of `nameCode`. */
   nameParams?: ServerTextParams;
+  /** The stable code of an engine or provider failure (`SEI-ENG-305`), documented in docs/errors. `name` stays without it. */
+  errorCode?: string;
   /** the turn's reply came back; only a step it ran failed or wasn't allowed */
   partial?: boolean;
   /** the turn ran; this row only says what it ran without, once per conversation. Not a failure: no retry, no red. */
@@ -37,7 +39,7 @@ export interface FailedTurnTool {
 /** The activity row a failed turn is stored as. */
 export function failedTurnTool(
   cause: string,
-  flags: { setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; notice?: true; text?: ServerText } = {},
+  flags: { setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; notice?: true; text?: ServerText; errorCode?: string } = {},
 ): FailedTurnTool {
   const words = cause.length > FAILED_TURN_MAX_CHARS ? `${cause.slice(0, FAILED_TURN_MAX_CHARS - 1)}…` : cause;
   return {
@@ -49,6 +51,7 @@ export function failedTurnTool(
     ...(flags.place ? { place: flags.place } : {}),
     ...(flags.limitResetsAt ? { limitResetsAt: flags.limitResetsAt } : {}),
     ...(flags.text ? { nameCode: flags.text.key, ...(flags.text.params ? { nameParams: flags.text.params } : {}) } : {}),
+    ...(flags.errorCode ? { errorCode: flags.errorCode } : {}),
     ...(flags.partial ? { partial: true } : {}),
     ...(flags.notice ? { notice: true as const } : {}),
   };

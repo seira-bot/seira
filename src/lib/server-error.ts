@@ -13,7 +13,8 @@ function textParams(value: unknown): ServerTextParams | undefined {
   return params;
 }
 
-function withCode(text: string, code: unknown): string {
+/** `text` with a well-formed `SEI-` code after it, as every refusal and failed turn shows it; any other value adds nothing. */
+export function withCode(text: string, code: unknown): string {
   return typeof code === "string" && ERROR_CODE_FORMAT.test(code) && !text.includes(code) ? `${text} (${code})` : text;
 }
 

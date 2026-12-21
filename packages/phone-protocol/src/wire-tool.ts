@@ -13,6 +13,8 @@ export interface WireTool extends ServerToolText {
   place?: PlaceRow;
   /** error rows: epoch ms when the usage limit that stopped the turn resets. */
   limitResetsAt?: number;
+  /** error rows: the stable code of an engine or provider failure (`SEI-ENG-305`). */
+  errorCode?: string;
   /** notice rows: a @devs report as a prefilled GitHub issue form, which the client offers to open and the person submits there. */
   bugReportUrl?: string;
   /** A failed step on an MCP server, in the reader's language: which server, why, and what to do. */

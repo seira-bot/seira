@@ -8,6 +8,7 @@ description: Look up a SEI- error code to see which part of Seira refused, who c
 When the Seira server refuses or fails a request, its reply carries a code such as `SEI-AUTH-111` next to the message.
 The code stays the same in every language and in every release, so you can search for it here or quote it in a bug report.
 In a terminal, `seira explain SEI-AUTH-111` prints the same explanation, with no server running.
+When a turn fails because of its engine or AI provider, the chat shows a code such as `SEI-ENG-305` after the sentence.
 
 `SEI-<AREA>-<NNN>`: `AREA` is the part of Seira that refused, and the first digit of `NNN` says who can fix it.
 
@@ -318,6 +319,10 @@ Input or refusal. You see: Model IDs can be changed for added OpenAI-compatible 
 
 Input or refusal. You see: \{model\} is the default model. Choose another default model before removing it from this server.
 
+### SEI-ENG-114
+
+Input or refusal. You see: The AI provider refused the history of this thread, so running it again with the same history fails the same way. A new thread starts without that history.
+
 ### SEI-ENG-201
 
 Setup. You see: Save a Cloudflare Workers AI, Jev or OpenRouter key before turning on fast decisions.
@@ -346,6 +351,42 @@ Setup. You see: \{name\} is signed out.
 
 Setup. You see: Claude can't use Full access while Seira runs as the administrator account. Choose Ask for approval or Approve for me for this bot, or run Seira as a normal user.
 
+### SEI-ENG-208
+
+Setup. You see: The AI provider's account is out of credits. Add credits with the provider, then run it again.
+
+### SEI-ENG-209
+
+Setup. You see: The AI provider refused the turn because the input schema of one of this bot's tools is too large or in a form it does not accept, so nothing ran. Turn off the MCP server or app that tool comes from for this bot, or switch the bot to another AI.
+
+### SEI-ENG-210
+
+Setup. You see: The AI provider refused the turn because this model takes fewer tools than this bot offers, so nothing ran. Turn off some of this bot's apps or MCP servers, or switch the bot to another model.
+
+### SEI-ENG-211
+
+Setup. You see: The engine can't use this bot's model here, so choose another model for this bot.
+
+### SEI-ENG-212
+
+Setup. You see: The engine's program is not installed on the server. Install the engine, then run it again.
+
+### SEI-ENG-213
+
+Setup. You see: The engine refused the signed-in account or its key. Sign in to the engine again, or enter a working key.
+
+### SEI-ENG-214
+
+Setup. You see: The engine's account has no active subscription or plan for this. Check the plan with the provider.
+
+### SEI-ENG-215
+
+Setup. You see: The engine's account has no credit left for a pay-as-you-go model. Add credits with the provider, or choose a model the plan includes.
+
+### SEI-ENG-216
+
+Setup. You see: The engine's account reached a quota, or the provider does not serve this region. Check the account's plan and limits with the provider.
+
 ### SEI-ENG-301
 
 Outside service. You see: this provider account is being updated — try again shortly
@@ -353,6 +394,34 @@ Outside service. You see: this provider account is being updated — try again s
 ### SEI-ENG-302
 
 Outside service. You see: \{name\} didn't answer within \{seconds\} seconds.
+
+### SEI-ENG-303
+
+Outside service. You see: This AI account has reached its usage limit. Wait for it to reset, or switch this bot to another AI.
+
+### SEI-ENG-304
+
+Outside service. You see: The AI provider hit a rate limit. Wait a minute, then run it again.
+
+### SEI-ENG-305
+
+Outside service. You see: The AI provider is overloaded right now. This is usually temporary, so try again in a few minutes.
+
+### SEI-ENG-306
+
+Outside service. You see: The AI provider had a temporary server problem. Try again in a few minutes.
+
+### SEI-ENG-307
+
+Outside service. You see: The AI provider stopped with an error, and the row quotes its reason.
+
+### SEI-ENG-308
+
+Outside service. You see: The AI provider behind the engine is not answering. Wait, check its status page, and try again.
+
+### SEI-ENG-309
+
+Outside service. You see: The engine could not load its list of models from the provider. Wait, then try again.
 
 ## BOT: Bots, departments, bot defaults, presets and setup
 

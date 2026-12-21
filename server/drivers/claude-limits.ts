@@ -2,7 +2,7 @@ import type { ServerText } from "../../shared/server-text.ts";
 import { chatNotice, type ChatNoticeKey } from "../chat-notices.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { hostTimeZone } from "../turn-clock.ts";
-import { engineFailure, type EngineFailureKind } from "./engine-errors.ts";
+import { engineFailure, type EngineFailure, type EngineFailureKind } from "./engine-errors.ts";
 import { USAGE_LIMIT } from "./retry.ts";
 
 export interface ClaudeLimit {
@@ -146,7 +146,7 @@ export function claudeApiErrorMessage(frame: { error?: unknown; api_error_status
   return claudeApiError(frame, text).message;
 }
 
-export function claudeApiError(frame: { error?: unknown; api_error_status?: unknown }, text: string): { message: string; text?: ServerText } {
+export function claudeApiError(frame: { error?: unknown; api_error_status?: unknown }, text: string): EngineFailure {
   const said = text.trim();
   const kind = typeof frame.error === "string" && Object.hasOwn(CLAUDE_ERROR_KINDS, frame.error) ? CLAUDE_ERROR_KINDS[frame.error] : null;
   const status = typeof frame.api_error_status === "number" ? frame.api_error_status : undefined;

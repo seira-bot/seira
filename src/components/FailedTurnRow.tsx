@@ -12,6 +12,7 @@ import { macCuaPermissionMessage, missingMacCuaPermissions } from "@/lib/mac-cua
 import { PlaceNoteRow } from "./PlaceNoteRow";
 import { claudeUpdateTarget, failedTurnCause, failedTurnNotice, signedOutEngine } from "@/lib/failed-turn";
 import { plainErrorLine } from "@/lib/plain-error";
+import { withCode } from "@/lib/server-error";
 import { openPlaceAction, placeRowViewFor, usePlaceSeat, worksOnSimpleLabel } from "@/lib/place-view";
 import type { PlaceRow } from "../../shared/place-view";
 import { trialCreditKind, type TrialCreditRefusal } from "../../shared/trial-credit";
@@ -36,9 +37,12 @@ export function ErrorRow({
   action, control, review,
   setupInstance,
   claudeUpdateInstance,
+  errorCode,
 }: {
   message: string;
   headline?: string;
+  /** An engine or provider failure's `SEI-` code, shown after the headline. */
+  errorCode?: string;
   onRetry?: () => void;
   action?: { label: string; onClick: () => void } | null; /** a setting's own control that fixes this failure, below the row's action */ control?: ReactNode;
   /** a text button after the retry or action button */ review?: ReactNode;
@@ -61,7 +65,7 @@ export function ErrorRow({
       <div className="w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-[14px] text-danger">
         <div className="flex items-start gap-2">
           <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-          <span className="min-w-0 break-words">{headline}</span>
+          <span className="min-w-0 break-words">{withCode(headline, errorCode)}</span>
         </div>
         {headline !== message && <details className="mt-2 text-[12px] text-ink-secondary"><summary className="cursor-pointer">{macCuaReason ? t("computer.mac.permission.driverDetail") : t("chat.error.details")}</summary><p className="mt-1 break-words">{message}</p></details>}
         {macCuaReason &&
@@ -153,7 +157,7 @@ function FailedTurnBody({ tool, engine, onRetry, botId, threadId, messageAt, off
   if (credit) return <TrialCreditFailedRow kind={credit} onRetry={onRetry} />;
   const { cause, notice } = failedTurnNotice(tool);
   const reviewId = offer?.state === "offer" && offer.for === viewer ? offer.id : undefined;
-  if (tool.partial) return <PartlyDoneRow cause={notice ?? cause} onRetry={onRetry} review={reviewId && <ReviewReportButton offerId={reviewId} tone="warning" />} />;
+  if (tool.partial) return <PartlyDoneRow cause={withCode(notice ?? cause, tool.errorCode)} onRetry={onRetry} review={reviewId && <ReviewReportButton offerId={reviewId} tone="warning" />} />;
   if (past) return past;
   const signedOut = signedOutEngine(tool, engine);
   return (
@@ -165,6 +169,7 @@ function FailedTurnBody({ tool, engine, onRetry, botId, threadId, messageAt, off
       review={reviewId && <ReviewReportButton offerId={reviewId} tone="danger" />}
       setupInstance={tool.setup ? engine : undefined}
       claudeUpdateInstance={tool.claudeUpdate ? claudeUpdateTarget(engine) : undefined}
+      errorCode={tool.errorCode}
     />
   );
 }

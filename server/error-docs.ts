@@ -1,4 +1,4 @@
-import { ERROR_AREAS, ERROR_CLASSES, ERROR_CODE_BY_CHECK, ERROR_CODE_BY_KEY, RETIRED_ERROR_CODES, errorCodeParts, type ErrorArea, type ErrorCode } from "../shared/error-codes.ts";
+import { ERROR_AREAS, ERROR_CLASSES, ERROR_CODE_BY_CHECK, ERROR_CODE_BY_FAILURE, ERROR_CODE_BY_KEY, RETIRED_ERROR_CODES, errorCodeParts, type ErrorArea, type ErrorCode } from "../shared/error-codes.ts";
 import { USER_ERROR, type UserErrorKey } from "./user-errors.ts";
 
 interface DocEntry {
@@ -6,6 +6,8 @@ interface DocEntry {
   key?: string;
   /** The doctor check that reports it, as `seira doctor --host` or `--data` names it. */
   check?: { command: string; id: string };
+  /** An engine or provider failure (`engine.credits`), for a code with no `serverError.*` key. */
+  failure?: string;
   text: string;
   retired?: true;
 }
@@ -35,6 +37,7 @@ function entriesByArea(): Map<ErrorArea, DocEntry[]> {
   };
   for (const [key, code] of Object.entries(ERROR_CODE_BY_KEY)) add({ code, key, text: USER_ERROR[key as UserErrorKey] });
   for (const [name, { code, text }] of Object.entries(ERROR_CODE_BY_CHECK)) add({ code, check: doctorCheck(name), text });
+  for (const [failure, { code, text }] of Object.entries(ERROR_CODE_BY_FAILURE)) add({ code, failure, text });
   for (const [code, text] of Object.entries(RETIRED_ERROR_CODES)) add({ code: code as ErrorCode, text, retired: true });
   for (const list of byArea.values()) list.sort((a, b) => a.code.localeCompare(b.code));
   return byArea;
@@ -51,6 +54,7 @@ function areaPage(area: ErrorArea, entries: DocEntry[]): string {
       lines.push(entry.retired ? `Retired: Seira no longer sends this code. It meant: ${entry.text}` : `${entry.check ? "The doctor finds" : "You see"}: ${entry.text}`, "");
       if (entry.key) lines.push(`Language key: \`${entry.key}\``, "");
       if (entry.check) lines.push(checkLine(entry.check), "");
+      if (entry.failure) lines.push(`Failure: \`${entry.failure}\``, "");
     }
   }
   return `${lines.join("\n").trimEnd()}\n`;
@@ -66,7 +70,8 @@ function indexPage(byArea: Map<ErrorArea, DocEntry[]>): string {
     "`errorCode` field, next to the message. The code stays the same in every language and in every release, so you can",
     "search for it, quote it in a bug report, or look it up here. `seira explain SEI-AUTH-111` prints the same",
     "explanation without a server. `seira doctor --host` and `seira doctor --data` print the code of each check that fails",
-    "or warns.",
+    "or warns. When a chat's turn fails because of its engine or AI provider, the failed turn shows a code such as",
+    "`SEI-ENG-305` after its sentence.",
     "",
     "## Reading a code",
     "",
@@ -99,6 +104,9 @@ function indexPage(byArea: Map<ErrorArea, DocEntry[]>): string {
     "given to another key: when a key is removed, move its code to `RETIRED_ERROR_CODES` with the text it had. Then run",
     "`pnpm gen:error-docs`. A doctor check that can fail or warn has its code in `ERROR_CODE_BY_CHECK`, under the same",
     "rules.",
+    "",
+    "An engine or provider failure that ends a turn has no `serverError.*` key. Its code is in `ERROR_CODE_BY_FAILURE`,",
+    "keyed by `engine.<kind>` or `provider.<code>`, and the chat shows it after the failed turn's sentence.",
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -121,6 +129,7 @@ export function errorCodesSitePage(): string {
     "When the Seira server refuses or fails a request, its reply carries a code such as `SEI-AUTH-111` next to the message.",
     "The code stays the same in every language and in every release, so you can search for it here or quote it in a bug report.",
     "In a terminal, `seira explain SEI-AUTH-111` prints the same explanation, with no server running.",
+    "When a turn fails because of its engine or AI provider, the chat shows a code such as `SEI-ENG-305` after the sentence.",
     "",
     "`SEI-<AREA>-<NNN>`: `AREA` is the part of Seira that refused, and the first digit of `NNN` says who can fix it.",
     "",
@@ -153,6 +162,7 @@ export interface ErrorCodeExplanation {
   text: string;
   key?: string;
   check?: { command: string; id: string };
+  failure?: string;
   retired?: true;
   docs: string;
 }
@@ -174,6 +184,7 @@ export function explainErrorCode(input: string): ErrorCodeExplanation | undefine
     text: entry.text,
     ...(entry.key ? { key: entry.key } : {}),
     ...(entry.check ? { check: entry.check } : {}),
+    ...(entry.failure ? { failure: entry.failure } : {}),
     ...(entry.retired ? { retired: true as const } : {}),
     docs: `${ERROR_DOCS_URL}${parts.area.toLowerCase()}.md#${entry.code.toLowerCase()}`,
   };
