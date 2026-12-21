@@ -10,7 +10,8 @@ export async function explainCodeVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const human = [
     `${found.code}  ${found.area}: ${found.areaCovers}`,
     `${found.className}. ${found.whoActs}`,
-    found.retired ? `Retired: Seira no longer sends this code. It meant: ${found.text}` : `You see: ${found.text}`,
+    found.retired ? `Retired: Seira no longer sends this code. It meant: ${found.text}` : `${found.check ? "The doctor finds" : "You see"}: ${found.text}`,
+    ...(found.check ? [`Check: ${found.check.id} of ${found.check.command}`] : []),
     `More: ${found.docs}`,
   ];
   return { result: found, exitCode: EXIT.done, human };

@@ -4,6 +4,16 @@
 
 [All error codes](README.md)
 
+## 2xx: Setup
+
+The server's owner or admin: a setting, key, sign-in or permission is missing.
+
+### SEI-INST-201
+
+The doctor finds: A check of the Seira connector on this server fails or warns.
+
+Check: `connector` of `seira doctor --host`
+
 ## 3xx: Outside service
 
 Wait or check the service: a provider, download site or network did not answer as expected.
@@ -137,6 +147,12 @@ Language key: `serverError.install.existingDoesNotStart`
 You see: {name} was downloaded, but it doesn't start on this computer ({failure}). Nothing was installed.
 
 Language key: `serverError.install.downloadDoesNotStart`
+
+### SEI-INST-408
+
+The doctor finds: Docker or Podman is missing, not running, or out of this user's reach; the bots' box needs one of them.
+
+Check: `containers` of `seira doctor --host`
 
 ## 5xx: Fault in Seira
 

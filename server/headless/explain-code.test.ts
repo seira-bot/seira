@@ -26,6 +26,18 @@ describe("seira explain", () => {
     expect(JSON.parse(out.join(""))).toMatchObject({ code: "SEI-INST-403", area: "INST", className: "Host", key: "serverError.install.diskSpace" });
   });
 
+  it("explains the code of a doctor check, and names the check", async () => {
+    const { out, io } = capture();
+    expect(await runHeadless(["explain", "SEI-SYS-405"], { io, env: {} })).toBe(EXIT.done);
+    const text = out.join("\n");
+    expect(text).toContain("SEI-SYS-405  SYS: The Seira process");
+    expect(text).toContain("The doctor finds: Bot sandbox:");
+    expect(text).toContain("Check: userns of seira doctor --host");
+    const json = capture();
+    expect(await runHeadless(["explain", "SEI-FILE-406", "--json"], { io: json.io, env: {} })).toBe(EXIT.done);
+    expect(JSON.parse(json.out.join(""))).toMatchObject({ code: "SEI-FILE-406", className: "Host", check: { command: "seira doctor --data", id: "registry" } });
+  });
+
   it("refuses a code Seira never had, and a missing one, as usage errors", async () => {
     for (const argv of [["explain", "SEI-AUTH-199"], ["explain", "SEI-NOPE-101"], ["explain", "hello"], ["explain"]]) {
       const { io } = capture();

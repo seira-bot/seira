@@ -5,7 +5,8 @@
 When the Seira server refuses or fails a request, its reply carries a code such as `SEI-AUTH-104` in the
 `errorCode` field, next to the message. The code stays the same in every language and in every release, so you can
 search for it, quote it in a bug report, or look it up here. `seira explain SEI-AUTH-111` prints the same
-explanation without a server.
+explanation without a server. `seira doctor --host` and `seira doctor --data` print the code of each check that fails
+or warns.
 
 ## Reading a code
 
@@ -24,19 +25,19 @@ explanation without a server.
 | Area | Covers | Codes |
 |---|---|---|
 | [AUTH](auth.md) | Sign-in, pairing codes, email codes, passkeys and sessions | 29 |
-| [NET](net.md) | Reaching the server: address, tunnel, proxy, domain, TLS and requests | 1 |
-| [INST](inst.md) | Installing and updating engines and other programs | 23 |
+| [NET](net.md) | Reaching the server: address, tunnel, proxy, domain, TLS and requests | 3 |
+| [INST](inst.md) | Installing and updating engines and other programs | 25 |
 | [ENG](eng.md) | Engines and AI providers: models, accounts, keys and limits | 22 |
 | [BOT](bot.md) | Bots, departments, bot defaults, presets and setup | 45 |
 | [CHAT](chat.md) | Chats, rooms, turns, questions, approvals, routines and the inbox | 36 |
 | [TOOL](tool.md) | MCP servers, connectors, the browser and computer use | 11 |
-| [FILE](file.md) | Files, attachments, pages, backups and the data folder | 9 |
+| [FILE](file.md) | Files, attachments, pages, backups and the data folder | 18 |
 | [SEC](sec.md) | Secrets, credentials and mailboxes | 25 |
 | [TEAM](team.md) | People, teams, sharing and who bots report to | 24 |
 | [PHONE](phone.md) | The phone app and paired phones | 3 |
 | [VOICE](voice.md) | Voice and speech providers | 5 |
 | [PLAN](plan.md) | Premium keys, Seira Cloud and plan limits | 5 |
-| [SYS](sys.md) | The Seira process and the computer it runs on | 1 |
+| [SYS](sys.md) | The Seira process and the computer it runs on | 12 |
 
 ## Reporting a 5xx code
 
@@ -49,4 +50,5 @@ Every `serverError.*` key in `server/user-errors.ts` has a code in `ERROR_CODE_B
 and the type check fails until it does. Pick the area of the feature that refuses, and the class of the person who
 can fix it, then take the next free number in that area and class. A code never changes meaning and is never
 given to another key: when a key is removed, move its code to `RETIRED_ERROR_CODES` with the text it had. Then run
-`pnpm gen:error-docs`.
+`pnpm gen:error-docs`. A doctor check that can fail or warn has its code in `ERROR_CODE_BY_CHECK`, under the same
+rules.

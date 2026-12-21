@@ -4,6 +4,16 @@
 
 [All error codes](README.md)
 
+## 2xx: Setup
+
+The server's owner or admin: a setting, key, sign-in or permission is missing.
+
+### SEI-SYS-201
+
+The doctor finds: The server runs as root, and Claude Code refuses Full access for a root process.
+
+Check: `user` of `seira doctor --host`
+
 ## 4xx: Host
 
 The admin, on the machine: disk, folders, memory, permissions or a program on the host.
@@ -13,3 +23,63 @@ The admin, on the machine: disk, folders, memory, permissions or a program on th
 You see: This task did not start because there is not enough memory on this computer. Free some memory or stop another task, then retry. Nothing was sent to the AI.
 
 Language key: `serverError.memory.waitGaveUpComputer`
+
+### SEI-SYS-402
+
+The doctor finds: doctor --host ran on macOS or Windows; it checks the Linux server that will host Seira.
+
+Check: `platform` of `seira doctor --host`
+
+### SEI-SYS-403
+
+The doctor finds: The server's Linux is not one Seira is tested on (Ubuntu 24.04 or 22.04, or Debian 12).
+
+Check: `system` of `seira doctor --host`
+
+### SEI-SYS-404
+
+The doctor finds: The processor is not x86_64: Seira's images are built for x86_64 and arm64, and a self-hosted Team server runs on x86_64 only.
+
+Check: `arch` of `seira doctor --host`
+
+### SEI-SYS-405
+
+The doctor finds: Bot sandbox: the kernel, AppArmor or a kernel setting does not allow unprivileged user namespaces.
+
+Check: `userns` of `seira doctor --host`
+
+### SEI-SYS-406
+
+The doctor finds: Bot sandbox: the kernel has no seccomp.
+
+Check: `seccomp` of `seira doctor --host`
+
+### SEI-SYS-407
+
+The doctor finds: Only cgroup v1 is mounted; the bots' box needs cgroup v2.
+
+Check: `cgroup` of `seira doctor --host`
+
+### SEI-SYS-408
+
+The doctor finds: The disk of the data folder has too little free space (the server needs 10 GB, a Team server 100 GB), or it could not be read.
+
+Check: `disk` of `seira doctor --host`
+
+### SEI-SYS-409
+
+The doctor finds: The data folder is not on an encrypted disk, or the doctor could not tell.
+
+Check: `encryption` of `seira doctor --host`
+
+### SEI-SYS-410
+
+The doctor finds: Too little memory or too few CPUs: the server needs 2 GB, a Team server 4 CPUs and 8 GB.
+
+Check: `size` of `seira doctor --host`
+
+### SEI-SYS-411
+
+The doctor finds: The clock is off network time or not kept synchronised; signed requests allow 300 seconds.
+
+Check: `clock` of `seira doctor --host`

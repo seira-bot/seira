@@ -146,7 +146,25 @@ Fault in Seira. You see: Could not finish signing you in. Try again in a moment.
 
 Outside service. You see: The request took too long. Check the connection and try again.
 
+### SEI-NET-401
+
+Host. The doctor finds: Another program holds the server's port.
+
+Check: `port` of `seira doctor --host`
+
+### SEI-NET-402
+
+Host. The doctor finds: Ports 80 and 443 are in use; serving on your own domain (--domain) needs them.
+
+Check: `web-ports` of `seira doctor --host`
+
 ## INST: Installing and updating engines and other programs
+
+### SEI-INST-201
+
+Setup. The doctor finds: A check of the Seira connector on this server fails or warns.
+
+Check: `connector` of `seira doctor --host`
 
 ### SEI-INST-301
 
@@ -231,6 +249,12 @@ Host. You see: \{name\} is installed, but it doesn't start on this computer (\{f
 ### SEI-INST-407
 
 Host. You see: \{name\} was downloaded, but it doesn't start on this computer (\{failure\}). Nothing was installed.
+
+### SEI-INST-408
+
+Host. The doctor finds: Docker or Podman is missing, not running, or out of this user's reach; the bots' box needs one of them.
+
+Check: `containers` of `seira doctor --host`
 
 ### SEI-INST-501
 
@@ -742,6 +766,60 @@ Host. You see: This app's page is not stored on this computer.
 
 Host. You see: Cannot back up a symbolic link to the folder that contains it: \{path\}
 
+### SEI-FILE-403
+
+Host. The doctor finds: The data was written by a newer Seira, or data-format.json cannot be read.
+
+Check: `data-format` of `seira doctor --data`
+
+### SEI-FILE-404
+
+Host. The doctor finds: The data folder's lease was left by a process that stopped, names another machine, or cannot be read.
+
+Check: `lease` of `seira doctor --data`
+
+### SEI-FILE-405
+
+Host. The doctor finds: The data folder or a folder in it is missing, is a file, or this user cannot write to it.
+
+Check: `folders` of `seira doctor --data`
+
+### SEI-FILE-406
+
+Host. The doctor finds: bots.json or groups.json is damaged, or this user cannot read it.
+
+Check: `registry` of `seira doctor --data`
+
+### SEI-FILE-407
+
+Host. The doctor finds: Temp files are left from saves that did not finish.
+
+Check: `temp-files` of `seira doctor --data`
+
+### SEI-FILE-408
+
+Host. The doctor finds: Engine-run records are left without the server that started them.
+
+Check: `engine-runs` of `seira doctor --data`
+
+### SEI-FILE-409
+
+Host. The doctor finds: messages.db is damaged, could not be checked, or has a large write-ahead log.
+
+Check: `messages-db` of `seira doctor --data`
+
+### SEI-FILE-410
+
+Host. The doctor finds: Other users can read private files in the data folder.
+
+Check: `secret-modes` of `seira doctor --data`
+
+### SEI-FILE-411
+
+Host. The doctor finds: config.json cannot be read or understood.
+
+Check: `settings-file` of `seira doctor --data`
+
 ## SEC: Secrets, credentials and mailboxes
 
 ### SEI-SEC-101
@@ -1002,6 +1080,72 @@ Setup. You see: This server's Premium key is part of its setup, so it can't be c
 
 ## SYS: The Seira process and the computer it runs on
 
+### SEI-SYS-201
+
+Setup. The doctor finds: The server runs as root, and Claude Code refuses Full access for a root process.
+
+Check: `user` of `seira doctor --host`
+
 ### SEI-SYS-401
 
 Host. You see: This task did not start because there is not enough memory on this computer. Free some memory or stop another task, then retry. Nothing was sent to the AI.
+
+### SEI-SYS-402
+
+Host. The doctor finds: doctor --host ran on macOS or Windows; it checks the Linux server that will host Seira.
+
+Check: `platform` of `seira doctor --host`
+
+### SEI-SYS-403
+
+Host. The doctor finds: The server's Linux is not one Seira is tested on (Ubuntu 24.04 or 22.04, or Debian 12).
+
+Check: `system` of `seira doctor --host`
+
+### SEI-SYS-404
+
+Host. The doctor finds: The processor is not x86_64: Seira's images are built for x86_64 and arm64, and a self-hosted Team server runs on x86_64 only.
+
+Check: `arch` of `seira doctor --host`
+
+### SEI-SYS-405
+
+Host. The doctor finds: Bot sandbox: the kernel, AppArmor or a kernel setting does not allow unprivileged user namespaces.
+
+Check: `userns` of `seira doctor --host`
+
+### SEI-SYS-406
+
+Host. The doctor finds: Bot sandbox: the kernel has no seccomp.
+
+Check: `seccomp` of `seira doctor --host`
+
+### SEI-SYS-407
+
+Host. The doctor finds: Only cgroup v1 is mounted; the bots' box needs cgroup v2.
+
+Check: `cgroup` of `seira doctor --host`
+
+### SEI-SYS-408
+
+Host. The doctor finds: The disk of the data folder has too little free space (the server needs 10 GB, a Team server 100 GB), or it could not be read.
+
+Check: `disk` of `seira doctor --host`
+
+### SEI-SYS-409
+
+Host. The doctor finds: The data folder is not on an encrypted disk, or the doctor could not tell.
+
+Check: `encryption` of `seira doctor --host`
+
+### SEI-SYS-410
+
+Host. The doctor finds: Too little memory or too few CPUs: the server needs 2 GB, a Team server 4 CPUs and 8 GB.
+
+Check: `size` of `seira doctor --host`
+
+### SEI-SYS-411
+
+Host. The doctor finds: The clock is off network time or not kept synchronised; signed requests allow 300 seconds.
+
+Check: `clock` of `seira doctor --host`
