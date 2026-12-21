@@ -37,6 +37,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["settingsChatPreview"],
   },
   {
+    id: "suggested-next-message",
+    name: "Suggested next message",
+    place: "The chat box of a bot's own chat, in grey while the box is empty, after the bot answers",
+    does: "A guess at what you might say next, from the bot or from Claude Code. Tab or → puts it in the box and Tab again shows the next one; edit it, then send. It is never sent for you, and typing hides it.",
+  },
+  {
     id: "panel-mode",
     name: "Panel mode",
     place: "Settings → Appearance → View",

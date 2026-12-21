@@ -27149,6 +27149,8 @@
       "settings.glanceSwitch.subtitle": "849a1f2df0ced143f93470168a3a117cc9d46d3c7fd38dc7c16fe637e994ee1f"
     },
     "pt-br": {
+      "shortcuts.use-suggestion": "33c6485e700f41e356524a9a8dd7773a597540a0e0645d15c6ac4d2eaea70bd1",
+      "onboarding.spot.suggestion": "f7d62bad09bf025b284a96ed95807f651b6f80cdb77fcd687feaa8ba905ebab1",
       "composer.suggestion.placeholder": "000d4025bf3a4ae682e4874a64c4ef8d8124c24e7dc1422e41d8b0f510c48fe3",
       "composer.mention.roomTeamOne": "aa676b8f86231c7cb9b04aeb6fa82f0751984d948d401820cb30e17f09e0bd4c",
       "composer.mention.roomTeamMany": "a420b3e790254c9e45d6cb38db7b317a1b78e172aeffb4ac6267732c1f01fdbc",

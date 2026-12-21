@@ -1,12 +1,14 @@
-export type SpotlightId = "spot.composer" | "spot.model" | "spot.approval" | "spot.connector";
+export type SpotlightId = "spot.composer" | "spot.model" | "spot.approval" | "spot.connector" | "spot.suggestion";
 
-export const SPOTLIGHTS: SpotlightId[] = ["spot.composer", "spot.model", "spot.approval", "spot.connector"];
+export const SPOTLIGHTS: SpotlightId[] = ["spot.composer", "spot.model", "spot.approval", "spot.connector", "spot.suggestion"];
 
 export interface ChatObservation {
   replyStarted: boolean;
   replyFinished: boolean;
   approvalVisible: boolean;
   connectorVisible: boolean;
+  /** The empty chat box shows a suggested next message. */
+  suggestionVisible: boolean;
 }
 
 export function nextSpotlight(
@@ -18,6 +20,7 @@ export function nextSpotlight(
   const unseen = (id: SpotlightId) => !seen.includes(id);
   if (observation.approvalVisible && unseen("spot.approval")) return "spot.approval";
   if (observation.connectorVisible && unseen("spot.connector")) return "spot.connector";
+  if (observation.suggestionVisible && unseen("spot.suggestion")) return "spot.suggestion";
   if ((observation.replyStarted || observation.replyFinished) && unseen("spot.composer")) return "spot.composer";
   if (observation.replyFinished && !unseen("spot.composer") && unseen("spot.model")) return "spot.model";
   return null;
@@ -26,12 +29,14 @@ export function nextSpotlight(
 export function cardAnswered(active: SpotlightId, observation: ChatObservation): boolean {
   if (active === "spot.approval") return !observation.approvalVisible;
   if (active === "spot.connector") return !observation.connectorVisible;
+  if (active === "spot.suggestion") return !observation.suggestionVisible;
   return false;
 }
 
 export function anchorFor(id: SpotlightId): string {
   switch (id) {
     case "spot.composer":
+    case "spot.suggestion":
       return "composer";
     case "spot.model":
       return "model";
@@ -43,7 +48,7 @@ export function anchorFor(id: SpotlightId): string {
 }
 
 export function placementFor(id: SpotlightId): "above" | "below" {
-  return id === "spot.composer" ? "above" : "below";
+  return id === "spot.composer" || id === "spot.suggestion" ? "above" : "below";
 }
 
 export function tourComplete(seen: readonly string[]): boolean {

@@ -161,6 +161,12 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         winKeys: ["↑"],
       },
       {
+        id: "use-suggestion",
+        description: "Use the suggested next message; press again for the next one (when composer is empty)",
+        macKeys: ["Tab"],
+        winKeys: ["Tab"],
+      },
+      {
         id: "close-panel",
         description: "Close active drawer, modal, or find bar",
         macKeys: ["Esc"],
