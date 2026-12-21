@@ -72,6 +72,7 @@ a hand edit races the next save.
 | Which folders a bot or a department may use, read-only or Can change | `folder-access.md` |
 | Browser and computer control | `computer-use-integration.md`, `browser-packaging.md` |
 | Voice, images, meeting notes | `voice-mode.md`, `image-generation.md`, `meeting-notes.md` |
+| Estates (formerly Published apps): the sites, apps and pages bots put online | `verification/published-apps.md`, `verification/included-hosting.md`, and `apps/docs/content/docs/features/estates.mdx` |
 
 ## Rules that hold everywhere
 

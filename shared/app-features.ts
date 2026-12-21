@@ -430,9 +430,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "pages-apps",
-    name: "Pages and apps",
-    place: "Published apps in the sidebar",
-    does: "A page or a small app that a bot made and put online at a link. Publishing needs the person's request. Hosting of apps is part of a Cloud plan.",
+    name: "Estates (pages and apps)",
+    place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
+    does: "A page or a small app that a bot made and put online at a link. Every one lands on the Estates page with its link, who can open it, a preview and Delete. Publishing needs the person's request. Hosting of apps is part of a Cloud plan.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
   },
   {
