@@ -46,7 +46,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "panel-mode",
     name: "Panel mode",
     place: "Settings → Appearance → View",
-    does: "Three panes: departments with rooms and bots and their status, the chosen bot or room's threads in Pinned, Needs you, In progress and Recent sections, and the chat. A click on a bot or room opens your last thread there.",
+    does: "Panes: places; the bot or room's threads in Pinned, Needs you, In progress and Recent; the chat in flat rows, one tools line per turn and Needs-you cards; a side pane with Screen, Files, Details (Last turn) and Run log (View trace).",
     releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections"],
   },
   {

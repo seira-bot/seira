@@ -14,7 +14,7 @@ import { ELEVATED_CARD, ELEVATED_FLOAT } from "./elevated";
 import { uploadDraftImage } from "@/lib/composer-uploads";
 import { intakeFilesWithNotice } from "@/lib/attach-notice";
 import { activeLocale, t } from "@/lib/i18n";
-import { useAdvancedMode } from "@/lib/interface-mode";
+import { useAdvancedMode } from "@/lib/interface-mode"; import { usePanelLayout } from "@/lib/panel-layout";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
 import { runComposerFormat } from "@/lib/composer-format";
 import { alternateSend, alternateSendLabel, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
@@ -73,7 +73,7 @@ import {
 import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer } from "@/lib/group-routing";
 import { composerPlaceholder, QUIET_CALL, sendLabels, SIMPLE_CARD_ONE_LINE, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSlot, type SlotState } from "./ComposerSlot"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
 import { ConnectedInstallLine } from "./ConnectedInstallLine";
-import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
+import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval"; import { PanelNeedsYou } from "./panel/PanelNeedsYou";
 import { CallButton } from "./CallView";
 import { GroupCallButton } from "./GroupCallView";
 import { ApprovalChip, AttachButton, ComposerPlusMenu, GoalToggle, TeachTaskButton, WhiteboardButton } from "./ComposerPlusMenu";
@@ -140,7 +140,8 @@ export function Composer({
   const locked = setupLocked || Boolean(bot?.awaitingThreadSnapshot);
   const state = useStoreSelector((s) => ({ instances: s.instances, config: s.config, queued: s.pendingQueued[group?.threadId ?? bot?.threadId ?? ""] }), sameFields), dispatch = useStoreDispatch(), store = useStoreRef(), bots = useStoreSelector((s) => s.bots, sameDrawnBots);
   const { threads, currentBotId } = useThreadRefs();
-  const advanced = useAdvancedMode();
+  // Panel's chat takes Simple's composer, with the model picker inside and no context chip.
+  const panelChat = usePanelLayout(), advanced = useAdvancedMode() && !panelChat;
   // On a phone the composer is a dock: a round + (attach and every other tool), then one pill with the field, the mic and the voice button.
   const phoneLayout = useMediaQuery(PHONE_LAYOUT), oneRowPane = useContext(OneRowComposer);
   const singleRow = phoneLayout || oneRowPane;
@@ -788,7 +789,7 @@ export function Composer({
           everyoneCount={mentionEveryoneCount} onPick={pickMention} onHighlight={setHighlight} />
         <EmojiMenu {...emoji.menu} />
         {approval && (
-          <div className={cn("mb-2 overflow-hidden rounded-[18px]", advanced ? ELEVATED_FLOAT : ELEVATED_CARD)}>
+          <div className={cn("mb-2 overflow-hidden rounded-[18px]", panelChat ? "bg-app" : advanced ? ELEVATED_FLOAT : ELEVATED_CARD)}><PanelNeedsYou kind="approval" active>
             <PendingApprovalPanel
               key={approval.requestId}
               pending={approval}
@@ -799,7 +800,7 @@ export function Composer({
               locale={activeLocale()}
               actions={<PendingApprovalActions part="primary" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
               more={approval.message.inbox ? undefined : <PendingApprovalActions part="more" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
-            />
+            /></PanelNeedsYou>
           </div>
         )}
         <PointedChips threadId={threadId} />{!group && bot && <SetupRequestChip bot={bot} threadId={threadId} />}
@@ -978,7 +979,7 @@ export function Composer({
           {card && leading}
           <div data-composer-actions className={cn("flex items-center gap-1", card && "col-start-2")}>
             {!stopInSlot && stopControl}
-            {!locked && <ComposerContextMenu bot={bot} group={group} members={members} chip={advanced && card} className={advanced && card ? undefined : cn("size-8", singleRow ? "text-ink-secondary hover:bg-raised hover:text-ink" : SIMPLE_CONTROL)} />}
+            {!locked && !panelChat && <ComposerContextMenu bot={bot} group={group} members={members} chip={advanced && card} className={advanced && card ? undefined : cn("size-8", singleRow ? "text-ink-secondary hover:bg-raised hover:text-ink" : SIMPLE_CONTROL)} />}
             {micControl}
             {singleRow ? <>{callControl}{sendControl}</> : <>
               {slotState !== "voice" && callControl}
