@@ -36,9 +36,14 @@ const THREADS_NOTE = "[Threads in this room, one line for each thread that has r
 
 /** True when a message belongs to a turn's scope: a thread turn reads the parent and its replies, a room turn reads the
  * lines that are not in a thread. Used for the inputs that sit next to the transcript (held messages, attachments). */
-export function inScope(message: Pick<Message, "id" | "threadRootId">, scope: RoomScope | undefined): boolean {
+export function inScope(message: Pick<Message, "id" | "threadRootId" | "alsoInRoom">, scope: RoomScope | undefined): boolean {
   if (!scope) return true;
-  return scope.threadRootId === undefined ? message.threadRootId === undefined : message.id === scope.threadRootId || message.threadRootId === scope.threadRootId;
+  return scope.threadRootId === undefined ? inRoom(message) : message.id === scope.threadRootId || message.threadRootId === scope.threadRootId;
+}
+
+/** A line the room itself shows: one outside every thread, or a thread reply the person also sent to the room. */
+export function inRoom(message: Pick<Message, "threadRootId" | "alsoInRoom">): boolean {
+  return message.threadRootId === undefined || message.alsoInRoom === true;
 }
 
 /** The messages a turn in this scope may read, in log order: a thread turn reads the room before the parent plus the
@@ -47,9 +52,9 @@ export function inScope(message: Pick<Message, "id" | "threadRootId">, scope: Ro
 export function scopedMessages(messages: readonly Message[], scope: RoomScope | undefined): Message[] {
   if (!scope) return [...messages];
   const rootId = scope.threadRootId;
-  if (rootId === undefined) return messages.filter((m) => m.threadRootId === undefined);
+  if (rootId === undefined) return messages.filter(inRoom);
   const rootAt = messages.findIndex((m) => m.id === rootId);
-  return messages.filter((m, index) => m.id === rootId || m.threadRootId === rootId || (m.threadRootId === undefined && index < rootAt));
+  return messages.filter((m, index) => m.id === rootId || m.threadRootId === rootId || (inRoom(m) && index < rootAt));
 }
 
 /** The newest person text line a turn in this scope may read, or undefined. Every input that sits next to the transcript
@@ -106,8 +111,8 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
     const rootId = scope?.threadRootId;
     const rootAt = rootId === undefined ? undefined : position.get(rootId) ?? -1;
     const inThread = (m: Message) => m.id === rootId || m.threadRootId === rootId;
-    const beforeRoot = (m: Message) => m.threadRootId === undefined && rootAt !== undefined && (position.get(m.id) ?? Infinity) < rootAt;
-    const roomLines = scope ? readable.filter((m) => m.threadRootId === undefined) : readable;
+    const beforeRoot = (m: Message) => inRoom(m) && rootAt !== undefined && (position.get(m.id) ?? Infinity) < rootAt;
+    const roomLines = scope ? readable.filter(inRoom) : readable;
     const threadLines = rootId !== undefined ? readable.filter(inThread) : [];
     const roomBefore = rootId !== undefined ? roomLines.filter(beforeRoot) : roomLines;
     const roomBeforeIds = new Set(roomBefore.map((m) => m.id));
@@ -165,7 +170,7 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
       text: rootId !== undefined ? [...texts.slice(0, split), THREAD_NOTE, ...texts.slice(split)].join("\n") : texts.join("\n"),
       lines: shown.map((m, index) => ({ id: m.id, text: texts[index]! })),
       order: context.map((m) => m.id),
-      readable: (scope ? readable.filter((m) => (rootId !== undefined ? inThread(m) || roomBeforeIds.has(m.id) : m.threadRootId === undefined)) : readable).map((m) => m.id),
+      readable: (scope ? readable.filter((m) => (rootId !== undefined ? inThread(m) || roomBeforeIds.has(m.id) : inRoom(m))) : readable).map((m) => m.id),
       threads: summaries.length ? [THREADS_NOTE, ...summaries].join("\n") : "",
     };
   }

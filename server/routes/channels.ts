@@ -107,7 +107,7 @@ export interface ChannelRouteDeps {
     sendId: string | undefined,
     channelMode: "chat" | "goal",
     queueId: undefined,
-    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; threadRootId?: string; mentions?: string[]; pointed?: RoomPick },
+    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; threadRootId?: string; alsoInRoom?: boolean; mentions?: string[]; pointed?: RoomPick },
   ): Message;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   cancelGroupTurnOperations(groupId: string, threadId: string): void;
@@ -434,6 +434,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const sendId = parseSendId(body.sendId);
       const replyTo = resolveReplyTarget(threadId, body.replyToId);
       const threadRootId = threadRootFor(store.messagesFor(threadId), body.threadRootId, replyTo);
+      if (body.alsoInRoom !== undefined && typeof body.alsoInRoom !== "boolean") return json(res, 400, { error: "alsoInRoom must be true or false" });
+      const alsoInRoom = body.alsoInRoom === true && threadRootId !== undefined ? true : undefined;
       // A bot's shell is a loopback caller too: with no paired session and no browser origin the message
       // is stamped, not trusted as typed (readers, posting budget and transcript see the stamp), and logged.
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
@@ -496,7 +498,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           if (decision.action === "queue") {
             const queued = queueChannelMessage(current.id, threadId, text, {
               replyToId: replyTo?.id,
-              threadRootId,
+              threadRootId, alsoInRoom,
               sendId,
               mode: channelMode,
               via,
@@ -507,7 +509,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             });
             return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
           }
-          const message = startGroupTurn(current.id, text, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions, threadRootId, ...(pick ? { pointed: pick } : {}) });
+          const message = startGroupTurn(current.id, text, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions, threadRootId, alsoInRoom, ...(pick ? { pointed: pick } : {}) });
           return { ok: true as const, threadId, message };
         },
       );

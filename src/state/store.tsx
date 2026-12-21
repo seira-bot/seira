@@ -117,7 +117,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "taskSuggestions" | "suggestedReplies" | "settingsCard" | "uiPlace" | "themeCard" | "whiteboardCard" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "bugOffer" | "engineCompaction" | "stoppedBy" | "teamAsk" | "teamRequest" | "teamSuggestion" | "teamIntro" | "handoff" | "fromTodo" | "todoBatch" | "threadRootId" | "replyCount"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "taskSuggestions" | "suggestedReplies" | "settingsCard" | "uiPlace" | "themeCard" | "whiteboardCard" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "bugOffer" | "engineCompaction" | "stoppedBy" | "teamAsk" | "teamRequest" | "teamSuggestion" | "teamIntro" | "handoff" | "fromTodo" | "todoBatch" | "threadRootId" | "alsoInRoom" | "replyCount"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app";
@@ -553,7 +553,7 @@ export interface AppState {
   signInFocus: { botId: string; messageId: string; url: string; site: string; place: import("../../shared/wire").Surface; requestId: number; consumed: boolean } | null;
   dataView: import("@/lib/composer-attachments").DataViewContext | null;
   focusMessage: { threadId: string; messageId: string; matchText?: string; nonce: number; consumed: boolean } | null;
-  roomThreadRoot: { threadId: string; rootId: string } | null;
+  roomThreadRoot: { threadId: string; rootId: string; focusRequest?: number } | null;
   unreadDivider: UnreadDivider | null;
   connected: boolean;
   hydrated?: true;
@@ -631,7 +631,7 @@ export type Action =
       groupId: string;
       text: string;
       sendId?: string;
-      replyToId?: string; threadRootId?: string;
+      replyToId?: string; threadRootId?: string; alsoInRoom?: boolean;
       threadId?: string;
       mode?: "chat" | "goal"; mentions?: string[]; pointed?: import("../../shared/app-frame/point").PointedElement[];
       onError?: () => void;
@@ -747,7 +747,7 @@ export type Action =
   | { type: "toggleActivity"; open?: boolean }
   | { type: "focusMessage"; threadId: string; messageId: string; matchText?: string }
   | { type: "focusMessageConsumed"; nonce: number }
-  | { type: "selectRoomThreadRoot"; threadId: string; rootId: string | null }
+  | { type: "selectRoomThreadRoot"; threadId: string; rootId: string | null; focusRequest?: number }
   | { type: "unreadDividerDone"; threadId: string }
   | { type: "toggleAppSettings"; open?: boolean; section?: AppSettingsSection; anchor?: string; cloudLink?: boolean; phonePairing?: boolean }
   | { type: "toggleShortcuts"; open?: boolean }
@@ -1412,7 +1412,7 @@ export function reducer(state: AppState, action: Action): AppState {
         },
       };
     case "selectRoomThreadRoot":
-      return { ...state, roomThreadRoot: action.rootId ? { threadId: action.threadId, rootId: action.rootId } : null };
+      return { ...state, roomThreadRoot: action.rootId ? { threadId: action.threadId, rootId: action.rootId, ...(action.focusRequest ? { focusRequest: action.focusRequest } : {}) } : null };
     case "focusMessageConsumed":
       if (!state.focusMessage || state.focusMessage.nonce !== action.nonce) return state;
       return { ...state, focusMessage: { ...state.focusMessage, consumed: true } };
@@ -1780,7 +1780,7 @@ export function reducer(state: AppState, action: Action): AppState {
         null,
         action.mode ?? "chat",
       );
-      if (action.threadRootId) message.threadRootId = action.threadRootId;
+      if (action.threadRootId) { message.threadRootId = action.threadRootId; if (action.alsoInRoom) message.alsoInRoom = true; }
       message.optimisticThreadOrderAt = group.tasks?.find((task) => task.threadId === threadId)?.lastThreadOrderAt;
       const stamped = bumpThreadUpdatedAt(withPanel, threadId, message.at, threadId === group.threadId);
       if (threadId !== group.threadId) return stamped;
@@ -2618,7 +2618,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
                 replyToId: action.replyToId,
                 threadId,
                 sendId,
-                mode: action.mode ?? "chat", ...(action.threadRootId ? { threadRootId: action.threadRootId } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}),
+                mode: action.mode ?? "chat", ...(action.threadRootId ? { threadRootId: action.threadRootId, ...(action.alsoInRoom ? { alsoInRoom: true } : {}) } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}),
               }),
             }), arrived))
             .then((sent) => {

@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import type { Group, Message } from "@/state/store";
+import type { Action, Group, Message } from "@/state/store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -34,14 +34,16 @@ const { StoreProvider, useStore } = await import("@/state/store");
 const { RoomThreadPill } = await import("./RoomThreadPill");
 const { RoomThreadPanel } = await import("./RoomThreadPanel");
 
+let storeDispatch: ((action: Action) => void) | undefined;
 function Room() {
   const { state, dispatch } = useStore();
+  storeDispatch = dispatch;
   const group = state.groups.find((candidate) => candidate.id === "room");
   if (!group) return null;
   const open = state.roomThreadRoot?.threadId === group.threadId ? state.roomThreadRoot.rootId : null;
   return createElement("div", null,
     createElement(RoomThreadPill, { threadId: group.threadId, message: group.messages[0]!, dispatch }),
-    open && createElement(RoomThreadPanel, { group, rootId: open, dispatch }));
+    open && createElement(RoomThreadPanel, { group, rootId: open, focusRequest: state.roomThreadRoot?.focusRequest, dispatch }));
 }
 
 let host: HTMLDivElement;
@@ -122,4 +124,34 @@ it("closes with Escape and with the close button", async () => {
   expect(panel()).not.toBeNull();
   await act(async () => { host.querySelector<HTMLButtonElement>("[data-room-thread-close]")!.click(); });
   expect(panel()).toBeNull();
+});
+
+it("keeps Also send to group chat off by default, and sends one reply that is also in the room when it is on", async () => {
+  await openThread();
+  const also = () => host.querySelector<HTMLInputElement>("[data-room-thread-also-room]")!;
+  expect(also().checked).toBe(false);
+  expect(also().closest("label")?.textContent).toBe("Also send to group chat");
+  posted.length = 0;
+  await act(async () => { also().click(); });
+  await type("For everyone");
+  await act(async () => { host.querySelector<HTMLButtonElement>("[data-room-thread-send]")!.click(); });
+  expect(lines().at(-1)).toMatch(/^optimistic-/);
+  await settle();
+  expect(posted).toEqual([expect.objectContaining({ text: "For everyone", threadRootId: "root", alsoInRoom: true })]);
+  expect(also().checked).toBe(false);
+  await type("Thread only");
+  await act(async () => { host.querySelector<HTMLButtonElement>("[data-room-thread-send]")!.click(); });
+  await settle();
+  expect(posted[1]).toMatchObject({ text: "Thread only", threadRootId: "root" });
+  expect(posted[1]).not.toHaveProperty("alsoInRoom");
+});
+
+it("puts the cursor back in the reply box when Reply in thread asks again for the open thread", async () => {
+  const { replyInThread } = await import("./RoomThreadPanel");
+  host.querySelector<HTMLButtonElement>("[data-room-thread-close]")?.focus();
+  expect(document.activeElement).not.toBe(host.querySelector("[data-room-thread-box]"));
+  await act(async () => { replyInThread(storeDispatch!, "room-thread", { id: "root" }); });
+  expect(document.activeElement).toBe(host.querySelector("[data-room-thread-box]"));
+  await act(async () => { replyInThread(storeDispatch!, "room-thread", { id: "r1", threadRootId: "root" }); });
+  expect(panel()?.getAttribute("data-room-thread-panel")).toBe("root");
 });

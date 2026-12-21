@@ -104,7 +104,7 @@ import {
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { useMentionTools } from "@/lib/use-mention-tools";
-import { randomUuid } from "@/lib/random-uuid"; import { useGhostSuggestion } from "@/lib/ghost-suggestion";
+import { randomUuid } from "@/lib/random-uuid"; import { useGhostSuggestion } from "@/lib/ghost-suggestion"; import { replyThreadRoot } from "./RoomThreadPill";
 
 const supportsAgents = (instances: InstanceInfo[], candidate?: Bot) =>
   Boolean(candidate && instances.find((instance) => instance.instanceId === candidate.modelSelection.instanceId)?.capabilities?.agentsMcp);
@@ -590,19 +590,19 @@ export function Composer({
       channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
     };
     if (group) {
-      const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId);
+      const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId), threadRootId = replyTo ? replyThreadRoot(replyTo) : undefined;
       dispatch({
         type: "sendGroup",
         groupId: group.id,
         text: body,
         sendId: sentDraft.sendId,
-        replyToId: replyTo?.id,
+        replyToId: replyTo?.id, ...(threadRootId ? { threadRootId } : {}),
         threadId,
         mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(points ? { pointed: points.pointed } : {}),
         onError: () => { points?.restore(); restoreDraft(sentDraft); },
       });
-      roomMessageSent(effectiveChannelMode, busy);
+      if (threadRootId) dispatch({ type: "selectRoomThreadRoot", threadId, rootId: threadRootId }); roomMessageSent(effectiveChannelMode, busy);
     } else if (bot) {
       const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId);
       const page = effectiveChannelMode === "goal" ? undefined : openPageFor(threadId);

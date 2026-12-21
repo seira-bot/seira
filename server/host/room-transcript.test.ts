@@ -166,6 +166,14 @@ describe("the window by scope", () => {
     ]);
   });
 
+  it("gives a room turn a thread reply that was also sent to the room, and keeps it in its thread", () => {
+    const messages = log().map((m) => m.id === "r1" ? { ...m, alsoInRoom: true } : m);
+    expect(lines(messages, {}).lines.map((line) => line.id)).toEqual(["a", "root", "later", "r1", "other-root", "latest"]);
+    expect(scopedMessages(messages, {}).map((m) => m.id)).toEqual(["a", "root", "later", "r1", "other-root", "latest"]);
+    expect(lines(messages, { threadRootId: "root" }).lines.map((line) => line.id)).toEqual(["a", "root", "r1", "r2"]);
+    expect(lines(messages, { threadRootId: "other-root" }).lines.map((line) => line.id)).toEqual(["a", "root", "later", "r1", "other-root", "other-r1"]);
+  });
+
   it("lists the most recently active thread last and at most ten threads", () => {
     const many = Array.from({ length: 12 }, (_, n) => [
       row(`p${n}`, { text: `Topic ${n}` }),

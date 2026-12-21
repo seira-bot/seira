@@ -202,7 +202,7 @@ export function transaction<T>(fn: (database: DatabaseSync) => T): T {
 export interface FollowupPayload {
   text: string;
   prompt?: string;
-  replyToId?: string; threadRootId?: string;
+  replyToId?: string; threadRootId?: string; alsoInRoom?: boolean;
   sendId?: string;
   dataContext?: Message["dataContext"];
   reason?: SteerQueueReason;
