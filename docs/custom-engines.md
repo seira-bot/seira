@@ -192,6 +192,10 @@ By default, Seira manages Google's standalone ACP server. Select **Install
 official Antigravity** in the model picker. Select **Sign in with Google**.
 Each managed instance has its own Google profile.
 
+If Seira says that the account still stores a token from a Google sign-in nobody
+accepted, open **Settings → AI → Providers**, choose **Sign out** in the **⋯** menu
+of **Google Gemini (Antigravity)**, and then select **Sign in with Google** again.
+
 ### Use an installed Antigravity CLI
 
 Select this option only if you trust the current CLI account and its local rules.

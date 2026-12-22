@@ -523,7 +523,7 @@ import { openStoreOrExit } from "./unreadable-bots.ts";
 import { createWorkspaceAccess, describeEdition, editionForSettings, editionStatus, entitled, hostedWorkspaceConfiguration, hostedWorkspaceConfigured, licenseWarning, sharedWorkspaceFullAccessConfigured, loadEnterpriseLayer, workspaceMembership, type WorkspaceAccess } from "./enterprise.ts";
 import { environmentDescriptor, loadEnvironmentId, OWNER_LENDING, reportableServerVersion, serverVersion } from "./environment.ts"; import { dataFormatAtStart } from "./data-format.ts"; import { doctorAtStart } from "./doctor/start.ts";
 import { WorkspaceBackupMaintenance } from "./workspace-backup-maintenance.ts";
-import { createWorkspaceBackupRoutes, isWorkspaceBackupSessionControl } from "./workspace-backup-http.ts";
+import { createWorkspaceBackupRoutes, isWorkspaceBackupSessionControl } from "./workspace-backup-http.ts"; import { routinesOnHere } from "./workspace-backup-old-routines.ts";
 import { applyPendingWorkspaceRestore, readLastWorkspaceRestore, type WorkspaceRestoreResult } from "./workspace-backup.ts";
 import { mentionsGoalTag } from "../electron/legacy-names.mjs";
 import { repairLegacyHomePaths, repairMovedWorkspacePaths } from "./moved-paths-repair.ts";
@@ -11881,7 +11881,7 @@ const workspaceBackupAccess = {
   }, keepLocked),
   status: () => ({ busy: workspaceMaintenance.active, pendingRestore: workspaceMaintenance.pendingRestore }),
 };
-const workspaceCopyAccess = { dataDir: DATA_DIR, appVersion: serverVersion(), readBody, restored: workspaceRestore, moveOut: { issue: (exportId: string, expiresAt: number) => sessions.issueMoveOut({ exportId, expiresAt }), revoke: (exportId: string) => sessions.revokeMoveOuts(exportId), watch: (sessionId: string, ended: () => void) => sessions.onSessionRevoked((id) => { if (id === sessionId) ended(); }) }, ...workspaceBackupAccess, ...(CLOUD_HOME ? { restart: () => { restartRequested = true; gracefulShutdown(); } } : {}) };
+const workspaceCopyAccess = { dataDir: DATA_DIR, appVersion: serverVersion(), readBody, restored: workspaceRestore, routinesOn: () => routinesOnHere(routines), moveOut: { issue: (exportId: string, expiresAt: number) => sessions.issueMoveOut({ exportId, expiresAt }), revoke: (exportId: string) => sessions.revokeMoveOuts(exportId), watch: (sessionId: string, ended: () => void) => sessions.onSessionRevoked((id) => { if (id === sessionId) ended(); }) }, ...workspaceBackupAccess, ...(CLOUD_HOME ? { restart: () => { restartRequested = true; gracefulShutdown(); } } : {}) };
 const workspaceBackupRoutes = createWorkspaceBackupRoutes(workspaceCopyAccess);
 let restartRequested = false;
 const cloudMoveRoutes = createCloudMoveRoutes();

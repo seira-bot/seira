@@ -61,6 +61,9 @@ test("the bridge cuts what it sends and sends only the fields main reads", () =>
   crashReports.page("settings");
   assert.deepEqual(sent.at(-1), ["desktop-crash-reports:page", "settings"]);
   assert.doesNotThrow(() => crashReports.page({}));
+  crashReports.code("SEI-ENG-201" + "x".repeat(50));
+  assert.deepEqual(sent.at(-1), ["desktop-crash-reports:code", "SEI-ENG-201xxxxxxxxx"]);
+  assert.doesNotThrow(() => crashReports.code({}));
 });
 
 test("main wires crash reports: the module, the hang hook, the server messages and the line budget", () => {

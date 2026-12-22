@@ -721,7 +721,17 @@ npm view @seira-bot/seira@<version> version
   release jobs do.
 - When the version is already on npm, the workflow skips the build and the
   publish. A repeated run changes nothing.
-- npm adds a provenance statement that links the package to this commit and run.
+- npm adds a provenance statement that links the package to this run. The run is
+  on `main`, so the statement names the commit of `main` at that time, not the
+  commit of the tag. The `gitHead` field of the package names the commit that
+  the tarball was built from. To find the source of a version, compare the two
+  commits below. They must be equal. Versions before 0.1.207 have no `gitHead`:
+
+  ```sh
+  npm view @seira-bot/seira@<version> gitHead
+  git ls-remote https://github.com/seira-bot/seira 'refs/tags/v<version>^{}'
+  ```
+
 - The `release` and `release-approval` environments accept the `main` branch
   only. A published release starts `npm-publish` again on `main`, with the tag
   as input. The run for the release event itself does nothing else.

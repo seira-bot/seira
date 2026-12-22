@@ -19,10 +19,31 @@ describe("readRestoreChecklist", () => {
   });
 });
 
+describe("the old server's routines", () => {
+  const read = (oldServerRoutines: unknown) => readRestoreChecklist({ needsAction: [{ kind: "routines-on", count: 2 }], oldServerRoutines })!.map(({ id, count }) => `${id}:${count}`);
+  it("come first, with their count", () => {
+    expect(read({ on: 3, names: ["Payroll"] })).toEqual(["old-server-routines:3", "routines-on:2"]);
+  });
+  it("tell none apart from not checked", () => {
+    expect(read({ on: 0 })).toEqual(["routines-on:2"]);
+    for (const on of [null, undefined, "3", 1.5, -1]) expect(read({ on })).toEqual(["old-server-unchecked:0", "routines-on:2"]);
+  });
+  it("still show when the restore has no list", () => {
+    expect(readRestoreChecklist({ needsAction: null, oldServerRoutines: { on: 3 } })).toEqual([{ id: "old-server-routines", count: 3 }]);
+    expect(readRestoreChecklist({ needsAction: null, oldServerRoutines: { on: null } })).toEqual([{ id: "old-server-unchecked", count: 0 }]);
+    expect(readRestoreChecklist({ needsAction: null, oldServerRoutines: { on: 0 } })).toBeNull();
+  });
+  it("have no row after a restore that was not a move", () => {
+    for (const value of [undefined, null, 3]) expect(read(value)).toEqual(["routines-on:2"]);
+  });
+});
+
 describe("hasAutomationItem", () => {
   it("is false for an empty list or a list with only left-behind work folders", () => {
     expect(hasAutomationItem([])).toBe(false);
     expect(hasAutomationItem([{ id: "left-behind", count: 2 }])).toBe(false);
+    expect(hasAutomationItem([{ id: "old-server-routines", count: 2 }])).toBe(false);
+    expect(hasAutomationItem([{ id: "old-server-unchecked", count: 0 }])).toBe(false);
     expect(hasAutomationItem([{ id: "left-behind", count: 2 }, { id: "webhooks-on", count: 1 }])).toBe(true);
   });
 });

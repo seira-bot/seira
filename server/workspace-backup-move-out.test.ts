@@ -14,6 +14,12 @@ it("lets a move-out sign-in read its own export and refuses everything else", ()
   expect(moveOutRefusal(session, "GET", `/api/workspace-backup/download/${OTHER}`)).not.toBeNull();
   expect(moveOutRefusal(session, "POST", `/api/workspace-backup/download/${ID}`)).not.toBeNull();
   expect(moveOutRefusal(session, "GET", `/api/workspace-backup/download/${ID}/extra`)).not.toBeNull();
+  expect(moveOutRefusal(session, "GET", `/api/workspace-backup/move-out/${ID}/routines`)).toBeNull();
+  for (const [method, path] of [
+    ["GET", `/api/workspace-backup/move-out/${OTHER}/routines`], ["POST", `/api/workspace-backup/move-out/${ID}/routines`],
+    ["DELETE", `/api/workspace-backup/move-out/${ID}`], ["GET", `/api/workspace-backup/move-out/${ID}`],
+    ["GET", `/api/workspace-backup/move-out/${ID}/routines/`], ["GET", "/api/routines"],
+  ] as const) expect(moveOutRefusal(session, method, path), `${method} ${path}`).not.toBeNull();
   expect(moveOutRefusal(session, "GET", "/api/workspace-backup/status")).not.toBeNull();
   expect(moveOutRefusal(session, "GET", "/api/auth/session")).not.toBeNull();
 });

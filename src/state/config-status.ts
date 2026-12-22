@@ -187,6 +187,8 @@ export interface ConfigStatus {
     customKeyConfigured?: boolean;
     geminiConfigured?: boolean;
     openrouterConfigured?: boolean;
+    /** An ElevenLabs key of the person's own is saved; a Cloud plan's included voice does not count. */
+    elevenlabsConfigured?: boolean;
   };
   /** who's using the app — collected in onboarding, shown in the sidebar */
   profile?: { name: string; email: string; aboutMe?: string; avatarUrl?: string; look?: PersonLook };

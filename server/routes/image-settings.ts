@@ -6,6 +6,7 @@ import { avatarGenerationRequestSchema, generateAvatarImage } from "../avatar-im
 import { parseBotProfilePatch } from "../bot-profile.ts";
 import { codexImageLogin, codexPlanMakesImages, renewCodexImageLogin } from "../codex-image-login.ts";
 import { createOpenRouterModelCatalog } from "../decider/openrouter-models.ts";
+import { testElevenLabsImageKey } from "../image-elevenlabs.ts";
 import { customImageUrl, imageProviderKey, imageSlots, type ImageCredentials, type RenewCodexLogin } from "../image-generation.ts";
 import { checkProviderKey, type ProviderKeyKind } from "../provider-key-check.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -16,7 +17,7 @@ const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const testSchema = z.object({ provider: z.enum(IMAGE_PROVIDERS) });
 
 /** Every openaiCompat target carries its own URL: without one, the key check would fall back to OpenRouter. */
-function keyCheckTarget(cfg: ImageCredentials, provider: Exclude<ImageProvider, "codex">): { provider: ProviderKeyKind; url?: string } | null {
+function keyCheckTarget(cfg: ImageCredentials, provider: Exclude<ImageProvider, "codex" | "elevenlabs">): { provider: ProviderKeyKind; url?: string } | null {
   if (provider === "gemini") return { provider: "openaiCompat", url: GEMINI_OPENAI_BASE };
   if (provider === "custom") {
     const url = customImageUrl(cfg);
@@ -77,6 +78,10 @@ export async function testImageProvider(
   renewCodex: RenewCodexLogin = renewCodexImageLogin,
 ): Promise<ImageProviderTest> {
   if (provider === "codex") return testCodexSignIn(cfg, fetchImpl, renewCodex);
+  if (provider === "elevenlabs") {
+    const ownKey = imageProviderKey(cfg, provider);
+    return ownKey ? testElevenLabsImageKey(ownKey, fetchImpl) : { ok: false, reason: "no_key" };
+  }
   const target = keyCheckTarget(cfg, provider);
   if (!target) return { ok: false, reason: "no_url" };
   const key = imageProviderKey(cfg, provider);

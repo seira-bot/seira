@@ -63,15 +63,15 @@ async function restartFixture(fixture: VerificationServer): Promise<ChildProcess
   }
 }
 
-/** Passes on one download between the two servers and cuts its first answer in half, as a proxy with a time limit does. */
-async function cuttingProxy(target: string, path: string): Promise<{ url: string; requests: () => number; close: () => Promise<void> }> {
+/** Passes on one download and the `also` path between the two servers, and cuts the download's first answer in half, as a proxy with a time limit does. */
+async function cuttingProxy(target: string, path: string, also: string): Promise<{ url: string; requests: () => number; close: () => Promise<void> }> {
   let requests = 0;
   const server = createServer(async (req, res) => {
-    if (req.url !== path) { res.writeHead(404).end(); return; }
-    requests += 1;
-    const cut = requests === 1;
+    const asked = [path, also].find((known) => known === req.url);
+    if (!asked) { res.writeHead(404).end(); return; }
+    const cut = asked === path && ++requests === 1;
     try {
-      const answer = await fetch(`${target}${path}`, { headers: { authorization: req.headers.authorization ?? "", range: req.headers.range ?? "" } });
+      const answer = await fetch(`${target}${asked}`, { headers: { authorization: req.headers.authorization ?? "", ...(req.headers.range ? { range: req.headers.range } : {}) } });
       const bytes = Buffer.from(await answer.arrayBuffer());
       res.writeHead(answer.status, Object.fromEntries([...answer.headers].filter(([name]) => name.startsWith("content-"))));
       if (cut) res.write(bytes.subarray(0, Math.floor(bytes.length / 2)), () => setTimeout(() => res.destroy(), 50));
@@ -177,6 +177,8 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     await control(source, "send", "--bot", bot.id, "--text", text);
     assert.equal((await control(source, "wait", "--bot", bot.id, "--timeout", "30") as { status: string }).status, "settled");
     await control(source, "messages", "--bot", bot.id, "--limit", "20");
+    const routine = await api(source, "POST", "/api/routines", { botId: bot.id, name: "Still on at the source", prompt: "Fixture routine", enabled: true, schedule: { type: "daily", time: "03:00", weekdays: [], timeZone: "UTC" } });
+    assert.equal(routine.status, 201, JSON.stringify(routine.body));
     const before = (await api(source, "GET", "/api/bots?messages=200")).body;
     const original = before.bots.find((candidate: { id: string }) => candidate.id === bot.id);
     assert.ok(original.messages.some((message: { text?: string }) => message.text?.includes("hello from fake claude")));
@@ -236,7 +238,7 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     const wrong = await pull(source.info.url, "0".repeat(64));
     assert.equal(wrong.body.state, "failed");
     assert.equal(existsSync(join(destination.info.dataDir, ".backups", "uploads", `${wrong.id}.seirabackup`)), false);
-    const proxy = await cuttingProxy(source.info.url, `/api/workspace-backup/download/${exported.body.id}`);
+    const proxy = await cuttingProxy(source.info.url, `/api/workspace-backup/download/${exported.body.id}`, `/api/workspace-backup/move-out/${exported.body.id}/routines`);
     let moved: Awaited<ReturnType<typeof pull>>;
     try { moved = await pull(proxy.url, archiveSha256); } finally { await proxy.close(); }
     assert.deepEqual(moved.body, { state: "ready", received: encrypted.length, total: encrypted.length });
@@ -291,6 +293,9 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     assert.equal((await api(destination, "GET", "/api/config")).body.tts.configured, true);
     const status = (await api(destination, "GET", "/api/workspace-backup/status")).body;
     assert.equal(status.lastRestoreId, preview.body.id);
+    assert.deepEqual(status.oldServerRoutines, { on: 1 });
+    assert.deepEqual(status.needsAction, [{ kind: "routines-on", count: 1 }]);
+    record({ command: "read the routines that were on at the source", oldServerRoutines: status.oldServerRoutines });
     assert.ok(status.safetyCopyPath.startsWith(join(destination.info.dataDir, ".backups")));
     assert.deepEqual(readFileSync(join(status.safetyCopyPath, "data", "bots.json")), oldBytes);
     const preferences = await api(destination, "POST", "/api/workspace-backup/client-state", { restoreId: preview.body.id });

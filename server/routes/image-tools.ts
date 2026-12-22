@@ -9,6 +9,7 @@ import {
   generateImage, imageGenerationReady, imageProviderName, imageSlots, markupProblem,
   type GeneratedImage, type ImageCredentials, type ImageInput,
 } from "../image-generation.ts";
+import { mayBeCharged } from "../image-provider-http.ts";
 import { IMAGE_MAX_BYTES } from "../attachments.ts";
 import { botFileSource, PageBundleError, type BotFolders } from "../pages/bundle.ts";
 import { createImageDailyCap, type ImageDailyCap } from "../image-daily-cap.ts";
@@ -71,7 +72,7 @@ export interface ImageToolDeps {
   daily: ImageDailyCap;
   fetchImpl?: typeof fetch;
   turn: ImageTurn | null;
-  /** Images still being made, per turn key: they count toward the limit before they are attached. */
+  /** Per turn key, images still being made and charged ones that failed: both count toward the limit. */
   inFlight: Map<string, number>;
   signal?: AbortSignal;
 }
@@ -107,22 +108,26 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   }
 
   if (!deps.daily.reserve()) return { status: 429, body: { error: IMAGE_MESSAGES.dailyCap(deps.daily.cap) } };
-  let made = false;
+  let counts = false;
+  let failedCharge = false;
   deps.inFlight.set(turn.key, (deps.inFlight.get(turn.key) ?? 0) + 1);
   try {
     const image = await generateImage(deps.cfg, { prompt, aspect, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }) }, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });
-    made = true;
+    counts = true;
     if (!turn.attach({ bytes: image.bytes, mime: image.mime })) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
     const backup = image.usedFallback ? `, the person's backup image provider${image.baseError ? `, because the base failed: ${image.baseError}` : ""}` : "";
     const by = `${imageProviderName(image.provider)} (${image.model})${backup}`;
     return { status: 201, body: { text: `Image made by ${by}. It will be attached to this turn's reply when the turn ends.` } };
   } catch (error) {
+    failedCharge = mayBeCharged(error);
+    counts ||= failedCharge;
     const status = (error as { status?: unknown } | null)?.status;
     if (typeof status !== "number" || !(error instanceof Error)) return { status: 500, body: { error: IMAGE_MESSAGES.notSaved } };
     return { status, body: { error: error.message } };
   } finally {
-    deps.daily.settle(made);
-    const left = (deps.inFlight.get(turn.key) ?? 1) - 1;
+    deps.daily.settle(counts);
+    // A charged failure is never attached, so its place stays held for the rest of the turn.
+    const left = (deps.inFlight.get(turn.key) ?? 1) - (failedCharge ? 0 : 1);
     if (left > 0) deps.inFlight.set(turn.key, left); else deps.inFlight.delete(turn.key);
   }
 }

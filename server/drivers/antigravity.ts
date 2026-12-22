@@ -21,6 +21,7 @@ import {
   antigravityRuntimeIdentity,
   antigravitySessionSetup,
   antigravitySignInError,
+  antigravityStoresUnacceptedToken,
   antigravityTokenPath,
   authorizationUrlFromLine,
   confirmAntigravitySignIn,
@@ -203,10 +204,12 @@ const support: AcpSupport = {
     try {
       const runtime = await resolveAntigravityRuntime(config.cli, env);
       const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
+      const authenticated = await antigravityProfileAuthenticated(profile, runtime);
       return {
         state: "available",
         version: runtime.version,
-        authenticated: await antigravityProfileAuthenticated(profile, runtime),
+        authenticated,
+        ...(!authenticated && antigravityStoresUnacceptedToken(profile.tokenPath) ? { unacceptedSignIn: true as const } : {}),
         account: runtime.source === "cli" ? undefined : await antigravityAccount(profile.tokenPath),
       };
     } catch (error) {

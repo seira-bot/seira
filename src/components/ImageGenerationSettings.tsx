@@ -5,13 +5,14 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { IMAGE_COMPLEXITIES, IMAGE_DEFAULT_MODELS, IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_MODEL_CHOICES, IMAGE_PROVIDERS, normalizeImageGenerationUrl, supportsImageComplexity, type ImageComplexity, type ImageProvider, type ImageProviderTest } from "../../shared/image-generation";
+import { openKeySettings } from "./keys/key-focus";
 import { saveCredential } from "./keys/key-save";
 import { LearnMore, SETTINGS_INLINE_INPUT, SETTINGS_INPUT, SettingRow, SettingsField, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { productName } from "@/lib/brand";
 
 const PROVIDER_LABEL: Record<Exclude<ImageProvider, "codex">, string> = {
-  openai: "OpenAI", xai: "Grok (xAI)", gemini: "Gemini", openrouter: "OpenRouter", custom: "Custom",
+  openai: "OpenAI", xai: "Grok (xAI)", gemini: "Gemini", openrouter: "OpenRouter", elevenlabs: "ElevenLabs", custom: "Custom",
 };
 const providerLabel = (provider: ImageProvider) => provider === "codex" ? t("imageGen.provider.codex") : PROVIDER_LABEL[provider];
 const OWN_KEYS = {
@@ -42,7 +43,7 @@ function imageTestText(provider: ImageProvider, result: ImageProviderTest): { ok
   if (result.reason === "model_missing") return { ok: false, text: t("imageGen.test.modelMissing", { model: result.model }) };
   if (result.reason === "no_sign_in") return { ok: false, text: t("imageGen.codex.signIn") };
   if (result.reason === "free_plan") return { ok: false, text: t("imageGen.codex.freePlan") };
-  if (result.reason === "rejected") return { ok: false, text: t(provider === "codex" ? "imageGen.test.codexRejected" : "imageGen.test.rejected") };
+  if (result.reason === "rejected") return { ok: false, text: t(provider === "codex" ? "imageGen.test.codexRejected" : provider === "elevenlabs" ? "imageGen.test.elevenlabsRejected" : "imageGen.test.rejected") };
   if (result.reason === "unreachable") return { ok: false, text: t("imageGen.test.unreachable") };
   if (result.reason === "no_key") return { ok: false, text: t("imageGen.key.missing") };
   if (result.reason === "no_url") return { ok: false, text: t("imageGen.test.noUrl") };
@@ -57,6 +58,7 @@ function keyConfigured(status: ImageGenStatus | undefined, provider: ImageProvid
   if (provider === "xai") return status?.xaiConfigured === true;
   if (provider === "gemini") return status?.geminiConfigured === true;
   if (provider === "openrouter") return status?.openrouterConfigured === true;
+  if (provider === "elevenlabs") return status?.elevenlabsConfigured === true;
   return status?.customKeyConfigured === true;
 }
 
@@ -107,7 +109,7 @@ export function ImageGenerationSettings() {
     ? primary.configured
       ? t("imageGen.status.ready", { provider: providerLabel(primary.provider) })
       : t("imageGen.status.backupOnly", { provider: providerLabel(fallback!.provider) })
-    : t(primary.provider === "codex" ? "imageGen.status.notReadyCodex" : "imageGen.status.notReady");
+    : t(primary.provider === "codex" ? "imageGen.status.notReadyCodex" : primary.provider === "elevenlabs" ? "imageGen.status.notReadyElevenlabs" : "imageGen.status.notReady");
   return (
     <>
       <SettingsGroup label={t("settings.ai.images")} block="images"
@@ -155,6 +157,7 @@ export function ImageGenerationSettings() {
 
       {providers.map((provider) => provider === "codex"
         ? <CodexCard key={provider} status={status} />
+        : provider === "elevenlabs" ? <ElevenLabsCard key={provider} status={status} />
         : <ProviderKeyCard key={provider} provider={provider} status={status} />)}
     </>
   );
@@ -177,7 +180,7 @@ function SlotRow({ slot, provider, model, configured, exclude, openrouterModels,
       <SettingRow
         title={label}
         subtitle={provider && !configured
-          ? t(provider === "custom" ? "imageGen.slot.needsConnection" : provider === "codex" ? "imageGen.slot.needsSignIn" : "imageGen.slot.needsKey")
+          ? t(provider === "custom" ? "imageGen.slot.needsConnection" : provider === "codex" ? "imageGen.slot.needsSignIn" : provider === "elevenlabs" ? "imageGen.slot.needsElevenlabs" : "imageGen.slot.needsKey")
           : t(slot === "primary" ? "imageGen.primary.help" : "imageGen.fallback.help")}
       >
         <Select
@@ -331,7 +334,38 @@ function CodexCard({ status }: { status: ImageGenStatus | undefined }) {
   );
 }
 
-function ProviderKeyCard({ provider, status }: { provider: Exclude<ImageProvider, "codex">; status: ImageGenStatus | undefined }) {
+/** ElevenLabs images use the key that voices use, so the card has no key field: it shows the key's state, Test, and the way to that key. */
+function ElevenLabsCard({ status }: { status: ImageGenStatus | undefined }) {
+  const { dispatch } = useStore();
+  const { testing, verdict, test } = useImageTest("elevenlabs", status);
+  const configured = keyConfigured(status, "elevenlabs");
+  return (
+    <SettingsGroup label={providerLabel("elevenlabs")} block="images-elevenlabs">
+      <SettingsRows>
+        <div className="flex flex-col gap-2 px-4 pb-4 pt-3" data-image-key-form="">
+          <span className="flex flex-col gap-1 text-[13px] leading-[18px] text-ink-secondary">
+            <span role="status" className="flex items-center">
+              {configured ? <StatusDot tone="success" /> : <NoDot />}{t(configured ? "imageGen.key.saved" : "imageGen.key.missing")}
+            </span>
+            {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.text}</span>}
+          </span>
+          <p className="text-[13px] leading-[18px] text-ink-secondary">
+            {t("imageGen.key.sharedElevenlabs")}{" "}
+            <button type="button" onClick={() => dispatch(openKeySettings("elevenlabs"))}
+              className="cursor-pointer text-accent-text hover:underline">{t("imageGen.key.manage")}</button>
+          </p>
+          {configured && (
+            <div className="flex items-center justify-end gap-2" data-settings-form-foot="">
+              <button type="button" onClick={() => void test()} disabled={testing} className="ui-button ui-button-md cursor-pointer rounded-full">{testing ? t("keys.testing") : t("keys.test")}</button>
+            </div>
+          )}
+        </div>
+      </SettingsRows>
+    </SettingsGroup>
+  );
+}
+
+function ProviderKeyCard({ provider, status }: { provider: Exclude<ImageProvider, "codex" | "elevenlabs">; status: ImageGenStatus | undefined }) {
   const { dispatch } = useStore();
   const [value, setValue] = useState("");
   const [url, setUrl] = useState<string | null>(null);

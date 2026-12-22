@@ -1,11 +1,11 @@
-import type { ReadableStreamReadResult } from "node:stream/web";
 import { z } from "zod";
 
 import { IMAGE_DEFAULT_MODELS, IMAGE_PROVIDERS, looksLikeApiKey, supportsImageComplexity, normalizeImageGenerationUrl, type ImageGenerationConfig, type ImageProvider } from "../shared/image-generation.ts";
 import { codexImageLogin, codexPlanMakesImages, renewCodexImageLogin, type CodexImageSource } from "./codex-image-login.ts";
 import type { InstanceConfigMap } from "./contracts.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
-import { PublicError } from "./public-error.ts";
+import { generateElevenLabsImage, ownElevenLabsKey } from "./image-elevenlabs.ts";
+import { boundedImageBody, failImage as fail, mayBeCharged, NOT_STARTED_STATUSES, unreached } from "./image-provider-http.ts";
 import { macAppStore, STORE_SERVICE_REFUSAL } from "./mac-app-store.ts";
 
 export const IMAGE_GENERATION_TIMEOUT_MS = 120_000;
@@ -22,6 +22,8 @@ export interface ImageCredentials {
   openai?: { key?: string };
   xai?: { key?: string };
   openrouter?: { key?: string };
+  /** The ElevenLabs key that voices use; ElevenLabs images use the same one. */
+  tts?: { key?: string };
   /** The engines: a plain Codex engine names the Codex home whose ChatGPT sign-in makes Codex images. */
   instances?: InstanceConfigMap;
 }
@@ -99,15 +101,20 @@ export function codexPrompt(prompt: string, aspect: ImageAspect = "1:1"): string
   return `${prompt.trimEnd()}\n\n${CODEX_ASPECT_HINTS[aspect]}`;
 }
 
-const PROVIDERS: Record<ImageProvider, {
+interface ProviderAccess {
   name: string;
   missing: string;
   key: (cfg: ImageCredentials) => string | undefined;
+}
+
+interface ImagesApiProvider extends ProviderAccess {
   url: (cfg: ImageCredentials) => string;
   editUrl?: string;
   prompt?: (request: ImageRequest) => string;
   body: (request: ImageRequest) => Record<string, unknown>;
-}> = {
+}
+
+const PROVIDERS: Record<Exclude<ImageProvider, "elevenlabs">, ImagesApiProvider> & { elevenlabs: ProviderAccess } = {
   openai: {
     name: "OpenAI",
     missing: "Add an OpenAI image API key first",
@@ -147,6 +154,11 @@ const PROVIDERS: Record<ImageProvider, {
     url: () => "https://openrouter.ai/api/v1/images",
     body: (request) => ({ aspect_ratio: request.aspect ?? "1:1" }),
   },
+  elevenlabs: {
+    name: "ElevenLabs",
+    missing: "Add an ElevenLabs API key first",
+    key: (cfg) => ownElevenLabsKey(cfg.tts?.key),
+  },
   custom: {
     name: "Custom",
     missing: "Set a valid custom image API URL and model first",
@@ -162,14 +174,6 @@ export function imageProviderName(provider: ImageProvider): string {
 
 export function imageProviderKey(cfg: ImageCredentials, provider: ImageProvider): string {
   return PROVIDERS[provider].key(cfg)?.trim() ?? "";
-}
-
-const UNREACHED_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
-/** Answers that refuse before any work: no access, no credit, or rate limited. */
-const NOT_STARTED_STATUSES = new Set([401, 402, 403, 429]);
-
-function fail(message: string, status: number, neverStarted = false): never {
-  throw Object.assign(new PublicError(message, status), { neverStarted });
 }
 
 export function shouldUseFallback(error: unknown): boolean {
@@ -224,48 +228,6 @@ export function imageGenerationReady(cfg: ImageCredentials): boolean {
   return imageSlotConfigured(cfg, primary) || Boolean(fallback && imageSlotConfigured(cfg, fallback));
 }
 
-/** The image API returns base64 JSON, so a byte cap on the untrusted body is the real memory boundary. */
-async function boundedResponseText(response: Response): Promise<string> {
-  const advertised = Number(response.headers.get("content-length"));
-  if (Number.isFinite(advertised) && advertised > MAX_UPSTREAM_RESPONSE_BYTES) {
-    await response.body?.cancel().catch(() => {});
-    fail("Generated image exceeded the response limit", 502);
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-
-  const decoder = new TextDecoder();
-  const chunks: string[] = [];
-  let received = 0;
-  try {
-    for (;;) {
-      let chunk: ReadableStreamReadResult<Uint8Array>;
-      try {
-        chunk = await reader.read();
-      } catch {
-        fail("Could not read the generated image response", 502);
-      }
-      const { done, value } = chunk;
-      if (done) break;
-      received += value.byteLength;
-      if (received > MAX_UPSTREAM_RESPONSE_BYTES) {
-        await reader.cancel().catch(() => {});
-        fail("Generated image exceeded the response limit", 502);
-      }
-      chunks.push(decoder.decode(value, { stream: true }));
-    }
-    chunks.push(decoder.decode());
-    return chunks.join("");
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-function unreached(error: unknown): boolean {
-  const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
-  return typeof code === "string" && UNREACHED_CODES.has(code);
-}
-
 export async function generateImageWith(
   cfg: ImageCredentials,
   slot: ImageSlot,
@@ -276,6 +238,16 @@ export async function generateImageWith(
   renewCodex: RenewCodexLogin = renewCodexImageLogin,
 ): Promise<GeneratedImage> {
   if (macAppStore()) fail(STORE_SERVICE_REFUSAL, 403);
+  if (slot.provider === "elevenlabs") {
+    const { name, missing, key } = PROVIDERS.elevenlabs;
+    const apiKey = key(cfg);
+    if (!apiKey || !slot.model) fail(missing, 409, true);
+    if (request.gif || request.edit) fail(`${name} makes only still images here; ${request.gif ? "animated GIFs need" : "editing an image needs"} a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI`, 409, true);
+    return generateElevenLabsImage(
+      { key: apiKey, model: slot.model, prompt: request.prompt, aspect: request.aspect ?? "1:1", draft: request.draft },
+      { timeoutMs, cancel, fetchImpl },
+    );
+  }
   const provider = PROVIDERS[slot.provider];
   const isCodex = slot.provider === "codex";
   let codex = isCodex ? codexImageLogin(cfg.instances) : null;
@@ -373,7 +345,7 @@ export async function generateImageWith(
 
   let text: string;
   try {
-    text = await boundedResponseText(response);
+    text = new TextDecoder().decode(await boundedImageBody(response, MAX_UPSTREAM_RESPONSE_BYTES));
   } catch (error) {
     if (cancelled()) fail("Image generation was cancelled", 409);
     // When the timeout aborts the body after headers, undici may surface TimeoutError or AbortError; the signal decides.
@@ -434,6 +406,7 @@ export async function generateImage(
       if (!(backupError instanceof Error)) throw backupError;
       throw Object.assign(new Error(`${backupError.message}; the base first failed: ${baseError}`), {
         status: (backupError as { status?: unknown }).status,
+        mayBeCharged: mayBeCharged(backupError),
       });
     }
   }

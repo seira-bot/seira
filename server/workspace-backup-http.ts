@@ -19,7 +19,8 @@ import { LEAVE_OUT_PARTS, parseLeaveOut, partSizesAsync, singleFlightSizes } fro
 import { teamCloudBackup } from "./workspace-backup-team-private.ts";
 import { checkMoveInUrl, moveInSourceOrigin, MoveInAddressError } from "./workspace-backup-move-in-address.ts";
 import { pullMoveInBackup, type MoveInSource } from "./workspace-backup-move-in.ts";
-import type { WorkspaceMoveInStatus } from "../shared/workspace-backup.ts";
+import { readOldServerRoutines } from "./workspace-backup-old-routines.ts";
+import type { WorkspaceMoveInStatus, WorkspaceOldServerRoutines } from "../shared/workspace-backup.ts";
 import { userErrorFields } from "./user-errors.ts";
 import { PublicError, publicErrorText } from "./public-error.ts";
 
@@ -45,7 +46,7 @@ type Artifact = {
   /** `uploading` and `pulling` only: the announced size and the bytes stored. */
   total?: number; received?: number;
   /** A file that comes from the old server. `error` is set when the pull failed and its file is gone. */
-  pull?: { stop: AbortController; done: Promise<void>; error?: string };
+  pull?: { stop: AbortController; done: Promise<void>; error?: string; oldServerRoutines?: WorkspaceOldServerRoutines };
 };
 /** The status shows only how many bots stayed behind. The folder paths stay in the private receipt. */
 function leftBehindCount(value: unknown): { bots: number } | null {
@@ -53,7 +54,7 @@ function leftBehindCount(value: unknown): { bots: number } | null {
   return typeof bots === "number" && Number.isSafeInteger(bots) && bots >= 0 ? { bots } : null;
 }
 
-type RestoreResult = { id?: string; restored?: boolean; safetyCopyPath?: string; clientState?: Record<string, string>; leftBehind?: unknown; needsAction?: unknown[] | null };
+type RestoreResult = { id?: string; restored?: boolean; safetyCopyPath?: string; clientState?: Record<string, string>; leftBehind?: unknown; needsAction?: unknown[] | null; oldServerRoutines?: WorkspaceOldServerRoutines };
 
 /** One `bytes=a-b`, `a-` or `-n` range; any other header, including a list of ranges, means the whole file. */
 function byteRange(header: string | undefined, size: number): { start: number; end: number } | "unsatisfiable" | undefined {
@@ -96,6 +97,10 @@ export function createWorkspaceBackupRoutes(options: {
   exportLifetimeMs?: number;
   /** Pulls an export from an old server (server/workspace-backup-move-in.ts). Tests give their own. */
   pullMoveIn?: typeof pullMoveInBackup;
+  /** Asks the old server how many routines are on there, after a pull. Tests give their own. */
+  readOldRoutines?: typeof readOldServerRoutines;
+  /** How many routines are on here; null when the server cannot tell. */
+  routinesOn?: () => number | null;
   /** Signs in a new server to read one export (server/workspace-backup-move-out.ts). */
   moveOut?: {
     issue(exportId: string, expiresAt: number): { token: string };
@@ -244,7 +249,9 @@ export function createWorkspaceBackupRoutes(options: {
           file, maxBytes: MAX_UPLOAD_BYTES, signal: stop.signal,
           onProgress: (received, total) => { artifact.received = received; artifact.total = total; },
         });
+        const oldServerRoutines = await (options.readOldRoutines ?? readOldServerRoutines)(source, { signal: stop.signal });
         if (stop.signal.aborted) throw failure("The move was stopped.", 409);
+        artifact.pull!.oldServerRoutines = oldServerRoutines;
         artifact.kind = "upload";
       } catch (error) {
         removeUpload(file);
@@ -285,6 +292,7 @@ export function createWorkspaceBackupRoutes(options: {
           safetyCopyPath: options.restored.safetyCopyPath ?? null,
           leftBehind: leftBehindCount(options.restored.leftBehind),
           needsAction: options.restored.needsAction ?? null,
+          oldServerRoutines: options.restored.oldServerRoutines ?? null,
         });
         return true;
       }
@@ -339,6 +347,15 @@ export function createWorkspaceBackupRoutes(options: {
           json(res, 200, { ended: options.moveOut.revoke(grant[1]) });
           return true;
         }
+      }
+      const routinesHere = /^\/api\/workspace-backup\/move-out\/([\w-]+)\/routines$/.exec(path);
+      if (method === "GET" && routinesHere) {
+        get(routinesHere[1], auth, "download");
+        // The count would include routines that other members keep private.
+        const on = teamCloudBackup() ? null : options.routinesOn?.() ?? null;
+        if (on === null) throw failure("This server cannot tell how many routines are on.", 404);
+        json(res, 200, { on });
+        return true;
       }
       const incoming = /^\/api\/workspace-backup\/move-in(?:\/([\w-]+))?$/.exec(path);
       if (incoming) {
@@ -515,7 +532,7 @@ export function createWorkspaceBackupRoutes(options: {
       if (method === "POST" && path === `${PREFIX}/preview`) {
         const body = z.object({ id: z.string().uuid(), password: passwordSchema }).parse(await options.readBody(req));
         const artifact = get(body.id, auth, "upload");
-        const result = await operate(() => stageWorkspaceBackup(options.dataDir, artifact.path!, { password: body.password, currentAppVersion: options.appVersion }), artifact);
+        const result = await operate(() => stageWorkspaceBackup(options.dataDir, artifact.path!, { password: body.password, currentAppVersion: options.appVersion, oldServerRoutines: artifact.pull?.oldServerRoutines }), artifact);
         try { check(req, auth); } catch (error) { removeWorkspaceBackupJob(options.dataDir, result.id); throw error; }
         removeUpload(artifact.path!);
         artifacts.delete(body.id);
