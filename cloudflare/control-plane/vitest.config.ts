@@ -82,5 +82,7 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     setupFiles: ["./test/setup.ts"],
+    // Each test drives a real local database; on a busy CI machine that alone can take longer than the default 5 seconds.
+    testTimeout: 20_000,
   },
 });
