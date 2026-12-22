@@ -1329,6 +1329,40 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     await endTurn();
   }, 60_000);
 
+  // On Windows a program left behind also keeps the runtime's file in use.
+  it.skipIf(process.platform === "win32")("lets a program that a refused lookup left behind neither block the next sign-in nor set its token aside", async () => {
+    const release = join(mkdtempSync(join(tmpdir(), "seira-antigravity-left-")), "release");
+    scratch.push(dirname(release));
+    const leftBehind = `const wait = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(release)})) clearInterval(wait); }, 10);`;
+    const fake = fakeRuntime(runtimeSource("reply(message.id, { result: {} });")
+      .replace("import { createInterface }", "import { spawn } from 'node:child_process';\nimport { createInterface }")
+      .replace("else reply(", `else if (message.method === 'session/new') { spawn(process.execPath, ['-e', ${JSON.stringify(leftBehind)}], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] }).unref(); reply(message.id, { error: { code: -32000, message: 'Authentication required' } }); }\n  else reply(`));
+    const runtime = await resolveAntigravityRuntime(fake.executable);
+    const profile = await prepareAntigravityProfile({ instanceId: "lookup-left-behind", runtime, baseDir: fake.directory });
+    mkdirSync(dirname(profile.tokenPath), { recursive: true });
+    writeFileSync(profile.tokenPath, JSON.stringify({ fixture: "an old sign-in" }));
+    confirmAntigravitySignIn(profile.tokenPath, {}, runtime);
+    const spawned = vi.spyOn(procs, "spawnCli");
+    try {
+      await expect(probeAntigravityModels({ runtime, profile, fallbackDefault: "gemini", timeoutMs: 5_000 })).rejects.toThrow(/Authentication required/u);
+      const child = spawned.mock.results.at(-1)!.value as import("node:child_process").ChildProcess;
+      let outputEnded = false;
+      const closed = new Promise<void>((resolve) => child.once("close", () => { outputEnded = true; resolve(); }));
+      await acp.antigravityProfileFree(profile.tokenPath, 10_000);
+      const key = {};
+      acp.holdAntigravitySignIn(profile.tokenPath, key);
+      writeFileSync(profile.tokenPath, JSON.stringify({ fixture: "the new sign-in" }));
+      expect(outputEnded).toBe(false);
+      writeFileSync(release, "");
+      await closed;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      confirmAntigravitySignIn(profile.tokenPath, {}, runtime, key);
+      expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true);
+    } finally {
+      writeFileSync(release, "");
+    }
+  }, 60_000);
+
   it("does not remove an unproven token through a linked folder", async () => {
     const { profile, endTurn, lookupExited } = await lookupBesideTurn("lookup-linked-folder", "", stored("another", "lookup"));
     await lookupExited();

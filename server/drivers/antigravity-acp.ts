@@ -719,7 +719,7 @@ export async function probeAntigravityModels(input: {
   trackAntigravityLookup(input.profile.tokenPath, () => client.close(), client.ended);
   // The lookup is an account runtime too: a token it refreshes stays the accepted one, as for a turn's runtime, but only
   // once the lookup has found the account's models. Until then a status read does not take its token.
-  const watch = watchAntigravityAccountRuntime(input.profile.tokenPath, client.exited, false);
+  const watch = watchAntigravityAccountRuntime(input.profile.tokenPath, client.ended, false);
   let catalogReceived = false;
   try {
     const initialized = await client.initialize(remaining(), deadline);
