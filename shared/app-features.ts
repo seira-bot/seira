@@ -55,7 +55,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Activity in Panel",
     place: "Panel mode: Activity at the top of pane 1",
     does: "Pane 2 lists the threads waiting on you or failed in every bot and room, newest first, then Recently opened. A row, or a thread picked with Ctrl or Cmd + K, selects its bot or room in pane 1, lists its threads in pane 2 and opens it.",
-    releaseNotes: ["panelActivity", "activityKeys"],
+    releaseNotes: ["panelActivity", "threadUnreadSnooze"],
   },
   {
     id: "panel-side-pane",
@@ -227,7 +227,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Folder access",
     place: "a bot's panel, Other folders; Advanced bot settings, Access; the menu of a department on the map, Folders",
     does: "An admin picks which folders a bot or a whole department may use, each read-only or Can change, and can limit a bot to only those folders, which on Linux its commands obey too. A bot gets its department's folders plus its own.",
-    releaseNotes: ["chosenFolders", "apiBotFileTools"],
+    releaseNotes: ["boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
   },
   {
     id: "people-access",
@@ -271,7 +271,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked servers and Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
     does: "Admins link Seira servers with a one-time API invite and see their names and states. In Settings they manage A2A agents, tokens and allowed bots. Bots hand off work up to the link's approval limit. Settings → Data → Activity lists each one.",
     tools: ["coordinate_bots"],
-    releaseNotes: ["linkedAgents", "linkedServersList", "linkedAgentBots", "linkedServerWork"],
+    releaseNotes: ["linkedAgents", "linkedServersList", "linkedServerWork"],
   },
   {
     id: "a2a-agents",
