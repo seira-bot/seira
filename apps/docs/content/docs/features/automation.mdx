@@ -44,6 +44,17 @@ A routine runs on its bot's model unless it has its own. Give it one through the
 
 If a bot's AI reaches its usage limit during a run and the limit resets within 12 hours, Seira starts that run once more a minute after the reset, and tells you so. A repeating routine's scheduled run is the exception when the routine's next scheduled run comes no later than one of its intervals after the reset (an hour for an hourly routine, a day for a daily one): that next run does the same work, so the stopped run fails with the usual usage-limit notice instead. Runs you start with **Run now**, one-time routines and routines that run when a limit resets still start again at the reset, and a bot with a backup AI still switches to it at once. If a limit resets before its time, for example because you used a limit reset yourself, routines that wait for it run as soon as a usage check shows that.
 
+### When the AI's usage limit stops a chat
+
+If a bot's AI reaches its usage limit while it answers you, and no backup AI or pool takes over, the bot continues by itself in the same chat about a minute after the limit resets. The stopped message says when: **Continues by itself at 3:41 PM**. No AI is used while it waits. The bot first checks what is already done, then finishes the rest, with the same model and approval mode.
+
+- To stop it, choose **Don't continue** under the message. **Continue at … when your limit resets** then lets you set it up again.
+- If you write in the chat before the reset, your message replaces it.
+- If several chats wait for the same AI, they start about a minute apart, with the chat you used last first.
+- After three tries in a row that reach the limit again, Seira stops trying and leaves the choice to you.
+
+It also appears in **Automations**, as a one-time automation. To turn this off for all chats, go to **Settings → AI → When a limit is reached** and switch off **Continue work after the limit resets**. That also removes the ones that wait. Automation runs keep the rule in the section above.
+
 ### Clear a folder's unread dots
 
 Right-click a folder or open its **…** menu, then choose **Mark folder as read**. This clears unread dots without opening each thread. It does not answer approvals, dismiss questions, or stop any running work.

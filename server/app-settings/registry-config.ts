@@ -101,6 +101,13 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       says: (later) => (later.length ? `After the backup model, Automatic recovery tries ${later.map((backup) => `${backup.instanceId} / ${backup.model}`).join(", then ")}` : "Automatic recovery tries only the backup model"),
     }),
     section({
+      id: "ai.continueAfterLimit", label: "Continue work after the limit resets", where: "limit-reached",
+      help: "Work a usage limit cut off carries on by itself in the same chat, a minute after that limit resets, when no backup takes it over. The person can cancel it in the chat, and a new message from them takes its place. On by default.",
+      synonyms: ["usage limit", "limit reset", "continue after limit", "carry on", "resume work"], value: F.continueAfterLimit.unwrap(), allowed: '{"enabled":true|false}',
+      current: () => cfg().continueAfterLimit ?? { enabled: true }, patch: (continueAfterLimit) => ({ continueAfterLimit }),
+      says: ({ enabled }) => (enabled ? "Work a usage limit cuts off continues by itself once the limit resets" : "Work a usage limit cuts off waits for you; what already waits for a reset by itself is removed"),
+    }),
+    section({
       id: "ai.routing", label: "Decision and extraction", help: "The small model that decides who answers in rooms and sorts the inbox (Cloudflare Workers AI, Jev, OpenRouter, the Cloud plan's included one or the person's custom endpoint). Its keys and addresses are set only by the person.", where: "routing",
       synonyms: ["decision", "extraction", "routing", "who answers", "jev", "openrouter", "workers ai", "cloudflare", "custom endpoint", "system one"],
       // Security: each address is where a saved key goes, so only the person sets it.

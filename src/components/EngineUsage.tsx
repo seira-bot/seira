@@ -11,7 +11,9 @@ import {
   type EngineLimit, type UsageTone,
 } from "@/lib/limit-resets";
 import type { Routine } from "@/lib/routines";
+import { continuationOf, sameContinuation } from "@/lib/limit-continuation";
 import { api, useStore, type Message } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { failedTurnNotice } from "@/lib/failed-turn";
 import { codexUsageLimitReached } from "../../shared/codex-usage-limit";
 import { openBotSettings } from "./bot-panel/panel-link";
@@ -19,10 +21,10 @@ import { threadUpdatedLabel } from "./SidebarThreadRow";
 
 /** The stopped turn's "Continue at 3:40 PM when your limit resets": one click sets up a one-time automation in this
  * conversation that picks up where it stopped. Undefined when there is nothing to offer. */
-export function useLimitResetContinue(botId: string | undefined, threadId: string | undefined, resetsAt: number | undefined) {
+export function useLimitResetContinue(botId: string | undefined, threadId: string | undefined, resetsAt: number | undefined, waiting = false) {
   const { dispatch } = useStore();
   const [state, setState] = useState<"idle" | "working" | "set">("idle");
-  if (!botId || !threadId || !resetsAt || resetsAt <= Date.now() || state === "set") return undefined;
+  if (!botId || !threadId || !resetsAt || resetsAt <= Date.now() || waiting || state === "set") return undefined;
   return {
     label: t("chat.limit.continueAt", { time: resetTime(resetsAt) }),
     onClick: () => {
@@ -39,6 +41,19 @@ export function useLimitResetContinue(botId: string | undefined, threadId: strin
         });
     },
   };
+}
+
+/** The continuation of this conversation that waits for its AI's limit to reset. `automatic`: Seira set it up by itself,
+ * so the stopped turn says when it runs and offers to call it off. */
+export function useWaitingContinuation(botId: string | undefined, threadId: string | undefined) {
+  const dispatch = useStoreDispatch();
+  const found = useStoreSelector((state) => botId && threadId ? continuationOf(state, botId, threadId) : undefined, sameContinuation);
+  if (!found) return undefined;
+  if (!found.automatic) return { automatic: undefined };
+  return { automatic: {
+    status: found.at === null ? t("chat.limit.continuesAtReset") : t("chat.limit.continuesAt", { time: resetTime(found.at) }),
+    action: { label: t("chat.limit.dontContinue"), onClick: () => dispatch({ type: "deleteRoutine", routineId: found.id }) },
+  } };
 }
 
 /** A usage-limit refusal whose reset time has passed stays in the transcript as evidence, collapsed, not as a current

@@ -4333,7 +4333,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "es": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -11005,7 +11008,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "fr": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -15083,7 +15089,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "hi": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -19041,7 +19050,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "ja": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
@@ -27163,7 +27175,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "pt-br": {
       "shortcuts.use-suggestion": "33c6485e700f41e356524a9a8dd7773a597540a0e0645d15c6ac4d2eaea70bd1",
@@ -41083,6 +41098,13 @@
       "shortcuts.panel-list-move": "5e2dae99961970af291e8d64a841c7c2d0ad1aec1e43764146a4e9470dfe3506",
       "shortcuts.singleKey": "c50ee5352512fb8d61d15f019834e15b2ce87986e21e8884be924d103dd17704",
       "shortcuts.singleKey.hint": "6b3d55a037815fbf9681edc97382854a1d34514d21050ab50008acb7b7f61e2b",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "settings.limitReached.error": "8521e47fe917d55958cb3b3fbc6cbff6e54558341badea3e458ebe3c79c9efc2",
+      "chat.limit.continuesAt": "94d9dccf053e39408b94c520cc547f11b90da60cdab924e8593b746a786711ce",
+      "chat.limit.continuesAtReset": "a1e8cd8aa9ed6980ab4a8df1980a9a394cca96bda55344e229190749d0e950f2",
+      "chat.limit.dontContinue": "a38993e744735e60a3ad8c449d9a8f32f6574f3edeffcb58a78ba2b0e1af8c6b",
       "publishedApps.drafts.app": "0d04bfeb7d64b71c74fc925cca93d683154e8cc7e6e5838faced498e34c9984d",
       "publishedApps.drafts.show": "dbda69f5064fbeda5fd561a9957795b25be5df996f8c143c0eb9e2494b1f9f75",
       "publishedApps.drafts.showOf": "3da589f8358b9236ccdbc6d6d35d0e674791c945f0fbfff6b08b76b44ca0891b",
@@ -51333,7 +51355,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "zh-tw": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
@@ -61666,7 +61691,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "uk": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -66038,7 +66066,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "vi": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -72214,7 +72245,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "tr": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -78390,7 +78424,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "pl": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -85699,7 +85736,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "ru": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -93057,7 +93097,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "it": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -100235,7 +100278,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     },
     "ko": {
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
@@ -108053,7 +108099,10 @@
       "linkedServers.title": "6fe232a82698021dda0cd09bfe39af487de982147d668c391b8436d5724eb74e",
       "linkedServers.empty": "fc04070a51fe7f79ebb29070d21c2d9d5cf7ad422cec8d5df0ec24b5110feabf",
       "linkedServers.loadFailed": "00ee60b3b6d8f93720512758322cfef3e2bb49018ddded2cd56a31a78399de0b",
-      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f"
+      "linkedServers.noBots": "79c4794dd18d3ab28565ba13dc88606c863877074c740ce8d4947599a905f05f",
+      "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
+      "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
+      "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566"
     }
   }
 }

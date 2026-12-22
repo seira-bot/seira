@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
@@ -12,6 +13,15 @@ const RESOURCE = "https://api.openai.com/v1";
 const DIRECT_SCOPE = "chatgpt.tokens.use.direct";
 const SCOPES = `openid profile email offline_access resource.invoke ${DIRECT_SCOPE}`;
 const LIFETIME = 15 * 60_000;
+/** Renewal starts this long before the access token ends, so a short outage at ChatGPT falls while the token still works. */
+const RENEW_BEFORE_MS = 5 * 60_000;
+/** A token this close to its end starts no turn. */
+const TOKEN_SPENT_MS = 10_000;
+/** After a renewal that failed for the moment, a token that still works is used this long before the next try. */
+const RENEW_RETRY_MS = 30_000;
+/** Longer than any operation under the lock can take: its requests end after 15 seconds each. */
+const LOCK_ABANDONED_MS = 10 * 60_000;
+const SAVE_RETRY_MS = [100, 400];
 const TERMINAL_REFRESH = new Set(["invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"]);
 const SIGN_IN = "Continue with ChatGPT in Settings to use your ChatGPT plan.";
 const CONSENT = "ChatGPT plan usage is not enabled. Continue with ChatGPT in Settings and allow plan usage, or explicitly choose another provider.";
@@ -58,8 +68,38 @@ function readJson(path: string): unknown | null {
   }
 }
 
-// A file lock guards rotating refresh tokens across processes. An abandoned lock fails closed: never risk
-// reusing a refresh token its previous owner may still be exchanging.
+function processGone(pid: number): boolean {
+  try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+/** Whether the process that made this lock can no longer be using it. A process id means nothing on another host or in
+ * another container, so there (and for a lock that names no owner) only age counts. */
+function lockAbandoned(path: string): boolean {
+  let owner: string, made: number;
+  try { owner = readFileSync(path, "utf8"); made = statSync(path).mtimeMs; } catch { return false; }
+  const [id, host] = owner.split(" "), pid = /^\d+$/.test(id ?? "") ? Number(id) : null;
+  const old = Date.now() - made > LOCK_ABANDONED_MS;
+  if (pid === null || (host && host !== hostname())) return old;
+  // The same id after a restart, as in a container: this process did not exist yet when the lock was made.
+  if (pid === process.pid) return made < Date.now() - process.uptime() * 1000 - 1000;
+  return processGone(pid) && (Boolean(host) || old);
+}
+
+/** Removes an abandoned lock. Under a lock of its own, so that no process removes the new lock another one just made. */
+function clearAbandonedLock(path: string): void {
+  if (!lockAbandoned(path)) return;
+  const guard = `${path}.clearing`;
+  let fd: number;
+  try { fd = openSync(guard, "wx", 0o600); } catch {
+    try { if (Date.now() - statSync(guard).mtimeMs > LOCK_ABANDONED_MS) unlinkSync(guard); } catch { /* Another process cleared it. */ }
+    return;
+  }
+  try { if (lockAbandoned(path)) unlinkSync(path); } catch { /* Left for the next try. */ } finally { closeSync(fd); rmSync(guard, { force: true }); }
+}
+
+// A file lock guards rotating refresh tokens across processes. It is taken over only once its owner is gone: a live
+// owner may still be exchanging the refresh token. What the owner saved is read again afterwards; if it was stopped
+// between the exchange and the save, ChatGPT refuses the used token and the person signs in again.
 async function locked<T>(directory: string, operation: () => Promise<T>): Promise<T> {
   const path = join(directory, ".credentials.lock");
   const deadline = Date.now() + 30_000;
@@ -67,14 +107,25 @@ async function locked<T>(directory: string, operation: () => Promise<T>): Promis
   for (;;) {
     try { fd = openSync(path, "wx", 0o600); break; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new Error("ChatGPT credentials could not be locked safely.");
-      if (Date.now() >= deadline) throw new Error("ChatGPT credentials are busy. If another app process crashed, stop it and remove its abandoned credential lock before trying again.");
+      clearAbandonedLock(path);
+      if (Date.now() >= deadline) throw new Error("ChatGPT credentials are busy. Another Seira process is using them. Try again shortly. If no other Seira runs, delete the .credentials.lock file in the ChatGPT account folder.");
       await delay(50);
     }
   }
   try {
-    writeFileSync(fd, String(process.pid));
+    // A full disk can make the file and still refuse the name. The lock is held all the same; without a name only its age
+    // counts, so half a name must not stay.
+    try { writeFileSync(fd, `${process.pid} ${hostname()} ${randomUUID()}`); } catch { try { ftruncateSync(fd, 0); } catch { /* Read as it is. */ } }
     return await operation();
-  } finally { closeSync(fd); unlinkSync(path); }
+  } finally {
+    let mine = false;
+    try {
+      const held = fstatSync(fd, { bigint: true }), there = lstatSync(path, { bigint: true });
+      mine = held.ino === there.ino && held.dev === there.dev;
+    } catch { /* Already gone. */ }
+    closeSync(fd);
+    if (mine) unlinkSync(path);
+  }
 }
 
 /** Server-owned OAuth credentials. Only safe status and the one-time authorization URL reach the renderer. */
@@ -88,6 +139,9 @@ export class ChatGptPlanAuthController {
   private retryClientId: string | null = null;
   /** Refusals this run already knows about, cleared with the saved list on sign-in and sign-out. */
   private readonly refusedNow = new Set<string>();
+  private renewAgainAt = 0;
+  /** Renewed tokens the disk refused to take, and the used refresh token that is still on the disk. */
+  private unsaved: { replaces: string; record: Credentials } | null = null;
 
   constructor(options: Options) {
     if (!isAbsolute(options.directory)) throw new Error("ChatGPT credential storage must use an absolute path.");
@@ -125,6 +179,22 @@ export class ChatGptPlanAuthController {
   }
   private save(record: Credentials): void {
     writeFileAtomic(join(this.options.directory, "credentials.json"), JSON.stringify(record), { mode: 0o600 });
+  }
+  /** The old refresh token is used up, so a full or busy disk must not lose its successor: this run keeps it and tries
+   * to save it again with the next turn. */
+  private async saveRenewed(record: Credentials, replaces: string): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try { this.save(record); this.unsaved = null; return; } catch {
+        if (attempt >= SAVE_RETRY_MS.length) { this.unsaved = { replaces: this.unsaved?.replaces ?? replaces, record }; return; }
+        await delay(SAVE_RETRY_MS[attempt]);
+      }
+    }
+  }
+  /** The saved account, with the renewed tokens the disk does not have yet. */
+  private current(): Credentials | null {
+    const saved = this.read();
+    if (this.unsaved && saved?.tokens?.refresh !== this.unsaved.replaces) this.unsaved = null;
+    return this.unsaved?.record ?? saved;
   }
   private refusedPath(): string { return join(this.options.directory, "refused-models.json"); }
   private savedRefused(subject: string): string[] {
@@ -355,23 +425,35 @@ export class ChatGptPlanAuthController {
     this.prepare();
     return locked(this.options.directory, async () => {
       if (this.disposed) throw new Error("This ChatGPT provider was removed.");
-      const record = this.read();
+      const record = this.current();
+      if (this.unsaved) await this.saveRenewed(this.unsaved.record, this.unsaved.replaces);
       if (!record?.tokens) throw new Error(SIGN_IN);
       if (!record.tokens.scopes.includes(DIRECT_SCOPE)) throw new Error(CONSENT);
-      if (record.tokens.expiresAt > Date.now() + 60_000) return record.tokens.access;
+      if (record.tokens.expiresAt > Date.now() + RENEW_BEFORE_MS) return record.tokens.access;
+      const { access, expiresAt } = record.tokens, stillWorks = () => expiresAt > Date.now() + TOKEN_SPENT_MS;
+      if (this.renewAgainAt > Date.now() && stillWorks()) return access;
+      const laterOr = (error: unknown): string => {
+        if (!stillWorks()) throw error;
+        this.renewAgainAt = Date.now() + RENEW_RETRY_MS;
+        return access;
+      };
       if ((record.tokens.earliestRefreshAt ?? 0) > Date.now()) {
         if (record.tokens.expiresAt > Date.now()) return record.tokens.access;
         throw new Error("ChatGPT credentials cannot refresh yet. Please try again shortly.");
       }
       // Fetch validation keys first: nothing fallible between receiving a rotated token and saving its successor.
-      const keys = await this.identityKeys();
-      const { response, body } = await this.exchange(new URLSearchParams({ grant_type: "refresh_token", client_id: record.clientId,
-        refresh_token: record.tokens.refresh, resource: this.resource }));
+      let keys: Awaited<ReturnType<ChatGptPlanAuthController["identityKeys"]>>, answer: Awaited<ReturnType<ChatGptPlanAuthController["exchange"]>>;
+      try {
+        keys = await this.identityKeys();
+        answer = await this.exchange(new URLSearchParams({ grant_type: "refresh_token", client_id: record.clientId,
+          refresh_token: record.tokens.refresh, resource: this.resource }));
+      } catch (error) { return laterOr(error); }
+      const { response, body } = answer;
       if (!response.ok) {
         const code = typeof body.error === "string" ? body.error : (body.error && typeof body.error === "object" ? (body.error as Record<string, unknown>).code : undefined);
         if (typeof code === "string" && TERMINAL_REFRESH.has(code)) { delete record.tokens; this.save(record); throw new Error(SIGN_IN); }
         if (code === "invalid_client") throw new Error("ChatGPT did not accept this app registration. Check the integration configuration before trying again.");
-        throw new Error("ChatGPT could not renew access right now. Try again later; your saved account has not been removed.");
+        return laterOr(new Error("ChatGPT could not renew access right now. Try again later; your saved account has not been removed."));
       }
       let tokens: NonNullable<Credentials["tokens"]>;
       try {
@@ -386,7 +468,8 @@ export class ChatGptPlanAuthController {
         this.save(record);
         throw new Error("ChatGPT renewal could not be verified. Continue with ChatGPT again in Settings.");
       }
-      this.save({ ...record, tokens });
+      this.renewAgainAt = 0;
+      await this.saveRenewed({ ...record, tokens }, record.tokens.refresh);
       if (this.disposed) throw new Error("This ChatGPT provider was removed.");
       if (!tokens.scopes.includes(DIRECT_SCOPE)) throw new Error(CONSENT);
       return tokens.access;
@@ -416,7 +499,7 @@ export class ChatGptPlanAuthController {
     await this.cancel();
     this.prepare();
     await locked(this.options.directory, async () => {
-      const record = this.read();
+      const record = this.current();
       if (!record?.tokens) return;
       let revoked = !record.tokens.refresh;
       try {

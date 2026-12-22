@@ -350,6 +350,39 @@ describe("quota switch", () => {
       expect(told).toEqual([{ botId: bot.id, from: defaultSelection(), facts: { scope: "engine" } }]);
     });
 
+    describe("once no AI carries it on", () => {
+      let stopsAtLimit: ReturnType<typeof vi.fn<NonNullable<QuotaSwitchDeps["stopsAtLimit"]>>>;
+      beforeEach(() => {
+        backups = [];
+        flags = { limit: "engine" };
+        stopsAtLimit = vi.fn();
+        deps.stopsAtLimit = stopsAtLimit;
+        quota = createQuotaSwitch(deps);
+      });
+
+      it("hands the person's own turn over, to continue after the reset", async () => {
+        await limited({ messageId: said("hi"), kind: "person" });
+        expect(stopsAtLimit.mock.calls).toEqual([[bot.id, bot.threadId]]);
+      });
+
+      it.each<[string, () => void, Partial<QuotaRequest>?, boolean?]>([
+        ["a backup that carries on", () => { backups = [CODEX]; }],
+        ["one model's own limit", () => { flags = { limit: "model" }; }],
+        ["spent credits", () => { flags = { limit: "credits" }; }],
+        ["takeovers switched off on this server", () => { enabled = false; }],
+        ["a hand-off, which carries the person's origin", () => {}, { kind: "handoff" }],
+        ["a routine's or a webhook's request", () => {}, { origin: { kind: "outside" } }],
+        ["a request the person stopped", () => {}, { stopped: true }],
+        ["a teammate's or a peer's turn", () => {}, {}, true],
+      ])("hands over nothing for %s", async (_name, arrange, record = {}, internal = false) => {
+        arrange();
+        const turn = begin(bot.threadId, { messageId: said("hi"), ...record });
+        coordinator.endTurn(turn.id, { ok: false, text: QUOTA });
+        await ranOut(turn, QUOTA, internal);
+        expect(stopsAtLimit).not.toHaveBeenCalled();
+      });
+    });
+
     it.each<[string, { internal?: boolean; record?: Partial<QuotaRequest> | null }]>([
       ["a teammate's or a peer's turn", { internal: true }],
       ["a routine's, a webhook's or a relayed request", { record: { origin: { kind: "outside" } } }],

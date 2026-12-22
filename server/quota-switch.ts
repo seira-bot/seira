@@ -11,6 +11,7 @@ import { readyToRun, selectDefaultModelSelection, type SelectableInstance } from
 import { classifyError } from "./drivers/retry.ts";
 import { PROBE_TIMEOUT_MS } from "./engine-install.ts";
 import { spokenLineFields } from "./live-call-record.ts";
+import type { TurnKind } from "./agents-turn.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
 import type { BotRecord, Message, Store, TaskRecord } from "./store.ts";
 import { nothingRan, type TurnStops } from "./turn-outcome.ts";
@@ -32,6 +33,7 @@ export interface QuotaRequest {
   turnId: string | null;
   stopped?: boolean;
   origin?: WorkOrigin;
+  kind?: TurnKind;
   /** Set while Automatic recovery walks the installation's chain for this request: each model it started on or tried. */
   recoveryTried?: readonly string[];
 }
@@ -55,6 +57,8 @@ export interface QuotaSwitchDeps {
   /** A line spoken on a Live call is resent as spoken, so its words stay out of the log. `recoveryTried`: the same message
    * resent while it walks Automatic recovery's chain, with each model it started on or tried, the backup included. */
   resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }, recoveryTried?: readonly string[]) => Promise<unknown>;
+  /** The person's own turn met its AI's usage limit and no AI carries it on: it may continue once that limit resets. */
+  stopsAtLimit?: (botId: string, threadId: string) => void;
   enabled?: () => boolean;
   after?: (ms: number, run: () => void) => { cancel(): void };
 }
@@ -252,6 +256,8 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
         building.delete(build);
       }
       tell();
+      const latest = deps.request(threadId);
+      if (flags?.limit === "engine" && request.kind !== "handoff" && (!latest || latest === request)) deps.stopsAtLimit?.(bot.id, threadId);
       return null;
     } catch (error) {
       console.warn(`quota switch: could not continue ${threadId}: ${error instanceof Error ? error.message : String(error)}`);

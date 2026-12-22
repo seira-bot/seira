@@ -117,6 +117,29 @@ export function staggered(now: number, index: number): Partial<RoutineRun> {
   return step === 0 ? {} : { retryAt: now + step * CATCH_UP_STAGGER_MS };
 }
 
+/** Conversations that Seira continues after one AI's reset start this far apart, so they do not all draw on the new window at once. */
+export const CONTINUATION_SPACING_MS = 60_000;
+
+/** Gives `made`, the runs one pass made, their starts: of those that continue work the same AI's limit stopped, the one
+ * stopped last first, behind the ones already queued for that AI. */
+export function spaceContinuations(routines: readonly Routine[], runs: readonly RoutineRun[], made: readonly RoutineRun[], now: number): void {
+  const engineOf = new Map(routines.flatMap((routine) => routine.autoContinue && routine.schedule.type === "limit_reset" ? [[routine.id, routine.schedule.engine] as const] : []));
+  const nextStart = new Map<string, number>();
+  for (const run of runs) {
+    const engine = engineOf.get(run.routineId);
+    if (engine === undefined || run.status !== "queued" || made.includes(run)) continue;
+    nextStart.set(engine, Math.max(nextStart.get(engine) ?? now, (run.retryAt ?? now) + CONTINUATION_SPACING_MS));
+  }
+  for (const routine of [...routines].sort((a, b) => b.createdAt - a.createdAt)) {
+    const engine = engineOf.get(routine.id), run = made.find((candidate) => candidate.routineId === routine.id && candidate.status === "queued");
+    if (engine === undefined || !run) continue;
+    const start = nextStart.get(engine) ?? now;
+    if (start > now) run.retryAt = start;
+    else delete run.retryAt;
+    nextStart.set(engine, start + CONTINUATION_SPACING_MS);
+  }
+}
+
 const ACTIVE = new Set<RoutineRun["status"]>(["queued", "running", "waiting"]);
 
 /** After a restore from a backup, with `through` the time until which the schedule it replaced had been alive: every

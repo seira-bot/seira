@@ -9,7 +9,8 @@ import { callTool, type ToolCallContext } from "./drivers/agents-call.ts";
 import { LimitResetClock } from "./limit-resets.ts";
 import { RoutineRequestService, type RoutineRequestMessage, type RoutineRequestOptionCard, type RoutineRequestStore } from "./routine-requests.ts";
 import { RoutineManager } from "./routines.ts";
-import { continueInstructions, createLimitResetRoutes } from "./routes/limit-resets.ts";
+import { continueInstructions } from "./limit-continuations.ts";
+import { createLimitResetRoutes } from "./routes/limit-resets.ts";
 import { PASS, type RouteContext } from "./routes/table.ts";
 
 const NOW = Date.parse("2026-10-19T10:00:00Z");

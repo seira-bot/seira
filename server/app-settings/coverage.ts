@@ -9,6 +9,7 @@ export const FIELD_ENTRIES: Record<string, FieldCoverage> = {
   defaultModelSelection: { entries: ["bots.defaultModel"] },
   automaticRecovery: { entries: ["ai.backupModel"] },
   automaticRecoveryLaterBackups: { entries: ["ai.laterBackupModels"] },
+  continueAfterLimit: { entries: ["ai.continueAfterLimit"] },
   aiPool: { entries: ["ai.pool"] },
   accountRotation: { excluded: "It can break a provider's terms, so only the person turns it on, after they read the warning." },
   cacheKeepWarm: { entries: ["bots.keepWarm"] },

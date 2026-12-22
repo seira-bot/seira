@@ -211,7 +211,15 @@ function acceptRefreshedToken(tokenPath: string): void {
   const token = tokenSnapshot(tokenPath);
   if (!token?.usable || token.stamp === accepted || refusedTokens.get(tokenPath)?.has(token.stamp) || unacceptedTokens.get(tokenPath)?.has(token.stamp)) return;
   acceptedTokens.set(tokenPath, token.stamp);
-  if (!persistSignInState(tokenPath)) acceptedTokens.set(tokenPath, accepted);
+  if (!persistSignInState(tokenPath)) {
+    acceptedTokens.set(tokenPath, accepted);
+    return;
+  }
+  // Security: a runtime that is still running may refresh again. Only watchers that vouch, are not refused and hold the
+  // old accepted stamp move on, so the next refresh of that runtime is accepted too.
+  for (const watcher of watchers) {
+    if (watcher.vouching && !watcher.refused && watcher.stamp === accepted) watcher.stamp = token.stamp;
+  }
 }
 
 /** A runtime by the executable and harness the resolver chose, and the version it reported. */

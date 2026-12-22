@@ -273,7 +273,9 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
     notification per bot and cause saying what to do, and no more until one of
     that bot's runs completes. A usage limit that says when it resets (Claude
     Code does) puts the run back for just after the reset, if that is within
-    12 hours.
+    12 hours. The automation that continues a chat after a limit (see "When an
+    engine runs out" in self-hosting.md) is not put back: a new one follows it,
+    at most three in a row.
   - The log says what happened ("Retried after the engine stalled ·
     Completed"), and each routine shows "N of M runs OK this week".
 - Existing one-time, daily/weekday and interval schedules are not migrated or

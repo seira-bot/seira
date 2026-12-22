@@ -101,6 +101,8 @@ export interface ConfigStatus {
   /** At a usage limit, conversations move to another account of the same service. Absent from older servers. */
   accountRotation?: { enabled: boolean; accepted?: number };
   aiPool?: { enabled: boolean; mode: "even" | "turns" | "inOrder"; members: ModelSelection[]; levels?: number[]; floor?: number };
+  /** Work a usage limit cut off carries on by itself in the same chat once the limit resets. Absent from older servers. */
+  continueAfterLimit?: { enabled: boolean };
   /** Prompt-cache keep-warm for idle Claude threads. Absent from older servers. */
   cacheKeepWarm?: { enabled: boolean; windowMinutes: number };
   localVm: { mode: "shared" | "per-bot" | "pool"; maxInstances: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean };

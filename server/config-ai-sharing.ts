@@ -12,6 +12,8 @@ export interface AiSharingConfig {
   automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
   automaticRecoveryLaterBackups?: ModelSelection[];
   aiPool?: AiPoolConfig;
+  /** Work a usage limit cut off carries on by itself once the limit resets. On unless false. */
+  continueAfterLimit?: { enabled: boolean };
   /** Off by default. On, a conversation at a usage limit moves to another account of the same service, which can break the
    * provider's terms. Counts only with `accepted`: the version of the warning the person agreed to. */
   accountRotation?: AccountRotation;
@@ -22,6 +24,7 @@ export const aiSharingShape = {
   /** Tried in order after `automaticRecovery.backup`; see laterRecoveryBackupsSchema. */
   automaticRecoveryLaterBackups: laterRecoveryBackupsSchema.optional(),
   aiPool: aiPoolSchema.optional(),
+  continueAfterLimit: z.object({ enabled: z.boolean() }).strict().optional(),
   accountRotation: z.object({ enabled: z.boolean(), accepted: z.number().int().optional() }).optional(),
 };
 

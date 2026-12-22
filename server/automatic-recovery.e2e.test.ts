@@ -407,6 +407,20 @@ it("keeps the API shape an older Settings reads, with later backups in a field o
   });
 }, 90_000);
 
+it("lets the person remove and reorder saved backups while others in the list are not available", async () => {
+  const gone = [1, 2].map((n) => ({ instanceId: "missing-fixture-engine", model: `missing-model-${n}` })) as [typeof backup, typeof backup];
+  await withRecoveryFixture({ later: gone }, async ({ api }) => {
+    const shown = async () => { const config = await api("GET", "/api/config"); return [config.automaticRecovery.backup, ...config.automaticRecoveryLaterBackups]; };
+    await api("PUT", "/api/config", { automaticRecovery: { enabled: true, backup }, automaticRecoveryLaterBackups: [gone[1]] });
+    expect(await shown()).toEqual([backup, gone[1]]);
+    await api("PUT", "/api/config", { automaticRecovery: { enabled: true, backup: gone[1] }, automaticRecoveryLaterBackups: [backup] });
+    expect(await shown()).toEqual([gone[1], backup]);
+    await api("PUT", "/api/config", { automaticRecovery: { enabled: true, backup }, automaticRecoveryLaterBackups: [gone[0]] }, 400);
+    await api("PUT", "/api/config", { automaticRecovery: { enabled: false, backup: gone[1] } });
+    await api("PUT", "/api/config", { automaticRecovery: { enabled: true, backup: gone[1] } }, 400);
+  });
+}, 90_000);
+
 it("walks the app-wide chain in order for a bot with no backups of its own, skipping one that is not available", async () => {
   const gone = { instanceId: "missing-fixture-engine", model: "missing-model" };
   await withRecoveryFixture({ first: gone, later: [{ instanceId: "secondary", model: primary.model }, gone, backup] }, async ({ api, control, calls, backupPrompts, evidence }) => {

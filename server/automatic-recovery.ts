@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ModelCatalog, ProviderAdapter } from "./contracts.ts";
 import { MAX_RECOVERY_BACKUPS, selectionKey, uniqueSelections } from "./model-selection-schema.ts";
 import { supportsWorkspaceFiles } from "./workspace.ts";
@@ -55,6 +56,13 @@ export function withoutRecoveryBackups<T extends Backup>(cfg: RecoveryConfig<T>,
   const left = later.filter((selection) => !gone(selection));
   const backup = first && gone(first) ? left.shift() : first;
   return { automaticRecovery: backup ? { enabled: cfg.automaticRecovery?.enabled ?? false, backup } : { enabled: false }, automaticRecoveryLaterBackups: left };
+}
+
+/** Whether `sent` only removes or reorders backups of a recovery that is on. Such a save needs no check: it adds nothing,
+ * and a check would keep every unavailable backup in the list while there are two of them. */
+export function onlyKeepsRecoveryBackups(cfg: RecoveryConfig<Backup>, sent: readonly (Backup | undefined)[]): boolean {
+  const saved = cfg.automaticRecovery?.enabled ? chosenRecoveryBackups(cfg) : [];
+  return sent.every((selection) => saved.some((kept) => isDeepStrictEqual(kept, selection)));
 }
 
 /** Takes the backups `gone` names out of `cfg`. Saved first, so a refused save changes nothing. */
