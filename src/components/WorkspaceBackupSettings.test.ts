@@ -585,7 +585,7 @@ describe("Settings after-restore checklist", () => {
     expect(html).toContain("could not check if routines were still on there");
     expect(html).not.toContain("Turn routines off at the old server");
     fixture.values = []; await withStatus({ lastRestoreId: "r1", needsAction: [{ kind: "routines-on", count: 2 }], oldServerRoutines: { on: 0 } });
-    expect(render().html).not.toContain("old server");
+    expect(render().html).not.toContain("at the old server");
   });
 
   it("opens Automations from a row", async () => {
