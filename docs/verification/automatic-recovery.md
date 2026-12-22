@@ -20,7 +20,10 @@ blocks changing the first. The same lists also feed the usage-limit takeover
 (`server/host/limit-takeover.ts`), which never needed the switch: at a usage
 limit a conversation moves to the first of them that can take over (for one
 model's own limit, that AI's default model goes first) and goes back once the
-limit resets. When an ACP engine fails during startup, before sending
+limit resets. A provider that fails a turn before anything ran (overloaded, HTTP
+5xx, a dropped connection) moves the conversation the same way, but to the
+app-wide list only while Automatic recovery is on; `server/quota-switch.e2e.test.ts`
+covers it with a fake Claude that answers 529. When an ACP engine fails during startup, before sending
 the prompt or receiving any tool, permission, file or assistant activity, the
 driver can report a recoverable failure **only after its process has stopped**.
 Claude can also report a refused sign-in before any model or tool activity.
