@@ -9,6 +9,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { loadWebhookCredentials, removeWebhookCredential, saveWebhookCredential, webhookCredentialStore } from "@/lib/webhook-credentials";
 import type { WebhookCredential } from "@/lib/webhooks";
 import { api, openBotThread, useStore } from "@/state/store";
+import { useCopied } from "./useCopied";
 
 export function useAutomationActions() {
   const { state, dispatch } = useStore();
@@ -17,7 +18,7 @@ export function useAutomationActions() {
   const [error, setError] = useState("");
   /** What the error is about, e.g. "toggle:<id>", so it shows beside the thing that was clicked. */
   const [errorFor, setErrorFor] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, markCopied] = useCopied();
 
   const attempt = async (key: string, work: () => Promise<unknown>) => {
     if (busy) return;
@@ -74,8 +75,7 @@ export function useAutomationActions() {
       saveWebhookCredential(webhookCredentialStore(), webhookId, credential);
     }
     if (await copyText(credential.url) !== "copied") throw new Error(t("automations.address.copyAddressFailed"));
-    setCopied(webhookId);
-    setTimeout(() => setCopied((current) => (current === webhookId ? null : current)), 1_800);
+    markCopied(webhookId);
   });
 
   const openRun = (automation: Automation, run: RoutineRun | undefined) => {

@@ -14,6 +14,7 @@ import { useAllAutomationActions } from "./app-actions";
 import { clock, longDay } from "../automations-calendar/phrases";
 import { WorkflowRoutineSection } from "../workflow/WorkflowRoutineSection";
 import { FixButton, StatusMark } from "./parts";
+import { useCopied } from "./useCopied";
 
 const RECENT = 5;
 const BUTTON = "flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium disabled:opacity-50";
@@ -51,11 +52,10 @@ export function AutomationPanel({ automation, sentence, occurrence, onClose, onE
   const [openCall, setOpenCall] = useState<string | null>(null);
   // Shown only on Show: More is opened for Recent calls, often on a shared screen.
   const [secretShown, setSecretShown] = useState(false);
-  const [secretCopied, setSecretCopied] = useState(false);
+  const [secretCopied, markSecretCopied] = useCopied();
   const copySecret = async (secret: string) => {
     if (await copyText(secret) !== "copied") { actions.setError(t("automations.address.copyFailed")); return; }
-    setSecretCopied(true);
-    setTimeout(() => setSecretCopied(false), 1_800);
+    markSecretCopied("secret");
   };
 
   return (

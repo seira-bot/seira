@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveWebhookCredential } from "@/lib/webhook-credentials";
 import type { Bot } from "@/state/store";
 import { resetWorkflowsForTest } from "@/state/workflows";
+import { COPIED_MS } from "./useCopied";
 
 const fixture = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
@@ -267,6 +268,25 @@ describe("Copy address", () => {
     flushSync(() => button(container, "Copy address").click());
     await vi.waitFor(() => expect(copied.texts).toEqual([fresh.url]));
     expect(fixture.api).toHaveBeenCalledWith("/api/webhooks/hook-1/rotate", expect.objectContaining({ method: "POST" }));
+  });
+
+  it("leaves no timer running when the panel closes after a copy", async () => {
+    fixture.api.mockResolvedValue({ credential: kept });
+    const started = vi.spyOn(globalThis, "setTimeout");
+    const cleared = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      const container = panel();
+      flushSync(() => button(container, "Copy address").click());
+      await vi.waitFor(() => expect(button(container, "Copied")).toBeTruthy());
+      const timer = await vi.waitFor(() => {
+        const index = started.mock.calls.findIndex(([, ms]) => ms === COPIED_MS);
+        expect(index).toBeGreaterThanOrEqual(0);
+        return started.mock.results[index]!.value as unknown;
+      });
+      root!.unmount();
+      root = null;
+      expect(cleared.mock.calls.map(([id]) => id)).toContain(timer);
+    } finally { started.mockRestore(); cleared.mockRestore(); }
   });
 });
 
