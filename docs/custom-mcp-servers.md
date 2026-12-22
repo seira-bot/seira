@@ -347,6 +347,16 @@ must be one the server can already read: on a Cloud, a bot's server reaches
 only that bot's own folders. The tool-call error the bot gets shows the
 server's own message, so a missing file is named there.
 
+On a Linux computer, a bot with **Only chosen folders** on runs its command
+servers in the [bot box](bot-box.md#chosen-folders). A file in your home
+folder that is outside the bot's folders is not there, even when the server's
+start folder or its path is right. SQLite then says "unable to open database
+file". Add the file's folder under **Other folders** in the bot's settings;
+read-only is enough for most files. A SQLite database in WAL mode is the
+exception: SQLite needs to write two small files next to it, so turn on **Can
+change** for that folder, or change the database to
+`PRAGMA journal_mode=DELETE`.
+
 ### Servers with hundreds of tools
 
 Some servers offer more tools than a model can usefully read at once: Whop's

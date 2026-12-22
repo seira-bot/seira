@@ -551,7 +551,7 @@
   "server.mcp.problem.timeout": "{name} didn't answer in time. Try again in a moment, and if it keeps happening, test it in Apps → MCP servers.",
   "server.mcp.problem.cantConnect": "Couldn't connect to {name}. Test it in Apps → MCP servers to see why.",
   "server.mcp.problem.toolError": "{name} is connected, but its tool {tool} reported an error itself. This is not a connection problem. The tool's own message is in the step output.",
-  "server.mcp.problem.toolErrorBox": "{name} is connected, but its tool {tool} reported an error itself. It ran in the bot's box, with the box's own working folder and files. This is not a connection problem. The tool's own message is in the step output.",
+  "server.mcp.problem.toolErrorBox": "{name} is connected, but its tool {tool} reported an error itself. This is not a connection problem. It ran in the bot's box, where files outside the bot's folders can be missing. If the tool opens such a file, add its folder in the bot's settings, under Other folders. The tool's own message is in the step output.",
   "server.mcp.reconnect.many": "The MCP servers {names} didn't connect, so their tools weren't available this time. They connect again on your next message.",
   "server.bots.nameClash": "{person} is also a person here, so \"@{name}\" reaches {person}, not this bot. Rename the bot to keep them apart.",
   "star.title": "Enjoying {app}?",
