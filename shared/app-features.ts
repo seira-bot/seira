@@ -133,6 +133,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["hideThisComputer"],
   },
   {
+    id: "bring-bots-back",
+    name: "Bring bots back to this computer",
+    place: "The server menu at the top of the sidebar, or next to This computer in Settings → Updates & help → Your computers (desktop app)",
+    does: "After Make <server> my home, this computer's copy is stopped, so there is no plain switch to it. This opens it again with every routine off. The bots also stay on the server.",
+  },
+  {
     id: "memory-for-bots",
     name: "Memory for bots",
     place: "Settings → You and your bots → Limits (Advanced or Panel)",

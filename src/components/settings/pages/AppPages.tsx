@@ -36,6 +36,7 @@ import { versionLine } from "../settings-context";
 import { useSettingsShell } from "../settings-shell";
 import { SettingsView } from "../SettingsView";
 import { PlaceBadge } from "../SettingsNav";
+import { useBringBack } from "@/lib/bring-back";
 import { InertRow, useSwitchToComputer } from "../inert";
 import { serverUpdatesShown } from "../server-updates";
 import { useOtherPlaces } from "../settings-context";
@@ -94,6 +95,7 @@ export function AppPage() {
 export function PlacesFromHere() {
   const { place } = useSettingsShell();
   const others = useOtherPlaces("app");
+  const bringBack = useBringBack();
   const workspaces = window.ogb?.workspaces;
   const [connecting, setConnecting] = useState(false);
   if (!workspaces) return null;
@@ -106,7 +108,7 @@ export function PlacesFromHere() {
         {others.map((other) => (
           <SettingRow key={other.key} title={other.name} leading={<PlaceBadge place={{ kind: other.kind === "computer" ? "computer" : "cloud", name: other.name, color: other.color }} size={24} />}
             subtitle={other.kind === "computer" ? t("servers.localHint") : undefined}>
-            <button type="button" className="ui-button" data-place-switch={other.key} onClick={other.open}>{t("servers.switch")}</button>
+            <button type="button" className="ui-button" data-place-switch={other.key} onClick={other.open}>{t(bringBack && other.kind === "computer" ? "native.home.bringBack" : "servers.switch")}</button>
           </SettingRow>
         ))}
         {workspaces.add && <SettingsLinkRow title={t("connect.title")} leading={<span className="flex size-8 items-center justify-center rounded-full bg-ink/[0.05] text-ink-secondary"><Plus size={18} strokeWidth={1.75} aria-hidden="true" /></span>}
