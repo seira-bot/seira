@@ -671,3 +671,27 @@ test("the preload forgets a new bot nobody listened for: when main says so, and 
   assert.equal(made, 0, "a page that starts listening later, such as after a sign-in, makes no bot");
   assert.deepEqual(late.invoked, []);
 });
+
+test("This computer left out of the app: My Cloud's page lists and offers none of it, keeps the switch, and asks again on each change", async () => {
+  const f = setup();
+  f.shown = "cloud";
+  f.together.state("cloud");
+  await settle();
+  assert.deepEqual(f.together.state("cloud").other.bots.map((row) => row.name), ["Scout"]);
+  f.computer = false;
+  let before = f.changes;
+  f.together.placesChanged();
+  assert.ok(f.changes > before);
+  assert.deepEqual(f.together.state("cloud"), { v: 1, available: false, on: true, here: "cloud", other: null });
+  assert.equal(await f.together.newBotChoice("cloud"), null);
+  assert.equal(f.together.newBot("cloud"), false);
+  assert.equal(f.together.open("cloud", "scout"), false);
+  assert.deepEqual([f.saved, f.opened], [{ v: 1, on: true }, []]);
+  f.computer = true;
+  before = f.changes;
+  f.together.placesChanged();
+  assert.ok(f.changes > before);
+  f.together.state("cloud");
+  await settle();
+  assert.deepEqual(f.together.state("cloud").other.bots.map((row) => row.name), ["Scout"]);
+});

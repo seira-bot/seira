@@ -10,19 +10,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  ExternalLink,
-  Eye,
-  FileText,
-  FolderOpen,
-  ImageOff,
-  LoaderCircle,
-  Maximize2,
-  RotateCcw,
-  X,
+  Check, ChevronLeft, ChevronRight, Download, ExternalLink, Eye, FileText,
+  FolderOpen, ImageOff, LoaderCircle, Maximize2, RotateCcw, X,
 } from "lucide-react";
 
 import {
@@ -34,10 +23,11 @@ import {
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { isOutsideWorkspaceFailure, serverErrorText } from "@/lib/server-error";
+import { useImageViewerZoom } from "@/lib/use-image-viewer-zoom";
 import { CopyImageButton } from "./CopyImageButton";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { chipNameAction, SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
-import { ImageLoading } from "./ImageLoading"; import { openLinkedFolder } from "./RevealOriginalMenu";
+import { ImageLoading } from "./ImageLoading"; import { ImageViewerZoomControls } from "./ImageViewerZoomControls"; import { openLinkedFolder } from "./RevealOriginalMenu";
 
 export interface PreviewImage {
   src: string;
@@ -473,10 +463,14 @@ export function AttachmentPreviewDialog({
   const [index, setIndex] = useState(() => Math.min(Math.max(initialIndex, 0), items.length - 1));
   const current = items[index] ?? image;
   const dialogRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
   const closeRef = useRef(onClose);
   const [loadedSources, setLoadedSources] = useState<Set<string>>(() => new Set());
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const zoom = useImageViewerZoom(viewportRef, imageRef, `${current.src}:${attempt}`);
+  const zoomRef = useRef(zoom); zoomRef.current = zoom;
 
   useLayoutEffect(() => {
     closeRef.current = onClose;
@@ -493,12 +487,13 @@ export function AttachmentPreviewDialog({
     const onKey = (event: KeyboardEvent) => {
       const action = previewKeyAction(event.key, items.length);
       if (action) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (action === "close") closeRef.current();
-        else navigate(action === "previous" ? -1 : 1);
+        event.preventDefault(); event.stopPropagation();
+        if (action === "close") closeRef.current(); else navigate(action === "previous" ? -1 : 1);
         return;
       }
+      if (event.key === "+" || event.key === "=") { event.preventDefault(); zoomRef.current.zoomIn(); return; }
+      if (event.key === "-" || event.key === "_") { event.preventDefault(); zoomRef.current.zoomOut(); return; }
+      if (event.key === "0") { event.preventDefault(); zoomRef.current.reset(); return; }
       if (event.key !== "Tab") return;
       const dialog = dialogRef.current;
       if (!dialog) return;
@@ -562,6 +557,7 @@ export function AttachmentPreviewDialog({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {!failed && <ImageViewerZoomControls scale={zoom.scale} onZoomIn={zoom.zoomIn} onZoomOut={zoom.zoomOut} onFit={zoom.reset} />}
             <CopyImageButton key={current.src} src={current.src} name={current.name} />
             {current.downloadUrl && (
               <a
@@ -595,7 +591,8 @@ export function AttachmentPreviewDialog({
             </button>
           </div>
         </header>
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8">
+        <div ref={viewportRef} {...zoom.dragHandlers} onDoubleClick={(e) => { if (!failed && !(e.target instanceof Element && e.target.closest("button"))) zoom.toggleActualSize(e.clientX, e.clientY); }}
+          className={cn("relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8 select-none", zoom.zoomed && (zoom.dragging ? "cursor-grabbing touch-none" : "cursor-grab touch-none"))}>
           {!loaded && !failed && (
             <div className="absolute inset-4 flex animate-pulse items-center justify-center rounded-xl bg-white/[0.055] sm:inset-8" role="status">
               <span className="flex items-center gap-2 text-[13px] text-white/55">
@@ -616,17 +613,15 @@ export function AttachmentPreviewDialog({
               </button>
             </div>
           ) : (
-            <img
-              key={`${current.src}:${attempt}`}
-              src={current.src}
-              alt={current.name}
+            <img ref={imageRef} key={`${current.src}:${attempt}`} src={current.src} alt={current.name} draggable={false}
+              style={zoom.transform ? { transform: zoom.transform, transformOrigin: "center" } : undefined}
               onLoad={() => setLoadedSources((sources) => new Set(sources).add(current.src))}
               onError={() => setFailedSource(current.src)}
               className={cn(
-                "block max-h-full max-w-full rounded-lg object-contain shadow-2xl transition-opacity duration-150",
+                "block max-h-full max-w-full rounded-lg object-contain shadow-2xl motion-reduce:transition-none",
+                zoom.dragging || zoom.gesturing ? "transition-none" : "transition-[opacity,transform] duration-150",
                 loaded ? "opacity-100" : "opacity-0",
-              )}
-            />
+              )} />
           )}
           {items.length > 1 && (
             <>

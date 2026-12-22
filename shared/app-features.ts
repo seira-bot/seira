@@ -129,7 +129,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "hide-this-computer",
     name: "Hide This computer",
     place: "Settings → Updates & help → Your computers (desktop app, Advanced or Panel)",
-    does: "A switch, Use this app only for my servers, hides This computer from the places list and the Server menu. It works only when a saved server exists. The data on this computer stays.",
+    does: "A switch, Use this app only for my servers, hides This computer from the places list, Server menus, Glance, notifications and My Cloud's bot lists. It needs a saved server. The data on this computer stays.",
     releaseNotes: ["hideThisComputer"],
   },
   {
@@ -204,7 +204,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "mention-menu",
     name: "The @ list",
     place: "the chat box: type @",
-    does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room (or @all) reaches every bot there and a department (@Operations) its bots there. In a direct chat, tagging an app or server asks the bot to use it.",
+    does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room (or @all) tags every bot and @Operations that department; a notice names bots it skipped. In a direct chat, a tagged app or server is one to use.",
     mentionRows: ["agent", "app", "mcp", "person", "team", "channel", "devs"],
     releaseNotes: ["appsInChat", "departmentMention"],
   },
@@ -532,6 +532,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "in the chat itself",
     does: "A small interactive piece that a bot shows in a chat: a tap-to-answer question, or a small web page the person can point at to change.",
     tools: ["show_widget", "show_html", "create_options_card"],
+  },
+  {
+    id: "image-viewer",
+    name: "Image viewer zoom and pan",
+    place: "Click an attached or inline image in a chat to open the viewer",
+    does: "Zoom with touchpad/touch pinch, Ctrl/Cmd + scroll, header buttons, or +, - and 0 keys. Double-click toggles fit and actual size. Drag or scroll to pan when zoomed in; changing images or retrying resets to fit.",
   },
   {
     id: "files",

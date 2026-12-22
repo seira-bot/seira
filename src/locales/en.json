@@ -433,6 +433,10 @@
   "server.threads.continuedIn": "Continued in a new chat",
   "server.threads.continuedFrom": "Continued from {title}",
   "server.rooms.held": "{bot} is held (stopped by you) — @mention it or say resume",
+  "server.rooms.groupSkipped": "Skipped by the group mention: {bots}.",
+  "server.rooms.groupSkipped.archived": "{bots} (archived)",
+  "server.rooms.groupSkipped.paused": "{bots} (paused)",
+  "server.rooms.groupSkipped.held": "{bots} (stopped in this room)",
   "server.rooms.finishedNoSummary": "{bot} finished without a summary",
   "server.rooms.finishedNoSummaryAsking": "{bot} finished without a summary — asking for a short result",
   "server.rooms.turnStalled.one": "{bot}'s room turn made no progress for {count} minute and was stopped",
@@ -14276,5 +14280,10 @@
   "skills.learning.candidate": "Draft result",
   "skills.learning.phrases": "Required phrases, one per line",
   "skills.learning.autoShare": "If you confirm success, Seira may share this version with the department.",
-  "skills.learning.archiveUnknown": "Seira has no usage records for {name}. Archive it anyway?"
+  "skills.learning.archiveUnknown": "Seira has no usage records for {name}. Archive it anyway?",
+  "attach.zoomControls": "Zoom controls",
+  "attach.zoomIn": "Zoom in",
+  "attach.zoomOut": "Zoom out",
+  "attach.zoomFit": "Fit image to window",
+  "attach.zoomFitShort": "Fit"
 }
