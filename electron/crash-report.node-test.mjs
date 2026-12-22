@@ -746,3 +746,25 @@ test("AC-08: a stopped recovery is one renderer-stuck report for each reason, an
   await settle(off);
   assert.deepEqual(off.waiting(), []);
 });
+
+test("a report has the last Seira error code of the 5 minutes before it, and only from this app's own page", async (t) => {
+  const tag = async (steps) => {
+    const w = world(t);
+    await steps(w);
+    w.throwUncaught();
+    await settle(w);
+    assert.equal(w.events().length, 1);
+    return w.events()[0].tags.seira_code;
+  };
+  const code = (w, value) => w.ipcMain.send("desktop-crash-reports:code", {}, value);
+  assert.equal(await tag((w) => { code(w, "SEI-NET-101"); code(w, "SEI-ENG-201"); code(w, "SEI-CANARY-101"); code(w, { canary: 1 }); w.clock.now += 5 * MINUTE; }), "SEI-ENG-201");
+  assert.equal(await tag((w) => { code(w, "SEI-ENG-201"); w.clock.now += 5 * MINUTE + 1; }), undefined);
+  assert.equal(await tag((w) => { code(w, "SEI-ENG-201"); w.clock.now -= MINUTE; }), undefined, "the clock was set back");
+  assert.equal(await tag((w) => { w.state.local = false; code(w, "SEI-ENG-201"); w.state.local = true; }), undefined);
+  assert.equal(await tag(async (w) => {
+    code(w, "SEI-ENG-201");
+    await w.ipcMain.ask("desktop-crash-reports:set", {}, false);
+    code(w, "SEI-ENG-201");
+    await w.ipcMain.ask("desktop-crash-reports:set", {}, true);
+  }), undefined, "a code from before or while the switch was off is forgotten");
+});

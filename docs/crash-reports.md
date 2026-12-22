@@ -25,7 +25,7 @@ The switch is **Send crash reports**. It is in Settings → General → Privacy.
 | Event id | A random id of 32 characters. It is the id of this one report. |
 | Release | The app version, for example `seira@0.1.188`. |
 | Environment | The name of the build channel, for example `production`. |
-| Tags | The kind of failure, the part of the app that failed (main, window, graphics, helper, server), the package type, and a session id. When they apply: the reason, the exit code, the engine type, and the page name. |
+| Tags | The kind of failure, the part of the app that failed (main, window, graphics, helper, server), the package type, and a session id. When they apply: the reason, the exit code, the engine type, the page name, and the last Seira error code. |
 | System | The name and version of the operating system. |
 | App | The app version. |
 | Runtime | The name and version of the runtime that Seira uses. |
@@ -52,6 +52,11 @@ Some terms in the table:
 - The **session id** is a random value. Seira makes a new one each time the app
   starts and does not save it. It does not link two app starts.
 - The **page name** is one of: chat, settings, onboarding, rail, other.
+- The **last Seira error code** is a code such as `SEI-ENG-201`. A report has it
+  only when the server refused a request of the app with that code in the 5
+  minutes before the failure. A code is `SEI`, an area name from a fixed list, and
+  three digits. It is the same for everyone who gets that error. Seira keeps it in
+  memory only, and only while the switch is on.
 - The **engine type** is one of the engines that Seira knows, or `custom`.
 - **Stack frames** point to Seira code. The service turns them into readable
   function names with source maps, which Seira uploads when it makes a release.
@@ -72,7 +77,8 @@ Some terms in the table:
 
 When the app crashes in its native code (a window process, the graphics
 process, or the main process), the report has only the process type, the
-reason, and the exit code.
+reason, and the exit code. The report of a window process or the graphics process
+can also have the last Seira error code.
 
 ## When Seira sends nothing
 

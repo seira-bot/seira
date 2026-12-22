@@ -16,6 +16,10 @@ export const BREADCRUMB_MESSAGES = Object.freeze({
 });
 
 const ERROR_CODE = /^[A-Z][A-Z0-9_]{1,40}$/;
+// The areas of shared/error-codes.ts, named one by one so that no other word can pass as an area; a test keeps the two in step.
+const SEIRA_CODE = /^SEI-(?:AUTH|NET|INST|ENG|BOT|CHAT|TOOL|FILE|SEC|TEAM|PHONE|VOICE|PLAN|SYS)-[1-5]\d{2}$/;
+/** Whether a value has the shape of a Seira error code, with a known area. */
+export const isSeiraCode = (value) => typeof value === "string" && SEIRA_CODE.test(value);
 const FUNCTION_NAME = /^[\w$.<>[\] ]{1,80}$/;
 const ENGINE = /^[a-z][a-z0-9-]{0,24}$/;
 const DEBUG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -197,6 +201,7 @@ export function buildEvent(report, context) {
   if (typeof report.engine === "string") tags.engine = ENGINE.test(report.engine) ? report.engine : "custom";
   if (page) tags.page = page;
   if (typeof report.errorCode === "string" && ERROR_CODE.test(report.errorCode)) tags.error_code = report.errorCode;
+  if (isSeiraCode(context.seiraCode)) tags.seira_code = context.seiraCode;
   const exception = { type: described.type, ...(value ? { value } : {}) };
   if (frames.length) exception.stacktrace = { frames: [...frames].reverse() };
   const images = debugImages(frames, report.debugIds, roots, username, hostname);

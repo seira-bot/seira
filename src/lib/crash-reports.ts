@@ -2,6 +2,7 @@
 // the main process checks the person's switch, filters, queues and sends. A browser tab, and a desktop build that has
 // no crash report service, have no bridge, so this file does nothing there.
 import { debugIdsByFile } from "../../shared/crash-debug-ids";
+import { ERROR_CODE_FORMAT } from "../../shared/error-codes";
 
 type Bridge = NonNullable<NonNullable<Window["ogb"]>["crashReports"]>;
 type Report = Parameters<Bridge["report"]>[0];
@@ -56,6 +57,12 @@ export function reportPage(name: CrashPageName): void {
   if (name === page) return;
   page = name;
   try { crashReportsBridge()?.page(name); } catch { /* the page name is only a hint */ }
+}
+
+/** Tells the main process the `SEI-` code of a refusal, for a crash that follows it; any other value stays here. */
+export function reportRefusalCode(code: unknown): void {
+  if (typeof code !== "string" || !ERROR_CODE_FORMAT.test(code)) return;
+  try { crashReportsBridge()?.code?.(code); } catch { /* the code is only a hint */ }
 }
 
 /** The page name of what the window shows. */

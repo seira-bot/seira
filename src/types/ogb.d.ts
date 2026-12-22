@@ -176,6 +176,8 @@ const __APP_VERSION__: string;
         set(on: boolean): Promise<unknown>;
         report(report: { kind: "renderer-error" | "renderer-rejection" | "page-boundary"; errorName: string; message: string; stack: string; page: string; debugIds?: Record<string, string> }): void;
         page(name: "chat" | "settings" | "onboarding" | "rail" | "other"): void;
+        /** Missing in a desktop app older than this page. */
+        code?(code: string): void;
       };
       desktopLanguage?: import("../../electron/desktop-prefs.mjs").DesktopLanguageBridge;
       /** This computer's page and My Cloud's own page: the one-time "Get Seira updates?" answer. */

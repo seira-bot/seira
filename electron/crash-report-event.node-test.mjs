@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { ERROR_AREAS, ERROR_CODE_BY_KEY } from "../shared/error-codes.ts";
 import { holdsCredential } from "../shared/redact.ts";
 
 import {
@@ -157,6 +158,16 @@ test("the error type comes from an allowlist and the error code only when it has
   for (const bad of ["econnreset", "E", "ECONN RESET", "E".repeat(50), "/etc/passwd"]) {
     assert.equal("error_code" in buildEvent(mainError({ errorCode: bad }), context()).event.tags, false, bad);
   }
+});
+
+test("the Seira error code is a tag only when its area is in the list of shared/error-codes.ts", () => {
+  const areas = Object.keys(ERROR_AREAS), codes = Object.values(ERROR_CODE_BY_KEY);
+  assert.ok(areas.length > 0 && codes.length > 0);
+  for (const code of [...areas.map((area) => `SEI-${area}-101`), ...codes]) assert.equal(buildEvent(mainError(), context({ seiraCode: code })).event.tags.seira_code, code);
+  for (const bad of ["SEI-CANARY-101", "SEI-ENG-901", "SEI-ENG-1011", "sei-eng-101", "SEI-ENG-101\n", "x SEI-ENG-101", 101, null]) {
+    assert.equal("seira_code" in buildEvent(mainError(), context({ seiraCode: bad })).event.tags, false, String(bad));
+  }
+  assert.equal("seira_code" in buildEvent(mainError({ seiraCode: "SEI-ENG-101" }), context()).event.tags, false, "a report cannot name a code itself");
 });
 
 test("a server frame in app:/// form keeps its file, function and debug id", () => {
