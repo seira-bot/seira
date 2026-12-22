@@ -145,6 +145,7 @@ const support: AcpSupport = {
       args: antigravityRuntimeArgs(runtime),
       env: profile.environment,
       ro: [join(profile.directory, "seira-skills")],
+      instanceHome: profile.directory,
     };
   },
 

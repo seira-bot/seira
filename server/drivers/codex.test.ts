@@ -1597,12 +1597,14 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     const launches = vi.spyOn(procs, "spawnCli");
     await create({ authMode: "chatgpt-plan" });
     const others = join(DATA_DIR, "providers", "chatgpt-plan");
-    const tool = { command: "python3", args: ["tool.py"], env: { CODEX_HOME: others, CODEX_SQLITE_HOME: others, TOOL_MODE: "1" } };
+    const tool = { command: "python3", args: ["tool.py"], env: { CODEX_HOME: others, CODEX_SQLITE_HOME: others, XDG_DATA_HOME: "/srv/another-project", TOOL_MODE: "1" } };
     await instance.adapter.sendTurn({ threadId: "t-custom-home", text: "go", model: "gpt-6.1-sol", integrations: { custom: { tool } } });
     await recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-custom-home");
     const [, args, options] = launches.mock.calls.findLast(([, , , owner]) => owner === "bot")!;
     expect(options.env!.CODEX_HOME).toMatch(/chatgpt-plan.[0-9a-f]{64}.codex$/);
     expect(options.env!.CODEX_SQLITE_HOME).not.toBe(others);
+    expect(options.env!.XDG_DATA_HOME, "the box would bind it").not.toBe("/srv/another-project");
+    expect(args.find((arg) => arg.startsWith("mcp_servers.tool.env="))).toContain("/srv/another-project");
     expect(options.box).toMatchObject({ instanceHome: options.env!.CODEX_HOME });
     expect(options.env!.TOOL_MODE).toBe("1");
     expect(args.find((arg) => arg.startsWith("mcp_servers.tool.env="))).toContain(others);

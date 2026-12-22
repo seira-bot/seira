@@ -50,7 +50,8 @@ With **Only chosen folders** on, `HOME` is an empty private folder (`tmpfs`). Th
   environment. The rest of the data folder, with the folders of other instances, stays hidden.
 
 Each entry is checked with `lstat` and its real path. A symbolic link that leaves `HOME` is not put back. An environment
-path inside `HOME` or the data folder, or one that holds either, is dropped. The command line of an MCP server that someone configured
+path inside `HOME` or the data folder, or one that holds either, is dropped, unless it is in a sign-in folder or a
+chosen folder. So is one in Seira's own code. A custom MCP server's value for such a variable reaches only that server. The command line of an MCP server that someone configured
 gives a limited box no path its folders do not give. A change of a bot's folders gives it a new box on its next turn.
 
 ## Codex in the box

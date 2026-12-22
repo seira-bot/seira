@@ -1,5 +1,6 @@
 import type { McpServerSpec, StdioMcpSpec } from "../contracts.ts";
 import { BOX_NO_PROXY_ENV, BOX_PROXY_ENV, botBox } from "../bot-box/box.ts";
+import { PATH_ENV_NAMES } from "../bot-box/plan.ts";
 import { tomlInlineTable } from "./codex-process.ts";
 import { ownMcpHttpEnabled, withLoopbackNoProxy } from "./own-mcp-http.ts";
 import { ownMcpOverHttp } from "./turn-mcp.ts";
@@ -9,9 +10,10 @@ import { ownMcpOverHttp } from "./turn-mcp.ts";
  * every tool without asking, "prompt" asks for each call. */
 export type McpApprovalMode = "approve" | "auto" | "prompt";
 
-/** Where Codex itself keeps its login and chats. Security: a server's value for one of these goes to that server only,
- * never into Codex's own environment, where it would move the engine's home. */
-const CODEX_OWN_ENV = new Set(["CODEX_HOME", "CODEX_SQLITE_HOME"]);
+/** Where Codex itself keeps its login and chats, and the folder names the bot box binds read-write from an engine's
+ * environment. Security: a server's value for one of these goes to that server only, never into Codex's own environment,
+ * where it would move the engine's home or open a folder nobody chose to a limited bot. */
+const CODEX_OWN_ENV = new Set<string>(["CODEX_SQLITE_HOME", ...PATH_ENV_NAMES]);
 
 export function mountMcpServer(
   appServerArgs: string[],

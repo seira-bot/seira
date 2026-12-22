@@ -111,7 +111,7 @@ async function fixture({ emptyResume = false, lazy = false, scoped = false, sile
   };
   const markers = () => readdirSync(dirname(dirname(token))).filter((entry) => entry.startsWith("seira-mcp-"));
   return {
-    run, setups, prompts, denied, healthy, markers,
+    run, setups, prompts, denied, healthy, markers, profile: dirname(dirname(token)),
     recover: () => { delete required["x-test"]; options.silentTools = false; },
     refuse: () => { required["x-test"] = "missing"; },
     close: () => instance.adapter.stopAll(),
@@ -120,8 +120,9 @@ async function fixture({ emptyResume = false, lazy = false, scoped = false, sile
 
 describe("Antigravity MCP startup", () => {
   it.each([undefined, "existing-session"])("omits only the failed server for one turn with cursor %s", async (cursor) => {
-    const { run, setups, prompts } = await fixture();
+    const { run, setups, prompts, profile } = await fixture();
     const first = await run(cursor);
+    expect(vi.mocked(procs.spawnCli).mock.calls[0]![2].box, "a limited bot's box has the profile of the turn").toMatchObject({ instanceHome: profile });
     const method = cursor ? "session/resume" : "session/new";
     const sessionId = cursor ?? "fake-acp-session";
     expect(first.done).toMatchObject({ ok: true });

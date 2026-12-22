@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
@@ -455,6 +455,24 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     instances.splice(instances.indexOf(first), 1);
     await first.dispose();
     expect((await second.snapshot()).authenticated).toBe(true);
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("never follows a link a bot left in the profile, to prepare it or to sign out", async () => {
+    const fake = fakeRuntime();
+    const runtime = await resolveAntigravityRuntime(fake.executable);
+    const input = { instanceId: "linked-profile", runtime, baseDir: fake.directory };
+    const profile = await prepareAntigravityProfile(input);
+    const folder = dirname(profile.tokenPath), elsewhere = join(fake.directory, "elsewhere");
+    mkdirSync(elsewhere, { mode: 0o755 });
+    chmodSync(elsewhere, 0o755);
+    for (const name of ["settings.json", "acp_token.json"]) writeFileSync(join(elsewhere, name), "the person's own");
+    rmSync(folder, { recursive: true });
+    symlinkSync(elsewhere, folder);
+    await expect(prepareAntigravityProfile(input)).rejects.toThrow("must be a real directory");
+    await acp.removeAntigravitySignIn(input.instanceId, fake.directory);
+    for (const name of ["settings.json", "acp_token.json"]) expect(readFileSync(join(elsewhere, name), "utf8")).toBe("the person's own");
+    expect(statSync(elsewhere).mode & 0o777).toBe(0o755);
+    await expect(prepareAntigravityProfile(input), "signing out clears the link").resolves.toMatchObject({ tokenPath: profile.tokenPath });
   }, 60_000);
 
   it("keeps a successor's token refused when the provider it replaced goes away during the lookup that refused it", async () => {

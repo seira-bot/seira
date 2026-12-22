@@ -252,7 +252,7 @@ function namedInHome(home: string, dataDir: string): (name: string) => string | 
 const INSTANCE_HOMES_IN_DATA = [
   /^providers\/(?:codex-own|chatgpt-plan)\/[0-9a-f]{64}\/codex$/,
   /^providers\/antigravity\/[0-9a-f]{64}(?:\/cli)?$/,
-  /^providers\/(?:claude|codex-endpoint)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+  /^providers\/(?:claude|codex-endpoint)-[\w-]+$/,
   /^providers\/company\/company\.[0-9a-f]{24}\.[a-z0-9-]+\/(?:claude|codex)$/,
   /^providers\/hosted\/(?:claude|codex)$/,
 ];
@@ -466,6 +466,8 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
     if (limited) {
       const path = resolve(value), real = realPathOf(path);
       if (holdsHome(real) || holdsHome(path)) continue;
+      // Nor may one put a writable copy over the server's own code.
+      if (setup.codeRoots.some((root) => under(path, resolve(root)) || under(real, realPathOf(root)) || under(resolve(root), path) || under(realPathOf(root), real))) continue;
       // Below the data folder a limited box has only its own folders and `instanceHome`, wherever that folder is.
       if (under(path, dataDir) || under(real, realPathOf(dataDir))) continue;
       const inside = (base: string) => under(path, base) || under(real, realPathOf(base));

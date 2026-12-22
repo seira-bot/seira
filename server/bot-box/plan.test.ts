@@ -572,6 +572,15 @@ linuxBox("a bot's folder list", () => {
         }
       });
 
+      it("never binds the server's own code read-write from an environment path", () => {
+        const { home, ask } = place("code-env", true);
+        for (const path of ["/app", "/app/server"]) {
+          const plan = ask({ env: { HOME: home, XDG_DATA_HOME: path } });
+          expect(plan.writable, path).not.toContain(path);
+          expect(visibleInBox(plan, "/app/server/index.js"), path).toBe("ro");
+        }
+      });
+
       it("drops an environment path below a data folder outside HOME", () => {
         const { home, data, ask } = place("data-env", false);
         for (const path of [data, join(data, "providers"), join(data, "bots"), join(data, "providers", `claude-${uuid}`)]) {

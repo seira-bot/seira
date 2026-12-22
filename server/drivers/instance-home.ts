@@ -5,7 +5,7 @@ import { DATA_DIR } from "../config.ts";
  * endpoint, a company provider, or a hosted provider. Security: the bot box gives a limited bot this folder, so it is
  * compared with the instance's own paths, and another instance's folder is never one. */
 export function instanceHome(instanceId: string, path: string | undefined, dataDir = DATA_DIR): string | undefined {
-  if (!path) return undefined;
+  if (!path || !/^[\w.-]+$/.test(instanceId)) return undefined;
   const providers = join(resolve(dataDir), "providers");
   return [
     join(providers, instanceId),

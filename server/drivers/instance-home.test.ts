@@ -14,6 +14,11 @@ describe("instanceHome", () => {
     ] as const) expect(instanceHome(id, path, data)).toBe(path);
   });
 
+  it("takes no instance id that is a path", () => {
+    const hash = "a".repeat(64);
+    expect(instanceHome(`chatgpt-plan/${hash}/codex`, join(providers, "chatgpt-plan", hash, "codex"), data)).toBeUndefined();
+  });
+
   it("is never another instance's folder, a parent, or a folder the person chose", () => {
     for (const path of [undefined, "", providers, data, join(providers, "claude-2"), join(providers, "claude-1", "sub"), join(providers, "company", "claude-2", "claude"), "/home/someone/.claude"]) {
       expect(instanceHome("claude-1", path, data), String(path)).toBeUndefined();
