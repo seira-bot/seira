@@ -60,14 +60,29 @@ export function engineLimitFromUsage(row: PlanProviderRow): EngineLimit | null {
 /** How far apart a refusal's reset and its window's own reset can be: a refusal names its minute, usage the second. */
 const SAME_RESET_MS = 5 * 60_000;
 
-/** A refusal's hold that fresh usage shows is over: no window at its limit and none resetting at the hold's time, so the
- * window that refused is gone (a plan upgrade, a reset moved early or done outside the app). Every new turn goes to another
- * AI while the engine is held, so no turn could end the hold. Claude too: if it still refuses on a limit these windows do
- * not show, that refusal holds it again. A guessed hold (no reset named) has no time to compare and runs out in an hour. */
-function holdGone(row: PlanProviderRow, limit: EngineLimit, held: number | undefined, guessed: boolean): boolean {
-  if (held === undefined || guessed || limit.blocked || limit.usedPercent === null || limit.usedPercent >= 100) return false;
-  const windows = readWindows(row).filter((line) => line.decides);
-  return windows.every((line) => line.resetsAt !== null && Math.abs(line.resetsAt - held) > SAME_RESET_MS);
+/** A window's use only climbs until it resets, so a fall of this many points is a reset, not rounding. */
+const RESET_DROP_PERCENT = 5;
+
+const resetsWith = (resetsAt: number | null, held: number): boolean => resetsAt !== null && Math.abs(resetsAt - held) <= SAME_RESET_MS;
+
+/** The most used of an engine's windows that reset at the hold's time; undefined when none does. */
+function usedAtHold(limit: EngineLimit | undefined, held: number): number | undefined {
+  const used = (limit?.windows ?? []).filter((line) => resetsWith(line.resetsAt, held)).map((line) => line.usedPercent);
+  return used.length ? Math.max(...used) : undefined;
+}
+
+/** A refusal's hold that fresh usage shows is over: no window at its limit, and the window that refused has reset. It no
+ * longer resets at the hold's time (a plan upgrade, a reset moved early or done outside the app), or it kept that time and
+ * its use fell from `peak`: a Claude limit reset leaves the weekly window's day and time as they were. Every new turn goes
+ * to another AI while the engine is held, so no turn could end the hold. Claude too: if it still refuses on a limit these
+ * windows do not show, that refusal holds it again. */
+function holdGone(row: PlanProviderRow, limit: EngineLimit, held: number, peak: number | undefined): boolean {
+  if (limit.blocked || limit.usedPercent === null || limit.usedPercent >= 100) return false;
+  return readWindows(row).filter((line) => line.decides).every((line) => {
+    // A window with no use has no reset time until its next turn starts it.
+    if (line.resetsAt === null) return line.used === 0;
+    return !resetsWith(line.resetsAt, held) || (peak !== undefined && peak - line.used >= RESET_DROP_PERCENT);
+  });
 }
 
 const PRODUCT_NAMES: Record<string, string> = {
@@ -103,6 +118,9 @@ export interface LimitClockOptions {
   loadUsage?: (accounts: PlanAccount[], refresh: boolean) => Promise<PlanUsageReport>;
   /** Something is waiting on a reset time, so usage is checked again on its own. */
   waiting?: () => boolean;
+  /** This engine's limit reset before the time it was held until, so what waits for that reset can run now. Called before
+   * `onChange`. */
+  onEarlyReset?: (engine: string) => void;
   /** The known reset times changed. */
   onChange?: () => void;
   /** Plan usage kept over time (plan-usage-history.ts): every read is offered to it, and while turns run usage is read
@@ -135,6 +153,10 @@ export class LimitResetClock {
   private readonly guessed = new Set<string>();
   /** When each hold began: a usage read from before it (a cached one) says nothing about whether it is over. */
   private readonly heldAt = new Map<string, number>();
+  /** The most used a held window was seen since its hold began: less than this later means it reset. */
+  private readonly peaks = new Map<string, number>();
+  /** Holds that a turn or the person ended before their reset: the next usage read tells whether the limit did reset. */
+  private readonly ended = new Map<string, { until: number; heldAt: number }>();
   private readonly turnEngines = new Map<string, string>();
   private checkedAt = 0;
   /** The last runtime event of any turn: while turns run, usage is kept five minutes fresh (limit-poll.ts). */
@@ -220,7 +242,7 @@ export class LimitResetClock {
     else if (event.type === "turn.completed" || event.type === "session.exited") {
       const ran = this.turnEngines.get(event.threadId) ?? engine;
       this.turnEngines.delete(event.threadId);
-      if (event.type === "turn.completed" && event.ok && ran && this.refusals.delete(ran)) { this.guessed.delete(ran); this.saveHolds(); this.options.onChange?.(); }
+      if (event.type === "turn.completed" && event.ok && ran) this.release(ran);
     }
   }
 
@@ -245,6 +267,11 @@ export class LimitResetClock {
   private hold(engine: string, until: number, guessed: boolean): void {
     if (guessed) this.guessed.add(engine);
     else this.guessed.delete(engine);
+    const sameWindow = Math.abs((this.refusals.get(engine) ?? 0) - until) <= SAME_RESET_MS;
+    const peak = Math.max(usedAtHold(this.usage.get(engine), until) ?? 0, sameWindow ? this.peaks.get(engine) ?? 0 : 0);
+    if (peak > 0) this.peaks.set(engine, peak);
+    else this.peaks.delete(engine);
+    this.ended.delete(engine);
     this.refusals.set(engine, until);
     this.heldAt.set(engine, this.now());
     this.saveHolds();
@@ -257,26 +284,57 @@ export class LimitResetClock {
   noteUsage(report: PlanUsageReport): void {
     const next = new Map<string, EngineLimit>();
     const fetchedAt = Date.parse(report.fetchedAt);
-    let released = false;
+    const early: string[] = [];
+    let changed = false;
     for (const row of report.providers) {
       const limit = engineLimitFromUsage(row);
       if (!limit) continue;
       next.set(limit.engine, limit);
-      if (fetchedAt >= (this.heldAt.get(limit.engine) ?? 0) && holdGone(row, limit, this.refusals.get(limit.engine), this.guessed.has(limit.engine))) {
-        this.refusals.delete(limit.engine);
-        this.heldAt.delete(limit.engine);
-        released = true;
-      }
+      const resetEarly = this.earlyReset(row, limit, fetchedAt);
+      if (resetEarly === "held") changed = true;
+      if (resetEarly) early.push(limit.engine);
     }
-    if (released) this.saveHolds();
+    if (changed) this.saveHolds();
     this.usage = next;
     this.checkedAt = this.now();
+    for (const engine of early) this.options.onEarlyReset?.(engine);
     this.options.onChange?.();
+  }
+
+  /** Whether this reading shows the engine's limit reset before its time: "held" when that ended a refusal's hold, "open"
+   * when no hold was left to end. A reading from before the hold says nothing. */
+  private earlyReset(row: PlanProviderRow, limit: EngineLimit, fetchedAt: number): "held" | "open" | null {
+    const engine = limit.engine;
+    const refused = this.guessed.has(engine) ? undefined : this.refusals.get(engine);
+    const ended = this.ended.get(engine);
+    if (ended && ended.until <= this.now()) this.ended.delete(engine);
+    const until = refused ?? this.ended.get(engine)?.until;
+    if (until === undefined) {
+      const before = this.reading(engine);
+      return !this.refusals.has(engine) && before?.blocked && before.resetsAt !== null && before.resetsAt > this.now() && holdGone(row, limit, before.resetsAt, 100) ? "open" : null;
+    }
+    if (fetchedAt < ((refused === undefined ? this.ended.get(engine)?.heldAt : this.heldAt.get(engine)) ?? 0)) return null;
+    if (holdGone(row, limit, until, this.peaks.get(engine))) {
+      this.refusals.delete(engine);
+      this.heldAt.delete(engine);
+      this.peaks.delete(engine);
+      this.ended.delete(engine);
+      return refused === undefined ? "open" : "held";
+    }
+    const used = usedAtHold(limit, until);
+    if (used !== undefined && used > (this.peaks.get(engine) ?? 0)) {
+      this.peaks.set(engine, used);
+      if (refused !== undefined) this.saveHolds();
+    }
+    return null;
   }
 
   /** The person's "Try again now": the engine's hold ends at once, so the next turn goes to it. A refusal holds it again. */
   release(engine: string): boolean {
-    if (!this.refusals.delete(engine)) return false;
+    const until = this.refusals.get(engine);
+    if (until === undefined) return false;
+    if (until > this.now() && !this.guessed.has(engine)) this.ended.set(engine, { until, heldAt: this.heldAt.get(engine) ?? 0 });
+    this.refusals.delete(engine);
     this.guessed.delete(engine);
     this.heldAt.delete(engine);
     this.saveHolds();
@@ -368,11 +426,12 @@ export class LimitResetClock {
     let saved: unknown;
     try { saved = JSON.parse(readFileSync(this.options.file, "utf8")); } catch { return; }
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
-    for (const [engine, hold] of Object.entries(saved as Record<string, { until?: unknown; guessed?: unknown; heldAt?: unknown } | null>)) {
+    for (const [engine, hold] of Object.entries(saved as Record<string, { until?: unknown; guessed?: unknown; heldAt?: unknown; peak?: unknown } | null>)) {
       const until = hold?.until;
       if (typeof until !== "number" || !Number.isFinite(until) || until < this.now() - REFUSAL_GRACE_MS) continue;
       this.refusals.set(engine, until);
       if (hold?.guessed === true) this.guessed.add(engine);
+      if (typeof hold?.peak === "number" && Number.isFinite(hold.peak)) this.peaks.set(engine, hold.peak);
       // A file from before heldAt was kept: only a usage read made after this start can end the hold.
       const heldAt = hold?.heldAt;
       this.heldAt.set(engine, typeof heldAt === "number" && Number.isFinite(heldAt) ? heldAt : this.now());
@@ -381,7 +440,7 @@ export class LimitResetClock {
 
   private saveHolds(): void {
     if (!this.options.file) return;
-    const holds = Object.fromEntries([...this.refusals].map(([engine, until]) => [engine, { until, guessed: this.guessed.has(engine), heldAt: this.heldAt.get(engine) ?? this.now() }]));
+    const holds = Object.fromEntries([...this.refusals].map(([engine, until]) => [engine, { until, guessed: this.guessed.has(engine), heldAt: this.heldAt.get(engine) ?? this.now(), ...(this.peaks.has(engine) ? { peak: this.peaks.get(engine) } : {}) }]));
     try {
       writeFileAtomic(this.options.file, JSON.stringify(holds), { mode: 0o600 });
     } catch (error) {
