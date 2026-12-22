@@ -1549,6 +1549,24 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(await envVars("t-boxed-proxy")).toEqual(["LIST", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy"]);
   }, 20_000);
 
+  it("keeps Codex and its box on the home Seira chose when a custom server's env names another CODEX_HOME", async () => {
+    vi.spyOn(ChatGptPlanAuthController.prototype, "accessToken").mockResolvedValue("synthetic-chatgpt-token");
+    vi.spyOn(ChatGptPlanAuthController.prototype, "models").mockResolvedValue({ default: "gpt-6.1-sol", options: [{ id: "gpt-6.1-sol", label: "gpt-6.1-sol" }] });
+    const launches = vi.spyOn(procs, "spawnCli");
+    await create({ authMode: "chatgpt-plan" });
+    const others = join(DATA_DIR, "providers", "chatgpt-plan");
+    const tool = { command: "python3", args: ["tool.py"], env: { CODEX_HOME: others, CODEX_SQLITE_HOME: others, TOOL_MODE: "1" } };
+    await instance.adapter.sendTurn({ threadId: "t-custom-home", text: "go", model: "gpt-6.1-sol", integrations: { custom: { tool } } });
+    await recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-custom-home");
+    const [, args, options] = launches.mock.calls.findLast(([, , , owner]) => owner === "bot")!;
+    expect(options.env!.CODEX_HOME).toMatch(/chatgpt-plan.[0-9a-f]{64}.codex$/);
+    expect(options.env!.CODEX_SQLITE_HOME).not.toBe(others);
+    expect(options.box).toMatchObject({ codexHome: options.env!.CODEX_HOME });
+    expect(options.env!.TOOL_MODE).toBe("1");
+    expect(args.find((arg) => arg.startsWith("mcp_servers.tool.env="))).toContain(others);
+    expect(args).toContain('mcp_servers.tool.env_vars=["TOOL_MODE"]');
+  }, 20_000);
+
   it("lets a person's own stdio server's env through the bot box to Codex, which hands it on by name", async () => {
     await create();
     const realSpawnCli = procs.spawnCli;
@@ -2499,7 +2517,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
         .toMatchObject({ sessionId: "codex-thread-1" });
       const seen = JSON.parse(readFileSync(dump, "utf8"));
       pids.add(seen.pid);
-      expect(launches.mock.calls.findLast(([, , , owner]) => owner === "bot")![2].box, "a limited bot's box has the home the turn runs in").toMatchObject({ codexHome: seen.env.CODEX_HOME });
+      const box = launches.mock.calls.findLast(([, , , owner]) => owner === "bot")![2].box;
+      expect(typeof box === "object" ? box.codexHome : undefined, "a limited bot's box has the home Seira made for the instance").toBe("endpoint" in opts || "managed" in opts ? undefined : seen.env.CODEX_HOME);
       const plan = "authMode" in opts;
       if ("endpoint" in opts) {
         expect(instance.startAuthentication).toBeUndefined();

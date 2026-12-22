@@ -291,11 +291,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     // OpenAI can refuse Codex's own ChatGPT login while `codex login status` still reports it. Only a
     // stored ChatGPT login is marked: an API-key login cannot be fixed by a ChatGPT sign-in.
     const ownLogin = !plan && !routed;
-    /** A launch's bot box options, with the Codex home Seira gave it; without one when it runs in the person's own. */
-    const boxOptions = (env: Record<string, string | undefined>, custom: { box?: { allowEnv: string[] } } = {}): Pick<BoxSpawnOptions, "box"> => {
-      const home = env.CODEX_HOME;
-      return home && (!ownLogin || home === codexOwnHome(instanceId)) ? { box: { ...custom.box, codexHome: home } } : custom;
+    /** The Codex home below the data folder that a launch has in the bot box; undefined when it runs in the person's own.
+     * Security: read before any MCP server's environment joins `env`, and only the folder Seira makes for this instance. */
+    const boxedCodexHome = (env: Record<string, string | undefined>): string | undefined => {
+      const home = plan ? join(planDirectory, "codex") : ownLogin ? codexOwnHome(instanceId) : undefined;
+      return home === env.CODEX_HOME ? home : undefined;
     };
+    const boxOptions = (codexHome: string | undefined, custom: { box?: { allowEnv: string[] } } = {}): Pick<BoxSpawnOptions, "box"> =>
+      codexHome ? { box: { ...custom.box, codexHome } } : custom;
     const loginCheck = codexLoginCheck(config.cli);
     const loginMark = (): [string, string] | null => {
       const env = childEnv();
@@ -430,6 +433,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const launchAttempt = async (attempt: number): Promise<void> => {
         const env = childEnv();
         const launchedLogin = chatgptTurn ? storedCodexLogin(env) : null; if (ownLogin) keepChatsOutOfCodexHistory(env, instanceId);
+        const launchHome = boxedCodexHome(env);
         if (authBridge) Object.assign(env, authBridge.env); else if (planToken) env.SEIRA_CHATGPT_TOKEN = planToken;
         // Native shell snapshots can restore variables the shell policy removed.
         const shellSnapshotArgs = turn.toolScope === undefined && !authBridge ? [] : ["-c", "features.shell_snapshot=false"];
@@ -549,7 +553,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const child = spawnHoldingSlot(releaseSlot, () => spawnCli(...codexLaunch(config.cli, appServerArgs), {
           cwd: turn.cwd ?? homedir(),
           env,
-          stdio: ["pipe", "pipe", "pipe"], ...boxOptions(env, customBox),
+          stdio: ["pipe", "pipe", "pipe"], ...boxOptions(launchHome, customBox),
         }, "bot"));
 
       let abandoned = false;
@@ -1445,7 +1449,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     approvalParams: (mode, effectiveConfig) => mode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(mode),
     permissionProfileUnsupported,
     withResolvedSandbox,
-    spawn: (args, options) => spawnCli(...codexLaunch(config.cli, args), { ...options, stdio: ["pipe", "pipe", "pipe"], ...boxOptions(options.env) }, "bot"),
+    spawn: (args, options) => spawnCli(...codexLaunch(config.cli, args), { ...options, stdio: ["pipe", "pipe", "pipe"], ...boxOptions(boxedCodexHome(options.env)) }, "bot"),
     terminate: (child, signal) => { if (signal === "SIGTERM") void killCliTree(child, 2_000); else child.kill(signal); },
     clientVersion: serverVersion(),
     log: (line) => console.info(`[codex] ${line}`),

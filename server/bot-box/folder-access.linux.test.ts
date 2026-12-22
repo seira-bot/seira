@@ -134,7 +134,7 @@ describe.skipIf(desktop.box !== "bwrap")(`only the bots limited to chosen folder
   }, 60_000);
 
   it("runs Codex in the home Seira chose for the instance, signed in through its link, with the rest of the data folder hidden", async () => {
-    const login = join(home, ".codex", "auth.json"), sibling = join(dataDir, "providers", "chatgpt-plan", "other", "codex", "auth.json");
+    const login = join(home, ".codex", "auth.json"), sibling = join(dataDir, "providers", "chatgpt-plan", "b".repeat(64), "codex", "auth.json");
     mkdirSync(join(home, ".codex"), { recursive: true, mode: 0o700 });
     mkdirSync(join(sibling, ".."), { recursive: true, mode: 0o700 });
     writeFileSync(login, "signed-in");

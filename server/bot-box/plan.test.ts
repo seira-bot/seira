@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { engineInstallRoots } from "../engine-roots.ts";
@@ -528,11 +528,11 @@ linuxBox("a bot's folder list", () => {
     });
 
     describe("the Codex home Seira chose", () => {
-      const others = ["config.json", "messages.db", "box/harness.sock", "workspaces/other/MEMORY.md", "task-workspaces/other/t/a.md", "providers/codex-own/bbb/codex/auth.json", "providers/chatgpt-plan/aaa/auth.json", "providers/engine-status.json"];
+      const others = ["config.json", "messages.db", "box/harness.sock", "workspaces/other/MEMORY.md", "task-workspaces/other/t/a.md", `providers/codex-own/${"b".repeat(64)}/codex/auth.json`, `providers/chatgpt-plan/${"a".repeat(64)}/credentials.json`, "providers/engine-status.json"];
       const place = (name: string, dataInHome: boolean) => {
         const home = join(root, name, "home"), data = dataInHome ? join(home, ".seira") : join(root, name, "data");
-        const own = join(data, "providers", "codex-own", "aaa", "codex");
-        for (const dir of [own, join(data, "providers", "codex-own", "bbb", "codex"), join(home, ".codex")]) mkdirSync(dir, { recursive: true });
+        const own = join(data, "providers", "codex-own", "a".repeat(64), "codex");
+        for (const dir of [own, join(data, "providers", "codex-own", "b".repeat(64), "codex"), join(data, "providers", "chatgpt-plan", "a".repeat(64), "codex"), join(home, ".codex")]) mkdirSync(dir, { recursive: true });
         const ask = (more: Partial<BoxRequest>) => planBox({ ...setup(), dataDir: data, home, engineRoots: engineInstallRoots(data) }, {
           command: "codex", args: [], cwd: join(data, "task-workspaces", "bot-a", "t"), env: { HOME: home, CODEX_HOME: own }, folders: folders(true), ...more,
         });
@@ -551,16 +551,16 @@ linuxBox("a bot's folder list", () => {
 
       it("does not come back from the environment alone, nor for a configured server", () => {
         const inHome = place("codex-env", true), apart = place("codex-env-apart", false);
-        expect(visibleInBox(inHome.ask({}), join(inHome.own, "auth.json"))).toBe("none");
+        for (const { own, ask } of [inHome, apart]) expect(visibleInBox(ask({}), join(own, "auth.json"))).toBe("none");
         for (const { own, ask } of [inHome, apart]) expect(visibleInBox(ask({ codexHome: own, configured: true }), join(own, "auth.json"))).toBe("none");
       });
 
       it.skipIf(process.platform === "win32")("is never another part of the data folder, or a folder behind a link", () => {
         const { data, ask } = place("codex-wrong", true);
-        const linked = join(data, "providers", "codex-own", "ccc");
+        const linked = join(data, "providers", "codex-own", "c".repeat(64)), account = join(data, "providers", "chatgpt-plan", "a".repeat(64));
         symlinkSync(join(data, "workspaces"), linked);
         mkdirSync(join(data, "workspaces", "codex"), { recursive: true });
-        for (const codexHome of [data, join(data, "providers"), join(data, "workspaces"), join(data, "providers", "..", "workspaces"), join(data, "providers", "missing"), linked, join(linked, "codex"), join(root, "codex-wrong")]) {
+        for (const codexHome of [data, join(data, "providers"), join(data, "providers", "codex-own"), join(data, "providers", "chatgpt-plan"), account, relative(process.cwd(), join(account, "codex")), join(data, "workspaces"), join(data, "providers", "..", "workspaces"), join(data, "providers", "missing"), linked, join(linked, "codex"), join(root, "codex-wrong")]) {
           const plan = ask({ codexHome });
           expect(plan.writable, codexHome).not.toContain(codexHome);
           for (const other of [...others, "workspaces/codex/x"]) expect(visibleInBox(plan, join(data, other)), `${codexHome}: ${other}`).toBe("none");

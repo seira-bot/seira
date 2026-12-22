@@ -247,12 +247,15 @@ function namedInHome(home: string, dataDir: string): (name: string) => string | 
   };
 }
 
-/** `path` when it is a real folder below `<data>/providers` with no link in it on the way, else null. */
-function engineHomeInData(dataDir: string, path: string): string | null {
-  const full = resolve(path), providers = join(dataDir, "providers");
-  if (full === providers || !under(full, providers)) return null;
+/** One instance's Codex home below the data folder: `providers/<kind>/<sha256 of the instance>/codex`. */
+const CODEX_HOME_IN_DATA = /^providers\/(?:codex-own|chatgpt-plan)\/[0-9a-f]{64}\/codex$/;
+
+/** `path` when it is one instance's Codex home in the data folder and a real folder with no link on the way, else null. */
+function codexHomeInData(dataDir: string, path: string): string | null {
+  const full = resolve(path), name = relative(dataDir, full);
+  if (!isAbsolute(path) || !CODEX_HOME_IN_DATA.test(name.split(sep).join("/"))) return null;
   try {
-    return statSync(full).isDirectory() && realpathSync(full) === join(realpathSync(dataDir), relative(dataDir, full)) ? full : null;
+    return statSync(full).isDirectory() && realpathSync(full) === join(realpathSync(dataDir), name) ? full : null;
   } catch { return null; }
 }
 
@@ -455,6 +458,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
     // there) or a grant may hold it, and nothing may hold HOME itself.
     if (limited) {
       const path = resolve(value), real = realPathOf(path);
+      if (name === "CODEX_HOME" && (under(path, dataDir) || under(real, realData)) && !ownFolders.some((folder) => under(path, folder))) continue;
       if (holdsHome(real) || holdsHome(path)) continue;
       const inside = (base: string) => under(path, base) || under(real, realPathOf(base));
       if ((under(real, realHome) || under(path, home)) && !keptSignIns.some(inside) && !grants.some((grant) => inside(grant.path))) continue;
@@ -463,7 +467,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
     rw(resolve(value));
   }
   if (limited && request.codexHome && !request.configured) {
-    const home = engineHomeInData(dataDir, request.codexHome);
+    const home = codexHomeInData(dataDir, request.codexHome);
     if (home && !writable.includes(home)) rw(home);
   }
   for (const path of request.rw ?? []) {

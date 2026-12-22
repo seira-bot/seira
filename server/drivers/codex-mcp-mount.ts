@@ -9,6 +9,10 @@ import { ownMcpOverHttp } from "./turn-mcp.ts";
  * every tool without asking, "prompt" asks for each call. */
 export type McpApprovalMode = "approve" | "auto" | "prompt";
 
+/** Where Codex itself keeps its login and chats. Security: a server's value for one of these goes to that server only,
+ * never into Codex's own environment, where it would move the engine's home. */
+const CODEX_OWN_ENV = new Set(["CODEX_HOME", "CODEX_SQLITE_HOME"]);
+
 export function mountMcpServer(
   appServerArgs: string[],
   env: Record<string, string | undefined>,
@@ -23,15 +27,17 @@ export function mountMcpServer(
 ): void {
   const prefix = `mcp_servers.${name}`;
   if (mountOwnOverHttp(appServerArgs, env, prefix, server, approval, written)) return;
-  Object.assign(env, server.env);
-  for (const name of Object.keys(server.env)) written.add(name);
+  const shared = Object.entries(server.env).filter(([key]) => !CODEX_OWN_ENV.has(key));
+  const literal = { ...literalEnv, ...Object.fromEntries(Object.entries(server.env).filter(([key]) => CODEX_OWN_ENV.has(key))) };
+  Object.assign(env, Object.fromEntries(shared));
+  for (const [key] of shared) written.add(key);
   appServerArgs.push(
     "-c", `${prefix}.command=${JSON.stringify(server.command)}`,
     "-c", `${prefix}.args=${JSON.stringify(server.args)}`,
     // argv carries names only, so credentials never appear in process listings.
-    "-c", `${prefix}.env_vars=${JSON.stringify([...new Set([...Object.keys(server.env), ...forward])])}`,
+    "-c", `${prefix}.env_vars=${JSON.stringify([...new Set([...shared.map(([key]) => key), ...forward])])}`,
   );
-  if (Object.keys(literalEnv).length) appServerArgs.push("-c", `${prefix}.env=${tomlInlineTable(literalEnv)}`);
+  if (Object.keys(literal).length) appServerArgs.push("-c", `${prefix}.env=${tomlInlineTable(literal)}`);
   if (approval !== "prompt") appServerArgs.push("-c", `${prefix}.default_tools_approval_mode="${approval}"`);
 }
 
