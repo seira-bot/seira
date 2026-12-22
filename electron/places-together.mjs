@@ -105,7 +105,7 @@ const needsSignIn = (response) => response?.status === 401 || response?.status =
  *   cancelLater?: typeof clearTimeout,
  * }} deps `cloud()`: My Cloud's address and the signed-in account while the person has one, and whether the Admin last
  * said it sleeps. `powerChecked()`: asks the Admin again whether My Cloud sleeps, true once it answered just now.
- * `computer()`: this computer is a place of its own (its bots did not move away). `napped()`: My Cloud answered that it
+ * `computer()`: this computer is a place of its own (its bots did not move away, and the app is not used only for its servers). `napped()`: My Cloud answered that it
  * is going to sleep. `shown()`: the place whose page the window shows; "waking" for this app's own screen while My Cloud
  * wakes, "other" for any other place or screen, null while a page loads.
  * `focused()`: the window is the one the person is using: in front, and the screen not locked. `openPlace(home)`: main's
@@ -305,6 +305,8 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     refresh,
     /** The signed-in account or My Cloud's address may have changed: lists that belong to another are dropped now. */
     scopeChanged: sameScope,
+    /** This computer came to or left the places this app lists (remote-only.mjs): a page that draws the list asks again. */
+    placesChanged() { sameScope(); tell(); },
     /** The link between the two places came, went or changed hands: rows on screen get their addresses again. */
     linkChanged() { if (active() && kept.size > 0) tell(); },
     /** A row's click: the other place opens at that bot. Only a bot main listed itself, for this Cloud and account, opens. */
