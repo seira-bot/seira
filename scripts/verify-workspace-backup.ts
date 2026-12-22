@@ -67,10 +67,11 @@ async function restartFixture(fixture: VerificationServer): Promise<ChildProcess
 async function cuttingProxy(target: string, path: string, also: string): Promise<{ url: string; requests: () => number; close: () => Promise<void> }> {
   let requests = 0;
   const server = createServer(async (req, res) => {
-    if (req.url !== path && req.url !== also) { res.writeHead(404).end(); return; }
-    const cut = req.url === path && ++requests === 1;
+    const asked = [path, also].find((known) => known === req.url);
+    if (!asked) { res.writeHead(404).end(); return; }
+    const cut = asked === path && ++requests === 1;
     try {
-      const answer = await fetch(`${target}${req.url}`, { headers: { authorization: req.headers.authorization ?? "", ...(req.headers.range ? { range: req.headers.range } : {}) } });
+      const answer = await fetch(`${target}${asked}`, { headers: { authorization: req.headers.authorization ?? "", ...(req.headers.range ? { range: req.headers.range } : {}) } });
       const bytes = Buffer.from(await answer.arrayBuffer());
       res.writeHead(answer.status, Object.fromEntries([...answer.headers].filter(([name]) => name.startsWith("content-"))));
       if (cut) res.write(bytes.subarray(0, Math.floor(bytes.length / 2)), () => setTimeout(() => res.destroy(), 50));
