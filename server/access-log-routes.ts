@@ -400,6 +400,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/limit-resets/after-reset
 /api/limit-resets/continue
 /api/limit-resets/release
+/api/limit-resets/use-saved
 /api/linked-servers
 /api/linked-servers/:id
 /api/linked-servers/accept

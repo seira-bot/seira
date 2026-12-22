@@ -103,6 +103,8 @@ export interface ConfigStatus {
   aiPool?: { enabled: boolean; mode: "even" | "turns" | "inOrder"; members: ModelSelection[]; levels?: number[]; floor?: number };
   /** Work a usage limit cut off carries on by itself in the same chat once the limit resets. Absent from older servers. */
   continueAfterLimit?: { enabled: boolean };
+  /** Bots may use a saved Codex reset, always leaving `keep`. Absent from older servers. */
+  savedCodexResets?: { enabled: boolean; keep?: 0 | 1 | 2 };
   /** Prompt-cache keep-warm for idle Claude threads. Absent from older servers. */
   cacheKeepWarm?: { enabled: boolean; windowMinutes: number };
   localVm: { mode: "shared" | "per-bot" | "pool"; maxInstances: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean };

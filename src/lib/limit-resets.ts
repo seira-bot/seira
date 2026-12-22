@@ -2,7 +2,7 @@
 // and the automations due before a reset. One shared poll of /api/limit-resets feeds every place that shows them.
 import { useEffect, useState } from "react";
 
-import { AFTER_RESET_MS, NEAR_LIMIT_PERCENT, nearLimit, type EngineLimit, type EngineLimitsReport, type LimitResetSchedule, type LimitWindowName } from "../../shared/limit-reset";
+import { AFTER_RESET_MS, NEAR_LIMIT_PERCENT, nearLimit, type EngineLimit, type EngineLimitsReport, type LimitResetSchedule, type LimitWindowName, type ResetUseReport } from "../../shared/limit-reset";
 import { intlLocale, t } from "@/lib/i18n";
 import type { Routine } from "@/lib/routines";
 import { unlessRefused } from "@/lib/admin-scope";
@@ -44,6 +44,13 @@ export function loadLimits(refresh = false): Promise<void> {
 /** "Try again now": the server ends the engine's limit hold, so the next turn goes to it; a refusal holds it again. */
 export async function releaseLimit(engine: string): Promise<void> {
   rememberLimits(await api<EngineLimitsReport>("/api/limit-resets/release", { method: "POST", body: JSON.stringify({ engine }) }));
+}
+
+/** Spends one saved reset, which can't be undone. A lost connection leaves the outcome unknown; the server never spends a second one for it. */
+export async function spendSavedReset(engine: string, conversation?: { botId: string; threadId: string }): Promise<ResetUseReport> {
+  const { limits, ...used } = await api<ResetUseReport & { limits?: EngineLimitsReport }>("/api/limit-resets/use-saved", { method: "POST", body: JSON.stringify({ engine, ...conversation }) });
+  if (limits) rememberLimits(limits);
+  return used;
 }
 
 /** When the server last read the engines' usage; 0 before any read. */

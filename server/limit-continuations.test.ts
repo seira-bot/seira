@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
-import { createLimitContinuations, MAX_AUTOMATIC_CONTINUATIONS, waitingContinuation } from "./limit-continuations.ts";
+import { createLimitContinuations, cutOffContinuations, limitContinuation, MAX_AUTOMATIC_CONTINUATIONS, waitingContinuation } from "./limit-continuations.ts";
 import { CONTINUATION_SPACING_MS } from "./routine-catch-up.ts";
 import { RoutineManager, type RoutineRun } from "./routines.ts";
 
@@ -99,6 +99,17 @@ describe("a turn stopped by its AI's usage limit", () => {
     expect(h.service.turnStopped("scout", "t-2")?.id).toBe(first.id);
     expect(h.routines.listRoutines()).toHaveLength(2);
   });
+});
+
+it("tells the ones that only pick the work up again from a task planned for the reset", () => {
+  const h = harness();
+  const plan = (prompt: string, threadId: string) =>
+    h.routines.create({ name: "Mine", prompt, botId: "scout", schedule: { type: "limit_reset", engine: "claude" } }, { action: "create", requestId: threadId, messageId: `m-${threadId}`, botId: "scout", threadId, fingerprintVersion: 1, fingerprint: threadId });
+  const cutOff = (threadId: string) => cutOffContinuations(h.routines.listRoutines(), { botId: "scout", threadId }).map(({ id }) => id);
+  plan("Send the report.", "t-1");
+  const pressed = plan(limitContinuation("Report t-2", { id: "claude", name: "Claude" }).instructions, "t-2");
+  const automatic = h.service.turnStopped("scout", "t-3")!;
+  expect([cutOff("t-1"), cutOff("t-2"), cutOff("t-3")]).toEqual([[], [pressed.id], [automatic.id]]);
 });
 
 describe("what ends the wait", () => {

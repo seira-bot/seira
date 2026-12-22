@@ -19,6 +19,7 @@ import { codexUsageLimitReached } from "../../shared/codex-usage-limit";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { OutsideLink } from "./OutsideLink";
 import { threadUpdatedLabel } from "./SidebarThreadRow";
+import { UseSavedReset, type SavedResetLook } from "./UseSavedReset";
 
 /** The stopped turn's "Continue at 3:40 PM when your limit resets": one click sets up a one-time automation in this
  * conversation that picks up where it stopped. Undefined when there is nothing to offer. */
@@ -144,6 +145,9 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
 const CLAUDE_USAGE_URL = "https://claude.ai/settings/usage";
 const TEXT_ACTION = "font-medium text-ink underline underline-offset-2 hover:text-ink-secondary disabled:cursor-wait disabled:opacity-60";
 
+const CARD_ACTION = cn(TEXT_ACTION, "text-[12px] leading-4");
+const CARD_LOOK: SavedResetLook = { idle: CARD_ACTION, button: CARD_ACTION, note: "text-[12px] leading-4 text-ink-tertiary" };
+
 function SavedResetsRow({ saved, now }: { saved: NonNullable<EngineLimit["savedResets"]>; now: number }) {
   const one = saved.available === 1;
   return (
@@ -187,6 +191,7 @@ export function UsageRows({ limit, twin }: { limit: EngineLimit; /** Another AI 
         </div>
       ))}
       {limit.savedResets && limit.savedResets.available > 0 && <SavedResetsRow saved={limit.savedResets} now={now} />}
+      <UseSavedReset limit={limit} label={t("limits.resetUse.useOne")} look={CARD_LOOK} />
       {twin && <p data-usage-same-account className="text-[12px] leading-4 text-ink-tertiary">{t("limits.sameAccount", { name: twin.name })}</p>}
       {limit.blocked && (
         <div className="flex items-start justify-between gap-3 border-t-[0.5px] border-ink/10 pt-2.5 text-[12px] leading-4">
@@ -210,7 +215,7 @@ export function UsageRows({ limit, twin }: { limit: EngineLimit; /** Another AI 
           </span>
         </div>
       )}
-      {limit.blocked && limit.driver === "claude" && <OutsideLink data-usage-claude-reset="" href={CLAUDE_USAGE_URL} className={cn(TEXT_ACTION, "self-start text-[12px] leading-4")}>{t("limits.claudeReset")}</OutsideLink>}
+      {limit.blocked && limit.driver === "claude" && <OutsideLink data-usage-claude-reset="" href={CLAUDE_USAGE_URL} className={cn(CARD_ACTION, "self-start")}>{t("limits.claudeReset")}</OutsideLink>}
     </div>
   );
 }

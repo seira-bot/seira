@@ -8,7 +8,7 @@ import type { BotRecord, Message } from "../store.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import { resolveYourComputerAsk } from "../your-computer-consent.ts";
 
-export interface QuotaSwitchHostDeps extends Pick<QuotaSwitchDeps, "store" | "coordinator" | "turnStops" | "takeover" | "stopsAtLimit"> {
+export interface QuotaSwitchHostDeps extends Pick<QuotaSwitchDeps, "store" | "coordinator" | "turnStops" | "takeover" | "savedResets" | "stopsAtLimit"> {
   registry: Pick<ProviderRegistry, "instances" | "access">;
   hostedModels: ReturnType<typeof hostedModelPolicy>;
   providerConfigs(): InstanceConfigMap;
@@ -29,11 +29,11 @@ export interface QuotaSwitchHostDeps extends Pick<QuotaSwitchDeps, "store" | "co
 export function createQuotaSwitchHost(deps: QuotaSwitchHostDeps) {
   const {
     store, coordinator, registry, turnStops, hostedModels, providerConfigs, policyModelRefusal,
-    checkedTaskModelSwitch, threadBusy, directRequestOwners, startOrQueueDirectMessage, takeover, stopsAtLimit,
+    checkedTaskModelSwitch, threadBusy, directRequestOwners, startOrQueueDirectMessage, takeover, savedResets, stopsAtLimit,
   } = deps;
 
   const quotaSwitch = createQuotaSwitch({
-    store, coordinator, registry, turnStops, takeover, stopsAtLimit,
+    store, coordinator, registry, turnStops, takeover, savedResets, stopsAtLimit,
     access: instanceId => providerConfigs()[instanceId]?.access ?? registry.access(instanceId),
     refusal: policyModelRefusal,
     gate: (thread, selection) => checkedTaskModelSwitch(thread, selection, false, false, true),

@@ -11,7 +11,7 @@ import { codexVersionAtLeast } from "./drivers/codex-release.ts";
 /** codex-cli 0.143.0 is the first that can spend one chosen reset (`creditId`). */
 export const SAVED_RESETS_CODEX = "0.143.0";
 export const SAVED_RESETS_MAX_AGE_MS = 5 * 60_000;
-const READ_TIMEOUT_MS = 15_000;
+export const READ_TIMEOUT_MS = 15_000;
 
 export interface ResetCredit { id: string; expiresAt: number | null }
 
@@ -22,7 +22,7 @@ export interface ResetCredits {
   credits: ResetCredit[] | null;
 }
 
-const record = (value: unknown): Record<string, unknown> | null =>
+export const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
 /** Null when the answer does not say: an answer that is missing or malformed is never "none left". */
@@ -89,6 +89,20 @@ export class CodexSavedResets {
     return credits ? savedResetsAt(credits, this.now()) : undefined;
   }
 
+  /** Two AIs on one Codex sign-in, by its program's home or by the address both are signed in with. */
+  sameAccount(engine: string, other: string): boolean {
+    const [one, two] = [this.source(engine), this.source(other)];
+    if (!one || !two) return false;
+    const [mine, theirs] = [engine, other].map((id) => this.deps.snapshot(id)?.account?.email?.toLowerCase());
+    return codexHome(one.env) === codexHome(two.env) || (mine !== undefined && mine === theirs);
+  }
+
+  /** What Codex said just now, outside this reader. */
+  note(engine: string, credits: ResetCredits): void {
+    const source = this.source(engine);
+    if (source) this.readings.set(keyOf(source), { at: this.now(), credits });
+  }
+
   /** Reads each signed-in Codex account whose last answer is older than `maxAgeMs`. Never rejects. */
   async refresh(maxAgeMs = SAVED_RESETS_MAX_AGE_MS): Promise<void> {
     const sources = new Map(Object.keys(this.deps.configs()).flatMap((engine) => {
@@ -101,7 +115,10 @@ export class CodexSavedResets {
       if (last && this.now() - last.at < maxAgeMs) return;
       let running = this.reading.get(key);
       if (!running) {
-        running = this.read(source).then((credits) => { this.readings.set(key, { at: this.now(), credits }); }).finally(() => this.reading.delete(key));
+        const began = this.now();
+        running = this.read(source).then((credits) => {
+          if ((this.readings.get(key)?.at ?? began) <= began) this.readings.set(key, { at: this.now(), credits });
+        }).finally(() => this.reading.delete(key));
         this.reading.set(key, running);
       }
       return running;

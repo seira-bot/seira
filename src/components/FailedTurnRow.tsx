@@ -24,6 +24,7 @@ import type { LocaleKey } from "@/locales";
 import { isProviderSafetyBlock, PROVIDER_SAFETY_HELP_URL } from "../../shared/provider-safety";
 import { THIS_COMPUTER_NOT_READY } from "../../shared/your-computer";
 import { usePastLimitNotice, useLimitResetContinue, useWaitingContinuation } from "./EngineUsage";
+import { UseSavedResetInChat } from "./UseSavedReset";
 import { useFailedTurnFix } from "./FailedTurnFix";
 import { useReactor } from "@/lib/cloud-guest";
 import { t } from "@/lib/i18n";
@@ -34,7 +35,7 @@ export function ErrorRow({
   message,
   headline: plainHeadline,
   onRetry,
-  action, status, control, review,
+  action, status, beside, control, review,
   setupInstance,
   claudeUpdateInstance,
   errorCode,
@@ -45,6 +46,7 @@ export function ErrorRow({
   errorCode?: string;
   onRetry?: () => void;
   action?: { label: string; onClick: () => void } | null; /** a setting's own control that fixes this failure, below the row's action */ control?: ReactNode;
+  /** another way to go on, next to the row's action */ beside?: ReactNode;
   /** what happens next by itself, above the row's action */ status?: string;
   /** a text button after the retry or action button */ review?: ReactNode;
   setupInstance?: InstanceInfo;
@@ -72,7 +74,7 @@ export function ErrorRow({
         {status && <p role="status" className="mt-1.5 text-[13px] text-ink-secondary">{status}</p>}
         {macCuaReason &&
           <MacCuaRecoveryActions reason={message} />}
-        {usageUrl ? (
+        <div className={beside ? "mt-1.5 flex flex-wrap items-start gap-2 [&>*]:mt-0" : "contents"}>{usageUrl ? (
           <ManageUsageLink href={usageUrl} className="ui-button ui-button-md mt-2 border-transparent bg-ink text-app hover:brightness-110" />
         ) : claudeUpdateInstance ? (
           <ClaudeUpdatePrompt instance={claudeUpdateInstance} onRetry={onRetry} />
@@ -104,7 +106,7 @@ export function ErrorRow({
               <RefreshCw size={12} /> {t("chat.retry")}
             </button>
           )
-        )}{review}{control}
+        )}{beside}</div>{review}{control}
       </div>
     </div>
   );
@@ -169,12 +171,13 @@ function FailedTurnBody({ tool, engine, onRetry, botId, threadId, messageAt, off
   if (tool.partial) return <PartlyDoneRow cause={withCode(notice ?? cause, tool.errorCode)} onRetry={onRetry} review={reviewId && <ReviewReportButton offerId={reviewId} tone="warning" />} />;
   if (past && !automatic) return past;
   const signedOut = signedOutEngine(tool, engine);
+  const savedReset = onRetry && engine && botId && threadId && codexUsageLimitReached(cause) ? <UseSavedResetInChat engine={engine.instanceId} botId={botId} threadId={threadId} onRetry={onRetry} /> : undefined;
   return (
     <ErrorRow
       message={notice ?? cause}
       headline={signedOut ? t("chat.error.signedOut", { name: signedOut.displayName }) : notice ?? plainErrorLine(cause)}
       onRetry={onRetry}
-      action={automatic?.action ?? resume ?? fix.action} status={automatic?.status} control={fix.control}
+      action={automatic?.action ?? resume ?? fix.action} status={automatic?.status} control={fix.control} beside={savedReset}
       review={reviewId && <ReviewReportButton offerId={reviewId} tone="danger" />}
       setupInstance={tool.setup ? engine : undefined}
       claudeUpdateInstance={tool.claudeUpdate ? claudeUpdateTarget(engine) : undefined}

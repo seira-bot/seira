@@ -440,6 +440,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["rotateAccounts"],
   },
   {
+    id: "saved-codex-resets",
+    name: "Use a saved Codex reset",
+    place: "the usage card of a bot on Codex; the stopped message in the chat; Settings → AI → When a limit is reached",
+    does: "At a Codex limit, the owner uses a reset saved for the account and the stopped chat carries on. Bots do it by themselves only if the owner allows it in Settings, off by default; a bot can't turn that on. Claude resets stay on claude.ai.",
+  },
+  {
     id: "models",
     name: "Models and usage",
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",

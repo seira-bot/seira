@@ -344,6 +344,12 @@ export class LimitResetClock {
     return true;
   }
 
+  /** A saved reset emptied the account's windows: neither the hold nor the usage read before it says anything now. */
+  wasReset(engine: string): void {
+    this.usage.delete(engine);
+    if (!this.release(engine)) this.options.onChange?.();
+  }
+
   /** Reads usage again when what is known is older than `maxAgeMs`; one read at a time. */
   async ensureFresh(maxAgeMs = LIMIT_POLL_MS): Promise<void> {
     if (this.now() - this.checkedAt < maxAgeMs) return;

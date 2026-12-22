@@ -1816,6 +1816,22 @@ when the first one runs out. Seira asks the account's own Codex
 (`account/rateLimits/read` on a short `codex app-server`), at most every five
 minutes while something shows the limits, and at once for **Check again**. When
 Codex does not answer, the card says nothing about resets; it never says none.
+The owner or an admin can use one from that card or below the stopped message.
+Bots use one by themselves only with **Settings → AI → When a limit is reached →
+Bots may use a saved reset** on (`savedCodexResets` in `config.json`:
+`{"enabled": true, "keep": 1}`; off by default). It applies to a person's own
+chat message, not to routine runs, webhooks or hand-offs, and only when no
+backup carries on, the reset is more than an hour away at a known time, and
+more are saved than `keep`. `SEIRA_QUOTA_SWITCH=0` stops it too.
+
+Each use (`account/rateLimitResetCredit/consume`) is written to
+`codex-reset-uses.json` in the data directory (0600) before Codex is asked. When
+the answer is lost, only that same request is repeated. Do not delete the file:
+it stops a second reset from being used for the first. If it can't be read, no
+reset is used until you repair or remove it. Uses are in **Settings → Data →
+Activity** as `engine.use-saved-reset`. `limit-stopped.json` lists the
+conversations that carry on after a reset.
+
 Anthropic gives other apps no way to read or use a Claude reset, so a limited
 Claude shows **Check for a reset on claude.ai**, which opens
 `https://claude.ai/settings/usage`.

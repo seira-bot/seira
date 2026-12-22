@@ -1,10 +1,12 @@
-// The engines' usage limits and the automations that wait for them to reset. All four need admin scope
+// The engines' usage limits and the automations that wait for them to reset. All five need admin scope
 // (request-auth's default):
 //   GET  /api/limit-resets              each engine's limit: how full, when it resets, whether it refuses work
 //   POST /api/limit-resets/continue     {botId, threadId}: the stopped turn's "Continue when your limit resets"
 //   POST /api/limit-resets/after-reset  {routineId, engine}: move only that automation's next run past the reset
 //   POST /api/limit-resets/release      {engine}: "Try again now", end the engine's limit hold at once
-import { AFTER_RESET_MS } from "../../shared/limit-reset.ts";
+//   POST /api/limit-resets/use-saved    {engine, botId?, threadId?}: spend one saved reset, which can't be undone; the
+//                                       conversation it was asked from carries on first
+import { AFTER_RESET_MS, type ResetUseReport } from "../../shared/limit-reset.ts";
 import { limitContinuation, waitingContinuation } from "../limit-continuations.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { LimitResetClock } from "../limit-resets.ts";
@@ -17,6 +19,8 @@ export interface LimitResetRouteDeps {
   clock: LimitResetClock;
   /** Reads each account's saved resets again when they are older than `maxAgeMs`. */
   refreshSavedResets?(maxAgeMs?: number): Promise<void>;
+  /** Null where this caller may not spend one. */
+  useSavedReset?(auth: RequestAuth, engine: string, conversation: { botId: string; threadId: string } | null): Promise<ResetUseReport> | null;
   now?: () => number;
   routines: RoutineManager;
   requests: Pick<RoutineRequestService, "submit">;
@@ -50,6 +54,17 @@ export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler 
       if (!engine) return json(res, 400, { error: "engine is required" });
       deps.clock.release(engine);
       return json(res, 200, deps.clock.report());
+    }
+    if (path === "/api/limit-resets/use-saved" && method === "POST") {
+      const body = await readBody(req, 4096) as Record<string, unknown> | null;
+      const engine = exactId(body?.engine), botId = exactId(body?.botId), threadId = exactId(body?.threadId);
+      if (!engine) return json(res, 400, { error: "engine is required" });
+      const asked = body?.botId !== undefined || body?.threadId !== undefined;
+      if (asked && (!botId || !threadId || deps.threadTitle(botId, threadId) === null)) return json(res, 404, { error: "no such conversation" });
+      const used = deps.useSavedReset?.(auth, engine, botId && threadId ? { botId, threadId } : null);
+      if (!used) return json(res, 403, { error: "Only the owner or an admin can use a saved reset." });
+      const report = await used;
+      return json(res, 200, { ...report, limits: deps.clock.report() });
     }
     if (path === "/api/limit-resets/continue" && method === "POST") {
       const body = await readBody(req, 4096) as Record<string, unknown> | null;
