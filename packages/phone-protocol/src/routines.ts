@@ -152,6 +152,9 @@ export interface Routine {
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;
+  /** Seira made it by itself to continue work an AI's usage limit stopped, once that limit resets. A message from the
+   * person in that conversation removes it; an edit makes it an automation like any other. */
+  autoContinue?: true;
   /** The model each run's thread uses instead of its bot's. Missing means the bot's model. */
   modelSelection?: ModelSelection;
   /** Also run once each time Seira starts. */
@@ -211,6 +214,8 @@ export interface RoutineRun {
   runOn: RoutineRunOn;
   scheduledFor: number;
   status: RoutineRunStatus;
+  /** A queued run starts no earlier than this (epoch ms). */
+  retryAt?: number;
   manual: boolean;
   triggerSource?: RoutineRunTrigger;
   /** "app": a connected-app event started it; "wait": a wait's follow-up did; "run": a finished run that needs a look did.

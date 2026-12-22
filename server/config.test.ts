@@ -73,6 +73,14 @@ describe("configuration boundaries", () => {
       expect(() => parseConfigPatch({ automaticRecovery: invalid })).toThrow("automaticRecovery");
     }
   });
+  it("keeps the choice to continue work after a limit resets, and takes nothing else in it", () => {
+    expect(parseStoredConfig({}).continueAfterLimit).toBeUndefined();
+    const continueAfterLimit = { enabled: false };
+    expect(parseStoredConfig({ continueAfterLimit }).continueAfterLimit).toEqual(continueAfterLimit);
+    expect(reloaded({ continueAfterLimit })).toEqual([]);
+    for (const continueAfterLimit of [true, {}, { enabled: "no" }, { enabled: true, max: 5 }]) expect(() => parseConfigPatch(JSON.parse(JSON.stringify({ continueAfterLimit })))).toThrow("continueAfterLimit");
+  });
+
   it("keeps later recovery backups in a field of their own, each once and at most four, so an older Seira still loads the config", () => {
     const backup = { instanceId: "codex", model: "backup" }, b = { instanceId: "claude", model: "b" }, c = { instanceId: "qwen", model: "c" };
     const stored = parseStoredConfig({ automaticRecovery: { enabled: true, backup }, automaticRecoveryLaterBackups: [b, c, { ...b, effort: "high" }] });

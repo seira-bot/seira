@@ -312,7 +312,7 @@ const appConfigSchema = z.object({
   automaticRecovery: automaticRecoverySchema.optional(),
   /** Tried in order after `automaticRecovery.backup`; see laterRecoveryBackupsSchema. */
   automaticRecoveryLaterBackups: laterRecoveryBackupsSchema.optional(),
-  aiPool: aiPoolSchema.optional(),
+  aiPool: aiPoolSchema.optional(), continueAfterLimit: z.object({ enabled: z.boolean() }).strict().optional(),
   cacheKeepWarm: cacheKeepWarmSchema.optional(),
   newBotDefaults: newBotDefaultsSchema.optional(),
   newBots: newBotsConfigSchema.optional(),
@@ -439,7 +439,7 @@ export interface AppConfig extends HelperConfig {
    * Later backups without a `backup` stay stored, unused. */
   automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
   automaticRecoveryLaterBackups?: ModelSelection[];
-  aiPool?: AiPoolConfig;
+  aiPool?: AiPoolConfig; /** Work a usage limit cut off carries on by itself once the limit resets. On unless false. */ continueAfterLimit?: { enabled: boolean };
   cacheKeepWarm?: { enabled: boolean; windowMinutes?: number };
   /** UI creation template. Saving it never mutates a bot or grants access. */
   newBotDefaults?: NewBotDefaults;
@@ -929,7 +929,7 @@ function saveConfigNow(
   // Replace the section so clearing a backup cannot revive the old selection.
   if (checkedPatch.automaticRecovery !== undefined) disk.automaticRecovery = checkedPatch.automaticRecovery;
   if (checkedPatch.automaticRecoveryLaterBackups !== undefined) disk.automaticRecoveryLaterBackups = checkedPatch.automaticRecoveryLaterBackups;
-  if (checkedPatch.aiPool !== undefined) disk.aiPool = checkedPatch.aiPool;
+  if (checkedPatch.aiPool !== undefined) disk.aiPool = checkedPatch.aiPool; if (checkedPatch.continueAfterLimit !== undefined) disk.continueAfterLimit = checkedPatch.continueAfterLimit;
   if (checkedPatch.cacheKeepWarm !== undefined) disk.cacheKeepWarm = checkedPatch.cacheKeepWarm; if (checkedPatch.usageCaps !== undefined) disk.usageCaps = checkedPatch.usageCaps;
   if (checkedPatch.defaultModelSelection !== undefined) {
     disk.defaultModelSelection = checkedPatch.defaultModelSelection;

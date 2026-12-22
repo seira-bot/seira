@@ -1,5 +1,6 @@
 // A turn stopped by its engine's usage limit, end to end against a real server with fake engines: the stopped turn's
-// "Continue when your limit resets" sets up an automation that continues the conversation after the reset; with a
+// conversation continues by itself after the reset, or, with that setting off, once its "Continue when your limit resets"
+// is pressed; with a
 // backup configured the conversation continues on the backup and goes back after the reset; a backup that is only
 // another sign-in to the same engine is never used. The limit clock hook shortens the minute after a reset to a
 // second, so each run is watched without waiting.
@@ -113,8 +114,81 @@ async function withLimitFixture(setup: { recovery?: unknown; secondClaude?: bool
 const messagesOf = async (api: Fixture["api"], threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=200`)).messages as any[];
 const recoveryLines = (messages: any[]) => messages.filter((message) => message.tool?.name?.startsWith("recovery:")).map((message) => message.tool.name as string);
 
-it("with no other AI to carry on, the stopped turn's Continue sets up a run that continues the conversation once the limit resets", async () => {
+const continuations = async (api: Fixture["api"], threadId: string) => ((await api("GET", "/api/routines")).routines as any[]).filter((routine) => routine.sourceThreadId === threadId);
+
+it("with no other AI to carry on, the conversation continues by itself once the limit resets", async () => {
   await withLimitFixture({ codex: false }, async ({ api, control, limit, lift, claudePrompts, evidence }) => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 10;
+    limit(resetsAt);
+    expect((await api("GET", "/api/config")).continueAfterLimit).toEqual({ enabled: true });
+    const { bot } = await control("new-bot", "--name", "Scout");
+    const threadId = bot.activeTaskId;
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "Write the quarterly report");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("failed");
+    await expect.poll(async () => (await continuations(api, threadId)).length, { timeout: 5_000 }).toBe(1);
+    const [routine] = await continuations(api, threadId);
+    expect(routine).toMatchObject({ autoContinue: true, enabled: true, nextRunAt: resetsAt * 1000 + 1_000, schedule: { type: "limit_reset", engine: "claude", repeat: "once" } });
+    const stopped = await messagesOf(api, threadId);
+    expect(stopped.findLast((message) => message.kind !== "digest").tool, "the stopped turn is still the last thing in the chat").toMatchObject({ ok: false, limitResetsAt: resetsAt * 1000 });
+    expect((await api("POST", "/api/limit-resets/continue", { botId: bot.id, threadId }, 200)).routine.id, "one continuation a conversation").toBe(routine.id);
+    expect(claudePrompts(), "waiting asks no AI").toHaveLength(1);
+
+    lift();
+    await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((run: any) => run.routineId === routine.id)?.status, { timeout: 40_000 }).toBe("completed");
+    expect((await api("GET", "/api/routines")).runs.find((run: any) => run.routineId === routine.id)).toMatchObject({ threadId });
+    expect(claudePrompts()).toHaveLength(2);
+    expect(JSON.stringify(claudePrompts()[1])).toContain("check the current state first");
+    const after = await messagesOf(api, threadId);
+    expect(after.findLast((message) => message.role === "bot" && message.kind === "text")).toMatchObject({ text: "hello from fake claude" });
+    evidence.push({ routine, after });
+  });
+}, 120_000);
+
+it("a waiting continuation survives a restart, and goes when the person writes, cancels it or turns the setting off", async () => {
+  await withLimitFixture({ recovery: { enabled: true, backup: { instanceId: "claudeWork", model: "claude-sonnet-5" } }, secondClaude: true, codex: false },
+    async ({ api, control, limit, claudePrompts, restart, evidence }) => {
+      limit(Math.floor(Date.now() / 1000) + 11 * 86_400);
+      const { bot } = await control("new-bot", "--name", "Scout");
+      const threadId = bot.activeTaskId;
+      const stop = async (id: string, text: string) => {
+        await control("send", "--bot", bot.id, "--task", id, "--text", text);
+        expect((await control("wait", "--bot", bot.id, "--task", id, "--timeout", "30")).status).toBe("failed");
+      };
+      const waiting = async (id: string) => {
+        await expect.poll(async () => (await continuations(api, id)).length, { timeout: 5_000 }).toBe(1);
+        return (await continuations(api, id))[0];
+      };
+      await stop(threadId, "Write the report");
+      const first = await waiting(threadId);
+      await restart();
+      expect(await waiting(threadId)).toMatchObject({ id: first.id, autoContinue: true, enabled: true });
+
+      // The limit is known now, so this turn is refused before it starts: no engine is asked, and it continues by itself too.
+      await stop(threadId, "Add the budget");
+      expect(claudePrompts()).toHaveLength(1);
+      const second = await waiting(threadId);
+      expect(second.id, "the person's message replaced the one that waited").not.toBe(first.id);
+
+      await api("DELETE", `/api/routines/${second.id}`);
+      expect(await continuations(api, threadId)).toEqual([]);
+      const { routine: pressed } = await api("POST", "/api/limit-resets/continue", { botId: bot.id, threadId }, 201);
+      expect(pressed.autoContinue).toBeUndefined();
+
+      const { task: other } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Another thing" });
+      await stop(other.threadId, "Check the inbox");
+      await waiting(other.threadId);
+      expect((await api("PUT", "/api/config", { continueAfterLimit: { enabled: false } })).continueAfterLimit).toEqual({ enabled: false });
+      await expect.poll(async () => (await continuations(api, other.threadId)).length, { timeout: 5_000 }).toBe(0);
+      expect((await continuations(api, threadId)).map((routine) => routine.id), "what the person set up themselves stays").toEqual([pressed.id]);
+      await stop(other.threadId, "Check it again");
+      expect(await continuations(api, other.threadId)).toEqual([]);
+      evidence.push({ first, second, pressed });
+    });
+}, 150_000);
+
+it("with the setting off, the stopped turn's Continue sets up a run that continues the conversation once the limit resets", async () => {
+  await withLimitFixture({ codex: false }, async ({ api, control, limit, lift, claudePrompts, evidence }) => {
+    await api("PUT", "/api/config", { continueAfterLimit: { enabled: false } });
     const resetsAt = Math.floor(Date.now() / 1000) + 10;
     limit(resetsAt);
     const { bot } = await control("new-bot", "--name", "Scout");
@@ -313,12 +387,13 @@ it("with another AI set up but no backup chosen, the bot waits for the reset: on
     expect((await notified()).find((entry) => entry.kind === "notice").body).toMatch(/^Verification fixture reached its limit until .+, so Kai waits until then: no backup you chose can take over\.$/);
 
     lift();
-    await expect.poll(() => Date.now() > resetsAt * 1000 + 500, { timeout: 40_000, interval: 500 }).toBe(true);
+    await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((run: any) => run.threadId === threadId)?.status, { timeout: 60_000 }).toBe("completed");
+    expect(claudePrompts()).toHaveLength(2);
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "Now polish it");
     expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
     const reply = (await messagesOf(api, threadId)).findLast((message) => message.role === "bot" && message.kind === "text")?.text;
     expect(reply).toBe("hello from fake claude");
-    expect(claudePrompts()).toHaveLength(2);
+    expect(claudePrompts()).toHaveLength(3);
     expect((await notified()).filter((entry) => entry.kind === "notice"), "the person heard it once").toHaveLength(1);
     evidence.push({ first, notices: await notified() });
   });
