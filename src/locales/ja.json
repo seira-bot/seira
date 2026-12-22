@@ -7873,6 +7873,7 @@
   "remote.status.pairedOne": "1 台のデバイスをペアリング済み",
   "servers.current": "現在",
   "servers.localHint": "ローカルのボットと会話",
+  "native.home.bringBack": "ボットをこのコンピューターに戻す",
   "servers.switch": "切り替え",
   "settings.language.subtitleComplete": "ここで選ばない限り、アプリはシステムの言語に従います。",
   "palette.label": "コマンドパレット",

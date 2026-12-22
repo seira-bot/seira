@@ -6998,6 +6998,7 @@
   "remote.status.pairedOne": "1 sparowane urządzenie",
   "servers.current": "Bieżące",
   "servers.localHint": "Lokalne boty i rozmowy",
+  "native.home.bringBack": "Przenieś boty z powrotem na ten komputer",
   "servers.switch": "Przełącz",
   "settings.followUp.queue": "Dodaj do kolejki po turze",
   "settings.followUp.steer": "Włącz do trwającej tury",

@@ -7554,6 +7554,7 @@
   "remote.status.pairedOne": "기기 1대 페어링됨",
   "servers.current": "현재",
   "servers.localHint": "로컬 봇과 대화",
+  "native.home.bringBack": "봇을 이 컴퓨터로 다시 가져오기",
   "servers.switch": "전환",
   "settings.followUp.queue": "턴이 끝난 뒤로 대기열에 넣기",
   "settings.followUp.steer": "진행 중인 턴에 넣기",

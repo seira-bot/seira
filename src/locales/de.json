@@ -3938,6 +3938,7 @@
   "remote.status.pairedOne": "1 Gerät gekoppelt",
   "servers.current": "Aktuell",
   "servers.localHint": "Lokale Bots und Gespräche",
+  "native.home.bringBack": "Bots auf diesen Computer zurückholen",
   "servers.switch": "Wechseln",
   "settings.advancedMode.title": "Erweiterter Modus",
   "settings.deviceNotifications.show": "Benachrichtigen, wenn ein Bot fertig ist",

@@ -183,3 +183,21 @@ it("the name line keeps only the name and Switch; the other actions wrap on a li
   expect(row("cloud").querySelector("[data-server-actions]"), "My Cloud has nothing to do here but Switch").toBeNull();
   expect(row("local").querySelector("[data-server-actions]")).toBeNull();
 });
+
+it("offers to bring the bots back in place of Switch while this computer's copy is stopped", async () => {
+  const away = { ...props, saved: { ...saved, activeId: "vps" } };
+  const render = async (bringBack: boolean) => {
+    Object.assign(window, { ogb: { environments, workspaces: { ...workspaces, state: vi.fn(async () => ({ local: false, name: "hetzner-1", ...(bringBack ? { bringBack: true } : {}) })) } } });
+    root = createRoot(host);
+    await act(async () => { root!.render(createElement(ServerList, away)); });
+    await act(async () => { await Promise.resolve(); });
+  };
+  await render(false);
+  expect(buttonIn(row("local"), "Switch")).toBeTruthy();
+  await act(async () => root?.unmount());
+  await render(true);
+  expect(buttonIn(row("local"), "Switch"), "no Switch that can only come back").toBeUndefined();
+  expect(buttonIn(row("mini"), "Switch"), "the other servers keep theirs").toBeTruthy();
+  await click(buttonIn(row("local"), "Bring bots back to this computer"));
+  expect(props.onSwitch).toHaveBeenCalledWith("local");
+});

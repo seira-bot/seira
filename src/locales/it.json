@@ -6865,6 +6865,7 @@
   "remote.status.pairedOne": "1 dispositivo abbinato",
   "servers.current": "Attuale",
   "servers.localHint": "Bot e conversazioni locali",
+  "native.home.bringBack": "Riporta i bot su questo computer",
   "servers.switch": "Passa",
   "settings.followUp.queue": "Mettilo in coda per dopo il turno",
   "settings.followUp.steer": "Inseriscilo nel turno in corso",

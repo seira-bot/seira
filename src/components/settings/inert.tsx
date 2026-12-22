@@ -1,4 +1,5 @@
 import { useContext, type ReactNode } from "react";
+import { useBringBack } from "@/lib/bring-back";
 import { t } from "@/lib/i18n";
 import { SettingRow } from "../SettingsPrimitives";
 import { useOtherPlaces } from "./settings-context";
@@ -12,12 +13,13 @@ export function useSwitchToComputer(): { name: string; open: (() => void) | null
   return { name: computer?.name ?? t("rail.thisComputer"), open: computer?.open ?? null };
 }
 
-/** "Change this from This computer. Switch to This computer" */
+/** "Change this from This computer. Switch to This computer", or the way to bring its bots back while its copy is stopped. */
 export function InertReason({ reason }: { reason?: string }) {
   const computer = useSwitchToComputer();
+  const bringBack = useBringBack();
   return <>
     {reason ?? t("settings.inert.fromHere", { place: computer.name })}
-    {computer.open && <>{" "}<button type="button" className="cursor-pointer text-accent-text hover:underline focus-visible:underline" onClick={computer.open}>{t("settings.inert.switchHere", { place: computer.name })}</button></>}
+    {computer.open && <>{" "}<button type="button" className="cursor-pointer text-accent-text hover:underline focus-visible:underline" onClick={computer.open}>{bringBack ? t("native.home.bringBack") : t("settings.inert.switchHere", { place: computer.name })}</button></>}
   </>;
 }
 

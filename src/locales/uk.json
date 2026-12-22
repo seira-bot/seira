@@ -4006,6 +4006,7 @@
   "remote.status.pairedOne": "Під’єднано 1 пристрій",
   "servers.current": "Поточне",
   "servers.localHint": "Локальні боти й розмови",
+  "native.home.bringBack": "Повернути ботів на цей комп'ютер",
   "servers.switch": "Перейти",
   "settings.advancedMode.title": "Розширений режим",
   "settings.deviceNotifications.show": "Повідомляти, коли бот закінчив",
