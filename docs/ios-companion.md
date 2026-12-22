@@ -375,10 +375,10 @@ Allowed in the first release:
   copy, also after a restart. A computer that offers it says `botDuplicate` in
   the first frame of the event stream.
 - List the workflows, open one, read its runs and one run in full, and run a
-  failed step again. A new run starts from the routine that holds the workflow
-  (`POST /api/routines/:id/run`), so a workflow with no routine cannot start
-  from the phone. Creating, editing, switching or deleting a workflow stays on
-  the computer.
+  failed step again, which reuses the event that started the run. A new run
+  starts from a routine that holds the workflow (`POST /api/routines/:id/run`);
+  a phone may create, edit and switch such a routine. The workflow's own steps,
+  switch, proposals and deletion stay on the computer.
 - Submit a supported pending credential card as an RFC 9180 HPKE envelope
   bound to the authenticated device, bot, task, message, request, and target.
   Only the paired packaged desktop's embedded server and Electron private
@@ -397,8 +397,8 @@ Intentionally refused:
   configuration. The only credential write is the exact pending-card envelope
   above, and it feeds the existing desktop OS-encrypted save path.
 - Pairing, device revocation, or companion lifecycle control.
-- Local VM lifecycle, webhooks, changes to a workflow, team import/export,
-  and internal peer-agent routes.
+- Local VM lifecycle, webhooks, connector setup, changes to a workflow, team
+  import/export, and internal peer-agent routes.
 - Cloud computer provisioning, sleep, shell execution, and screenshot APIs.
   The phone receives only the fresh `join` viewer URL, never the provider key.
 - New harness routes that have not been reviewed for device access.

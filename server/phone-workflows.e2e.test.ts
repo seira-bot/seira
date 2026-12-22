@@ -1,5 +1,6 @@
-// A phone paired to one computer reaches the server through the companion sidecar: it lists the workflows, opens one,
-// starts a run from its routine, reads the run and runs a failed step again. It changes no workflow.
+// What the server answers to the calls the companion sidecar forwards for a paired phone: it lists the workflows, opens
+// one, starts a run from its routine, reads the run and runs a failed step again. It changes no workflow. The sidecar's
+// own route list is tested in companion/test/routes.test.ts.
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
