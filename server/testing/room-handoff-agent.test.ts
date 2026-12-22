@@ -32,6 +32,22 @@ it("rejects an unexpected MCP exit without waiting for a pending call to time ou
   async run => { await expect(run()).rejects.toThrow("Fixture MCP exited unexpectedly: 7"); },
 ));
 
+it("records no evidence for a turn whose MCP process was signalled first, and leaves its entry to the next turn", () => withMcp(`
+  require("node:fs").writeFileSync(require("node:path").join(process.env.FIXTURE_HOME, "pid"), String(process.pid));
+  ${RESPONDER}`, async (_run, dir) => {
+  const plan = join(dir, "plan.json");
+  writeFileSync(plan, JSON.stringify(GATED_PLAN(dir)));
+  const turn = () => runRoomHandoffAgent(["--mcp-config", join(dir, "mcp.json"), "--append-system-prompt-file", join(dir, "system.txt")], plan, { message: { content: "JOB: build it" } });
+  const cut = expect(turn()).rejects.toThrow("Fixture MCP exited unexpectedly: SIGTERM");
+  await within(() => existsSync(join(dir, "ready")), "the turn holds its gate");
+  process.kill(Number(readFileSync(join(dir, "pid"), "utf8")), "SIGTERM");
+  await cut;
+  expect(existsSync(`${plan}.evidence.jsonl`)).toBe(false);
+  writeFileSync(join(dir, "gate"), "open");
+  await expect(turn()).resolves.toBe("first done");
+  expect(readJsonLines(`${plan}.evidence.jsonl`).map((record) => [record.planKey, record.turnIndex])).toEqual([["first", 0]]);
+}));
+
 it("reaps the MCP process even if it ignores graceful shutdown", () => withMcp(`
   require("node:fs").writeFileSync(require("node:path").join(process.env.FIXTURE_HOME, "pid"), String(process.pid));
   process.on("SIGTERM", () => {});

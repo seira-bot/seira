@@ -40,7 +40,7 @@ const processAlive = (pid: number) => {
 
 /**
  * Of turns that overlap, one process or one call wins a reservation. It stays taken while the turn that holds it runs
- * and after that turn wrote its evidence line (`finished`). A turn that was killed leaves a reservation that the rerun reclaims.
+ * and after that turn wrote its evidence line (`finished`). A turn that was killed leaves no evidence, and a reservation that the rerun reclaims.
  * The reclaim lock names its owner too, so a worker that stops while it holds the lock does not block the next call.
  */
 function reserve(planPath: string, botId: string, name: string, finished: (turn: any) => boolean): string | null {
@@ -248,7 +248,9 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
     } catch { fail(new Error("Fixture MCP returned malformed JSON")); }
   });
   child.on("error", fail);
-  child.on("exit", (code, signal) => fail(new Error(`Fixture MCP exited unexpectedly: ${signal ?? code}`)));
+  // Stopping a turn signals the engine's helpers before the engine, so this process can outlive its MCP child for a moment.
+  let cut = false;
+  child.on("exit", (code, signal) => { cut = !closing && signal !== null; fail(new Error(`Fixture MCP exited unexpectedly: ${signal ?? code}`)); });
   child.stdin.on("error", fail);
   child.stderr.resume();
   const call = (method: string, params: unknown = {}) => new Promise<any>((resolve, reject) => {
@@ -322,7 +324,8 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
     closing = true;
     clearTimeout(timer); clearTimeout(delayTimer); clearInterval(gateTimer); lines.close(); child.stdin.destroy();
     await waitForExit(child, { signal: "SIGTERM", graceMs: 500 });
-    appendFileSync(`${planPath}.evidence.jsonl`, JSON.stringify({ botId, turnIndex, threadId: agent.SEIRA_THREAD_ID, pid: process.pid,
+    if (cut) release();
+    else appendFileSync(`${planPath}.evidence.jsonl`, JSON.stringify({ botId, turnIndex, threadId: agent.SEIRA_THREAD_ID, pid: process.pid,
       model: argv.includes("--model") ? arg("--model") : undefined,
       permissionMode: argv.includes("--permission-mode") ? arg("--permission-mode") : undefined,
       restricted: argv.includes("--restricted"), permissionPromptTool: argv.includes("--permission-prompt-tool"),
