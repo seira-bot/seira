@@ -887,9 +887,9 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
 
   /** Resolves when a start on `tokenPath` begins waiting for the profile's earlier sign-in runtimes to exit. */
   function waitReached(tokenPath: string): Promise<void> {
-    const wait = acp.antigravitySignInsStopped;
+    const wait = acp.antigravityProfileFree;
     return new Promise((reached) => {
-      vi.spyOn(acp, "antigravitySignInsStopped").mockImplementation((path, timeoutMs) => {
+      vi.spyOn(acp, "antigravityProfileFree").mockImplementation((path, timeoutMs) => {
         if (path === tokenPath) reached();
         return wait(path, timeoutMs);
       });
@@ -975,7 +975,7 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     await sessions.cancel(instanceId, "browser-1", started.flowId!);
     writeFileSync(runtime.release, "");
     await runtimes.firstClose();
-    await acp.antigravitySignInsStopped(tokenPath, 60_000);
+    await acp.antigravityProfileFree(tokenPath, 60_000);
     if (!during) refresh();
 
     expect((await instance.snapshot()).authenticated).toBe(false);
@@ -1287,6 +1287,9 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     { who: "the turn refreshes the new sign-in's token", written: stored("new", "refreshed by the turn"), signedIn: true },
   ])("after another sign-in replaced the one a lookup started on, and $who, the account reads signed in: $signedIn", async ({ written, signedIn: expected }) => {
     const { profile, runtime, signedIn, endTurn, lookupExited } = await lookupBesideTurn(`lookup-replaced-${expected}`, "");
+    await lookupExited();
+    let endOldLookup = () => {};
+    acp.watchAntigravityAccountRuntime(profile.tokenPath, new Promise<void>((resolve) => { endOldLookup = resolve; }), false);
     await endTurn();
     const key = {};
     acp.holdAntigravitySignIn(profile.tokenPath, key);
@@ -1295,10 +1298,22 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     let endNewTurn = () => {};
     acp.watchAntigravityAccountRuntime(profile.tokenPath, new Promise<void>((resolve) => { endNewTurn = resolve; }));
     writeFileSync(profile.tokenPath, written);
-    await lookupExited();
+    endOldLookup();
+    await new Promise((resolve) => setTimeout(resolve, 50));
     endNewTurn();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(await signedIn()).toBe(expected);
+  }, 60_000);
+
+  it("starts no model lookup while a sign-in is under way, and a new sign-in ends the lookup that runs", async () => {
+    const { profile, runtime, lookup, endTurn } = await lookupBesideTurn("lookup-stopped-by-sign-in", "");
+    await acp.antigravityProfileFree(profile.tokenPath, 10_000);
+    await expect(lookup).rejects.toThrow(/closed/u);
+    acp.holdAntigravitySignIn(profile.tokenPath, {});
+    const spawned = vi.spyOn(procs, "spawnCli");
+    await expect(probeAntigravityModels({ runtime, profile, fallbackDefault: "gemini" })).rejects.toThrow(/under way/u);
+    expect(spawned).not.toHaveBeenCalled();
+    await endTurn();
   }, 60_000);
 
   it("does not remove an unproven token through a linked folder", async () => {

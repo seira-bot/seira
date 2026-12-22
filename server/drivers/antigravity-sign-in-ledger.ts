@@ -23,7 +23,8 @@ const addStamp = (stamps: Map<string, Set<string>>, tokenPath: string, stamp: st
 /** Security: the stamp of the one stored token a sign-in accepted, by token path. Once an account has stored state, no
  * other token is usable after a restart, whatever the token file looks like. */
 const acceptedTokens = new Map<string, string | null>();
-/** The Google sign-in of the accepted token, as last read. It counts only while `stamp` is still the accepted one. */
+/** The Google sign-in of the token accepted last, as last read. It vouches for a token only while `stamp` is still the
+ * accepted one; it outlives a refusal and a restart, so that another sign-in's token is known as one. */
 const acceptedGrants = new Map<string, { stamp: string; grant: string | null }>();
 /** Accounts with stored state, or with state this process tried to store. An account without it predates the state. */
 const accountsWithState = new Set<string>();
@@ -112,7 +113,8 @@ function loadSignInState(tokenPath: string): void {
   if (stored.kind === "absent") {
     const token = tokenSnapshot(tokenPath);
     if (!token?.usable) return;
-      acceptedTokens.set(tokenPath, token.stamp);
+    acceptedTokens.set(tokenPath, token.stamp);
+    acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
     renewLease(tokenPath);
     return;
   }
@@ -125,11 +127,14 @@ function loadSignInState(tokenPath: string): void {
   if (cutShort) uncertainAccounts.add(tokenPath);
   const interrupted = state === null ? { before: null } : state.pending;
   acceptedTokens.set(tokenPath, cutShort ? null : state?.accepted ?? null);
+  const token = tokenSnapshot(tokenPath);
+  const grant = state?.grant ?? (token !== null && token.stamp === state?.accepted ? token.grant : null);
+  if (state && grant !== null) acceptedGrants.set(tokenPath, { stamp: state.accepted ?? "", grant });
   for (const stamp of state?.refused ?? []) refuseToken(tokenPath, stamp);
   for (const stamp of state?.unaccepted ?? []) addStamp(unacceptedTokens, tokenPath, stamp);
   if (state?.confirmed && !cutShort) confirmedSignIns.set(tokenPath, { owner: STORED_OWNER, runtime: state.confirmed.runtime });
   if (interrupted) {
-    const stamp = currentTokenStamp(tokenPath);
+    const stamp = token?.stamp ?? null;
     if (stamp !== null && stamp !== interrupted.before) addStamp(unacceptedTokens, tokenPath, stamp);
   }
   renewLease(tokenPath);
@@ -144,9 +149,11 @@ function renewLease(tokenPath: string): void {
 function persistSignInState(tokenPath: string, clean = false): boolean {
   const held = signInsUnderWay.get(tokenPath);
   const confirmed = confirmedSignIns.get(tokenPath);
+  const grant = acceptedGrants.get(tokenPath)?.grant;
   accountsWithState.add(tokenPath);
   const saved = writeSignInState(tokenPath, {
     accepted: acceptedTokens.get(tokenPath) ?? null,
+    ...(grant ? { grant } : {}),
     refused: [...(refusedTokens.get(tokenPath) ?? [])],
     unaccepted: [...(unacceptedTokens.get(tokenPath) ?? [])],
     pending: held ? { before: held.before } : null,
@@ -160,7 +167,7 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
 
 /** Forgets what this process holds about every account, as a restart does. The stored state stays. */
 export function dropAntigravitySignInMemory(): void {
-  for (const memory of [refusedTokens, unacceptedTokens, unprovenTokens, acceptedTokens, acceptedGrants, tokenWatchers, signInsUnderWay, confirmedSignIns, signInGenerations, signInRuntimes]) memory.clear();
+  for (const memory of [refusedTokens, unacceptedTokens, unprovenTokens, acceptedTokens, acceptedGrants, tokenWatchers, modelLookups, signInsUnderWay, confirmedSignIns, signInGenerations, signInRuntimes]) memory.clear();
   signedOutAccounts.clear();
   loadedStates.clear();
   accountsWithState.clear();
@@ -228,11 +235,39 @@ function setAsideUnaccepted(tokenPath: string): void {
 function noteUnproven(tokenPath: string): void {
   const token = tokenSnapshot(tokenPath);
   const held = signInsUnderWay.get(tokenPath);
+  if (token === null || ownToken(tokenPath, token) || (held && held.before !== token.stamp)) return;
+  addStamp(unprovenTokens, tokenPath, token.stamp);
+}
+
+/** The accepted token, or another one of the same Google sign-in. */
+function ownToken(tokenPath: string, token: TokenSnapshot): boolean {
   const accepted = acceptedTokens.get(tokenPath) ?? null;
   const own = acceptedGrants.get(tokenPath);
-  if (token === null || token.stamp === accepted || (held && held.before !== token.stamp)) return;
-  if (own && own.stamp === accepted && own.grant !== null && own.grant === token.grant) return;
-  addStamp(unprovenTokens, tokenPath, token.stamp);
+  return token.stamp === accepted || Boolean(own && own.stamp === accepted && own.grant !== null && own.grant === token.grant);
+}
+
+/** Model lookups whose runtime has not exited yet, by token path. A lookup may write the token file, and nothing tells
+ * its token from the one of a sign-in under way, so the two never run together. */
+type ModelLookup = { stop(): void; stopped: Promise<void> };
+const modelLookups = new Map<string, Set<ModelLookup>>();
+
+/** Throws while a sign-in is under way on the profile. Call it with nothing awaited before the lookup's runtime starts. */
+export function assertAntigravityLookupMayStart(tokenPath: string): void {
+  loadSignInState(tokenPath);
+  if (signInsUnderWay.has(tokenPath)) throw new Error(SIGN_IN_UNDER_WAY);
+}
+
+export function trackAntigravityLookup(tokenPath: string, stop: () => void, exited: Promise<void>): void {
+  const running = modelLookups.get(tokenPath) ?? new Set<ModelLookup>();
+  modelLookups.set(tokenPath, running);
+  const lookup: ModelLookup = {
+    stop,
+    stopped: exited.then(() => {
+      running.delete(lookup);
+      if (!running.size && modelLookups.get(tokenPath) === running) modelLookups.delete(tokenPath);
+    }),
+  };
+  running.add(lookup);
 }
 
 /** Security: while any runtime of the account has not vouched (a lookup still running, or one refused and not yet
@@ -243,12 +278,15 @@ function acceptRefreshedToken(tokenPath: string): void {
   if (accepted === null || accountHeld(tokenPath) || uncertainAccounts.has(tokenPath) || signInsUnderWay.has(tokenPath) || watchers.some((watcher) => !watcher.vouching) || !watchers.some((watcher) => watcher.stamp === accepted)) return;
   const token = tokenSnapshot(tokenPath);
   if (!token?.usable || token.stamp === accepted || [refusedTokens, unacceptedTokens, unprovenTokens].some((stamps) => stamps.get(tokenPath)?.has(token.stamp))) return;
+  const earlierGrant = acceptedGrants.get(tokenPath);
   acceptedTokens.set(tokenPath, token.stamp);
+  acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
   if (!persistSignInState(tokenPath)) {
     acceptedTokens.set(tokenPath, accepted);
+    if (earlierGrant) acceptedGrants.set(tokenPath, earlierGrant);
+    else acceptedGrants.delete(tokenPath);
     return;
   }
-  acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
   // Security: a runtime that is still running may refresh again. Only watchers that vouch, are not refused and hold the
   // old accepted stamp move on, so the next refresh of that runtime is accepted too.
   for (const watcher of watchers) {
@@ -378,6 +416,7 @@ const signInRuntimes = new Map<string, Map<object, SignInRuntime>>();
 type SignInRuntime = { letGo: boolean; stopped: Promise<void> };
 
 const SIGN_IN_STOPPING = "An earlier Google sign-in for this account is still stopping. Try again in a moment.";
+const SIGN_IN_UNDER_WAY = "A Google sign-in for this Antigravity account is under way. The models are read once it ends.";
 const SIGN_IN_NOT_SAVED = "Google sign-in could not be saved. Sign in again in a moment.";
 const SIGN_OUT_NOT_SAVED = "Signing out could not be saved. Try again in a moment.";
 const SIGN_IN_UNAVAILABLE = "Google sign-in cannot start for this account right now. Try again in a moment.";
@@ -393,17 +432,21 @@ function setAsideSignIn(tokenPath: string, key: object): void {
   persistSignInState(tokenPath);
 }
 
-/** Settles once no sign-in runtime is left on the profile, from whichever provider instance started it, or after
- * `timeoutMs` while one still runs. */
-export async function antigravitySignInsStopped(tokenPath: string, timeoutMs: number): Promise<void> {
+/** Stops the profile's model lookups, then settles once neither one of them nor a sign-in runtime is left on the profile,
+ * from whichever provider instance started it, or after `timeoutMs` while one still runs. */
+export async function antigravityProfileFree(tokenPath: string, timeoutMs: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<"late">((resolve) => {
     timer = setTimeout(() => resolve("late"), timeoutMs);
     timer.unref?.();
   });
   try {
-    for (let running = signInRuntimes.get(tokenPath); running?.size; running = signInRuntimes.get(tokenPath)) {
-      if ((await Promise.race([Promise.all([...running.values()].map((entry) => entry.stopped)), deadline])) === "late") return;
+    for (;;) {
+      const lookups = [...modelLookups.get(tokenPath) ?? []];
+      const running = [...signInRuntimes.get(tokenPath)?.values() ?? [], ...lookups];
+      if (!running.length) return;
+      for (const lookup of lookups) lookup.stop();
+      if ((await Promise.race([Promise.all(running.map((entry) => entry.stopped)), deadline])) === "late") return;
     }
   } finally {
     clearTimeout(timer);
@@ -415,23 +458,32 @@ function folderIsLink(tokenPath: string): boolean {
   try { return lstatSync(dirname(tokenPath)).isSymbolicLink(); } catch { return false; }
 }
 
+/** A stored token of another Google sign-in than the one accepted last. The account reads signed out with it. A token that
+ * cannot be told apart, such as a refresh no runtime was there to accept, is not one. */
+function leftoverToken(tokenPath: string, token: TokenSnapshot): boolean {
+  const known = acceptedGrants.get(tokenPath)?.grant ?? null;
+  return known !== null && token.usable && token.stamp !== acceptedTokens.get(tokenPath) && token.grant !== known;
+}
+
 /** A sign-in named by `key` begins, with the token stored now as the one that may count until it is accepted. Security:
  * not while another sign-in or a sign-in runtime that has not exited holds the profile, nor over a token set aside from
- * a sign-in nobody took, which the new runtime would read. Nothing is removed: a stored token can be the account's own. */
+ * a sign-in nobody took, which the new runtime would read. A token of another sign-in goes first, since the runtime could
+ * confirm this one with it and store none. Nothing else is removed: a stored token can be the account's own. */
 export function holdAntigravitySignIn(tokenPath: string, key: object): void {
   loadSignInState(tokenPath);
   if (pendingTransitions.has(tokenPath)) runPendingTransition(tokenPath);
   if (pendingTransitions.has(tokenPath)) throw new PublicError(SIGN_IN_UNAVAILABLE, 503);
   if (leaseFailed.has(tokenPath) && !persistSignInState(tokenPath)) throw new PublicError(SIGN_IN_UNAVAILABLE, 503);
-  if (signInsUnderWay.has(tokenPath) || signInRuntimes.get(tokenPath)?.size) throw new PublicError(SIGN_IN_STOPPING, 409);
-  let before = currentTokenStamp(tokenPath);
+  if (signInsUnderWay.has(tokenPath) || signInRuntimes.get(tokenPath)?.size || modelLookups.get(tokenPath)?.size) throw new PublicError(SIGN_IN_STOPPING, 409);
+  const stored = tokenSnapshot(tokenPath);
+  let before = stored?.stamp ?? null;
   if (before !== null && unacceptedTokens.get(tokenPath)?.has(before)) {
     // The owner signed this account out, and no runtime of it is left to write again: what a runtime wrote after the
     // sign-out is a leftover. Remove it so the new sign-in starts clean. A token of any other account stays set aside.
     if (!signedOutAccounts.has(tokenPath) || tokenWatchers.get(tokenPath)?.size || !removeStoredToken(tokenPath)) throw new PublicError(UNACCEPTED_TOKEN, 409);
     unacceptedTokens.delete(tokenPath);
     before = null;
-  } else if (before !== null && unprovenTokens.get(tokenPath)?.has(before)) {
+  } else if (stored !== null && (unprovenTokens.get(tokenPath)?.has(stored.stamp) || leftoverToken(tokenPath, stored))) {
     if (folderIsLink(tokenPath) || !removeStoredToken(tokenPath)) throw new PublicError(SIGN_IN_UNAVAILABLE, 503);
     unprovenTokens.delete(tokenPath);
     before = null;
@@ -488,8 +540,9 @@ export function confirmAntigravitySignIn(tokenPath: string, owner: object, runti
   if (setAside || token?.usable) {
     if (confirmedSignIns.get(tokenPath)?.owner === owner) confirmedSignIns.delete(tokenPath);
   } else confirmedSignIns.set(tokenPath, { owner, runtime: antigravityRuntimeIdentity(runtime) });
+  const earlierGrant = acceptedGrants.get(tokenPath);
+  if (token?.usable && !setAside) acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
   if (persistSignInState(tokenPath)) {
-    if (token && !setAside) acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
     clearSignInScratch(tokenPath);
     uncertainAccounts.delete(tokenPath);
     pendingTransitions.delete(tokenPath);
@@ -502,6 +555,8 @@ export function confirmAntigravitySignIn(tokenPath: string, owner: object, runti
     else memory.delete(tokenPath);
   }
   acceptedTokens.set(tokenPath, earlier.accepted);
+  if (earlierGrant) acceptedGrants.set(tokenPath, earlierGrant);
+  else acceptedGrants.delete(tokenPath);
   if (earlier.confirmed) confirmedSignIns.set(tokenPath, earlier.confirmed);
   else confirmedSignIns.delete(tokenPath);
   const stamp = currentTokenStamp(tokenPath);

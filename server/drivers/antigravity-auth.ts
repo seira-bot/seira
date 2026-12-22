@@ -15,7 +15,7 @@ import type { ProviderAuthenticationAcceptance, ProviderAuthenticationStart, Pro
 import {
   AntigravityAcpClient,
   STARTUP_TIMEOUT_MS,
-  antigravitySignInsStopped,
+  antigravityProfileFree,
   forwardAntigravityCallback,
   holdAntigravitySignIn,
   parseAntigravityAuthorizationUrl,
@@ -89,7 +89,7 @@ export class AntigravityAuthController {
     this.cancel();
     this.taken = null;
     const attempt = this.attempt;
-    await antigravitySignInsStopped(profile.tokenPath, this.stopWaitMs);
+    await antigravityProfileFree(profile.tokenPath, this.stopWaitMs);
     let foundUrl!: (value: ReturnType<typeof parseAntigravityAuthorizationUrl>) => void;
     let failUrl!: (error: Error) => void;
     const urlPromise = new Promise<ReturnType<typeof parseAntigravityAuthorizationUrl>>((resolveUrl, reject) => {
