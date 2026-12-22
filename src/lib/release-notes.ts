@@ -11,6 +11,19 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.233", items: [
+    { id: "appUploads", icon: Send, kind: "fixed" },
+    { id: "selfHostedBrowser", icon: Globe, kind: "fixed" },
+    { id: "computerFacts", icon: Monitor, kind: "fixed" },
+    { id: "savedLoginBrowser", icon: KeyRound, kind: "fixed" },
+    { id: "moveInServer", icon: ArrowRightLeft, kind: "new" },
+    { id: "elevenLabsImages", icon: ImagePlus, kind: "new" },
+    { id: "antigravitySignOut", icon: Plug, kind: "fixed" },
+    { id: "updateHoldEnds", icon: Server, kind: "improved" },
+    { id: "linkedAgentEdit", icon: Pencil, kind: "new" },
+    { id: "errorReference", icon: Bug, kind: "improved" },
+    { id: "panelStatusContrast", icon: Eye, kind: "improved" },
+  ] },
   { version: "0.1.232", items: [
     { id: "boxedBotUpdate", icon: ShieldCheck, kind: "security" },
     { id: "codexImageTurn", icon: Bug, kind: "fixed" },

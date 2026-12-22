@@ -48,7 +48,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Panel mode",
     place: "Settings → Appearance → View, then Panel. Its panes show side by side in a window at least 768 px wide; narrower, the bot list, the thread list and the chat show one at a time, and Back moves one level up. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it",
     does: "Pane 1: bots and rooms by name, an amber pill for threads waiting on you, a muted icon; it stays on Board, Inbox and Automations. Pane 2: threads in Pinned, Needs you, In progress, Recent, then folded Archived and Snoozed. Then the chat.",
-    releaseNotes: ["settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat", "panelNarrow"],
+    releaseNotes: ["panelStatusContrast", "settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat", "panelNarrow"],
   },
   {
     id: "panel-activity",
@@ -89,7 +89,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",
     does: "Signs in to a server of the person's own once, installs the app on it and adds it to the places list. The sign-in is used once and never saved. It is different from connecting to a server that already runs the app.",
-    releaseNotes: ["installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
+    releaseNotes: ["updateHoldEnds", "installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
   },
   {
     id: "thread-trash",
@@ -271,7 +271,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked servers and Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
     does: "Admins link Seira servers with a one-time API invite and see their states. In Settings they add, edit or remove A2A agents and pick bots. Bots hand off work up to the link's approval limit. Settings → Data → Activity lists each one.",
     tools: ["coordinate_bots"],
-    releaseNotes: ["linkedAgents", "linkedServersList", "linkedServerWork"],
+    releaseNotes: ["linkedAgentEdit", "linkedAgents", "linkedServersList", "linkedServerWork"],
   },
   {
     id: "a2a-agents",
@@ -279,6 +279,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
     does: "Links an outside A2A agent by token. It calls only the exposed bots, at no more than the cap; a person here answers each approval. Bots hand it work with coordinate_bots. Limited and recorded like a linked server.",
     tools: ["coordinate_bots"],
+    releaseNotes: ["linkedAgentEdit"],
   },
   {
     id: "bot-last-thread",
@@ -343,7 +344,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Connected apps",
     place: "Connect apps in the sidebar, labelled Apps after you connect an account. Set permissions in Bot settings → Access → Connected apps.",
     does: "Accounts such as Gmail, Calendar, Slack or Notion that the person connects so bots can use them. Select Connect on an app, then sign in with the link Seira gives. Tag one with @ in a direct chat.",
-    releaseNotes: ["connectOneClick", "appsConnected", "socialRepliz", "gmailAttachment"],
+    releaseNotes: ["appUploads", "connectOneClick", "appsConnected", "socialRepliz", "gmailAttachment"],
   },
   {
     id: "featured-popular-apps",
@@ -409,7 +410,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
+    releaseNotes: ["antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
@@ -523,7 +524,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Computer tab of a bot's panel; in Panel mode, Screen at the right of the chat header",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
+    releaseNotes: ["computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
   },
   {
     id: "pages-apps",
@@ -568,6 +569,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "a secure card in the chat",
     does: "A bot asks for a secret on a secure card, never in the chat. It can ask the person to sign in to a site, or use a saved login.",
     tools: ["request_credential", "request_sign_in", "fill_login"],
+    releaseNotes: ["savedLoginBrowser"],
   },
   {
     id: "memory",
@@ -589,7 +591,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "in the chat; choose the image provider in Settings → AI → Images",
     does: "A bot can make an image, change an existing image from an instruction, or send a spoken voice note. Images come from OpenAI, Codex, Grok, Gemini, OpenRouter, ElevenLabs or a custom endpoint. ElevenLabs uses the same key as its voices.",
     tools: ["generate_image", "edit_image", "send_voice_note"],
-    releaseNotes: ["codexImages"],
+    releaseNotes: ["elevenLabsImages", "codexImages"],
   },
   {
     id: "meetings",
@@ -660,7 +662,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Backups",
     place: "Settings → Import & export → Take things out → Export full backup",
     does: "A full backup of chats, bots and settings, saved as a .seirabackup file. Older backup files still open. On a server with an https address, the export can make a move code instead, and a new server pulls the backup with it.",
-    releaseNotes: ["backupName", "backupParts", "backupCheck", "backupSizes", "restoreChecklist"],
+    releaseNotes: ["moveInServer", "backupName", "backupParts", "backupCheck", "backupSizes", "restoreChecklist"],
   },
   {
     id: "whats-new",
@@ -681,6 +683,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Send crash reports",
     place: "Settings → General → Privacy (the switch is in the desktop app only)",
     does: "On by default. When Seira stops working, the desktop app sends the app version, system type and where its code failed. Never messages, files or names. It is a different switch from Usage analytics.",
+    releaseNotes: ["errorReference"],
   },
   {
     id: "glance",

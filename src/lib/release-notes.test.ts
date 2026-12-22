@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.232 and its security fix", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.232");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["boxedBotUpdate", "codexImageTurn", "boxedBotSignIn", "codexSavedResets", "imageZoom", "oneReplyAction", "groupTagAsk", "groupMentionSkips", "remoteOnlyQuiet", "linkedServerWork", "mcpBoxFolder", "threadUnreadSnooze"]);
+  it("starts with 0.1.233 and its file and browser fixes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.233");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["appUploads", "selfHostedBrowser", "computerFacts", "savedLoginBrowser", "moveInServer", "elevenLabsImages", "antigravitySignOut", "updateHoldEnds", "linkedAgentEdit", "errorReference", "panelStatusContrast"]);
+  });
+  it("keeps the security fix and the Codex and group chat changes for 0.1.232", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.232")!.items.map(item => item.id)).toEqual(["boxedBotUpdate", "codexImageTurn", "boxedBotSignIn", "codexSavedResets", "imageZoom", "oneReplyAction", "groupTagAsk", "groupMentionSkips", "remoteOnlyQuiet", "linkedServerWork", "mcpBoxFolder", "threadUnreadSnooze"]);
   });
   it("keeps the Antigravity sign-in and first load changes for 0.1.229", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.229")!.items.map(item => item.id)).toEqual(["antigravitySignInAgain", "listFirst"]);
