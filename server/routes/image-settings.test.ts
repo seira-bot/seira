@@ -200,3 +200,13 @@ describe("testing Codex images from Settings, without making an image", () => {
     expect((await testCodex(vi.fn<typeof fetch>(async () => { throw new TypeError("fetch failed"); }))).verdict).toEqual({ ok: false, reason: "unreachable" });
   });
 });
+
+describe("Test for ElevenLabs images", () => {
+  it("checks the voice key with a list request, and asks for the key when none is saved", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response("{}", { status: 200 }));
+    expect((await test({}, "elevenlabs", fetchImpl)).verdict).toEqual({ ok: false, reason: "no_key" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await test({ tts: { key: "elevenlabs-secret" } }, "elevenlabs", fetchImpl)).verdict).toEqual({ ok: true, check: "authentication" });
+    expect(String(fetchImpl.mock.calls[0]![0])).toBe("https://api.elevenlabs.io/v1/flows/image?page_size=1");
+  });
+});

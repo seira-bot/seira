@@ -90,7 +90,7 @@ describe("Image generation settings", () => {
   it("offers every provider but the base as the backup, and None", async () => {
     const view = await mount({ configured: true, ready: true, primary: { provider: "openai", model: "gpt-image-2", configured: true }, fallback: null });
     const options = [...view.querySelectorAll<HTMLOptionElement>('select[aria-label="Backup provider"] option')].map((option) => option.value);
-    expect(options).toEqual(["", "codex", "xai", "gemini", "openrouter", "custom"]);
+    expect(options).toEqual(["", "codex", "xai", "gemini", "openrouter", "elevenlabs", "custom"]);
   });
 
   it("saves a chosen base, a cleared backup and the per-reply limit", async () => {
@@ -247,5 +247,39 @@ describe("Codex images with a ChatGPT plan", () => {
     expect(card().textContent).toContain("The free ChatGPT plan makes no images.");
     expect(button("Test")).toBeUndefined();
     expect(view.querySelector('[data-testid="image-gen-codex-state"]')?.className).toContain("text-danger");
+  });
+});
+
+describe("ElevenLabs images", () => {
+  const elevenlabs = (saved: boolean) => ({
+    configured: saved, ready: saved, elevenlabsConfigured: saved, primary: { provider: "elevenlabs" as const, model: "gpt-image-2.5-sunburst", configured: saved }, fallback: null,
+  });
+  const card = () => container.querySelector('[data-settings-block="images-elevenlabs"]')!;
+  const button = (text: string) => [...card().querySelectorAll("button")].find((item) => item.textContent === text);
+
+  it("asks for the ElevenLabs key with no key field of its own, and opens the place that has it", async () => {
+    const view = await mount(elevenlabs(false));
+    expect(view.textContent).toContain("Not set up. Add an ElevenLabs key in AI › Other services.");
+    expect(view.textContent).toContain("Needs your ElevenLabs key: see below.");
+    expect(card().querySelector("input")).toBeNull();
+    expect(button("Test")).toBeUndefined();
+    await act(async () => { button("Open AI › Other services")!.click(); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "connections" });
+  });
+
+  it("tests the saved key without saving anything, and explains a refusal", async () => {
+    fixture.api.mockImplementation(async (path: string) => path === "/api/images/test" ? { ok: false, reason: "rejected", status: 402 } : {});
+    const view = await mount(elevenlabs(true));
+    expect(view.textContent).toContain("Ready · images are made with ElevenLabs");
+    expect(card().textContent).toContain("Key saved");
+    await act(async () => { button("Test")!.click(); });
+    expect(fixture.api).toHaveBeenCalledWith("/api/images/test", { method: "POST", body: JSON.stringify({ provider: "elevenlabs" }) });
+    expect(card().textContent).toContain("ElevenLabs refused this key for images.");
+    expect(sentPatches()).toEqual([]);
+  });
+
+  it("offers the ElevenLabs models", async () => {
+    await mount(elevenlabs(true));
+    expect(options("Base provider model").map(([, id]) => id)).toEqual(expect.arrayContaining(["gpt-image-2.5-sunburst", "bytedance-seedream-5-pro", "\u0000other"]));
   });
 });

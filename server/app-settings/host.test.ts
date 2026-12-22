@@ -1558,7 +1558,7 @@ describe("settings changes judged on the turn's own request", () => {
     const body = JSON.parse(String(got.body.text));
     expect(body.models.openai).toContain("gpt-image-2");
     expect(body.models).not.toHaveProperty("custom");
-    expect(body.ready).toEqual({ openai: true, codex: false, xai: false, gemini: false, openrouter: false, custom: false });
+    expect(body.ready).toEqual({ openai: true, codex: false, xai: false, gemini: false, openrouter: false, elevenlabs: false, custom: false });
     expect(body.readyHelp).toContain("keys.* opens a secure card");
     expect(JSON.stringify(got)).not.toContain(OPENAI_KEY);
     expect(JSON.stringify(got)).not.toContain(GATEWAY_KEY);

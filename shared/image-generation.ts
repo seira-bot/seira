@@ -1,6 +1,6 @@
 export type AvatarImageProvider = "openai" | "xai" | "custom";
 /** `codex` makes images with Codex's own ChatGPT sign-in, so it needs no API key. */
-export const IMAGE_PROVIDERS = ["openai", "codex", "xai", "gemini", "openrouter", "custom"] as const;
+export const IMAGE_PROVIDERS = ["openai", "codex", "xai", "gemini", "openrouter", "elevenlabs", "custom"] as const;
 export type ImageProvider = (typeof IMAGE_PROVIDERS)[number];
 
 export const IMAGE_MAX_PER_TURN_DEFAULT = 4;
@@ -13,7 +13,7 @@ export function supportsImageComplexity(slot: { provider: ImageProvider; model: 
 }
 
 export const IMAGE_DEFAULT_MODELS: Record<ImageProvider, string> = {
-  openai: "gpt-image-2", codex: "gpt-image-2", xai: "grok-imagine-image-2.0", gemini: "gemini-2.5-flash-image", openrouter: "google/gemini-2.5-flash-image", custom: "",
+  openai: "gpt-image-2", codex: "gpt-image-2", xai: "grok-imagine-image-2.0", gemini: "gemini-2.5-flash-image", openrouter: "google/gemini-2.5-flash-image", elevenlabs: "gpt-image-2.5-sunburst", custom: "",
 };
 
 /** What Settings' Test learns about a provider; no image is made. */
@@ -55,6 +55,18 @@ export const IMAGE_MODEL_CHOICES: Record<ImageProvider, readonly ImageModelChoic
     { id: "bytedance-seed/seedream-5-0-pro", name: "ByteDance Seed: Seedream 5.0 Pro" },
     { id: "x-ai/grok-imagine-image-2.0", name: "xAI: Grok Imagine Image 2.0" },
     { id: "qwen/qwen-image-3", name: "Qwen: Qwen Image 3" },
+  ],
+  // ElevenLabs refuses its gpt-image-1 and gpt-image-1.5 since they were retired (October and December 2026).
+  elevenlabs: [
+    { id: "gpt-image-2.5-sunburst", name: "GPT Image 2.5 Sunburst" },
+    { id: "gpt-image-2.5-flare", name: "GPT Image 2.5 Flare" },
+    { id: "gpt-image-2.6-sunburst", name: "GPT Image 2.6 Sunburst" },
+    { id: "gpt-image-2.6-flare", name: "GPT Image 2.6 Flare" },
+    { id: "gpt-image-2", name: "GPT Image 2" },
+    { id: "gemini-3-pro-image", name: "Nano Banana Pro (Gemini 3 Pro Image)" },
+    { id: "gemini-3.1-flash-image", name: "Nano Banana 2 (Gemini 3.1 Flash Image)" },
+    { id: "bytedance-seedream-5-pro", name: "Seedream 5 Pro" },
+    { id: "bytedance-seedream-5-lite", name: "Seedream 5 Lite" },
   ],
   custom: [],
 };

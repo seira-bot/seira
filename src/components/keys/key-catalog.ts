@@ -147,7 +147,7 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
       saved: (config) => flag(config.savedKeys?.openaiLiveKey ?? { configured: config.live?.keySource === "live" }),
       placeholder: "sk-…", href: "https://platform.openai.com/api-keys", analytics: "openai_live", shape: OPENAI_SHAPE } },
   { id: "elevenlabs", section: "voice", labelKey: "keys.label.elevenlabs", purposeKey: "keys.purpose.elevenlabs", name: "ElevenLabs", env: ["SEIRA_TTS_KEY"],
-    words: ["elevenlabs", "eleven labs", "voice", "voices", "speech", "tts"], mark: { brand: "elevenlabs" }, kind: "key",
+    words: ["elevenlabs", "eleven labs", "voice", "voices", "speech", "tts", "image", "images", "pictures"], mark: { brand: "elevenlabs" }, kind: "key",
     target: { patch: (value) => ({ tts: { key: value } }), slot: "ttsKey", verifiedOnSave: true,
       saved: (config) => ({ ...flag(config.savedKeys?.ttsKey ?? { configured: config.tts?.provider === "elevenlabs" && config.tts.configured && !config.tts.included }),
         ...(config.tts?.included ? { included: true } : {}) }),

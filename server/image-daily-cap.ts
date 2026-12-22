@@ -17,8 +17,8 @@ export interface ImageDailyCap {
   readonly cap: number;
   /** Holds one of today's images while it is made; false once today's are all made or held. */
   reserve(): boolean;
-  /** Ends a hold: an image the provider made counts, one it did not make frees its place. */
-  settle(made: boolean): void;
+  /** Ends a hold: an image the provider made or may have charged for counts, any other frees its place. */
+  settle(counts: boolean): void;
 }
 
 export function createImageDailyCap(dataDir: string, options: { cap?: number; now?: () => Date } = {}): ImageDailyCap {
@@ -45,9 +45,9 @@ export function createImageDailyCap(dataDir: string, options: { cap?: number; no
       held += 1;
       return true;
     },
-    settle(made) {
+    settle(counts) {
       held = Math.max(0, held - 1);
-      if (!made) return;
+      if (!counts) return;
       count = madeToday() + 1;
       try {
         writeFileAtomic(file, `${JSON.stringify({ day: countedDay, count })}\n`, { mode: 0o600 });

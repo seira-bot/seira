@@ -29,8 +29,10 @@ link from the avatar editor opens it in Simple mode too). Choose:
   webhook, an outside app or a guest's turn is refused with a line the bot
   can pass on, so nothing spends the image key unattended.
 - **Keys**: each chosen provider gets a key field on this page. The Grok and
-  OpenRouter fields save the same key as **API keys**. A key pasted into a
-  model field is refused.
+  OpenRouter fields save the same key as **API keys**. ElevenLabs has no field
+  here: images use the ElevenLabs key saved in **Settings → AI → Other
+  services**, the same one that voices use. A key pasted into a model field is
+  refused.
 - **Test** (once a key is saved): checks the key with the provider and makes
   no image. For OpenRouter it also checks that the chosen model exists, and
   says when the account has no credit, since image models are paid. For the
@@ -54,6 +56,7 @@ reply and the daily cap like `generate_image`.
 | Grok (xAI) | in this section; the same key as under **API keys** | `grok-imagine-image-2.0` | `api.x.ai/v1/images/generations` |
 | Gemini | its own (Google AI Studio), in this section | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
 | OpenRouter | in this section; the same key as under **API keys** | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
+| ElevenLabs | the voice key, in **Settings → AI → Other services** | `gpt-image-2.5-sunburst` | `api.elevenlabs.io/v1/flows/image` |
 | Custom | optional, in this section | none: enter one | `<base URL>/images/generations` |
 
 Each key goes only to its own provider; a missing key is never borrowed from
@@ -88,6 +91,39 @@ order.
 
 A generation stops when the bot's tool call goes away (the turn is stopped or
 the engine gives up on the call), and nothing is attached.
+
+## ElevenLabs
+
+ElevenLabs makes images with models of several vendors. The key needs access to
+Image & Video or Flows, on a Pro plan or higher; ElevenLabs answers 401, 402 or
+403 otherwise, and the backup then makes the image. ElevenLabs turns on the
+Seedream models only for accounts that asked its support for them. The voice that
+comes with a Cloud plan does not make images: that needs an ElevenLabs key of
+your own.
+
+ElevenLabs works through a job. Seira starts the job, asks for its status every
+two seconds, and downloads the finished image from the signed address that
+ElevenLabs gives. The two-minute limit covers all three steps. Once ElevenLabs
+has accepted the job, no failure moves the image to the backup, because the
+image may have been charged. A stopped turn stops the wait, but ElevenLabs may
+still finish and charge that job. An image that fails after ElevenLabs accepted
+the job counts toward the limit per reply and the day's images.
+
+For every other provider, Seira never fetches an address that the provider
+returns. For ElevenLabs it does so within these limits:
+
+- HTTPS on the standard port, with no user name or password in the address;
+- the host is exactly `storage.googleapis.com`; the image fails with an error
+  that names any other host;
+- the host must resolve to public internet addresses only, and the connection
+  goes to a checked address. This download does not use a configured proxy, so
+  it fails on a network that only a proxy can leave, or whose DNS gives
+  addresses that are not public;
+- no redirect is followed, and the ElevenLabs key is not sent;
+- the file is at most 10 MiB, and both its content type and its first bytes must
+  be those of a PNG, JPEG or WebP image.
+
+The signed address never appears in an error, a log or a reply.
 
 ## Custom gateway compatibility
 
