@@ -145,6 +145,11 @@ describe("what the app may do", () => {
     ["POST", "/api/routines/routine_1/run"],
     ["POST", "/api/routine-runs/run_1/cancel"],
     ["POST", "/api/routine-runs/run_1/seen"],
+    ["GET", "/api/workflows"],
+    ["GET", "/api/workflows/wf_1"],
+    ["GET", "/api/workflows/wf_1/runs"],
+    ["GET", "/api/workflow-runs/run_1"],
+    ["POST", "/api/workflow-runs/run_1/steps/step-1/run-again"],
     // The stopped turn's "Continue when your limit resets" makes a one-time automation, like POST /api/routines.
     ["GET", "/api/limit-resets"],
     ["POST", "/api/limit-resets/continue"],
@@ -344,6 +349,26 @@ describe("what it may not", () => {
     expect(ask("GET", "/api/companion/endpoints")).toBeNull();
     expect(ask("POST", "/api/companion/endpoints")?.status).toBe(403);
     expect(ask("GET", "/api/companion/endpoints/extra")?.status).toBe(403);
+  });
+
+  it("keeps every change to a workflow on the computer", () => {
+    for (const [method, path] of [
+      ["POST", "/api/workflows"],
+      ["POST", "/api/workflows/from-start"],
+      ["PATCH", "/api/workflows/wf_1"],
+      ["DELETE", "/api/workflows/wf_1"],
+      ["POST", "/api/workflows/wf_1/switch"],
+      ["POST", "/api/workflows/wf_1/runs"],
+      ["GET", "/api/workflows/wf_1/proposal"],
+      ["DELETE", "/api/workflows/wf_1/proposal"],
+      ["DELETE", "/api/workflow-runs/run_1"],
+      ["POST", "/api/workflow-runs/run_1"],
+      ["GET", "/api/workflow-runs/run_1/steps/step-1/run-again"],
+      ["POST", "/api/workflow-runs/../steps/step-1/run-again"],
+      ["GET", "/api/threads/th_1/messages/msg_2/workflow-draft"],
+    ] as const) {
+      expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
   });
 
   it("describes only refused routine operations as computer-only", () => {
