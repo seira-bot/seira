@@ -10,12 +10,13 @@ export const FAKE_UPLOAD = "https://upload.pages.test";
 export const FAKE_DESKTOP_TOKEN = `omb_pd_${"d".repeat(43)}`;
 export const FAKE_HOME = { adminOrigin: FAKE_ADMIN, machineId: "cm-fake-home", bootstrapSecret: "b".repeat(43) };
 
-/** `admin` and `upload`: the token route's and the Worker's origins (one loopback server can be both). */
-export function fakePagesService(options: { quota?: number; plan?: string; admin?: string; upload?: string } = {}) {
+/** `admin` and `upload`: the token route's and the Worker's origins (one loopback server can be both). `access`: what the
+ * service supports; without it, one that knows no `access`, ignores it and makes every page public. */
+export function fakePagesService(options: { access?: readonly string[]; quota?: number; plan?: string; admin?: string; upload?: string } = {}) {
   const tokenUrl = `${options.admin ?? FAKE_ADMIN}/api/cloud/pages/token`, upload = options.upload ?? FAKE_UPLOAD;
-  const pages = new Map<string, { title: string; files: Map<string, string> }>();
-  const tokens = new Map<string, { action: string; pageId: string }>();
-  const minted: Array<{ action: string; pageId?: string; caller: "desktop" | "home" }> = [];
+  const pages = new Map<string, { title: string; files: Map<string, string>; access: string }>();
+  const tokens = new Map<string, { action: string; pageId: string; access: string }>();
+  const minted: Array<{ action: string; pageId?: string; access?: string; caller: "desktop" | "home" }> = [];
   const state = { quota: options.quota ?? 5, plan: options.plan ?? "free", down: false };
   let next = 0;
   const newId = () => `page${String(++next).padStart(22, "0")}`;
@@ -35,15 +36,17 @@ export function fakePagesService(options: { quota?: number; plan?: string; admin
     if (url.href === tokenUrl) {
       const body = await request.text(), who = caller(request, body);
       if (!who) return Response.json({ error: "invalid_token", message: "Sign in to Seira again to publish pages." }, { status: 401 });
-      const { action, pageId } = JSON.parse(body) as { action: string; pageId?: string };
-      minted.push({ action, ...(pageId ? { pageId } : {}), caller: who });
+      const { action, pageId, access } = JSON.parse(body) as { action: string; pageId?: string; access?: string };
+      minted.push({ action, ...(pageId ? { pageId } : {}), ...(access ? { access } : {}), caller: who });
+      if (access && options.access && !options.access.includes(access)) return Response.json({ error: "access_not_supported" }, { status: 400 });
       if (action === "create" && pages.size >= state.quota) {
         return Response.json({ error: "page_limit", message: `You’ve used your ${state.quota} free pages. Seira Cloud gives you more, and pages without the badge.`,
           usage: usage(), plan: state.plan, upgrade: true }, { status: 402 });
       }
       const id = action === "create" ? newId() : pageId!, token = `fake-token-${minted.length}`;
-      tokens.set(token, { action, pageId: id });
-      return Response.json({ token, pageId: id, action, uploadUrl: upload, pageUrl: `https://${id}.${SEIRA_HOSTS.pages}/`, plan: state.plan,
+      const granted = options.access ? access ?? pages.get(id)?.access ?? "link" : "link";
+      tokens.set(token, { action, pageId: id, access: granted });
+      return Response.json({ token, pageId: id, action, ...(options.access ? { access: granted } : {}), uploadUrl: upload, pageUrl: `https://${id}.${SEIRA_HOSTS.pages}/`, plan: state.plan,
         limits: { pages: state.quota, bytes: 5 * 1024 * 1024, files: 200, perHour: 30 }, badge: state.plan === "free",
         ...(action === "create" ? { limit: { message: `You’ve used your ${state.quota} free pages.`, upgrade: true } } : {}) });
     }
@@ -60,8 +63,8 @@ export function fakePagesService(options: { quota?: number; plan?: string; admin
       const form = await request.formData(), manifest = JSON.parse(String(form.get("manifest"))) as { title: string; files: Array<{ path: string }> };
       const files = new Map<string, string>();
       for (const [index, file] of manifest.files.entries()) files.set(file.path, await (form.get(`f${index}`) as Blob).text());
-      pages.set(page, { title: manifest.title, files });
-      return Response.json({ pageId: page, url: `https://${page}.${SEIRA_HOSTS.pages}/`, version: 1, badge: state.plan === "free", usage: usage() });
+      pages.set(page, { title: manifest.title, files, access: grant.access });
+      return Response.json({ pageId: page, url: `https://${page}.${SEIRA_HOSTS.pages}/`, version: 1, ...(options.access ? { access: grant.access } : {}), badge: state.plan === "free", usage: usage() });
     }
     throw new Error(`Unexpected request to ${url.href}`);
   };

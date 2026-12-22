@@ -1,3 +1,4 @@
+import { readEstateAccess, type EstateAccess } from "../../shared/estate-access.ts";
 import type { PageFile } from "./bundle.ts";
 import { pagesAuthHeaders, type PagesAccess } from "./access.ts";
 
@@ -18,11 +19,11 @@ export type PagesFailure = {
  * is gone. Security: each token and each upload or delete is preceded by `assertActive`, and `signal` aborts the one in
  * flight. An upload the Worker may have stored keeps its id and a recovery card even after Stop. */
 export interface PagesCall { assertActive?: () => void; signal?: AbortSignal }
-export type Published = { ok: true; pageId: string; url: string; usage: PageUsage; badge: boolean };
+export type Published = { ok: true; pageId: string; url: string; usage: PageUsage; badge: boolean; access: EstateAccess };
 export type Unpublished = { ok: true; pageId: string; usage: PageUsage | null };
 
 interface Minted {
-  token: string; pageId: string; uploadUrl: string; pageUrl: string;
+  token: string; pageId: string; uploadUrl: string; pageUrl: string; access: EstateAccess;
   limits: { pages: number; bytes: number; files: number; perHour: number };
   limit?: { message: string; upgrade: boolean };
   plan?: string;
@@ -31,6 +32,12 @@ interface Minted {
 export const SIGN_IN_MESSAGE = "Publishing a page needs a Seira account. Sign in to Seira in the app's Settings, then ask again.";
 const UNAVAILABLE = "Publishing isn't available right now. Try again in a few minutes.";
 const NOT_TURNED_ON = "Public links for pages aren't available on this account.";
+const NARROWER_ONLY: Record<Exclude<EstateAccess, "link">, string> = { invited: "only invited people", team: "only your team" };
+/** The service has no such access, or did not confirm it. */
+const accessRefused = (access: EstateAccess | undefined) => access && access !== "link"
+  ? `Sharing a page with ${NARROWER_ONLY[access]} isn't available on this account yet, so nothing was published. A published page can be opened by anyone with the link.`
+  : "Seira's pages service gave this page a sharing setting that wasn't asked for or that this version doesn't know, so nothing was published. Update Seira, then try again.";
+const ACCESS_UNCONFIRMED = "The page was uploaded, but who can open it couldn't be confirmed. Unpublish it to remove it.";
 /** A server with no desktop app to sign in through and no Cloud home (`seira serve`): no Settings sign-in can help. */
 export const SELF_HOSTED_MESSAGE = "Publishing pages isn't available on self-hosted servers.";
 const TOKEN_TIMEOUT_MS = 15_000, UPLOAD_TIMEOUT_MS = 60_000;
@@ -65,13 +72,15 @@ const said = (body: Record<string, unknown>, fallback: string) => typeof body.me
 export function createPagesClient(options: { access: () => PagesAccess | null; notOffered?: () => boolean; selfHosted?: boolean; fetch?: typeof fetch; now?: () => number }) {
   const http = options.fetch ?? fetch, now = options.now ?? Date.now;
 
-  const mint = async (action: "create" | "update" | "delete", call: PagesCall, pageId?: string): Promise<Minted | PagesFailure> => {
+  /** Security: a page's files leave this server only once the service has confirmed the access that was asked for. One that
+   * doesn't know `access` ignores it and names none, which reads as a public link, so a narrower request ends here. */
+  const mint = async (action: "create" | "update" | "delete", call: PagesCall, pageId?: string, wanted?: EstateAccess): Promise<Minted | PagesFailure> => {
     const access = options.access();
     if (!access) {
       if (options.notOffered?.()) return fail("unavailable", NOT_TURNED_ON);
       return options.selfHosted ? fail("unavailable", SELF_HOSTED_MESSAGE) : fail("sign_in", SIGN_IN_MESSAGE);
     }
-    const body = JSON.stringify(pageId ? { action, pageId } : { action });
+    const body = JSON.stringify({ action, ...(pageId ? { pageId } : {}), ...(wanted ? { access: wanted } : {}) });
     let response: Response;
     call.assertActive?.();
     try {
@@ -88,12 +97,15 @@ export function createPagesClient(options: { access: () => PagesAccess | null; n
         ...(typeof answer.plan === "string" && /^[a-z][a-z0-9-]{0,23}$/.test(answer.plan) ? { plan: answer.plan } : {}) });
     }
     if (response.status === 429) return fail("rate_limited", said(answer, "You've published a lot this hour. Try again in a few minutes."));
+    if (response.status === 400 && wanted && answer.error === "access_not_supported") return fail("refused", accessRefused(wanted));
     const uploadUrl = safeUrl(answer.uploadUrl)?.href.replace(/\/+$/, ""), pageUrl = safeUrl(answer.pageUrl)?.href;
     if (!response.ok || typeof answer.token !== "string" || typeof answer.pageId !== "string" || !uploadUrl || !pageUrl || !answer.limits) {
       return fail("unavailable", response.status === 404 || response.status === 501 ? NOT_TURNED_ON : UNAVAILABLE);
     }
+    const granted = action === "delete" ? "link" : readEstateAccess(answer.access);
+    if (!granted || (wanted && granted !== wanted)) return fail("refused", accessRefused(wanted));
     const limit = answer.limit as Minted["limit"];
-    return { token: answer.token, pageId: answer.pageId, uploadUrl, pageUrl, limits: answer.limits as Minted["limits"], ...(typeof answer.plan === "string" ? { plan: answer.plan } : {}),
+    return { token: answer.token, pageId: answer.pageId, uploadUrl, pageUrl, access: granted, limits: answer.limits as Minted["limits"], ...(typeof answer.plan === "string" ? { plan: answer.plan } : {}),
       ...(limit && typeof limit.message === "string" ? { limit: { message: limit.message, upgrade: limit.upgrade === true } } : {}) };
   };
 
@@ -112,9 +124,11 @@ export function createPagesClient(options: { access: () => PagesAccess | null; n
   return {
     /** A new page (no `pageId`), or new files at an existing page's same link. */
     async publish(input: { title: string; files: readonly PageFile[]; pageId?: string;
+      /** Who may open it. Without one, a new page gets a link anyone can open and an existing page keeps what it has. */
+      access?: EstateAccess;
       /** Persists the minted id before the PUT, so a lost answer cannot leave an unknown public page. */
       beforeUpload: (page: { pageId: string; url: string }) => void }, call: PagesCall = {}): Promise<Published | PagesFailure> {
-      const minted = await mint(input.pageId ? "update" : "create", call, input.pageId);
+      const minted = await mint(input.pageId ? "update" : "create", call, input.pageId, input.access);
       if ("ok" in minted) return minted;
       const bytes = input.files.reduce((sum, file) => sum + file.data.byteLength, 0);
       if (input.files.length > minted.limits.files) return fail("refused", `A page can have at most ${minted.limits.files} files.`);
@@ -141,8 +155,10 @@ export function createPagesClient(options: { access: () => PagesAccess | null; n
         const failure = workerFailure(response.status, body, minted);
         return failure.reason === "unavailable" ? uncertain() : failure;
       }
+      // Stored with another access than the one confirmed: the page stays listed, so it can be taken down.
+      if (readEstateAccess(body.access) !== minted.access) return fail("unavailable", ACCESS_UNCONFIRMED, { uncertain: page });
       const usage = usageOf(body.usage);
-      return { ok: true, pageId: minted.pageId, url: minted.pageUrl, usage: usage ?? { pages: 0, limit: minted.limits.pages }, badge: body.badge === true };
+      return { ok: true, pageId: minted.pageId, url: minted.pageUrl, usage: usage ?? { pages: 0, limit: minted.limits.pages }, badge: body.badge === true, access: minted.access };
     },
     async unpublish(pageId: string, call: PagesCall = {}): Promise<Unpublished | PagesFailure> {
       const minted = await mint("delete", call, pageId);
