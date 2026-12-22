@@ -20,3 +20,23 @@ On Ubuntu 24.04 with GNOME on Xorg, local control is a beta. Turn on **Enable lo
 - Choose **This computer** for each bot that should receive the capability.
 - A bot on **Ask for approval** asks before each computer action; at **Full access**, the default, they run without a card.
 - Missing permissions, unexpected binaries, unsupported desktop sessions, and failed health checks fail closed.
+
+## Use the app only for your servers
+
+When your bots run on your own server, the desktop app can leave this computer out. Connect the server first, then turn on **Use this app only for my servers** in **Settings → Updates & help → Your computers**. You see the switch in the Advanced and Panel modes.
+
+- **This computer** leaves your places at once, and the window moves to your saved server. Work that already runs on this computer goes on until you quit the app.
+- From the next time you open the app, the Seira server on this computer and its AI engines do not start. The app opens your saved server. If My Cloud or a team was open last, that opens instead.
+- The list of places at the window's left edge comes from the server on this computer, so it is not shown while that server is off. Use the Server menu to change servers.
+- Bots, chats and files on this computer stay where they are. Their routines do not run, and a phone paired with this computer cannot connect, while its server is off.
+- A computer that you lend to a server stays lent.
+
+The switch counts only servers that you connected yourself. Without one, the server on this computer starts as usual.
+
+### Go back to This computer
+
+Open the Server menu and choose **Show This computer again**, or turn the switch off. The server on this computer then starts, without an app restart, with the data you left.
+
+If your saved server does not answer, the app asks what to do: **Try again**, **Show This computer again**, or **Cancel**. It does not start the server on this computer until you choose that.
+
+Some actions need this computer, so they start its server even while the switch is on. Examples are **Connect to a server**, organization sign-in, a link that opens a chat on this computer, and My Cloud's own waiting screen. The next time you open the app, the server stays off again.

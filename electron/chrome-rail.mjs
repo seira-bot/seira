@@ -114,9 +114,15 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
     load(contents);
     return view;
   };
+  /** A view belongs to one window, with the arguments that window's pages got. */
+  const dropView = () => {
+    if (view && !view.webContents.isDestroyed()) view.webContents.close?.({ waitForBeforeUnload: false });
+    view = null;
+  };
   const rail = {
     /** The window the rail stands beside: its size moves the rail, and each of its documents gets the room again. */
     attach(next) {
+      dropView();
       win = next;
       shown = false; expanded = false; held = false; offered = false; hung = false; told = "";
       framed = prefs()?.windowFrame?.() !== false;
@@ -134,9 +140,10 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
       contents.on("unresponsive", () => { hung = true; rail.refresh(); });
       contents.on("responsive", () => { hung = false; rail.refresh(); });
       win.once("closed", () => {
-        if (view && !view.webContents.isDestroyed()) view.webContents.close?.({ waitForBeforeUnload: false });
+        if (win !== next) return;
+        dropView();
         stopGrace(); clearTimeout(frameGrace); frameGrace = null;
-        view = null; win = null; shown = false; expanded = false; offered = false;
+        win = null; shown = false; expanded = false; offered = false;
       });
       rail.refresh();
     },

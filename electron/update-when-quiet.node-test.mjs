@@ -155,6 +155,15 @@ test("the server's own answer to the move (a turn, a routine run, a sign-in) hol
   await assert.rejects(failing.work());
 });
 
+test("a server this launch never started holds no update; what the window shows still counts", async () => {
+  let there = null;
+  const signals = quietSignals({ powerMonitor: { getSystemIdleTime: () => 0, getSystemIdleState: () => "active", on: () => {} }, window: () => null, lastInput: () => 0, busy: () => null,
+    local: () => Promise.reject(new Error("not running")), localOff: () => true, place: () => CLOUD, asleep: () => false, cloudFetch: async () => new Response(JSON.stringify({ call: there })) });
+  assert.equal(await signals.work(), null);
+  there = { id: "call-1", botId: "b1" };
+  assert.equal(await signals.work(), "call");
+});
+
 test("a failed install is tried again at the next quiet moment, at most three times, and then only Restart or quit installs it", async () => {
   const record = file();
   for (let attempt = 1; attempt <= QUIET_TRIES; attempt += 1) {

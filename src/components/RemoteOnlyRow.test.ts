@@ -32,6 +32,7 @@ describe("Settings' switch for using this app only for its servers", () => {
   it("is off by default and turns on from a click", async () => {
     await mount();
     expect(host.textContent).toContain("Hides This computer from your places.");
+    expect(host.textContent).toContain("The next time the app opens, its server doesn't start here.");
     expect(toggle()?.getAttribute("aria-checked")).toBe("false");
     await act(async () => { toggle()!.click(); await Promise.resolve(); });
     expect(set).toHaveBeenCalledWith(true);

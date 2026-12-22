@@ -12,6 +12,7 @@ test("a navigation retires the launch recovery, except the recovery's own", asyn
   const calls = [];
   const context = vm.createContext({
     homeWindow: { cancel: () => calls.push("cancel") },
+    localServer: { load: (url, go) => go(url) },
     mainWindow: { isDestroyed: () => false, loadURL: async (url) => { calls.push(`load:${url}`); } },
   });
   vm.runInContext(`${source.slice(start, end)}; this.navigateMainWindow = navigateMainWindow;`, context);

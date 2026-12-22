@@ -129,7 +129,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "hide-this-computer",
     name: "Hide This computer",
     place: "Settings → Updates & help → Your computers (desktop app, Advanced or Panel)",
-    does: "A switch, Use this app only for my servers, hides This computer from the places list and the Server menu. It works only when a saved server exists. The data on this computer stays.",
+    does: "A switch, Use this app only for my servers, hides This computer. From the next launch the saved server opens and nothing starts here. Show This computer again (Server menu) undoes it, without a restart. Needs a saved server. Data stays.",
     releaseNotes: ["hideThisComputer"],
   },
   {
