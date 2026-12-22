@@ -8,6 +8,7 @@ import { Card, Switch } from "./SettingsPrimitives";
 import type { SkillsLibrarySkillWire } from "../../shared/wire";
 import { Layer } from "./Layer";
 import { Select } from "./Select";
+import { serverErrorText } from "@/lib/server-error";
 
 export function filterLibrarySkills(
   skills: readonly SkillsLibrarySkillWire[],
@@ -61,7 +62,7 @@ export function SkillsSection() {
     try {
       const response = await fetch("/api/skills-library");
       const body = (await response.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
-      if (!response.ok) throw new Error(body.error ?? t("skills.library.loadError"));
+      if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("skills.library.loadError")));
       if (cancelled?.()) return;
       setSkills(body.skills ?? []);
       setError("");
@@ -92,7 +93,7 @@ export function SkillsSection() {
       // assignment.
       const listing = await fetch("/api/skills-library");
       const listed = (await listing.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
-      if (!listing.ok) throw new Error(listed.error ?? t("skills.library.loadError"));
+      if (!listing.ok) throw new Error(serverErrorText(listed, listed.error ?? t("skills.library.loadError")));
       const current = (listed.skills ?? []).filter((skill) => skill.assignedBots.some((bot) => bot.id === botId)).map((skill) => skill.name);
       const next = remove ? current.filter((skill) => skill !== name) : [...new Set([...current, name])];
       const response = await fetch(`/api/bots/${encodeURIComponent(botId)}/skills-library`, {
@@ -101,7 +102,7 @@ export function SkillsSection() {
         body: JSON.stringify({ skills: next }),
       });
       const body = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(body.error ?? t("skills.error.assignments"));
+      if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("skills.error.assignments")));
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("skills.error.assignments"));
@@ -133,7 +134,7 @@ export function SkillsSection() {
         body: JSON.stringify({ enabled: !skill.enabled }),
       });
       const body = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(body.error ?? t("skills.error.update"));
+      if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("skills.error.update")));
       if (reviewed) setViewing(null);
       await refresh();
     } catch (cause) {
@@ -156,7 +157,7 @@ export function SkillsSection() {
         body: JSON.stringify({ everyBot: !skill.everyBot }),
       });
       const body = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(body.error ?? "Could not update this skill.");
+      if (!response.ok) throw new Error(serverErrorText(body, body.error ?? "Could not update this skill."));
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not update this skill.");
@@ -171,7 +172,7 @@ export function SkillsSection() {
     try {
       const response = await fetch(`/api/skills-library/${encodeURIComponent(skill.name)}`);
       const body = (await response.json()) as { text?: string; error?: string };
-      if (!response.ok) throw new Error(body.error ?? t("skills.error.load"));
+      if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("skills.error.load")));
       if (!body.text) throw new Error(t("skills.error.contentsImport"));
       setViewing({ skill, text: body.text, review });
     } catch (cause) {
@@ -192,7 +193,7 @@ export function SkillsSection() {
         body: JSON.stringify({ text }),
       });
       const body = (await response.json()) as { skill?: { name: string }; error?: string };
-      if (!response.ok) throw new Error(body.error ?? t("skills.error.import"));
+      if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("skills.error.import")));
       setImportMessage(t("skills.library.imported", { name: body.skill?.name ?? "" }));
       setImportText("");
       await refresh();

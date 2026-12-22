@@ -19,6 +19,7 @@ import { localizeComputerProblem } from "@/lib/computer-messages";
 import { computerInventoryRequest, jsonPostRequest, type ComputerApiRequest } from "@/lib/computer-requests";
 import { useStore } from "@/state/store";
 import { VpsComputersCard } from "./VpsComputersCard";
+import { serverErrorText } from "@/lib/server-error";
 
 type Action = "pull" | "run" | "start" | "stop" | "remove" | "recreate";
 
@@ -527,7 +528,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
     const response = await fetch(...computerInventoryRequest("status", signal));
     const body = await response.json().catch(() => ({}));
     if (signal?.aborted) return;
-    if (!response.ok) throw new Error(body.error ?? t("vm.err.status", { code: response.status }));
+    if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("vm.err.status", { code: response.status })));
     setStatus(body as Status);
     setError(null);
     return body as Status;
@@ -536,7 +537,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
   const refreshInventory = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch(...computerInventoryRequest("local-vms", signal));
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error ?? t("vm.err.inventory", { code: response.status }));
+    if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("vm.err.inventory", { code: response.status })));
     const payload = body as LocalVmInventoryPayload;
     setInventory(payload.instances);
     setInventoryMax(payload.maxInstances);
@@ -547,7 +548,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
   const refreshVpsInventory = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch(...computerInventoryRequest("vps", signal));
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error ?? t("vm.err.vpsInventory", { code: response.status }));
+    if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("vm.err.vpsInventory", { code: response.status })));
     const payload = body as VpsComputerInventoryPayload;
     setVpsInventory(Array.isArray(payload.instances) ? payload.instances : []);
     setVpsConfigured(payload.configured === true);
@@ -642,7 +643,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
       stop: "vm.err.stop",
       remove: "vm.deleteError",
     };
-    if (!response.ok) throw new Error(body.error ?? t(errorKeys[action]));
+    if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t(errorKeys[action])));
     signal.throwIfAborted();
     setStatus(body as Status);
     return body as Status;
@@ -701,7 +702,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
         body: JSON.stringify({ localVm: { mode, maxInstances } }),
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error ?? t("vm.policyError"));
+      if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("vm.policyError")));
       setStatus((current) => current ? { ...current, mode, max_instances: maxInstances } : current);
       await refresh();
     } catch (e) {
@@ -718,7 +719,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
       body: JSON.stringify({ localVm: { idleTimeoutMinutes } }),
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error ?? t("vm.idle.error"));
+    if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("vm.idle.error")));
     setStatus((current) => current ? { ...current, idle_timeout_ms: idleTimeoutMinutes * 60_000 } : current);
   };
 
@@ -737,7 +738,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
     try {
       const response = await fetch(...request);
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error ?? t("vm.deleteError"));
+      if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("vm.deleteError")));
       await refreshInventory();
       setAnnouncement(t("vm.announce.deletedBot", { name: instance.name }));
     } catch (e) {
@@ -759,7 +760,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
     try {
       const response = await fetch(...request);
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error ?? t("vm.vpsRemoveError"));
+      if (!response.ok) throw new Error(serverErrorText(body, body.error ?? t("vm.vpsRemoveError")));
       await refreshVpsInventory();
       setAnnouncement(
         t("vm.announce.vpsRemoved", {

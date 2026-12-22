@@ -59,7 +59,7 @@ export function TraceView({ id, at, actions }: { id: string; at?: number; action
 export function LoadedTrace({ trace, actions }: { trace: ReturnType<typeof useTrace>; actions?: ReactNode }) {
   const { detail, error, now } = trace;
   if (detail) return <TraceWaterfall detail={detail} now={now} actions={actions} />;
-  const missing = error !== null && /no such trace|404/i.test(error);
+  const missing = error !== null && /no such trace|\b404\b/i.test(error);
   return (
     <div className="flex items-center gap-2 rounded-2xl border border-hairline/50 bg-card px-5 py-4 text-[13px] text-ink-secondary">
       {error === null && <Loader2 size={14} className="shrink-0 animate-spin" />}

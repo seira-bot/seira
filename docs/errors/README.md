@@ -52,10 +52,10 @@ carries a random reference in the `errorRef` field, and the app shows it after t
 `(ref_7KQ2M9XD)`. The log line `[http] … failed (ref_7KQ2M9XD)` has the same reference. Search the server log for it:
 
 ```sh
-journalctl --user -u seira | grep ref_7KQ2M9XD
+journalctl --user -u seira | grep -A 20 ref_7KQ2M9XD
 ```
 
-If the server does not run as a systemd user service, use `grep ref_…` on the place where you keep its output. The
+If the server does not run as a systemd user service, use `grep -A 20 ref_…` on the place where you keep its output. The
 reference holds nothing about the person or the request. The log line can name files and addresses of your server,
 so read it before you share it.
 
