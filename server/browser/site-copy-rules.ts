@@ -30,7 +30,7 @@ const PROVIDERS: Record<SensitiveLabel, ReadonlySet<string>> = {
     "microsoft", "microsoftonline", "microsoftonline-p", "live", "office", "office365", "sharepoint", "onedrive", "azure", "windows",
     "windowsazure", "microsoft365", "onmicrosoft", "b2clogin", "ciamlogin", "msauth", "msftauth", "msn", "bing", "skype", "xbox", "apple", "icloud", "okta", "oktapreview", "okta-emea", "okta-gov",
     "onelogin", "auth0", "duo", "duosecurity", "pingidentity", "pingone", "jumpcloud", "1password", "lastpass", "bitwarden", "dashlane",
-    "keepersecurity", "nordpass",
+    "keepersecurity", "nordpass", "workos",
   ]),
   email: new Set([
     "google", "googlemail", "gmail", "youtube", "youtu", "blogger", "googleusercontent", "googleapis", "gstatic", "withgoogle", "android",
@@ -45,7 +45,8 @@ const PROVIDERS: Record<SensitiveLabel, ReadonlySet<string>> = {
     "kucoin", "bitfinex", "bitstamp", "metamask", "indodax", "cimbniaga", "danamon", "ocbc", "ocbcnisp", "cimbclicks", "btn", "permata", "pnc", "usaa", "itau",
   ]),
 };
-const MAIL_DOMAINS = new Set(["mail.com", "mail.ru", "bk.ru", "inbox.ru", "list.ru", "web.de", "me.com", "mailbox.org", "t-online.de"]);
+const IDENTITY_DOMAINS = new Set(["id.me", "login.gov"]);
+const MAIL_DOMAINS = new Set(["mail.com", "mac.com", "mail.ru", "bk.ru", "inbox.ru", "list.ru", "web.de", "me.com", "mailbox.org", "t-online.de"]);
 /** Endings that one of these companies owns, such as blog.google. Endings anyone can register under, such as .live, stay out. */
 const OWN_ENDINGS: Record<string, SensitiveLabel> = {
   google: "email", youtube: "email", gmail: "email", android: "email", yahoo: "email", aol: "email",
@@ -63,10 +64,11 @@ const HOST_LABELS: Record<string, SensitiveLabel> = {
 export function neverCopied(host: string): SensitiveLabel | null {
   const known = sensitivityOf(host);
   if (known) return known;
-  const { domain, domainWithoutSuffix, publicSuffix, subdomain } = parse(host);
+  const { domain, domainWithoutSuffix, publicSuffix, subdomain } = parse(host, { validateHostname: false });
   for (const label of ["identity", "email", "financial"] as const) {
     if (PROVIDERS[label].has(domainWithoutSuffix ?? "")) return label;
   }
+  if (IDENTITY_DOMAINS.has(domain ?? "")) return "identity";
   if (MAIL_DOMAINS.has(domain ?? "")) return "email";
   if (Object.hasOwn(OWN_ENDINGS, publicSuffix ?? "")) return OWN_ENDINGS[publicSuffix!]!;
   const named = (subdomain ?? "").split(".").find((label) => Object.hasOwn(HOST_LABELS, label));
@@ -74,14 +76,15 @@ export function neverCopied(host: string): SensitiveLabel | null {
 }
 
 /** The registrable domain of a lower-case DNS name. Null for an address, a private network's name and a bare public suffix
- * such as `co.uk`. A browser reads a name whose last label is a number (`127.1`, `0x7f.1`) as an address. */
+ * such as `co.uk`. Below the domain a label may have a `_` or start or end with a `-`, as browsers allow. A browser reads a name whose last label is a number (`127.1`, `0x7f.1`) as an address. */
 function registrable(host: string): string | null {
-  if (host.length > 253 || !validHost(host)) return null;
+  if (host.length > 253 || !validHost(host.replaceAll("_", "-"))) return null;
   const labels = host.split(".");
-  if (!labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))) return null;
+  if (!labels.every((label) => /^[a-z0-9_-]{1,63}$/u.test(label))) return null;
   const last = labels.at(-1)!;
   if (!/^(?:[a-z]{2,}|xn--[a-z0-9-]+)$/u.test(last) || LOCAL_ENDINGS.has(last)) return null;
-  return parse(host, { allowPrivateDomains: true }).domain;
+  const { domain } = parse(host, { allowPrivateDomains: true, validateHostname: false });
+  return domain?.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label)) ? domain : null;
 }
 
 const isSite = (value: unknown): value is string => typeof value === "string" && registrable(value) !== null;
@@ -107,10 +110,12 @@ const encodedBytes = (path: string) => Buffer.byteLength(path) + 2 * Buffer.byte
 
 function readCookie(raw: unknown): ImportCookie | null {
   if (!isRecord(raw)) return null;
-  const { name, value, domain, path, expires, httpOnly, secure, sameSite } = raw;
+  const { name, value, domain, path, expires, httpOnly, secure, sameSite, partitionKey, partitionKeyOpaque } = raw;
+  // A cookie another site's page keeps for this one must not become this site's own cookie.
+  if ((partitionKey !== undefined && partitionKey !== null && partitionKey !== "") || partitionKeyOpaque === true) return null;
   if (!plain(name) || name.includes("=") || !plain(value) || (name === "" && (value === "" || value.includes("=")))) return null;
   if (name !== name.trim() || value !== value.trim()) return null;
-  if (!plain(path) || !path.startsWith("/") || encodedBytes(path) > SITE_COPY_LIMITS.pathBytes || typeof domain !== "string") return null;
+  if (!plain(path) || !path.startsWith("/") || path !== path.trimEnd() || encodedBytes(path) > SITE_COPY_LIMITS.pathBytes || typeof domain !== "string") return null;
   if (typeof expires !== "number" || !Number.isFinite(expires) || typeof httpOnly !== "boolean" || typeof secure !== "boolean") return null;
   if (!keepsPrefix({ name, value, domain, path, secure, httpOnly })) return null;
   if (sameSite !== undefined && sameSite !== "Strict" && sameSite !== "Lax" && sameSite !== "None") return null;
