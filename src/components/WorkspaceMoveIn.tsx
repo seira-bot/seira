@@ -32,6 +32,12 @@ export function MoveCodeDialog({ code, onClose }: { code: string; onClose: () =>
   </SettingsDialog>;
 }
 
+/** Deletes a pull and its file on this server. One that is gone already counts as deleted. */
+export async function removeMovedBackup(id: string): Promise<void> {
+  try { await api(`${BASE}/${id}`, { method: "DELETE" }); }
+  catch (cause) { if (statusOf(cause) !== 404) throw cause; }
+}
+
 /** Follows one pull. `onReady` gets the id that validation takes. */
 export function useWorkspaceMoveIn(onReady: (id: string) => void) {
   const [id, setId] = useState<string | null>(null);
@@ -39,6 +45,7 @@ export function useWorkspaceMoveIn(onReady: (id: string) => void) {
   const [error, setError] = useState<string | null>(null);
   const ready = useRef(onReady);
   ready.current = onReady;
+  const stopping = useRef(false);
 
   const follow = (next: string) => { setProgress(null); setError(null); setId(next); };
   const end = (reason: string | null) => { setId(null); setProgress(null); setError(reason); };
@@ -51,6 +58,7 @@ export function useWorkspaceMoveIn(onReady: (id: string) => void) {
       try {
         const status: WorkspaceMoveInStatus = await api(`${BASE}/${id}`);
         if (!alive) return;
+        if (stopping.current) { timer = setTimeout(() => void poll(), POLL_MS); return; }
         if (status.state === "ready") { end(null); ready.current(id); return; }
         if (status.state === "failed") {
           end(status.error ?? t("backup.moveIn.gone"));
@@ -61,7 +69,7 @@ export function useWorkspaceMoveIn(onReady: (id: string) => void) {
         setProgress(status);
       } catch (cause) {
         if (!alive) return;
-        const status = statusOf(cause);
+        const status = stopping.current ? undefined : statusOf(cause);
         if (status === 404) { end(t("backup.moveIn.gone")); return; }
         if (status === 401 || status === 403) { end(messageOf(cause)); return; }
       }
@@ -71,18 +79,22 @@ export function useWorkspaceMoveIn(onReady: (id: string) => void) {
     return () => { alive = false; clearTimeout(timer); };
   }, [id]);
 
-  const start = async (body: { address: string; id: string; token: string; sha256: string }) => {
+  /** False when the server refused; the reason is in `error`, so it shows even after the dialog closed. */
+  const start = async (body: { address: string; id: string; token: string; sha256: string }): Promise<boolean> => {
     setError(null);
-    const started: { id: string } = await api(BASE, { method: "POST", body: JSON.stringify(body) });
-    follow(started.id);
+    try {
+      const started: { id: string } = await api(BASE, { method: "POST", body: JSON.stringify(body) });
+      follow(started.id);
+      return true;
+    } catch (cause) { setError(messageOf(cause)); return false; }
   };
   const stop = async () => {
     if (!id) return;
-    try { await api(`${BASE}/${id}`, { method: "DELETE" }); }
-    catch (cause) { if (statusOf(cause) !== 404) throw cause; }
-    end(null);
+    stopping.current = true;
+    try { await removeMovedBackup(id); end(null); }
+    finally { stopping.current = false; }
   };
-  return { running: id !== null, progress, error, follow, start, stop };
+  return { running: id !== null, progress, error, clearError: () => setError(null), follow, start, stop };
 }
 
 export type WorkspaceMoveIn = ReturnType<typeof useWorkspaceMoveIn>;
@@ -105,9 +117,10 @@ export function MoveInDialog({ move, onClose }: { move: WorkspaceMoveIn; onClose
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
+  const clearErrors = () => { setProblem(null); move.clearError(); };
   const enterCode = (text: string) => {
     setCode(text);
-    setProblem(null);
+    clearErrors();
     const read = readMoveCode(text);
     if (read) setAddress(read.address);
   };
@@ -122,8 +135,8 @@ export function MoveInDialog({ move, onClose }: { move: WorkspaceMoveIn; onClose
   const submit = () => run(async () => {
     const read = readMoveCode(code);
     if (!read) throw new Error(t("backup.moveIn.badCode"));
-    await move.start({ ...read, address: address.trim() });
-    if (alive.current) { setCode(""); setAddress(""); }
+    const started = await move.start({ ...read, address: address.trim() });
+    if (started && alive.current) { setCode(""); setAddress(""); }
   });
 
   const error = problem ?? move.error;
@@ -150,7 +163,7 @@ export function MoveInDialog({ move, onClose }: { move: WorkspaceMoveIn; onClose
         <input data-move-in-code="" autoComplete="off" spellCheck={false} required disabled={busy} value={code} onChange={(event) => enterCode(event.target.value)} className={SETTINGS_INPUT} />
       </SettingsField>
       <SettingsField label={t("backup.moveIn.address")} hint={t("backup.moveIn.addressHint")}>
-        <input data-move-in-address="" autoComplete="off" spellCheck={false} required disabled={busy} value={address} placeholder="https://" onChange={(event) => { setAddress(event.target.value); setProblem(null); }} className={SETTINGS_INPUT} />
+        <input data-move-in-address="" autoComplete="off" spellCheck={false} required disabled={busy} value={address} placeholder="https://" onChange={(event) => { setAddress(event.target.value); clearErrors(); }} className={SETTINGS_INPUT} />
       </SettingsField>
       {alert}
       <div className="flex items-center justify-end gap-2">

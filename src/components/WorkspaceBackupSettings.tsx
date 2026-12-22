@@ -10,7 +10,7 @@ import { hasAutomationItem, readDoneItems, readRestoreChecklist, writeDoneItems,
 import { LearnMore, SETTINGS_INPUT, SettingRow, SettingsField, SettingsRows, Switch } from "./SettingsPrimitives";
 import { moveOutAddress, writeMoveCode } from "@/lib/workspace-move-code";
 import { SettingsDialog } from "./settings/SettingsDialog";
-import { MoveCodeDialog, MoveInDialog, moveInLine, useWorkspaceMoveIn } from "./WorkspaceMoveIn";
+import { MoveCodeDialog, MoveInDialog, moveInLine, removeMovedBackup, useWorkspaceMoveIn } from "./WorkspaceMoveIn";
 
 /** The size report of one opening of the export form. `request` is 0 when no form is open. */
 type SizesState = { request: number; sizes: WorkspaceBackupSizes | null; unavailable: boolean };
@@ -172,7 +172,9 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
   const [movingIn, setMovingIn] = useState(false);
   /** A pulled backup that waits for its password. */
   const [movedId, setMovedId] = useState<string | null>(null);
-  const showMoved = () => { setMovingIn(false); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); setImporting("moved"); };
+  const openImport = useRef(importing);
+  openImport.current = importing;
+  const showMoved = () => { setMovingIn(false); setConfirmation(""); setImportPassword(""); setError(null); setImporting("moved"); };
   const { dispatch } = useStore();
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -189,7 +191,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     void refresh();
     return () => { alive.current = false; };
   }, []);
-  const move = useWorkspaceMoveIn((id) => { setMovedId(id); if (movingIn) showMoved(); });
+  const move = useWorkspaceMoveIn((id) => { setMovedId(id); if (openImport.current === null) setPreview(null); if (movingIn) showMoved(); });
 
   const perform = async (operation: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (lock.current || !status || status.busy || status.pendingRestore) return;
@@ -267,7 +269,9 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
       }
       throw cause;
     });
-    if (alive.current) { setPreview({ id: result.id, summary: result.summary }); setUploadedId(null); setImportPassword(""); if (moved) setMovedId(null); }
+    if (!alive.current || (!moved && openImport.current === null)) return;
+    setPreview({ id: result.id, summary: result.summary }); setUploadedId(null); setImportPassword("");
+    if (moved) { setMovedId(null); setImporting("moved"); }
   });
 
   const restoreBackup = () => perform("restore", async () => {
@@ -332,7 +336,15 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     <p className="text-[12px] leading-4 text-ink-secondary">{t("backup.sizes.upperBound")} {t("backup.sizes.space")}</p>
   </section>;
   const source = importing === "moved" ? movedId : file;
-  const closeImport = () => { setImporting(null); setFile(null); setUploadedId(null); setUnfinishedUpload(null); setUploadFailed(false); setUploadPercent(null); setPreview(null); setConfirmation(""); setImportPassword(""); };
+  /** A moved backup stays after its dialog closes, checked or not: the person may be far from the old server. */
+  const movedWaits = movedId !== null || (importing === null && preview !== null);
+  const discardMoved = () => {
+    const id = movedId;
+    closeImport(); setPreview(null); setMovedId(null);
+    if (id) void removeMovedBackup(id).catch((cause: unknown) => { if (alive.current) setError(cause instanceof Error ? cause.message : String(cause)); });
+  };
+  const closeImport = () => { setImporting(null); setFile(null); setUploadedId(null); setUnfinishedUpload(null); setUploadFailed(false); setUploadPercent(null); if (importing !== "moved") setPreview(null); setConfirmation(""); setImportPassword(""); };
+  const discard = importing === "moved" && <button type="button" className="ui-button mr-auto" data-move-in-discard="" disabled={disabled} onClick={discardMoved}>{t("backup.moveIn.discard")}</button>;
   if (status?.pendingRestore) {
     return layout({ exportRow: null, importRow: <div className="px-4 py-3"><WorkspaceBackupRestartNotice serverRestarts={status.restarts === true} /></div> });
   }
@@ -348,15 +360,15 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
         <button type="button" className="ui-button" disabled={disabled} data-backup-export="" onClick={openExport}>{t("backup.exportAction")}</button>
       </SettingRow>,
       importRow: <><SettingRow title={t("backup.import")} subtitle={t("backup.importShort")}>
-        <button type="button" className="ui-button" disabled={disabled} data-backup-import="" onClick={() => setImporting("file")}>{t("backup.chooseFile")}</button>
+        <button type="button" className="ui-button" disabled={disabled} data-backup-import="" onClick={() => { setPreview(null); setImporting("file"); }}>{t("backup.chooseFile")}</button>
       </SettingRow>
       <SettingRow title={t("backup.moveIn.title")} subtitle={t("backup.moveIn.short")}
         message={<>
           {move.running && !movingIn && <span role="status" className="tabular-nums">{moveInLine(move.progress)}</span>}
-          {movedId && !importing && <span role="status" data-move-in-arrived="">{t("backup.moveIn.arrived")}</span>}
+          {movedWaits && !importing && <span role="status" data-move-in-arrived="">{t(movedId ? "backup.moveIn.arrived" : "backup.preview")}</span>}
           {move.error && !movingIn && <span role="alert" className="break-words text-danger">{move.error}</span>}
         </>}>
-        <button type="button" className="ui-button" disabled={disabled && !move.running} data-backup-move-in="" onClick={() => movedId ? showMoved() : setMovingIn(true)}>{movedId ? t("backup.moveIn.continue") : move.running ? t("backup.moveIn.show") : t("backup.moveIn.enter")}</button>
+        <button type="button" className="ui-button" disabled={disabled && !move.running} data-backup-move-in="" onClick={() => movedWaits ? showMoved() : setMovingIn(true)}>{movedWaits ? t("backup.moveIn.continue") : move.running ? t("backup.moveIn.show") : t("backup.moveIn.enter")}</button>
       </SettingRow></>,
       checklist,
     })}
@@ -407,6 +419,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
           {!preview && error && <p role="alert" className="break-words text-[12px] leading-4 text-danger">{error}</p>}
           {!preview && (
             <div className="flex items-center justify-end gap-2">
+              {discard}
               <button type="button" className="ui-button" onClick={closeImport}>{t("common.cancel")}</button>
               <button type="submit" disabled={disabled || !source || !importPassword} className="ui-button ui-button-primary gap-1.5">
                 {busy === "preview" && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{busy === "preview" ? (uploadPercent === null ? t("backup.validating") : t("backup.uploading", { percent: uploadPercent })) : uploadFailed ? t("connectors.action.retry") : t("backup.validate")}
@@ -422,6 +435,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
           </SettingsField>
           {error && <p role="alert" className="break-words text-[12px] leading-4 text-danger">{error}</p>}
           <div className="flex items-center justify-end gap-2">
+            {discard}
             <button type="button" className="ui-button" onClick={closeImport}>{t("common.cancel")}</button>
             <button type="button" disabled={disabled || confirmation !== "REPLACE"} onClick={() => void restoreBackup()}
               className="ui-button !bg-danger !text-danger-ink disabled:opacity-40">{busy === "restore" ? t("backup.restoring") : t("backup.replace")}</button>

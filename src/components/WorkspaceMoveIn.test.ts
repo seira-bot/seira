@@ -133,6 +133,66 @@ describe("Move in from another server", () => {
     expect(one("#backup-import [role=alert]").textContent).toBe("That backup is no longer on this server. Start the move again.");
   });
 
+  const arrived = async () => {
+    replies["GET /api/workspace-backup/status"] = { busy: false, moveInId: "pull-1" };
+    replies[`GET ${MOVE}/pull-1`] = { state: "ready", received: 2, total: 2 };
+    await mount();
+    await click("[data-backup-move-in]");
+    await set("#backup-import input[type=password]", "correct horse battery");
+  };
+
+  it("discards a backup that arrived, so another code can be entered", async () => {
+    await arrived();
+    await click("[data-move-in-discard]");
+    expect(calls(`DELETE ${MOVE}/pull-1`)).toHaveLength(1);
+    await click("[data-backup-move-in]");
+    expect(document.querySelector("[data-move-in-form]")).not.toBeNull();
+  });
+
+  it("keeps the checked backup when its dialog closes, also during the check, and never shows it as a chosen file", async () => {
+    await arrived();
+    let release!: (value: unknown) => void;
+    replies["POST /api/workspace-backup/preview"] = () => new Promise((resolve) => { release = resolve; });
+    await submit("#backup-import");
+    await press("Cancel");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    await act(async () => { release({ id: "stage-1", summary }); });
+    expect(text()).toContain("Validated backup");
+    expect(document.querySelector("input[type=file]")).toBeNull();
+    await press("Cancel");
+    await click("[data-backup-move-in]");
+    expect(text()).toContain("Replace installation");
+    await press("Cancel");
+    await click("[data-backup-import]");
+    expect(text()).not.toContain("Replace installation");
+  });
+
+  it("shows on the row why a start was refused after the dialog closed", async () => {
+    await mount();
+    await enter();
+    let refuse!: (cause: Error) => void;
+    replies[`POST ${MOVE}`] = () => new Promise((_resolve, reject) => { refuse = reject; });
+    await submit("[data-move-in-form]");
+    await press("Cancel");
+    await act(async () => { refuse(refused("The address of that server could not be found.", 400)); });
+    expect(one("[role=alert]").textContent).toBe("The address of that server could not be found.");
+  });
+
+  it("does not offer a file that Stop is deleting", async () => {
+    replies[`GET ${MOVE}/pull-1`] = { state: "pulling", received: 1, total: 2 };
+    await mount();
+    await enter();
+    await submit("[data-move-in-form]");
+    let deleted!: (value: unknown) => void;
+    replies[`DELETE ${MOVE}/pull-1`] = () => new Promise((resolve) => { deleted = resolve; });
+    replies[`GET ${MOVE}/pull-1`] = { state: "ready", received: 2, total: 2 };
+    await click("[data-move-in-stop]");
+    await tick();
+    expect(document.querySelector("#backup-import")).toBeNull();
+    await act(async () => { deleted({ ended: true }); });
+    expect(document.querySelector("[data-move-in-form]")).not.toBeNull();
+  });
+
   it("stops a pull", async () => {
     replies[`GET ${MOVE}/pull-1`] = { state: "pulling", received: 1, total: 2 };
     await mount();
