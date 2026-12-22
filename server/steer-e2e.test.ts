@@ -1,6 +1,6 @@
 // POSIX-gated like the other CLI e2es: the fakes are shebang scripts.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -366,8 +366,14 @@ posixOnly("mid-turn steering e2e", () => {
       "bot:hello from fake claude",
       "bot:reply to: and also this",
     ]);
-    const events = readFileSync(join(home, ".seira", "events", `${created.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    // The server writes this log after it settles the turn, so the turn's last line can still be on its way.
+    let events: any[] = [];
+    await waitFor(async () => {
+      const file = join(home, ".seira", "events", `${created.threadId}.ndjson`);
+      const log = existsSync(file) ? readFileSync(file, "utf8") : "";
+      events = log.slice(0, log.lastIndexOf("\n") + 1).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      return events.some((e) => e.type === "turn.completed");
+    }, "the turn's end in the event log");
     const completed = events.filter((e) => e.type === "turn.completed");
     expect(completed).toHaveLength(1);
     const answered = events.findIndex((e) => e.type === "item.completed" && e.itemType === "assistant_text" && e.text === "reply to: and also this");
