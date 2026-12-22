@@ -69,3 +69,26 @@ export const TODAY_MAX_LINES = 300;
 /** The furthest back a report reads; Needs you always looks this far. */
 export const TODAY_MAX_WINDOW_MS = 8 * 24 * 60 * 60_000;
 export const NEEDS_YOU_WINDOW_MS = 7 * 24 * 60 * 60_000;
+
+/** A question or an approval that was answered, as a phone's "Decided" list shows it. */
+export interface AnsweredAsk {
+  /** The card's message id. */
+  id: string;
+  /** When the bot asked. */
+  at: number;
+  botId: string;
+  threadId: string;
+  kind: "question" | "approval";
+  title: string;
+  /** An approval: the tool's name, never what it was called with. */
+  tool?: string;
+  answer: "answer" | "allow" | "deny";
+  /** A question: the answer's words. */
+  text?: string;
+  /** Who answered, when the card says so; `name` for a person signed in to the server, or a bot. */
+  answeredBy?: { kind: "session" | "loopback" | "worker" | "bot"; name?: string };
+}
+
+export const ANSWERED_ASKS_DEFAULT = 20;
+export const ANSWERED_ASKS_MAX = 50;
+export const ANSWERED_ASKS_WINDOW_MS = 30 * 24 * 60 * 60_000;

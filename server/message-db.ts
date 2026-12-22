@@ -11,7 +11,7 @@ import type { Message } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { ensureEngineSessions } from "./message-db-engine-sessions.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
-import { attachmentCarried, attentionSelect } from "./message-db-attention.ts";
+import { answeredCards, attachmentCarried, attentionSelect, type AnsweredCardRow } from "./message-db-attention.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
@@ -536,7 +536,6 @@ export interface AttentionRow {
   card: string | null;
 }
 
-
 export function attentionRows(since: number): AttentionRow[] {
   const columns = attentionSelect(MULTI_EXECUTE_INPUT);
   return db().prepare(
@@ -557,6 +556,7 @@ export function openCardRows(): Array<{ threadId: string; id: string; at: number
     "AND coalesce(json_extract(json, '$.card.expired'), 0) = 0 AND json_extract(json, '$.helperIntro') IS NULL AND json_extract(json, '$.inbox') IS NULL ORDER BY at",
   ).all() as Array<{ threadId: string; id: string; at: number; card: string | null; fromBotId: string | null }>;
 }
+export const answeredCardRows = (since: number): IterableIterator<AnsweredCardRow> => answeredCards(db(), WORK_KINDS, since);
 
 /** The conversations with a card asked since `since` that has not been answered, oldest first; the caller reads each card. */
 export function threadsWithCardsSince(since: number): string[] {

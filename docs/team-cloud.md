@@ -739,6 +739,7 @@ owner. Each face is the person's picture from their team profile, or their initi
 | `PUT /api/bots/<id>/reports-to {email}` | an Admin, or the bot's owner handing it over | one bot's owner; `null` hands it back to its creator |
 | `PUT /api/team/reports-to {botIds, email}` | an Admin | one owner for several bots; the app has no control for it |
 | `GET /api/needs-you` | any member | what bots ask of this person now, and the tags and passed messages waiting for them |
+| `GET /api/needs-you/answered` | any member | the questions and approvals of this person that were answered in the last 30 days, newest first (`limit`: 20, at most 50) |
 
 **Routing** (`server/ask-routing.ts`). A bot's ask is a question or approval card, a sign-in, a failure, or a routine's
 result. In a member's private chat it is that member's alone: never the owner's, never an Admin's. Anywhere else (the

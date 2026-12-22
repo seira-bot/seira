@@ -588,7 +588,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // which shared conversation a team member's window shows: the handler keeps only one they and others may read
   { methods: ["POST"], path: /^\/api\/presence\/here$/ },
   // what a bot asks of this person: their own questions and approvals only
-  { methods: ["GET"], path: /^\/api\/needs-you$/ },
+  { methods: ["GET"], path: /^\/api\/needs-you(?:\/answered)?$/ },
   // a person's own inbox: its lines, how many wait, and one of them read or done; the handler serves the session's own alone
   { methods: ["GET"], path: /^\/api\/inbox(?:\/count)?$/ },
   { methods: ["POST"], path: /^\/api\/inbox\/(?:read-all|done-all|summary|summary\/hide|summarizer)$/ },

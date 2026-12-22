@@ -116,6 +116,7 @@ describe("what the app may do", () => {
     ["GET", "/api/threads/th_1/export"],
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
+    ["GET", "/api/needs-you/answered"],
     ["GET", "/api/board"],
     ["POST", "/api/board/close"],
     ["GET", "/api/whiteboards"],
@@ -187,6 +188,8 @@ describe("what it may not", () => {
 
   it("denies other Board routes and methods", () => {
     expect(ask("POST", "/api/board")?.status).toBe(404);
+    expect(ask("POST", "/api/needs-you/answered")?.status).toBe(404);
+    expect(ask("GET", "/api/needs-you")?.status).toBe(404);
     expect(ask("GET", "/api/board/close")?.status).toBe(404);
     expect(ask("POST", "/api/board/move")?.status).toBe(404);
     expect(ask("POST", "/api/board/close/extra")?.status).toBe(404);

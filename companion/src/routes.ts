@@ -206,6 +206,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/threads\/[\w-]+\/respond$/ },
   { method: "GET", path: /^\/api\/search$/ },
 
+  // Read-only: questions and approvals already answered, without tool input. Other card kinds are left out.
+  { method: "GET", path: /^\/api\/needs-you\/answered$/ },
   { method: "GET", path: /^\/api\/board$/ },
   { method: "POST", path: /^\/api\/board\/close$/ },
   // Whiteboards are read-only on a phone: the list, one board, its changes, and its pictures.

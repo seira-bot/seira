@@ -8,6 +8,19 @@ export function attentionSelect(multiExecuteInput: string): string {
     "CASE WHEN kind = 'options' THEN json_extract(json, '$.card') END AS card";
 }
 
+export interface AnsweredCardRow { threadId: string; id: string; at: number; card: string; fromBotId: string | null }
+
+/** Every settled card that was asked since `since`, newest first; an inbox copy is not one. Read one at a time: a caller
+ * stops once it has enough. */
+export function answeredCards(db: DatabaseSync, workKinds: string, since: number): IterableIterator<AnsweredCardRow> {
+  return db.prepare(
+    "SELECT thread_id AS threadId, id, at, json_extract(json, '$.card') AS card, json_extract(json, '$.from.botId') AS fromBotId " +
+    `FROM messages INDEXED BY messages_work_at WHERE ${workKinds} AND kind = 'options' AND at >= ? ` +
+    "AND json_extract(json, '$.card.requestId') IS NOT NULL AND json_extract(json, '$.card.answered') IS NOT NULL " +
+    "AND json_extract(json, '$.helperIntro') IS NULL AND json_extract(json, '$.inbox') IS NULL ORDER BY at DESC",
+  ).iterate(since) as unknown as IterableIterator<AnsweredCardRow>;
+}
+
 /** Whether a message of the thread carries the stored file `name` in its `attachments` list. Text that only names the file does not count. */
 export function attachmentCarried(db: DatabaseSync, threadId: string, name: string): boolean {
   if (!threadId || !name) return false;

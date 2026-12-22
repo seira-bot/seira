@@ -72,7 +72,7 @@ type QuestionCard = NonNullable<Parameters<typeof isPersistentQuestionCard>[0]> 
   teamMemoryRequest?: unknown; autoApplied?: boolean;
 };
 
-function threadOwners(sources: TodaySources): Map<string, Owner> {
+export function threadOwners(sources: TodaySources): Map<string, Owner> {
   const owners = new Map<string, Owner>();
   for (const bot of sources.bots) {
     owners.set(bot.threadId, { botId: bot.id });
@@ -99,7 +99,7 @@ function causeCode(row: Pick<AttentionRow, "nameCode" | "nameParams">): { textCo
   return { textCode: row.nameCode, ...(flat ? { textParams: params as ServerTextParams } : {}) };
 }
 
-function plainTitle(text: string): string {
+export function plainTitle(text: string): string {
   const line = text.replace(/^[\s#>]+/gm, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
   return line.length > TITLE_CHARS ? `${line.slice(0, TITLE_CHARS - 1).trimEnd()}…` : line;
 }
@@ -124,11 +124,11 @@ function approvalText(card: QuestionCard & { tool?: string }) {
 }
 
 /** A question card the harness made carries the question as its subtitle, under a generic title. */
-function questionText(card: QuestionCard): string {
+export function questionText(card: QuestionCard): string {
   return plainTitle(card.questionRequest?.questions?.[0]?.question || (card.requestType === "question" && card.subtitle) || card.title || card.subtitle || "");
 }
 
-function reportAccess(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, now: number) {
+export function reportAccess(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, now: number) {
   const runs: RunRecord[] = [];
   const hidden = new Map<string, Array<{ start: number; end: number }>>();
   for (const run of sources.routines?.listRuns() ?? []) {
