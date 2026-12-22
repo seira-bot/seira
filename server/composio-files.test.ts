@@ -27,6 +27,15 @@ describe("upload links for connected-app files", () => {
     expect(new Headers(calls[1]!.init?.headers).get("authorization")).toBe(`Bearer ${service.token}`);
   });
 
+  it("takes Composio's link on Cloudflare R2, with the project key and through the service", async () => {
+    vi.stubEnv("SEIRA_COMPOSIO_API", undefined);
+    const link = `https://temp.${"0a".repeat(16)}.r2.cloudflarestorage.com/p/report.pdf?X-Amz-Signature=1`;
+    vi.stubGlobal("fetch", answering({ key: "k", new_presigned_url: link }));
+    await expect(requestFileUpload(withKey, request)).resolves.toEqual({ key: "k", url: link });
+    vi.stubGlobal("fetch", answering({ key: "k", url: link }));
+    await expect(requestFileUpload(withKey, request, service)).resolves.toEqual({ key: "k", url: link });
+  });
+
   it("refuses a link anywhere but Composio's storage over HTTPS", async () => {
     vi.stubEnv("SEIRA_COMPOSIO_API", undefined);
     for (const link of ["https://attacker.example/put", "http://storage.composio.dev/put", "http://127.0.0.1:8787/put", "https://169.254.169.254/x", "https://storage.composio.dev.evil.example/x"]) {

@@ -1,9 +1,12 @@
 // The hosts Composio hands out file upload links on: its own storage (storage.composio.dev in its API reference) and the
-// AWS S3 storage behind it (its upload answer names `storage_backend: "s3"`). A file's bytes are put only to one of
-// these, over HTTPS, so a link pointing anywhere else (this computer, a private address, another site) is never used.
+// storage behind it, AWS S3 (its upload answer names `storage_backend: "s3"`) or Cloudflare R2. A file's bytes are put
+// only to one of these, over HTTPS, so a link pointing anywhere else (this computer, a private address, another site) is
+// never used.
 const S3_SERVICE_LABEL = /^s3(?:-[a-z0-9-]+)?$/;
 const S3_PREFIX = /^[a-z0-9][a-z0-9.-]*$/;
 const S3_REGION_LABEL = /^[a-z0-9-]+$/;
+const R2_ACCOUNT_LABEL = /^[a-f0-9]{32}$/;
+const R2_JURISDICTIONS = new Set(["eu", "us", "fedramp"]);
 const MAX_HOST_LENGTH = 253;
 
 function s3Host(host: string): boolean {
@@ -18,10 +21,20 @@ function s3Host(host: string): boolean {
   return false;
 }
 
+/** `[<bucket>.]<account>[.<jurisdiction>].r2.cloudflarestorage.com`. A public `r2.dev` address takes no signed upload. */
+function r2Host(host: string): boolean {
+  const suffix = ".r2.cloudflarestorage.com";
+  if (!host.endsWith(suffix)) return false;
+  const labels = host.slice(0, -suffix.length).split(".");
+  if (R2_JURISDICTIONS.has(labels.at(-1)!)) labels.pop();
+  if (!R2_ACCOUNT_LABEL.test(labels.pop() ?? "")) return false;
+  return !labels.length || S3_PREFIX.test(labels.join("."));
+}
+
 export function composioStorageHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
   if (host.length > MAX_HOST_LENGTH) return false;
-  return host === "composio.dev" || host.endsWith(".composio.dev") || s3Host(host);
+  return host === "composio.dev" || host.endsWith(".composio.dev") || s3Host(host) || r2Host(host);
 }
 
 /** The link as a URL when it is HTTPS on Composio's storage, else null. */
