@@ -615,6 +615,35 @@ describe("files on this computer while the bot works elsewhere", () => {
     expect(browserOnly).not.toContain("select_computer with surface");
   });
 
+  it("answers facts about this computer from a shell that runs on it, with no screen and no switch", () => {
+    for (const mounted of [{ computer: null, browser: true }, { computer: null, browser: false }, { computer: "vm", browser: true }] as const) {
+      for (const canSelect of [true, false]) {
+        const text = surfacePrompt(mounted, { canSelect, ...ON_PRIVATE_DESKTOP, hostShell: { runsHere: true, platform: "linux" } });
+        expect(text).toContain("Your own shell runs on this computer (Linux)");
+        expect(text).toContain("use read-only shell commands: they need no screen, so do not call select_computer or ask the person to switch for them");
+        expect(text).toContain("Keep to your approval level and your folders, and never operate apps or the screen from the shell");
+        expect(text).toContain("It is not on a VM, a server or any other computer the person names");
+      }
+    }
+  });
+
+  it("never passes a shell on another or an unknown machine off as this computer's", () => {
+    const text = surfacePrompt({ computer: null, browser: true }, { canSelect: true, ...ON_PRIVATE_DESKTOP, hostShell: { runsHere: false, platform: "linux" } });
+    expect(text).toContain("Seira cannot tell that a shell of yours runs on this computer");
+    expect(text).toContain("never report what another machine's shell shows as this computer's");
+    expect(text).not.toContain("Your own shell runs on this computer");
+    expect(text).not.toContain("use read-only shell commands");
+  });
+
+  it("says nothing of the shell where this computer's tools are mounted, on a Cloud home or on a standalone server", () => {
+    const hostShell = { runsHere: true, platform: "linux" as const };
+    for (const [mounted, opts] of [
+      [{ computer: "local", browser: true }, {}],
+      [{ computer: "cloud", browser: true }, { cloudHome: true }],
+      [{ computer: null, browser: true }, { serverHome: true }],
+    ] as const) expect(surfacePrompt(mounted, { ...opts, hostShell })).toBe(surfacePrompt(mounted, opts));
+  });
+
   it("says nothing of it on this computer, on a Cloud home, to a bot only bots drive, or where This computer is not offered", () => {
     const sentence = "A file or folder on the person's own computer";
     expect(surfacePrompt({ computer: "local", browser: true }, { canSelect: true, ...ON_PRIVATE_DESKTOP })).not.toContain(sentence);

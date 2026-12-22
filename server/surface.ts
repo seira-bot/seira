@@ -269,6 +269,17 @@ function ownFilesSentence(own: { bot: string; botId?: string; platform: NodeJS.P
   return ` A file or folder on the person's own computer (${example ? `a path such as ${example}, ` : ""}their Desktop, Documents, Downloads or OneDrive, or "my PC") is on this computer${place ? `, which ${surfaceLabel(place)} cannot reach` : ""}, and it is never one of the shared computers. ${thisComputerSwitch({ place, bot: own.bot, canSelect, ...(own.botId ? { botId: own.botId } : {}) })}`;
 }
 
+/** Facts about this computer need its shell, never its screen, so a bot whose shell runs here answers without
+ * select_computer. `runsHere` false: Seira cannot tell where that shell runs, so the bot must not pass another machine's
+ * facts off as this computer's. */
+function hostFactsSentence(shell: { runsHere: boolean; platform: NodeJS.Platform }): string {
+  if (!shell.runsHere) {
+    return " Facts about this computer itself, such as its CPU, memory, operating system or disks, need no screen, but Seira cannot tell that a shell of yours runs on this computer. Say that limit in one line, and never report what another machine's shell shows as this computer's.";
+  }
+  const system = { win32: "Windows", darwin: "macOS", linux: "Linux" }[shell.platform as string] ?? shell.platform;
+  return ` Your own shell runs on this computer (${system}), whatever place your screen work has. For facts about this computer itself, such as its CPU, memory, operating system or disks, use read-only shell commands: they need no screen, so do not call select_computer or ask the person to switch for them. Keep to your approval level and your folders, and never operate apps or the screen from the shell. If it cannot run, or shows another system than ${system}, say so instead of guessing. It is not on a VM, a server or any other computer the person names.`;
+}
+
 /** A Cloud home without the shared-computer tools cannot reach the person's own computer at all. */
 const UNREACHABLE_OWN = "the user's own computer cannot be reached from here";
 
@@ -356,7 +367,9 @@ export function surfacePrompt(
     serverHome?: boolean;
     ownComputer?: ReadonlyArray<{ name: string; platform: LentPlatform | null }>;
     /** This computer can be picked for this bot here: its name, and the platform this server runs on. */
-    thisComputer?: { bot: string; botId?: string; platform: NodeJS.Platform } } = {},
+    thisComputer?: { bot: string; botId?: string; platform: NodeJS.Platform };
+    /** On the person's own computer: whether the engine's shell runs on it, and the platform it has. */
+    hostShell?: { runsHere: boolean; platform: NodeJS.Platform } } = {},
 ): string {
   const reportBack = opts.botOpened && !opts.canSelect;
   const computer = mounted.computer ? surfaceLabel(mounted.computer) : null;
@@ -400,5 +413,6 @@ export function surfacePrompt(
   if (opts.thisComputer && !opts.cloudHome && !opts.serverHome && !reportBack && mounted.computer !== "local") {
     text += ownFilesSentence(opts.thisComputer, mounted.computer, Boolean(opts.canSelect));
   }
+  if (opts.hostShell && !opts.cloudHome && !opts.serverHome && mounted.computer !== "local") text += hostFactsSentence(opts.hostShell);
   return text + (opts.note ?? "");
 }
