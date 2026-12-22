@@ -204,7 +204,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "mention-menu",
     name: "The @ list",
     place: "the chat box: type @",
-    does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room (or @all) reaches every bot there and a department (@Operations) its bots there. In a direct chat, tagging an app or server asks the bot to use it.",
+    does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room (or @all) tags every bot and @Operations that department; a notice names bots it skipped. In a direct chat, a tagged app or server is one to use.",
     mentionRows: ["agent", "app", "mcp", "person", "team", "channel", "devs"],
     releaseNotes: ["appsInChat", "departmentMention"],
   },

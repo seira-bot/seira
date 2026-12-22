@@ -83,7 +83,7 @@ import { routeDirectTurn } from "./turn-route.ts"; import { QuickModelFallback }
 import { groupTurnCwd } from "./room-cwd.ts";
 import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinutes, parseConversationTurnTimeout, roomTurnTimeoutMessage } from "./room-turn-timeout.ts";
 import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
-import { applyHoldDirective, classifyHoldDirective, heldMemberLine, rememberHeldMessage, stopWordPlacement } from "./room-holds.ts";
+import { applyHoldDirective, classifyHoldDirective, heldMemberLine, rememberHeldMessage, stopWordPlacement } from "./room-holds.ts"; import { groupSkipNotice, groupTagSkips } from "./room-group-skips.ts";
 import { refusalBody, refusalText, USER_ERROR, userError, userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { publicErrorMessage, publicErrorText, PUBLIC_ERROR_MARK, PublicError, unstatused } from "./public-error.ts";
 import { requestFailure } from "./request-failure.ts";
@@ -4276,7 +4276,7 @@ function latestRoomTextId(threadId: string): string | undefined {
   return store.activePath(threadId).findLast((message) => message.kind === "text" && Boolean(message.text))?.id;
 }
 
-function noteHeldSkip(groupId: string, threadId: string, bot: BotRecord, messageId: string | undefined): void {
+function noteHeldSkip(groupId: string, threadId: string, bot: BotRecord, messageId: string | undefined, alreadyTold = false): void {
   const group = store.group(groupId);
   const hold = group?.holds?.[bot.id];
   if (!group || !hold) return;
@@ -4285,9 +4285,9 @@ function noteHeldSkip(groupId: string, threadId: string, bot: BotRecord, message
     : group.heldMessages;
   store.patchGroup(groupId, {
     ...(heldMessages !== group.heldMessages ? { heldMessages } : {}),
-    ...(hold.noted ? {} : { holds: { ...group.holds, [bot.id]: { ...hold, noted: true } } }),
+    ...(hold.noted || alreadyTold ? {} : { holds: { ...group.holds, [bot.id]: { ...hold, noted: true } } }),
   });
-  if (hold.noted) return;
+  if (hold.noted || alreadyTold) return;
   store.appendMessage(threadId, {
     role: "bot",
     kind: "activity",
@@ -10560,7 +10560,9 @@ function startGroupTurn(
   const snippet = titled?.title;
 
   const archived = members.filter((member) => member.hidden);
-  const mentionedArchived = mentionedBots(text, archived.map(({ name }) => ({ name })))[0]; for (const line of placesElsewhere.missed(text, store.bots)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: false } });
+  const groupSkips = group.dm ? [] : groupTagSkips(text, members, isHeld, (member) => botHolds.held(member.id));
+  const skippedByGroupTag = (member: { id: string }) => groupSkips.some(({ id }) => id === member.id);
+  const mentionedArchived = mentionedBots(text, archived.filter((member) => !skippedByGroupTag(member)).map(({ name }) => ({ name })))[0]; for (const line of placesElsewhere.missed(text, store.bots)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: false } });
   if (mentionedArchived) {
     store.appendMessage(threadId, {
       role: "bot",
@@ -10571,11 +10573,12 @@ function startGroupTurn(
       },
     });
   }
+  if (groupSkips.length) store.appendMessage(threadId, groupSkipNotice(groupSkips, threadLanguage(threadId)));
   const pageBots = channelMode === "chat" ? pointedResponders(options.pointed, availableMembers, () => roomResponders(text, availableMembers, { kind: "mentions" }, options.mentions)) : [];
   let responders = pageBots.length ? pageBots : roomResponders(text, members, !group.dm && channelMode === "chat" ? autoRoomDefault(group.defaultResponder, routableMembers, replyBot) : group.defaultResponder, options.mentions);
   if (!group.dm) {
     const addressed = stopWordPlacement(text) === "adjacent" ? undefined : message.id;
-    for (const held of responders.filter(isHeld)) noteHeldSkip(group.id, threadId, held, addressed);
+    for (const held of responders.filter(isHeld)) noteHeldSkip(group.id, threadId, held, addressed, skippedByGroupTag(held));
     responders = responders.filter((responder) => !isHeld(responder));
   } const unsentPick = undeliveredPickBots(options.pointed, responders), notePickNotSent = (id: string) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), "server.rooms.pickNotSent", { bot: store.bot(id)?.name ?? id }), ok: false } }); for (const id of unsentPick) notePickNotSent(id);
   const explicitlyMentionedLead = roomResponders(text, goalMembers, { kind: "mentions" }, options.mentions)[0];
@@ -10597,9 +10600,9 @@ function startGroupTurn(
     const defaultArchivedId = group.defaultResponder.kind === "member" ? group.defaultResponder.botId : undefined;
     const defaultArchived = archived.find((member) => member.id === defaultArchivedId);
     let unavailableMessage: string | undefined;
-    if (!mentionedArchived && !availableMembers.length) {
+    if (!mentionedArchived && !availableMembers.length && !members.every(skippedByGroupTag)) {
       unavailableMessage = serverLine(threadLanguage(threadId), "server.rooms.noneActive");
-    } else if (!mentionedArchived && defaultArchived) {
+    } else if (!mentionedArchived && defaultArchived && !skippedByGroupTag(defaultArchived)) {
       unavailableMessage = serverLine(threadLanguage(threadId), "server.rooms.archived", { bot: defaultArchived.name });
     }
     if (unavailableMessage) {
