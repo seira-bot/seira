@@ -66,7 +66,8 @@ export interface QuotaSwitchDeps {
     /** The person's own message that its AI's usage limit stopped and no other AI carries on. True once a saved reset
      * carries it on, or will in a moment. Never rejects. */
     turnStopped(stopped: StoppedTurn): Promise<boolean>;
-    turnWorked(threadId: string): void;
+    /** A turn worked on `engine`; `startedAt` when it is known. */
+    turnWorked(threadId: string, engine: string, startedAt?: number): void;
   };
   enabled?: () => boolean;
   after?: (ms: number, run: () => void) => { cancel(): void };
@@ -80,7 +81,7 @@ export interface QuotaSwitch {
    * Never rejects. */
   resume(stopped: StoppedTurn, line: { text: string; words: ServerText }): Promise<boolean>;
   /** Never throws. */
-  turnSucceeded(bot: BotRecord, threadId: string): void;
+  turnSucceeded(bot: BotRecord, threadId: string, startedAt?: number): void;
   /** Null when `requestId` is not an open quota card of this thread. "unavailable": refused, and the offer stays open. Never rejects. */
   answer(threadId: string, requestId: string, behavior: "allow" | "deny" | "answer", message: unknown): Promise<QuotaAnswer> | null;
 }
@@ -305,9 +306,9 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     }
   };
 
-  const turnSucceeded = (bot: BotRecord, threadId: string): void => {
+  const turnSucceeded = (bot: BotRecord, threadId: string, startedAt?: number): void => {
     limited.delete(bot.modelSelection.instanceId);
-    deps.savedResets?.turnWorked(threadId);
+    deps.savedResets?.turnWorked(threadId, bot.modelSelection.instanceId, startedAt);
     for (const build of building) if (build.threadId === threadId) build.stale = true;
     try {
       const open = openCard(threadId);

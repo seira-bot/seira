@@ -126,6 +126,27 @@ describe("using a saved Codex reset", () => {
     expect(calls().map((call) => call.outcome)).toEqual(["exit", "error", "reset"]);
   });
 
+  it("holds the owner's number for an automatic repeat too, and leaves the attempt to the person", async () => {
+    change({ consume: "exit", credits: [credit("soon", NOW + 5 * DAY), credit("late", NOW + 9 * DAY)] });
+    expect(await build().use(automatic)).toEqual({ outcome: "unsure" });
+    change({ consume: undefined });
+    settings = { enabled: true, keep: 2 };
+    now += 61_000;
+    expect(await build().use(automatic)).toEqual({ outcome: "notAllowed" });
+    expect(calls()).toHaveLength(1);
+    expect(journal().pending).toHaveLength(1);
+    expect(await build().use(person)).toMatchObject({ outcome: "reset", left: 1 });
+    expect(new Set(calls().map((call) => call.idempotencyKey)).size).toBe(1);
+  });
+
+  it("does not repeat one by itself when the owner keeps some and Codex names no count", async () => {
+    write({ availableCount: 2, consume: "exit", credits: undefined });
+    expect(await build().use(person)).toEqual({ outcome: "unsure" });
+    settings = { enabled: true, keep: 2 };
+    now += 61_000;
+    expect(await build().use(automatic)).toEqual({ outcome: "notAllowed" });
+  });
+
   it("finds a reset whose answer was lost without asking again", async () => {
     change({ consume: "spend-then-exit" });
     expect(await build().use(automatic)).toEqual({ outcome: "unsure" });

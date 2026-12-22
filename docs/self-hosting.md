@@ -1822,7 +1822,15 @@ Bots may use a saved reset** on (`savedCodexResets` in `config.json`:
 `{"enabled": true, "keep": 1}`; off by default). It applies to a person's own
 chat message, not to routine runs, webhooks or hand-offs, and only when no
 backup carries on, the reset is more than an hour away at a known time, and
-more are saved than `keep`. `SEIRA_QUOTA_SWITCH=0` stops it too.
+more are saved than `keep`. Where other people sign in, only a message from the
+owner or an admin counts, in a conversation nobody else wrote in; a trusted
+user's does not. `SEIRA_QUOTA_SWITCH=0` stops it too.
+
+The setting does not stop a bot that can run any command on the server's own
+computer. When the server also lets that computer in without a sign-in, as a
+headless server does by default (`SEIRA_LOOPBACK_TRUST=service` turns that off),
+such a bot can use a reset, or change this setting, through Seira's API. With
+Codex signed in there it can also ask Codex itself. Keep those bots on **Ask**.
 
 Each use (`account/rateLimitResetCredit/consume`) is written to
 `codex-reset-uses.json` in the data directory (0600) before Codex is asked. When

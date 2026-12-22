@@ -176,12 +176,12 @@ export class CodexResetUse {
       const { enabled, keep = 0 } = this.deps.settings();
       if (!enabled || reading.resetsAt === null || reading.resetsAt - now <= WORTH_A_RESET_MS) return { outcome: "notAllowed" };
       if (uses.some((use) => use.by === "automatic" && now - use.at < HOUR_MS)) return { outcome: "cooldown" };
-      if (!pending) {
-        const soonest = credits && usableCredits(credits, now)[0];
-        if (!credits || !soonest) return { outcome: credits?.available === 0 ? "noCredit" : "unavailable" };
-        const endsSoon = soonest.expiresAt !== null && soonest.expiresAt - now <= EXPIRES_SOON_MS;
-        if (savedResetsAt(credits, now).available <= keep && !endsSoon) return { outcome: "notAllowed" };
-      }
+      const usable = credits ? usableCredits(credits, now) : [];
+      if (!pending && !usable.length) return { outcome: credits?.available === 0 ? "noCredit" : "unavailable" };
+      // A repeat may spend one too, so the owner's number holds for it; the person can still repeat it.
+      const spends = pending?.creditId ? usable.find((credit) => credit.id === pending.creditId) : usable[0];
+      const endsSoon = typeof spends?.expiresAt === "number" && spends.expiresAt - now <= EXPIRES_SOON_MS;
+      if (keep > 0 && !endsSoon && (!credits || savedResetsAt(credits, now).available <= keep)) return { outcome: "notAllowed" };
     }
     if (!pending && !credits) return { outcome: "unavailable" };
     if (!pending && savedResetsAt(credits!, now).available === 0) return { outcome: "noCredit" };

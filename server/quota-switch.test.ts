@@ -355,8 +355,8 @@ describe("quota switch", () => {
       });
 
       it("forgets a stop once a turn works there", () => {
-        quota.turnSucceeded(thread(), bot.threadId);
-        expect(turnWorked).toHaveBeenCalledWith(bot.threadId);
+        quota.turnSucceeded(thread(), bot.threadId, 5);
+        expect(turnWorked).toHaveBeenCalledWith(bot.threadId, "claude", 5);
       });
     });
 

@@ -13,7 +13,7 @@ const OWNER = { kind: "loopback" } as const;
 const reset = (left: number, shared = false): ResetUse => ({ outcome: "reset", left, shared, credits: { available: left, credits: [] } });
 
 describe("around a saved reset", () => {
-  let dir: string, now: number, enabled: boolean, answers: ResetUse[], blocked: number | null;
+  let dir: string, now: number, enabled: boolean, answers: ResetUse[], blocked: number | null, resetsAt: number | null;
   let timers: Array<{ at: number; run: () => void }>;
   const use = vi.fn(async (_request: ResetRequest): Promise<ResetUse> => answers.shift() ?? { outcome: "unavailable" });
   const resume = vi.fn<SavedResetUseDeps["resume"]>(async () => true);
@@ -21,7 +21,7 @@ describe("around a saved reset", () => {
   const build = () => createSavedResetUse({
     file: join(dir, "limit-stopped.json"), resets: { use }, resume, note, record, stopWaiting, enabled: (threadId) => enabled && threadId !== "guest", now: () => now,
     saved: { source: (engine) => engine.startsWith("codex") ? { cli: "codex", env: {} } : null, sameAccount: (one, two) => one !== "codexOther" && two !== "codexOther" && two !== "claude", note: vi.fn(), refresh: async () => {} },
-    clock: { blockedUntil: () => blocked, limit: () => undefined, wasReset, refresh: async () => {} },
+    clock: { blockedUntil: () => blocked, limit: (engine) => resetsAt === null ? undefined : { engine, name: "Codex", driver: "codex", blocked: true, usedPercent: 100, resetsAt, window: "weekly" }, wasReset, refresh: async () => {} },
     engines: () => ["claude", "codex", "codexTwin", "codexOther"], engineName: () => "Codex", botName: (id) => id === "wren" ? "Wren" : "Finch",
     later: (ms, run) => { timers.push({ at: now + ms, run }); },
   });
@@ -36,7 +36,7 @@ describe("around a saved reset", () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "seira-saved-reset-"));
-    now = NOW; enabled = true; answers = []; blocked = null; timers = [];
+    now = NOW; enabled = true; answers = []; blocked = null; resetsAt = null; timers = [];
     vi.clearAllMocks();
     resume.mockResolvedValue(true);
   });
@@ -122,12 +122,66 @@ describe("around a saved reset", () => {
     const before = build();
     await before.turnStopped(stop("a"));
     await before.turnStopped(stop("b"));
-    before.turnWorked("b");
+    before.turnWorked("b", "codex", now - 1);
     if (process.platform !== "win32") expect(statSync(join(dir, "limit-stopped.json")).mode & 0o777).toBe(0o600);
     answers = [reset(2)];
     expect(await build().usedByPerson("codex", { botId: "wren", threadId: "a" }, OWNER)).toMatchObject({ continued: true });
     await pass(60_000);
     expect(lines().map(([thread]) => thread)).toEqual(["a"]);
+  });
+
+  it("never sends a message again that an earlier limit stopped", async () => {
+    enabled = false;
+    const HOUR = 3_600_000, ends: Record<string, (host: ReturnType<typeof build>) => void> = {
+      "its reset time passed": () => { now = NOW + 6 * HOUR; },
+      "the limit reset early": (host) => { host.limitsRead(); host.opened("codexTwin"); },
+      "another conversation worked": (host) => host.turnWorked("elsewhere", "codexTwin", now),
+    };
+    for (const [why, end] of Object.entries(ends)) {
+      now = NOW; resetsAt = NOW + 5 * HOUR;
+      const host = build();
+      await host.turnStopped(stop("old"));
+      host.limitsRead();
+      now += HOUR;
+      resetsAt = null;
+      end(host);
+      now += 24 * HOUR;
+      await host.turnStopped(stop("new"));
+      answers = [reset(1)];
+      await host.usedByPerson("codex", null, OWNER);
+      await pass(60_000);
+      expect(lines().map(([thread]) => thread), why).toEqual(["new"]);
+      resume.mockClear();
+    }
+  });
+
+  it("keeps a stop while its limit lasts", async () => {
+    enabled = false;
+    resetsAt = NOW + 3 * 86_400_000;
+    const host = build();
+    await host.turnStopped(stop("a"));
+    host.limitsRead();
+    now += 2 * 86_400_000;
+    host.turnWorked("elsewhere", "codexOther", now);
+    host.turnWorked("long-running", "codex", NOW - 1);
+    host.limitsRead();
+    answers = [reset(1)];
+    await build().usedByPerson("codex", null, OWNER);
+    await pass(60_000);
+    expect(lines().map(([thread]) => thread)).toEqual(["a"]);
+  });
+
+  it("carries on the others although the first already works", async () => {
+    answers = [reset(1)];
+    const host = build();
+    enabled = false;
+    await host.turnStopped(stop("b"));
+    enabled = true;
+    await host.turnStopped(stop("a"));
+    host.turnWorked("a", "codex", now + 1);
+    host.opened("codex");
+    await pass(10_000);
+    expect(lines().map(([thread]) => thread)).toEqual(["a", "b"]);
   });
 
   it("still says a reset was used when the conversation does not carry on", async () => {

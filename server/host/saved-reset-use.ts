@@ -19,10 +19,12 @@ import type { QuotaSwitch, StoppedTurn } from "../quota-switch.ts";
 const STAGGER_MS = 5_000;
 /** Longer than the longest window (a week): an older stop is not this limit's. */
 const STOPPED_MAX_AGE_MS = 8 * 24 * 60 * 60_000;
+/** With no reset time known, nothing tells when that limit ended. */
+const UNNAMED_MAX_AGE_MS = 24 * 60 * 60_000;
 const MAX_STOPPED = 100;
 
 const stoppedSchema = z.array(z.object({
-  botId: z.string(), threadId: z.string(), engine: z.string(), messageId: z.string(), rootId: z.string().optional(), at: z.number(),
+  botId: z.string(), threadId: z.string(), engine: z.string(), messageId: z.string(), rootId: z.string().optional(), at: z.number(), until: z.number().optional(),
 }));
 
 export interface SavedResetUseDeps {
@@ -31,8 +33,8 @@ export interface SavedResetUseDeps {
   resets: Pick<CodexResetUse, "use">;
   saved: Pick<CodexSavedResets, "source" | "sameAccount" | "note" | "refresh">;
   clock: Pick<LimitResetClock, "blockedUntil" | "limit" | "wasReset" | "refresh">;
-  /** The owner's setting now, for a conversation whose turns are the owner's own work: never a guest's or a member's. */
-  enabled(threadId: string): boolean;
+  /** The owner's setting now, for a stopped message that is the owner's or an admin's own work: never anyone else's. */
+  enabled(threadId: string, messageId: string): boolean;
   engines(): string[];
   engineName(engine: string): string;
   botName(botId: string): string;
@@ -45,25 +47,46 @@ export interface SavedResetUseDeps {
   now?(): number;
 }
 
+/** `until`: when the limit that stopped it resets, as last read. */
+type Stop = StoppedTurn & { until?: number };
+
 export function createSavedResetUse(deps: SavedResetUseDeps) {
   const now = deps.now ?? Date.now;
   const later = deps.later ?? ((ms: number, run: () => void) => { setTimeout(run, ms).unref?.(); });
-  const stopped = new Map<string, StoppedTurn>();
-  const due = new Set<string>();
+  const stopped = new Map<string, Stop>();
+  /** Carrying on in a moment, or waiting for the answer to its own use: that the limit is over is what they wait for. */
+  const due = new Set<string>(), asking = new Set<string>();
   let nextSlot = 0;
   try {
-    for (const turn of stoppedSchema.parse(JSON.parse(readFileSync(deps.file, "utf8")))) if (turn.at > now() - STOPPED_MAX_AGE_MS) stopped.set(turn.threadId, turn);
+    for (const turn of stoppedSchema.parse(JSON.parse(readFileSync(deps.file, "utf8")))) stopped.set(turn.threadId, turn);
   } catch { /* none kept: those conversations keep their Retry */ }
 
   const keep = (): void => {
     try { writeFileAtomic(deps.file, JSON.stringify([...stopped.values()]), { mode: 0o600 }); }
     catch (error) { console.error(`stopped conversations: could not save: ${error instanceof Error ? error.message : String(error)}`); }
   };
-  const forget = (threadId: string): void => { if (stopped.delete(threadId)) keep(); };
-  const remember = (turn: StoppedTurn): void => {
+  const forget = (threadId: string): void => { asking.delete(threadId); if (stopped.delete(threadId)) keep(); };
+  const isOver = ({ at, until }: Stop): boolean => until === undefined ? at <= now() - UNNAMED_MAX_AGE_MS : until <= now() || at <= now() - STOPPED_MAX_AGE_MS;
+  /** A stop is its own limit's only: once that has reset, a later one's use must not send the old message again. */
+  const forgetEnded = (ended: (turn: Stop) => boolean = isOver): void => {
+    let changed = false;
+    for (const turn of stopped.values()) {
+      if (due.has(turn.threadId) || asking.has(turn.threadId)) continue;
+      if (ended(turn)) { stopped.delete(turn.threadId); changed = true; continue; }
+      const limit = deps.clock.limit(turn.engine);
+      if (limit?.blocked && limit.resetsAt !== null && limit.resetsAt > now() && limit.resetsAt !== turn.until) { turn.until = limit.resetsAt; changed = true; }
+    }
+    if (changed) keep();
+  };
+  const onAccount = (engine: string) => (turn: Stop): boolean => turn.engine === engine || deps.saved.sameAccount(engine, turn.engine);
+  /** The account takes work again. */
+  const opened = (engine: string): void => forgetEnded(onAccount(engine));
+  const remember = (turn: Stop): void => {
     stopped.delete(turn.threadId);
+    asking.delete(turn.threadId);
+    forgetEnded();
     stopped.set(turn.threadId, turn);
-    for (const [threadId, { at }] of stopped) if (stopped.size > MAX_STOPPED || at <= now() - STOPPED_MAX_AGE_MS) stopped.delete(threadId);
+    for (const threadId of stopped.keys()) if (stopped.size > MAX_STOPPED) stopped.delete(threadId);
     keep();
   };
 
@@ -108,24 +131,33 @@ export function createSavedResetUse(deps: SavedResetUseDeps) {
     else void deps.saved.refresh(0);
     deps.record({ category: "engine", action: "engine.use-saved-reset", target: { kind: "engine", id: engine, name: deps.engineName(engine) },
       after: { left: use.left, automatic: actor === null }, actor: actor ?? { kind: "worker" } });
-    const waiting = [...stopped.values()].filter((turn) => turn.engine === engine || deps.saved.sameAccount(engine, turn.engine));
+    forgetEnded();
+    const waiting = [...stopped.values()].filter(onAccount(engine));
     // Before the usage is read again: a read that shows the reset starts what waits for it, and each would run twice.
     for (const { botId, threadId } of waiting) deps.stopWaiting(botId, threadId);
+    for (const turn of waiting) if (turn !== first) carryOnSoon(turn);
+    if (first) asking.add(first.threadId);
     void reopen(engine).catch(() => undefined);
-    const carried = first ? await carryOn(first, use.left) : false;
-    for (const turn of waiting) if (stopped.get(turn.threadId) === turn) carryOnSoon(turn);
-    return carried;
+    if (!first) return false;
+    asking.delete(first.threadId);
+    return carryOn(first, use.left);
   };
 
   const automatic = async (turn: StoppedTurn, again: boolean): Promise<boolean> => {
     const use = await deps.resets.use({ engine: turn.engine, by: "automatic", stoppedAt: turn.at });
+    if (use.outcome !== "unsure" || !again) asking.delete(turn.threadId);
     if (use.outcome === "reset") {
       if (!await settle(turn.engine, use, turn, null)) deps.note(turn.threadId, "chat.notice.savedResetUsed", { engine: deps.engineName(turn.engine), left: use.left });
       return true;
     }
     // Asked once more under the same key. Later, the next stop or the person's press does.
-    if (use.outcome === "unsure" && again) later(RESET_COOLDOWN_MS + 1_000, () => { if (stopped.get(turn.threadId) === turn) void automatic(turn, false).catch(() => undefined); });
+    if (use.outcome === "unsure" && again) later(RESET_COOLDOWN_MS + 1_000, () => { if (stopped.get(turn.threadId) === turn) void ask(turn, false).catch(() => undefined); });
+    if (use.outcome === "notAtLimit") opened(turn.engine);
     return false;
+  };
+  const ask = async (turn: Stop, again: boolean): Promise<boolean> => {
+    asking.add(turn.threadId);
+    try { return await automatic(turn, again); } catch (error) { asking.delete(turn.threadId); throw error; }
   };
 
   return {
@@ -133,17 +165,25 @@ export function createSavedResetUse(deps: SavedResetUseDeps) {
       try {
         if (!deps.saved.source(turn.engine)) return false;
         remember(turn);
-        return deps.enabled(turn.threadId) && await automatic(turn, true);
+        return deps.enabled(turn.threadId, turn.messageId) && await ask(turn, true);
       } catch (error) {
         console.error(`saved resets: ${turn.threadId} waits for its limit: ${error instanceof Error ? error.message : String(error)}`);
         return false;
       }
     },
-    turnWorked: forget,
+    /** Its limit is over for every conversation that stopped on that account before this turn began. */
+    turnWorked(threadId: string, engine: string, startedAt = now()): void {
+      forget(threadId);
+      forgetEnded((turn) => turn.at <= startedAt && onAccount(engine)(turn));
+    },
+    /** The limits were read again. */
+    limitsRead: (): void => forgetEnded(),
+    opened,
     /** The owner's or an admin's own press. */
     async usedByPerson(engine: string, conversation: { botId: string; threadId: string } | null, actor: DecisionActor): Promise<ResetUseReport> {
       const use = await deps.resets.use({ engine, by: "person" });
       if (use.outcome !== "reset") {
+        if (use.outcome === "notAtLimit") opened(engine);
         if (use.outcome === "notAtLimit" || use.outcome === "nothingToReset") await reopen(engine);
         else if (use.outcome === "noCredit") void deps.saved.refresh(0);
         return { outcome: use.outcome };
