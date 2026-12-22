@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -108,18 +108,22 @@ async function locked<T>(directory: string, operation: () => Promise<T>): Promis
     try { fd = openSync(path, "wx", 0o600); break; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new Error("ChatGPT credentials could not be locked safely.");
       clearAbandonedLock(path);
-      if (Date.now() >= deadline) throw new Error("ChatGPT credentials are busy. Another Seira process is using them. Try again shortly.");
+      if (Date.now() >= deadline) throw new Error("ChatGPT credentials are busy. Another Seira process is using them. Try again shortly. If no other Seira runs, delete the .credentials.lock file in the ChatGPT account folder.");
       await delay(50);
     }
   }
-  const owner = `${process.pid} ${hostname()} ${randomUUID()}`;
   try {
-    writeFileSync(fd, owner);
+    // A full disk can make the file and still refuse the name. The lock is held all the same; without a name only its age
+    // counts, so half a name must not stay.
+    try { writeFileSync(fd, `${process.pid} ${hostname()} ${randomUUID()}`); } catch { try { ftruncateSync(fd, 0); } catch { /* Read as it is. */ } }
     return await operation();
   } finally {
-    closeSync(fd);
     let mine = false;
-    try { mine = readFileSync(path, "utf8") === owner; } catch { /* Already gone. */ }
+    try {
+      const held = fstatSync(fd, { bigint: true }), there = lstatSync(path, { bigint: true });
+      mine = held.ino === there.ino && held.dev === there.dev;
+    } catch { /* Already gone. */ }
+    closeSync(fd);
     if (mine) unlinkSync(path);
   }
 }
@@ -136,7 +140,7 @@ export class ChatGptPlanAuthController {
   /** Refusals this run already knows about, cleared with the saved list on sign-in and sign-out. */
   private readonly refusedNow = new Set<string>();
   private renewAgainAt = 0;
-  /** Renewed tokens the disk refused to take, and the used refresh token they replace. */
+  /** Renewed tokens the disk refused to take, and the used refresh token that is still on the disk. */
   private unsaved: { replaces: string; record: Credentials } | null = null;
 
   constructor(options: Options) {
@@ -181,10 +185,16 @@ export class ChatGptPlanAuthController {
   private async saveRenewed(record: Credentials, replaces: string): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try { this.save(record); this.unsaved = null; return; } catch {
-        if (attempt >= SAVE_RETRY_MS.length) { this.unsaved = { replaces, record }; return; }
+        if (attempt >= SAVE_RETRY_MS.length) { this.unsaved = { replaces: this.unsaved?.replaces ?? replaces, record }; return; }
         await delay(SAVE_RETRY_MS[attempt]);
       }
     }
+  }
+  /** The saved account, with the renewed tokens the disk does not have yet. */
+  private current(): Credentials | null {
+    const saved = this.read();
+    if (this.unsaved && saved?.tokens?.refresh !== this.unsaved.replaces) this.unsaved = null;
+    return this.unsaved?.record ?? saved;
   }
   private refusedPath(): string { return join(this.options.directory, "refused-models.json"); }
   private savedRefused(subject: string): string[] {
@@ -415,11 +425,8 @@ export class ChatGptPlanAuthController {
     this.prepare();
     return locked(this.options.directory, async () => {
       if (this.disposed) throw new Error("This ChatGPT provider was removed.");
-      let record = this.read();
-      if (this.unsaved && record?.tokens?.refresh === this.unsaved.replaces) {
-        record = this.unsaved.record;
-        await this.saveRenewed(record, this.unsaved.replaces);
-      } else this.unsaved = null;
+      const record = this.current();
+      if (this.unsaved) await this.saveRenewed(this.unsaved.record, this.unsaved.replaces);
       if (!record?.tokens) throw new Error(SIGN_IN);
       if (!record.tokens.scopes.includes(DIRECT_SCOPE)) throw new Error(CONSENT);
       if (record.tokens.expiresAt > Date.now() + RENEW_BEFORE_MS) return record.tokens.access;
@@ -492,7 +499,7 @@ export class ChatGptPlanAuthController {
     await this.cancel();
     this.prepare();
     await locked(this.options.directory, async () => {
-      const record = this.read();
+      const record = this.current();
       if (!record?.tokens) return;
       let revoked = !record.tokens.refresh;
       try {

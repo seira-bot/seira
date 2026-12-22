@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
+import * as fs from "node:fs";
 import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import { hostname, tmpdir } from "node:os";
@@ -12,6 +13,10 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 
 vi.mock("../atomic.ts", { spy: true });
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  return { ...real, writeFileSync: vi.fn(real.writeFileSync) };
+});
 
 // Real loopback callback and signed synthetic OIDC/JWKS/token/model endpoints; no real account or token.
 describe("official ChatGPT plan OAuth", () => {
@@ -79,6 +84,10 @@ describe("official ChatGPT plan OAuth", () => {
           response.end(JSON.stringify({ error: mode === "refresh-revoked" ? "refresh_token_reused" : "temporary_error", error_description: "never-show-fixture-secret" })); return;
         }
         await new Promise((resolve) => setTimeout(resolve, 25));
+        if (mode === "refresh-short") {
+          const nth = renewals().length;
+          response.end(JSON.stringify({ access_token: `fixture-access-${nth}`, refresh_token: `fixture-refresh-${nth}`, token_type: "Bearer", expires_in: 60 })); return;
+        }
         const idToken = mode.startsWith("refresh-id-") || mode === "refresh-jwks-unavailable" ? await new SignJWT({ email: "fixture@example.invalid" })
           .setProtectedHeader({ alg: "RS256", kid: "fixture" })
           .setSubject(mode === "refresh-id-subject" ? "other-subject" : "fixture-subject")
@@ -304,6 +313,49 @@ describe("official ChatGPT plan OAuth", () => {
     expect(await controller.accessToken()).toBe("fixture-access-rotated");
     expect(stored().tokens.refresh).toBe("fixture-refresh-rotated");
     expect(renewals()).toHaveLength(2);
+  });
+  it("never sends a used refresh token when the disk refuses two renewals in a row", async () => {
+    const controller = create(); await callback(controller); expire(); mode = "refresh-short";
+    const write = vi.mocked(atomic.writeFileAtomic), save = write.getMockImplementation();
+    write.mockImplementation(() => { throw new Error("ENOSPC"); });
+    try {
+      expect(await controller.accessToken()).toBe("fixture-access-1");
+      expect(await controller.accessToken()).toBe("fixture-access-2");
+      expect(stored().tokens.refresh).toBe("fixture-refresh-private");
+    } finally { if (save) write.mockImplementation(save); else write.mockReset(); }
+    expect(await controller.accessToken()).toBe("fixture-access-3");
+    expect(renewals().map((call) => call.params.get("refresh_token"))).toEqual(["fixture-refresh-private", "fixture-refresh-1", "fixture-refresh-2"]);
+    expect(stored().tokens.refresh).toBe("fixture-refresh-3");
+  });
+  it("revokes the renewed token at sign-out when the disk never took it", async () => {
+    const controller = create(); await callback(controller); expire();
+    const refuse = () => { throw new Error("ENOSPC"); };
+    vi.mocked(atomic.writeFileAtomic).mockImplementationOnce(refuse).mockImplementationOnce(refuse).mockImplementationOnce(refuse);
+    await controller.accessToken();
+    expect(stored().tokens.refresh).toBe("fixture-refresh-private");
+    await controller.signOut();
+    expect(calls.find((call) => call.path === "/revoke")!.params.get("token")).toBe("fixture-refresh-rotated");
+    expect(stored().tokens).toBeUndefined();
+    await expect(controller.accessToken()).rejects.toThrow("Continue with ChatGPT");
+  });
+  it.each([["none", 0], ["half", 7]])("leaves no lock behind when a full disk takes %s of its owner's name", async (_part, bytes) => {
+    const controller = create(); await callback(controller);
+    const write = vi.mocked(fs.writeFileSync), real = write.getMockImplementation()!;
+    let refused = 0, left = "unread";
+    write.mockImplementation((file, data, options) => {
+      if (typeof file !== "number") return real(file, data, options);
+      refused++;
+      fs.writeSync(file, String(data).slice(0, bytes));
+      throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+    });
+    vi.mocked(atomic.writeFileAtomic).mockImplementationOnce(() => { left = readFileSync(join(directory, ".credentials.lock"), "utf8"); });
+    try {
+      expect(await controller.accessToken()).toBe("fixture-access-private");
+      await controller.refuseModel("gpt-fixture");
+    } finally { write.mockImplementation(real); }
+    expect(refused).toBe(2);
+    expect(left, "no half name that another process could misread").toBe("");
+    expect(existsSync(join(directory, ".credentials.lock"))).toBe(false);
   });
   describe("a lock its process left behind", () => {
     const lock = () => join(directory, ".credentials.lock");
