@@ -8,6 +8,7 @@
   },
   "overrides": {
     "@isaacs/nonrecursive-glob-match": "1.1.0",
+    "domutils": "4.1.2",
     "glob": "14.0.6",
     "minimatch": "11.0.10",
     "tar": "8.0.2",
