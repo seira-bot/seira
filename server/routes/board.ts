@@ -42,6 +42,7 @@ function moveOf(card: BoardCard, column: BoardColumn): { action: "close" | "star
   if (column === "needs-you") return { refusal: "only a bot can move a card to Needs you" };
   if (column === "done") return card.column === "needs-you" ? { action: "close" } : { refusal: "only a card in Needs you can be moved to Done" };
   if (card.kind !== "todo" || !card.todoId) return { refusal: "only its bot can move this card there" };
+  if (card.routineId) return { refusal: "a repeating todo starts at its set time" };
   if (column === "working") {
     if (card.column !== "todo") return { refusal: "only a todo in To do can start" };
     return card.botId ? { action: "start" } : { refusal: "give the todo to a bot first" };

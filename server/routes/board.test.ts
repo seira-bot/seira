@@ -202,7 +202,7 @@ describe("POST /api/board/move", () => {
   afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
   /** The Board over a real todo store, so that a move is the change that the todo routes make. */
-  function withTodos(options: { changeRefusal?: string; routineRefusal?: string; unreadable?: string[]; level?: string; startRefusal?: string } = {}) {
+  function withTodos(options: { changeRefusal?: string; unreadable?: string[]; level?: string; startRefusal?: string } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "board-move-"));
     dirs.push(dir);
     let n = 0;
@@ -219,7 +219,7 @@ describe("POST /api/board/move", () => {
         started.push(id);
         return store.get(id)!;
       } },
-      routineRefusal: () => options.routineRefusal ?? null, changeRefusal: () => options.changeRefusal ?? null,
+      routineRefusal: () => null, changeRefusal: () => options.changeRefusal ?? null,
       todoPerson: () => ({ key: "p", viewer: { kind: "member", email: "ada@example.test" } }), readable: (_auth, todo) => readable(todo),
     });
     const { call, closed } = setup({}, {
@@ -296,10 +296,18 @@ describe("POST /api/board/move", () => {
       expect(w.started).toEqual([]);
       expect(w.store.get(done)!.status).toBe("done");
     }
-    const w = withTodos({ routineRefusal: "Only people who can edit Atlas can change this." });
-    const repeating = w.add("Digest", "atlas");
-    w.store.update(repeating, (one) => { one.status = "done"; one.finishedAt = NOW; one.routineId = "r1"; });
-    expect((await w.move(`todo:${repeating}`, "todo")).status).toBe(403);
+  });
+
+  it("leaves a repeating todo to its set time", async () => {
+    const w = withTodos();
+    const waiting = w.add("Digest", "atlas"), done = w.add("Digest of today", "atlas");
+    w.store.update(waiting, (one) => { one.routineId = "r1"; });
+    w.store.update(done, (one) => { one.status = "done"; one.finishedAt = NOW; one.routineId = "r1"; });
+    for (const [id, column] of [[waiting, "working"], [done, "todo"]]) {
+      expect(await w.move(`todo:${id}`, column!)).toMatchObject({ status: 409, body: { error: "a repeating todo starts at its set time" } });
+    }
+    expect(w.started).toEqual([]);
+    expect(w.store.get(done)!.status).toBe("done");
   });
 
   it("passes on why a todo cannot start, and refuses a wrong body and a member of a shared desktop", async () => {

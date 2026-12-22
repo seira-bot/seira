@@ -373,11 +373,12 @@ Allowed in the first release:
   of any other kind (a sign-in, a setting, a proposal, the use of your own
   computer) is left out.
 - Read the Board and move a card by hand (`POST /api/board/move` with `cardId`,
-  `column` and, for Done, a `reason`). A card in Needs you goes to Done. A todo
-  in To do starts now with `working`. A finished todo goes back to its bot's
-  queue with `todo`, and its bot then does it again. Any other move answers 409
-  and changes nothing: the bots move the rest. The rules on who may change a
-  todo are those of the computer.
+  `column` and, for Done, a `reason`, which a todo does not keep). A card in
+  Needs you goes to Done. A todo in To do starts now with `working`. A finished
+  todo goes back to its bot's queue with `todo`: its result is cleared and its
+  bot does the work again, so ask the person first. A repeating todo, a todo
+  with no bot and any other move get 409, and nothing changes: the bots move the
+  rest. The rules on who may change a todo are those of the computer.
 - Create a basic bot.
 - Duplicate a bot (`POST /api/bots/:id/duplicate`). The body carries only a
   retry key. The harness reads the source, keeps its limits on the copy (what it
