@@ -685,7 +685,7 @@ if (existsSync(join(DATA_DIR, ".backups"))) {
 const workspaceMaintenance = new WorkspaceBackupMaintenance(), moveFreeze = createMoveFreeze({ dataDir: DATA_DIR, exportOnly: (process.env.SEIRA_CLOUD_ROLE === "home" || process.env.SEIRA_CLOUD_ROLE === "team") && process.env.SEIRA_CLOUD_EXPORT_ONLY === "1" });
 let restartRecovery = () => restartRecoveryOpen(DATA_DIR);
 const serverLifecycle = createServerLifecycle({ moving: () => moveFreeze.frozen(), updating: () => updateDeps.server.updating(), updateHandoff: () => updateDeps.server.handoff(), recovery: () => restartRecovery() });
-const lifecycleTurnHold = () => { const held = serverLifecycle.turnHold(); if (held === "updating") updateDeps.turnRefused(); return held; }; const lifecycleTurnRefusal = () => { const held = lifecycleTurnHold(); return held ? LIFECYCLE_HOLD_TEXT[held] : null; };
+const lifecycleTurnHold = () => { const held = serverLifecycle.turnHold(); if (held === "updating" || held === null) updateDeps.turnChecked(held !== null); return held; }; const lifecycleTurnRefusal = () => { const held = lifecycleTurnHold(); return held ? LIFECYCLE_HOLD_TEXT[held] : null; };
 const assertLifecycleTurns = () => { const held = lifecycleTurnHold(); if (held) throw Object.assign(new PublicError(LIFECYCLE_HOLD_TEXT[held], 409), { code: held }); };
 // Only after ensureDirs(), whose one-time legacy data-dir rename must not find ~/.seira already there.
 // Capture earlier setup state before this boot creates its identity and session marker.

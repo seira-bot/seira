@@ -1558,6 +1558,22 @@ describe("the shared lifecycle guard", () => {
   });
 });
 
+describe("a status read while a request is written", () => {
+  it("does not count the request as taken: one that no host takes is taken back, and the hold ends", async () => {
+    const box = host();
+    const one = updater(box);
+    const asked = one.request(admin, { id: "req-0001" });
+    for (let turn = 0; turn < 500 && !existsSync(pendingFile(box)); turn++) await new Promise((done) => setImmediate(done));
+    expect(existsSync(box.request)).toBe(false);
+    await one.status();
+    expect(await asked).toMatchObject({ status: 202 });
+    expect(readPendingFile(box)).toHaveProperty("takenAt");
+    const later = updater(box, { now: () => NOW + START_WAIT_MS + 1 });
+    expect((await later.status()).run).toMatchObject({ outcome: "not-started" });
+    expect(later.handoff()).toBe(false);
+  });
+});
+
 describe("an update that stays uncertain", () => {
   const LATE = Date.parse("2027-01-15T13:00:00Z");
   const BEFORE = LATE - RUN_LIMIT_MS.docker - 3_600_000;
@@ -1633,6 +1649,33 @@ describe("an update that stays uncertain", () => {
     await written();
     expect(one.handoff()).toBe(true);
     expect(readPendingFile(box)).not.toHaveProperty("ended");
+  });
+
+  it("writes the question whole, never a part of it that the runner reads as a request", async () => {
+    const { box } = await uncertain();
+    leftover.on = true;
+    try {
+      await pass(CONFIRM_AFTER_MS + TICK);
+    } finally {
+      leftover.on = false;
+    }
+    expect(readFileSync(box.request, "utf8")).toBe(`${readPendingFile(box).probe.id}\nprobe\n`);
+  });
+
+  it("names one end, in the record and in the log, when the host reports while the close is written", async () => {
+    const { box, one } = await uncertain();
+    await pass(CONFIRM_AFTER_MS + TICK);
+    answerProbe(box, Date.now());
+    vi.advanceTimersByTime(TICK);
+    for (let turn = 0; turn < 200 && readPendingFile(box).ended === undefined; turn++) {
+      box.finish(`run=4\nstate=done\nresult=updated\nat=${Math.floor(Date.now() / 1000)}\nran=1\nop=req-0001\n`);
+      await one.status();
+      await new Promise((done) => setImmediate(done));
+    }
+    await written();
+    const rows = readFileSync(join(box.data, "admin-activity", "2027-01.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>).filter((row) => row.action !== "update.server");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.after.outcome).toBe(readPendingFile(box).ended.outcome);
   });
 
   it("does not end on an old idle answer: it asks again", async () => {

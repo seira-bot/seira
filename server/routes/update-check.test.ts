@@ -132,8 +132,8 @@ describe("a turn that an update refuses", () => {
       });
       expect(deps.server.handoff()).toBe(true);
       expect(tellHeld).not.toHaveBeenCalled();
-      deps.turnRefused();
-      deps.turnRefused();
+      deps.turnChecked(true);
+      deps.turnChecked(true);
       expect(tellHeld).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllEnvs();

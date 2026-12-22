@@ -70,12 +70,12 @@ export function updateRouteDeps(where: {
   lifecycle: Pick<ServerLifecycle, "hold" | "exclusive"> & Partial<Pick<ServerLifecycle, "recoveryHold">>;
   /** Tells the admins that an update has held bot turns for a long time. */
   tellHeld(): void;
-}): UpdateCheckRouteDeps & { server: ServerUpdater; turnRefused(): void } {
+}): UpdateCheckRouteDeps & { server: ServerUpdater; turnChecked(refused: boolean): void } {
   const install = installKind({ ...where, serverRoot: SERVER_ROOT });
   const channel = updateChannel();
   const check = createUpdateChecker({ current: serverVersion(), install, channel });
   const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim() || (install === "docker" ? SERVER_UPDATE_DIR : install === "npm" ? SERVICE_UPDATE_DIR : undefined);
   const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: channel === "stable", service: Boolean(process.env.INVOCATION_ID?.trim()), lifecycle: where.lifecycle });
-  const turnRefused = createUpdateHoldNotice({ file: join(where.dataDir, "update-hold-notice.json"), holding: server.holding, tell: where.tellHeld });
-  return { check, server, actor: where.actor, turnRefused };
+  const turnChecked = createUpdateHoldNotice({ file: join(where.dataDir, "update-hold-notice.json"), holding: server.holding, tell: where.tellHeld });
+  return { check, server, actor: where.actor, turnChecked };
 }

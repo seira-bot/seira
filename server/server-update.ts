@@ -526,6 +526,8 @@ export function createServerUpdater(options: {
   const { lifecycle } = options;
   const now = options.now ?? Date.now;
   const requestFile = options.dir ? join(options.dir, "request", "request") : null;
+  /** While a close is written no other end is decided, so the row and the record always name the same end. */
+  let closing = false;
 
   const rowFor = (pending: PendingUpdate & { id: string; actor: AdminActor }, action: string, to: string | undefined, after?: Record<string, unknown>) => ({
     category: "config" as const, action, target: { kind: "server", id: pending.id, name: `${pending.from} → ${to ?? "?"}` }, actor: pending.actor,
@@ -548,9 +550,11 @@ export function createServerUpdater(options: {
     const receipt = readHostReceiptStrictly(options.dir);
     const limit = runLimitOf(readHostFacts(options.dir).runner);
     // A file in the request slot that names the probe's id is the probe, never this update's request.
-    const probing = pending.probe !== undefined && requestFile !== null && readText(requestFile)?.split("\n")[0] === pending.probe.id;
-    // Once the request file was found gone, no file in the slot is this request, whatever it holds.
-    const inSlot = () => requestFile !== null && !probing && pending.takenAt === undefined && present(requestFile);
+    const slotId = () => (requestFile === null ? undefined : readText(requestFile)?.split("\n")[0]);
+    const probing = pending.probe !== undefined && slotId() === pending.probe.id;
+    // Once the request file was found gone, only a file with this request's id is this request. A status that is read before
+    // the file is written finds it gone too.
+    const inSlot = () => requestFile !== null && !probing && present(requestFile) && (pending.takenAt === undefined || (pending.id !== undefined && slotId() === pending.id));
     const waiting = inSlot();
     let current = pending;
     // A run the host reports while the request file is still there took another request: the request's run comes after it.
@@ -569,6 +573,7 @@ export function createServerUpdater(options: {
   /** Moves the open request on, then writes both of its activity rows, each unless the log has it from before a crash, and
    * marks the request file. False when a step could not be read or written: the request stays open or unrecorded. */
   async function refreshNow(): Promise<boolean> {
+    if (closing) return true;
     let pending: PendingUpdate | null;
     try {
       pending = readPendingStrictly(options.dataDir);
@@ -802,6 +807,7 @@ export function createServerUpdater(options: {
    * fails and the hold stays. Null when it is closed. */
   async function closeUnconfirmed(pending: PendingUpdate, probe: { id: string; at: number }, close: { by: "owner" | "host"; actor: AdminActor }): Promise<"unrecorded" | "unwritable" | null> {
     try {
+      if (readPendingStrictly(options.dataDir)?.ended) return null;
       const idle = readHostReceiptStrictly(options.dir);
       if (!adminActionRecordedStrictly(options.dataDir, activityId(pending), [UNCONFIRMED_ACTION])) {
         await recordAdminAction(options.dataDir, unconfirmedRow(pending, close.actor, {
@@ -813,14 +819,21 @@ export function createServerUpdater(options: {
       return "unrecorded";
     }
     try {
-      // The host may have reported the end while the row was written: that end stays.
-      if (readPendingStrictly(options.dataDir)?.ended) return null;
-      const closed: PendingUpdate = { ...pending };
-      delete closed.probe;
-      save({ ...closed, ended: { at: now(), by: close.by, outcome: "unconfirmed", ...(close.by === "owner" ? { resolver: close.actor } : { to: options.version }) } });
+      const done: PendingUpdate = { ...pending };
+      delete done.probe;
+      save({ ...done, ended: { at: now(), by: close.by, outcome: "unconfirmed", ...(close.by === "owner" ? { resolver: close.actor } : { to: options.version }) } });
       return null;
     } catch {
       return "unwritable";
+    }
+  }
+
+  async function closeAlone(...close: Parameters<typeof closeUnconfirmed>): ReturnType<typeof closeUnconfirmed> {
+    closing = true;
+    try {
+      return await closeUnconfirmed(...close);
+    } finally {
+      closing = false;
     }
   }
 
@@ -840,7 +853,7 @@ export function createServerUpdater(options: {
     const newer = pending.probe && last?.state === "running" && last.at >= Math.floor(pending.probe.at / 1000) * 1000;
     const age = pending.probe ? now() - pending.probe.at : Infinity;
     if (pending.probe && !newer && age < PROBE_LIMIT_MS && probeAnswered(pending.probe)) {
-      if ((await closeUnconfirmed(pending, pending.probe, { by: "host", actor: pending.actor })) === null) await recordEnd();
+      if ((await closeAlone(pending, pending.probe, { by: "host", actor: pending.actor })) === null) await recordEnd();
     } else if (age >= CONFIRM_GAP_MS) sendProbe(pending, requestFile);
   }
 
@@ -895,7 +908,7 @@ export function createServerUpdater(options: {
     } catch {
       return await refuse("unknown");
     }
-    const failed = await closeUnconfirmed(pending, probe!, { by: "owner", actor });
+    const failed = await closeAlone(pending, probe!, { by: "owner", actor });
     if (failed === "unrecorded") {
       return { status: 500, body: { error: "The update could not be closed: it could not be written to the activity log. Try again in a moment.", code: "unrecorded", status: await status() } };
     }

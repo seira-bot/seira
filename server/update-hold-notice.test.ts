@@ -24,15 +24,15 @@ describe("the notice for an update that holds bots", () => {
     const { state, tell, make } = notice();
     const refused = make();
     state.now = START + UPDATE_HOLD_NOTICE_MS;
-    refused();
+    refused(true);
     expect(tell).not.toHaveBeenCalled();
     state.now += 1;
-    refused();
-    refused();
-    make()();
+    refused(true);
+    refused(true);
+    make()(true);
     expect(tell).toHaveBeenCalledTimes(1);
     state.held = { id: "req-0002", since: START };
-    make()();
+    make()(true);
     expect(tell).toHaveBeenCalledTimes(2);
   });
 
@@ -40,7 +40,7 @@ describe("the notice for an update that holds bots", () => {
     const { state, tell, make } = notice();
     state.now = START + 10 * UPDATE_HOLD_NOTICE_MS;
     state.held = null;
-    make()();
+    make()(true);
     expect(tell).not.toHaveBeenCalled();
   });
 
@@ -48,13 +48,33 @@ describe("the notice for an update that holds bots", () => {
     const { state, tell, make } = notice();
     state.held = { id: "unreadable", since: null };
     const refused = make();
-    refused();
+    refused(true);
     state.now += UPDATE_HOLD_NOTICE_MS;
-    refused();
+    refused(true);
     expect(tell).not.toHaveBeenCalled();
     state.now += 1;
-    refused();
+    refused(true);
     expect(tell).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts again, and is told again, for a later hold whose update can't be read", () => {
+    const { state, tell, make } = notice();
+    state.held = { id: "unreadable", since: null };
+    const checked = make();
+    checked(true);
+    checked(false);
+    state.now += 2 * UPDATE_HOLD_NOTICE_MS;
+    checked(true);
+    expect(tell).not.toHaveBeenCalled();
+    state.now += UPDATE_HOLD_NOTICE_MS + 1;
+    checked(true);
+    checked(true);
+    expect(tell).toHaveBeenCalledTimes(1);
+    checked(false);
+    checked(true);
+    state.now += UPDATE_HOLD_NOTICE_MS + 1;
+    checked(true);
+    expect(tell).toHaveBeenCalledTimes(2);
   });
 
   it("is told once for each start when its file can't be written, and never breaks the refusal", () => {
@@ -65,8 +85,8 @@ describe("the notice for an update that holds bots", () => {
     });
     state.now = START + UPDATE_HOLD_NOTICE_MS + 1;
     const refused = make();
-    expect(refused).not.toThrow();
-    refused();
+    expect(() => refused(true)).not.toThrow();
+    refused(true);
     expect(tell).toHaveBeenCalledTimes(1);
   });
 
