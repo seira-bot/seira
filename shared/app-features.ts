@@ -336,7 +336,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Apps → MCP servers",
     does: "Tool servers the person adds to give bots more abilities. They are separate from Connected apps such as Gmail, which the person signs in to. Tag one with @ in a direct chat.",
     tools: ["mcp_server"],
-    releaseNotes: ["antigravityMcp", "windowsMcpSpace"],
+    releaseNotes: ["antigravityMcp", "windowsMcpSpace", "mcpBoxFolder"],
   },
   {
     id: "connected-apps",
@@ -545,6 +545,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Group mention count chips",
     place: "Group chat composer and sent messages when tagging @room, @all, @everyone, or @<Department>",
     does: "Shows a chip with the number of members a group mention reaches. Hovering or focusing the chip lists each member.",
+    releaseNotes: ["mentionCountChip"],
   },
   {
     id: "files",

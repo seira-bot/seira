@@ -22,7 +22,7 @@ const NOTES: ReleaseNote[] = [
 describe("release notes data", () => {
   it("starts with 0.1.231 and its Codex fix", () => {
     expect(RELEASE_NOTES[0]!.version).toBe("0.1.231");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["codexImageTurn", "imageZoom", "oneReplyAction", "groupTagAsk", "groupMentionSkips", "threadUnreadSnooze", "remoteOnlyQuiet", "activityKeys", "codexSavedResets", "linkedAgentBots"]);
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["codexImageTurn", "imageZoom", "oneReplyAction", "groupTagAsk", "groupMentionSkips", "mentionCountChip", "mcpBoxFolder", "threadUnreadSnooze", "remoteOnlyQuiet", "activityKeys", "codexSavedResets", "linkedAgentBots"]);
   });
   it("keeps the Antigravity sign-in and first load changes for 0.1.229", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.229")!.items.map(item => item.id)).toEqual(["antigravitySignInAgain", "listFirst"]);

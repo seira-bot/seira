@@ -17,6 +17,8 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     { id: "oneReplyAction", icon: MessagesSquare, kind: "improved" },
     { id: "groupTagAsk", icon: Users, kind: "improved" },
     { id: "groupMentionSkips", icon: AtSign, kind: "improved" },
+    { id: "mentionCountChip", icon: Users, kind: "new" },
+    { id: "mcpBoxFolder", icon: Plug, kind: "improved" },
     { id: "threadUnreadSnooze", icon: Mail, kind: "improved" },
     { id: "remoteOnlyQuiet", icon: EyeOff, kind: "improved" },
     { id: "activityKeys", icon: Keyboard, kind: "improved" },
