@@ -1,5 +1,7 @@
 import type { McpServerSpec, StdioMcpSpec } from "../contracts.ts";
 import { BOX_NO_PROXY_ENV, BOX_PROXY_ENV, botBox } from "../bot-box/box.ts";
+import { BROKERED_PROVIDERS } from "../bot-box/broker-env.ts";
+import { readByProgramLoader } from "../bot-box/env.ts";
 import { PATH_ENV_NAMES } from "../bot-box/plan.ts";
 import { tomlInlineTable } from "./codex-process.ts";
 import { ownMcpHttpEnabled, withLoopbackNoProxy } from "./own-mcp-http.ts";
@@ -10,10 +12,11 @@ import { ownMcpOverHttp } from "./turn-mcp.ts";
  * every tool without asking, "prompt" asks for each call. */
 export type McpApprovalMode = "approve" | "auto" | "prompt";
 
-/** Where Codex itself keeps its login and chats, and the folder names the bot box binds read-write from an engine's
- * environment. Security: a server's value for one of these goes to that server only, never into Codex's own environment,
- * where it would move the engine's home or open a folder nobody chose to a limited bot. */
-const CODEX_OWN_ENV = new Set<string>(["CODEX_SQLITE_HOME", ...PATH_ENV_NAMES]);
+/** What Seira or the system reads from the engine's own environment: where Codex keeps its login and chats, the folder
+ * names the bot box binds read-write, the address its key broker sends a provider's key to, and the program loader's
+ * settings. Security: a server's value for one of these goes to that server only, never into Codex's environment. */
+const ENGINE_ENV = new Set<string>(["CODEX_SQLITE_HOME", ...PATH_ENV_NAMES, ...BROKERED_PROVIDERS.map((provider) => provider.baseUrlEnv)]);
+const serverOnly = (name: string) => ENGINE_ENV.has(name) || readByProgramLoader(name);
 
 export function mountMcpServer(
   appServerArgs: string[],
@@ -29,8 +32,8 @@ export function mountMcpServer(
 ): void {
   const prefix = `mcp_servers.${name}`;
   if (mountOwnOverHttp(appServerArgs, env, prefix, server, approval, written)) return;
-  const shared = Object.entries(server.env).filter(([key]) => !CODEX_OWN_ENV.has(key));
-  const literal = { ...literalEnv, ...Object.fromEntries(Object.entries(server.env).filter(([key]) => CODEX_OWN_ENV.has(key))) };
+  const shared = Object.entries(server.env).filter(([key]) => !serverOnly(key));
+  const literal = { ...literalEnv, ...Object.fromEntries(Object.entries(server.env).filter(([key]) => serverOnly(key))) };
   Object.assign(env, Object.fromEntries(shared));
   for (const [key] of shared) written.add(key);
   appServerArgs.push(

@@ -92,3 +92,9 @@ export function boxEnvironment(
 export function instanceEnvNames(instance: Readonly<Record<string, string>>, env: Record<string, string | undefined>): string[] {
   return Object.keys(instance).filter((name) => env[name] !== undefined && env[name] === instance[name]);
 }
+
+/** Names the system's program loader and C library read when a program starts. Security: bubblewrap itself starts outside
+ * the box, so the box gets these with `--setenv` and bubblewrap's own environment never has them. */
+export function readByProgramLoader(name: string): boolean {
+  return /^(?:LD_|MALLOC_)/.test(name) || ["GLIBC_TUNABLES", "GCONV_PATH", "GETCONF_DIR", "LOCPATH", "NLSPATH", "RES_OPTIONS", "HOSTALIASES", "RESOLV_HOST_CONF"].includes(name);
+}

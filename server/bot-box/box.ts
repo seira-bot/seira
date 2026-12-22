@@ -16,7 +16,7 @@ import { openCredentialBroker, type BrokerGrant, type CredentialBroker } from ".
 import { detectBox, type BoxDetection, type BoxKind, type BoxScope } from "./detect.ts";
 import { BOX_EGRESS_RULES, limitedBoxRefusal, openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
 import type { EgressRules } from "../browser/egress/policy.ts";
-import { boxEnvironment } from "./env.ts";
+import { boxEnvironment, readByProgramLoader } from "./env.ts";
 import { openHarnessGate, type HarnessGate } from "./harness-gate.ts";
 import { distrustHomePrograms, distrustLimitedBoxFolders } from "./program-trust.ts";
 import { procHidepid } from "./hidepid.ts";
@@ -201,7 +201,13 @@ export class BoxRunner {
       const vouched = (request.allowEnv ?? []).filter((name) => /(?:KEY|TOKEN|SECRET)$/.test(name) && brokered.env[name] !== undefined && brokered.env[name] === request.env[name]);
       const unbrokered = [...new Set([...brokered.unbrokered, ...vouched])];
       if (seccomp) extraFds.push(openSync(seccomp, "r"));
-      return { command: this.options.bwrap, args: [...bwrapArgs(plan), "--", inner.command, ...inner.args], env: brokered.env, plan, token: brokered.token, release: brokered.release, unbrokered, extraFds };
+      const outer = { ...brokered.env }, loader: string[] = [];
+      for (const [name, value] of Object.entries(brokered.env)) {
+        if (!readByProgramLoader(name)) continue;
+        delete outer[name];
+        loader.push("--setenv", name, value);
+      }
+      return { command: this.options.bwrap, args: [...bwrapArgs(plan), ...loader, "--", inner.command, ...inner.args], env: outer, plan, token: brokered.token, release: brokered.release, unbrokered, extraFds };
     } catch (error) {
       for (const fd of extraFds) { try { closeSync(fd); } catch {} }
       brokered.release();
