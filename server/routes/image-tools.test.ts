@@ -137,6 +137,20 @@ describe("generate_image for a turn", () => {
     expect(attached).toEqual([]);
   });
 
+  it("counts a charged image that failed toward the turn's limit and the day's cap", async () => {
+    const elevenlabs = { tts: { key: "eleven-secret" }, imageGen: { primary: { provider: "elevenlabs" as const }, maxPerTurn: 1 } };
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => new Response(JSON.stringify(init?.method === "POST"
+      ? { id: "gen_1", status: "pending" }
+      : { id: "gen_1", status: "completed", content_url: "https://example.com/a.png", content_mime_type: "image/png" })));
+    const dataDir = scratch();
+    const { deps: d } = deps({ cfg: elevenlabs, fetchImpl, dataDir, dailyCap: 1 });
+    expect(await generateImageForTurn({ prompt: "owl" }, d)).toMatchObject({ status: 502, body: { error: expect.stringContaining("example.com") } });
+    expect(await generateImageForTurn({ prompt: "owl" }, d)).toMatchObject({ status: 429, body: { error: expect.stringContaining("per reply") } });
+    const nextTurn = deps({ cfg: elevenlabs, fetchImpl, dataDir, dailyCap: 1 });
+    expect(await generateImageForTurn({ prompt: "owl" }, nextTurn.deps)).toEqual({ status: 429, body: { error: IMAGE_MESSAGES.dailyCap(1) } });
+    expect(fetchImpl.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+
   it("stops at the day's image cap without calling a provider, across turns and restarts", async () => {
     const dataDir = scratch();
     const first = deps({ dataDir, dailyCap: 2 });

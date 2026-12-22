@@ -5,7 +5,7 @@ import { codexImageLogin, codexPlanMakesImages, renewCodexImageLogin, type Codex
 import type { InstanceConfigMap } from "./contracts.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { generateElevenLabsImage, ownElevenLabsKey } from "./image-elevenlabs.ts";
-import { boundedImageBody, failImage as fail, NOT_STARTED_STATUSES, unreached } from "./image-provider-http.ts";
+import { boundedImageBody, failImage as fail, mayBeCharged, NOT_STARTED_STATUSES, unreached } from "./image-provider-http.ts";
 import { macAppStore, STORE_SERVICE_REFUSAL } from "./mac-app-store.ts";
 
 export const IMAGE_GENERATION_TIMEOUT_MS = 120_000;
@@ -406,6 +406,7 @@ export async function generateImage(
       if (!(backupError instanceof Error)) throw backupError;
       throw Object.assign(new Error(`${backupError.message}; the base first failed: ${baseError}`), {
         status: (backupError as { status?: unknown }).status,
+        mayBeCharged: mayBeCharged(backupError),
       });
     }
   }

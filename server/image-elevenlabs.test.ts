@@ -223,10 +223,23 @@ describe("ElevenLabs as the base or the backup", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it.each([401, 402, 403, 404])("stays on ElevenLabs when a status request answers HTTP %i, because the job was accepted", async (status) => {
+  it.each([401, 402, 403, 410])("stays on ElevenLabs when a status request answers HTTP %i, because the job was accepted", async (status) => {
     const error = await failure(make({ fetchImpl: accepted(json({ detail: KEY }, status)) }));
     expect(error.message).toBe(`ElevenLabs did not report on the image it was making (HTTP ${status}, model gpt-image-2.5-sunburst)`);
     expect(shouldUseFallback(error)).toBe(false);
+  });
+
+  it("keeps asking when the accepted job is not known yet", async () => {
+    expect(await make({ fetchImpl: accepted(json({}, 404), json({}, 404), completed()) })).toEqual({ bytes: PNG, mime: "image/png" });
+  });
+
+  it("marks a failure as possibly charged only once ElevenLabs accepted the job", async () => {
+    const charged = { mayBeCharged: true };
+    expect(await failure(make({ fetchImpl: accepted(completed("https://example.com/a.png")) }))).toMatchObject(charged);
+    expect(await failure(make({ fetchImpl: replies(json({}, 422)) }))).not.toMatchObject(charged);
+    const asBackup: ImageCredentials = { tts: { key: KEY }, imageGen: { primary: { provider: "openai" }, fallback: { provider: "elevenlabs" } } };
+    const fetchImpl = accepted(json({ id: "gen_1", status: "failed" }));
+    expect(await failure(generateImage(asBackup, { prompt: "owl" }, { fetchImpl }))).toMatchObject(charged);
   });
 
   it("never starts the backup for a job that failed after ElevenLabs accepted it", async () => {
@@ -236,7 +249,7 @@ describe("ElevenLabs as the base or the backup", () => {
   }, 10_000);
 
   it("works as the backup of another provider", async () => {
-    const fetchImpl = accepted(json({}, 404));
+    const fetchImpl = accepted(json({}, 410));
     const cfg: ImageCredentials = { imageGen: { primary: { provider: "openai" }, fallback: { provider: "elevenlabs" } }, tts: { key: KEY } };
     expect((await failure(generateImage(cfg, { prompt: "owl" }, { fetchImpl }))).message).toContain("the base first failed: Add an OpenAI image API key first");
     expect(String(fetchImpl.mock.calls[0]![0])).toBe(API);

@@ -85,10 +85,23 @@ function checkedDownloadUrl(value: string): URL {
   return url;
 }
 
-export async function generateElevenLabsImage(
+type ElevenLabsImage = { bytes: Buffer; mime: "image/png" | "image/jpeg" | "image/webp" };
+
+export async function generateElevenLabsImage(request: ElevenLabsImageRequest, deps: ElevenLabsImageDeps): Promise<ElevenLabsImage> {
+  let accepted = false;
+  try {
+    return await runImageJob(request, deps, () => { accepted = true; });
+  } catch (error) {
+    if (accepted && error instanceof Error) Object.assign(error, { mayBeCharged: true });
+    throw error;
+  }
+}
+
+async function runImageJob(
   { key, model, prompt, aspect, draft }: ElevenLabsImageRequest,
   { timeoutMs, cancel, fetchImpl = fetch, downloadFetch = downloadFromPublicHost, pollMs = POLL_MS }: ElevenLabsImageDeps,
-): Promise<{ bytes: Buffer; mime: "image/png" | "image/jpeg" | "image/webp" }> {
+  onAccepted: () => void,
+): Promise<ElevenLabsImage> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = cancel ? AbortSignal.any([timeout, cancel]) : timeout;
   // A DNS lookup cannot be aborted, so each step also races the signal.
@@ -146,6 +159,7 @@ export async function generateElevenLabsImage(
     failImage(`ElevenLabs image generation failed (HTTP ${created.status}, model ${model})`, created.status === 401 ? 401 : 502,
       NOT_STARTED_STATUSES.has(created.status));
   }
+  onAccepted();
   const { id } = parseJson(await readBody(created, MAX_JSON_BYTES), createdSchema);
 
   const status = async (): Promise<z.output<typeof generationSchema> | null> => {
@@ -158,7 +172,8 @@ export async function generateElevenLabsImage(
     }
     if (!response.ok) {
       discard(response);
-      if (response.status === 429 || response.status >= 500) return null;
+      // A job can be unknown for a moment after it is accepted.
+      if (response.status === 404 || response.status === 429 || response.status >= 500) return null;
       failImage(`ElevenLabs did not report on the image it was making (HTTP ${response.status}, model ${model})`, 502);
     }
     const body = await readBody(response, MAX_JSON_BYTES).catch(() => {

@@ -11,6 +11,11 @@ export function failImage(message: string, status: number, neverStarted = false)
   throw Object.assign(new PublicError(message, status), { neverStarted });
 }
 
+/** A provider accepted the job before it failed, so the spending limits count it as an image. */
+export function mayBeCharged(error: unknown): boolean {
+  return (error as { mayBeCharged?: unknown } | null)?.mayBeCharged === true;
+}
+
 export function unreached(error: unknown): boolean {
   const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
   return typeof code === "string" && UNREACHED_CODES.has(code);

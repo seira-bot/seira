@@ -106,7 +106,8 @@ two seconds, and downloads the finished image from the signed address that
 ElevenLabs gives. The two-minute limit covers all three steps. Once ElevenLabs
 has accepted the job, no failure moves the image to the backup, because the
 image may have been charged. A stopped turn stops the wait, but ElevenLabs may
-still finish and charge that job.
+still finish and charge that job. An image that fails after ElevenLabs accepted
+the job counts toward the limit per reply and the day's images.
 
 For every other provider, Seira never fetches an address that the provider
 returns. For ElevenLabs it does so within these limits:
@@ -115,7 +116,9 @@ returns. For ElevenLabs it does so within these limits:
 - the host is exactly `storage.googleapis.com`; the image fails with an error
   that names any other host;
 - the host must resolve to public internet addresses only, and the connection
-  goes to a checked address;
+  goes to a checked address. This download does not use a configured proxy, so
+  it fails on a network that only a proxy can leave, or whose DNS gives
+  addresses that are not public;
 - no redirect is followed, and the ElevenLabs key is not sent;
 - the file is at most 10 MiB, and both its content type and its first bytes must
   be those of a PNG, JPEG or WebP image.
