@@ -25,6 +25,7 @@ The build writes a static site to `out/`. No server runs: search uses a static
 index, and the redirects are in `public/_redirects`.
 
 The changelog reads published releases from `seira-bot/seira` during the build.
+It shows the curated notes of each release (`docs/releasing.md`, "Release notes").
 It shows the releases that exist when the site was last built. If GitHub is
 unavailable during the build, the page links directly to the releases.
 

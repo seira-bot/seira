@@ -7,6 +7,8 @@ const TITLE = /^v(\d+)\.(\d+)\.(\d+)$/;
 const PLAIN_VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 export const RELEASE_AFTER_ITEMS = 25;
 export const RELEASE_AFTER_HOURS = 24;
+/** A closed bug with one of these labels makes the next release due at once. */
+export const URGENT_LABELS = ["P0", "P1"];
 export const RELEASE_ISSUE_LABELS = ["agent-ready", "P2", "area: ci"];
 const LISTED_CHANGES = 200;
 // The issue list can lag a few seconds behind a create, so the confirm step reads it again before it gives up.
@@ -190,6 +192,13 @@ async function listPages(api, path) {
   }
 }
 
+/** An issue that was closed as done, not a pull request: the labels of a pull request are not triaged. */
+export function isUrgentFix(item) {
+  if (item.pull_request || item.state_reason === "not_planned" || item.state_reason === "duplicate") return false;
+  const labels = (item.labels ?? []).map((label) => label.name);
+  return labels.includes("bug") && URGENT_LABELS.some((label) => labels.includes(label));
+}
+
 export function releaseIssueBody(title, changes) {
   const listed = changes.slice(0, LISTED_CHANGES).map((each) => `- #${each.number} ${each.title}`);
   const more = changes.length > LISTED_CHANGES ? [`- and ${changes.length - LISTED_CHANGES} more in the milestone`] : [];
@@ -197,7 +206,7 @@ export function releaseIssueBody(title, changes) {
     `Every change in milestone ${title} is done. Open the \`Release ${title}\` pull request (docs/releasing.md, step 1):`,
     "",
     `- set \`version\` in package.json to ${title.slice(1)} and run \`node scripts/record-data-format.mjs\`;`,
-    "- add the newest entry to `RELEASE_NOTES` in src/lib/release-notes.ts, with its strings in en.json and pt-br.json, and update src/lib/release-notes.test.ts;",
+    "- add the newest entry to `RELEASE_NOTES` in src/lib/release-notes.ts, with its strings in en.json and pt-br.json, and follow the rules in docs/releasing.md, \"Release notes\";",
     `- title the pull request \`Release ${title}\` and write \`Closes #<this issue>\` in its body.`,
     "",
     "A maintainer must merge the release pull request. The Release workflow then publishes the release.",
@@ -210,7 +219,7 @@ export function releaseIssueBody(title, changes) {
 }
 
 // Opens the `Release v<next>` issue for an agent once the next milestone has no open item,
-// and it holds RELEASE_AFTER_ITEMS changes or the last release is RELEASE_AFTER_HOURS old.
+// and it holds an urgent fix or RELEASE_AFTER_ITEMS changes, or the last release is RELEASE_AFTER_HOURS old.
 // It waits while the version on main is not published yet, so it never asks twice for one release.
 export async function askForRelease({ api, repository, version, milestone, log, now = Date.now(), sleep = wait }) {
   let latest;
@@ -230,8 +239,10 @@ export async function askForRelease({ api, repository, version, milestone, log, 
     log(`Milestone ${current.title} has ${current.open_issues} open item(s), so the release waits.`);
     return;
   }
+  const changes = (await listPages(api, `/repos/${repository}/issues?state=closed&milestone=${current.number}`))
+    .sort((a, b) => a.number - b.number);
   const hours = (now - Date.parse(latest.published_at)) / 3_600_000;
-  if (current.closed_issues < RELEASE_AFTER_ITEMS && !(hours >= RELEASE_AFTER_HOURS)) {
+  if (!changes.some(isUrgentFix) && current.closed_issues < RELEASE_AFTER_ITEMS && !(hours >= RELEASE_AFTER_HOURS)) {
     log(`Milestone ${current.title} has ${current.closed_issues} change(s) and the last release is ${Math.floor(hours)} hour(s) old, so the release waits.`);
     return;
   }
@@ -241,8 +252,6 @@ export async function askForRelease({ api, repository, version, milestone, log, 
     log(`${title} is already open.`);
     return;
   }
-  const changes = (await listPages(api, `/repos/${repository}/issues?state=closed&milestone=${current.number}`))
-    .sort((a, b) => a.number - b.number);
   const issue = await api.rest("POST", `/repos/${repository}/issues`, {
     title,
     body: releaseIssueBody(current.title, changes),

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { askForRelease, compareVersions, createApi, nextPatch, onPush, onRelease, RELEASE_AFTER_ITEMS, RELEASE_ISSUE_LABELS, releaseIssueBody, versionOfTitle } from "./milestones.mjs";
+import { askForRelease, compareVersions, createApi, isUrgentFix, nextPatch, onPush, onRelease, RELEASE_AFTER_ITEMS, RELEASE_ISSUE_LABELS, releaseIssueBody, versionOfTitle } from "./milestones.mjs";
 
 const REPO = "seira-bot/seira";
 const ZERO = "0".repeat(40);
@@ -501,6 +501,26 @@ describe("askForRelease", () => {
     const late = releaseApi({ current: few });
     await ask(late);
     expect(late.posts()).toHaveLength(2);
+  });
+
+  it("opens it at once when the milestone holds a fixed P0 or P1 bug", async () => {
+    const soon = Date.parse("2026-12-08T10:00:00Z");
+    const bug = (extra) => ({ number: 12, title: "Bug", state_reason: "completed", labels: [{ name: "bug" }, { name: "P1" }], ...extra });
+    const fake = releaseApi({ current: { closed_issues: 2 }, closed: [bug()] });
+    await ask(fake, "0.1.206", soon);
+    expect(fake.posts()).toHaveLength(2);
+    expect(isUrgentFix(bug({ labels: [{ name: "bug" }, { name: "P0" }] }))).toBe(true);
+    for (const other of [
+      bug({ labels: [{ name: "bug" }, { name: "P2" }] }),
+      bug({ labels: [{ name: "enhancement" }, { name: "P1" }] }),
+      bug({ state_reason: "not_planned" }),
+      bug({ state_reason: "duplicate" }),
+      bug({ pull_request: {} }),
+    ]) {
+      const waits = releaseApi({ current: { closed_issues: 2 }, closed: [other] });
+      await ask(waits, "0.1.206", soon);
+      expect(waits.posts()).toEqual([]);
+    }
   });
 
   it("waits while an item of the milestone is open, while the milestone is empty, or while the Release issue or pull request is open", async () => {
