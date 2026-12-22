@@ -24,7 +24,8 @@ let container: HTMLDivElement, root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setLocale("en");
-  fixture.state = { instances: [account("Claude", "claudeAgent"), account("Claude work", "claudeAgent"), account("Claude key", "claudeAgent", "api"), account("ChatGPT", "codex")], config: {} };
+  fixture.state = { instances: [account("Claude", "claudeAgent"), account("Claude work", "claudeAgent"), account("Claude key", "claudeAgent", "api"), account("ChatGPT", "codex"),
+    account("ChatGPT endpoint", "codex", "custom"), { ...account("Company Claude", "claudeAgent"), managed: { organizationId: "o", organizationName: "Org" } }], config: {} };
   fixture.sent = [];
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });

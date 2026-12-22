@@ -16,4 +16,10 @@ export const ROTATION_WARNING = 1;
 /** Moving a conversation to another account of the same service at a usage limit. Off until a person read the warning and agreed. */
 export interface AccountRotation { enabled: boolean; accepted?: number | undefined }
 
+/** Whether an AI is an account on a plan of the person's own, the only kind that takes turns with another one. A custom
+ * endpoint, a pay-per-use key or an AI that belongs to a company or to Seira never does: a conversation would go to
+ * another party, or leave a company, without anyone choosing it. */
+export const ownPlanAccount = (engine: { access?: string | undefined; snapshot: { billing?: string | undefined } }, company: boolean): boolean =>
+  engine.access === "subscription" && engine.snapshot.billing !== "metered" && !company;
+
 export const rotatesAccounts = (rotation: AccountRotation | undefined): boolean => rotation?.enabled === true && rotation.accepted === ROTATION_WARNING;

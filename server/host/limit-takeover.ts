@@ -9,7 +9,7 @@ import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../s
 import { crossesZaiPlan, zaiPlanModel } from "../../shared/opencode-model-id.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
-import { otherSignInOfSameSubscription } from "../../shared/limit-backup.ts";
+import { otherSignInOfSameSubscription, ownPlanAccount } from "../../shared/limit-backup.ts";
 import type { InstanceConfigMap, ProviderAdapter, RuntimeEvent } from "../contracts.ts";
 import { readyToRun, withNewBotEffort, type DefaultSelectionContext, type SelectableInstance } from "../default-model-selection.ts";
 import { engineFailureKind } from "../drivers/engine-errors.ts";
@@ -197,6 +197,9 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     outages.set(instanceId, { until: now() + wait, wait });
   };
 
+  const ownPlan = (engine: TakeoverEngine) => ownPlanAccount(engine, deps.context?.company?.(engine.instanceId) === true) && !billsEachUse(deps.configs()[engine.instanceId]);
+  const takeTurns = (from: TakeoverEngine, to: TakeoverEngine): boolean => deps.rotates?.() === true && otherSignInOfSameSubscription(from, to) && ownPlan(from) && ownPlan(to);
+
   const usable = (engines: TakeoverEngine[], current: TakeoverEngine, selection: ModelSelection, scope: TakeoverScope | "pool", approval?: ApprovalMode): boolean => {
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
     if (!engine || !readyToRun(engine, deps.context) || deps.blockedUntil(engine.instanceId, selection.model) !== null || modelHeld(selection) !== null) return false;
@@ -204,7 +207,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
       if (signedOutHeld(engine.instanceId) || outageHeld(engine.instanceId)) return false;
       // Another sign-in to the same plan carries a limit only when the person agreed to rotate accounts; it may stand in for one signed out, and a pay-per-use key may hand the conversation back to the plan.
       const keyHandsBack = scope === "pool" && billsEachUse(deps.configs()[current.instanceId]);
-      const rotates = scope !== "pool" && scope !== "outage" && deps.rotates?.() === true;
+      const rotates = scope !== "pool" && scope !== "outage" && takeTurns(current, engine);
       if (scope !== "signed-out" && !keyHandsBack && !limitBackupAllowed(current, engine, deps.configs()[engine.instanceId], rotates)) return false;
       // The same rule as switching by hand: a level the other AI has no such mode for needs the person first.
       if (approval && modelSwitchNeedsAsk(approval, current.driverKind, engine.driverKind)) return false;
@@ -236,9 +239,9 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     if ((scope === "model" || scope === "credits") && !crossesZaiPlan(from.model, current.models.default)) {
       add({ instanceId: current.instanceId, model: current.models.default });
     }
-    if (scope !== "signed-out" && scope !== "outage" && deps.rotates?.() && !billsEachUse(deps.configs()[current.instanceId])) {
+    if (scope !== "signed-out" && scope !== "outage") {
       for (const engine of engines) {
-        if (!otherSignInOfSameSubscription(current, engine) || billsEachUse(deps.configs()[engine.instanceId])) continue;
+        if (!takeTurns(current, engine)) continue;
         const same = engine.models.options.some((model) => model.id === from.model);
         add({ ...from, instanceId: engine.instanceId, model: same ? from.model : engine.models.default });
       }
@@ -290,7 +293,11 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
   return {
     backups,
     /** Whether `to` may take over a turn `from`'s usage limit refused, with account rotation as the person set it. */
-    limitBackupAllowed: (from: TakeoverAccount, to: TakeoverAccount): boolean => limitBackupAllowed(from, to, deps.configs()[to.instanceId], deps.rotates?.() === true),
+    limitBackupAllowed(from: TakeoverAccount, to: TakeoverAccount): boolean {
+      const engines = deps.rotates?.() ? deps.engines() : [], find = (id: string) => engines.find((engine) => engine.instanceId === id);
+      const left = find(from.instanceId), next = find(to.instanceId);
+      return limitBackupAllowed(from, to, deps.configs()[to.instanceId], Boolean(left && next && takeTurns(left, next)));
+    },
     canCarry(from: ModelSelection, to: ModelSelection, approval?: ApprovalMode): boolean {
       if (to.instanceId === from.instanceId) return deps.blockedUntil(to.instanceId, to.model) === null && modelHeld(to) === null && !signedOutHeld(to.instanceId) && !outageHeld(to.instanceId);
       const engines = deps.engines(), current = engines.find((engine) => engine.instanceId === from.instanceId);

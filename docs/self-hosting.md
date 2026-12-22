@@ -1822,6 +1822,9 @@ subscription account of the same service, on the same model when that account ha
 it, and only then to your backups. It goes back once the first account's limit
 has reset. A sign-out, an outage and the AI pool do not rotate accounts.
 
+Only accounts on a plan of your own take turns. A custom endpoint, a pay-per-use
+API key and an AI that belongs to your company never do, in either direction.
+
 In `config.json` it is `accountRotation`: `{ "enabled": true, "accepted": 1 }`.
 `accepted` is the version of the warning you agreed to; without it, nothing
 rotates. When a new version of Seira changes the warning, rotation stays off

@@ -570,8 +570,9 @@ it("sends a signed-out AI's turns only to the backups a turn its AI never starte
 });
 
 describe("rotating accounts of one service", () => {
-  const TWO = engine("claude-two", "claudeAgent", ["claude-sonnet-5", "claude-opus-5-5"]), THREE = engine("claude-three", "claudeAgent", ["claude-haiku-5-5"]);
-  const own = on("claude", "claude-opus-5-5"), engines = () => [CLAUDE, CODEX, TWO, THREE], chosen = () => [on("codex", "gpt-6")];
+  const plan = { access: "subscription" } as const, MAIN = { ...CLAUDE, ...plan };
+  const TWO = engine("claude-two", "claudeAgent", ["claude-sonnet-5", "claude-opus-5-5"], plan), THREE = engine("claude-three", "claudeAgent", ["claude-haiku-5-5"], plan);
+  const own = on("claude", "claude-opus-5-5"), engines = () => [MAIN, CODEX, TWO, THREE], chosen = () => [on("codex", "gpt-6")];
 
   it("moves a limited conversation to the other accounts first, on the same model where they offer it", () => {
     const { instance } = takeover({ engines, chosen, rotates: () => true });
@@ -599,6 +600,24 @@ describe("rotating accounts of one service", () => {
     const out = takeover({ engines, chosen, configs, rotates: () => true }).instance;
     out.noteSignedOut("claude-two");
     expect(out.backups("kai", own)).toEqual(chosen());
+  });
+});
+
+describe("rotating accounts keeps to the person's own plans", () => {
+  const plan = { access: "subscription" } as const, MAIN = { ...CLAUDE, ...plan };
+  it.each([
+    ["a custom endpoint", { access: "custom" }, undefined],
+    ["an account with a stored key", { ...plan, snapshot: { state: "available", authenticated: true, billing: "metered" } }, undefined],
+    ["an AI of the company", plan, "claude-other"],
+  ] as const)("never moves a conversation to or from %s", (_what, extra, company) => {
+    const OTHER = engine("claude-other", "claudeAgent", ["claude-opus-5-5"], extra), chosen = () => [on("codex", "gpt-6")];
+    const { instance } = takeover({ engines: () => [MAIN, CODEX, OTHER], chosen, rotates: () => true, context: { company: (id) => id === company } });
+    for (const [from, to] of [[MAIN, OTHER], [OTHER, MAIN]] as const) {
+      expect(instance.backups("kai", on(from.instanceId, "claude-opus-5-5"))).toEqual(chosen());
+      expect(instance.limitBackupAllowed(from, to)).toBe(false);
+    }
+    const asked = takeover({ engines: () => [MAIN, CODEX, OTHER], chosen: () => [on("claude-other", "claude-opus-5-5")], rotates: () => true, context: { company: (id) => id === company } });
+    expect(asked.instance.backups("kai", on("claude", "claude-opus-5-5")), "as while rotation is off").toEqual([]);
   });
 });
 

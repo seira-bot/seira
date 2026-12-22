@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { api, useStore, type ConfigStatus } from "@/state/store";
-import { billsEachUse } from "@/lib/ai-pool";
+import { takesTurns } from "@/lib/engine-rail";
 import { t } from "@/lib/i18n";
 import { otherSignInOfSameSubscription, ROTATION_WARNING, rotatesAccounts } from "../../shared/limit-backup";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -15,7 +15,7 @@ export function AccountRotationSettings() {
   const [error, setError] = useState("");
   const switchRef = useRef<HTMLButtonElement>(null);
   const on = rotatesAccounts(state.config?.accountRotation);
-  const plans = state.instances.filter((instance) => !instance.policy && instance.snapshot.authenticated !== false && !billsEachUse(instance));
+  const plans = state.instances.filter((instance) => !instance.policy && instance.snapshot.state === "available" && instance.snapshot.authenticated !== false && takesTurns(instance));
   const rotating = plans.filter((instance) => plans.some((other) => otherSignInOfSameSubscription(instance, other)));
   const save = async (enabled: boolean) => {
     setSaving(true);
