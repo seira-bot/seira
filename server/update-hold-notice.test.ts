@@ -77,6 +77,20 @@ describe("the notice for an update that holds bots", () => {
     expect(tell).toHaveBeenCalledTimes(2);
   });
 
+  it("is not told again when the update of a told hold can't be read for a time", () => {
+    const { state, tell, make } = notice();
+    const checked = make();
+    state.now = START + UPDATE_HOLD_NOTICE_MS + 1;
+    checked(true);
+    state.held = { id: "unreadable", since: null };
+    checked(true);
+    state.now += UPDATE_HOLD_NOTICE_MS + 1;
+    checked(true);
+    state.held = { id: "req-0001", since: START };
+    checked(true);
+    expect(tell).toHaveBeenCalledTimes(1);
+  });
+
   it("is told once for each start when its file can't be written, and never breaks the refusal", () => {
     const { state, tell, make } = notice(join(dir, "missing", "\0", "notice.json"));
     vi.spyOn(console, "warn").mockImplementation(() => {});
