@@ -92,7 +92,7 @@ function departmentsOf<T extends { name: string; section?: string }>(members: re
 }
 
 /** Each department tag in the line, the longest department name first; a member name at least as long wins the at-sign. */
-function departmentTags<T>(text: string, departments: readonly RoomDepartment<T>[], memberNames: readonly string[]): { at: number; department: RoomDepartment<T> }[] {
+export function departmentTags<T>(text: string, departments: readonly RoomDepartment<T>[], memberNames: readonly string[]): { at: number; department: RoomDepartment<T> }[] {
   const longestFirst = [...departments].sort((a, b) => b.name.length - a.name.length);
   const tags: { at: number; department: RoomDepartment<T> }[] = [];
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {

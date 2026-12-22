@@ -139,7 +139,7 @@ export function ThreadRefText({ text, peers, everyone = false }: {
   const { threads, currentBotId } = useThreadRefs();
   const spans = useMemo(() => splitThreadRefsForDisplay(text, threads, currentBotId), [text, threads, currentBotId]);
   const plain = (run: string, key: number) =>
-    peers ? <MentionText key={key} text={run} peers={peers} everyone={everyone} /> : <Fragment key={key}>{run}</Fragment>;
+    peers ? <MentionText key={key} text={run} peers={peers} everyone={everyone} showGroupChips={everyone === "room"} /> : <Fragment key={key}>{run}</Fragment>;
   if (!spans.some((span) => span.ref)) return plain(text, 0);
   return (
     <>

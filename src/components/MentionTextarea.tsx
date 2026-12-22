@@ -1,6 +1,8 @@
 import { cn } from "@/lib/cn";
 import { useCallback, useLayoutEffect, useRef, type RefObject, type TextareaHTMLAttributes } from "react";
 import { type EveryoneTags, type MentionPeer } from "@/lib/mentions";
+import { resolveMentionGroupChips, type GroupMentionPeer } from "@/lib/mention-groups";
+import { MentionGroupChipList } from "./MentionGroupChip";
 import { MentionText } from "./MentionText";
 
 export const TEXT_LAYOUT = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-feature-settings", "font-variation-settings",
@@ -46,10 +48,14 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
     if (inputRef.current) observer.observe(inputRef.current);
     return () => observer.disconnect();
   }, [inputRef, resize, sync]);
+  const groupChips = everyone === "room"
+    ? resolveMentionGroupChips(String(props.value ?? ""), peers as readonly GroupMentionPeer[], everyone)
+    : [];
   return <div className={cn("mention-editor relative min-w-0 flex-1 self-center", wrapperClassName)}>
     <div ref={mirrorRef} dir={props.dir} aria-hidden="true" className="mention-editor-mirror pointer-events-none absolute inset-0 overflow-hidden">
       <MentionText text={String(props.value ?? "")} peers={peers} everyone={everyone} />{"\n"}
     </div>
     <textarea {...props} ref={inputRef} onScroll={(event) => { sync(); props.onScroll?.(event); }} />
+    {groupChips.length > 0 && <div className="mt-1"><MentionGroupChipList chips={groupChips} /></div>}
   </div>;
 }

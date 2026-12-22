@@ -72,7 +72,7 @@ describe("the line a person reads", () => {
       .toEqual({ problem: "mail is connected, but its tool search reported an error itself. This is not a connection problem. The tool's own message is in the step output." });
     expect(mcpToolProblem("mcp__mail__search", false, "Thread not found", servers, undefined, { boxed: false })?.problem).toContain("its tool search reported");
     expect(mcpToolProblem("mcp__mail__search", false, "Thread not found", servers, undefined, { boxed: true }).problem)
-      .toBe("mail is connected, but its tool search reported an error itself. It ran in the bot's box, with the box's own working folder and files. This is not a connection problem. The tool's own message is in the step output.");
+      .toBe("mail is connected, but its tool search reported an error itself. This is not a connection problem. It ran in the bot's box, where files outside the bot's folders can be missing. If the tool opens such a file, add its folder in the bot's settings, under Other folders. The tool's own message is in the step output.");
   });
 
   it.each([

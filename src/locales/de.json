@@ -405,7 +405,7 @@
   "server.mcp.problem.timeout": "{name} hat nicht rechtzeitig geantwortet. Versuch es gleich noch einmal. Passiert das öfter, teste ihn unter Apps → MCP-Server.",
   "server.mcp.problem.cantConnect": "Keine Verbindung zu {name}. Teste ihn unter Apps → MCP-Server, um zu sehen, warum.",
   "server.mcp.problem.toolError": "{name} ist verbunden, aber sein Tool {tool} hat selbst einen Fehler gemeldet. Das ist kein Verbindungsproblem. Die eigene Meldung des Tools steht in der Ausgabe des Schritts.",
-  "server.mcp.problem.toolErrorBox": "{name} ist verbunden, aber sein Tool {tool} hat selbst einen Fehler gemeldet. Es lief in der Box des Bots, mit deren eigenem Arbeitsordner und eigenen Dateien. Das ist kein Verbindungsproblem. Die eigene Meldung des Tools steht in der Ausgabe des Schritts.",
+  "server.mcp.problem.toolErrorBox": "{name} ist verbunden, aber sein Tool {tool} hat selbst einen Fehler gemeldet. Das ist kein Verbindungsproblem. Es lief in der Box des Bots, in der Dateien außerhalb der Ordner des Bots fehlen können. Wenn das Tool eine solche Datei öffnet, füge ihren Ordner in den Einstellungen des Bots unter „Other folders“ hinzu. Die eigene Meldung des Tools steht in der Ausgabe des Schritts.",
   "server.mcp.reconnect.many": "Die MCP-Server {names} haben sich nicht verbunden, daher waren ihre Tools diesmal nicht verfügbar. Bei deiner nächsten Nachricht verbinden sie sich wieder.",
   "server.bots.nameClash": "{person} ist hier auch eine Person, daher erreicht „@{name}“ {person} und nicht diesen Bot. Benenne den Bot um, damit man beide auseinanderhält.",
   "star.title": "Gefällt dir {app}?",
