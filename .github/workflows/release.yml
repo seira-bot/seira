@@ -292,6 +292,20 @@ jobs:
       windows_done: ${{ steps.draft.outputs.windows_done }}
       macos_done: ${{ steps.draft.outputs.macos_done }}
     steps:
+      # The script comes from the workflow commit. The two other files are data: it reads the What's new entry of the version from them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release-notes.mjs
+            src/lib/release-notes.ts
+            src/locales/en.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Create the draft release when it does not exist, and list the platforms that are done
         id: draft
         shell: bash
@@ -306,7 +320,10 @@ jobs:
           }
           release=$(find_release)
           if [ -z "$release" ]; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Seira $TAG" --generate-notes
+            # GitHub puts its list of merged pull requests below these notes. Notes that cannot be written do not stop a release.
+            notes="$RUNNER_TEMP/release-notes.md"
+            node scripts/release-notes.mjs --version "$VERSION" > "$notes" || { : > "$notes"; echo "::warning::The release page has no curated notes. Add them by hand (docs/releasing.md)."; }
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Seira $TAG" --notes-file "$notes" --generate-notes
             # The GitHub release list can show a new draft some seconds after the create command returns.
             for _ in $(seq 1 12); do
               release=$(find_release)

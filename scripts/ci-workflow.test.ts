@@ -2527,7 +2527,9 @@ describe("Release workflow", () => {
   const jobs = Object.entries(release.jobs);
   const WRITE_JOBS = ["blockers", "tag", "draft", "flatpak", "linux-attach", "windows", "macos", "publish"];
   const holdsPower = ([id, job]: [string, Job]) => id !== "flatpak" && job.steps !== undefined && (job.environment !== undefined && job.environment !== "release-approval" || (typeof job.permissions === "object" && Object.values(job.permissions).includes("write")));
-  const TRUSTED_SCRIPT = /^node (?:"\$GITHUB_WORKSPACE\/)?scripts\/release-(?:assets|blockers|preflight)\.mjs"?(?: |$)/;
+  const TRUSTED_SCRIPT = /^node (?:"\$GITHUB_WORKSPACE\/)?scripts\/release-(?:assets|blockers|notes|preflight)\.mjs"?(?: |$)/;
+  /** Files that a script reads as text. No job may run them. */
+  const NOTES_DATA = "src/lib/release-notes.ts\nsrc/locales/en.json\n";
 
   it("starts only from a push to main that changes package.json, a schedule on main, or by hand", () => {
     expect(Object.keys(release.on).sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
@@ -2600,7 +2602,7 @@ describe("Release workflow", () => {
         const where = `job ${id} step ${step.name ?? step.uses}`;
         if (step.uses?.startsWith("actions/checkout@")) {
           expect(step.with?.ref, where).toBe("${{ github.sha }}");
-          expect(String(step.with?.["sparse-checkout"] ?? ""), where).toMatch(/^(?:scripts\/release-[a-z]+\.mjs\n?)+$/);
+          expect(String(step.with?.["sparse-checkout"] ?? "").replace(id === "draft" ? NOTES_DATA : "\0", ""), where).toMatch(/^(?:scripts\/release-[a-z]+\.mjs\n?)+$/);
         }
         for (const line of (step.run ?? "").split("\n").map((each) => each.trim()).filter((each) => /(?:^|\s)(?:node|pnpm|npm|bun|bash|sh|python3?) /.test(each) && !/^(?:#|echo|\[|if |elif |\{)/.test(each))) {
           if (line.startsWith("node ")) expect(line, where).toMatch(TRUSTED_SCRIPT);
@@ -2608,6 +2610,12 @@ describe("Release workflow", () => {
         }
       }
     }
+  });
+
+  it("puts the What's new text of the version above the list that GitHub generates", () => {
+    const run = runs(release.jobs.draft!).join("\n");
+    expect(run).toContain('node scripts/release-notes.mjs --version "$VERSION" > "$notes"');
+    expect(run).toMatch(/gh release create "\$TAG" .*--draft .*--notes-file "\$notes" --generate-notes/);
   });
 
   it("builds the packages in jobs that hold no write token and no secret", () => {
@@ -2717,7 +2725,7 @@ describe("Release workflow", () => {
       const out = join(dir, "out");
       const result = spawnSync("bash", ["-c", draftRun!], {
         encoding: "utf8",
-        env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, "sum"), GH_TOKEN: "x", TAG: "v1.2.3", VERSION: "1.2.3" },
+        env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, "sum"), RUNNER_TEMP: dir, GH_TOKEN: "x", TAG: "v1.2.3", VERSION: "1.2.3" },
       });
       const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
       const written = existsSync(out) ? readFileSync(out, "utf8") : "";
@@ -2732,6 +2740,7 @@ describe("Release workflow", () => {
       expect(creates(result.calls)).toBe(1);
       expect(result.calls).toContain("api repos/o/r/releases/42/assets?per_page=100 --jq .[] | select(.state == \"uploaded\") | .name");
       expect(result.written).toContain("linux_done=false");
+      expect(result.output, "a version with no notes still gets its draft").toContain("::warning::The release page has no curated notes.");
     });
 
     it("stops with a clear message when the new draft never shows in the list", () => {

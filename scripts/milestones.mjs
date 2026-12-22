@@ -197,7 +197,7 @@ export function releaseIssueBody(title, changes) {
     `Every change in milestone ${title} is done. Open the \`Release ${title}\` pull request (docs/releasing.md, step 1):`,
     "",
     `- set \`version\` in package.json to ${title.slice(1)} and run \`node scripts/record-data-format.mjs\`;`,
-    "- add the newest entry to `RELEASE_NOTES` in src/lib/release-notes.ts, with its strings in en.json and pt-br.json, and update src/lib/release-notes.test.ts;",
+    "- add the newest entry to `RELEASE_NOTES` in src/lib/release-notes.ts, with its strings in en.json and pt-br.json, and follow the rules in docs/releasing.md, \"Release notes\";",
     `- title the pull request \`Release ${title}\` and write \`Closes #<this issue>\` in its body.`,
     "",
     "A maintainer must merge the release pull request. The Release workflow then publishes the release.",

@@ -233,8 +233,8 @@ never runs on a pull request.
   the script exits with 2 and the release stops.
 - Each job that writes mints its own App token in the `release` environment.
   A job with write access runs only the scripts `release-assets.mjs`,
-  `release-blockers.mjs`, and `release-preflight.mjs`, taken from the workflow
-  commit. It never runs code from the commit that it releases.
+  `release-blockers.mjs`, `release-notes.mjs`, and `release-preflight.mjs`, taken
+  from the workflow commit. It never runs code from the commit that it releases.
 - The `flatpak` job is the only job that reads the `flatpak` environment. It
   signs and uploads the Flatpak repository.
 - `package-windows.yml` and `package-macos.yml` have a `workflow_call` trigger

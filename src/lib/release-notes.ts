@@ -2,48 +2,50 @@ import { Search, Keyboard, Fingerprint, LifeBuoy, Landmark, LayoutGrid, FileText
 import type { LocaleKey } from "@/locales";
 import { RELEASES_URL } from "@/lib/app-links";
 
-export type ReleaseNoteItem = { id: string; icon: LucideIcon };
+/** The section of the GitHub release and the docs changelog that lists the item (docs/releasing.md, "Release notes"). */
+export type ReleaseNoteKind = "new" | "improved" | "fixed" | "security";
+export type ReleaseNoteItem = { id: string; icon: LucideIcon; kind?: ReleaseNoteKind };
 export type ReleaseNote = { version: string; items: readonly ReleaseNoteItem[] };
 export type VersionRecord = { first: string; last: string; before: string | null };
 export type ReleaseNotesView = { version: string; from: string | null; items: ReleaseNoteItem[] };
 
-/** Newest first. A version with no entry here shows no popup. */
+/** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   { version: "0.1.229", items: [
-    { id: "antigravitySignInAgain", icon: KeyRound },
-    { id: "listFirst", icon: Gauge },
+    { id: "antigravitySignInAgain", icon: KeyRound, kind: "fixed" },
+    { id: "listFirst", icon: Gauge, kind: "improved" },
   ] },
   { version: "0.1.228", items: [
-    { id: "roomThreadReply", icon: MessagesSquare },
-    { id: "roomThreadSummaries", icon: ListChecks },
-    { id: "panelPhoneSheet", icon: Phone },
-    { id: "panelThreadKeys", icon: Keyboard },
+    { id: "roomThreadReply", icon: MessagesSquare, kind: "new" },
+    { id: "roomThreadSummaries", icon: ListChecks, kind: "new" },
+    { id: "panelPhoneSheet", icon: Phone, kind: "improved" },
+    { id: "panelThreadKeys", icon: Keyboard, kind: "new" },
   ] },
   { version: "0.1.227", items: [
-    { id: "trustedUsers", icon: ShieldCheck },
-    { id: "linkedServersList", icon: Server },
-    { id: "panelNarrow", icon: LayoutGrid },
+    { id: "trustedUsers", icon: ShieldCheck, kind: "new" },
+    { id: "linkedServersList", icon: Server, kind: "new" },
+    { id: "panelNarrow", icon: LayoutGrid, kind: "improved" },
   ] },
   { version: "0.1.226", items: [
-    { id: "panelThreadActions", icon: ListChecks },
-    { id: "panelActivity", icon: Activity },
-    { id: "roomThreadPanel", icon: MessagesSquare },
+    { id: "panelThreadActions", icon: ListChecks, kind: "new" },
+    { id: "panelActivity", icon: Activity, kind: "new" },
+    { id: "roomThreadPanel", icon: MessagesSquare, kind: "new" },
   ] },
   { version: "0.1.225", items: [
-    { id: "estatesDrafts", icon: Landmark },
-    { id: "panelChat", icon: MessagesSquare },
+    { id: "estatesDrafts", icon: Landmark, kind: "new" },
+    { id: "panelChat", icon: MessagesSquare, kind: "improved" },
   ] },
   { version: "0.1.224", items: [
-    { id: "nextMessage", icon: Sparkles },
-    { id: "panelOnePane", icon: LayoutGrid },
-    { id: "estates", icon: Landmark },
+    { id: "nextMessage", icon: Sparkles, kind: "new" },
+    { id: "panelOnePane", icon: LayoutGrid, kind: "improved" },
+    { id: "estates", icon: Landmark, kind: "improved" },
   ] },
   { version: "0.1.223", items: [
-    { id: "departmentMention", icon: AtSign },
-    { id: "botStorage", icon: HardDrive },
-    { id: "singleThreadList", icon: LayoutGrid },
-    { id: "apiKeyUsage", icon: Gauge },
-    { id: "panelSections", icon: Inbox },
+    { id: "departmentMention", icon: AtSign, kind: "new" },
+    { id: "botStorage", icon: HardDrive, kind: "new" },
+    { id: "singleThreadList", icon: LayoutGrid, kind: "fixed" },
+    { id: "apiKeyUsage", icon: Gauge, kind: "fixed" },
+    { id: "panelSections", icon: Inbox, kind: "improved" },
   ] },
   { version: "0.1.222", items: [
     { id: "viewSwitchMenu", icon: LayoutGrid },
