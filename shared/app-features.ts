@@ -81,7 +81,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "panel-thread-keys",
     name: "Thread list keys in Panel",
     place: "Panel view, the thread list next to the sidebar. The switch is in Keyboard Shortcuts (Ctrl or Cmd + /), under Single-key shortcuts",
-    does: "One Tab stop: ↑/↓, Home and End move between threads, Enter opens. N starts a thread while the list has focus, / jumps to Search threads. The switch turns N, / and ? off.",
+    does: "One Tab stop, in Activity too: ↑/↓, Home and End move between threads, Enter opens. In a thread list, N starts a thread while the list has focus and / jumps to Search threads. The switch turns N, / and ? off.",
     releaseNotes: ["panelThreadKeys"],
   },
   {
