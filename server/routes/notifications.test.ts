@@ -101,6 +101,14 @@ describe("notification routes", () => {
     expect(notificationListedFor()(auth)(botLine)).toBe(true);
   });
 
+  it("lists a line for the admins to an admin alone, so a member can neither read it nor mark it read", () => {
+    const line = { ...sample, id: "held", kind: "incident", adminOnly: true } as NotificationLogEntry;
+    const as = (scopes: RequestAuth["scopes"]) => notificationListedFor()({ kind: "session", scopes, session: {} } as unknown as RequestAuth);
+    expect(as(["admin", "client"])(line)).toBe(true);
+    expect(as(["client"])(line)).toBe(false);
+    expect(as(["client"])({ ...line, adminOnly: undefined })).toBe(true);
+  });
+
   it("on a team, reads each entry as one person read it, marks it for them alone and tells only their streams", () => {
     const team = { ...sample, threadId: "team-t" };
     for (const id of ["a0", "a1", "a2"]) insertNotificationLog({ ...team, id });

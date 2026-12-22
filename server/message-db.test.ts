@@ -649,6 +649,9 @@ describe("notification_log", () => {
     const tagged = logNotification({ kind: "mention", botId: "bot-1", botName: "Scout", threadId: "thread-1", title: "Ada mentioned you", body: "@Bob look", forPerson: "p_bobbobbobbobbobbobbobb" });
     expect(recentNotificationLog()).toEqual([tagged, expect.objectContaining({ id: "before" })]);
     expect(recentNotificationLog()[1]).not.toHaveProperty("forPerson");
+    const admins = logNotification({ kind: "incident", botId: "bot-1", botName: "Scout", threadId: "thread-1", title: "Held", body: "Check" }, { adminOnly: true });
+    expect(admins).toMatchObject({ adminOnly: true });
+    expect(recentNotificationLog().map((row) => row.adminOnly)).toEqual(expect.arrayContaining([true, undefined]));
   });
 
   it("forgets a thread's notifications when the thread is deleted", () => {

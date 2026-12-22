@@ -1584,6 +1584,8 @@ describe("an update that stays uncertain", () => {
     expect((await one.status()).run).toMatchObject({ outcome: "uncertain" });
     return { box, one, now };
   }
+  /** Real time for a row on its way to the disk. */
+  const written = () => new Promise((done) => setTimeout(done, 300));
   const settle = async () => {
     for (let turn = 0; turn < 20; turn++) await new Promise((done) => setImmediate(done));
   };
@@ -1624,12 +1626,48 @@ describe("an update that stays uncertain", () => {
     expect(actions(box)).toEqual([]);
   });
 
+  it("does not take a broken file in the request slot for the request, which the host took long ago", async () => {
+    const { box, one } = await uncertain({ report: false });
+    writeFileSync(box.request, "");
+    await pass(3 * TICK);
+    await written();
+    expect(one.handoff()).toBe(true);
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+  });
+
+  it("does not end on an old idle answer: it asks again", async () => {
+    const { box, one, now } = await uncertain();
+    await pass(CONFIRM_AFTER_MS + TICK);
+    const first = answerProbe(box, Date.now());
+    const later = Date.now() + CONFIRM_GAP_MS;
+    vi.clearAllTimers();
+    vi.setSystemTime(later);
+    updater(box, { now, version: "0.1.151" });
+    await settle();
+    await pass(TICK);
+    await written();
+    expect(one.handoff()).toBe(true);
+    expect(readFileSync(box.request, "utf8").split("\n")[0]).not.toBe(first);
+  });
+
+  it("asks nothing while a recovery record is unresolved", async () => {
+    const { box, now } = await uncertain();
+    vi.clearAllTimers();
+    vi.setSystemTime(LATE);
+    updater(box, { now, version: "0.1.151", lifecycle: createServerLifecycle({ moving: () => false, updating: () => false, recovery: () => true }) });
+    await settle();
+    await pass(CONFIRM_AFTER_MS + 2 * TICK);
+    expect(existsSync(box.request)).toBe(false);
+  });
+
   it("does not end on an idle answer when a new run was reported after the question", async () => {
     const { box, one } = await uncertain();
     await pass(CONFIRM_AFTER_MS + TICK);
     answerProbe(box, Date.now());
     box.finish(`run=5\nstate=running\nat=${Math.floor(Date.now() / 1000) + 2}\nran=1\n`);
     await pass(2 * TICK);
+    await written();
+    expect(actions(box)).toEqual([]);
     expect(one.handoff()).toBe(true);
     expect(readPendingFile(box)).not.toHaveProperty("ended");
   });
@@ -1669,6 +1707,14 @@ describe("a close of a cut-off host run that the runner did not answer", () => {
     ]);
   });
 
+  it("stays open when the later run only says that another update held the lock", async () => {
+    const box = await cutOff();
+    box.finish("run=900\nstate=done\nresult=busy\nat=1800000020\nran=1800000010\n");
+    const one = updater(box, { now: () => NOW + 60_000 });
+    expect((await one.status()).run).toMatchObject({ outcome: "uncertain" });
+    expect(one.handoff()).toBe(true);
+  });
+
   it("ends with the outcome of that run when the host reports it after all", async () => {
     const box = await cutOff();
     const run = Number(/^run=(\d+)/m.exec(readFileSync(join(box.dir, "status", "last"), "utf8"))![1]);
@@ -1680,14 +1726,14 @@ describe("a close of a cut-off host run that the runner did not answer", () => {
 });
 
 describe("the update that holds turns", () => {
-  it("is named, with its start, for a request and for a host run, and is null when nothing holds or the state can't be read", async () => {
+  it("is named, with its start, for a request and for a host run, is null when nothing holds, and has no start when the state can't be read", async () => {
     const box = host();
     expect(updater(box).holding()).toBeNull();
     await updater(box).request(admin, { id: "req-0001" });
     took(box);
     expect(updater(box, { now: () => NOW + 1000 }).holding()).toEqual({ id: "req-0001", since: NOW });
     writeFileSync(pendingFile(box), "not json");
-    expect(updater(box).holding()).toBeNull();
+    expect(updater(box).holding()).toEqual({ id: "unreadable", since: null });
     const run = updater(host({ last: "run=7\nstate=running\nat=1799999000\nran=1799999000\n" })).holding();
     expect(run).toEqual({ id: "host-run-7-1799999000", since: 1_799_999_000_000 });
   });

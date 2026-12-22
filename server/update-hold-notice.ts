@@ -21,15 +21,19 @@ function toldFrom(file: string): string | null {
  * when the file can't be written, once for each start. */
 export function createUpdateHoldNotice(options: {
   file: string;
-  holding(): { id: string; since: number } | null;
+  /** `since` is null when the start is not known: it then counts from the first turn refused. */
+  holding(): { id: string; since: number | null } | null;
   tell(): void;
   now?: () => number;
 }): () => void {
   const now = options.now ?? Date.now;
   let told = toldFrom(options.file);
+  let first: { id: string; at: number } | null = null;
   return () => {
     const held = options.holding();
-    if (!held || held.id === told || now() - held.since <= UPDATE_HOLD_NOTICE_MS) return;
+    if (!held || held.id === told) return;
+    if (first?.id !== held.id) first = { id: held.id, at: now() };
+    if (now() - (held.since ?? first.at) <= UPDATE_HOLD_NOTICE_MS) return;
     told = held.id;
     try {
       writeFileAtomic(options.file, JSON.stringify({ id: held.id }), { mode: 0o600 });

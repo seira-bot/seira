@@ -13,7 +13,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function notice(file = join(dir, "notice.json")) {
-  const state = { now: START, held: { id: "req-0001", since: START } as { id: string; since: number } | null };
+  const state = { now: START, held: { id: "req-0001", since: START } as { id: string; since: number | null } | null };
   const tell = vi.fn();
   const make = () => createUpdateHoldNotice({ file, holding: () => state.held, tell, now: () => state.now });
   return { state, tell, make };
@@ -42,6 +42,19 @@ describe("the notice for an update that holds bots", () => {
     state.held = null;
     make()();
     expect(tell).not.toHaveBeenCalled();
+  });
+
+  it("counts from the first refusal when the start is not known", () => {
+    const { state, tell, make } = notice();
+    state.held = { id: "unreadable", since: null };
+    const refused = make();
+    refused();
+    state.now += UPDATE_HOLD_NOTICE_MS;
+    refused();
+    expect(tell).not.toHaveBeenCalled();
+    state.now += 1;
+    refused();
+    expect(tell).toHaveBeenCalledTimes(1);
   });
 
   it("is told once for each start when its file can't be written, and never breaks the refusal", () => {

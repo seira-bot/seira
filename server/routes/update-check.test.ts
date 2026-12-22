@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
@@ -7,7 +10,7 @@ import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import type { ServerUpdater } from "../server-update.ts";
 import type { UpdateCheck } from "../update-check.ts";
 import { dispatchRoutes } from "./table.ts";
-import { createUpdateCheckRoutes } from "./update-check.ts";
+import { createUpdateCheckRoutes, updateRouteDeps } from "./update-check.ts";
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -112,5 +115,29 @@ describe("update check route", () => {
       expect((await post({ cleanup: invalid })).status).toBe(400);
     }
     expect(bodies).toEqual([{ id: "req-0001", interrupt: true }, { cleanup, interrupt: true }]);
+  });
+});
+
+describe("a turn that an update refuses", () => {
+  it("tells the admins once when the update has held turns for a long time", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-update-held-"));
+    vi.stubEnv("SEIRA_SERVER_UPDATE_DIR", join(dataDir, "host"));
+    try {
+      const tellHeld = vi.fn();
+      const at = Date.now() - 60 * 60_000;
+      writeFileSync(join(dataDir, "server-update.json"), JSON.stringify({ at, baseline: 0, from: "0.1.150", id: "req-0001", takenAt: at }));
+      const deps = updateRouteDeps({
+        desktopManaged: false, managed: false, dataDir, activeTurns: () => 0, actor: () => ({ kind: "loopback" }), tellHeld,
+        lifecycle: { hold: async () => null, exclusive: (work) => work() },
+      });
+      expect(deps.server.handoff()).toBe(true);
+      expect(tellHeld).not.toHaveBeenCalled();
+      deps.turnRefused();
+      deps.turnRefused();
+      expect(tellHeld).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

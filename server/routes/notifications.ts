@@ -38,7 +38,7 @@ export function notificationListedFor(shown: (auth: RequestAuth) => (threadId: s
     const botSeen = botShown(auth);
     const admin = ownerOrAdmin(auth);
     const person = reader(auth);
-    const listed = (entry: NotificationLogEntry) => (entry.kind !== "spend" || admin) && (entry.threadId ? seen(entry.threadId) : !entry.botId || botSeen(entry.botId)) && reaches(auth, entry);
+    const listed = (entry: NotificationLogEntry) => ((entry.kind !== "spend" && !entry.adminOnly) || admin) && (entry.threadId ? seen(entry.threadId) : !entry.botId || botSeen(entry.botId)) && reaches(auth, entry);
     return person === null ? listed : Object.assign(listed, { reader: person });
   };
 }

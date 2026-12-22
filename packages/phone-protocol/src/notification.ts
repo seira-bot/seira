@@ -71,4 +71,6 @@ export interface NotificationLogEntry extends Notification {
   id: string;
   at: number;
   read: boolean;
+  /** Listed for the owner and admins only. */
+  adminOnly?: true;
 }

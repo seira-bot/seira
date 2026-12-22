@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import type { ServerUpdateBackup, ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRequest, ServerUpdateRun, ServerUpdateStatus, ServerUpdateStorage } from "../shared/server-update.ts";
 import { adminActionRecordedStrictly, recordAdminAction, type AdminActor } from "./admin-activity.ts";
-import { writeFileDurably } from "./atomic.ts";
+import { writeFileAtomic, writeFileDurably } from "./atomic.ts";
 import { LIFECYCLE_HOLD_TEXT, turnCount, type ServerLifecycle } from "./server-lifecycle.ts";
 import { isNewerVersion, updateCommand, type InstallKind, type UpdateCheck } from "./update-check.ts";
 
@@ -337,7 +337,8 @@ export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boo
   if (pending.id && receipt && receipt.op === pending.id && receipt.state === "rejected") return { by: "rejected", to: version, outcome: "not-changed", reason: "refused" };
   if (waiting || !last || last.state !== "done" || !reportsOn(pending, last)) return null;
   // A later run says that the host is free again, not how the run of this record ended.
-  if (ofHostRun(pending) && last.run !== pending.baseline) return { by: "host", to: version, outcome: "unconfirmed" };
+  // A run that ended as busy says the opposite: another update held the lock.
+  if (ofHostRun(pending) && last.run !== pending.baseline) return last.result === "busy" ? null : { by: "host", to: version, outcome: "unconfirmed" };
   return {
     by: "host", to: version, ...(last.version ? { target: last.version } : {}), ...(last.detail ? { detail: last.detail } : {}),
     ...outcomeOf(last.result, pending.from, version),
@@ -471,8 +472,9 @@ export interface ServerUpdater {
   updating(): Promise<boolean>;
   /** The same answer, for new bot turns, which wait while it is true. It never throws: a state that can't be read holds turns. */
   handoff(): boolean;
-  /** The update that holds new bot turns now, and since when. Null when none does, or when the state can't be read. */
-  holding(): { id: string; since: number } | null;
+  /** The update that holds new bot turns now, and since when. Null when none does. `since` is null when the state can't be
+   * read, which holds turns too. */
+  holding(): { id: string; since: number | null } | null;
 }
 
 /** Whether a file, or a link, is there. Throws when that can't be told. */
@@ -547,7 +549,9 @@ export function createServerUpdater(options: {
     const limit = runLimitOf(readHostFacts(options.dir).runner);
     // A file in the request slot that names the probe's id is the probe, never this update's request.
     const probing = pending.probe !== undefined && requestFile !== null && readText(requestFile)?.split("\n")[0] === pending.probe.id;
-    const waiting = requestFile !== null && !probing && present(requestFile);
+    // Once the request file was found gone, no file in the slot is this request, whatever it holds.
+    const inSlot = () => requestFile !== null && !probing && pending.takenAt === undefined && present(requestFile);
+    const waiting = inSlot();
     let current = pending;
     // A run the host reports while the request file is still there took another request: the request's run comes after it.
     if (waiting && last && last.run > current.baseline) current = save({ ...current, baseline: last.run });
@@ -558,7 +562,7 @@ export function createServerUpdater(options: {
       if (withdrawRequest(requestFile!, current.id)) return save({ ...current, ended: { at: now(), by: "withdrawn", outcome: "not-started" } });
       if (current.id) current = save({ ...current, takenAt: now() });
     }
-    if (!current.uncertain && uncertainOf(current, last, requestFile !== null && !probing && present(requestFile), limit, now())) current = save({ ...current, uncertain: { at: now() } });
+    if (!current.uncertain && uncertainOf(current, last, inSlot(), limit, now())) current = save({ ...current, uncertain: { at: now() } });
     return current;
   }
 
@@ -685,14 +689,14 @@ export function createServerUpdater(options: {
     }
   }
 
-  function holding(): { id: string; since: number } | null {
+  function holding(): { id: string; since: number | null } | null {
     try {
       const pending = readPendingStrictly(options.dataDir);
       if (pending && unsettled(pending)) return { id: activityId(pending), since: ofHostRun(pending) ? pending.takenAt! : pending.at };
       const running = hostRunning();
       return running ? { id: activityId({ at: running.at, baseline: running.run, from: options.version }), since: running.at } : null;
     } catch {
-      return null;
+      return { id: "unreadable", since: null };
     }
   }
 
@@ -789,7 +793,8 @@ export function createServerUpdater(options: {
     if (present(slot)) return null;
     const probe = { id: randomUUID(), at: now() };
     const asked = save({ ...pending, probe });
-    writeFileSync(slot, `${probe.id}\nprobe\n`, { mode: 0o600, flag: "wx" });
+    // Written whole or not at all: the runner reads a cut-off probe as a request for an update.
+    writeFileAtomic(slot, `${probe.id}\nprobe\n`, { mode: 0o600 });
     return asked;
   }
 
@@ -808,6 +813,8 @@ export function createServerUpdater(options: {
       return "unrecorded";
     }
     try {
+      // The host may have reported the end while the row was written: that end stays.
+      if (readPendingStrictly(options.dataDir)?.ended) return null;
       const closed: PendingUpdate = { ...pending };
       delete closed.probe;
       save({ ...closed, ended: { at: now(), by: close.by, outcome: "unconfirmed", ...(close.by === "owner" ? { resolver: close.actor } : { to: options.version }) } });
