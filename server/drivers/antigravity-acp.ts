@@ -269,18 +269,23 @@ export async function prepareAntigravityProfile(input: {
   const skillsDirectory = join(directory, "seira-skills");
   await mkdir(skillsDirectory, { recursive: true, mode: 0o700 });
   if (!(await lstat(skillsDirectory)).isDirectory()) throw new Error("Antigravity staging path must be a real directory.");
-  // Security: a bot in the box can write the profile, so a link there must not lead the server elsewhere.
+  const writeSettings = (folder: string) => writeFileAtomic(
+    join(folder, "settings.json"),
+    `${JSON.stringify({ auth: { type: "oauth-personal" } })}\n`,
+    { mode: 0o600 },
+  );
+  // Security: a bot in the box can write the profile, also while this runs, so a link there must not lead the server
+  // elsewhere. On Linux, where the box is, the settings go through the open folder itself, whatever its name now is.
   for (const path of [directory, acpDirectory]) {
     if (!(await lstat(path)).isDirectory()) throw new Error("The Antigravity profile must be a real directory.");
     if (process.platform === "win32") continue;
     const folder = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    try { await folder.chmod(0o700); } finally { await folder.close(); }
+    try {
+      await folder.chmod(0o700);
+      if (!cli && path === acpDirectory) writeSettings(process.platform === "linux" ? `/proc/self/fd/${folder.fd}` : path);
+    } finally { await folder.close(); }
   }
-  if (!cli) writeFileAtomic(
-    join(acpDirectory, "settings.json"),
-    `${JSON.stringify({ auth: { type: "oauth-personal" } })}\n`,
-    { mode: 0o600 },
-  );
+  if (!cli && process.platform === "win32") writeSettings(acpDirectory);
 
   const executable = process.platform === "win32" ? ownNode().replaceAll("\\", "/") : ownNode();
   if (/\r|\n|\0|%s/u.test(executable) || executable.includes(delimiter)) {

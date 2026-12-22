@@ -1,6 +1,7 @@
 import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -473,6 +474,29 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     for (const name of ["settings.json", "acp_token.json"]) expect(readFileSync(join(elsewhere, name), "utf8")).toBe("the person's own");
     expect(statSync(elsewhere).mode & 0o777).toBe(0o755);
     await expect(prepareAntigravityProfile(input), "signing out clears the link").resolves.toMatchObject({ tokenPath: profile.tokenPath });
+  }, 60_000);
+
+  it.skipIf(process.platform !== "linux")("writes the settings into the folder it checked when a bot swaps it for a link meanwhile", async () => {
+    const fake = fakeRuntime();
+    const runtime = await resolveAntigravityRuntime(fake.executable);
+    const input = { instanceId: "swapped-profile", runtime, baseDir: fake.directory };
+    const folder = dirname((await prepareAntigravityProfile(input)).tokenPath), moved = `${folder}-moved`;
+    const elsewhere = join(fake.directory, "swapped-elsewhere");
+    mkdirSync(elsewhere);
+    rmSync(join(folder, "settings.json"));
+    const handle = await open(folder), chmod = vi.spyOn(Object.getPrototypeOf(handle) as typeof handle, "chmod");
+    await handle.close();
+    let swapped = false;
+    // The second folder it opens is the one the settings go to.
+    chmod.mockImplementationOnce(async () => {}).mockImplementationOnce(async () => {
+      swapped = true;
+      renameSync(folder, moved);
+      symlinkSync(elsewhere, folder);
+    });
+    try { await prepareAntigravityProfile(input); } finally { chmod.mockRestore(); }
+    expect(swapped).toBe(true);
+    expect(existsSync(join(elsewhere, "settings.json"))).toBe(false);
+    expect(existsSync(join(moved, "settings.json"))).toBe(true);
   }, 60_000);
 
   it("keeps a successor's token refused when the provider it replaced goes away during the lookup that refused it", async () => {
