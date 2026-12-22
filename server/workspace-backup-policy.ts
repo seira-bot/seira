@@ -46,6 +46,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // This server's own connection to the Estates service: a copy would be a second holder of a credential that rotates.
   if (/^estate-connection\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // Which of two copies may run after a clone, and this server's key for it: a copy would let both run, or neither.
+  if (/^clone-move\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Who sees which department stays with the destination: an old backup must never widen what a person sees.
   if (/^department-access\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A Team Cloud's kept rules: a restored Cloud asks the Admin for the ones in force now.

@@ -1,0 +1,252 @@
+// One clone of this installation to another server, seen from either side. At most one of the two copies may run work:
+// - a target runs work only while its durable record says `committed`, which needs the source's signed freeze;
+// - a source that froze runs work again only after the target's signed proof that it stopped for good.
+// A lost reply, a timeout or an unreadable record never counts as either. Every check and its write happen in one
+// synchronous step, which is the lock: one server process owns a data folder.
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+
+import { PublicError } from "../public-error.ts";
+import { type CloneMessage, type InstallationIdentity, installationIdentity, newIdentityKey, operationId, signMessage, usableKey, verifiedMessage } from "./messages.ts";
+import { CLONE_MOVE_FILE, type CloneRecord, readCloneRecord, type SourceRecord, type TargetRecord, writeCloneRecord } from "./record.ts";
+
+export const STAGE_MAX_MS = 24 * 60 * 60_000;
+
+const TEXT = {
+  unreadable: "This server can't read its record of a move, so it runs nothing. Restore the record or ask for help before you continue.",
+  sourceHeld: "This server is being cloned to another server. Undo the move to work here again.",
+  targetHeld: "This copy isn't in use. Finish the move from the old server first.",
+  otherMove: "This server already takes part in a move.",
+  unknown: "This server doesn't know that move.",
+  over: "That step of the move is no longer possible.",
+  busy: "A bot is still working. Try again when it is done.",
+  unproven: "The other server's answer doesn't belong to this move.",
+  itself: "A server can't be cloned to itself.",
+  movedOn: "This server was cloned on to another server. Undo that move first.",
+  expired: "This move took too long and has ended.",
+} as const;
+const refuse = (what: keyof typeof TEXT) => new PublicError(TEXT[what], 409);
+
+/** How a server stops its own work. `idle` answers true only when it knows that nothing runs, work that outlived a
+ * restart included. */
+export interface CloneDrain {
+  stop(): Promise<unknown>;
+  idle(): Promise<boolean> | boolean;
+}
+
+export type CloneMove = ReturnType<typeof createCloneMove>;
+
+export function createCloneMove({ dataDir, installation, now = Date.now, write = writeCloneRecord }: {
+  dataDir: string;
+  installation: string;
+  now?: () => number;
+  write?: typeof writeCloneRecord;
+}) {
+  const path = join(dataDir, CLONE_MOVE_FILE);
+  const read = readCloneRecord(path, installation);
+  const unreadable = read === "unreadable";
+  let record: CloneRecord | null = read === "unreadable" ? null : read;
+  let running = 0;
+  let quiet: Array<() => void> = [];
+
+  const save = (next: CloneRecord) => {
+    write(path, next);
+    record = next;
+  };
+  const kept = (): CloneRecord => {
+    if (unreadable) throw refuse("unreadable");
+    if (!record) save({ v: 1, self: { installation, ...newIdentityKey() }, source: null, target: null, ended: [], used: [] });
+    return record!;
+  };
+  const self = (): InstallationIdentity => {
+    const { installation: id, key } = kept().self;
+    return { installation: id, key };
+  };
+  const setSource = (source: SourceRecord) => save({ ...kept(), source, used: withId(source.operation) });
+  const setTarget = (target: TargetRecord) => save({ ...kept(), target, used: withId(target.operation) });
+  const withId = (operation: string) => (kept().used.includes(operation) ? kept().used : [...kept().used, operation]);
+  const sourceOf = (operation: string): SourceRecord => {
+    const source = kept().source;
+    if (source?.operation !== operation) throw refuse("unknown");
+    return source;
+  };
+  const targetOf = (operation: string): TargetRecord => {
+    const target = kept().target;
+    if (target?.operation !== operation) throw refuse("unknown");
+    return target;
+  };
+  const partiesOf = ({ operation, source, target }: SourceRecord | TargetRecord) => ({ operation, source, target });
+  const other = (value: InstallationIdentity): InstallationIdentity => {
+    const read = installationIdentity.safeParse(value);
+    if (!read.success || !usableKey(read.data.key)) throw refuse("unproven");
+    if (read.data.installation === self().installation || read.data.key === self().key) throw refuse("itself");
+    return read.data;
+  };
+  const freshId = (operation: string) => {
+    if (!operationId.safeParse(operation).success || kept().used.includes(operation)) throw refuse("over");
+  };
+
+  const sourceRuns = () => !record?.source || ["reserved", "cancelled", "resumed"].includes(record.source.state);
+  const targetRuns = () => !record?.target || record.target.state === "committed";
+  const refusal = (): string | null => {
+    if (unreadable) return TEXT.unreadable;
+    if (!targetRuns()) return TEXT.targetHeld;
+    return sourceRuns() ? null : TEXT.sourceHeld;
+  };
+
+  const untilQuiet = () => running === 0 ? Promise.resolve() : new Promise<void>((done) => { quiet.push(done); });
+  async function drain({ stop, idle }: CloneDrain): Promise<void> {
+    await stop();
+    await untilQuiet();
+    if ((await idle()) !== true) throw refuse("busy");
+  }
+  async function finishRevoking(operation: string, host: CloneDrain): Promise<CloneMessage> {
+    await drain(host);
+    const target = targetOf(operation);
+    if (target.state === "revoking") setTarget({ ...partiesOf(target), state: "revoked", freeze: target.freeze });
+    else if (target.state !== "revoked") throw refuse("over");
+    return signMessage("stopped", partiesOf(target), target.freeze, kept().self.secret);
+  }
+
+  return {
+    /** Who this installation is, for the other side to pin over a connection the owner signed in to. */
+    identity: self,
+    /** Why this server may start no work now; null when it may. */
+    refusal,
+    /** Counts one piece of work from its admission to its end. Throws when it may not start; the returned call ends it. */
+    enter(): () => void {
+      const said = refusal();
+      if (said) throw Object.assign(new PublicError(said, 409), { code: "moved" });
+      running += 1;
+      let open = true;
+      return () => {
+        if (!open) return;
+        open = false;
+        running -= 1;
+        if (running === 0) {
+          const waiting = quiet;
+          quiet = [];
+          for (const done of waiting) done();
+        }
+      };
+    },
+    /** What a side has to finish after a restart, before it takes any work. */
+    unfinished(): { operation: string; step: "revoking" } | { operation: string; step: "resuming"; automations: readonly string[] } | null {
+      if (record?.target?.state === "revoking") return { operation: record.target.operation, step: "revoking" };
+      if (record?.source?.state === "resuming") return { operation: record.source.operation, step: "resuming", automations: record.source.automations };
+      return null;
+    },
+
+    source: {
+      state: (operation: string) => sourceOf(operation).state,
+      /** Takes the one pending clone this server may have, for one verified target. */
+      reserve(target: InstallationIdentity): { operation: string; source: InstallationIdentity } {
+        if (!targetRuns() || !["cancelled", "resumed", undefined].includes(kept().source?.state)) throw refuse("otherMove");
+        const operation = randomUUID();
+        setSource({ operation, source: self(), target: other(target), state: "reserved" });
+        return { operation, source: self() };
+      },
+      /** Ends a clone that never froze this server. A freeze ends only with `resume`. */
+      cancel(operation: string): void {
+        const source = sourceOf(operation);
+        if (source.state === "cancelled") return;
+        if (source.state !== "reserved") throw refuse("over");
+        setSource({ ...partiesOf(source), state: "cancelled" });
+      },
+      /** Stops this server for the clone and answers the signed confirmation that lets the target start. `busy` and
+       * `automations` answer at once, so nothing starts between the check and the write. */
+      freeze(operation: string, { busy, automations }: { busy(): boolean; automations(): string[] }): CloneMessage {
+        let source = sourceOf(operation);
+        if (source.state === "reserved") {
+          if (!targetRuns()) throw refuse("over");
+          if (running > 0 || busy() !== false) throw refuse("busy");
+          const frozen: SourceRecord = { ...partiesOf(source), state: "frozen", freeze: randomUUID(), automations: automations() };
+          setSource(frozen);
+          source = frozen;
+        }
+        if (source.state !== "frozen") throw refuse("over");
+        return signMessage("frozen", partiesOf(source), source.freeze, kept().self.secret);
+      },
+      /** The signed request that the target stops for good. This server stays frozen. */
+      undo(operation: string): CloneMessage {
+        const source = sourceOf(operation);
+        if (source.state !== "frozen") throw refuse("over");
+        return signMessage("undo", partiesOf(source), source.freeze, kept().self.secret);
+      },
+      /** Takes the target's proof and answers the automations that were on at the freeze. This server runs nothing until
+       * `resumed` says that they are back. */
+      resume(operation: string, proof: unknown): readonly string[] {
+        const source = sourceOf(operation);
+        if (source.state !== "frozen" && source.state !== "resuming") throw refuse("over");
+        if (verifiedMessage("stopped", partiesOf(source), proof)?.freeze !== source.freeze) throw refuse("unproven");
+        if (source.state === "frozen") setSource({ ...source, state: "resuming" });
+        return source.automations;
+      },
+      resumed(operation: string): void {
+        const source = sourceOf(operation);
+        if (source.state === "resumed") return;
+        if (source.state !== "resuming") throw refuse("over");
+        setSource({ ...partiesOf(source), state: "resumed", freeze: source.freeze });
+      },
+    },
+
+    target: {
+      state: (operation: string) => targetOf(operation).state,
+      /** Holds this new server for one clone. It runs nothing from here until `commit`. */
+      stage({ operation, source, expiresAt, busy }: { operation: string; source: InstallationIdentity; expiresAt: number; busy(): boolean }): void {
+        if (kept().source || !["expired", undefined].includes(kept().target?.state)) throw refuse("otherMove");
+        freshId(operation);
+        if (!Number.isSafeInteger(expiresAt) || expiresAt <= now() || expiresAt > now() + STAGE_MAX_MS) throw refuse("over");
+        if (running > 0 || busy() !== false) throw refuse("busy");
+        const past = kept().target;
+        const target: TargetRecord = { operation, source: other(source), target: self(), state: "staged", expiresAt };
+        save({ ...kept(), target, ended: past ? [...kept().ended, partiesOf(past)] : kept().ended, used: withId(operation) });
+      },
+      /** Lets this server work, once, on the source's signed freeze. */
+      commit(operation: string, confirmation: unknown): void {
+        const target = targetOf(operation);
+        const freeze = verifiedMessage("frozen", partiesOf(target), confirmation)?.freeze;
+        if (!freeze) throw refuse("unproven");
+        if (target.state === "committed" && target.freeze === freeze) return;
+        if (target.state !== "staged") throw refuse(target.state === "expired" ? "expired" : "over");
+        if (now() >= target.expiresAt) {
+          setTarget({ ...partiesOf(target), state: "expired" });
+          throw refuse("expired");
+        }
+        setTarget({ ...partiesOf(target), state: "committed", freeze });
+      },
+      /** Ends a staged clone, due or given up. True only when it ended this way: that alone allows deleting what the
+       * attempt made. */
+      expire(operation: string): boolean {
+        const target = targetOf(operation);
+        if (target.state === "staged") setTarget({ ...partiesOf(target), state: "expired" });
+        return target.state === "staged" || target.state === "expired";
+      },
+      /** Stops this server for good on the source's signed request, and answers the proof once nothing runs. Deletes
+       * nothing. A server that was itself cloned on refuses, because the newer copy may be the one that runs. */
+      async revoke(operation: string, request: unknown, host: CloneDrain): Promise<CloneMessage> {
+        const past = kept().ended.find((one) => one.operation === operation);
+        if (past) {
+          const asked = verifiedMessage("undo", past, request);
+          if (!asked) throw refuse("unproven");
+          return signMessage("stopped", past, asked.freeze, kept().self.secret);
+        }
+        const target = targetOf(operation);
+        const freeze = verifiedMessage("undo", partiesOf(target), request)?.freeze;
+        if (!freeze || ("freeze" in target && target.freeze !== freeze)) throw refuse("unproven");
+        if (target.state === "expired") {
+          await drain(host);
+          if (targetOf(operation).state !== "expired") throw refuse("over");
+          return signMessage("stopped", partiesOf(target), freeze, kept().self.secret);
+        }
+        if (target.state === "staged" || target.state === "committed") {
+          if (!sourceRuns()) throw refuse("movedOn");
+          setTarget({ ...partiesOf(target), state: "revoking", freeze });
+        }
+        return finishRevoking(operation, host);
+      },
+      /** Goes on with a revocation that a restart cut off. */
+      finishRevoking: (operation: string, host: CloneDrain) => finishRevoking(operation, host),
+    },
+  };
+}

@@ -1,0 +1,65 @@
+import { readFileSync } from "node:fs";
+
+import { z } from "zod";
+
+import { writeFileDurably } from "../atomic.ts";
+import { installationIdentity, keyPairMatches, operationId } from "./messages.ts";
+
+export const CLONE_MOVE_FILE = "clone-move.json";
+
+const parties = { operation: operationId, source: installationIdentity, target: installationIdentity };
+/** An automation's key as `switchAutomationsOff` names it. */
+const automationKeys = z.array(z.string().min(1).max(300)).max(100_000);
+
+const sourceRecord = z.discriminatedUnion("state", [
+  z.strictObject({ ...parties, state: z.literal("reserved") }),
+  z.strictObject({ ...parties, state: z.literal("cancelled") }),
+  z.strictObject({ ...parties, state: z.literal("frozen"), freeze: operationId, automations: automationKeys }),
+  z.strictObject({ ...parties, state: z.literal("resuming"), freeze: operationId, automations: automationKeys }),
+  z.strictObject({ ...parties, state: z.literal("resumed"), freeze: operationId }),
+]);
+export type SourceRecord = z.infer<typeof sourceRecord>;
+
+const targetRecord = z.discriminatedUnion("state", [
+  z.strictObject({ ...parties, state: z.literal("staged"), expiresAt: z.number().int().positive() }),
+  z.strictObject({ ...parties, state: z.literal("expired") }),
+  z.strictObject({ ...parties, state: z.literal("committed"), freeze: operationId }),
+  z.strictObject({ ...parties, state: z.literal("revoking"), freeze: operationId }),
+  z.strictObject({ ...parties, state: z.literal("revoked"), freeze: operationId }),
+]);
+export type TargetRecord = z.infer<typeof targetRecord>;
+
+const cloneRecord = z.strictObject({
+  v: z.literal(1),
+  self: installationIdentity.extend({ secret: z.string().min(1).max(300) }),
+  source: sourceRecord.nullable(),
+  target: targetRecord.nullable(),
+  /** Clones that ended here before a later one was staged. Their source may still ask for the proof that they never ran. */
+  ended: z.array(z.strictObject(parties)),
+  /** Every operation this installation took part in, so an id is never taken twice. */
+  used: z.array(operationId),
+}).refine(({ self, source, target, ended, used }) => keyPairMatches(self.key, self.secret)
+  && (!source || (source.source.installation === self.installation && source.source.key === self.key && used.includes(source.operation)))
+  && (!target || (target.target.installation === self.installation && target.target.key === self.key && used.includes(target.operation)))
+  && ended.every((past) => past.target.installation === self.installation && past.target.key === self.key && used.includes(past.operation)));
+export type CloneRecord = z.infer<typeof cloneRecord>;
+
+/** null when this installation never took part in a clone; "unreadable" when that can't be told. */
+export function readCloneRecord(path: string, installation: string): CloneRecord | null | "unreadable" {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "unreadable";
+  }
+  try {
+    const read = cloneRecord.safeParse(JSON.parse(text));
+    return read.success && read.data.self.installation === installation ? read.data : "unreadable";
+  } catch {
+    return "unreadable";
+  }
+}
+
+export function writeCloneRecord(path: string, record: CloneRecord): void {
+  writeFileDurably(path, JSON.stringify(record), { mode: 0o600 });
+}
