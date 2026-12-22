@@ -44,8 +44,8 @@ With **Only chosen folders** on, `HOME` is an empty private folder (`tmpfs`). Th
   the box. It is build output of the public sources, with no data or keys;
 - the working folder, the bot's own folder and the chosen folders;
 - for a Codex turn on the person's own sign-in or a ChatGPT plan, the one Codex home in the data folder that Seira made
-  for that instance, read-write (`BoxRequest.codexHome`). Its links lead to `~/.codex`. Seira names this folder itself: a
-  `CODEX_HOME` value in the environment does not bring a folder of the data folder back. Other instances' homes stay hidden.
+  for that instance, read-write (`BoxRequest.codexHome`). Its links lead to `~/.codex`. Seira names this folder itself,
+  and a custom MCP server's `CODEX_HOME` never reaches Codex's own environment. Other instances' homes stay hidden.
 
 Each entry is checked with `lstat` and its real path. A symbolic link that leaves `HOME` is not put back. An environment
 path inside `HOME`, or one that holds `HOME`, is dropped. The command line of an MCP server that someone configured

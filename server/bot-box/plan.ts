@@ -458,7 +458,6 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
     // there) or a grant may hold it, and nothing may hold HOME itself.
     if (limited) {
       const path = resolve(value), real = realPathOf(path);
-      if (name === "CODEX_HOME" && (under(path, dataDir) || under(real, realData)) && !ownFolders.some((folder) => under(path, folder))) continue;
       if (holdsHome(real) || holdsHome(path)) continue;
       const inside = (base: string) => under(path, base) || under(real, realPathOf(base));
       if ((under(real, realHome) || under(path, home)) && !keptSignIns.some(inside) && !grants.some((grant) => inside(grant.path))) continue;

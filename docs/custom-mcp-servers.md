@@ -579,7 +579,7 @@ engine can mount custom MCP servers gets the enabled tools on its next task.
   header names, never their values. Leaving an existing value blank keeps it
   saved; removing its line deletes it.
 - **Credentials stay off argv.** `env` values travel in the child
-  environment (Codex argv carries env *names* only; Claude uses the private
+  environment (Codex argv carries env *names* only, except the paths `CODEX_HOME` and `CODEX_SQLITE_HOME`; Claude uses the private
   0600 mcp-config file; ACP passes them in the session payload with the
   wire log redacted). Header values do the same: Seira's connector
   reads them from a private environment record (Codex names only the

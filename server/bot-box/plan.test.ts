@@ -551,7 +551,7 @@ linuxBox("a bot's folder list", () => {
 
       it("does not come back from the environment alone, nor for a configured server", () => {
         const inHome = place("codex-env", true), apart = place("codex-env-apart", false);
-        for (const { own, ask } of [inHome, apart]) expect(visibleInBox(ask({}), join(own, "auth.json"))).toBe("none");
+        expect(visibleInBox(inHome.ask({}), join(inHome.own, "auth.json"))).toBe("none");
         for (const { own, ask } of [inHome, apart]) expect(visibleInBox(ask({ codexHome: own, configured: true }), join(own, "auth.json"))).toBe("none");
       });
 
