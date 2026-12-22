@@ -12,7 +12,7 @@ const bot = (id, extra = {}) => ({ botId: id, threadId: `t-${id}`, name: id, ava
 const approval = { kind: "approval", requestId: "r1", title: "Run", detail: "ls", choices: [], canAlways: true };
 const feed = (...bots) => ({ version: 1, lang: "en", bots, labels: LABELS });
 
-function world({ wayland = false, hidden = false, minimized = false, focused = false, x11 = false, resolveInset = null, trayHint = false, helper = true } = {}) {
+function world({ wayland = false, hidden = false, minimized = false, focused = false, x11 = false, resolveInset = null, trayHint = false, helper = true, hides = undefined } = {}) {
   const log = [], timers = [], handlers = { on: {}, handle: {} };
   const mainFrame = { url: `${ORIGIN}/` };
   const contents = Object.assign(new EventEmitter(), { mainFrame, isLoadingMainFrame: () => false, getURL: () => `${ORIGIN}/x`, send: (channel, payload) => log.push({ channel, payload }) });
@@ -29,7 +29,7 @@ function world({ wayland = false, hidden = false, minimized = false, focused = f
   const glance = installGlance({
     ipcMain: { on: (c, f) => { handlers.on[c] = f; }, handle: (c, f) => { handlers.handle[c] = f; } },
     screen: {}, BrowserWindow: class {}, Tray: class {}, Menu, nativeImage: {}, notify: (note) => notes.push(note), trayHint: () => trayHint, fetch: async () => ({ ok: false }),
-    getMainWindow: () => win, prefs, t: (k) => k, revealChat: (target) => reveals.push(target), isWayland: wayland, platform: "linux",
+    getMainWindow: () => win, hides, prefs, t: (k) => k, revealChat: (target) => reveals.push(target), isWayland: wayland, platform: "linux",
     onMinimizedChange: () => menuRefreshes.push(glance.minimized()),
     setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; }, clearTimer: () => {},
     createVisor: (options) => { visorOptions.push(options); visors.push(fakeVisor); return fakeVisor; }, createTray: () => { trays.push(fakeTray); return fakeTray; },
@@ -794,4 +794,18 @@ test("installGlance hands the saved spot to the visor, takes drags only from the
   assert.deepEqual(resets, [null]);
   assert.equal(glance.positioned(), false);
   assert.equal(changes, 2);
+});
+
+test("a place left out of the app feeds nothing: what Glance showed of it goes, and it feeds again once it is back", () => {
+  const out = new Set(), w = world({ hides: (origin) => out.has(origin) });
+  w.send(feed(bot("a")));
+  assert.equal(w.fakeVisor.shown, true);
+  out.add(ORIGIN);
+  w.send(feed(bot("a"), bot("b")));
+  assert.equal(w.fakeVisor.shown, false);
+  assert.equal(w.fakeVisor.renders.length, 1);
+  out.clear();
+  w.send(feed(bot("b")));
+  assert.equal(w.fakeVisor.shown, true);
+  assert.deepEqual(w.fakeVisor.renders.at(-1).entries.map((entry) => entry.botId), ["b"]);
 });

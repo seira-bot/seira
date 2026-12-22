@@ -87,6 +87,16 @@ version, the native **Server** menu remains available to switch back or open
 local connection Settings. Remote pages cannot enumerate the desktop's saved
 connections or directly invoke switching, forgetting, or host-only controls.
 
+## Only for saved servers
+
+With **Use this app only for my servers** on (**Settings → Updates & help**), check that nothing from This computer shows:
+
+- **Glance and notifications:** only bots of the server on screen appear, also after a routine runs on This computer.
+- **My Cloud's page, with This computer and My Cloud together on:** the sidebar, its search and the **＋** menu list no bot of This computer.
+- **Server menus:** no This computer and no workspace of it, in the menu bar or in the sidebar. **Show This computer again** brings it back.
+
+Ctrl+K lists only the bots and chats of the place on screen, with the switch on or off.
+
 ## Optional computer sharing
 
 **Computer sharing is disabled by default.** The exception is a Mac lending

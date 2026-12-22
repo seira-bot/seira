@@ -269,7 +269,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
       }
-      const allowed = new Set(["title", "pinned", "turnTimeoutMinutes", "archivedAt"]);
+      const allowed = new Set(["title", "pinned", "turnTimeoutMinutes", "archivedAt", "snoozedUntil"]);
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported channel thread setting" });
       const existing = store.groupTaskByThread(group.id, m[2]);
       if (!existing) return json(res, 404, { error: "no such channel task" });
@@ -277,11 +277,15 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const renaming = body.title !== undefined;
       const limiting = Object.prototype.hasOwnProperty.call(body, "turnTimeoutMinutes");
       const archiving = body.archivedAt !== undefined;
-      if (!pinning && !renaming && !limiting && !archiving) return json(res, 400, { error: "unsupported channel thread setting" });
+      const snoozing = body.snoozedUntil !== undefined;
+      if (!pinning && !renaming && !limiting && !archiving && !snoozing) return json(res, 400, { error: "unsupported channel thread setting" });
       if (pinning && typeof body.pinned !== "boolean") return json(res, 400, { error: "pinned must be a boolean" });
       if (renaming && typeof body.title !== "string") return json(res, 400, { error: "title must be a string" });
       if (archiving && body.archivedAt !== null && !(typeof body.archivedAt === "number" && Number.isFinite(body.archivedAt) && body.archivedAt >= 0)) {
         return json(res, 400, { error: "archivedAt must be a timestamp, or null to unarchive" });
+      }
+      if (snoozing && body.snoozedUntil !== null && !(typeof body.snoozedUntil === "number" && Number.isFinite(body.snoozedUntil) && body.snoozedUntil > 0)) {
+        return json(res, 400, { error: "snoozedUntil must be a positive timestamp, or null to wake now" });
       }
       const parsedLimit = limiting ? parseConversationTurnTimeout(body.turnTimeoutMinutes) : null;
       if (parsedLimit && !parsedLimit.ok) return json(res, 400, { error: parsedLimit.error });
@@ -296,6 +300,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         ...(parsedLimit?.ok ? { turnTimeoutMinutes: parsedLimit.minutes } : {}),
         ...(pinning ? { pinned: body.pinned === true } : {}),
         ...(archiving ? { archivedAt: body.archivedAt as number | null } : {}),
+        ...(snoozing ? { snoozedUntil: body.snoozedUntil as number | null } : {}),
         ...(titleChange ? { title: body.title } : {}),
       };
       const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], patch) : existing;
@@ -345,11 +350,24 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const room = store.group(m[1]);
       if (!room) return json(res, 404, { error: "no such room" });
       const body = await readBody(req);
+      if (body?.unread !== undefined && typeof body.unread !== "boolean") {
+        return json(res, 400, { error: "unread must be a boolean" });
+      }
+      const markUnread = body?.unread === true;
       const threadId = body?.threadId ?? room.threadId;
       if (typeof threadId !== "string" || (room.dm
         ? threadId !== room.threadId
         : !store.groupTaskByThread(room.id, threadId))) {
         return json(res, 404, { error: "no such channel task" });
+      }
+      if (markUnread) {
+        const personal = deps.personMarkRoom?.(auth, room, true, threadId);
+        if (personal) return json(res, 200, { group: personal });
+        const group = room.dm
+          ? store.patchGroup(room.id, { unread: true })!
+          : store.markGroupThreadUnread(room.id, threadId, true)!;
+        broadcast({ kind: "group", group: publicGroupState(group) });
+        return json(res, 200, { group: own(publicGroupState(group)) });
       }
       sawThread(threadId);
       deps.threadRead?.(auth, threadId);

@@ -31,10 +31,11 @@ export interface PanelThreadOps {
   pin: (threadId: string, title: string, pinned: boolean) => void;
   archive: (threadId: string, archived: boolean) => void;
   markRead: (threadId: string) => void;
+  markUnread: (threadId: string) => void;
   delete: (threadId: string) => void;
-  /** Bots only: rooms have no snooze. */
+  /** Bots and group chats. */
   snooze?: (threadId: string, snoozed: boolean) => void;
-  /** Bots only, and only with folders. */
+  /** Bots only (group chats have no folders), and only with folders. */
   move?: (threadId: string, folderId: string | null) => void;
 }
 
@@ -48,6 +49,9 @@ export function panelThreadOps(owner: Bot | Group, dispatch: Dispatch<Action>): 
       archive: (threadId, archived) => dispatch({ type: "archiveGroupTask", groupId, threadId, archivedAt: archived ? Date.now() : null }),
       markRead: (threadId) => void api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${groupId}/read`, { method: "POST", body: JSON.stringify({ threadId }) })
         .then((answer) => { if (answer.group) dispatch({ type: "groupPatched", group: answer.group }); }).catch(() => {}),
+      markUnread: (threadId) => void api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${groupId}/read`, { method: "POST", body: JSON.stringify({ threadId, unread: true }) })
+        .then((answer) => { if (answer.group) dispatch({ type: "groupPatched", group: answer.group }); }).catch(() => {}),
+      snooze: (threadId, snoozed) => dispatch({ type: "snoozeGroupTask", groupId, threadId, snoozedUntil: snoozed ? tomorrowNineAm() : null }),
       delete: (threadId) => dispatch({ type: "deleteGroupTask", groupId, threadId }),
     };
   }
@@ -58,6 +62,8 @@ export function panelThreadOps(owner: Bot | Group, dispatch: Dispatch<Action>): 
     pin: (threadId, _title, pinned) => row.onPin({ threadId }, pinned),
     archive: (threadId, archived) => row.onArchive({ threadId }, archived ? Date.now() : null),
     markRead: (threadId) => void api<{ bot?: BotAnnouncement }>(`/api/bots/${botId}/read`, { method: "POST", body: JSON.stringify({ threadId }) })
+      .then((answer) => { if (answer.bot) dispatch({ type: "botPatched", bot: answer.bot }); }).catch(() => {}),
+    markUnread: (threadId) => void api<{ bot?: BotAnnouncement }>(`/api/bots/${botId}/read`, { method: "POST", body: JSON.stringify({ threadId, unread: true }) })
       .then((answer) => { if (answer.bot) dispatch({ type: "botPatched", bot: answer.bot }); }).catch(() => {}),
     delete: (threadId) => row.onDelete({ threadId }),
     snooze: (threadId, snoozed) => row.onSnooze({ threadId }, snoozed ? tomorrowNineAm() : null),

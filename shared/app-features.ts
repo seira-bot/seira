@@ -74,7 +74,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "panel-thread-actions",
     name: "Thread actions in Panel",
     place: "Panel view, the thread list next to the sidebar: a thread's ••• button or right-click, its pin and archive buttons, and Sort and Select under Search threads",
-    does: "Rename, pin, mark read, snooze until tomorrow, archive, move to a folder or delete a thread; sort the list; select several. Delete always asks and offers Archive instead. Archive and snooze show Undo, and Ctrl or Cmd + Z undoes them.",
+    does: "Rename, pin, mark read or unread, snooze, archive, move to a folder (bots) or delete a thread; sort or select several. Delete asks first and offers Archive instead. Archive and snooze offer Undo (Ctrl/Cmd + Z).",
     releaseNotes: ["panelThreadActions"],
   },
   {
@@ -129,7 +129,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "hide-this-computer",
     name: "Hide This computer",
     place: "Settings → Updates & help → Your computers (desktop app, Advanced or Panel)",
-    does: "A switch, Use this app only for my servers, hides This computer from the places list and the Server menu. It works only when a saved server exists. The data on this computer stays.",
+    does: "A switch, Use this app only for my servers, hides This computer from the places list, Server menus, Glance, notifications and My Cloud's bot lists. It needs a saved server. The data on this computer stays.",
     releaseNotes: ["hideThisComputer"],
   },
   {
@@ -204,7 +204,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "mention-menu",
     name: "The @ list",
     place: "the chat box: type @",
-    does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room (or @all) reaches every bot and @Operations that department's bots; over five, it asks first. In a direct chat, tagging an app asks the bot to use it.",
+    does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room or @all tags every bot, @Operations a department; over five bots, it asks first. A notice names skipped bots. In a direct chat, tag an app to use it.",
     mentionRows: ["agent", "app", "mcp", "person", "team", "channel", "devs"],
     releaseNotes: ["appsInChat", "departmentMention"],
   },

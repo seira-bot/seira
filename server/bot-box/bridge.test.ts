@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
 import { connect, createServer } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { openBridge, parseBridgeArgs } from "./box-bridge.ts";
@@ -70,6 +72,54 @@ linuxBox("the Node bridge", () => {
     expect(answer).toBe("echo:hi");
     bridge.close();
     echo.close();
+  });
+
+  const bridgeScript = fileURLToPath(new URL("./box-bridge.ts", import.meta.url));
+  const run = (command: string, args: string[], options: { readAfterMs?: number } = {}) => new Promise<{ code: number | null; bytes: number; stderr: string }>((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let bytes = 0;
+    let stderr = "";
+    setTimeout(() => child.stdout.on("data", (data: Buffer) => { bytes += data.length; }), options.readAfterMs ?? 0);
+    child.stderr.on("data", (data) => { stderr += data; });
+    child.once("error", reject);
+    child.once("close", (code) => resolve({ code, bytes, stderr }));
+  });
+
+  it("keeps a large engine write whole when another process makes the shared stdout non-blocking", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "seira-bridge-"));
+    dirs.push(dir);
+    const running = join(dir, "running");
+    const shared = join(dir, "shared");
+    const size = 5_000_000;
+    const engine = ["/bin/sh", "-c", `: >${running}; until [ -e ${shared} ]; do sleep 0.05; done; head -c ${size} /dev/zero`];
+    // Touching process.stdout sets O_NONBLOCK on the socket that this process and the bridge share. Starting a child
+    // clears it again, so the touch waits for the engine.
+    const sharer = `
+      const { existsSync, writeFileSync } = require("node:fs");
+      const child = require("node:child_process").spawn(process.execPath, ${JSON.stringify([bridgeScript, "--", ...engine])}, { stdio: "inherit" });
+      const poll = setInterval(() => {
+        if (!existsSync(${JSON.stringify(running)})) return;
+        clearInterval(poll);
+        process.stdout;
+        writeFileSync(${JSON.stringify(shared)}, "");
+      }, 20);
+      child.once("exit", (code) => { process.exitCode = code; });
+    `;
+    const result = await run(process.execPath, ["-e", sharer], { readAfterMs: 2_000 });
+    expect(result.stderr).not.toContain("temporarily unavailable");
+    expect(result).toMatchObject({ code: 0, bytes: size });
+  });
+
+  it("passes on both outputs and the exit code", async () => {
+    const result = await run(process.execPath, [bridgeScript, "--", "/bin/sh", "-c", "echo out; echo err >&2; exit 7"]);
+    expect(result).toMatchObject({ code: 7, bytes: 4 });
+    expect(result.stderr).toContain("err\n");
+  });
+
+  it("ends with the engine when a process it left behind keeps the output open", async () => {
+    const started = Date.now();
+    expect(await run(process.execPath, [bridgeScript, "--", "/bin/sh", "-c", "sleep 20 & echo out"])).toMatchObject({ code: 0, bytes: 4 });
+    expect(Date.now() - started).toBeLessThan(15_000);
   });
 
   it("refuses a malformed argument", () => {

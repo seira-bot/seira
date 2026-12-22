@@ -38,6 +38,7 @@ export function glanceMenuTemplate({ minimized, t, onMinimize, onRestore, onHide
 /**
  * Takes the feed the main window's page sends and shows it in the visor, or in the tray on Wayland.
  * `getMainWindow`: the main window, if any. `revealChat({ botId, threadId })`: raises the main window on that chat.
+ * `hides(origin)`: the person left the place at that address out of this app (remote-only.mjs), so its page feeds nothing.
  * `prefs`: glanceHidden() and setGlanceHidden(), glanceMinimized() and setGlanceMinimized(),
  * glancePosition() and setGlancePosition(). `onHiddenChange()`: the View menu follows the choice.
  * `onMinimizedChange()`: the View menu follows Minimize and Restore, and drops them once the helper gives up and Glance goes to the tray.
@@ -45,7 +46,7 @@ export function glanceMenuTemplate({ minimized, t, onMinimize, onRestore, onHide
  * `notify({ title, body })`: after Hide Glance in the visor's menu, says where to turn it back on; `trayHint()` is true when the tray has Show Glance.
  * The window's page reads and sets the choice on `glance:state` and `glance:set`, and hears it on `glance:changed`.
  */
-export function installGlance({ ipcMain, screen, BrowserWindow, Tray, Menu, nativeImage, fetch, getMainWindow, prefs, t, revealChat, onHiddenChange = () => {}, onMinimizedChange = () => {}, onPositionChange = () => {}, notify = () => {}, trayHint = () => false, platform = process.platform, isWayland = false, x11Available = false, createHelperVisor = null, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, resolveInset = null, createVisor = createGlanceWindow, createTray = createGlanceTray }) {
+export function installGlance({ ipcMain, screen, BrowserWindow, Tray, Menu, nativeImage, fetch, getMainWindow, prefs, t, revealChat, hides = () => false, onHiddenChange = () => {}, onMinimizedChange = () => {}, onPositionChange = () => {}, notify = () => {}, trayHint = () => false, platform = process.platform, isWayland = false, x11Available = false, createHelperVisor = null, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, resolveInset = null, createVisor = createGlanceWindow, createTray = createGlanceTray }) {
   let model = initialState(), feed = null, view = null, pageOrigin = null, hidden = prefs.glanceHidden() === true;
   let minimized = prefs.glanceMinimized?.() === true;
   let visor = null, helper = false, failures = 0, helperOff = false, tray = null, timer = null, openToken = null, nextAct = 1, drawn = null;
@@ -194,6 +195,7 @@ export function installGlance({ ipcMain, screen, BrowserWindow, Tray, Menu, nati
   ipcMain.on("glance:feed", (event, raw) => {
     const origin = askingOrigin(event);
     if (!origin) return;
+    if (hides(origin)) { if (feed) forget(); return; }
     const clean = validFeed(raw);
     if (!clean) return;
     if (origin !== pageOrigin) { pageOrigin = origin; avatars.clear(); loading.clear(); }

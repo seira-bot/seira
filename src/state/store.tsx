@@ -206,7 +206,7 @@ export interface GroupTask {
   pinned?: boolean;
   updatedAt?: number;
   turnTimeoutMinutes?: number;
-  archivedAt?: number; activity?: "waiting-on-you";
+  archivedAt?: number; snoozedUntil?: number; activity?: "waiting-on-you";
   lastThreadOrderAt?: number;
   working?: boolean;
   busyBotId?: string | null;
@@ -646,9 +646,8 @@ export type Action =
   | ForkPanelAction
   | { type: "switchGroupTask"; groupId: string; threadId: string }
   | { type: "groupNavigationSettled"; groupId: string }
-  | { type: "renameGroupTask"; groupId: string; threadId: string; title: string }
-  | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean; title: string }
-  | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null }
+  | { type: "renameGroupTask"; groupId: string; threadId: string; title: string } | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean; title: string }
+  | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null } | { type: "snoozeGroupTask"; groupId: string; threadId: string; snoozedUntil: number | null }
   | { type: "setConversationTurnLimit"; groupId: string; threadId: string; minutes: number | null; dm: boolean }
   | { type: "deleteGroupTask"; groupId: string; threadId: string; ifEmpty?: true }
   | { type: "interruptGroup"; groupId: string; threadId?: string; onError?: () => void }
@@ -1703,12 +1702,10 @@ export function reducer(state: AppState, action: Action): AppState {
           task.threadId === action.threadId ? { ...task, title: action.title } : task,
         ),
       }));
-    case "renameGroupTask":
-      return patchGroupTask(state, action.groupId, action.threadId, { title: action.title });
-    case "pinGroupTask":
-      return patchGroupTask(state, action.groupId, action.threadId, { pinned: action.pinned ? true : undefined });
-    case "archiveGroupTask":
-      return patchGroupTask(state, action.groupId, action.threadId, { archivedAt: action.archivedAt ?? undefined });
+    case "renameGroupTask": return patchGroupTask(state, action.groupId, action.threadId, { title: action.title });
+    case "pinGroupTask": return patchGroupTask(state, action.groupId, action.threadId, { pinned: action.pinned ? true : undefined });
+    case "archiveGroupTask": return patchGroupTask(state, action.groupId, action.threadId, { archivedAt: action.archivedAt ?? undefined });
+    case "snoozeGroupTask": return patchGroupTask(state, action.groupId, action.threadId, { snoozedUntil: action.snoozedUntil ?? undefined });
     case "setConversationTurnLimit":
       if (!action.dm) return patchGroupTask(state, action.groupId, action.threadId, { turnTimeoutMinutes: action.minutes ?? undefined });
       return { ...state, groups: state.groups.map((group) => group.id === action.groupId ? { ...group, turnTimeoutMinutes: action.minutes ?? undefined } : group) };
@@ -2810,10 +2807,12 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         case "renameGroupTask":
         case "pinGroupTask":
         case "archiveGroupTask":
+        case "snoozeGroupTask":
         case "setConversationTurnLimit": {
           const body = action.type === "renameGroupTask" ? { title: action.title }
             : action.type === "pinGroupTask" ? { pinned: action.pinned, title: action.title }
-            : action.type === "archiveGroupTask" ? { archivedAt: action.archivedAt } : { turnTimeoutMinutes: action.minutes };
+            : action.type === "archiveGroupTask" ? { archivedAt: action.archivedAt }
+            : action.type === "snoozeGroupTask" ? { snoozedUntil: action.snoozedUntil } : { turnTimeoutMinutes: action.minutes };
           const path = action.type === "setConversationTurnLimit" && action.dm ? `/api/groups/${action.groupId}` : `/api/groups/${action.groupId}/tasks/${action.threadId}`;
           api(path, { method: "PATCH", body: JSON.stringify(body) }).catch(showSavedState({ groupId: action.groupId }));
           break;

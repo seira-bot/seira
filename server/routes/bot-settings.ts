@@ -168,8 +168,23 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
     m = path.match(/^\/api\/bots\/([\w-]+)\/read$/);
     if (m && method === "POST") {
       const body = await readBody(req);
+      if (body?.unread !== undefined && typeof body.unread !== "boolean") {
+        return json(res, 400, { error: "unread must be a boolean" });
+      }
+      const markUnread = body?.unread === true;
       requirePinnedClientThread(m[1], body?.threadId);
       const current = requestedTaskBot(m[1], body?.threadId);
+      if (markUnread) {
+        if (deps.personMarkThread?.(auth, current.threadId, true)) {
+          return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
+        }
+        const task = store.taskByThread(current.id, current.threadId);
+        const changed = !task?.unread;
+        if (changed) store.patchTask(current.id, current.threadId, { unread: true });
+        const visible = wireBot(store.bot(current.id)!);
+        if (changed) broadcast({ kind: "bot", bot: visible });
+        return json(res, 200, { bot: visible });
+      }
       sawThread(current.threadId);
       deps.threadRead?.(auth, current.threadId);
       if (deps.personMarkThread?.(auth, current.threadId, false)) {

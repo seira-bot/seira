@@ -85,6 +85,8 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * @param {() => void} input.onOrganizationSignIn
  * @param {{ origin: string, onBack: () => void } | null} [input.home] My Cloud once the person's bots moved there: the
  *   menu lists only the other saved servers, with Back to My Cloud, and is absent without any.
+ * @param {(() => void) | null} [input.onShowLocal] The app is used only for its saved servers: This computer and its workspaces
+ *   are left out, and one item shows them again.
  * @param {boolean} [input.bringBack] This computer's bots moved to a server of the person's own: choosing it brings them back.
  * @param {(key: string, params?: Record<string, string | number>) => string} [input.t]
  * @param {{ checked: boolean, onToggle: (on: boolean) => void, minimized?: boolean | null, onMinimize?: (on: boolean) => void, positioned?: boolean, onResetPosition?: () => void } | null} [input.glance]
@@ -96,7 +98,7 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * @param {{ checked: boolean, onToggle: (on: boolean) => void } | null} [input.openAtLogin] Open at Login, in the app
  *   menu on macOS and the File menu elsewhere; absent when this build cannot add a login item.
  */
-export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, bringBack = false, openAtLogin = null, glance = null, zoom = null, t = nativeText.englishText.t }) {
+export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, bringBack = false, onShowLocal = null, openAtLogin = null, glance = null, zoom = null, t = nativeText.englishText.t }) {
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
   const others = home ? environments.filter((e) => e.origin !== home.origin && e.kind !== "local") : [];
@@ -115,9 +117,10 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
   const server = home ? homeServer : {
     label: t("native.menu.server"),
     submenu: [
-      bringBack ? { label: t("native.home.bringBack"), click: () => onSwitch("local") }
+      onShowLocal ? { id: "show-local", label: t("native.menu.showLocal"), click: () => onShowLocal() }
+        : bringBack ? { label: t("native.home.bringBack"), click: () => onSwitch("local") }
         : { label: t("place.local"), type: "radio", checked: !active, click: () => onSwitch("local") },
-      ...environments.map((e) => ({
+      ...environments.filter((e) => !onShowLocal || e.kind !== "local").map((e) => ({
         label: `${e.name} — ${Object.hasOwn(sublabels, e.id) ? sublabels[e.id] : whereItLives(e)}`,
         type: "radio",
         checked: e.id === activeId,
