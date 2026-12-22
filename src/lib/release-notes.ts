@@ -13,8 +13,11 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   { version: "0.1.231", items: [
     { id: "codexImageTurn", icon: Bug, kind: "fixed" },
+    { id: "imageZoom", icon: ImagePlus, kind: "new" },
     { id: "oneReplyAction", icon: MessagesSquare, kind: "improved" },
+    { id: "groupMentionSkips", icon: AtSign, kind: "improved" },
     { id: "threadUnreadSnooze", icon: Mail, kind: "improved" },
+    { id: "remoteOnlyQuiet", icon: EyeOff, kind: "improved" },
     { id: "codexSavedResets", icon: RefreshCw, kind: "new" },
     { id: "linkedAgentBots", icon: Bot, kind: "new" },
   ] },

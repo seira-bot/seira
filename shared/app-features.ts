@@ -130,7 +130,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Hide This computer",
     place: "Settings → Updates & help → Your computers (desktop app, Advanced or Panel)",
     does: "A switch, Use this app only for my servers, hides This computer from the places list, Server menus, Glance, notifications and My Cloud's bot lists. It needs a saved server. The data on this computer stays.",
-    releaseNotes: ["hideThisComputer"],
+    releaseNotes: ["hideThisComputer", "remoteOnlyQuiet"],
   },
   {
     id: "bring-bots-back",
@@ -206,7 +206,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the chat box: type @",
     does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room (or @all) tags every bot and @Operations that department; a notice names bots it skipped. In a direct chat, a tagged app or server is one to use.",
     mentionRows: ["agent", "app", "mcp", "person", "team", "channel", "devs"],
-    releaseNotes: ["appsInChat", "departmentMention"],
+    releaseNotes: ["appsInChat", "departmentMention", "groupMentionSkips"],
   },
   {
     id: "emoji-menu",
@@ -538,6 +538,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Image viewer zoom and pan",
     place: "Click an attached or inline image in a chat to open the viewer",
     does: "Zoom with touchpad/touch pinch, Ctrl/Cmd + scroll, header buttons, or +, - and 0 keys. Double-click toggles fit and actual size. Drag or scroll to pan when zoomed in; changing images or retrying resets to fit.",
+    releaseNotes: ["imageZoom"],
   },
   {
     id: "files",
