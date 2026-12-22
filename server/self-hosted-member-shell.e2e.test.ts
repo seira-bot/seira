@@ -48,13 +48,16 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
       expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
       return result;
     };
+    let turn = 0;
+    // A slow host writes an earlier turn's dump after the folder is cleared, so a turn is found by its own text.
     const turnArgv = async (threadId: string) => {
+      const text = `hello ${++turn}.`;
       for (const name of readdirSync(dumps)) rmSync(join(dumps, name));
-      await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello", threadId });
+      await api("POST", `/api/bots/${bot.id}/messages`, { text, threadId });
       let argv: string[] = [];
       await expect.poll(() => {
-        const files = readdirSync(dumps).filter((name) => name.endsWith(".json"));
-        argv = files.length ? JSON.parse(readFileSync(join(dumps, files.at(-1)!), "utf8")).argv : [];
+        const dumped = readdirSync(dumps).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(dumps, name), "utf8")));
+        argv = dumped.find((dump) => JSON.stringify(dump.prompt).includes(text))?.argv ?? [];
         return argv.length > 0;
       }, { timeout: hostTimeout(30_000) }).toBe(true);
       return argv;
