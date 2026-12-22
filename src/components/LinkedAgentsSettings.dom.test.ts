@@ -348,3 +348,133 @@ describe("choose the bots an agent may call", () => {
     expect(host.textContent).not.toContain("stack trace detail");
   });
 });
+
+describe("edit an agent", () => {
+  const FAR = "https://agent.example/rpc";
+  const both = (over: Record<string, unknown> = {}) => agent(ID, "Partner agent", { outbound: { url: FAR, hasToken: true }, inbound: { urls: [] }, ...over });
+  const form = () => host.querySelector<HTMLFormElement>("[data-linked-agent-edit]");
+  const sent = () => JSON.parse(callsTo("PATCH")[0]![1].body);
+  const openEdit = async (server: unknown = both()) => { await mount([server]); await click("Edit Partner agent"); };
+  const answer = (over: Record<string, unknown> = {}) => fixture.api.mockResolvedValueOnce({ server: both(over) });
+
+  it("opens with the saved values, an empty token, and nothing to save", async () => {
+    await openEdit(both({ cap: "edits" }));
+    expect(host.querySelector<HTMLInputElement>(nameField)!.value).toBe("Partner agent");
+    expect(host.querySelector<HTMLInputElement>(addressField)!.value).toBe(FAR);
+    expect(host.querySelector<HTMLInputElement>(tokenField)!.value).toBe("");
+    expect(form()!.querySelector("select")!.value).toBe("edits");
+    expect(form()!.textContent).toContain("Leave it empty to keep the saved token.");
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  });
+
+  it("sends only the new name", async () => {
+    await openEdit();
+    await fill(nameField, "  Research agent ");
+    answer({ name: "Research agent" });
+    await submit();
+    expect(callsTo("PATCH")[0]![0]).toBe(`${BASE}/${ID}`);
+    expect(sent()).toEqual({ name: "Research agent" });
+    expect(form()).toBeNull();
+    expect(host.textContent).toContain("Research agent");
+    expect(host.textContent).toContain("Changes saved.");
+  });
+
+  it("sends only the new address, and null when the address is emptied", async () => {
+    await openEdit();
+    await fill(addressField, " https://new.example/ ");
+    answer({ outbound: { url: "https://new.example/", hasToken: false } });
+    await submit();
+    expect(sent()).toEqual({ url: "https://new.example/" });
+    await click("Edit Partner agent");
+    await fill(addressField, "");
+    expect(host.querySelector<HTMLInputElement>(tokenField)!.disabled).toBe(true);
+    answer({ outbound: null });
+    await submit();
+    expect(JSON.parse(callsTo("PATCH")[1]![1].body)).toEqual({ url: null });
+  });
+
+  it("sends a typed token once and keeps it out of the page and the browser's storage", async () => {
+    await openEdit();
+    await fill(tokenField, SEND_TOKEN);
+    let finish!: (value: unknown) => void;
+    fixture.api.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await submit();
+    expect(sent()).toEqual({ token: SEND_TOKEN });
+    expect(host.querySelector<HTMLInputElement>(tokenField)!.value).toBe("");
+    await act(async () => { finish({ server: both() }); });
+    expect(host.innerHTML).not.toContain(SEND_TOKEN);
+    expect(JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toContain(SEND_TOKEN);
+    await click("Edit Partner agent");
+    expect(host.querySelector<HTMLInputElement>(tokenField)!.value).toBe("");
+  });
+
+  it("drops a typed token when the form closes or its address is emptied", async () => {
+    await openEdit();
+    await fill(tokenField, SEND_TOKEN);
+    await click("Cancel");
+    await click("Edit Partner agent");
+    expect(host.querySelector<HTMLInputElement>(tokenField)!.value).toBe("");
+    await fill(tokenField, SEND_TOKEN);
+    await fill(addressField, "");
+    answer({ outbound: null });
+    await submit();
+    expect(sent()).toEqual({ url: null });
+  });
+
+  it("sends only the new approval limit, and never offers full access", async () => {
+    await openEdit();
+    const select = form()!.querySelector("select")!;
+    expect([...select.options].map((one) => one.value)).toEqual(["ask", "edits", "auto"]);
+    await act(async () => { select.value = "auto"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    answer({ cap: "auto" });
+    await submit();
+    expect(sent()).toEqual({ cap: "auto" });
+  });
+
+  it("turns calls in off and drops a token on show, which no longer works", async () => {
+    await mount([both()]);
+    fixture.api.mockResolvedValueOnce({ server: both(), token: MADE_TOKEN, urls: [] });
+    await click("Make a new token for Partner agent");
+    await click("Edit Partner agent");
+    await act(async () => { form()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    expect(form()!.textContent).toContain("the work it started here stop when you save");
+    answer({ inbound: null });
+    await submit();
+    expect(sent()).toEqual({ inbound: false });
+    expect(host.innerHTML).not.toContain(MADE_TOKEN);
+    expect(host.textContent).not.toContain("Can call this server");
+    await click("Edit Partner agent");
+    expect(form()!.querySelector('input[type="checkbox"]')).toBeNull();
+  });
+
+  it("cannot save an agent without a name, or with no address and no calls in", async () => {
+    await openEdit(both({ inbound: null }));
+    const send = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await fill(nameField, " ");
+    expect(send().disabled).toBe(true);
+    await fill(nameField, "Partner agent");
+    await fill(addressField, "");
+    expect(send().disabled).toBe(true);
+  });
+
+  it("shows the server's sentence for a refusal, keeps the other fields, and clears the token", async () => {
+    await openEdit();
+    await fill(addressField, "http://agent.example");
+    await fill(tokenField, SEND_TOKEN);
+    fixture.api.mockRejectedValueOnce(refused("That address cannot be used.", 400));
+    await submit();
+    expect([...host.querySelectorAll('[role="alert"]')].map((one) => one.textContent)).toEqual(["That address cannot be used."]);
+    expect(host.querySelector<HTMLInputElement>(addressField)!.value).toBe("http://agent.example");
+    expect(host.querySelector<HTMLInputElement>(tokenField)!.value).toBe("");
+    expect(host.innerHTML).not.toContain(SEND_TOKEN);
+  });
+
+  it("shows one plain line for a server fault", async () => {
+    await openEdit();
+    await fill(nameField, "Research agent");
+    fixture.api.mockRejectedValueOnce(refused("stack trace detail", 500));
+    await submit();
+    expect(host.textContent).toContain("That did not work. Try again.");
+    expect(host.textContent).not.toContain("stack trace detail");
+  });
+});

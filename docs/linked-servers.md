@@ -4,8 +4,8 @@ A link joins your Seira server to a Seira server of another owner, so that a bot
 the other side and get the result back. Each side chooses which of its own bots the other side may see, and caps the
 approval level that the other side's work runs at.
 
-Only an admin manages links. Settings → People lists the links, adds and removes A2A agents, and chooses the bots that
-an A2A agent may call. For everything else, an admin uses the routes on this page, with the same sign-in as the rest of
+Only an admin manages links. Settings → People lists the links, adds, changes and removes A2A agents, and chooses the
+bots that an A2A agent may call. For everything else, an admin uses the routes on this page, with the same sign-in as the rest of
 the API (`Authorization: Bearer $TOKEN`, a session with admin access). A request without admin access gets 403.
 
 ## What you need
@@ -268,6 +268,11 @@ The link writes to the same [record](#the-record), with the category `linked-ser
 | Give the agent a new token to call this server; the old one stops at once | `POST /api/linked-servers/<link id>/token` |
 | Change its name, address, token, exposed bots or cap, or stop its calls in (`"inbound": false`) | `PATCH /api/linked-servers/<link id>` |
 | Remove it | `DELETE /api/linked-servers/<link id>` |
+
+In Settings → People → Linked agents, select **Edit** in the agent's row to change its name, its address, the token this
+server sends, or the approval limit, or to turn its calls in off. Leave the token empty to keep the saved one. The saved
+token goes only to the site it was typed for: when the address moves to another site, type the token again. To turn
+calls in on again, select **New token**.
 
 A change of the exposed bots or the cap applies at once. Stopping its calls in, or removing the link, refuses the
 token at once and stops the work the agent started here.

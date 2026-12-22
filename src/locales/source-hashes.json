@@ -41223,7 +41223,16 @@
       "linkedAgents.botsNone": "dfcf31fa515729773fac0ad42e4d7b44b515c693d44a7597dbb26e1af70b8098",
       "linkedAgents.saveBots": "11471870752f5c5faf94a023bdb15284873d47e8647ee270717fd82b0c6ee5e6",
       "linkedAgents.savingBots": "23e39291d6135814ed7c936e278974544b0df5fbf0eb0427b6700979b7472a93",
-      "linkedAgents.botsSaved": "c50c32826f20bd872bc100e1414787586e53fabc587dc13ec21ed97aa60bd8ec"
+      "linkedAgents.botsSaved": "c50c32826f20bd872bc100e1414787586e53fabc587dc13ec21ed97aa60bd8ec",
+      "linkedAgents.edit": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
+      "linkedAgents.editFor": "2313fe21ea84567f451e913cae39bd4ef9775a83458b23f3f440c2108e5363a1",
+      "linkedAgents.keepTokenHint": "a7214dd9d62ef35bbc9a84046c5f3845d98e763b205b6b46cdc028fe24cf0085",
+      "linkedAgents.cap": "4e683089579632946d696dfb95bb3f7618c9fa1c0476312103f154d5f5ad2bca",
+      "linkedAgents.capHint": "e7827479cfa34eb0c57382e20be246da3d3ef9eb40b4d5225316c150d9f9357f",
+      "linkedAgents.callsOffHint": "00f37ee640fb98b087456bd5025df53f80a5466432856047bbef42f48ba8ba04",
+      "linkedAgents.saveChanges": "dd0ae7a5cbcf233968657563dce34639e681861e2df6d3f845c08d49981c0999",
+      "linkedAgents.savingChanges": "23e39291d6135814ed7c936e278974544b0df5fbf0eb0427b6700979b7472a93",
+      "linkedAgents.changesSaved": "12b3f1a3e924fd1367a937621d709aaab9a4ca4ec65b17b7045dcc8f2150413e"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
