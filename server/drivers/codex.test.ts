@@ -22,7 +22,7 @@ import { codexCliOverrides } from "./codex-process.ts";
 import { codexReleaseUpdate } from "./codex-update.ts";
 import { parseToml } from "../toml-lite.ts";
 import * as codexProcess from "./codex-process.ts";
-import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexUserError } from "./codex-errors.ts";
+import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexOutputLost, CODEX_OUTPUT_LOST_MESSAGE, codexSignInRefused, codexUserError } from "./codex-errors.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
@@ -555,6 +555,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     delete process.env.FAKE_CODEX_LAUNCH_KILLS;
     delete process.env.FAKE_CODEX_LAUNCH_SILENT;
     delete process.env.FAKE_CODEX_ACK_CRASH;
+    delete process.env.FAKE_CODEX_OUTPUT_LOST;
     delete process.env.FAKE_CODEX_EXIT_MID_TURN;
     delete process.env.FAKE_CODEX_EXIT_MID_TURN_KILL;
     delete process.env.FAKE_CODEX_VERSION;
@@ -4300,6 +4301,21 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       delete process.env.FAKE_CODEX_ACK_CRASH;
     }
   }, 20_000);
+  it("ends the turn when the app-server can no longer write to stdout but stays alive", async () => {
+    process.env.FAKE_CODEX_OUTPUT_LOST = "1";
+    await create();
+    await instance.adapter.sendTurn({ threadId: "t-codex-output-lost", text: "hi" });
+    const done = await recorder.until((e) => e.type === "turn.completed");
+    expect(done).toMatchObject({ ok: false, stopReason: "exit_before_result" });
+    expect(recorder.events.filter((e) => e.type === "runtime.error").map((e) => e.message)).toEqual([CODEX_OUTPUT_LOST_MESSAGE]);
+    // Never sent again by itself: the lost messages may have been tool calls.
+    expect(recorder.events.some((e) => e.type === "turn.retrying")).toBe(false);
+  }, 20_000);
+  it("takes only the app-server's own stdout failure as lost output", () => {
+    expect(codexOutputLost("ERROR codex_app_server_transport::transport::stdio: Failed to write to stdout: Broken pipe (os error 32)")).toBe(true);
+    expect(codexOutputLost("my-mcp-server: Failed to write to stdout: EAGAIN")).toBe(false);
+    expect(codexOutputLost("WARN codex_app_server_transport: slow client\nmy-mcp-server: Failed to write to stdout")).toBe(false);
+  });
   it("does not blame stale stderr when the app-server is killed mid-turn", async () => {
     const stderrGate = join(scratch, "exit-mid-turn-stderr-gate");
     const killGate = join(scratch, "exit-mid-turn-kill-gate");

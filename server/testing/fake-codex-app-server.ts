@@ -12,6 +12,7 @@
 //   FAKE_CODEX_LAUNCH_KILLS  the same by SIGKILL (POSIX-shaped; win32 reports exit 1, signal null)
 //   FAKE_CODEX_LAUNCH_SILENT  the same with exit 1 and no stderr
 //   FAKE_CODEX_ACK_CRASH  gate file: hold the post-ack crash until the driver parsed the ack
+//   FAKE_CODEX_OUTPUT_LOST  "1": ack the turn, log a failed stdout write in two pieces and stay alive, silent
 //   FAKE_CODEX_EXIT_MID_TURN  gate file: hold the ack/delta stdout until the stale websocket-426 stderr was read
 //   FAKE_CODEX_EXIT_MID_TURN_KILL  gate file: hold the SIGKILL until the reasoning delta was parsed
 //   FAKE_CODEX_ASK_HOLD  question modes: record the ask reply and hold the turn open
@@ -947,6 +948,12 @@ process.stdin.on("data", (chunk) => {
             console.error("Error: connection reset by peer");
             process.exit(1);
           });
+          break;
+        }
+        if (process.env.FAKE_CODEX_OUTPUT_LOST) {
+          out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
+          process.stderr.write("\u001b[2m2026-12-22T04:43:50.476007Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mcodex_app_server_transport::transport::stdio\u001b[0m\u001b[2m:\u001b[0m Failed to wr");
+          setTimeout(() => process.stderr.write("ite to stdout: Resource temporarily unavailable (os error 11)\n"), 50);
           break;
         }
         if (process.env.FAKE_CODEX_EXIT_MID_TURN) {

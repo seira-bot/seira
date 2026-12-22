@@ -12,6 +12,17 @@ export type CodexRoute = "plan" | "own" | "other";
 // codex-cli 0.160.1 holding no login sends no Authorization header and gets this 401.
 export const CODEX_MISSING_CREDENTIALS = /missing bearer or basic authentication/i;
 
+/** The app-server's own log line when it could not write a message to its stdout. codex-cli 0.179.0 then drops every later
+ * message but keeps running, so nothing else ends the turn. One large line on a non-blocking stdout, such as a turn's
+ * echoed image, is enough. Named by its module: a tool server's stderr can carry the same words. */
+const OUTPUT_LOST = /codex_app_server_transport\b[^\n]*Failed to write to stdout\b/;
+
+export function codexOutputLost(stderr: string): boolean {
+  return OUTPUT_LOST.test(stderr);
+}
+
+export const CODEX_OUTPUT_LOST_MESSAGE = "Codex could not send its reply to Seira, so this turn was stopped. Some of its work may already be done. If your message had an image, send it again with a smaller one.";
+
 export function codexNotSignedIn(): string {
   return `Codex isn't signed in on this computer.${cloudHomeConfigured() ? " Sign-ins don't copy over when you move to My Cloud." : ""} Sign in to Codex in Settings → AI → Providers, on Codex.`;
 }
