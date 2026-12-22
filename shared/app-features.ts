@@ -271,7 +271,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked servers and Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
     does: "Admins link Seira servers with a one-time API invite and see their names and states. In Settings they manage A2A agents, tokens and allowed bots. Bots hand off work up to the link's approval limit. Settings → Data → Activity lists each one.",
     tools: ["coordinate_bots"],
-    releaseNotes: ["linkedAgents", "linkedServersList", "linkedAgentBots"],
+    releaseNotes: ["linkedAgents", "linkedServersList", "linkedAgentBots", "linkedServerWork"],
   },
   {
     id: "a2a-agents",
@@ -444,6 +444,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Use a saved Codex reset",
     place: "the usage card of a bot on Codex; the stopped message in the chat; Settings → AI → When a limit is reached",
     does: "At a Codex limit, the owner uses a reset saved for the account and the stopped chat carries on. Bots do it by themselves only if the owner allows it in Settings, off by default; a bot can't turn that on. Claude resets stay on claude.ai.",
+    releaseNotes: ["codexSavedResets"],
   },
   {
     id: "models",
@@ -551,7 +552,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Group mention count chips",
     place: "Group chat composer and sent messages when tagging @room, @all, @everyone, or @<Department>",
     does: "Shows a chip with the number of members a group mention reaches. Hovering or focusing the chip lists each member.",
-    releaseNotes: ["mentionCountChip"],
+    releaseNotes: ["groupMentionSkips"],
   },
   {
     id: "files",
