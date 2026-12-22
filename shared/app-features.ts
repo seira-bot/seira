@@ -75,7 +75,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Thread actions in Panel",
     place: "Panel view, the thread list next to the sidebar: a thread's ••• button or right-click, its pin and archive buttons, and Sort and Select under Search threads",
     does: "Rename, pin, mark read or unread, snooze, archive, move to a folder (bots) or delete a thread; sort or select several. Delete asks first and offers Archive instead. Archive and snooze offer Undo (Ctrl/Cmd + Z).",
-    releaseNotes: ["panelThreadActions"],
+    releaseNotes: ["panelThreadActions", "threadUnreadSnooze"],
   },
   {
     id: "panel-thread-keys",
@@ -271,7 +271,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked servers and Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
     does: "Admins see linked Seira server names and states. They link servers with a one-time admin API invite. In Settings, they manage A2A agents, their tokens and the bots each may call. Bots can hand off work up to the link's approval limit.",
     tools: ["coordinate_bots"],
-    releaseNotes: ["linkedAgents", "linkedServersList"],
+    releaseNotes: ["linkedAgents", "linkedServersList", "linkedAgentBots"],
   },
   {
     id: "a2a-agents",
@@ -306,7 +306,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Replies to a group chat message",
     place: "A group chat: the replies pill under a message, or Reply in thread beside any message (point at it or right-click it)",
     does: "Opens a pane with the message on top, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. It is the only reply action in a group chat.",
-    releaseNotes: ["roomThreadReply"],
+    releaseNotes: ["roomThreadReply", "oneReplyAction"],
   },
   {
     id: "room-thread-summaries",
@@ -409,7 +409,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady"],
+    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
@@ -445,7 +445,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the model choices and each account's usage limits, and can ask to switch its model. A ring in the sidebar shows how much of the plan is left; its card shows saved Codex resets.",
     tools: ["list_models", "propose_model", "usage_limits"],
-    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition", "newThreadModel", "apiKeyUsage", "backupOutage", "backupList", "defaultModelTrash"],
+    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition", "newThreadModel", "apiKeyUsage", "backupOutage", "backupList", "defaultModelTrash", "codexSavedResets"],
   },
   {
     id: "spending",
