@@ -233,6 +233,47 @@ describe("quota switch", () => {
       expect(resend).not.toHaveBeenCalled();
     });
 
+    describe("while the AI's provider fails", () => {
+      const DOWN = "Claude is overloaded right now (HTTP 529). This is usually temporary, so try again in a few minutes.";
+      const row = (turn: ReturnType<typeof begin>, extra: Partial<Message>) => store.appendMessage(bot.threadId, { role: "bot", kind: "text", turnId: turn.event.turnId, ...extra });
+      const failing = (record: Partial<QuotaRequest>, before?: (turn: ReturnType<typeof begin>) => void, internal = false) => {
+        const turn = begin(bot.threadId, record);
+        before?.(turn);
+        coordinator.endTurn(turn.id, { ok: false, text: DOWN });
+        cause = DOWN;
+        return quota.turnFailed(thread(), { ...turn.event, stopReason: "error" }, internal);
+      };
+
+      it("carries the message on with the backup, tells only the conversation, and leaves nothing to report", async () => {
+        const messageId = said("hi");
+        expect(await failing({ messageId }, (turn) => row(turn, { kind: "activity", tool: { name: `error: ${DOWN}`, ok: false } }))).toBe("outage");
+        expect(thread().modelSelection).toEqual(CODEX);
+        expect(resend.mock.calls.map((call) => call[2].id)).toEqual([messageId]);
+        expect(notices()).toContainEqual({ name: "notice: continuing on Codex while Claude is having problems", nameCode: "chat.notice.backupContinuingOutage", nameParams: { name: "Codex", engine: "Claude" }, ok: true });
+        expect(told).toEqual([]);
+        expect(moves).toHaveLength(1);
+      });
+
+      it.each([
+        ["part of an answer", { text: "The first half" }],
+        ["a tool call", { kind: "activity" as const, tool: { name: "Bash", itemId: "tool-1", ok: true } }],
+      ])("moves nothing once the turn left %s", async (_what, left) => {
+        expect(await failing({ messageId: said("hi") }, (turn) => row(turn, left))).toBeNull();
+        expect(thread().modelSelection).toEqual(defaultSelection());
+        expect(resend).not.toHaveBeenCalled();
+      });
+
+      it("is a failure like any other with no backup, for a routine's turn, or once the person stopped it", async () => {
+        const messageId = said("hi");
+        expect(await failing({ messageId }, undefined, true)).toBeNull();
+        expect(await failing({ messageId, stopped: true })).toBeNull();
+        backups = [];
+        expect(await failing({ messageId })).toBeNull();
+        expect(resend).not.toHaveBeenCalled();
+        expect(told).toEqual([]);
+      });
+    });
+
     it("starts the count afresh for a message that does not walk the chain", async () => {
       await limited({ messageId: said("hi") });
       expect(resend.mock.calls[0]![5]).toBeUndefined();
@@ -330,8 +371,8 @@ describe("quota switch", () => {
       expect(told).toHaveLength(1);
     });
 
-    it("does nothing for an error that is not a usage limit", async () => {
-      await limited({ messageId: said("hi") }, "500 internal server error");
+    it("does nothing for an error that is neither a usage limit nor an outage", async () => {
+      await limited({ messageId: said("hi") }, "Something broke");
       await limited({ messageId: said("hi") }, "Not logged in · Please run /login");
       expect(told).toEqual([]);
       expect(resend).not.toHaveBeenCalled();

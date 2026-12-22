@@ -79,6 +79,11 @@ export class TurnUsageLimitRefusedError extends TurnNotStartedError {
   }
 }
 
+/** Refused here because the engine's provider failed moments ago and another AI can take the turn; nothing was sent. */
+export class TurnProviderOutageError extends TurnNotStartedError {
+  override readonly name = "TurnProviderOutageError";
+}
+
 /** Variants are opaque provider IDs, not the cross-engine effort enum. */
 export function isModelVariant(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 256 &&
