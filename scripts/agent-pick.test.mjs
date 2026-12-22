@@ -238,13 +238,13 @@ describe("evaluate", () => {
     expect(evaluate(issue(1, ["bug"]), baseCtx())).toEqual({ free: false, reason: "not triaged" });
   });
 
-  it("AC-03 skips P2 inside the 24 hour window and names the end in UTC", () => {
+  it("AC-03 skips P2 inside the 3 hour window and names the end in UTC", () => {
     const verdict = evaluate(issue(1, ["P2"]), baseCtx({ windowStart: ago(2) }));
-    expect(verdict).toEqual({ free: false, reason: "human window: open to people until 2026-12-01 08:00 UTC" });
+    expect(verdict).toEqual({ free: false, reason: "human window: open to people until 2026-11-30 11:00 UTC" });
   });
 
-  it("AC-03 frees P2 after 24 hours", () => {
-    expect(evaluate(issue(1, ["P2"]), baseCtx({ windowStart: ago(25) })).free).toBe(true);
+  it("AC-03 frees P2 after 3 hours", () => {
+    expect(evaluate(issue(1, ["P2"]), baseCtx({ windowStart: ago(4) })).free).toBe(true);
   });
 
   it("AC-03 uses the creation time when no label event is known", () => {
@@ -315,7 +315,7 @@ describe("evaluate", () => {
   it("keeps the human window for a stale claim on a P2 issue", () => {
     const claims = activeClaims([claimComment(1, "seira-urokai", ago(30))]);
     const verdict = evaluate(issue(1, ["P2", "claimed: agent"]), baseCtx({ claims, windowStart: ago(2) }));
-    expect(verdict).toEqual({ free: false, reason: "human window: open to people until 2026-12-01 08:00 UTC" });
+    expect(verdict).toEqual({ free: false, reason: "human window: open to people until 2026-11-30 11:00 UTC" });
   });
 
   it("AC-04 reports an own claim as yours", () => {
@@ -746,7 +746,7 @@ describe("list and check", () => {
   it("AC-03 check gives the window end in UTC", async () => {
     const { code, out } = await run(["check", "7"], world());
     expect(code).toBe(1);
-    expect(out[0]).toBe("skip: #7: human window: open to people until 2026-12-01 09:00 UTC");
+    expect(out[0]).toBe("skip: #7: human window: open to people until 2026-11-30 12:00 UTC");
   });
 
   it("AC-03 reads the first P2 or P3 label event as the window start", async () => {
@@ -1556,7 +1556,7 @@ describe("checks after the write", () => {
     };
     expect(await claim(w.api, { number: 1, agent: "seira-lagus", now: NOW })).toEqual({
       status: "lost",
-      reason: "human window: open to people until 2026-12-01 10:00 UTC",
+      reason: "human window: open to people until 2026-11-30 13:00 UTC",
     });
     expect(w.issue(1).labels).toEqual(["P2"]);
   });

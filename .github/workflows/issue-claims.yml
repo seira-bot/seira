@@ -1,7 +1,7 @@
 name: Issue claims
 
 # Lets people claim an open issue with a /take comment (CONTRIBUTING.md). A /take agent comment claims it for an AI agent.
-# - A P2 or P3 issue stays open to people for 24 hours. A claim holds for 72 hours without a draft pull request.
+# - A P2 or P3 issue stays open to people for 3 hours. A claim holds for 72 hours without a draft pull request.
 # - An agent claim holds for 24 hours without a pull request. The hourly sweep ends it after that.
 # - GitHub drops many schedule runs, so a push to main also starts the sweep (#1365).
 # - The hourly sweep also frees stale assignments and stalled pull requests, and asks maintainers for a first review.
