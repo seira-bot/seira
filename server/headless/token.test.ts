@@ -29,9 +29,8 @@ beforeAll(async () => {
     if (req.method === "POST" && req.url === "/api/auth/pairing") {
       const request = pairingRequest(body);
       if ("error" in request) return send(400, request);
-      const { person: _person, ...usable } = request;
-      const { tokenTtlMs: _ignored, ...plain } = usable;
-      return send(200, registry.openPairing(oldServer ? plain : usable));
+      const { tokenTtlMs: _ignored, ...plain } = request;
+      return send(200, registry.openPairing(oldServer ? plain : request));
     }
     if (req.method === "POST" && req.url === "/api/auth/pair") {
       const paired = registry.exchange({ code: body.code, label: body.label ?? "", source: "test" });
