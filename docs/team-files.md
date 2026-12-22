@@ -19,8 +19,10 @@ space used of 5 GB.
   only an Owner or Admin uploads, renames or deletes anything in it there.
 - **Preview** of text, Markdown, CSV and JSON (up to 1 MB) and of PNG, JPEG, GIF and WebP pictures; anything else downloads.
 
-The desktop app and the browser show the same page. The routes (`/api/team-files/*`, below) are a member's, so the phone app
-may list and download from them; it has no page of its own.
+The desktop app and the browser show the same page. The routes (`/api/team-files/*`, below) are a member's. A phone that a
+member connected to the Team Cloud has a session of its own for that member, so it can list and open the same files; the
+phone app has no page for them yet. A phone paired to one computer has no team files: that computer has no such folder, and
+the list of routes for it (`companion/src/routes.ts`) leaves them out.
 
 ## For bots
 

@@ -79,6 +79,21 @@ it("lists a member's own phone for her, as its device and her address, and nobod
   expect(mine.rows.join()).not.toContain("Seira app");
 }, hostTimeout(60_000));
 
+it("lets a member's phone list the team's files and open one, as her app does", async () => {
+  const uploaded = await team.as(ada, "PUT", "/api/team-files/file?path=&name=handbook.md", new TextEncoder().encode("Be kind."), { "content-type": "application/octet-stream" });
+  expect(uploaded.status, JSON.stringify(uploaded.body)).toBe(201);
+  const app = await team.as(ada, "GET", "/api/team-files?path=");
+  const phone = await team.as(phones.ada.token, "GET", "/api/team-files?path=");
+  expect(phone).toEqual(app);
+  expect(phone.body.entries.map((entry: { name: string }) => entry.name)).toEqual(["handbook.md"]);
+  const read = await fetch(`${team.base}/api/team-files/file?path=handbook.md`, { headers: { ...fx.edge, authorization: `Bearer ${phones.ada.token}` } });
+  expect([read.status, await read.text()]).toEqual([200, "Be kind."]);
+  for (const path of ["..", "../workspaces"]) {
+    expect((await team.as(phones.ada.token, "GET", `/api/team-files?path=${encodeURIComponent(path)}`)).status, path).toBe(400);
+    expect((await team.as(phones.ada.token, "GET", `/api/team-files/file?path=${encodeURIComponent(path)}`)).status, path).toBe(400);
+  }
+}, hostTimeout(60_000));
+
 it("lists every member's phone for the team's admins and its owner", async () => {
   const everyone = ["Ada's iPhone · ada@acme.test", "Ben's iPhone · ben@acme.test", "Cleo's Pixel · cleo@acme.test"];
   expect((await listed(admin)).rows).toEqual(everyone);

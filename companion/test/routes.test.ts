@@ -254,6 +254,13 @@ describe("what it may not", () => {
     ] as Array<[string, string]>) expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
   });
 
+  it("has no team files: they are a Team Cloud's, where a phone signs in as its member", () => {
+    for (const [method, path] of [
+      ["GET", "/api/team-files"], ["GET", "/api/team-files/file"], ["PUT", "/api/team-files/file"],
+      ["POST", "/api/team-files/folder"], ["POST", "/api/team-files/rename"], ["POST", "/api/team-files/delete"],
+    ] as Array<[string, string]>) expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
+  });
+
   it("refuses host configuration, and says where it happens", () => {
     for (const [method, path] of [
       ["PUT", "/api/config"],
