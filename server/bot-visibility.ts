@@ -262,6 +262,13 @@ export class VisibleSet {
     return this.grant === null || this.departmentsShown().has(departmentName(typeof section === "string" ? section : undefined));
   }
 
+  /** Whether a bot this member makes in that department stays theirs to use: a grant that only names bots, or only lets
+   * them view the department, would not show it to them or would take it out of their hands. */
+  keepsNewBotIn(section: string | undefined): boolean {
+    const level = this.grant?.departments.get(departmentName(section));
+    return this.grant === null || (level !== undefined && level !== "view");
+  }
+
   /** Whether levels apply to this member: on a Team Cloud always, else when their grant gives some item the level "view". */
   get leveled(): boolean {
     if (this.audiences !== null) return true;

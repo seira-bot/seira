@@ -101,6 +101,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
 
   { method: "GET", path: /^\/api\/bots$/ },
   { method: "POST", path: /^\/api\/bots$/ },
+  // The body carries a retry key only. The harness reads the source and keeps its limits on the copy.
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/duplicate$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+$/ },
   // The desktop's own delete. A paired phone can remove one bot it can see,
   // including through a public tunnel. The harness still refuses the default bot.

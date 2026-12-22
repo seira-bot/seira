@@ -47,6 +47,16 @@ export interface WorkspaceNeedsAction {
   count: number;
 }
 
+/** Progress of a backup that this server pulls from an old server. A `ready` one goes to preview and restore by its id, like an upload. */
+export interface WorkspaceMoveInStatus {
+  state: "pulling" | "ready" | "failed";
+  received: number;
+  /** Null until the old server has answered. */
+  total: number | null;
+  /** Set only for `failed`. */
+  error?: string;
+}
+
 export type WorkspaceBackupClientState = Record<string, string>;
 
 export interface WorkspaceBackupPrivateMetadata {

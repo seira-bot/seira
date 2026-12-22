@@ -63,7 +63,7 @@ export interface BotCreateRouteDeps {
 }
 
 const OWN_ID = /^[\w-]{8,128}$/;
-const RETRY_KEY = /^[\w-]{16,128}$/;
+export const RETRY_KEY = /^[\w-]{16,128}$/;
 const RETRY_WINDOW_MS = 10 * 60_000;
 
 /** A bot sent from the person's other computer keeps its id and its conversation's, so later sends and Bring newer
@@ -81,6 +81,30 @@ export function keptBotIds(body: Record<string, unknown>, store: Pick<Store, "bo
   return { id, ...(threadId === undefined ? {} : { threadId }) };
 }
 
+/** How a request that made a bot, and a retry of it, are answered. */
+export function botAnswers({ store, wireBot, paused, visibleTo }: Pick<BotCreateRouteDeps, "store" | "wireBot" | "paused" | "visibleTo">) {
+  return {
+    created: (bot: BotRecord) => ({
+      ...(paused(bot.id) ? { paused: true } : {}),
+      bot: { ...wireBot(bot), messages: store.messagesFor(bot.threadId), activeLeafId: store.activeLeaf(bot.threadId) },
+    } satisfies BotCreateResponse<ReturnType<typeof store.messagesFor>[number]>),
+    /** The bot as this requester may read it now, as the read routes show it: a bot they may no longer see is refused as a
+     * missing one, and the conversation sent is one they may read. */
+    replay: (bot: BotRecord, auth: RequestAuth): { status: number; body: unknown } => {
+      const visible = visibleTo(auth);
+      if (!visible.bot(bot.id)) return { status: 404, body: { error: NO_SUCH_BOT } };
+      const wired = wireBot(bot);
+      const shown = memberBot({ ...wired, tasks: wired.tasks ?? [] }, visible);
+      const threadId = typeof shown.threadId === "string" && visible.thread(shown.threadId) ? shown.threadId : undefined;
+      return {
+        status: 200,
+        body: { ...(paused(bot.id) ? { paused: true } : {}),
+          bot: { ...shown, messages: threadId ? store.messagesFor(threadId) : [], activeLeafId: threadId ? store.activeLeaf(threadId) : null } },
+      };
+    },
+  };
+}
+
 /** The fields a request to make a bot asks for itself. The New bot defaults it may take are the host owner's choice. */
 function askedSettings(body: Record<string, unknown>): Record<string, unknown> {
   const { id: _id, threadId: _threadId, retryKey: _retryKey, useDefaults: _useDefaults, settings, ...asked } = body;
@@ -93,33 +117,17 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
     hostedWorkspace: HOSTED_WORKSPACE, hostedFullAccessRefusal: HOSTED_FULL_ACCESS_REFUSAL, desktopManaged: DESKTOP_MANAGED,
     maxWorkspaceBots: MAX_WORKSPACE_BOTS, cloudOwnerKey: CLOUD_OWNER_KEY,
     hostedModels, cloudRoutineAuthors,
-    storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot,
+    storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession,
   } = deps;
   /** Who made a bot for which retry key, kept for a short while. The creator is part of the key, so a key replays only for
    * the one who sent it and never says whether anyone else's bot, key or id exists. */
   const retries = new Map<string, { botId: string; at: number }>();
   const replayed = (retryScope: string | null): BotRecord | undefined =>
     findReplayedBot(retryScope, retries, store.bots, (id) => store.bot(id) ?? undefined, RETRY_WINDOW_MS);
-  const created201 = (bot: BotRecord) => ({
-    ...(deps.paused(bot.id) ? { paused: true } : {}),
-    bot: { ...wireBot(bot), messages: store.messagesFor(bot.threadId), activeLeafId: store.activeLeaf(bot.threadId) },
-  } satisfies BotCreateResponse<ReturnType<typeof store.messagesFor>[number]>);
-  /** The answer to a retry that finds its bot. It is the bot as this requester may read it now, as the read routes show it:
-   * a bot they may no longer see is refused as a missing one, and no new bot is made for that retry; the conversation sent
-   * is one they may read. */
+  const { created: created201, replay: replayBot } = botAnswers(deps);
   const replay = (retryScope: string | null, auth: RequestAuth): { status: number; body: unknown } | undefined => {
     const bot = replayed(retryScope);
-    if (!bot) return undefined;
-    const visible = deps.visibleTo(auth);
-    if (!visible.bot(bot.id)) return { status: 404, body: { error: NO_SUCH_BOT } };
-    const wired = wireBot(bot);
-    const shown = memberBot({ ...wired, tasks: wired.tasks ?? [] }, visible);
-    const threadId = typeof shown.threadId === "string" && visible.thread(shown.threadId) ? shown.threadId : undefined;
-    return {
-      status: 200,
-      body: { ...(deps.paused(bot.id) ? { paused: true } : {}),
-        bot: { ...shown, messages: threadId ? store.messagesFor(threadId) : [], activeLeafId: threadId ? store.activeLeaf(threadId) : null } },
-    };
+    return bot && replayBot(bot, auth);
   };
   return async ({ req, res, path, method, auth, json, readBody }) => {
     const routines = deps.routines();

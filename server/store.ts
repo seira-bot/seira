@@ -1293,7 +1293,7 @@ export class Store {
     if (profile.createdBy?.trim()) bot.createdBy = ownerEmail(profile.createdBy);
     if (profile.reportsTo?.trim()) bot.reportsTo = ownerEmail(profile.reportsTo);
     if (profile.cwd) bot.cwd = profile.cwd;
-    if (opts.createRetry) bot.createRetry = opts.createRetry;
+    if (opts.createRetry) bot.createRetry = opts.createRetry; if (opts.copied) Object.assign(bot, opts.copied);
     bot.tasks = [{
       threadId: bot.threadId,
       title: UNTITLED_THREAD,

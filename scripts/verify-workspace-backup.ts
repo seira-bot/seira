@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -36,6 +38,7 @@ async function restartFixture(fixture: VerificationServer): Promise<ChildProcess
     SEIRA_WEBHOOK_PORT: String(Number(new URL(fixture.info.url).port) + 1),
     FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP: fixture.fixtureDumpPath,
     PATH: dirname(process.execPath),
+    SEIRA_TEST_SEALED_PATH: "1", SEIRA_TEST_LINKED_LOOPBACK: "1",
   });
   const log = openSync(fixture.info.logPath, "a", 0o600);
   const child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "server", "index.ts")], {
@@ -58,6 +61,29 @@ async function restartFixture(fixture: VerificationServer): Promise<ChildProcess
     await waitForExit(child, { signal: "SIGTERM" });
     throw error;
   }
+}
+
+/** Passes on one download between the two servers and cuts its first answer in half, as a proxy with a time limit does. */
+async function cuttingProxy(target: string, path: string): Promise<{ url: string; requests: () => number; close: () => Promise<void> }> {
+  let requests = 0;
+  const server = createServer(async (req, res) => {
+    if (req.url !== path) { res.writeHead(404).end(); return; }
+    requests += 1;
+    const cut = requests === 1;
+    try {
+      const answer = await fetch(`${target}${path}`, { headers: { authorization: req.headers.authorization ?? "", range: req.headers.range ?? "" } });
+      const bytes = Buffer.from(await answer.arrayBuffer());
+      res.writeHead(answer.status, Object.fromEntries([...answer.headers].filter(([name]) => name.startsWith("content-"))));
+      if (cut) res.write(bytes.subarray(0, Math.floor(bytes.length / 2)), () => setTimeout(() => res.destroy(), 50));
+      else res.end(bytes);
+    } catch { res.destroy(); }
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    requests: () => requests,
+    close: () => new Promise((done) => { server.closeAllConnections(); server.close(() => done()); }),
+  };
 }
 
 async function launchBackupFixture(): Promise<VerificationServer> {
@@ -193,9 +219,32 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     record({ method: "POST", path: "/api/workspace-backup/upload", status: upload.status, bytes: encrypted.length });
     assert.equal((await api(destination, "POST", "/api/workspace-backup/preview", { id: incoming.id, password: "wrong-password-fixture" })).status, 400);
     assert.deepEqual(readFileSync(join(destination.info.dataDir, "bots.json")), oldBytes);
-    const preview = await api(destination, "POST", "/api/workspace-backup/preview", { id: incoming.id, password: PASSWORD });
+
+    const pull = async (address: string, sha256: string) => {
+      const grant = await api(source, "POST", "/api/workspace-backup/move-out", { id: exported.body.id });
+      assert.equal(grant.status, 200);
+      const started = await api(destination!, "POST", "/api/workspace-backup/move-in", { address, id: exported.body.id, token: grant.body.token, sha256 });
+      assert.equal(started.status, 202, JSON.stringify(started.body));
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        const { body } = await api(destination!, "GET", `/api/workspace-backup/move-in/${started.body.id}`);
+        if (body.state !== "pulling") return { id: started.body.id as string, body };
+        if (Date.now() >= deadline) throw new Error("The move-in did not end");
+        await new Promise((done) => setTimeout(done, 100));
+      }
+    };
+    const wrong = await pull(source.info.url, "0".repeat(64));
+    assert.equal(wrong.body.state, "failed");
+    assert.equal(existsSync(join(destination.info.dataDir, ".backups", "uploads", `${wrong.id}.seirabackup`)), false);
+    const proxy = await cuttingProxy(source.info.url, `/api/workspace-backup/download/${exported.body.id}`);
+    let moved: Awaited<ReturnType<typeof pull>>;
+    try { moved = await pull(proxy.url, archiveSha256); } finally { await proxy.close(); }
+    assert.deepEqual(moved.body, { state: "ready", received: encrypted.length, total: encrypted.length });
+    assert.equal(proxy.requests(), 2);
+    record({ command: "pull the export from the source server: a wrong checksum, then a connection that is cut once", states: [wrong.body.state, moved.body.state], requests: proxy.requests() });
+    const preview = await api(destination, "POST", "/api/workspace-backup/preview", { id: moved.id, password: PASSWORD });
     assert.equal(preview.status, 200, JSON.stringify(preview.body));
-    assert.notEqual(preview.body.id, incoming.id);
+    assert.notEqual(preview.body.id, moved.id);
     assert.equal(preview.body.summary.bots, before.bots.length);
     const staged = join(destination.info.dataDir, ".backups", preview.body.id, "staged");
     const stagedConfig = JSON.parse(readFileSync(join(staged, "data", "config.json"), "utf8"));
@@ -252,7 +301,7 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     const continued = (await api(destination, "GET", "/api/bots?messages=200")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id);
     assert.ok(continued.messages.length > restored.messages.length);
     for (const message of restored.messages) assert.deepEqual(continued.messages.find((candidate: { id: string }) => candidate.id === message.id), message);
-    const result = { ok: true, identicalIds: true, transcriptPreserved: true, conversationContinued: true, attachmentBytesPreserved: true, skillAndProfilePreserved: true, sourceCredentialsExcluded: true, destinationCredentialsUnchanged: true, clientStateAllowlisted: true, oldDataSafetyCopy: true, evidencePath, logs: [source.info.logPath, destination.info.logPath] };
+    const result = { ok: true, identicalIds: true, transcriptPreserved: true, conversationContinued: true, attachmentBytesPreserved: true, skillAndProfilePreserved: true, sourceCredentialsExcluded: true, destinationCredentialsUnchanged: true, clientStateAllowlisted: true, oldDataSafetyCopy: true, pulledFromSource: true, evidencePath, logs: [source.info.logPath, destination.info.logPath] };
     record(result);
     return result;
   } finally {

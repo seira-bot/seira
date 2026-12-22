@@ -30,8 +30,11 @@ node --experimental-strip-types scripts/verify-workspace-backup.ts
 
 This recipe accepts no live URL. It launches two owned fake-engine servers with
 temporary data and homes, creates a real conversation, profile, memory, reviewed
-skill and attachment, exports via the real HTTP route, uploads to the second
-workspace, validates and confirms replacement, then restarts that exact fixture.
+skill and attachment, exports via the real HTTP route, and uploads to the second
+workspace. Then the second server pulls the same export straight from the first
+one with a move-out sign-in: a wrong checksum fails and leaves no file, and a
+download that is cut halfway resumes. The recipe validates that pulled file,
+confirms replacement, then restarts that exact fixture.
 It compares original IDs, history, attachment bytes and app-managed paths, saved
 non-secret settings, credential exclusion and destination preservation,
 browser-state allowlisting, and the automatic safety copy. It checks that the lockfile survives and generated directories stay on the source. It sends a new turn
@@ -45,6 +48,25 @@ permanent version is:
 pnpm exec vitest run server/workspace-backup-workflow.test.ts --silent=false
 ```
 
+## Move in from another server
+
+The app has no screen for this yet. An admin of the new server starts it:
+
+1. On the old server, the reply of a new export holds its `id` and `sha256`.
+   `POST /api/workspace-backup/move-out` with that `id` gives
+   a `token` that reads only this export and ends with it, after an hour at most.
+2. On the new server, `POST /api/workspace-backup/move-in` with
+   `{ address, id, token, sha256 }` answers 202 with a new `id`. The address must
+   be public and use https.
+3. `GET /api/workspace-backup/move-in/<id>` gives `state` (`pulling`, `ready` or
+   `failed`), `received`, `total` and, after a failure, `error`. `DELETE` stops it.
+   While a pull runs, the backup status reply gives its id as `moveInId`.
+4. A `ready` file goes to `preview` and `restore` by that `id`, as an upload does.
+
+The pull resumes after a broken connection and stops after six tries that bring
+no new bytes. It ends after an hour, or when the admin's sign-in ends. A failed
+pull deletes its file. The token is never written to disk or to a log.
+
 ## Additional checks
 
 Export worker behavior and repeatable latency measurements are documented in
@@ -54,6 +76,8 @@ Export worker behavior and repeatable latency measurements are documented in
 pnpm exec vitest run server/workspace-backup.test.ts \
   server/workspace-backup-policy.test.ts \
   server/workspace-backup-http.test.ts \
+  server/workspace-backup-move-in.test.ts \
+  server/workspace-backup-move-in-address.test.ts \
   server/workspace-backup-maintenance.test.ts \
   server/webhook-ingress.test.ts server/request-auth.test.ts
 SEIRA_UI_E2E=1 pnpm exec vitest run scripts/testing/workspace-backup-ui.e2e.test.ts

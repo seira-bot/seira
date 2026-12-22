@@ -367,6 +367,13 @@ Allowed in the first release:
 - Send messages, interrupt bots, answer approvals/questions, and mark chats
   read.
 - Create a basic bot.
+- Duplicate a bot (`POST /api/bots/:id/duplicate`). The body carries only a
+  retry key. The harness reads the source, keeps its limits on the copy (what it
+  may use, its approval level, who sees it, its usage cap) and leaves behind
+  what a person granted to the source alone. It refuses a paused bot and a
+  person's own Seira. The same key returns the same
+  copy, also after a restart. A computer that offers it says `botDuplicate` in
+  the first frame of the event stream.
 - Submit a supported pending credential card as an RFC 9180 HPKE envelope
   bound to the authenticated device, bot, task, message, request, and target.
   Only the paired packaged desktop's embedded server and Electron private

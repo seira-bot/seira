@@ -636,6 +636,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/workflows/:id/runs
 /api/workspace-backup
 /api/workspace-backup/download/:id
+/api/workspace-backup/move-in
+/api/workspace-backup/move-in/:id
 /api/workspace-backup/move-out
 /api/workspace-backup/move-out/:id
 /api/workspace-backup/upload/:id
