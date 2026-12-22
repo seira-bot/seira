@@ -57,7 +57,7 @@ describe("around a saved reset", () => {
   it("carries the stopped conversation on, says what was used and records it", async () => {
     answers = [reset(1)];
     expect(await build().turnStopped(stop("a"))).toBe(true);
-    expect(use).toHaveBeenCalledWith({ engine: "codex", by: "automatic", stoppedAt: NOW });
+    expect(use).toHaveBeenCalledWith({ engine: "codex", by: "automatic", startedAt: NOW });
     expect(lines()).toEqual([["a", "1 Codex reset used, 1 left. Wren is carrying on."]]);
     expect(wasReset.mock.calls.map(([engine]) => engine)).toEqual(["codex", "codexTwin"]);
     expect(stopWaiting).toHaveBeenCalledWith("wren", "a");
@@ -88,6 +88,52 @@ describe("around a saved reset", () => {
     await pass(10_000);
     expect(lines().map(([thread]) => thread)).toEqual(["a", "b"]);
     expect(record).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries on a conversation whose refusal arrives after the reset, and ends the hold it left", async () => {
+    answers = [reset(1), reset(1, true)];
+    const host = build(), startedAt = now;
+    await host.turnStopped(stop("a"));
+    now += 1_000;
+    blocked = now + 3_600_000;
+    wasReset.mockClear();
+    wasReset.mockImplementation(() => { blocked = null; });
+    expect(await host.turnStopped(stop("b", { startedAt }))).toBe(true);
+    expect(use).toHaveBeenLastCalledWith({ engine: "codex", by: "automatic", startedAt });
+    expect(wasReset).toHaveBeenCalledWith("codex");
+    await pass(5_000);
+    expect(lines().map(([thread]) => thread)).toEqual(["a", "b"]);
+    wasReset.mockReset();
+  });
+
+  it("carries on a conversation that is due while another's late refusal holds the AI", async () => {
+    for (const third of [{ shared: true }, { shared: false }]) {
+      answers = [reset(1), reset(1, true)];
+      resume.mockClear();
+      wasReset.mockReset();
+      const host = build(), startedAt = now;
+      await host.turnStopped(stop("a"));
+      now += 1_000;
+      expect(await host.turnStopped(stop("b", { startedAt }))).toBe(true);
+      expect(stopWaiting).toHaveBeenLastCalledWith("wren", "b");
+      let answer!: (use: ResetUse) => void;
+      blocked = now + 3_600_000;
+      wasReset.mockImplementation(() => { blocked = null; });
+      if (third.shared) use.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+      else enabled = false;
+      const last = host.turnStopped(stop("c", { startedAt }));
+      for (let look = 0; look < (third.shared ? 6 : 2); look++) await pass(5_000);
+      expect(lines().map(([thread]) => thread)).toEqual(["a"]);
+      if (third.shared) answer(reset(1, true));
+      else blocked = null;
+      await last;
+      await pass(5_000);
+      await pass(5_000);
+      expect(lines().map(([thread]) => thread)).toEqual(third.shared ? ["a", "b", "c"] : ["a", "b"]);
+      blocked = null;
+      enabled = true;
+    }
+    wasReset.mockReset();
   });
 
   it("leaves the ones that are due waiting when the limit is back", async () => {

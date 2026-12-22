@@ -22,7 +22,7 @@ describe("using a saved Codex reset", () => {
   const homes: Record<string, string> = {};
   const build = () => new CodexResetUse({ file, settings: () => settings, now: () => now, source: (engine) => engine === "claude" ? null
     : { cli: FAKE_CLI, env: { ...process.env, HOME: dir, USERPROFILE: dir, CODEX_HOME: homes[engine] ?? join(dir, ".codex"), FAKE_CODEX_RESETS: state } } });
-  const person: ResetRequest = { engine: "codex", by: "person" }, automatic: ResetRequest = { engine: "codex", by: "automatic", stoppedAt: NOW };
+  const person: ResetRequest = { engine: "codex", by: "person" }, automatic: ResetRequest = { engine: "codex", by: "automatic", startedAt: NOW };
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "seira-reset-use-"));
@@ -86,7 +86,7 @@ describe("using a saved Codex reset", () => {
     expect(await build().use(automatic)).toMatchObject({ outcome: "reset", left: 1 });
     write({ credits: [credit("a", NOW + DAY), credit("b", NOW + 2 * DAY), credit("c", null)], resetsAt: (NOW + 9 * HOUR) / SECOND });
     now += 2 * HOUR;
-    expect(await build().use({ ...automatic, stoppedAt: now })).toMatchObject({ outcome: "reset" });
+    expect(await build().use({ ...automatic, startedAt: now })).toMatchObject({ outcome: "reset" });
     write({ credits: [credit("a", NOW + DAY)] });
     now += 2 * HOUR;
     expect(await build().use(person)).toMatchObject({ outcome: "reset", left: 0 });
@@ -98,7 +98,17 @@ describe("using a saved Codex reset", () => {
     const all = await Promise.all([resets.use(automatic), resets.use(automatic), resets.use({ ...automatic, engine: "second" })]);
     expect(all).toMatchObject([{ outcome: "reset", shared: false, left: 2 }, { outcome: "reset", shared: true, left: 2 }, { outcome: "reset", shared: true, left: 2 }]);
     expect(calls()).toHaveLength(1);
-    expect(await resets.use({ ...automatic, stoppedAt: now + 1 })).toEqual({ outcome: "notAtLimit" });
+    expect(await resets.use({ ...automatic, startedAt: now + 1 })).toEqual({ outcome: "notAtLimit" });
+  });
+
+  it("answers a turn whose refusal arrives after the reset, but not one that began after it", async () => {
+    const resets = build(), startedAt = now;
+    now += 2_000;
+    await resets.use(automatic);
+    now += 30_000;
+    expect(await resets.use({ ...automatic, startedAt })).toMatchObject({ outcome: "reset", shared: true });
+    expect(await resets.use({ ...automatic, startedAt: now })).toEqual({ outcome: "notAtLimit" });
+    expect(calls()).toHaveLength(1);
   });
 
   it("rests a minute after any attempt and an hour between automatic ones", async () => {
@@ -107,9 +117,9 @@ describe("using a saved Codex reset", () => {
     now += 59_000;
     expect(await build().use(person)).toEqual({ outcome: "cooldown" });
     now += 2_000;
-    expect(await build().use({ ...automatic, stoppedAt: now })).toEqual({ outcome: "cooldown" });
+    expect(await build().use({ ...automatic, startedAt: now })).toEqual({ outcome: "cooldown" });
     now += HOUR;
-    expect(await build().use({ ...automatic, stoppedAt: now })).toMatchObject({ outcome: "reset", left: 1 });
+    expect(await build().use({ ...automatic, startedAt: now })).toMatchObject({ outcome: "reset", left: 1 });
   });
 
   it("repeats an attempt that got no answer under the same key, also after a restart", async () => {

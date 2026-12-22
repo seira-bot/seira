@@ -1,8 +1,8 @@
 // A saved Codex reset, end to end against a real server and a fake Codex whose account is at its limit: the person's own
 // use carries the stopped conversation on, bots use none until the owner allows it, and then two conversations that stop
-// together share one.
+// together share one, also when the refusal of one arrives after the reset.
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -19,6 +19,8 @@ it("uses one saved reset, carries on what the limit stopped, and leaves bots non
   const resets = join(dataDir, "codex-resets.json"), usage = join(dataDir, "plan-usage.json");
   const seconds = Math.floor(Date.now() / 1000);
   const state = () => JSON.parse(readFileSync(resets, "utf8"));
+  // Renamed into place: a fake Codex may read it at any moment.
+  const setState = (next: unknown) => { writeFileSync(`${resets}.next`, JSON.stringify(next)); renameSync(`${resets}.next`, resets); };
   const credit = (id: string, expiresAt: number) => ({ id, resetType: "codexRateLimits", status: "available", grantedAt: seconds, expiresAt });
   const evidence: unknown[] = [];
   let server: ChildProcess | undefined;
@@ -38,7 +40,7 @@ it("uses one saved reset, carries on what the limit stopped, and leaves bots non
     const configPath = join(dataDir, "config.json"), config = JSON.parse(readFileSync(configPath, "utf8"));
     config.instances.codex = { driver: "codex", environment: { FAKE_CODEX_RESETS: resets }, config: { cli: fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url)) } };
     writeFileSync(configPath, JSON.stringify(config));
-    writeFileSync(resets, JSON.stringify({ usedPercent: 100, resetsAt: seconds + 3 * 3600, credits: [credit("later", seconds + 9 * DAY), credit("first", seconds + 5 * DAY)] }));
+    setState({ usedPercent: 100, resetsAt: seconds + 3 * 3600, credits: [credit("later", seconds + 9 * DAY), credit("first", seconds + 5 * DAY)] });
     writeFileSync(usage, JSON.stringify({ providers: [] }));
     const log = openSync(logPath, "a", 0o600);
     server = spawn(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("./index.ts", import.meta.url))], {
@@ -69,16 +71,30 @@ it("uses one saved reset, carries on what the limit stopped, and leaves bots non
     // A later limit, past the pause between two uses.
     const journal = join(dataDir, "codex-reset-uses.json"), past = JSON.parse(readFileSync(journal, "utf8"));
     writeFileSync(journal, JSON.stringify({ ...past, uses: past.uses.map((use: any) => ({ ...use, at: use.at - 3_600_000 })) }));
-    writeFileSync(resets, JSON.stringify({ ...state(), usedPercent: 100 }));
+    setState({ ...state(), usedPercent: 100 });
     expect((await api("PUT", "/api/config", { savedCodexResets: { enabled: true, keep: 0 } })).savedCodexResets).toEqual({ enabled: true, keep: 0 });
     await Promise.all([send(pepper), send(second)]);
     await expect.poll(async () => [(await replies(pepper.threadId)).length, (await replies(second.threadId)).length], { timeout: 60_000 }).toEqual([2, 1]);
     expect(state().calls).toHaveLength(2);
     expect([...await notices(pepper.threadId), ...await notices(second.threadId)].filter((text) => text === line(0))).toHaveLength(1);
 
+    // The second bot's turn met the limit before the reset, and its refusal arrives only after it.
+    const again = JSON.parse(readFileSync(journal, "utf8")), gate = join(dataDir, "refusal-gate");
+    writeFileSync(journal, JSON.stringify({ ...again, uses: again.uses.map((use: any) => ({ ...use, at: use.at - 3_600_000 })) }));
+    setState({ ...state(), usedPercent: 100, credits: [credit("last", seconds + 9 * DAY)], refusalGate: gate });
+    await send(second);
+    await expect.poll(() => existsSync(`${gate}.waiting`), { timeout: 30_000 }).toBe(true);
+    const { refusalGate: _held, ...open } = state();
+    setState(open);
+    await send(pepper);
+    await expect.poll(async () => (await replies(pepper.threadId)).length, { timeout: 30_000 }).toBe(3);
+    writeFileSync(gate, "");
+    await expect.poll(async () => (await replies(second.threadId)).length, { timeout: 30_000 }).toBe(2);
+    expect(state().calls).toHaveLength(3);
+
     const months = join(dataDir, "admin-activity");
     const rows = readdirSync(months).flatMap((file) => readFileSync(join(months, file), "utf8").trim().split("\n").map((row) => JSON.parse(row))).filter((row) => row.action === "engine.use-saved-reset");
-    expect(rows.map((row) => row.after)).toEqual([{ left: 1, automatic: false }, { left: 0, automatic: true }]);
+    expect(rows.map((row) => row.after)).toEqual([{ left: 1, automatic: false }, { left: 0, automatic: true }, { left: 0, automatic: true }]);
     expect(readFileSync(logPath, "utf8")).not.toMatch(/idempotency|"first"|"later"/);
   } finally {
     writeFileSync(`${logPath}.saved-resets.json`, JSON.stringify(evidence, null, 2));

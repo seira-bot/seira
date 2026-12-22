@@ -38,8 +38,8 @@ export interface QuotaRequest {
   recoveryTried?: readonly string[];
 }
 
-/** A person's message whose turn a usage limit stopped. */
-export interface StoppedTurn { botId: string; threadId: string; engine: string; messageId: string; rootId?: string; at: number }
+/** A person's message whose turn a usage limit stopped; `startedAt` when that turn's start is known. */
+export interface StoppedTurn { botId: string; threadId: string; engine: string; messageId: string; rootId?: string; at: number; startedAt?: number }
 
 export type SettledTurn = Parameters<TurnStops["failureCause"]>[0];
 
@@ -76,7 +76,7 @@ export interface QuotaSwitchDeps {
 export interface QuotaSwitch {
   /** "outage": the provider failed before anything ran and a backup answers the person's message instead, so this turn
    * is no failure to report. Null otherwise. Never rejects. */
-  turnFailed(bot: BotRecord, event: SettledTurn, internal: boolean): Promise<"outage" | null>;
+  turnFailed(bot: BotRecord, event: SettledTurn, internal: boolean, startedAt?: number): Promise<"outage" | null>;
   /** Sends the stopped message again on the same AI, after `line`; false when it is no longer the last thing asked there.
    * Never rejects. */
   resume(stopped: StoppedTurn, line: { text: string; words: ServerText }): Promise<boolean>;
@@ -223,7 +223,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
    * conversation, where signing in fixes it), and the AI's later turns go there too until the limit resets or it is
    * signed in again (the turn start's own check). A provider's failure moves the message only when the turn left nothing
    * behind, and is told in the conversation alone. */
-  const turnFailed = async (bot: BotRecord, event: SettledTurn, internal: boolean): Promise<"outage" | null> => {
+  const turnFailed = async (bot: BotRecord, event: SettledTurn, internal: boolean, startedAt?: number): Promise<"outage" | null> => {
     const { threadId } = event, at = Date.now();
     try {
       // Read before any await: the record is this turn's only now.
@@ -272,7 +272,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       if (messageId) {
         const rootId = rootOf(threadId, request), held = heldBy(bot.id, threadId, rootId);
         // "busy" is this turn itself, still being settled.
-        if ((!held || held === "busy") && await deps.savedResets!.turnStopped({ botId: bot.id, threadId, engine: from.instanceId, messageId, ...(rootId ? { rootId } : {}), at })) return null;
+        if ((!held || held === "busy") && await deps.savedResets!.turnStopped({ botId: bot.id, threadId, engine: from.instanceId, messageId, ...(rootId ? { rootId } : {}), at, ...(startedAt === undefined ? {} : { startedAt }) })) return null;
       }
       tell();
       const latest = deps.request(threadId);

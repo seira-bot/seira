@@ -81,8 +81,9 @@
 //     later, and the dump records mcpReadyAtTurnStart
 //   FAKE_CODEX_ROLLOUT  rollout path thread/start and thread/resume report as `thread.path`; each happy turn appends a
 //     namespace-less function_call for retry_thread and codex's "unsupported call: retry_thread" output to it
-//   FAKE_CODEX_RESETS  JSON state file {usedPercent, resetsAt, credits, availableCount?, accountId?, readError?}, times in
+//   FAKE_CODEX_RESETS  JSON state file {usedPercent, resetsAt, credits, availableCount?, accountId?, readError?, refusalGate?}, times in
 //     epoch seconds: account/rateLimits/read answers from it, and a turn meets the usage limit while usedPercent is 100.
+//     refusalGate: that turn makes `<gate>.waiting` and is refused only once the gate file exists.
 //     account/rateLimitResetCredit/consume writes to it: `calls` lists {idempotencyKey, creditId, outcome}, a reset empties
 //     the window and marks its credit redeemed. `consume` changes the answer: an outcome to give, "refuse" (-32600), "error"
 //     (-32603), "exit" (before it spends), "spend-then-exit" or "spend-then-error"
@@ -133,7 +134,12 @@ const consumeReset = (params: any): { outcome: string } | { error: { code: numbe
   const file = process.env.FAKE_CODEX_RESETS!, state = resetsState(), mode = state.consume;
   const { idempotencyKey, creditId = null } = params ?? {};
   const calls: any[] = state.calls ?? [];
-  const settle = (outcome: string) => { writeFileSync(file, JSON.stringify({ ...state, calls: [...calls, { idempotencyKey, creditId, outcome }] })); return outcome; };
+  // Renamed into place: another process may read the state at any moment.
+  const settle = (outcome: string) => {
+    writeFileSync(`${file}.${process.pid}`, JSON.stringify({ ...state, calls: [...calls, { idempotencyKey, creditId, outcome }] }));
+    renameSync(`${file}.${process.pid}`, file);
+    return outcome;
+  };
   if (mode === "refuse" || mode === "error" || mode === "exit") {
     settle(mode);
     return mode === "exit" ? null : { error: { code: mode === "refuse" ? -32600 : -32603, message: "ada@example.test: fixture refusal" } };
@@ -959,8 +965,14 @@ process.stdin.on("data", (chunk) => {
         if (mode === "usage-limit" || limited?.usedPercent >= 100) {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
           const error = { message: `You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at ${limited?.resetsAt ? retryAt(limited.resetsAt) : "5:23 PM"}.`, codexErrorInfo: "usageLimitExceeded", additionalDetails: null };
-          notify("error", { willRetry: false, error });
-          notify("turn/completed", { turn: { status: "failed", error } });
+          const refuse = () => {
+            notify("error", { willRetry: false, error });
+            notify("turn/completed", { turn: { status: "failed", error } });
+          };
+          if (limited?.refusalGate) {
+            writeFileSync(`${limited.refusalGate}.waiting`, "");
+            void waitForGate(limited.refusalGate, 60_000).then(refuse);
+          } else refuse();
           break;
         }
         if (mode === "unauthorized") {
