@@ -4,9 +4,8 @@ A link joins your Seira server to a Seira server of another owner, so that a bot
 the other side and get the result back. Each side chooses which of its own bots the other side may see, and caps the
 approval level that the other side's work runs at.
 
-Only an admin manages links. Settings → People lists the links, adds, changes and removes A2A agents, and chooses the
-bots that an A2A agent may call. For everything else, an admin uses the routes on this page, with the same sign-in as the rest of
-the API (`Authorization: Bearer $TOKEN`, a session with admin access). A request without admin access gets 403.
+Only an admin manages links, in Settings → People, under **Linked servers** and **Linked agents**. The routes on this
+page do the same, with the same sign-in as the rest of the API (`Authorization: Bearer $TOKEN`, a session with admin access). A request without admin access gets 403.
 
 ## What you need
 
@@ -20,6 +19,10 @@ the API (`Authorization: Bearer $TOKEN`, a session with admin access). A request
   redirect, and checks the address again at every connect.
 
 ## Make a link
+
+In Settings → People → Linked servers on the first server, select **Make an invite** and copy the invite. The page shows
+it only until you select **Done** or leave. On the second server, select **Use an invite**, paste it and select **Link
+server**. The routes do the same:
 
 1. **On the first server, make an invite.**
 
@@ -65,7 +68,8 @@ curl -H "Authorization: Bearer $TOKEN" https://seira.example.com/api/linked-serv
 
 ## Choose what the other server sees
 
-A new link exposes no bot, on either side. Each admin chooses the bots of their own server:
+A new link exposes no bot, on either side. Each admin chooses the bots of their own server: in Settings → People →
+Linked servers, select **Edit** in the link's row, tick the bots and select **Save changes**. Or use the route:
 
 ```sh
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
@@ -78,7 +82,7 @@ other server at once, with no restart.
 
 ## Cap the approval level
 
-The same route sets the cap:
+The same form sets the cap, as **Approval limit**, and so does the same route:
 
 ```sh
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
@@ -143,6 +147,8 @@ curl -H "Authorization: Bearer $TOKEN" "https://seira.example.com/api/admin-acti
 ```
 
 ## Remove a link
+
+In Settings → People → Linked servers, select **Remove** in the link's row, then **Remove server**. Or use the route:
 
 ```sh
 curl -X DELETE -H "Authorization: Bearer $TOKEN" https://seira.example.com/api/linked-servers/<link id>

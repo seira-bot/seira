@@ -4,6 +4,7 @@ import { ApiError } from "@/state/api";
 import { api, useStore } from "@/state/store";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
+import { LinkedServersGroup, type ServerLink } from "./LinkedServersGroup";
 import { Select } from "./Select";
 import { SETTINGS_INPUT, SettingRow, SettingsEmptyRow, SettingsField, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { SettingsSkeletonRows } from "./settings/SettingsStates";
@@ -28,15 +29,6 @@ export interface LinkedAgent {
   problem: string | null;
 }
 
-interface LinkedServer {
-  id: string;
-  kind: "seira";
-  name: string;
-  state: LinkedAgent["state"];
-  noBots: boolean;
-}
-
-type ServerLink = Omit<LinkedServer, "noBots"> & { exposed: string[] };
 type LinkedServerAnswer = LinkedAgent | ServerLink;
 interface MadeAnswer { server: LinkedAgent; token?: string; urls: CardUrl[] }
 /** A token the server made. It lives only in this state: closing the card, leaving the page or removing the agent drops it. */
@@ -166,7 +158,7 @@ function EditForm({ agent, busy, error, onSave, onClose }: { agent: LinkedAgent;
 }
 
 export function LinkedAgentsSettings() {
-  const [servers, setServers] = useState<LinkedServer[] | null>(null);
+  const [servers, setServers] = useState<ServerLink[] | null>(null);
   const [agents, setAgents] = useState<LinkedAgent[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [open, setOpen] = useState(false);
@@ -190,13 +182,17 @@ export function LinkedAgentsSettings() {
       .then((answer: { servers?: LinkedServerAnswer[] }) => {
         if (controller.signal.aborted) return;
         const links = answer.servers ?? [];
-        setServers(links.filter((link): link is ServerLink => link.kind === "seira")
-          .map(({ id, kind, name, state, exposed }) => ({ id, kind, name, state, noBots: exposed.length === 0 })));
+        setServers(links.filter((link): link is ServerLink => link.kind === "seira"));
         setAgents(links.filter(isAgent));
       })
       .catch(() => { if (!controller.signal.aborted) setLoadError(true); });
     return () => { alive.current = false; controller.abort(); };
   }, []);
+
+  /** A server joins from its own side, so the list is read again after an invite. A failed read keeps the list on screen. */
+  const reloadServers = () => void api(BASE)
+    .then((answer: { servers?: LinkedServerAnswer[] }) => { if (alive.current) setServers((answer.servers ?? []).filter((link): link is ServerLink => link.kind === "seira")); })
+    .catch(() => undefined);
 
   const upsert = (server: LinkedAgent) => setAgents((now) => (now ?? []).some((one) => one.id === server.id)
     ? (now ?? []).map((one) => (one.id === server.id ? server : one))
@@ -294,21 +290,10 @@ export function LinkedAgentsSettings() {
     } finally { if (alive.current) setBusy(null); }
   };
 
-  const stateText = (agent: LinkedAgent | LinkedServer) => (agent.state === "online" ? t("linkedAgents.state.online") : agent.state === "offline" ? t("linkedAgents.state.offline") : t("linkedAgents.state.ended"));
+  const stateText = (agent: LinkedAgent) => (agent.state === "online" ? t("linkedAgents.state.online") : agent.state === "offline" ? t("linkedAgents.state.offline") : t("linkedAgents.state.ended"));
 
   return <>
-    <SettingsGroup label={t("linkedServers.title")} block="linked-servers">
-      <SettingsRows>
-        {servers === null && !loadError && <SettingsSkeletonRows />}
-        {loadError && <SettingsEmptyRow><span role="alert" className="text-danger">{t("linkedServers.loadFailed")}</span></SettingsEmptyRow>}
-        {servers?.length === 0 && <SettingsEmptyRow>{t("linkedServers.empty")}</SettingsEmptyRow>}
-        {servers?.map((server) => (
-          <SettingRow key={server.id} title={server.name} subtitle={server.noBots ? t("linkedServers.noBots") : undefined}>
-            <span className="text-[12px] leading-4 text-ink-secondary">{stateText(server)}</span>
-          </SettingRow>
-        ))}
-      </SettingsRows>
-    </SettingsGroup>
+    <LinkedServersGroup servers={servers} loadError={loadError} reload={reloadServers} onChange={(change) => setServers((now) => change(now ?? []))} />
     <SettingsGroup label={t("linkedAgents.title")} block="linked-agents" description={t("linkedAgents.description")}
       actions={<button type="button" className="ui-button ui-button-sm" aria-expanded={open} data-linked-agent-open="" onClick={() => { setOpen(!open); setEditing(null); setError(null); }}>
         {open ? t("common.close") : t("linkedAgents.add")}

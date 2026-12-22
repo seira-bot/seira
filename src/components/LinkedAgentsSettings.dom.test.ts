@@ -82,7 +82,6 @@ describe("the list", () => {
     expect(links?.textContent).toContain("Online");
     expect(links?.textContent).toContain("This server cannot reach any bot here.");
     expect(links?.textContent).not.toContain("Partner agent");
-    expect(links?.querySelector("button")).toBeNull();
     expect(host.querySelector('[data-settings-block="linked-agents"]')?.textContent).not.toContain("Other Seira");
     expect(fixture.api).toHaveBeenCalledTimes(1);
   });
