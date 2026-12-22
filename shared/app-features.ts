@@ -55,7 +55,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Activity in Panel",
     place: "Panel mode: Activity at the top of pane 1",
     does: "Pane 2 lists the threads waiting on you or failed in every bot and room, newest first, then Recently opened. A row, or a thread picked with Ctrl or Cmd + K, selects its bot or room in pane 1, lists its threads in pane 2 and opens it.",
-    releaseNotes: ["panelActivity"],
+    releaseNotes: ["panelActivity", "activityKeys"],
   },
   {
     id: "panel-side-pane",
@@ -206,7 +206,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the chat box: type @",
     does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room or @all tags every bot, @Operations a department; over five bots, it asks first. A notice names skipped bots. In a direct chat, tag an app to use it.",
     mentionRows: ["agent", "app", "mcp", "person", "team", "channel", "devs"],
-    releaseNotes: ["appsInChat", "departmentMention", "groupMentionSkips"],
+    releaseNotes: ["appsInChat", "departmentMention", "groupMentionSkips", "groupTagAsk"],
   },
   {
     id: "emoji-menu",
