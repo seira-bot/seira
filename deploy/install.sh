@@ -1466,6 +1466,7 @@ prepare_sandbox() {
   # Docker reads the seccomp profile when it creates a container, and Compose does not see that the file changed. The
   # note stays until the server has started with the new profile, so a run that stops halfway does not lose it.
   if [ -f "$SYSROOT/etc/seira/$SECCOMP" ] && [ "$(sha256sum <"$INSTALL_DIR/box/profiles/$SECCOMP")" != "$(sha256sum <"$SYSROOT/etc/seira/$SECCOMP")" ]; then
+    rm -f "$INSTALL_DIR/box/profile-changed"
     : >"$INSTALL_DIR/box/profile-changed"
   fi
   SEIRA_PROFILES_DIR="$INSTALL_DIR/box/profiles" sh "$INSTALL_DIR/box/prepare-host.sh" >/dev/null ||
