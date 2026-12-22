@@ -1,4 +1,4 @@
-// A read-only database tool behind a command MCP server, in the real box of a bot limited to its chosen folders (#1156).
+// A read-only database tool behind a command MCP server, in the real box of a bot limited to its chosen folders.
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
