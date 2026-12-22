@@ -101,6 +101,33 @@ describe("the pull", () => {
     expect(asked).toBe(6);
   });
 
+  it("stops after 200 connections when each one brings only a byte", async () => {
+    let asked = 0;
+    const origin = await serve((req, res) => {
+      asked += 1;
+      const start = from(req);
+      res.writeHead(206, { "content-range": `bytes ${start}-${start}/${BYTES.length}`, "content-length": 1 });
+      res.end(BYTES.subarray(start, start + 1));
+    });
+    await expect(pull(origin)).rejects.toThrow("kept breaking");
+    expect(asked).toBe(200);
+  }, 20_000);
+
+  it("keeps a slow connection that still sends", async () => {
+    let asked = 0;
+    const origin = await serve((_req, res) => {
+      asked += 1;
+      res.writeHead(206, partial(0));
+      let sent = 0;
+      const timer = setInterval(() => {
+        res.write(BYTES.subarray(sent, sent += 30_000));
+        if (sent >= BYTES.length) { clearInterval(timer); res.end(); }
+      }, 100);
+    });
+    await pull(origin, { idleMs: 600 });
+    expect(asked).toBe(1);
+  });
+
   it.each<[string, RequestListener, string]>([
     ["an ended sign-in", (_req, res) => { res.writeHead(401); res.end(); }, "no longer offers"],
     ["an answer without a size", (_req, res) => { res.writeHead(200); res.write("x"); res.end(); }, "form that can be checked"],
@@ -181,7 +208,7 @@ describe("the route", () => {
       return status;
     };
     const uploads = () => { const folder = join(dataDir, ".backups", "uploads"); return existsSync(folder) ? readdirSync(folder) : []; };
-    return { dataDir, sessions, admin, url, call, settled, uploads };
+    return { dataDir, sessions, admin, url, call, settled, uploads, pulling: routes.pulling };
   }
 
   const request = (address: string, extra: Record<string, unknown> = {}) => ({ address, id: EXPORT_ID, token: TOKEN, sha256: sha256(BYTES), ...extra });
@@ -279,6 +306,58 @@ describe("the route", () => {
     await underWay(fresh, body.id);
     fresh.sessions.revoke(fresh.admin.session.id);
     await vi.waitFor(() => expect(fresh.uploads()).toEqual([]));
+  });
+
+  it("ends at the expiry of the sign-in, and moves with a sign-in that renews", async () => {
+    let signal!: AbortSignal;
+    const pullMoveIn = vi.fn(async (_source: unknown, options: MoveInPullOptions) => {
+      signal = options.signal;
+      await new Promise((resolve) => options.signal.addEventListener("abort", resolve));
+      throw new Error("stopped");
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fresh = await workspace("new", { pullMoveIn: pullMoveIn as unknown as typeof pullMoveInBackup });
+    const record = fresh.sessions.record(fresh.admin.session.id)!;
+    record.token = true; // the request itself then does not renew it
+    record.expiresAt = Date.now() + 700;
+    expect((await fresh.call("POST", "move-in", request("http://127.0.0.1:9"))).status).toBe(202);
+    record.expiresAt = Date.now() + 1_800;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(signal.aborted).toBe(false);
+    await vi.waitFor(() => expect(signal.aborted).toBe(true), { timeout: 3_000 });
+  });
+
+  it("ends after an hour", async () => {
+    const delays: number[] = [];
+    const real = globalThis.setTimeout;
+    const fresh = await workspace("new", { pullMoveIn: () => new Promise(() => {}) });
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number) => { delays.push(delay ?? 0); return real(handler, delay); }) as typeof setTimeout);
+    await fresh.call("POST", "move-in", request("http://127.0.0.1:9"));
+    expect(delays.some((delay) => delay > 59 * 60_000 && delay <= 60 * 60_000)).toBe(true);
+  });
+
+  it("names the running pull in the status, and reports it to the server only while it runs", async () => {
+    const address = await stalled();
+    const fresh = await workspace("new");
+    const { body } = await fresh.call("POST", "move-in", request(address));
+    await underWay(fresh, body.id);
+    expect(fresh.pulling()).toBe(true);
+    expect((await fresh.call("GET", "status")).body.moveInId).toBe(body.id);
+    const other = fresh.sessions.issue({ label: "Fixture other admin", scopes: ["admin", "client"] }).token;
+    expect((await fresh.call("GET", "status", undefined, other)).body).not.toHaveProperty("moveInId");
+    await fresh.call("DELETE", `move-in/${body.id}`);
+    expect(fresh.pulling()).toBe(false);
+    expect((await fresh.call("GET", "status")).body).not.toHaveProperty("moveInId");
+  });
+
+  it("does not let failed pulls fill the places for backup files", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fresh = await workspace("new", { pullMoveIn: async () => { throw new Error("fixture"); } });
+    for (let index = 0; index < 4; index += 1) {
+      const { token } = fresh.sessions.issue({ label: `Fixture admin ${index}`, scopes: ["admin", "client"] });
+      expect((await fresh.call("POST", "move-in", request("http://127.0.0.1:9"), token)).status).toBe(202);
+    }
+    expect((await fresh.call("POST", "move-in", request("http://127.0.0.1:9"))).status).toBe(202);
   });
 
   it("is only for the admin who started it", async () => {

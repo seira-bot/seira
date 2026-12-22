@@ -166,6 +166,8 @@ export function createWorkspaceBackupRoutes(options: {
       remove(id, artifact);
     }
   }
+  /** A failed pull keeps only its reason, so it takes no place. */
+  const placesTaken = () => [...artifacts.values()].filter((artifact) => artifact.pull?.error === undefined).length;
   function scheduleExpiry() {
     clearTimeout(expiryTimer);
     let next = leftovers.at(-1)?.expires ?? Infinity;
@@ -186,6 +188,7 @@ export function createWorkspaceBackupRoutes(options: {
     expire();
     for (const [id, artifact] of artifacts) {
       if (artifact.owner !== owner(auth) || !kinds.includes(artifact.kind)) continue;
+      if (artifact.inUse && artifact.kind === "pulling") throw failure("A backup is still coming in from another server. Wait for it, or stop it first.", 409);
       if (artifact.inUse) throw failure("This upload is still receiving data. Try again in a moment.", 409);
       remove(id, artifact);
     }
@@ -219,14 +222,22 @@ export function createWorkspaceBackupRoutes(options: {
   /** Runs after the request that started it has its answer. It ends with the sign-in that started it, or after an hour. */
   function startPull(auth: RequestAuth, source: MoveInSource): string {
     replacePrevious(auth, ["upload", "uploading", "pulling", "staged"]);
-    if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before moving in another.", 409);
+    if (placesTaken() >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before moving in another.", 409);
     const id = randomUUID();
     const file = join(uploadDirectory(), `${id}.seirabackup`);
     const stop = new AbortController();
     const artifact: Artifact = { owner: owner(auth), kind: "pulling", path: file, received: 0, expires: Date.now() + EXPIRES_MS, inUse: true };
     const session = auth.kind === "session" ? auth.session : undefined;
     const unwatch = session ? options.moveOut?.watch(session.id, () => stop.abort()) : undefined;
-    const deadline = setTimeout(() => stop.abort(), Math.max(0, Math.min(EXPIRES_MS, (session?.expiresAt ?? Infinity) - Date.now()))).unref();
+    const latest = Date.now() + EXPIRES_MS;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    // The session record is live: a sign-in that renewed meanwhile moves the deadline.
+    const watchDeadline = () => {
+      const left = Math.min(latest, session?.expiresAt ?? Infinity) - Date.now();
+      if (left <= 0) stop.abort();
+      else deadline = setTimeout(watchDeadline, left).unref();
+    };
+    watchDeadline();
     const run = async () => {
       try {
         await (options.pullMoveIn ?? pullMoveInBackup)(source, {
@@ -257,15 +268,18 @@ export function createWorkspaceBackupRoutes(options: {
     if (!artifact.pull) throw failure("This backup has expired or belongs to another session. Start the move again.", 404);
     return artifact;
   };
-  return async (req: IncomingMessage, res: ServerResponse, path: string, auth: RequestAuth): Promise<boolean> => {
+  const pullUnderWay = (artifact: Artifact) => artifact.kind === "pulling" && artifact.inUse === true;
+  const handle = async (req: IncomingMessage, res: ServerResponse, path: string, auth: RequestAuth): Promise<boolean> => {
     if (!path.startsWith(`${PREFIX}/`)) return false;
     res.setHeader("cache-control", "no-store");
     const method = req.method;
     try {
       check(req, auth);
       if (method === "GET" && path === `${PREFIX}/status`) {
+        const moveInId = [...artifacts].find(([, artifact]) => artifact.owner === owner(auth) && pullUnderWay(artifact))?.[0];
         json(res, 200, {
           ...options.status(),
+          ...(moveInId ? { moveInId } : {}),
           ...(options.restart ? { restarts: true } : {}),
           lastRestoreId: options.restored.restored ? options.restored.id : null,
           safetyCopyPath: options.restored.safetyCopyPath ?? null,
@@ -298,7 +312,7 @@ export function createWorkspaceBackupRoutes(options: {
         const result = await operate(() => options.exclusive(async () => {
           check(req, auth);
           replacePrevious(auth, ["download"]);
-          if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before creating another.", 409);
+          if (placesTaken() >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before creating another.", 409);
           return createWorkspaceBackup(options.dataDir, { password: body.password, clientState, appVersion: options.appVersion, leaveOut, skipProblems: body.skipProblems });
         }));
         try { check(req, auth); } catch (error) { removeWorkspaceBackupJob(options.dataDir, result.id); throw error; }
@@ -399,7 +413,7 @@ export function createWorkspaceBackupRoutes(options: {
           const length = Number(req.headers["content-length"]);
           if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_UPLOAD_BYTES) throw failure("Select a backup containing no more than 10 GB of workspace data.", 413);
           replacePrevious(auth, ["upload", "uploading", "pulling", "staged"]);
-          if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
+          if (placesTaken() >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
           const directory = uploadDirectory();
           const id = randomUUID();
           const file = join(directory, `${id}.seirabackup`);
@@ -423,7 +437,7 @@ export function createWorkspaceBackupRoutes(options: {
         if (body.bytes <= 0 || body.bytes > MAX_UPLOAD_BYTES) throw failure("Select a backup containing no more than 10 GB of workspace data.", 413);
         await operate(async () => {
           replacePrevious(auth, ["upload", "uploading", "pulling", "staged"]);
-          if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
+          if (placesTaken() >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
           const id = randomUUID();
           const file = join(uploadDirectory(), `${id}.seirabackup`);
           writeFileSync(file, "", { flag: "wx", mode: 0o600 });
@@ -535,4 +549,6 @@ export function createWorkspaceBackupRoutes(options: {
     }
     return true;
   };
+  /** Whether a pull runs, so that nothing stops an otherwise idle server under it. */
+  return Object.assign(handle, { pulling: () => [...artifacts.values()].some(pullUnderWay) });
 }

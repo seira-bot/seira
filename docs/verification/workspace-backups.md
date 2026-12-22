@@ -60,6 +60,7 @@ The app has no screen for this yet. An admin of the new server starts it:
    be public and use https.
 3. `GET /api/workspace-backup/move-in/<id>` gives `state` (`pulling`, `ready` or
    `failed`), `received`, `total` and, after a failure, `error`. `DELETE` stops it.
+   While a pull runs, the backup status reply gives its id as `moveInId`.
 4. A `ready` file goes to `preview` and `restore` by that `id`, as an upload does.
 
 The pull resumes after a broken connection and stops after six tries that bring
