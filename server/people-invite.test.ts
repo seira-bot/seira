@@ -239,10 +239,10 @@ describe("adding people to a hosted workspace", () => {
   });
 });
 
-describe("a sign-in code for an invited person", () => {
+describe("an invited person", () => {
   const DANA = "dana@example.test";
 
-  it("requires email sign-in and keeps the access that the invite granted", async () => {
+  it("gets no code that signs in as them, only email sign-in, and keeps the access that the invite granted", async () => {
     const granted = await owner("/api/bots", { body: { name: "Granted Otter", section: "Sales" } });
     expect(granted.status, JSON.stringify(granted.body)).toBe(201);
     const other = await owner("/api/bots", { body: { name: "Other Zebra", section: "Finance" } });
@@ -253,7 +253,10 @@ describe("a sign-in code for an invited person", () => {
     });
     expect(invited.status, JSON.stringify(invited.body)).toBe(200);
 
+    const before = await owner("/api/auth/pairing");
     for (const body of [
+      { person: DANA },
+      { person: null },
       { person: DANA, scopes: ["client"] },
       { person: ADA, scopes: ["admin", "client"] },
     ]) {
@@ -263,8 +266,8 @@ describe("a sign-in code for an invited person", () => {
     }
 
     const listed = await owner("/api/auth/pairing");
-    expect(listed.body.personCodes).toBe(false);
-    expect(listed.body.pairings.filter((p: { person?: string }) => p.person !== undefined)).toHaveLength(0);
+    expect(listed.body.personCodes).toBeUndefined();
+    expect(listed.body.pairings).toEqual(before.body.pairings);
 
     const signedIn = await signIn(DANA, "Dana's phone");
     expect(signedIn.reply.status, JSON.stringify(signedIn.reply.body)).toBe(200);
@@ -273,10 +276,5 @@ describe("a sign-in code for an invited person", () => {
     expect(seen.status).toBe(200);
     expect(seen.body.bots.map((bot: { id: string }) => bot.id)).toEqual([granted.body.bot.id]);
     expect((await owner("/api/bots")).body.bots.map((bot: { id: string }) => bot.id)).toContain(other.body.bot.id);
-
-    const again = await owner("/api/auth/pairing", { body: { person: DANA } });
-    expect(again.status).toBe(403);
-    expect(again.body.code).toBe("person_unavailable");
-    expect((await owner("/api/auth/pairing")).body.pairings.filter((p: { person?: string }) => p.person === DANA)).toHaveLength(0);
   });
 });

@@ -230,8 +230,8 @@ describe("time helpers", () => {
     expect(claimDeadline(new Date("2026-12-04T10:00:00Z")).toISOString()).toBe("2026-12-07T10:00:00.000Z");
   });
 
-  it("ends the human window 24 hours after the start", () => {
-    expect(windowEnd(new Date("2026-11-27T10:00:00Z")).toISOString()).toBe("2026-11-28T10:00:00.000Z");
+  it("ends the human window 3 hours after the start", () => {
+    expect(windowEnd(new Date("2026-11-27T10:00:00Z")).toISOString()).toBe("2026-11-27T13:00:00.000Z");
   });
 
   it("formats UTC and WIB", () => {
@@ -255,7 +255,7 @@ describe("desiredWindow", () => {
     expect(ask(["P0"])).toBe("agent-ready");
     expect(ask(["P1"])).toBe("agent-ready");
     expect(ask(["P2", "size: L"])).toBe("agent-ready");
-    expect(ask(["P2"], { windowStart: new Date(NOW.getTime() - 24 * HOUR) })).toBe("agent-ready");
+    expect(ask(["P2"], { windowStart: new Date(NOW.getTime() - 3 * HOUR) })).toBe("agent-ready");
   });
 
   it("gives nothing to an assigned issue, a claimed issue or an issue with no priority", () => {
@@ -278,7 +278,7 @@ describe("labeled issue", () => {
     await run(fake, labeled(5, "P2"));
     expect(fake.issue(5).labels).toContain("human-window");
     expect(fake.posted(5)).toEqual([
-      "Open for human contributors until 2026-12-01 09:00 UTC (16:00 WIB). Comment `/take` to claim it.\n\n<!-- issue-claims:window -->",
+      "Open for human contributors until 2026-11-30 12:00 UTC (19:00 WIB). Comment `/take` to claim it.\n\n<!-- issue-claims:window -->",
     ]);
   });
 
@@ -840,10 +840,10 @@ describe("comments that do nothing", () => {
 describe("sweep", () => {
   const sweepAt = (fake, now = NOW, options = {}) => sweep({ api: fake.api, offset: 0, now, error: () => {}, ...options });
 
-  it("AC-04: replaces human-window with agent-ready when the first P2 or P3 label is 24 hours old", async () => {
+  it("AC-04: replaces human-window with agent-ready when the first P2 or P3 label is 3 hours old", async () => {
     const fake = fakeApi({
       issues: [{ number: 50, labels: ["P2", "human-window"] }],
-      events: { 50: [labeledAt("P2", ago(24))] },
+      events: { 50: [labeledAt("P2", ago(3))] },
     });
     await sweepAt(fake);
     expect(fake.issue(50).labels).toEqual(["P2", "agent-ready"]);
@@ -853,7 +853,7 @@ describe("sweep", () => {
   it("AC-04: keeps human-window inside the window", async () => {
     const fake = fakeApi({
       issues: [{ number: 50, labels: ["P2", "human-window"] }],
-      events: { 50: [labeledAt("P2", ago(23))] },
+      events: { 50: [labeledAt("P2", ago(2))] },
     });
     await sweepAt(fake);
     expect(fake.writes()).toEqual([]);
@@ -867,11 +867,11 @@ describe("sweep", () => {
   });
 
   it("AC-05: gives a new P3 issue human-window and the window comment", async () => {
-    const fake = fakeApi({ issues: [{ number: 52, labels: ["P3"] }], events: { 52: [labeledAt("P3", ago(3))] } });
+    const fake = fakeApi({ issues: [{ number: 52, labels: ["P3"] }], events: { 52: [labeledAt("P3", ago(1))] } });
     await sweepAt(fake);
     expect(fake.issue(52).labels).toEqual(["P3", "human-window"]);
     expect(fake.posted(52)).toHaveLength(1);
-    expect(fake.posted(52)[0]).toContain("until 2026-12-01 07:00 UTC (14:00 WIB)");
+    expect(fake.posted(52)[0]).toContain("until 2026-11-30 12:00 UTC (19:00 WIB)");
   });
 
   it("AC-05: gives P0 agent-ready, and skips pull requests, issues with no priority and assigned issues", async () => {

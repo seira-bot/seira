@@ -31,7 +31,8 @@ const MAINTAINERS_TEAM = "maintainers";
 const DAY = 24 * HOUR;
 const BOT_LOGIN = "github-actions[bot]";
 const REVIEW_BOTS = new Set(["seira-raskreia[bot]", "seira-roctis[bot]"]);
-const WINDOW_HOURS = 24;
+const WINDOW_HOURS = 3;
+const REMINDER_HOURS = 24;
 const CLAIM_HOURS = 72;
 const WEEKEND_RELEASE_HOUR_UTC = 12;
 
@@ -427,7 +428,7 @@ async function sweepClaim({ api, issue, now, log }) {
     log(`#${number}: released`);
     return;
   }
-  if (now.getTime() >= deadline.getTime() - WINDOW_HOURS * HOUR) {
+  if (now.getTime() >= deadline.getTime() - REMINDER_HOURS * HOUR) {
     const comments = await listAll(api, `${issuePath(api, number)}/comments`);
     const reminded = comments.some((each) => new Date(each.created_at).getTime() > claimedAt.getTime() && hasMarker(each, REMINDER_MARKER));
     if (reminded) return;

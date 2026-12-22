@@ -90,7 +90,7 @@ export function createAdminAuditRows(deps: AdminAuditRowsDeps) {
     }
     if (plan.pairing) {
       const pairing = deps.sessions().openPairings().find((candidate) => candidate.id === reply.id);
-      if (pairing) rows.push({ category: "session", action: "pairing.create", target: { kind: "pairing", name: pairing.label }, after: { label: pairing.label, scopes: pairing.scopes, ...(pairing.person ? { person: pairing.person } : {}) } });
+      if (pairing) rows.push({ category: "session", action: "pairing.create", target: { kind: "pairing", name: pairing.label }, after: { label: pairing.label, scopes: pairing.scopes } });
     }
     if (plan.engineAction) rows.push({ category: "engine", action: `engine.${plan.engineAction.action}`, target: { kind: "engine", id: plan.engineAction.id } });
     const roomBody = plan.roomId ? parsedBodyOf(req) : undefined;

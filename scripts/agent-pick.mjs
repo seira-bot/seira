@@ -16,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const HOUR = 3_600_000;
-const WINDOW_HOURS = 24;
+const WINDOW_HOURS = 3;
 const CLAIM_HOURS = 24;
 const AGENT_LIMIT = 3;
 const READY_LIMIT = 5;

@@ -13,7 +13,7 @@ as [SECURITY.md](SECURITY.md) explains.
 
 ## Take an issue
 
-An issue with the label `P2` or `P3` is open only to people for 24 hours after triage.
+An issue with the label `P2` or `P3` is open only to people for 3 hours after triage.
 It has the label `human-window` during that time.
 After that time, you can still take it if nobody works on it.
 

@@ -79,8 +79,10 @@ describe("file uploads for connected-app tools", () => {
       vi.stubGlobal("fetch", composio({ key: "k", new_presigned_url: link }));
       expect((await worker.fetch(post(upload), env() as never, ctx as never)).status, link).toBe(502);
     }
-    vi.stubGlobal("fetch", composio({ key: "k", new_presigned_url: "https://composio-files.s3.us-east-1.amazonaws.com/k?X-Amz-Signature=1" }));
-    expect((await worker.fetch(post(upload), env() as never, ctx as never)).status).toBe(200);
+    for (const host of ["composio-files.s3.us-east-1.amazonaws.com", `temp.${"0a".repeat(16)}.r2.cloudflarestorage.com`]) {
+      vi.stubGlobal("fetch", composio({ key: "k", new_presigned_url: `https://${host}/k?X-Amz-Signature=1` }));
+      expect((await worker.fetch(post(upload), env() as never, ctx as never)).status, host).toBe(200);
+    }
   });
 
   it("hands out no link for a toolkit the installation has no working connection to", async () => {

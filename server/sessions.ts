@@ -20,7 +20,6 @@ import {
 import { userError, type UserError } from "./user-errors.ts";
 import { sentWireName } from "../electron/phone-wire-names.mjs";
 import { PublicError } from "./public-error.ts";
-import { personCodeMaxTtl, unlistedPersonCodes } from "./person-pairing.ts";
 import { deviceLabel } from "./device-label.ts";
 
 export type Scope = "admin" | "client";
@@ -152,8 +151,6 @@ export interface PairingCode {
   device?: PairingDevice;
   /** Runs once, in memory only, after the code is spent and before any session exists. A throw leaves the code spent and issues no session. */
   consumed?: () => void;
-  /** Security invariant: the lower-case address this code signs in as. It ends once the exact entry or the role is gone. */
-  person?: string;
 }
 
 export type PairingDevice = "phone" | "computer";
@@ -169,7 +166,6 @@ export interface PublicPairing {
   scopes: Scope[];
   createdAt: number;
   expiresAt: number;
-  person?: string;
 }
 
 /** One saved label change: both labels are read in the same save, so a concurrent rename cannot sit between them. */
@@ -236,7 +232,6 @@ export interface PairingRequest {
   ttlMs?: number;
   tokenTtlMs?: number;
   device?: PairingDevice;
-  person?: unknown;
 }
 
 const DAY_MS = 24 * 3_600_000;
@@ -244,9 +239,12 @@ const within = (value: unknown, min: number, max: number): number | null | undef
   value === undefined ? undefined : typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null;
 
 /** POST /api/auth/pairing's body: `ttlMs` keeps the code open up to a day; `tokenTtlMs` makes the session it opens an
- * access token, bounded by SEIRA_SESSION_MAX_DAYS like every session; `device` says who the code is for (PairingCode.device). */
-export function pairingRequest(body: unknown): PairingRequest | { error: string } {
+ * access token, bounded by SEIRA_SESSION_MAX_DAYS like every session; `device` says who the code is for (PairingCode.device).
+ * Security: no code signs in as a named person, because whoever holds a code could use it. A request that names one is
+ * refused, never opened as a plain code. */
+export function pairingRequest(body: unknown): PairingRequest | { error: string; code?: "person_unavailable" } {
   const record: Record<string, unknown> = body && typeof body === "object" && !Array.isArray(body) ? Object(body) : {};
+  if (record.person !== undefined) return { error: "A sign-in code for one person is not available here.", code: "person_unavailable" };
   const ttlMs = within(record.ttlMs, 60_000, PAIRING_CODE_MAX_TTL_MS);
   if (ttlMs === null) return { error: "ttlMs must be a whole number of milliseconds, from one minute to 24 hours" };
   const tokenTtlMs = within(record.tokenTtlMs, 60_000, SESSION_MAX_AGE_MS);
@@ -256,7 +254,6 @@ export function pairingRequest(body: unknown): PairingRequest | { error: string 
     ...(typeof record.label === "string" ? { label: record.label } : {}), ...(scopes ? { scopes } : {}),
     ...(ttlMs !== undefined ? { ttlMs } : {}), ...(tokenTtlMs !== undefined ? { tokenTtlMs } : {}),
     ...(record.device === "phone" || record.device === "computer" ? { device: record.device } : {}),
-    ...(record.person !== undefined ? { person: record.person } : {}),
   };
 }
 
@@ -269,8 +266,6 @@ export interface SessionStoreOptions {
   elapsed?: () => number;
   emailScopes?: EmailScopesResolver;
   emailScopesSnapshot?: () => EmailScopesResolver;
-  /** Security invariant: scopes from exact list entries only, never `@domain`. Missing or throwing refuses every person code. */
-  personScopesSnapshot?: () => EmailScopesResolver;
   portalMembership?: boolean;
   /** Between membershipChanged() calls, the hot paths (each request, stream frame and liveness check) recheck email
    * membership at most this often. Default 0: every call. */
@@ -461,7 +456,7 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; device?: PairingDevice; code?: string; consumed?: () => void; person?: string } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; device?: PairingDevice; code?: string; consumed?: () => void } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
     const code = input.code ?? generatePairingCode();
@@ -470,8 +465,6 @@ export class SessionRegistry {
     this.refusePersonal(scopes);
     const token = input.tokenTtlMs !== undefined && !input.browser && !input.member;
     const device = input.device === "phone" || !token ? input.device : "computer";
-    const person = input.person?.trim().toLowerCase() || undefined;
-    if (person) this.dropPersonCodes(person);
     const pairing: PairingCode = {
       id: randomUUID(),
       codeHash: sha256(code),
@@ -479,13 +472,12 @@ export class SessionRegistry {
       scopes,
       label: deviceLabel(input.label),
       createdAt: now,
-      expiresAt: now + (person ? Math.min(input.ttlMs ?? Infinity, personCodeMaxTtl(scopes)) : input.ttlMs ?? PAIRING_CODE_TTL_MS),
+      expiresAt: now + (input.ttlMs ?? PAIRING_CODE_TTL_MS),
       ...(input.browser ? { browser: true as const, ...(input.owner ? { owner: input.owner } : {}) } : {}),
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(token ? { tokenTtlMs: input.tokenTtlMs } : {}),
       ...(device && !input.browser ? { device } : {}),
       ...(input.consumed ? { consumed: input.consumed } : {}),
-      ...(person ? { person } : {}),
     };
     this.pairings.push(pairing);
     return { id: pairing.id, code, credential, expiresAt: pairing.expiresAt };
@@ -493,17 +485,7 @@ export class SessionRegistry {
 
   openPairings(): PublicPairing[] {
     this.prune();
-    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt, ...(p.person ? { person: p.person } : {}) }));
-  }
-
-  hasLiveSession(email: string): boolean {
-    this.recheckMembership();
-    const address = email.trim().toLowerCase(), now = this.now();
-    return this.sessions.some((session) => session.email?.toLowerCase() === address && session.expiresAt > now);
-  }
-
-  private dropPersonCodes(email: string): void {
-    this.pairings = this.pairings.filter((p) => p.person !== email.toLowerCase());
+    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt }));
   }
 
   /** Only a browser sign-in's 256-bit credential matches, so this consumes nothing and counts toward no lockout. */
@@ -586,7 +568,6 @@ export class SessionRegistry {
     const [pairing] = this.pairings.splice(index, 1);
     this.codeFailures.delete(input.source);
     if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
-    if (pairing.person !== undefined) return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
     pairing.consumed?.();
     const token = `${sentWireName("sessionTokenPrefix")}${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;
@@ -600,13 +581,11 @@ export class SessionRegistry {
       expiresAt: pairing.member ? teamSessionExpiresAt(checkedAt, now + SESSION_TTL_MS) : now + Math.min(pairing.tokenTtlMs ?? SESSION_TTL_MS, SESSION_MAX_AGE_MS),
       ...(pairing.tokenTtlMs !== undefined ? { token: true as const } : {}),
       ...(pairing.browser ? { cookieOnly: true as const, ...(pairing.owner ? { owner: pairing.owner } : {}) } : {}),
-      ...(pairing.person ? { email: pairing.person } : {}),
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
       ...(marksPairedDevice(pairing, input.cookie === true) ? { pairedDevice: true as const } : {}),
     };
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
-    if (record.email) this.dropPersonCodes(record.email);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -686,7 +665,6 @@ export class SessionRegistry {
       createdAt: now, lastSeenAt: now, expiresAt: teamSessionExpiresAt(now, now + SESSION_TTL_MS),
       email: input.email, teamRole: input.teamRole, membershipAuthority: "team", moveIn: input.bot,
     };
-    this.dropPersonCodes(input.email);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -753,7 +731,6 @@ export class SessionRegistry {
     if (input.email) record.email = input.email;
     if (input.passkeyId) record.passkeyId = input.passkeyId;
     if (membershipAuthority) record.membershipAuthority = membershipAuthority;
-    if (record.email) this.dropPersonCodes(record.email);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -791,8 +768,6 @@ export class SessionRegistry {
     this.membershipCheckedAt = this.now();
     // A team session's membership is the Admin's signed claim, checked at each pairing (cloud-team.ts), never the sign-in list.
     const eligible = this.sessions.filter(session => session.email !== undefined && session.membershipAuthority !== "team" && !(this.options.portalMembership && session.membershipAuthority === "portal"));
-    const ended = new Set(unlistedPersonCodes(this.pairings, this.options.personScopesSnapshot));
-    if (ended.size) this.pairings = this.pairings.filter((pairing) => !ended.has(pairing));
     if (!eligible.length) return;
     let resolveScopes = this.options.emailScopes;
     try {
