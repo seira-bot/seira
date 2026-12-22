@@ -22,8 +22,8 @@ for (const required of ["dist-server/index.js", "dist-server/seira.js", "dist/in
 
 // npm pack runs in release/npm, which is not a git checkout, so npm cannot find
 // the commit itself. Record the commit of this checkout as gitHead, the field
-// npm writes for a normal publish. Provenance then names the commit the
-// tarball was built from, not the ref a workflow was started on.
+// npm writes for a normal publish. The npm provenance names the commit of main
+// that the workflow was started on, not the one the tarball was built from.
 function checkoutCommit() {
   const git = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
   const sha = git.status === 0 ? git.stdout.trim() : "";
