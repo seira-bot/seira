@@ -42,3 +42,12 @@ it("keeps the marks the welcome and the AI tests read: a ChatGPT plan and OpenCo
   expect(read.get("opencode")).toEqual(free);
   expect(read.get("codex")).toEqual(plan);
 });
+
+it("keeps that a signed-out provider still stores a sign-in nobody accepted", () => {
+  dir = mkdtempSync(join(tmpdir(), "seira-engine-status-"));
+  const status = engineStatusFile(join(dir, "providers", "engine-status.json"));
+  const snapshot = { state: "available" as const, authenticated: false, unacceptedSignIn: true as const };
+  status.save([{ instanceId: "antigravity", driverKind: "antigravityAgent", cli: "agy", snapshot }]);
+  flushEngineStatusFiles();
+  expect(status.read(() => ({ driverKind: "antigravityAgent", cli: "agy" })).get("antigravity")).toEqual(snapshot);
+});

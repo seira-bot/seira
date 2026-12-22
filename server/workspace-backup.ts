@@ -20,12 +20,12 @@ import { ephemeralWorkspaceTokenPath, excludedBackupRoot, excludedWorkspaceAuthP
 import { generatedBackupFolder, generatedLinkTarget } from "./workspace-backup-folders.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts";
-import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, WorkspaceBackupSummary, WorkspaceLeftBehind, WorkspaceNeedsAction } from "../shared/workspace-backup.ts";
+import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, WorkspaceBackupSummary, WorkspaceLeftBehind, WorkspaceNeedsAction, WorkspaceOldServerRoutines } from "../shared/workspace-backup.ts";
 import { backupPartOf, LEAVE_OUT_PARTS, parseLeaveOut, type LeaveOutPart } from "./workspace-backup-parts.ts";
 import { databaseCounts } from "./workspace-backup-counts.ts";
 import { archiveBlocks, copyRegular, hashRegular, type HashScope, type StreamSource } from "./workspace-backup-stream.ts";
 import { assertBackupSpace, settleBackupProblems, skippedNote, validSkippedList, type BackupProblem, type FreeSpace } from "./workspace-backup-space.ts";
-import { userHome } from "./env-path.ts"; import { restoreBeat, withRestoreBeat } from "./restore-progress.ts"; import { cleanNeedsAction, readNeedsAction, recordNeedsAction } from "./workspace-backup-needs-action.ts";
+import { userHome } from "./env-path.ts"; import { restoreBeat, withRestoreBeat } from "./restore-progress.ts"; import { cleanNeedsAction, readNeedsAction, recordNeedsAction } from "./workspace-backup-needs-action.ts"; import { cleanOldServerRoutines, readRecordedOldServerRoutines, recordOldServerRoutines } from "./workspace-backup-old-routines.ts";
 
 export { omittedFromWorkspaceBackup };
 export type { WorkspaceBackupSummary, WorkspaceBackupPrivateMetadata } from "../shared/workspace-backup.ts";
@@ -77,7 +77,7 @@ export interface WorkspaceRestoreResult {
   id?: string;
   safetyCopyPath?: string;
   summary?: WorkspaceBackupSummary;
-  leftBehind?: WorkspaceLeftBehind; /** null: a receipt from before the list existed. [] only for a restore that has nothing to do by hand. */ needsAction?: WorkspaceNeedsAction[] | null;
+  leftBehind?: WorkspaceLeftBehind; /** null: a receipt from before the list existed. [] only for a restore that has nothing to do by hand. */ needsAction?: WorkspaceNeedsAction[] | null; /** Only for a backup that was moved in from another server. */ oldServerRoutines?: WorkspaceOldServerRoutines;
   clientState?: WorkspaceBackupClientState;
 }
 /** `pathsRewritten`: the source data folder was rewritten in text too, by the restore or by repairMovedWorkspacePaths. */
@@ -596,7 +596,7 @@ function validateStaged(directory: string, expected?: Map<string, { type: string
   return manifest;
 }
 
-export async function stageWorkspaceBackup(dataDir: string, archivePath: string, options: { password: string; currentAppVersion?: string }) {
+export async function stageWorkspaceBackup(dataDir: string, archivePath: string, options: { password: string; currentAppVersion?: string; oldServerRoutines?: WorkspaceOldServerRoutines }) {
   const job = newJob(dataDir);
   const plaintext = join(job.directory, "archive.tar");
   try {
@@ -616,6 +616,7 @@ export async function stageWorkspaceBackup(dataDir: string, archivePath: string,
       }
     }
     rmSync(plaintext);
+    if (options.oldServerRoutines) recordOldServerRoutines(job.directory, options.oldServerRoutines);
     writeJson(join(job.directory, "ready.json"), { id: job.id, summary: manifest.summary });
     return { id: job.id, summary: manifest.summary };
   } catch (error) {
@@ -870,7 +871,7 @@ export function readLastWorkspaceRestore(dataDir: string): LastWorkspaceRestore 
   if (!existsSync(path)) return null;
   const raw = privateJson(path);
   if (!record(raw) || raw.restored !== true || typeof raw.id !== "string" || !ID.test(raw.id)) throw new Error("Invalid workspace restore receipt.");
-  return { ...raw, needsAction: Array.isArray(raw.needsAction) ? cleanNeedsAction(raw.needsAction) : null } as unknown as LastWorkspaceRestore;
+  return { ...raw, needsAction: Array.isArray(raw.needsAction) ? cleanNeedsAction(raw.needsAction) : null, oldServerRoutines: cleanOldServerRoutines(raw.oldServerRoutines) } as unknown as LastWorkspaceRestore;
 }
 function finishRestore(dataDir: string, id: string, consumePending = true): LastWorkspaceRestore {
   const root = backupRoot(dataDir);
@@ -885,7 +886,7 @@ function finishRestore(dataDir: string, id: string, consumePending = true): Last
     } catch {}
   }
   const leftBehind = join(jobPath(dataDir, id), "left-behind.json");
-  const result: LastWorkspaceRestore = { restored: true, id, safetyCopyPath: join(root, `safety-${id}`), summary, clientState, pathsRewritten: true, needsAction: readNeedsAction(jobPath(dataDir, id)),
+  const result: LastWorkspaceRestore = { restored: true, id, safetyCopyPath: join(root, `safety-${id}`), summary, clientState, pathsRewritten: true, needsAction: readNeedsAction(jobPath(dataDir, id)), oldServerRoutines: readRecordedOldServerRoutines(jobPath(dataDir, id)),
     ...(existsSync(leftBehind) ? { leftBehind: privateJson(leftBehind) as WorkspaceLeftBehind } : {}) };
   writeJson(join(root, "last-restore.json"), result);
   if (consumePending) rmSync(join(root, "pending-restore.json"), { force: true });

@@ -113,3 +113,19 @@ it("names Google on the sign-in card, never another provider", () => {
   expect(host.textContent).toContain("Sign in with Google");
   expect(host.textContent).not.toContain("Mistral");
 });
+
+it("reads the engines again when a sign-in is refused, and drops the reason once the sign-out it asks for is done", async () => {
+  const refusal = "Sign out of Antigravity, then sign in again.";
+  vi.stubGlobal("ogb", { platform: "linux", remoteClient: { active: false } });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: refusal }), { status: 409, headers: { "content-type": "application/json" } })));
+  const store = { state: { config: {} }, dispatch: vi.fn(), refreshInstances: vi.fn(async () => {}), refreshModels: vi.fn(async () => {}) } as unknown as ReturnType<typeof useStore>;
+  const show = (snapshot: InstanceInfo["snapshot"]) => flushSync(() => root.render(createElement(BotEditorStore, { value: store, children: createElement(EngineSetup, { instance: { ...antigravity, snapshot } }) })));
+  show(antigravity.snapshot);
+  [...host.querySelectorAll("button")].find((button) => button.textContent === "Sign in with Google")!.click();
+  await vi.waitFor(() => expect(host.textContent).toContain(refusal));
+  expect(store.refreshInstances).toHaveBeenCalledOnce();
+  show({ ...antigravity.snapshot, unacceptedSignIn: true });
+  expect(host.textContent).toContain(refusal);
+  show(antigravity.snapshot);
+  await vi.waitFor(() => expect(host.textContent).not.toContain(refusal));
+});

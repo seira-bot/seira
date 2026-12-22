@@ -7,7 +7,7 @@ import { randomBytes as nodeRandomBytes } from "node:crypto";
 import { loadCrashReportConfig } from "./crash-report-config.mjs";
 import { linuxPackageType } from "./package-install-command.mjs";
 import { PROCESS_GONE_REASONS, formatDesktopCrashRecord, installDesktopCrashListeners } from "./diagnostics.mjs";
-import { buildEnvelope, buildEvent, detectPackageType } from "./crash-report-event.mjs";
+import { buildEnvelope, buildEvent, detectPackageType, isSeiraCode } from "./crash-report-event.mjs";
 import { fromRendererReport, fromServerReport, pageName, validRequestId } from "./crash-report-input.mjs";
 import { takeCrashDumps } from "./crash-report-native.mjs";
 import { createCrashQueue } from "./crash-report-queue.mjs";
@@ -20,6 +20,8 @@ export const SENT_PER_WINDOW = 10;
 export const DEFAULT_RETRY_AFTER_MS = 60_000;
 export const MAX_RETRY_AFTER_MS = 24 * 60 * 60_000;
 export const SERVER_EXIT_GRACE_MS = 3_000;
+/** How long an error code the page showed still says something about a crash after it. */
+export const CODE_WINDOW_MS = 5 * 60_000;
 /** Main passes this to this app's own pages only when the build can send reports, so the preload knows without a sync call at load. */
 export const CRASH_REPORTS_ARG = "--seira-crash-reports=1";
 const HANG_SUPPRESS_MS = 10_000;
@@ -93,11 +95,18 @@ export function createCrashReports({
   let wake = null;
   let wakeAt = Infinity;
   let nativeStarted = false;
+  let lastCode = null;
   const startedAt = now();
 
   function addBreadcrumb(category, message) {
     breadcrumbs.push({ timestamp: now() / 1000, category, message });
     if (breadcrumbs.length > 20) breadcrumbs.shift();
+  }
+
+  /** A clock set back makes the code's age unknown, so it is left out. */
+  function recentCode() {
+    const age = lastCode ? now() - lastCode.at : -1;
+    return age >= 0 && age <= CODE_WINDOW_MS ? lastCode.code : undefined;
   }
 
   const writeMarker = (clean = false) => queue.writeJson("session.json", { startedAt, clean, on: switchOn(), childCrashes });
@@ -177,6 +186,7 @@ export function createCrashReports({
         eventId: randomBytes(16).toString("hex"), timestamp: now() / 1000, appVersion: app.getVersion(), environment: config.environment,
         packageType, session, platform, osVersion: typeof processTarget.getSystemVersion === "function" ? safe(() => processTarget.getSystemVersion()) : os.release(),
         electronVersion: processTarget.versions?.electron, username, hostname, roots, breadcrumbs,
+        seiraCode: recentCode(),
       });
       if (!built || seen.has(built.signature)) return false;
       seen.add(built.signature);
@@ -232,10 +242,13 @@ export function createCrashReports({
     safe(() => pages.set(event.sender, page));
     addBreadcrumb("page", `page ${page}`);
   });
+  ipcMain.on("desktop-crash-reports:code", (event, code) => {
+    if (safe(() => isLocalSender(event)) && isSeiraCode(code) && switchOn()) lastCode = { code, at: now() };
+  });
   ipcMain.handle("desktop-crash-reports:set", (event, on) => {
     if (!isLocalSender(event)) throw new Error("desktop-crash-reports:set is only available in this app's window");
     prefs.setCrashReports(on === true);
-    if (switchOn()) { startNativeReporter(); void flush(); } else queue.clear();
+    if (switchOn()) { startNativeReporter(); void flush(); } else { queue.clear(); lastCode = null; }
     writeMarker();
   });
 

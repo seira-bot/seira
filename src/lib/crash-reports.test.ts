@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { installCrashReports, pageName, reportPage, reportPageBoundary, resetCrashReportsForTest } from "./crash-reports";
+import { api } from "../state/api";
+import { installCrashReports, pageName, reportPage, reportPageBoundary, reportRefusalCode, resetCrashReportsForTest } from "./crash-reports";
 
-const bridge = (available = true) => ({ available, enabled: vi.fn(() => true), set: vi.fn(async () => undefined), report: vi.fn(), page: vi.fn() });
+const bridge = (available = true) => ({ available, enabled: vi.fn(() => true), set: vi.fn(async () => undefined), report: vi.fn(), page: vi.fn(), code: vi.fn() });
 let current: ReturnType<typeof bridge>;
 const useBridge = (value: unknown) => { (window as unknown as { ogb: unknown }).ogb = value === undefined ? {} : { crashReports: value }; };
 const fireError = (error: unknown) => window.dispatchEvent(Object.assign(new Event("error"), { error, message: "canary-event-message", filename: "http://127.0.0.1:1/x.js?secret=1" }));
@@ -94,5 +95,26 @@ describe("pages", () => {
     expect(pageName({ activeView: "chat", settingsOpen: true, firstRun: false })).toBe("settings");
     expect(pageName({ activeView: "chat", settingsOpen: false, firstRun: true })).toBe("onboarding");
     expect(pageName({ activeView: "routines", settingsOpen: false, firstRun: false })).toBe("other");
+  });
+});
+
+describe("error codes", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("tells the main process the code of a refused request, and nothing else of the answer", async () => {
+    useBridge(current);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "canary", errorCode: "SEI-ENG-201" }, { status: 400 })));
+    await expect(api("/api/x")).rejects.toThrow("canary");
+    expect(current.code.mock.calls).toEqual([["SEI-ENG-201"]]);
+  });
+
+  it("sends no value that is not a code, and a desktop app without this call changes nothing", () => {
+    useBridge(current);
+    for (const value of ["canary", "SEI-ENG-2011", 201, undefined, null]) reportRefusalCode(value);
+    expect(current.code).not.toHaveBeenCalled();
+    useBridge({ ...current, code: undefined });
+    expect(() => reportRefusalCode("SEI-ENG-201")).not.toThrow();
+    useBridge(undefined);
+    expect(() => reportRefusalCode("SEI-ENG-201")).not.toThrow();
   });
 });

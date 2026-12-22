@@ -46,6 +46,12 @@ vi.mock("@/state/store", async (original) => {
         if (hidden === false) server.hidden.delete(patch[1]!);
         return { instances: visible() };
       }
+      const signOut = /^\/api\/instances\/([\w.-]+)\/auth\/sign-out$/.exec(path);
+      if (signOut) {
+        server.all = server.all.map((instance) => instance.instanceId === signOut[1] ? { ...instance, snapshot: { state: "available", authenticated: false } } : instance);
+        return { instances: visible() };
+      }
+      if (path.endsWith("/auth/start")) return { auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth" } };
       return {};
     },
   };
@@ -192,6 +198,39 @@ describe("Sign out and Remove key", () => {
     expect(item("[data-provider-sign-out]")?.textContent).toBe(t("accounts.signOut"));
     await openMenu("hermes");
     expect(item("[data-provider-sign-out]")).toBeNull();
+  });
+
+  const google = (snapshot: Partial<InstanceInfo["snapshot"]>) => ready("antigravity", "Google Gemini", {
+    driverKind: "antigravityAgent", authentication: { method: "callback-url", signOut: true },
+    install: { managed: { label: "Install Antigravity", downloadBytes: 1 } }, snapshot: { state: "available", authenticated: false, ...snapshot },
+  });
+
+  it("offers no Sign out to a provider that was never signed in", async () => {
+    server.all = [google({}), hermes];
+    fixture.state = { instances: [...server.all], bots: [], config: {} };
+    await render();
+    await openMenu("antigravity");
+    expect(item("[data-provider-hide]")).toBeTruthy();
+    expect(item("[data-provider-sign-out]")).toBeNull();
+  });
+
+  it("offers Sign out for a stored sign-in nobody accepted, and a new sign-in after it", async () => {
+    vi.stubGlobal("open", vi.fn());
+    server.all = [google({ unacceptedSignIn: true }), hermes];
+    fixture.state = { instances: [...server.all], bots: [], config: {} };
+    await render();
+    await openMenu("antigravity");
+    await click(item("[data-provider-sign-out]"));
+    const dialog = document.body.querySelector("[role=dialog], [role=alertdialog]");
+    expect(dialog?.textContent).toContain(t("accounts.signOutUnacceptedBody"));
+    expect(dialog?.textContent).not.toContain(t("accounts.signOutBody"));
+    await click([...dialog!.querySelectorAll("button")].find((button) => button.textContent === t("accounts.signOut")));
+    expect(server.calls).toContainEqual({ method: "POST", path: "/api/instances/antigravity/auth/sign-out" });
+    await openMenu("antigravity");
+    expect(item("[data-provider-sign-out]")).toBeNull();
+    await click([...container.querySelectorAll('[data-simple-engine="antigravity"] button')].find((button) => button.textContent === t("settings.simple.ai.setUp")));
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent === t("engineSetup.signInGoogle")));
+    expect(server.calls).toContainEqual({ method: "POST", path: "/api/instances/antigravity/auth/start" });
   });
 
   it("tells how to sign out in the provider's own app when Seira cannot", async () => {

@@ -29,7 +29,7 @@ function partLabel(part: string): string {
   }
 }
 
-type BackupStatus = { busy: boolean; pendingRestore?: boolean; restarts?: boolean; lastRestoreId?: string; needsAction?: unknown; leftBehind?: unknown };
+type BackupStatus = { busy: boolean; pendingRestore?: boolean; restarts?: boolean; lastRestoreId?: string; needsAction?: unknown; leftBehind?: unknown; oldServerRoutines?: unknown };
 const buttonClass = "cursor-pointer inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-medium text-accent-ink disabled:opacity-40";
 const validPassword = (value: string) => value.length >= 12 && value.length <= 1024;
 
@@ -101,6 +101,8 @@ export function WorkspaceBackupSummaryView({ summary }: { summary: BackupSummary
 }
 
 const CHECKLIST_TEXT: Record<ChecklistItemId, { title: Parameters<typeof t>[0]; hint: Parameters<typeof t>[0]; opensAutomations: boolean }> = {
+  "old-server-routines": { title: "backup.checklist.oldServerRoutines", hint: "backup.checklist.oldServerRoutinesHint", opensAutomations: false },
+  "old-server-unchecked": { title: "backup.checklist.oldServerUnchecked", hint: "backup.checklist.oldServerUncheckedHint", opensAutomations: false },
   "routines-on": { title: "backup.checklist.routinesOn", hint: "backup.checklist.routinesOnHint", opensAutomations: true },
   "webhooks-on": { title: "backup.checklist.webhooksOn", hint: "backup.checklist.webhooksOnHint", opensAutomations: true },
   "app-automations-on": { title: "backup.checklist.appAutomationsOn", hint: "backup.checklist.appAutomationsOnHint", opensAutomations: true },

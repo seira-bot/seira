@@ -33,7 +33,8 @@ temporary data and homes, creates a real conversation, profile, memory, reviewed
 skill and attachment, exports via the real HTTP route, and uploads to the second
 workspace. Then the second server pulls the same export straight from the first
 one with a move-out sign-in: a wrong checksum fails and leaves no file, and a
-download that is cut halfway resumes. The recipe validates that pulled file,
+download that is cut halfway resumes. One routine is still on at the first server,
+and the restore status of the second must say so. The recipe validates that pulled file,
 confirms replacement, then restarts that exact fixture.
 It compares original IDs, history, attachment bytes and app-managed paths, saved
 non-secret settings, credential exclusion and destination preservation,
@@ -54,7 +55,8 @@ The app has no screen for this yet. An admin of the new server starts it:
 
 1. On the old server, the reply of a new export holds its `id` and `sha256`.
    `POST /api/workspace-backup/move-out` with that `id` gives
-   a `token` that reads only this export and ends with it, after an hour at most.
+   a `token` that reads this export and one number, how many routines are on
+   there. It reads nothing else and ends with the export, after an hour at most.
 2. On the new server, `POST /api/workspace-backup/move-in` with
    `{ address, id, token, sha256 }` answers 202 with a new `id`. The address must
    be public and use https.
@@ -67,6 +69,22 @@ The pull resumes after a broken connection and stops after six tries that bring
 no new bytes. It ends after an hour, or when the admin's sign-in ends. A failed
 pull deletes its file. The token is never written to disk or to a log.
 
+After the file passes its checksum, the new server asks the old one, with the export id,
+`GET /api/workspace-backup/move-out/<id>/routines`, which answers
+`{ on: <number> }`. The restore keeps that number, and the backup status reply
+gives it as `oldServerRoutines`:
+
+- `{ on: 2 }`: the checklist after the restore says that two routines were on at
+  the old server when the backup was moved, and asks to turn them off there.
+- `{ on: 0 }`: none were on. The checklist shows no row for it.
+- `{ on: null }`: it could not be checked, for example because the old server is
+  an older version, is a Team Cloud, cannot read its routines file, or did not
+  answer in 10 seconds. The checklist says so. The move still succeeds.
+- `null`: the last restore was not a move.
+
+The number is a snapshot. A routine that somebody turns on at the old server
+later is not seen, so turn the old server off when the move is done.
+
 ## Additional checks
 
 Export worker behavior and repeatable latency measurements are documented in
@@ -78,6 +96,7 @@ pnpm exec vitest run server/workspace-backup.test.ts \
   server/workspace-backup-http.test.ts \
   server/workspace-backup-move-in.test.ts \
   server/workspace-backup-move-in-address.test.ts \
+  server/workspace-backup-old-routines.test.ts \
   server/workspace-backup-maintenance.test.ts \
   server/webhook-ingress.test.ts server/request-auth.test.ts
 SEIRA_UI_E2E=1 pnpm exec vitest run scripts/testing/workspace-backup-ui.e2e.test.ts

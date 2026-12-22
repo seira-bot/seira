@@ -47,6 +47,10 @@ export interface WorkspaceNeedsAction {
   count: number;
 }
 
+/** How many routines were on at the old server when a backup was moved in from it. Null when that could not be checked,
+ * which is not the same as none. */
+export interface WorkspaceOldServerRoutines { on: number | null }
+
 /** Progress of a backup that this server pulls from an old server. A `ready` one goes to preview and restore by its id, like an upload. */
 export interface WorkspaceMoveInStatus {
   state: "pulling" | "ready" | "failed";

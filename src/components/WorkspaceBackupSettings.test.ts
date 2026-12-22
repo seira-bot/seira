@@ -574,6 +574,20 @@ describe("Settings after-restore checklist", () => {
     expect(html.match(/data-restore-open=/g)).toHaveLength(2);
   });
 
+  it("warns about routines at the old server, and says when that could not be checked", async () => {
+    await withStatus({ lastRestoreId: "r1", needsAction: [{ kind: "routines-on", count: 2 }], oldServerRoutines: { on: 2 } });
+    let html = render().html;
+    expect(html).toContain("Routines that were on there when this backup was moved: 2.");
+    expect(html.indexOf("Turn routines off at the old server")).toBeLessThan(html.indexOf("Turn routines back on"));
+    expect(html.match(/data-restore-open=/g)).toHaveLength(1);
+    fixture.values = []; await withStatus({ lastRestoreId: "r1", needsAction: [{ kind: "routines-on", count: 2 }], oldServerRoutines: { on: null } });
+    html = render().html;
+    expect(html).toContain("could not check if routines were still on there");
+    expect(html).not.toContain("Turn routines off at the old server");
+    fixture.values = []; await withStatus({ lastRestoreId: "r1", needsAction: [{ kind: "routines-on", count: 2 }], oldServerRoutines: { on: 0 } });
+    expect(render().html).not.toContain("old server");
+  });
+
   it("opens Automations from a row", async () => {
     await withStatus({ lastRestoreId: "r1", needsAction: [{ kind: "routines-on", count: 1 }] });
     checklistProps().onOpen();

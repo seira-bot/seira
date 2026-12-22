@@ -403,6 +403,9 @@ export interface ProviderSnapshot {
   state: "available" | "unavailable";
   reason?: string;
   authenticated?: boolean;
+  /** Signed out, but the provider still stores a sign-in that nobody accepted: a sign-out has something to remove. Says
+   * nothing about the stored credential itself. */
+  unacceptedSignIn?: true;
   /** The CLI path runs another program: it answered --version as something other than this engine's own CLI. */
   notEngineCli?: true;
   /** Display identity from the provider CLI, never credentials; `method` is a personal login or the workspace API key. */

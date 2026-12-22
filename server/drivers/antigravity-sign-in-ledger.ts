@@ -617,6 +617,13 @@ export function adoptAntigravitySignIn(tokenPath: string, owner: object): void {
   else if (confirmed) forgetAntigravitySignIn(tokenPath);
 }
 
+/** The stored token is one set aside from a sign-in nobody took. No new sign-in starts over it; a sign-out removes it. */
+export function antigravityStoresUnacceptedToken(tokenPath: string): boolean {
+  loadSignInState(tokenPath);
+  const stamp = currentTokenStamp(tokenPath);
+  return stamp !== null && unacceptedTokens.get(tokenPath)?.has(stamp) === true;
+}
+
 /** `runtime` is the one the account would run on now: a sign-in confirmed without a token counts on that runtime only,
  * and on any other the token file decides, as before. */
 export async function antigravityProfileAuthenticated(profile: { tokenPath: string }, runtime?: Pick<AntigravityRuntime, "executablePath" | "harnessPath" | "version">): Promise<boolean> {

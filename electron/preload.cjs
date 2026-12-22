@@ -126,6 +126,7 @@ function crashReportsBridge() {
       } catch {}
     },
     page: name => { try { ipcRenderer.send("desktop-crash-reports:page", text(name, 20)); } catch {} },
+    code: code => { try { ipcRenderer.send("desktop-crash-reports:code", text(code, 20)); } catch {} },
   };
 }
 function savedLanguageChoice() {
