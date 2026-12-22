@@ -491,6 +491,7 @@
   "server.lendingLift.notNow": "Agora não",
   "server.lendingLift.askAgain": "Permitido. Faça o pedido novamente para continuar.",
   "server.keepsOwnLevel.backToAsk": "De volta a Pedir aprovação: este bot mantém o próprio nível",
+  "server.codexBoxAsks": "Aprovar por mim: o revisor automático do Codex não funciona na caixa do bot, então este bot pergunta antes de cada ação. Escolha Acesso total para parar as perguntas.",
   "server.keepsOwnLevel.backToEdits": "De volta a Aceitar edições automaticamente: este bot mantém o próprio nível",
   "server.keepsOwnLevel.backToAuto": "De volta a Aprovar por mim: este bot mantém o próprio nível",
   "server.teammates.answerPassed": "Resposta entregue à tarefa em espera",

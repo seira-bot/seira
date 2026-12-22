@@ -27683,6 +27683,7 @@
       "server.lendingLift.allow": "e213c161d5cefa520c8dd4155c9569076d9a40406111465136a6f1b207045761",
       "server.lendingLift.notNow": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
       "server.lendingLift.askAgain": "61a9600b105b5f3f548a9aa015cdfebd9890d1e77e06beec3a7d885f1b415d5e",
+      "server.codexBoxAsks": "14d742c5e4eef8d81cd627cb63fc478d7ad5af3d3c9286b18e71fd7ce21c217e",
       "server.keepsOwnLevel.backToAsk": "91606335aac981d917aae894ab5cec1e62b0d26bf6334e0540c759a189cb3a9f",
       "server.keepsOwnLevel.backToEdits": "057698ed1fc43b45120de8e7a3ef84652636a371872206872e723f49f146674a",
       "server.keepsOwnLevel.backToAuto": "a28d750560d4e7cd942ab6d59a9cef1921571cd2264814d707df259f8fb36bcb",
