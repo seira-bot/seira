@@ -39,6 +39,9 @@ pub trait Backend: Send + Sync {
     ) -> impl Future<Output = Result<(), BackendError>> + Send;
 
     /// Signs the number out of WhatsApp and deletes its keys.
+    ///
+    /// After a cancelled logout the keys are either all there or all deleted, and the caller can
+    /// call it again.
     fn logout(
         &self,
         cancel: CancellationToken,
