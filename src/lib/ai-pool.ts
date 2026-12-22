@@ -109,7 +109,7 @@ export function nextPoolMember(pool: AiPool, instances: readonly InstanceInfo[],
     const blocked = instance ? leftOf(instance, limits, now) === 0 : false;
     return { eligible: Boolean(instance && poolReady(instance)) && !blocked, paid: Boolean(instance && billsEachUse(instance)), ...reading };
   });
-  const picked = pickPoolMember({ mode: pool.mode, levels: pool.levels ?? AI_POOL_LEVELS, floor: pool.floor ?? 0, members, currentIndex: -1, fresh: true });
+  const picked = pickPoolMember({ mode: pool.mode, levels: pool.levels ?? AI_POOL_LEVELS, floor: pool.floor ?? 0, members, currentIndex: -1, fresh: true, now });
   return members[picked.index]?.eligible ? picked.index : undefined;
 }
 

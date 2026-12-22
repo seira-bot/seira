@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ModelSelection } from "../../shared/wire.ts";
 import type { AiPoolConfig } from "../ai-pool.ts";
-import { createAiPool } from "./ai-pool.ts";
+import { createAiPool, IN_USE_MS, WARM_MS } from "./ai-pool.ts";
 
 const on = (instanceId: string): ModelSelection => ({ instanceId, model: `${instanceId}-model` });
 const NAMES: Record<string, string> = { a: "Alpha", b: "Beta", c: "Gamma" };
@@ -149,7 +149,7 @@ describe("AI pool records", () => {
   it("keeps placing a conversation it moved, even though its model is not the bot's own", () => {
     const { instance, moveTo, state } = setup();
     expect(instance.place("bot", "t")).toBe(true);
-    state.usage = { a: 20, b: 20, c: 60 };
+    state.usage = { a: 20, b: 10, c: 60 };
     expect(instance.place("bot", "t")).toBe(true);
     expect(moveTo).toHaveBeenLastCalledWith("bot", "t", on("b"), on("c"));
   });
@@ -170,18 +170,20 @@ describe("AI pool records", () => {
     expect(instance.place("bot", "t")).toBe(false);
     state.usage = { a: 55, b: 100, c: 100 };
     expect(instance.place("bot", "t"), "the conversation keeps its level 50").toBe(false);
-    clock.at = NOW + 2000;
-    state.resets = { a: NOW + 9000, b: NOW + 9000, c: NOW + 9000 };
+    clock.at = NOW + WARM_MS;
+    state.resets = { a: clock.at + 9000, b: clock.at + 9000, c: clock.at + 9000 };
     expect(instance.place("bot", "t"), "the level may rise again").toBe(true);
     expect(moveTo).toHaveBeenCalledWith("bot", "t", expect.anything(), on("b"));
   });
 
   it("keeps records across a restart", () => {
     const file = fileIn();
-    const first = setup({ file });
+    const clock = { at: NOW };
+    const first = setup({ file, now: () => clock.at });
     first.instance.place("bot", "t");
-    const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, { instanceId: string; model: string; level: number; until: number | null }>;
-    expect(saved.t).toEqual({ instanceId: "b", model: "b-model", level: 70, until: null });
+    const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, { instanceId: string; model: string; level: number; until: number | null; at: number }>;
+    expect(saved.t).toEqual({ instanceId: "b", model: "b-model", level: 70, until: null, at: NOW });
+    clock.at += WARM_MS;
     const second = first.make();
     first.state.usage = { a: 20, b: 20, c: 60 };
     expect(second.place("bot", "t"), "the record says the pool placed it").toBe(true);
@@ -197,7 +199,7 @@ describe("AI pool records", () => {
 
   it("keeps at most 2000 records and drops the oldest", () => {
     const file = fileIn();
-    const { instance } = setup({ file, usage: { a: 95, b: 96, c: 96 } });
+    const { instance } = setup({ file, pool: { mode: "inOrder" } });
     for (let i = 0; i < 2002; i++) instance.place("bot", `t${i}`);
     const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     expect(Object.keys(saved)).toHaveLength(2000);
@@ -208,8 +210,10 @@ describe("AI pool records", () => {
 
 describe("AI pool levels and models", () => {
   it("does not pin a conversation that was placed with no level of its own", () => {
-    const { instance, moveTo, state, pool } = setup({ pool: { mode: "inOrder", floor: 10, members: [on("a"), on("b")] }, usage: { a: 100, b: 100 } });
+    const clock = { at: NOW };
+    const { instance, moveTo, state, pool } = setup({ pool: { mode: "inOrder", floor: 10, members: [on("a"), on("b")] }, usage: { a: 100, b: 100 }, now: () => clock.at });
     expect(instance.place("bot", "t")).toBe(false);
+    clock.at += WARM_MS;
     pool!.mode = "even";
     state.usage = { a: 20, b: 100 };
     expect(instance.place("bot", "t")).toBe(true);
@@ -238,9 +242,66 @@ describe("AI pool levels and models", () => {
 
   it("does not evict a conversation that is placed again", () => {
     const file = fileIn();
-    const { instance } = setup({ file, maxTracked: 3, usage: { a: 95, b: 96, c: 96 } });
+    const { instance } = setup({ file, maxTracked: 3, pool: { mode: "inOrder" } });
     for (const id of ["t1", "t2", "t3", "t1", "t4"]) instance.place("bot", id);
     expect(Object.keys(JSON.parse(readFileSync(file, "utf8"))).sort()).toEqual(["t1", "t3", "t4"]);
+  });
+});
+
+describe("AI pool, balanced", () => {
+  const HOUR = 60 * 60_000;
+
+  it("uses up what resets soon before it is lost, and says so", () => {
+    const { instance, moveTo, note } = setup({ usage: { a: 90, b: 60, c: 80 }, resets: { a: NOW + 100 * HOUR, b: NOW + 2 * HOUR, c: NOW + 100 * HOUR } });
+    expect(instance.place("bot", "t")).toBe(true);
+    expect(moveTo).toHaveBeenCalledWith("bot", "t", expect.anything(), on("b"));
+    expect(note).toHaveBeenCalledWith("t", "Beta's unused usage resets sooner, so this conversation moved from Alpha to Beta to use it first.");
+  });
+
+  it("leaves out an AI that is nearly used up, however soon it resets", () => {
+    const { instance } = setup({ usage: { a: 90, b: 10, c: 80 }, resets: { a: NOW + 100 * HOUR, b: NOW + HOUR, c: NOW + 100 * HOUR } });
+    expect(instance.place("bot", "t")).toBe(false);
+  });
+
+  it("keeps a conversation in use on its AI through its steps, until that AI is nearly used up", () => {
+    const clock = { at: NOW };
+    const { instance, moveTo, state } = setup({ usage: { a: 95, b: 90, c: 90 }, now: () => clock.at });
+    for (let left = 95; left > 10; left -= 5) {
+      state.usage.a = left;
+      clock.at += 5 * 60_000;
+      expect(instance.place("bot", "t"), `${left}% left`).toBe(false);
+    }
+    state.usage.a = 10;
+    expect(instance.place("bot", "t")).toBe(true);
+    expect(moveTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves a conversation that was quiet for an hour once its AI dropped a step", () => {
+    const clock = { at: NOW };
+    const { instance, state } = setup({ usage: { a: 95, b: 94, c: 90 }, now: () => clock.at });
+    expect(instance.place("bot", "t")).toBe(false);
+    state.usage.a = 60;
+    clock.at += WARM_MS;
+    expect(instance.place("bot", "t")).toBe(true);
+  });
+
+  it("spreads conversations that start together over the AIs", () => {
+    const threads = new Map<string, ModelSelection>();
+    const notes: string[] = [];
+    const clock = { at: NOW };
+    const pool = createAiPool({
+      config: () => ({ enabled: true, mode: "even", members: [on("a"), on("b"), on("c")] }),
+      threadModel: (_bot, thread) => threads.get(thread) ?? on("a"), threadMark: () => undefined, markThread: () => {}, botModel: () => on("a"),
+      reading: () => ({ remaining: 80, resetsAt: null }), paid: () => false, canRun: () => true,
+      moveTo: (_bot, thread, _from, to) => { threads.set(thread, to); return true; },
+      note: (_thread, line) => { notes.push(line); }, engineName: (id) => NAMES[id]!, now: () => clock.at,
+    });
+    for (let i = 0; i < 30; i++) pool.place("bot", `t${i}`);
+    const count = (id: string) => [...Array(30).keys()].filter((i) => (threads.get(`t${i}`) ?? on("a")).instanceId === id).length;
+    expect(Math.max(count("a"), count("b"), count("c")), "one AI no longer takes them all").toBeLessThanOrEqual(12);
+    expect(notes[0]).toBe("Other conversations are using Alpha, so this conversation moved to Beta.");
+    clock.at += IN_USE_MS;
+    expect(pool.place("bot", "later"), "those conversations are no longer in use").toBe(false);
   });
 });
 

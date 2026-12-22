@@ -1827,6 +1827,30 @@ works. No AI is picked for a sign-out by itself, so with no such backup nothing
 moves. A new turn tries the signed-out AI again an hour after its last refusal,
 unless its status still says signed out.
 
+### When an engine's service has problems
+
+When a turn stops because its AI's provider is overloaded (HTTP 529), failing
+(HTTP 5xx) or drops the connection, and the engine's own retries did not help,
+the person's message is sent again on a backup, by the same rules as a usage
+limit: the bot's own backup AIs, then the AI pool, then the app-wide backups
+while Automatic recovery is on. The conversation says so in one line, and
+nothing is sent as a notification.
+
+- **Only before anything ran.** Once the turn wrote part of an answer or called
+  a tool, nothing is sent again and the turn fails as before.
+- **Not when this computer is offline.** An address that does not resolve, a
+  bare "fetch failed", a time-out or a short rate limit moves nothing.
+- **How long.** New turns of every bot on that AI start on a backup for 5
+  minutes. If the AI fails again after that, the wait doubles, up to an hour; a
+  turn on it that works ends the wait. A conversation that moved goes back at
+  its first turn after the wait. The wait is not saved: a restart tries the AI
+  again at once.
+
+A backup with no effort level of its own runs at the level the conversation
+had, when that AI offers it, here and for a usage limit or a sign-out.
+
+`SEIRA_QUOTA_SWITCH=0` switches this off too.
+
 ### Which engine a new bot uses
 
 A saved default model (Settings, `seira setup`, or the New Bot
