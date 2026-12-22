@@ -1,0 +1,152 @@
+import { levelWithin, supportsApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
+import type { ModelSelection, ProviderAdapter, ProviderInstance } from "../contracts.ts";
+import { signedOut, type SelectableInstance } from "../default-model-selection.ts";
+import type { ThreadModelContext } from "../thread-model.ts";
+import { supportsWorkspaceFiles } from "../workspace.ts";
+import { checkProposal, type ModelChoice, type ProposalProblem, type SubagentAccess, type SubagentTask } from "./proposal.ts";
+
+export type SubagentEngine = SelectableInstance & {
+  displayName?: string;
+  guestTurns?: ProviderAdapter["capabilities"]["guestTurns"];
+};
+
+/** The registry's description of each provider, with whether it can run a turn without a shell. */
+export function subagentEngines<T extends SelectableInstance & { displayName?: string }>(
+  described: readonly T[], registry: { get(instanceId: string): ProviderInstance | null },
+): Array<T & SubagentEngine> {
+  return described.map((engine) => ({ ...engine, guestTurns: registry.get(engine.instanceId)?.adapter.capabilities.guestTurns }));
+}
+
+/** What the person allows a group to use. A field left out allows any value of it. */
+export type ModelGrant = Pick<ModelSelection, "instanceId"> & Partial<ModelSelection>;
+
+export interface GroupAuthority extends Pick<ThreadModelContext, "refusal" | "allows"> {
+  /** Security invariant: comes from the person's own choice, never from the proposal. Empty allows nothing. */
+  models: readonly ModelGrant[];
+  /** The original chat's level. No child runs above it. */
+  approvalMode: ApprovalMode;
+}
+
+export type ChoiceProblem =
+  | "unknown_provider" | "model_not_offered" | "ambiguous" | "not_approved" | "denied_by_policy"
+  | "unavailable" | "signed_out" | "model_blocked" | "cli_update_needed"
+  | "effort_unsupported" | "variant_unsupported" | "access_unsupported" | "level_unsupported";
+
+export type RefusedChoice = { choice: ModelChoice; reason: ChoiceProblem; /** What an ambiguous choice could mean. */ matches?: Array<{ instanceId: string; model: string }>; detail?: string };
+
+export type PlannedTask = Omit<SubagentTask, "models" | "approvalMode"> & {
+  selection: ModelSelection;
+  approvalMode: ApprovalMode;
+  /** The choices before the one used, for the preview to explain. */
+  skipped: RefusedChoice[];
+};
+
+export type GroupProblem = ProposalProblem
+  | { code: "level_not_allowed"; taskId: string; approvalMode: ApprovalMode }
+  | { code: "no_model"; taskId: string; refused: RefusedChoice[] };
+
+export type GroupPlan = { ok: true; tasks: PlannedTask[] } | { ok: false; problems: GroupProblem[] };
+
+type Match = { engine: SubagentEngine; model: string };
+
+const sameName = (a: string | undefined, b: string) => a?.trim().toLowerCase() === b.trim().toLowerCase();
+
+const unavailable = ({ snapshot }: SubagentEngine): Pick<RefusedChoice, "reason" | "detail"> =>
+  ({ reason: "unavailable", ...(snapshot.reason ? { detail: snapshot.reason } : {}) });
+
+function modelsNamed(engine: SubagentEngine, name: string): string[] {
+  const { default: standard, options } = engine.models;
+  if (name === standard || options.some((option) => option.id === name)) return [name];
+  return [...new Set(options.filter((option) => sameName(option.label, name)).map((option) => option.id))];
+}
+
+function find(choice: ModelChoice, engines: readonly SubagentEngine[]): Match | RefusedChoice {
+  const named = choice.provider;
+  const exact = engines.filter((engine) => engine.instanceId === named);
+  const providers = named === undefined ? engines : exact.length ? exact : engines.filter((engine) => sameName(engine.displayName, named));
+  if (!providers.length) return { choice, reason: "unknown_provider" };
+  const matches = providers.flatMap((engine) => modelsNamed(engine, choice.model).map((model) => ({ engine, model })));
+  // Two accounts under one name stay ambiguous even when only one lists the model: which one was meant is not known.
+  if (named !== undefined && providers.length > 1) {
+    return { choice, reason: "ambiguous", matches: providers.map((engine) => ({ instanceId: engine.instanceId, model: choice.model })) };
+  }
+  if (matches.length > 1) return { choice, reason: "ambiguous", matches: matches.map(({ engine, model }) => ({ instanceId: engine.instanceId, model })) };
+  if (matches[0]) return matches[0];
+  const [provider] = providers;
+  if (named !== undefined && provider!.snapshot.state !== "available") return { choice, ...unavailable(provider!) };
+  return { choice, reason: "model_not_offered" };
+}
+
+const granted = (selection: ModelSelection, grants: readonly ModelGrant[]) => grants.some((grant) =>
+  grant.instanceId === selection.instanceId && (["model", "effort", "variant"] as const).every((key) => grant[key] === undefined || grant[key] === selection[key]));
+
+/** Engines whose turn without a shell still reads the files in its own folder: Codex refuses every file tool there. */
+const READS_FILES_WITHOUT_SHELL: ReadonlySet<string> = new Set(["claudeAgent"]);
+
+/** Security invariant: only a turn without a shell, held to its own folder, can be kept from changing the person's files. */
+function canHold(engine: SubagentEngine, access: SubagentAccess): boolean {
+  if (access === "write") return supportsWorkspaceFiles(engine.driverKind);
+  return engine.guestTurns === "confined" && (access === "none" || READS_FILES_WITHOUT_SHELL.has(engine.driverKind));
+}
+
+function choiceProblem(match: Match, selection: ModelSelection, access: SubagentAccess, level: ApprovalMode, authority: GroupAuthority): Pick<RefusedChoice, "reason" | "detail"> | null {
+  const { engine } = match;
+  if (!granted(selection, authority.models)) return { reason: "not_approved" };
+  const refusal = authority.refusal?.(engine);
+  if (refusal !== undefined) return { reason: "denied_by_policy", detail: refusal };
+  if (authority.allows?.(selection) === false) return { reason: "denied_by_policy" };
+  if (engine.enabled === false || engine.snapshot.state !== "available") return unavailable(engine);
+  if (signedOut(engine)) return { reason: "signed_out" };
+  const option = engine.models.options.find((candidate) => candidate.id === match.model);
+  if (option?.orgBlocked) return { reason: "model_blocked" };
+  if (option?.needsCliUpdate) return { reason: "cli_update_needed", detail: option.needsCliUpdate };
+  if (selection.effort !== undefined && !engine.capabilities?.effortLevels?.includes(selection.effort)) return { reason: "effort_unsupported" };
+  if (selection.variant !== undefined && (!engine.capabilities?.modelVariants ||
+    (option?.variants?.length && !option.variants.some((variant) => variant.id === selection.variant)))) return { reason: "variant_unsupported" };
+  if (!canHold(engine, access)) return { reason: "access_unsupported" };
+  if (!supportsApprovalMode(engine.driverKind, level)) return { reason: "level_unsupported" };
+  return null;
+}
+
+/** These mean the proposal itself is wrong, so a later choice never covers for them. */
+const NEVER_SKIPPED: ReadonlySet<ChoiceProblem> = new Set(["ambiguous", "not_approved"]);
+
+function chooseModel(task: SubagentTask, level: ApprovalMode, engines: readonly SubagentEngine[], authority: GroupAuthority):
+  { selection: ModelSelection; skipped: RefusedChoice[] } | { refused: RefusedChoice[] } {
+  const read = task.models.map((choice): { refused: RefusedChoice } | { selection: ModelSelection } => {
+    const match = find(choice, engines);
+    if ("reason" in match) return { refused: match };
+    const selection: ModelSelection = {
+      instanceId: match.engine.instanceId, model: match.model,
+      ...(choice.effort !== undefined ? { effort: choice.effort } : {}), ...(choice.variant !== undefined ? { variant: choice.variant } : {}),
+    };
+    const problem = choiceProblem(match, selection, task.access, level, authority);
+    return problem ? { refused: { choice, ...problem } } : { selection };
+  });
+  const refused = read.flatMap((one) => "refused" in one ? [one.refused] : []);
+  const used = read.findIndex((one) => "selection" in one);
+  const chosen = read[used];
+  if (!chosen || !("selection" in chosen) || refused.some(({ reason }) => NEVER_SKIPPED.has(reason))) return { refused };
+  return { selection: chosen.selection, skipped: read.slice(0, used).flatMap((one) => "refused" in one ? [one.refused] : []) };
+}
+
+/** Checks a proposed group and settles each task's model, in the proposal's order. Creates and starts nothing. Every
+ * problem is returned, not only the first. Whoever starts a task checks its model again: a sign-in can end in between. */
+export function planGroup(raw: unknown, engines: readonly SubagentEngine[], authority: GroupAuthority): GroupPlan {
+  const proposal = checkProposal(raw);
+  if (!proposal.ok) return proposal;
+  const problems: GroupProblem[] = [];
+  const planned: PlannedTask[] = [];
+  for (const { models, approvalMode, ...task } of proposal.tasks) {
+    // A turn without a shell runs at Ask on every engine that has one.
+    const level = approvalMode ?? (task.access === "write" ? authority.approvalMode : "ask");
+    if (!levelWithin(level, authority.approvalMode) || (task.access !== "write" && level !== "ask")) {
+      problems.push({ code: "level_not_allowed", taskId: task.id, approvalMode: level });
+      continue;
+    }
+    const chosen = chooseModel({ ...task, models }, level, engines, authority);
+    if ("refused" in chosen) problems.push({ code: "no_model", taskId: task.id, refused: chosen.refused });
+    else planned.push({ ...task, approvalMode: level, ...chosen });
+  }
+  return problems.length ? { ok: false, problems } : { ok: true, tasks: planned };
+}
