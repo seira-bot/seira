@@ -30,7 +30,7 @@ More specific `AGENTS.md` files override this note within their directories.
 
 ## App feature catalog
 
-When you add a page, a tab, an agent tool, a slash command, a composer menu row or a release note, add or update its entry in `shared/app-features.ts`. The drift test fails until you do.
+When you add a page, a tab, an agent tool, a slash command, a composer menu row or a release note, add or update its entry in `shared/app-features.ts`. The drift test fails until you do. Before you write a release note, read "Release notes" in `docs/releasing.md`.
 
 ## Local details stay local
 

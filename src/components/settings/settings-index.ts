@@ -208,6 +208,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     synonyms: ["bulk", "switch provider", "move all bots", "set model for all", "change provider"] },
   { id: "keys", page: "ai", anchor: "ai-keys", labelKey: "settings.ai.otherServices", topFor: ["api keys", "api key"], synonyms: ["keys", "key", "openai", "anthropic", "xai", "openrouter", "router", "base url", "mistral", "groq", "cerebras", "deepseek", "opencode", "composio", "elevenlabs"] },
   { id: "backup-model", page: "ai", anchor: "backup-model", labelKey: "settings.recovery.title", sectionKey: "settings.ai.backupModel", advanced: true, synonyms: ["backup model", "fallback", "recovery"] },
+  { id: "account-rotation", page: "ai", anchor: "account-rotation", labelKey: "settings.rotation.title", advanced: true, synonyms: ["rotate accounts", "several accounts", "second account", "multi account", "usage limit"] },
   { id: "ai-pool", page: "ai", anchor: "ai-pool", labelKey: "settings.pool.title", sectionKey: "settings.ai.pool", synonyms: ["ai pool", "share usage", "usage limit", "balance", "spread", "round robin", "take turns", "reserve"] },
   { id: "limit-reached", page: "ai", anchor: "limit-reached", labelKey: "settings.limitReached.continue", sectionKey: "settings.limitReached.title", synonyms: ["usage limit", "limit reached", "limit resets", "continue after limit", "resume work", "carry on"] },
   { id: "routing", page: "ai", anchor: "routing", labelKey: "settings.ai.routing", advanced: true, synonyms: ["decision and extraction", "decision", "extraction", "routing", "who answers", "jev", "typesafe", "cloudflare", "workers ai", "system one", "decision key"] },
@@ -338,7 +339,7 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
     if (value > 0) hits.push({ entry: { id: `page:${page.id}`, page: page.id, labelKey: page.labelKey }, elsewhere: false, score: value, advanced: simpleHides(page.id) || undefined });
   }
   for (const entry of SETTINGS_INDEX) {
-    if (ctx.macAppStore && ["apps", "backup-model", "routing", "images", "tool-time"].includes(entry.id)) continue;
+    if (ctx.macAppStore && ["apps", "backup-model", "account-rotation", "routing", "images", "tool-time"].includes(entry.id)) continue;
     if (!canSearchSettingsPage(entry.page, ctx)) continue;
     const resolvedLabel = label(entry);
     const value = score(query, resolvedLabel, entry.synonyms ?? [], entry.topFor ?? []);

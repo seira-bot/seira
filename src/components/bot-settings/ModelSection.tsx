@@ -8,6 +8,7 @@ import { ThreadModelsLine } from "../ThreadModelsLine";
 import { t } from "@/lib/i18n";
 import { Select } from "../Select";
 import { backupNote } from "@/lib/engine-rail";
+import { rotatesAccounts } from "../../../shared/limit-backup";
 import { engineMayLackShell } from "@/lib/engine-shell-note";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 
@@ -99,7 +100,7 @@ export function FallbackChain({ bot, onChange }: { bot: Bot; onChange: (fallback
   const nameOf = (instanceId: string) => state.instances.find((instance) => instance.instanceId === instanceId)?.displayName ?? instanceId;
   const main = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
   const backupLabel = (instance: InstanceInfo) => {
-    const note = backupNote(main, instance);
+    const note = backupNote(main, instance, rotatesAccounts(state.config?.accountRotation));
     return note ? `${instance.displayName} · ${note}` : instance.displayName;
   };
   const modelsOf = (entry: NonNullable<Bot["fallback"]>[number], index: number) => {

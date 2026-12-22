@@ -4,6 +4,7 @@ import { ChevronDown, LifeBuoy, Plus } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { backupNote, configuredModelInstances } from "@/lib/engine-rail";
+import { rotatesAccounts } from "../../../shared/limit-backup";
 import { t } from "@/lib/i18n";
 import type { Typeahead } from "@/lib/menu-keys";
 import { pickerPlacement, pickerViewport, type PickerPlacement } from "@/lib/picker-placement";
@@ -120,7 +121,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
     });
     const main = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
     const groups = built.groups.map((group) => {
-      const note = backupNote(main, group.instance);
+      const note = backupNote(main, group.instance, rotatesAccounts(state.config?.accountRotation));
       return note ? { ...group, note } : group;
     });
     return { ...built, groups, ...(current ? {} : { current: null }) };

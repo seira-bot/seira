@@ -8,6 +8,7 @@ import { useStore } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
 import { AdminOnly } from "../../AdminOnly";
 import { useProvidersRefused } from "@/lib/use-providers-refused";
+import { AccountRotationSettings } from "../../AccountRotationSettings";
 import { LimitReachedSettings } from "../../LimitReachedSettings";
 import { AutomaticRecoverySettings } from "../../AutomaticRecoverySettings";
 import { AiPoolSettings } from "../../AiPoolSettings";
@@ -201,6 +202,7 @@ export function AiPage() {
         </SettingsGroup>
       )}
       <AdvancedSection anchor="backup-model"><SettingsGroup label={t("settings.ai.backupModel")} block="backup-model"><AutomaticRecoverySettings /></SettingsGroup></AdvancedSection>
+      <AdvancedSection anchor="account-rotation"><SettingsGroup block="account-rotation"><AccountRotationSettings /></SettingsGroup></AdvancedSection>
       <AdvancedSection anchor="routing"><DecisionModelSettings /></AdvancedSection>
       <AdvancedSection anchor="images"><ImageGenerationSettings /></AdvancedSection>
     </AdminOnly>}

@@ -32,6 +32,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { CompanionConfigResponse } from "../../packages/phone-protocol/src/responses.ts";
 import { checkedAiPoolMembers } from "./ai-pool-patch.ts";
 import { parseConfigPatchForPerson } from "../decider/config-errors.ts";
+import { rotatesAccounts } from "../../shared/limit-backup.ts";
 import { teamPersonalHint } from "../../shared/cloud-hints.ts";
 import { DECIDER_KEY_ERROR, deciderIncludedHere, deciderPatchKey, deciderSavePatch, deciderBorrowedKey, type Decider } from "../decider/index.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -220,6 +221,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
         if (firstSent && patch.automaticRecovery) patch.automaticRecovery.backup = backups.shift();
         if (laterSent) patch.automaticRecoveryLaterBackups = backups;
+      }
+      if (patch.accountRotation?.enabled && !rotatesAccounts(patch.accountRotation)) {
+        return json(res, 400, { error: "Read the account rotation warning and agree to it before you turn this on." });
       }
       if (patch.aiPool?.enabled) {
         const checked = checkedAiPoolMembers(patch.aiPool.members, { check: (raw) => checkedModelSelection(raw, undefined, true), engine: (id) => registry.get(id) ?? undefined, configs: () => instanceConfigs(cfg), policyRefusal: policyModelRefusal });

@@ -1,6 +1,7 @@
 import { Bug, Mic } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import pkg from "../../package.json";
+import en from "../locales/en.json";
 import { compareVersions, noteVersion, RELEASE_NOTES, releaseNoteKeys, releaseNotesHint, releaseNotesUrl, releaseNotesView, VERSIONS_KEY, whatsNewMenuAction, type ReleaseNote } from "./release-notes";
 
 let storage: Map<string, string>;
@@ -19,9 +20,8 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.229 and its Antigravity sign-in and first load changes", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.229");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["antigravitySignInAgain", "listFirst"]);
+  it("keeps the Antigravity sign-in and first load changes for 0.1.229", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.229")!.items.map(item => item.id)).toEqual(["antigravitySignInAgain", "listFirst"]);
   });
   it("keeps the group chat thread and Panel phone and keyboard changes for 0.1.228", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.228")!.items.map(item => item.id)).toEqual(["roomThreadReply", "roomThreadSummaries", "panelPhoneSheet", "panelThreadKeys"]);
@@ -211,6 +211,38 @@ describe("release notes data", () => {
     expect(releaseNotesHint("0.1.180")).toBe("release-notes:0.1.180");
     expect(releaseNotesHint("0.1.180").length).toBeLessThanOrEqual(60);
     expect(releaseNotesUrl("0.1.180")).toBe("https://github.com/seira-bot/seira/releases/tag/v0.1.180");
+  });
+});
+
+describe("release note rules (docs/releasing.md)", () => {
+  const strings = en as Record<string, string>;
+  const items = RELEASE_NOTES.flatMap(note => note.items.map(entry => ({ ...entry, version: note.version })));
+
+  it("lists the newest version first, each version once and each id once", () => {
+    RELEASE_NOTES.slice(1).forEach((note, index) => expect(compareVersions(RELEASE_NOTES[index]!.version, note.version), note.version).toBeGreaterThan(0));
+    expect(new Set(items.map(entry => entry.id)).size).toBe(items.length);
+  });
+  it("has between 1 and 12 items in a version", () => {
+    for (const note of RELEASE_NOTES) {
+      expect(note.items.length, note.version).toBeGreaterThan(0);
+      expect(note.items.length, `${note.version}: join small changes into one item`).toBeLessThanOrEqual(12);
+    }
+  });
+  it("names the kind of each item since 0.1.223", () => {
+    for (const entry of items.filter(each => compareVersions(each.version, "0.1.223")! >= 0)) {
+      expect(["new", "improved", "fixed", "security"], `${entry.id}: add kind`).toContain(entry.kind);
+    }
+  });
+  it("keeps titles and texts short, and free of links and advisory ids", () => {
+    for (const { id } of items) {
+      const keys = releaseNoteKeys(id), title = strings[keys.title] ?? "", body = strings[keys.body] ?? "";
+      expect(title.length, `${id}: title of 1 to 60 characters`).toBeGreaterThan(0);
+      expect(title.length, `${id}: title of 1 to 60 characters`).toBeLessThanOrEqual(60);
+      expect(title, `${id}: no full stop at the end of a title`).not.toMatch(/\.$/);
+      expect(body.length, `${id}: text of 1 to 300 characters`).toBeGreaterThan(0);
+      expect(body.length, `${id}: text of 1 to 300 characters`).toBeLessThanOrEqual(300);
+      expect(`${title} ${body}`, id).not.toMatch(/https?:|\bGHSA-|\bCVE-/i);
+    }
   });
 });
 

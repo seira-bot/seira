@@ -2778,6 +2778,7 @@
   "settings.threads.saving": "正在儲存…",
   "settings.threads.error": "無法儲存對話上限。請再試一次。",
   "settings.recovery.title": "自動恢復",
+  "settings.rotation.title": "達到用量上限時輪換帳號",
   "settings.recovery.enable": "使用備用模型",
   "settings.recovery.scopeHanded": "適用於直接機器人對話，包括幕僚長和轉交出去的工作。不包含聊天室。只有目前對話會切換；機器人的預設值保持不變。",
   "settings.recovery.ownBackups": "有自己備用模型的機器人（模型 → 此機器人的備用模型）會改用它們，無論這裡是否開啟。",

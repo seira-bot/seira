@@ -41,6 +41,55 @@ The server image `ghcr.io/seira-bot/seira:v<version>` comes from the
 `@seira-bot/seira` comes from the `npm publish` workflow (see
 [Publish to npm](#publish-to-npm)).
 
+## Release notes
+
+People who use Seira read the notes, not the people who build it. One entry in
+`RELEASE_NOTES` (`src/lib/release-notes.ts`) feeds four places:
+
+| Place | What it shows |
+| --- | --- |
+| **What's new** in the app | The first six items, in the language of the app |
+| The GitHub release | All items in English, in the sections New, Improved, Fixed, and Security, above the list of pull requests |
+| The [changelog](https://docs.seira.bot/changelog) in the docs | The same sections, without the list of pull requests |
+| The Microsoft Store | The English titles |
+
+Choose the items:
+
+- Write an item for each change that a person can see or feel. Leave out tests,
+  CI, refactoring, and dependency updates. The list of pull requests has them.
+- Join pull requests that make one change for the person. A version has at most
+  12 items.
+- Put the most important item first. A fix for a problem that people reported
+  comes before a small improvement.
+- Give each item a `kind`: `new` (it was not possible before), `improved` (it
+  works better), `fixed` (it was broken), or `security`.
+
+Write each item:
+
+- The title says what the person gets, in at most 60 characters and with no
+  full stop. Write "Chats continue after a usage limit", not "Add auto-continue
+  routine".
+- The text says what changed and where to find it, in at most 300 characters.
+  Use the exact names on the screen, for example **Settings → AI**.
+- For a fix, say what went wrong, then what happens now.
+- Say the limits: the platforms, who can use it, what is off by default, what is
+  Experimental, and what costs money or can break the terms of a provider.
+- Check each claim against the code that ships. Do not write about a pull
+  request that is not in the release.
+- Do not write names of code, pull request numbers, links, or names of people.
+- For a security fix, say only what the person must do. Do not describe the
+  problem before its advisory is public.
+
+To see the text of the GitHub release before you open the pull request:
+
+```sh
+node scripts/release-notes.mjs --version <version>
+```
+
+`src/lib/release-notes.test.ts` checks the order, the length, and the kind. The
+text of a published release can still change: correct a wrong claim on GitHub and
+in `en.json`.
+
 ## Automatic release
 
 Merge the `Release v<version>` pull request (step 1). The merge is the only
@@ -55,7 +104,7 @@ rest, on `main` only:
 | `approval` | Runs only when the gate flags the run. It does not wait: the `release-approval` timer is 0 minutes. |
 | `blockers` | Stops the release while a `P0` issue is open, or while a high or critical security advisory does not show that the release version is safe. |
 | `tag` | Creates the annotated tag on the release commit, then runs the preflight on the tag. |
-| `draft` | Creates the draft release, and lists the platforms that are already on it. |
+| `draft` | Creates the draft release with the [release notes](#release-notes), and lists the platforms that are already on it. |
 | `linux`, `flatpak`, `linux-attach` | Build the Linux packages and the Flatpak bundle, then attach them to the draft. |
 | `windows`, `macos` | Call `package-windows.yml` and `package-macos.yml`, which attach their files to the draft. |
 | `publish` | Checks the blockers again and that every platform is on the draft, then publishes the release. |
@@ -134,7 +183,8 @@ download the update and then reject it.
 ### 1. Bump the version in a pull request
 
 Add an entry for the new version to `RELEASE_NOTES` in `src/lib/release-notes.ts`,
-with its strings in `en.json` and `pt-br.json`. A version with no entry shows no popup.
+with its strings in `en.json` and `pt-br.json`. Follow the rules in
+[Release notes](#release-notes). A version with no entry shows no popup.
 `src/lib/release-notes.test.ts` fails until the newest entry matches the `package.json` version.
 The profile menu's What's new opens the same notes.
 
@@ -231,7 +281,8 @@ git tag -a v<version> -m "Seira v<version>" <merge commit sha>
 git push origin v<version>
 node scripts/release-preflight.mjs --tag v<version>
 cd .seira-scratch/linux-upload
-gh release create v<version> --verify-tag --draft --title "Seira v<version>" --generate-notes
+node ../../scripts/release-notes.mjs --version <version> > release-notes.md
+gh release create v<version> --verify-tag --draft --title "Seira v<version>" --notes-file release-notes.md --generate-notes
 node ../../scripts/release-assets.mjs upload v<version> \
   Seira-<version>-x86_64.AppImage Seira-<version>-amd64.deb latest-linux.yml \
   Seira.AppImage Seira-amd64.deb SHA256SUMS-linux-x64.txt

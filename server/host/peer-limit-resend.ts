@@ -1,9 +1,7 @@
 import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
-import type { InstanceConfigMap } from "../contracts.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
-import { limitBackupAllowed } from "../limit-failover.ts";
 import { turnLimitScope, type QuotaSwitchDeps, type SettledTurn } from "../quota-switch.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { nothingRan, type TurnStops } from "../turn-outcome.ts";
@@ -52,10 +50,9 @@ type EndedTurn = SettledTurn & { threadId: string; turnId?: string; ok: boolean 
 export interface PeerLimitResendDeps<Opts, Outcome> {
   store: Pick<Store, "botByThread" | "projectBotForTask" | "taskByThread" | "activePath" | "appendMessage" | "switchTaskModel">;
   registry: Pick<ProviderRegistry, "get">;
-  takeover(): Pick<LimitTakeover, "backups" | "carriedOn">;
+  takeover(): Pick<LimitTakeover, "backups" | "carriedOn" | "limitBackupAllowed">;
   turnStops: Pick<TurnStops, "read" | "failureCause">;
   hostedModels: ReturnType<typeof hostedModelPolicy>;
-  providerConfigs(): InstanceConfigMap;
   quotaSwitchEnabled(): boolean;
   policyModelRefusal(instance: { instanceId: string; driverKind: string }): string | undefined;
   checkedTaskModelSwitch(
@@ -175,7 +172,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
       const backup = deps.takeover().backups(turn.botId, from, turn.scope, approvalModeFor(current)).find(candidate => {
         const target = registry.get(candidate.instanceId);
         return target?.enabled && (candidate.instanceId !== from.instanceId || candidate.model !== from.model)
-          && (candidate.instanceId === from.instanceId ? turn.scope !== "engine" : !instance || limitBackupAllowed(instance, target, deps.providerConfigs()[candidate.instanceId]));
+          && (candidate.instanceId === from.instanceId ? turn.scope !== "engine" : !instance || deps.takeover().limitBackupAllowed(instance, target));
       });
       if (!backup) return giveUp();
       const checked = deps.checkedTaskModelSwitch(current, backup, false, false, true);
