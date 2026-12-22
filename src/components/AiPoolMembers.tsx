@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { InstanceInfo, ModelSelection } from "@/state/store";
-import { memberStatus, planConflict, poolReady, isSignedOut, usableModels, MAX_POOL_MEMBERS, type AiPool, type PoolStatus } from "@/lib/ai-pool";
+import { memberStatus, planConflict, poolReady, isSignedOut, usableModels, MAX_POOL_MEMBERS, type AiPool, type PoolNextReason, type PoolStatus } from "@/lib/ai-pool";
 import type { EngineLimit } from "@/lib/limit-resets";
 import { resetTime } from "@/lib/limit-resets";
 import { t } from "@/lib/i18n";
@@ -18,11 +18,14 @@ export interface PoolListProps {
   now: number;
   saving: boolean;
   next: number | undefined;
+  why?: PoolNextReason | undefined;
   onMembers: (members: ModelSelection[]) => void;
   onSignIn: () => void;
 }
 
-const iconButton = "settings-quiet cursor-pointer disabled:cursor-default disabled:opacity-40";
+const WHY_KEY = { order: "settings.aiPool.whyOrder", only: "settings.aiPool.whyOnly", mostLeft: "settings.aiPool.whyMostLeft", resetsSooner: "settings.aiPool.whyResets" } as const satisfies Record<PoolNextReason, string>;
+
+export const iconButton = "settings-quiet cursor-pointer disabled:cursor-default disabled:opacity-40";
 
 export function statusText(status: PoolStatus): string {
   switch (status.state) {
@@ -41,19 +44,19 @@ export function statusText(status: PoolStatus): string {
   }
 }
 
-function StatusLine({ status, limit }: { status: PoolStatus; limit: EngineLimit | undefined }) {
+export function StatusLine({ status, limit, why }: { status: PoolStatus; limit: EngineLimit | undefined; why?: string | undefined }) {
   const ring = limit && (status.state === "ready" || status.state === "low" || status.state === "out") && status.left !== null;
   return (
     <span data-ai-pool-status-line={status.state} className="flex items-center gap-1.5">
       {ring && <UsageRing limit={limit} />}
-      <span>{statusText(status)}</span>
+      <span>{why ? `${statusText(status)} · ${why}` : statusText(status)}</span>
     </span>
   );
 }
 
 const limitOf = (limits: readonly EngineLimit[], instance: InstanceInfo | undefined) => limits.find((limit) => limit.engine === instance?.instanceId);
 
-export function MemberRows({ pool, instances, hidden, limits, now, saving, next, onMembers }: PoolListProps) {
+export function MemberRows({ pool, instances, hidden, limits, now, saving, next, why, onMembers }: PoolListProps) {
   const reserve = pool.floor ?? 0;
   const { members } = pool;
   const move = (index: number, by: -1 | 1) => {
@@ -72,7 +75,7 @@ export function MemberRows({ pool, instances, hidden, limits, now, saving, next,
       return (
         <SettingRow key={member.instanceId} title={name} tag={next === index ? t("settings.aiPool.next") : undefined}
           leading={described ? <InstanceProviderMark instance={described} size={18} /> : undefined}
-          subtitle={<StatusLine status={memberStatus(instance, limit, reserve, now, hiddenOne !== undefined)} limit={limit} />}>
+          subtitle={<StatusLine status={memberStatus(instance, limit, reserve, now, hiddenOne !== undefined)} limit={limit} why={next === index && why ? t(WHY_KEY[why]) : undefined} />}>
           {models.length > 0 && <Select id={`ai-pool-model-${member.instanceId}`} aria-label={t("settings.aiPool.modelFor", { name })} value={member.model} disabled={saving}
             onChange={(event) => onMembers(members.map((entry, at) => at === index ? { ...entry, model: event.target.value } : entry))}>
             {!models.some((model) => model.id === member.model) && <option value={member.model}>{member.model}</option>}

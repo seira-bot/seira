@@ -4,7 +4,7 @@ import { knownInstances } from "@/state/known-instances";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { AI_POOL_MODES, AI_POOL_RESERVES, type AiPoolMode } from "../../shared/ai-pool";
-import { AI_POOL_STEP_CHOICES, levelsFor, MODE_LABEL_KEY, isPaidMember, memberBilling, nextPoolMember, stepsOf, suggestPaidMembers, suggestPoolMembers, type AiPool, type PoolSteps } from "@/lib/ai-pool";
+import { AI_POOL_STEP_CHOICES, levelsFor, MODE_LABEL_KEY, isPaidMember, memberBilling, nextPoolMember, nextPoolReason, stepsOf, suggestPaidMembers, suggestPoolMembers, type AiPool, type PoolSteps } from "@/lib/ai-pool";
 import { useEngineLimits } from "@/lib/limit-resets";
 import { SettingRow, SettingsFoldRow, SettingsRows, Switch } from "./SettingsPrimitives";
 import { Select } from "./Select";
@@ -159,7 +159,7 @@ export function AiPoolSettings() {
     </span>}
     {value.enabled && !error && !saving && !notice && <span data-ai-pool-status="">{t("settings.aiPool.status", { count: value.members.length, bots: bots.length - idle.length, total: bots.length })}</span>}
   </>;
-  const list = { pool: value, instances: state.instances, hidden: state.hiddenInstances, limits, now, saving, next, onMembers: setMembers, onSignIn: openProviders };
+  const list = { pool: value, instances: state.instances, hidden: state.hiddenInstances, limits, now, saving, next, why: next === undefined ? undefined : nextPoolReason(value, state.instances, limits, now, next), onMembers: setMembers, onSignIn: openProviders };
   const stepOptions = [...AI_POOL_STEP_CHOICES, ...(steps === "custom" ? ["custom" as const] : [])];
   const reserves = AI_POOL_RESERVES.includes(reserve) ? AI_POOL_RESERVES : [...AI_POOL_RESERVES, reserve];
   return (

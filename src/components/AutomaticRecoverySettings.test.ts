@@ -25,8 +25,9 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("@/state/store", () => ({
   api: fixture.api,
-  useStore: () => ({ state: { config: fixture.config, instances: fixture.instances }, dispatch: fixture.dispatch }),
+  useStore: () => ({ state: { config: fixture.config, instances: fixture.instances, hiddenInstances: [] }, dispatch: fixture.dispatch }),
 }));
+vi.mock("@/lib/limit-resets", async (original) => ({ ...await original<typeof import("@/lib/limit-resets")>(), useEngineLimits: () => [] }));
 
 type Node = ReactElement<Record<string, unknown> & { children?: ReactNode }>;
 function nodes(value: ReactNode): Node[] {
@@ -41,108 +42,102 @@ function render() {
   function Capture() { fixture.index = 0; tree = AutomaticRecoverySettings(); return tree; }
   const html = renderToStaticMarkup(createElement(Capture));
   const all = nodes(tree);
-  return {
-    html,
-    toggle: all.find(node => node.type === Switch)!,
-    engine: all.find(node => node.props.id === "automatic-recovery-engine")!,
-    model: all.find(node => node.props.id === "automatic-recovery-model")!,
-    save: all.find(node => node.type === "button")!,
-  };
+  const button = (label: string) => all.find((node) => node.type === "button" && node.props["aria-label"] === label);
+  const byId = (id: string) => all.find((node) => node.props.id === id);
+  return { html, toggle: all.find((node) => node.type === Switch)!, add: byId("automatic-recovery-engine"), model: (index: number) => byId(`automatic-recovery-model-${index}`)!, button };
 }
-const click = (node: Node) => (node.props.onClick as () => void)();
-const choose = (node: Node, value: string) => (node.props.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
+const click = (node: Node | undefined) => (node!.props.onClick as () => void)();
+const choose = (node: Node | undefined, value: string) => (node!.props.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+const sent = () => JSON.parse((fixture.api.mock.calls.at(-1)![1] as { body: string }).body) as Record<string, unknown>;
+const engine = (id: string, name: string, models: string[]): InstanceInfo => ({ instanceId: id, driverKind: "codex", displayName: name,
+  snapshot: { state: "available", authenticated: true }, models: { default: models[0]!, options: models.map((model) => ({ id: model, label: model })) } });
+const a1 = { instanceId: "a", model: "a1" }, a2 = { instanceId: "a", model: "a2" }, b1 = { instanceId: "b", model: "b1" };
 
 beforeEach(() => {
   fixture.values = [];
   fixture.config = {};
-  fixture.instances = [{ instanceId: "backup", driverKind: "codex", displayName: "Backup engine",
-    snapshot: { state: "available", authenticated: true }, models: { default: "m", options: [{ id: "m", label: "Backup model" }] } }];
-  fixture.api.mockReset();
+  fixture.instances = [engine("a", "Alpha", ["a1", "a2"]), engine("b", "Beta", ["b1"])];
+  fixture.api.mockReset().mockImplementation((_path: string, init: { body: string }) => Promise.resolve({ ...fixture.config, ...JSON.parse(init.body) as object }));
   fixture.dispatch.mockReset().mockImplementation(({ config }: { config: ConfigStatus }) => { fixture.config = config; });
 });
 
 describe("AutomaticRecoverySettings", () => {
-  it("starts off with one short line and no Save; Learn more explains scope, no replay, provider charges and a bot's own backups", () => {
+  it("starts off with one short line; Learn more explains the usage limit, scope, no replay, charges and a bot's own backups", () => {
     const view = render();
     expect(view.toggle.props.checked).toBe(false);
-    // Off, the provider and model rows are not shown, and there is no Save: it saves as you go.
-    expect(view.engine).toBeUndefined();
-    expect(view.model).toBeUndefined();
-    expect(view.save).toBeUndefined();
-    expect(view.html).toContain("If a provider fails before it starts, try a backup once.");
-    expect(view.html).toContain("Learn more");
+    expect(view.add).toBeUndefined();
+    expect(view.html).toContain("When a bot&#x27;s AI cannot answer, these are tried in order.");
     expect(view.html).not.toContain("Channels are not included");
     expect(view.html).toContain('aria-describedby="automatic-recovery-help"');
-    // Learn more (the fourth piece of state) opens the rest under the row.
     fixture.values[3] = true;
     const more = render().html;
-    expect(more).toContain("If an ACP model provider (such as Qwen or OpenCode) fails before starting, try a backup once. Work that may have already run is not replayed.");
-    expect(more).toContain("direct bot threads, including Chief and work handed on");
+    expect(more).toContain("Work that may have already run is not repeated.");
+    expect(more).toContain("At a usage limit, these backups take over even while this is off.");
     expect(more).toContain("Channels are not included");
-    expect(more).toContain("Only this thread switches; bot defaults stay unchanged.");
-    expect(more).toContain("Permissions stay unchanged; some provider switches need confirmation.");
     expect(more).toContain("can incur charges from its provider");
     expect(more).toContain("Bots with backups of their own (Model → Backup models for this bot) use those instead, whether or not this is on.");
   });
 
-  it("saves as soon as a ready backup is chosen, keeps the draft through broadcasts and a failed save, and saves once at a time", async () => {
+  it("turns on when the first backup is added, and keeps the choice when the save fails", async () => {
     click(render().toggle);
     expect(fixture.api).not.toHaveBeenCalled();
-    expect(render().html).toContain('aria-label="Backup provider"');
     expect(render().html).toContain("Choose a backup provider and model to turn this on.");
-    choose(render().engine, "backup");
-    expect(fixture.api).not.toHaveBeenCalled();
     let reject!: (cause: Error) => void;
     fixture.api.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
-    choose(render().model, "m");
-    choose(render().model, "m");
+    choose(render().add, "a");
+    choose(render().add, "a");
     expect(fixture.api).toHaveBeenCalledTimes(1);
-    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ automaticRecovery: { enabled: true, backup: { instanceId: "backup", model: "m" } } }) });
-    fixture.config = { automaticRecovery: { enabled: false } };
-    expect(render().toggle.props.checked).toBe(true);
-    expect(render().model.props.value).toBe("m");
+    expect(sent()).toEqual({ automaticRecovery: { enabled: true, backup: a1 } });
     expect(render().toggle.props.disabled).toBe(true);
     reject(new Error("Fixture save failed"));
     await flush();
-    expect(render().html).toContain('role="alert"');
     expect(render().html).toContain("Fixture save failed");
-    expect(render().model.props.value).toBe("m");
-    fixture.api.mockResolvedValueOnce({ automaticRecovery: { enabled: true, backup: { instanceId: "backup", model: "m" } } });
-    choose(render().model, "m");
+    expect(render().model(0).props.value).toBe("a1");
+    choose(render().model(0), "a2");
     await flush();
-    expect(fixture.dispatch).toHaveBeenCalledOnce();
+    expect(sent()).toEqual({ automaticRecovery: { enabled: true, backup: a2 } });
     expect(render().html).not.toContain("Fixture save failed");
   });
 
-  it("keeps a saved unavailable backup visible and turning it off saves at once", async () => {
-    fixture.config = { automaticRecovery: { enabled: true, backup: { instanceId: "gone", model: "old" } } };
-    expect(render().engine.props.value).toBe("gone");
-    expect(render().html).toContain("gone (unavailable)");
-    fixture.api.mockResolvedValueOnce({ automaticRecovery: { enabled: false, backup: { instanceId: "gone", model: "old" } } });
-    click(render().toggle);
+  it("lists every backup in order, adds the next free model of an AI, and moves and removes them", async () => {
+    fixture.config = { automaticRecovery: { enabled: true, backup: a1 }, automaticRecoveryLaterBackups: [b1] };
+    expect(render().html).toMatch(/1\. Alpha.*2\. Beta/s);
+    choose(render().add, "a");
     await flush();
-    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ automaticRecovery: { enabled: false, backup: { instanceId: "gone", model: "old" } } }) });
+    expect(sent()).toEqual({ automaticRecovery: { enabled: true, backup: a1 }, automaticRecoveryLaterBackups: [b1, a2] });
+    click(render().button("Move Beta up"));
+    await flush();
+    expect(sent()).toEqual({ automaticRecovery: { enabled: true, backup: b1 }, automaticRecoveryLaterBackups: [a1, a2] });
+    click(render().button("Remove Beta"));
+    await flush();
+    expect(sent()).toEqual({ automaticRecovery: { enabled: true, backup: a1 }, automaticRecoveryLaterBackups: [a2] });
   });
 
-  it("clears an incomplete selection when turning recovery off", async () => {
-    click(render().toggle);
-    choose(render().engine, "backup");
-    fixture.api.mockResolvedValueOnce({ automaticRecovery: { enabled: false } });
-    click(render().toggle);
-    await flush();
-    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ automaticRecovery: { enabled: false } }) });
+  it("stops offering a backup at five", () => {
+    fixture.config = { automaticRecovery: { enabled: true, backup: a1 }, automaticRecoveryLaterBackups: [a2, b1, { instanceId: "b", model: "b2" }, { instanceId: "b", model: "b3" }] };
+    expect(render().add).toBeUndefined();
   });
 
-  it("keeps the saved backup, and never sends the later ones, when turning off during an unfinished change", async () => {
-    const saved = { instanceId: "backup", model: "m" };
-    fixture.config = { automaticRecovery: { enabled: true, backup: saved }, automaticRecoveryLaterBackups: [{ instanceId: "later", model: "l" }] };
-    choose(render().engine, "backup");
-    expect(render().model.props.value).toBe("");
-    expect(fixture.api).not.toHaveBeenCalled();
-    fixture.api.mockResolvedValueOnce({ automaticRecovery: { enabled: false, backup: saved } });
+  it("turns off without sending later backups, and turns off when the last backup is removed", async () => {
+    const gone = { instanceId: "gone", model: "old" };
+    fixture.config = { automaticRecovery: { enabled: true, backup: a1 }, automaticRecoveryLaterBackups: [gone] };
+    expect(render().html).toContain("old (unavailable)");
     click(render().toggle);
     await flush();
-    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ automaticRecovery: { enabled: false, backup: saved } }) });
+    expect(sent()).toEqual({ automaticRecovery: { enabled: false, backup: a1 } });
+    fixture.config = { automaticRecovery: { enabled: true, backup: a1 } };
+    click(render().button("Remove Alpha"));
+    await flush();
+    expect(sent()).toEqual({ automaticRecovery: { enabled: false } });
+    expect(render().add).toBeUndefined();
+  });
+
+  it("shows the saved order again when a change is refused", async () => {
+    fixture.config = { automaticRecovery: { enabled: true, backup: a1 }, automaticRecoveryLaterBackups: [b1] };
+    fixture.api.mockRejectedValueOnce(new Error("Refused"));
+    click(render().button("Move Beta up"));
+    await flush();
+    expect(render().html).toMatch(/Refused.*1\. Alpha.*2\. Beta/s);
   });
 });
