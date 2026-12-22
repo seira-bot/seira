@@ -1463,6 +1463,11 @@ prepare_sandbox() {
   fi
   say "Preparing this server for the bots' sandbox..."
   note "The sandbox's files are $SOURCE_NAME."
+  # Docker reads the seccomp profile when it creates a container, and Compose does not see that the file changed. The
+  # note stays until the server has started with the new profile, so a run that stops halfway does not lose it.
+  if [ -f "$SYSROOT/etc/seira/$SECCOMP" ] && [ "$(sha256sum <"$INSTALL_DIR/box/profiles/$SECCOMP")" != "$(sha256sum <"$SYSROOT/etc/seira/$SECCOMP")" ]; then
+    : >"$INSTALL_DIR/box/profile-changed"
+  fi
   SEIRA_PROFILES_DIR="$INSTALL_DIR/box/profiles" sh "$INSTALL_DIR/box/prepare-host.sh" >/dev/null ||
     fail "This server could not be prepared for the bots' sandbox (the reason is above). Fix that and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
   set_env COMPOSE_FILE compose.yaml:compose.box.yaml
@@ -1751,7 +1756,10 @@ install_server() {
   fi
   step start
   say "Starting Seira..."
-  compose_quietly up -d --remove-orphans || fail "Seira could not be started (Docker's message is above). Fix that, then run this again."
+  RECREATE=
+  if [ -f "$INSTALL_DIR/box/profile-changed" ]; then RECREATE=--force-recreate; fi
+  compose_quietly up -d --remove-orphans ${RECREATE:+"$RECREATE"} || fail "Seira could not be started (Docker's message is above). Fix that, then run this again."
+  rm -f "$INSTALL_DIR/box/profile-changed"
   step_done
   step health
   wait_healthy || fail "Seira started but did not report healthy within $HEALTH_WAIT_S seconds. Its log: cd $INSTALL_DIR && sudo docker compose logs seira --tail 50"

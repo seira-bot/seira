@@ -650,6 +650,24 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     for (const word of ["security_opt", "seccomp=", "apparmor="]) expect(script, word).not.toContain(word);
   });
 
+  it("makes the server's container again when its seccomp profile changed, also after a run that stopped, and only then", () => {
+    const up = (result: ReturnType<typeof run>) => result.docker.filter((call) => call.startsWith("docker compose up "));
+    const args = ["--domain", "seira.example.com"];
+    const first = run(args);
+    expect(up(first)).toEqual(["docker compose up -d --remove-orphans"]);
+    const kept = { dir: first.dir };
+    // Each run has a new sysroot, and the stand-in for prepare-host.sh places nothing: the test says what the host has.
+    const host = (profile: string) => ({ sysroot }: { sysroot: string }) => {
+      mkdirSync(join(sysroot, "etc", "seira"), { recursive: true });
+      writeFileSync(join(sysroot, "etc", "seira", "seccomp-seira-home.json"), profile);
+    };
+    const stopped = run(args, { prepare: host("an earlier profile\n"), env: { FAKE_PREPARE: "1" } }, kept);
+    expect(stopped.status).toBe(1);
+    expect(up(stopped)).toEqual([]);
+    expect(up(run(args, { prepare: host("the repository file\n") }, kept))).toEqual(["docker compose up -d --remove-orphans --force-recreate"]);
+    expect(up(run(args, { prepare: host("the repository file\n") }, kept))).toEqual(["docker compose up -d --remove-orphans"]);
+  });
+
   it("says so, and does not finish, when the sandbox does not hold or the server cannot be prepared", () => {
     const failed = run(["--domain", "seira.example.com"], { env: { FAKE_BOX_CHECK: BOX_FAILED } });
     expect(failed.status).toBe(1);
