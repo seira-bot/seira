@@ -16,8 +16,10 @@ type Answer = { ok: boolean; text: string };
 
 export interface FillLoginTurnDeps {
   place(bot: BotRecord, threadId: string): Surface | null;
-  /** This turn has the built-in browser's tools, also beside a computer. */
-  browserInTurn(bot: BotRecord, threadId: string): boolean;
+  /** The session of the built-in browser this turn has, also beside a computer. */
+  browserInTurn(bot: BotRecord, threadId: string): string | null;
+  /** A sign-in card the bot asks for next in this turn goes to that browser. */
+  signInHere(bot: BotRecord, threadId: string): void;
   current(bot: BotRecord, threadId: string): BotRecord;
   builtInBrowserOn(): boolean;
   /** The bot's own browser can be this conversation's place on its next turn. */
@@ -78,7 +80,8 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
     const threadId = capability.threadId;
     const place = deps.place(bot, threadId);
     const email = typeof rawEmail === "string" && rawEmail.trim() ? rawEmail.trim().slice(0, 320) : undefined;
-    if (place !== "browser" && !deps.browserInTurn(bot, threadId)) return elsewhere(bot, capability, place, email !== undefined);
+    const mounted = deps.browserInTurn(bot, threadId);
+    if (place !== "browser" && !mounted) return elsewhere(bot, capability, place, email !== undefined);
     const beside = place && place !== "browser" ? ` This is about your own browser, the one your browser tools drive, not ${surfaceLabel(place)}.` : "";
     const current = deps.current(bot, threadId);
     if (current.browser === false || current.computer === "off" || !deps.builtInBrowserOn()) {
@@ -87,9 +90,13 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
     const browser = await deps.target(current, threadId);
     if (!browser) return { ok: false, text: "The browser is not available on this computer right now. Call request_sign_in instead." };
     const { session, spec, env } = browser;
+    if (mounted && session !== mounted) {
+      return { ok: false, text: "Your browser profile changed during this turn, so nothing was filled. End this turn: your next one has the new browser." };
+    }
     if (!deps.claim(capability, `browser:${session}`)) {
       return { ok: false, text: "Another conversation is using this browser. Wait until it finishes, then call fill_login again." };
     }
+    deps.signInHere(bot, threadId);
     const username = typeof rawUsername === "string" ? rawUsername.slice(0, 512) : undefined;
     try {
       const outcome = await deps.withSecretInput(session, spec, () => fillLogin({

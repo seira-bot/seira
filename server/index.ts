@@ -2076,8 +2076,8 @@ const phoneHold = createPhoneHold({ onChange: (held) => { phoneGate.holdChanged(
 const phoneGate = createPhoneGate({ enabled: usbPhoneTakeoverOn, hold: phoneHold, resources: turnResources, claim: claimTurnResource }); onConfigSaved((_before, after) => endHoldUnlessOn(phoneHold, after));
 const turnResourceOwners = new Map<string, TurnOwner>();
 const turnComputerResources = new Map<string, { owner: TurnOwner; resource: string }>();
-/** `browser`: the turn also has the built-in browser, beside a computer or as its place. */
-const turnPlaces = new Map<string, { botId: string; place: Surface; browser: boolean }>();
+/** `browser`: the session of the built-in browser the turn has, beside a computer or as its place. `signInAt`: fill_login worked there, so a sign-in card goes there too. */
+const turnPlaces = new Map<string, { botId: string; place: Surface; browser: string | null; signInAt?: "browser" }>();
 const settlingResourceOwners = new Map<string, string>();
 
 function claimTurnResource(owner: TurnOwner, resource: string): boolean {
@@ -8020,7 +8020,7 @@ async function beginTurn(
             onRejected: surfaceLazyClaimRejection("this computer"),
             claim: async (call) => {
               await claimWithYourComputerConsent(() => liveApprovalMode(bot, threadId, commsDepth > 0) !== "full", () => askToUseYourComputer(approvalBus, bot, resourceOwner, call), () => bindTurnComputer(resourceOwner, "computer:host", true));
-              pinAutoSurface("local"); recordTurnPlace(bot.id, threadId, "local", Boolean(integrations.browser));
+              pinAutoSurface("local"); recordTurnPlace(bot.id, threadId, "local", browser?.session ?? null);
             },
           });
           integrations.localComputer = gatedLocalComputer(cua, controlIntegration(bot.id, threadId, dispatchClaimId, "this computer"), savedSteps.journals(directRequestOwners.get(threadId)));
@@ -8122,7 +8122,7 @@ async function beginTurn(
       }
       const computerSelection = computerSelectionTurns.get(threadId);
       if (computerSelection) computerSelection.mounted = mountedComputer ?? (integrations.browser ? "browser" : undefined);
-      recordTurnPlace(bot.id, threadId, plan.computer === undefined && mountedComputer === "local" && integrations.browser ? "browser" : mountedComputer ?? (integrations.browser ? "browser" : null), Boolean(integrations.browser));
+      recordTurnPlace(bot.id, threadId, plan.computer === undefined && mountedComputer === "local" && integrations.browser ? "browser" : mountedComputer ?? (integrations.browser ? "browser" : null), browser?.session ?? null);
       // Never overlap a replacement with a cancelled adapter's pre-id window: wait for it, then revalidate this exact claim.
       await pendingCancelledProviderHandshakes.waitForClear(threadId);
       if (!markDirectTurnDispatching(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped before dispatch"); if (withoutCloud) noticeWithoutCloudComputer(store, bot.name, threadId, plan.pinned ? pinSource(plan.pinned, dispatchTask, bot.computer) : "works-on");
@@ -9717,10 +9717,10 @@ async function runClaimedGroupMemberTurn(
   const phone = instance.adapter.capabilities.deviceMcp === true ? phones.integration(readyBot, { threadId, generation: internalGeneration }) : null;
   if (phone) integrations.device = phone;
   if (!integrations.localComputer) { const files = hostFilesIntegrationFor(readyBot.id, threadId, instance, roomMemberConfined); if (files) integrations.files = files; }
-  if (roomPlan.browser) {
+  let roomBrowserSession: string | null = null; if (roomPlan.browser) {
     const roomComputer = roomPlan.computer === "off" ? null : roomPlan.computer ?? null;
     const browser = await openBrowserBeside(() => browserIntegration(readyBot.id, readyBot.browserProfile, { threadId, generation: internalGeneration }), roomComputer, (error) => console.warn(`[browser] room thread ${threadId}: left out beside ${roomComputer} (${redactSecretsInText(String(error))})`));
-    if (browser) integrations.browser = browser.integration;
+    if (browser) { integrations.browser = browser.integration; roomBrowserSession = browser.session; }
   }
   const browserReadyBot = store.bot(readyBot.id);
   if (isCancelled?.() || !browserReadyBot?.busy ||
@@ -9888,7 +9888,7 @@ async function runClaimedGroupMemberTurn(
   }
   const roomMemoryOpts = { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace, enabled: bot.memoryEnabled !== false }, roomMemory = memoryNotesPrompt(teamHost.layer(bot.id, threadId), roomMemoryOpts) + teamHost.sharedNotesPrompt(bot.id, threadId);
   const recentLines = recentWork(recentWorkSources(bot), bot, { userName: typeof userName === "string" ? userName : "the team", currentThreadId: threadId, ...recentWorkFilter(threadId) });
-  recordTurnPlace(bot.id, threadId, (roomVmTarget ? "vm" : surfaceOfComputerKind(roomComputerKind)) ?? (integrations.browser ? "browser" : null), Boolean(integrations.browser));
+  recordTurnPlace(bot.id, threadId, (roomVmTarget ? "vm" : surfaceOfComputerKind(roomComputerKind)) ?? (integrations.browser ? "browser" : null), roomBrowserSession);
   const roomComputerPromptKind = resolveComputerPromptKind({
     kind: roomVmTarget ? "vm" : roomComputerKind,
     vmPrivate: localVmMode(cfg) === "per-bot",
@@ -11314,7 +11314,7 @@ const whiteboards = createWhiteboards({ dataDir: DATA_DIR, store, guestDriven: c
 
 // By design Seira never receives a website password: the person signs in where the bot works, and the bot uses that session.
 
-function recordTurnPlace(botId: string, threadId: string, place: Surface | null, browser: boolean): void {
+function recordTurnPlace(botId: string, threadId: string, place: Surface | null, browser: string | null): void {
   if (place) turnPlaces.set(threadId, { botId, place, browser });
   else turnPlaces.delete(threadId);
 }
@@ -11334,7 +11334,7 @@ function requestSignIn(from: BotRecord, threadId: string, rawSite: unknown, rawR
   if (!owner) return { status: 403, error: "source conversation does not belong to sender" };
   const target = normalizeSignInSite(rawSite);
   if (!target) return { status: 400, error: "site must be a web address or a domain, such as example.com" };
-  const place = signInPlace(from, threadId);
+  const turn = turnPlaces.get(threadId), place = (turn?.botId === from.id && turn.signInAt) || signInPlace(from, threadId);
   if (!place) return { status: 409, error: "this conversation has no browser or computer for the person to sign in on" };
   const reason = typeof rawReason === "string" ? rawReason.trim().slice(0, 240) : "";
   const message = store.appendMessage(threadId, {
@@ -11426,7 +11426,7 @@ const connectorCardRequests = createConnectorCards({ cfg: () => cfg, store, comp
 const loginMailCodes = createLoginMailCodes({ dataDir: DATA_DIR, cfg: () => cfg, composio, personApps: () => teamConnections.personApps(), turnPerson: (threadId, generation) => teamConnections.turnPerson(threadId, generation), appsAccess: (person) => teamConnections.people.appsAccess(person), appAllowed: (slug) => managedPolicy.appAllowed(slug), imapAccounts: (bot) => (emailHost.mounts(bot) && emailAccess(bot, "EMAIL_READ_MESSAGE").ok ? emailService.store.list() : []), imapGuard: emailService.guard, unattended: (threadId) => directRequestOwners.get(threadId)?.automation !== undefined, connectCard: (turn, input) => connectorCardRequests.request(turn, input, () => {}) });
 const { fillLoginForTurn } = createFillLoginTurn({
   mailCodes: loginMailCodes, turnActive: (turn) => internalCapabilityIsActive(turn as InternalCapability),
-  place: signInPlace, browserInTurn: (bot, threadId) => { const turn = turnPlaces.get(threadId); return turn?.botId === bot.id && turn.browser; }, current: (bot, threadId) => botForThread(bot.id, threadId) ?? bot, builtInBrowserOn: () => builtInBrowserEnabled(cfg),
+  place: signInPlace, browserInTurn: (bot, threadId) => { const turn = turnPlaces.get(threadId); return turn?.botId === bot.id ? turn.browser : null; }, signInHere: (bot, threadId) => { const turn = turnPlaces.get(threadId); if (turn?.botId === bot.id && turn.browser) turn.signInAt = "browser"; }, current: (bot, threadId) => botForThread(bot.id, threadId) ?? bot, builtInBrowserOn: () => builtInBrowserEnabled(cfg),
   browserSelectable, moveToBrowser: (turn) => selectTurnPlace(turn, "browser"), myChrome: (bot) => usesMyChrome(bot.browserProfile),
   target: botBrowserTarget, claim: claimTurnResource, withSecretInput: (session, spec, fill, ctx) => browserRuntime.withSecretInput(session, spec, fill, ctx),
   logins: botLogins, onePasswordTrouble: () => botLogins.onePassword.status().error, loginInput, remember: (value, kind) => heldSecrets.remember(value, kind),

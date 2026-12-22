@@ -237,7 +237,7 @@ it.skipIf(process.platform === "win32")("fills a login kept to one bot on its gu
 }, 120_000);
 
 // The stand-in driver record is accepted only on macOS and Windows, and the stand-in browser is a shebang script.
-it.runIf(process.platform === "darwin")("on This computer, fills in the bot's own browser open beside it, without moving the conversation", async () => {
+it.runIf(process.platform === "darwin")("on This computer, fills in the bot's own browser open beside it, and asks for the rest of the sign-in there", async () => {
   const record = desktopRecord();
   const browser = await browserFixture("https://example.com/login", record);
   const { page, api, evidence, answered } = browser;
@@ -247,7 +247,10 @@ it.runIf(process.platform === "darwin")("on This computer, fills in the bot's ow
     const bot = (await api("POST", "/api/bots", { name: "Statements" })).body.bot;
     expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "local", browserProfile: "guest" })).status).toBe(200);
     expect((await api("POST", "/api/logins", { site: "example.com", username: USERNAME, password: PASSWORD, bots: [bot.id] })).status).toBe(201);
-    writeFileSync(browser.planPath, JSON.stringify({ [bot.id]: { turns: [{ steps: [{ tool: "fill_login", arguments: {} }], reply: "Signed in." }] } }));
+    writeFileSync(browser.planPath, JSON.stringify({ [bot.id]: { turns: [{
+      steps: [{ tool: "fill_login", arguments: {} }, { tool: "request_sign_in", arguments: { site: "https://example.com", reason: "One more step is yours." } }],
+      reply: "Over to you.",
+    }] } }));
 
     await runControlSeira(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Sign in to example.com and get the invoices.", "--url", browser.base]);
     await expect.poll(() => evidence().length, { timeout: 20_000 }).toBe(1);
@@ -255,6 +258,9 @@ it.runIf(process.platform === "darwin")("on This computer, fills in the bot's ow
     const [filled] = answered(0, "fill_login");
     expect(filled.content[0].text).toBe(`Filled the username and the password for ${USERNAME} on example.com and submitted it; the page is now https://example.com/invoices (“Invoices”). Check you are signed in.`);
     expect(page.sent).toEqual([{ email: USERNAME, password: PASSWORD, csrf: "token-not-a-secret" }]);
+    // What is left of the sign-in is the person's to do on the page that was filled, not on their own screen.
+    const messages = (await api("GET", `/api/threads/${bot.threadId}/messages`)).body.messages as any[];
+    expect(messages.find((message) => message.kind === "signin")?.signIn.place).toBe("browser");
     expect(JSON.stringify(evidence())).not.toContain(PASSWORD);
     expect(JSON.stringify(browser.engineArgs)).not.toContain(PASSWORD);
   } finally {

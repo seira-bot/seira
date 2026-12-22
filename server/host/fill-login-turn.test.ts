@@ -20,7 +20,8 @@ function harness(over: Partial<FillLoginTurnDeps> & { at?: Surface | null } = {}
   const target = vi.fn(over.target ?? (async () => null));
   const deps: FillLoginTurnDeps = {
     place: () => (over.at === undefined ? "local" : over.at),
-    browserInTurn: () => false,
+    browserInTurn: () => null,
+    signInHere: () => {},
     current: (b) => b,
     builtInBrowserOn: () => true,
     browserSelectable: () => true,
@@ -124,8 +125,9 @@ describe("fill_login in the bot's own browser", () => {
   it.each(["local", "vm", "cloud"] as const)("fills there when the turn also has %s, without a move", async (at) => {
     const url = "https://bank.test/sign-in";
     const asked: string[] = [];
+    const signInHere = vi.fn();
     const { fill, moveToBrowser } = harness({
-      at, browserInTurn: () => true,
+      at, browserInTurn: () => "bot-b1", signInHere,
       target: async () => ({ session: "bot-b1", spec: { command: "agent-browser", env: {} }, env: {} }),
       logins: { sitesFor: () => [BANK], candidates: async (_bot, host) => { asked.push(host); return []; }, markUsed: () => {} },
       loginInput: () => ({ engine: async () => ({ url }), insertText: async () => {}, typeKeys: async () => {}, press: async () => {}, click: async () => {} }),
@@ -133,8 +135,21 @@ describe("fill_login in the bot's own browser", () => {
     const answer = await fill(bot, turn, undefined, undefined);
     expect(moveToBrowser).not.toHaveBeenCalled();
     expect(asked).toEqual(["bank.test"]);
+    expect(signInHere).toHaveBeenCalledWith(bot, "t1");
     expect(answer.text).toContain("No saved login for bank.test.");
     expect(answer.text).toMatch(/This is about your own browser, the one your browser tools drive, not (this computer|the Local VM|the cloud computer)\.$/);
+  });
+
+  it("fills nothing when the bot's profile changed after the turn got its browser", async () => {
+    const withSecretInput = vi.fn();
+    const { fill } = harness({
+      browserInTurn: () => "bot-b1", withSecretInput,
+      target: async () => ({ session: "bot-other", spec: { command: "agent-browser", env: {} }, env: {} }),
+    });
+    const answer = await fill(bot, turn, undefined, undefined);
+    expect(answer.ok).toBe(false);
+    expect(answer.text).toContain("Your browser profile changed during this turn, so nothing was filled.");
+    expect(withSecretInput).not.toHaveBeenCalled();
   });
 
   it("says 1Password could not be read when no login matches the page", async () => {
