@@ -115,7 +115,8 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
   const server = home ? homeServer : {
     label: t("native.menu.server"),
     submenu: [
-      { label: t(bringBack ? "native.home.bringBack" : "place.local"), type: bringBack ? "normal" : "radio", ...(bringBack ? {} : { checked: !active }), click: () => onSwitch("local") },
+      bringBack ? { label: t("native.home.bringBack"), click: () => onSwitch("local") }
+        : { label: t("place.local"), type: "radio", checked: !active, click: () => onSwitch("local") },
       ...environments.map((e) => ({
         label: `${e.name} — ${Object.hasOwn(sublabels, e.id) ? sublabels[e.id] : whereItLives(e)}`,
         type: "radio",

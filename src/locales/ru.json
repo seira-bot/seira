@@ -7048,6 +7048,7 @@
   "remote.status.pairedOne": "Подключено 1 устройство",
   "servers.current": "Текущее",
   "servers.localHint": "Локальные боты и разговоры",
+  "native.home.bringBack": "Вернуть ботов на этот компьютер",
   "servers.switch": "Перейти",
   "settings.followUp.queue": "Поставить в очередь после хода",
   "settings.followUp.steer": "Добавить в текущий ход",

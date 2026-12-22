@@ -3697,6 +3697,7 @@
   "remote.status.pairedOne": "1 appareil associé",
   "servers.current": "Actuel",
   "servers.localHint": "Bots et conversations locaux",
+  "native.home.bringBack": "Ramener les bots sur cet ordinateur",
   "servers.switch": "Basculer",
   "settings.advancedMode.title": "Mode avancé",
   "settings.deviceNotifications.show": "M'avertir quand un bot a fini",

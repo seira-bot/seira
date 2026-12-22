@@ -282,8 +282,8 @@ describe("buildApplicationMenu", () => {
       const first = (options) => build(platform, options).find((entry) => entry.label === "Server").submenu[0];
       expect(first({})).toMatchObject({ label: "This computer", type: "radio" });
       const onSwitch = vi.fn(), back = first({ bringBack: true, onSwitch });
-      expect(back).toMatchObject({ label: "Bring bots back to this computer", type: "normal" });
-      expect(back.checked).toBeUndefined();
+      expect(back).toMatchObject({ label: "Bring bots back to this computer" });
+      expect(back.type).toBeUndefined();
       back.click();
       expect(onSwitch).toHaveBeenCalledWith("local");
     }

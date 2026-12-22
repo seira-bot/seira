@@ -7509,6 +7509,7 @@
   "server.routines.cron.nthWeekend.last": "每月最后一个{weekday} {time}",
   "attach.imagesLeftOutOne": "一条消息最多 {count} 张图片，总共 {megabytes} MB。{names} 没有添加。",
   "attach.imagesLeftOutMany": "一条消息最多 {count} 张图片，总共 {megabytes} MB。{names} 没有添加。",
+  "native.home.bringBack": "把机器人带回这台电脑",
   "native.home.ownCopyNotReady": "这台电脑上的 Seira 还无法回到它自己的副本。",
   "native.home.ownCopyNotRunning": "这台电脑自己的副本没有运行。",
   "native.cloud.connectedAppsStay": "你已连接的应用留在这台电脑上：那台 Server 没有自己的已连接应用服务。请在那边到“应用”里重新连接它们。",

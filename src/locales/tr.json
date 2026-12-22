@@ -5857,6 +5857,7 @@
   "remote.status.pairedOne": "1 cihaz eşlendi",
   "servers.current": "Geçerli",
   "servers.localHint": "Yerel botlar ve konuşmalar",
+  "native.home.bringBack": "Botları bu bilgisayara geri getir",
   "servers.switch": "Geç",
   "settings.followUp.queue": "Turdan sonraya sıraya al",
   "settings.followUp.steer": "Süren tura ekle",

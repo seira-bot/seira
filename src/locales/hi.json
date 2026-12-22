@@ -3577,6 +3577,7 @@
   "remote.status.pairedOne": "1 डिवाइस जुड़ा",
   "servers.current": "मौजूदा",
   "servers.localHint": "लोकल बॉट्स और बातचीत",
+  "native.home.bringBack": "बॉट को इस कंप्यूटर पर वापस लाएँ",
   "servers.switch": "बदलें",
   "settings.advancedMode.title": "एडवांस्ड मोड",
   "settings.deviceNotifications.show": "बॉट का काम पूरा होने पर मुझे बताएँ",
