@@ -28,6 +28,11 @@ describe("the old server's routines", () => {
     expect(read({ on: 0 })).toEqual(["routines-on:2"]);
     for (const on of [null, undefined, "3", 1.5, -1]) expect(read({ on })).toEqual(["old-server-unchecked:0", "routines-on:2"]);
   });
+  it("still show when the restore has no list", () => {
+    expect(readRestoreChecklist({ needsAction: null, oldServerRoutines: { on: 3 } })).toEqual([{ id: "old-server-routines", count: 3 }]);
+    expect(readRestoreChecklist({ needsAction: null, oldServerRoutines: { on: null } })).toEqual([{ id: "old-server-unchecked", count: 0 }]);
+    expect(readRestoreChecklist({ needsAction: null, oldServerRoutines: { on: 0 } })).toBeNull();
+  });
   it("have no row after a restore that was not a move", () => {
     for (const value of [undefined, null, 3]) expect(read(value)).toEqual(["routines-on:2"]);
   });

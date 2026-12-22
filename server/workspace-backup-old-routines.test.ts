@@ -3,9 +3,10 @@ import type { AddressInfo } from "node:net";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RoutineManager, type RoutineManagerOptions } from "./routines.ts";
 import { moveInFetch } from "./workspace-backup-move-in-address.ts";
-import { cleanOldServerRoutines, readOldServerRoutines, readRecordedOldServerRoutines, recordOldServerRoutines } from "./workspace-backup-old-routines.ts";
+import { cleanOldServerRoutines, readOldServerRoutines, readRecordedOldServerRoutines, recordOldServerRoutines, routinesOnHere } from "./workspace-backup-old-routines.ts";
 
 const EXPORT_ID = "11111111-1111-4111-8111-111111111111";
 const servers: Server[] = [];
@@ -50,10 +51,36 @@ describe("readOldServerRoutines", () => {
     expect(await ask(handler)).toEqual({ on: null });
   });
 
+  it("counts a slow name lookup in the time limit", async () => {
+    const slow = moveInFetch({ lookup: () => new Promise(() => {}) });
+    const source = { origin: "https://old.example", exportId: EXPORT_ID, token: "fixture_token", sha256: "" };
+    expect(await readOldServerRoutines(source, { signal: new AbortController().signal, fetch: slow, timeoutMs: 50 })).toEqual({ on: null });
+  });
+
   it("gives up on a silent server, and at once when the move stops", async () => {
     expect(await ask(() => {}, 50)).toEqual({ on: null });
     expect(await ask((_req, res) => { res.writeHead(200); res.write("{"); }, 50)).toEqual({ on: null });
     expect(await ask(answers('{"on":3}'), undefined, AbortSignal.abort())).toEqual({ on: null });
+  });
+});
+
+describe("routinesOnHere", () => {
+  const manager = (text: string) => {
+    const file = join(root, "routines.json");
+    writeFileSync(file, text);
+    return new RoutineManager({ file } as RoutineManagerOptions);
+  };
+  it("counts only the routines that are on", () => {
+    const listed = { schedulerState: () => ({ unreadable: false, slowStops: 0 }), listRoutines: () => [{ enabled: true }, { enabled: false }] as ReturnType<RoutineManager["listRoutines"]> };
+    expect(routinesOnHere(listed)).toBe(1);
+    expect(routinesOnHere(manager('{"version":1,"routines":[],"runs":[]}'))).toBe(0);
+  });
+  it("cannot tell, instead of none, before the routines load and while their file cannot be read", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(routinesOnHere(null)).toBeNull();
+    expect(routinesOnHere(manager('{"version":1,"routines":[null],"runs":[]}'))).toBeNull();
+    expect(routinesOnHere(manager("{"))).toBeNull();
+    logged.mockRestore();
   });
 });
 

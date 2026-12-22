@@ -17,11 +17,10 @@ export const hasAutomationItem = (items: readonly ChecklistItem[]): boolean => i
 
 /**
  * The checklist of one restore, from the status of the backup route. Returns null when the server has no list
- * (an older server), so the screen can show its old static line. The screen draws only a fixed label and a whole
+ * (an older server) and no word on an old server's routines, so the screen can show its old static line. The screen draws only a fixed label and a whole
  * count for each kind: a name, a path or other text in an item is never read.
  */
 export function readRestoreChecklist(status: { needsAction?: unknown; leftBehind?: unknown; oldServerRoutines?: unknown }): ChecklistItem[] | null {
-  if (!Array.isArray(status.needsAction)) return null;
   const seen = new Set<string>();
   const items: ChecklistItem[] = [];
   const old = status.oldServerRoutines as { on?: unknown } | null | undefined;
@@ -29,7 +28,8 @@ export function readRestoreChecklist(status: { needsAction?: unknown; leftBehind
     if (wholeCount(old.on)) items.push({ id: "old-server-routines", count: old.on });
     else if (old.on !== 0) items.push({ id: "old-server-unchecked", count: 0 });
   }
-  for (const entry of status.needsAction) {
+  if (!Array.isArray(status.needsAction) && items.length === 0) return null;
+  for (const entry of Array.isArray(status.needsAction) ? status.needsAction as unknown[] : []) {
     if (!entry || typeof entry !== "object") continue;
     const { kind, count } = entry as Record<string, unknown>;
     if (!(NEEDS_ACTION_KINDS as readonly unknown[]).includes(kind) || !wholeCount(count) || seen.has(kind as string)) continue;

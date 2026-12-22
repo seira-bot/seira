@@ -78,8 +78,8 @@ gives it as `oldServerRoutines`:
   the old server when the backup was moved, and asks to turn them off there.
 - `{ on: 0 }`: none were on. The checklist shows no row for it.
 - `{ on: null }`: it could not be checked, for example because the old server is
-  an older version, is a Team Cloud, or did not answer in 10 seconds. The
-  checklist says so. The move still succeeds.
+  an older version, is a Team Cloud, cannot read its routines file, or did not
+  answer in 10 seconds. The checklist says so. The move still succeeds.
 - `null`: the last restore was not a move.
 
 The number is a snapshot. A routine that somebody turns on at the old server
