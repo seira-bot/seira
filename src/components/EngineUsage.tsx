@@ -7,7 +7,7 @@ import { t } from "@/lib/i18n";
 import { activePool, MODE_LABEL_KEY } from "@/lib/ai-pool";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import {
-  limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, shownUsageLimit, sameAccountAs, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
+  endDate, limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, shownUsageLimit, sameAccountAs, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
   type EngineLimit, type UsageTone,
 } from "@/lib/limit-resets";
 import type { Routine } from "@/lib/routines";
@@ -17,6 +17,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { failedTurnNotice } from "@/lib/failed-turn";
 import { codexUsageLimitReached } from "../../shared/codex-usage-limit";
 import { openBotSettings } from "./bot-panel/panel-link";
+import { OutsideLink } from "./OutsideLink";
 import { threadUpdatedLabel } from "./SidebarThreadRow";
 
 /** The stopped turn's "Continue at 3:40 PM when your limit resets": one click sets up a one-time automation in this
@@ -139,6 +140,22 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
   );
 }
 
+/** Where a Claude subscriber sees and uses a reset: only the person can, on Anthropic's own page. */
+const CLAUDE_USAGE_URL = "https://claude.ai/settings/usage";
+const TEXT_ACTION = "font-medium text-ink underline underline-offset-2 hover:text-ink-secondary disabled:cursor-wait disabled:opacity-60";
+
+function SavedResetsRow({ saved, now }: { saved: NonNullable<EngineLimit["savedResets"]>; now: number }) {
+  const one = saved.available === 1;
+  return (
+    <div data-usage-saved-resets className="flex items-baseline gap-3 text-[12px] leading-4">
+      <span className="shrink-0 text-ink-secondary">{one ? t("limits.savedReset") : t("limits.savedResets", { count: saved.available })}</span>
+      {saved.nextExpiresAt !== null && <span className="ms-auto min-w-0 truncate text-end tabular-nums text-ink-tertiary">
+        {t(one ? "limits.savedResetExpires" : "limits.savedResetsExpire", { date: endDate(saved.nextExpiresAt, now) })}
+      </span>}
+    </div>
+  );
+}
+
 /** When the usage was last read, each window's share left with its reset and a track filled by use; at the limit, how it
  * clears and a fresh check. */
 export function UsageRows({ limit, twin }: { limit: EngineLimit; /** Another AI signed in with the same account. */ twin?: EngineLimit }) {
@@ -169,6 +186,7 @@ export function UsageRows({ limit, twin }: { limit: EngineLimit; /** Another AI 
           </div>
         </div>
       ))}
+      {limit.savedResets && limit.savedResets.available > 0 && <SavedResetsRow saved={limit.savedResets} now={now} />}
       {twin && <p data-usage-same-account className="text-[12px] leading-4 text-ink-tertiary">{t("limits.sameAccount", { name: twin.name })}</p>}
       {limit.blocked && (
         <div className="flex items-start justify-between gap-3 border-t-[0.5px] border-ink/10 pt-2.5 text-[12px] leading-4">
@@ -176,7 +194,7 @@ export function UsageRows({ limit, twin }: { limit: EngineLimit; /** Another AI 
           <span className="flex shrink-0 flex-col items-end gap-1.5">
             <button type="button" data-usage-check disabled={checking} aria-busy={checking}
               onClick={() => { setChecking(true); void loadLimits(true).finally(() => setChecking(false)); }}
-              className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary disabled:cursor-wait disabled:opacity-60">
+              className={TEXT_ACTION}>
               {t("common.checkAgain")}
             </button>
             {limit.held && <button type="button" data-usage-release disabled={checking} aria-busy={checking}
@@ -186,12 +204,13 @@ export function UsageRows({ limit, twin }: { limit: EngineLimit; /** Another AI 
                   .catch((cause) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }))
                   .finally(() => setChecking(false));
               }}
-              className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary disabled:cursor-wait disabled:opacity-60">
+              className={TEXT_ACTION}>
               {t("limits.tryAgainNow")}
             </button>}
           </span>
         </div>
       )}
+      {limit.blocked && limit.driver === "claude" && <OutsideLink data-usage-claude-reset="" href={CLAUDE_USAGE_URL} className={cn(TEXT_ACTION, "self-start text-[12px] leading-4")}>{t("limits.claudeReset")}</OutsideLink>}
     </div>
   );
 }

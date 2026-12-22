@@ -73,6 +73,12 @@ export function resetTime(at: number, now = Date.now()): string {
   return date.toLocaleString(intlLocale(), sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
 }
 
+/** "Jan 3", or a clock time for what ends today. */
+export function endDate(at: number, now = Date.now()): string {
+  const date = new Date(at);
+  return date.toDateString() === new Date(now).toDateString() ? resetTime(at, now) : date.toLocaleDateString(intlLocale(), { month: "short", day: "numeric" });
+}
+
 /** "Claude: 92% used · resets 3:40 PM", or "Claude: at its limit · resets 3:40 PM"; a screen reader's copy joins with a comma. */
 export function limitLine(limit: EngineLimit, now = Date.now(), separator = " · "): string {
   const used = limit.blocked ? t("limits.atLimit", { engine: limit.name }) : t("limits.used", { engine: limit.name, percent: Math.round(limit.usedPercent ?? 0) });

@@ -3,7 +3,7 @@
 // straight to another AI while one is held. The holds are saved: a restart or a sleep the Cloud was stopped for keeps them.
 import { readFileSync } from "node:fs";
 
-import { NEAR_LIMIT_PERCENT, type EngineLimit, type EngineLimitsReport, type LimitWindowName } from "../shared/limit-reset.ts";
+import { NEAR_LIMIT_PERCENT, type EngineLimit, type EngineLimitsReport, type LimitWindowName, type SavedResets } from "../shared/limit-reset.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { LIMIT_ACTIVE_MS, LIMIT_POLL_MS, limitReadDue } from "./limit-poll.ts";
 import { claudeHasExtraUsageRoom, loadPlanUsage, MONTHLY, type PlanAccount, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
@@ -114,6 +114,8 @@ export interface LimitClockOptions {
   accounts: () => PlanAccount[];
   /** The address an account is signed in with, when its own sign-in says one. */
   email?: (engine: string) => string | undefined;
+  /** The resets saved for that engine's account, when they are known. */
+  savedResets?: (engine: string) => SavedResets | undefined;
   /** Plan usage for those engines; the default reads each engine's own sign-in, or SEIRA_TEST_PLAN_USAGE_FILE. */
   loadUsage?: (accounts: PlanAccount[], refresh: boolean) => Promise<PlanUsageReport>;
   /** Something is waiting on a reset time, so usage is checked again on its own. */
@@ -213,12 +215,12 @@ export class LimitResetClock {
       if (!known?.blocked) limit.held = true;
       engines.set(engine, limit);
     }
-    return { checkedAt: this.checkedAt, engines: [...engines.values()].map((limit) => this.withEmail(limit)) };
+    return { checkedAt: this.checkedAt, engines: [...engines.values()].map((limit) => this.withAccount(limit)) };
   }
 
-  private withEmail(limit: EngineLimit): EngineLimit {
-    const email = this.options.email?.(limit.engine);
-    return email ? { ...limit, email } : limit;
+  private withAccount(limit: EngineLimit): EngineLimit {
+    const email = this.options.email?.(limit.engine), savedResets = this.options.savedResets?.(limit.engine);
+    return { ...limit, ...(email ? { email } : {}), ...(savedResets ? { savedResets } : {}) };
   }
 
   /** A usage reading counts only while its account's usage is read: one taken before its meter was turned off (or a

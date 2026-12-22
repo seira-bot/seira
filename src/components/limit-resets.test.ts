@@ -342,6 +342,27 @@ describe("the bars", () => {
     expect(opened).not.toHaveBeenCalled();
   });
 
+  it("show Codex's saved resets when there are any, and nothing while they are not known", () => {
+    const codex = (savedResets?: EngineLimit["savedResets"]): EngineLimit => ({ ...windows(38, 80), engine: "codex", name: "Codex", driver: "codex", ...(savedResets ? { savedResets } : {}) });
+    const line = (savedResets?: EngineLimit["savedResets"]) => mount(createElement(UsageRows, { limit: codex(savedResets) })).querySelector("[data-usage-saved-resets]")?.textContent;
+    const expires = new Date(2027, 0, 3, 9).getTime();
+    expect(line({ available: 2, nextExpiresAt: expires })).toBe("2 saved resetsone expires Jan 3");
+    expect(line({ available: 1, nextExpiresAt: expires })).toBe("1 saved resetexpires Jan 3");
+    expect(line({ available: 1, nextExpiresAt: RESET })).toBe("1 saved resetexpires 3:40 PM");
+    expect(line({ available: 3, nextExpiresAt: null })).toBe("3 saved resets");
+    expect(line({ available: 0, nextExpiresAt: null })).toBeUndefined();
+    expect(line()).toBeUndefined();
+  });
+
+  it("send a person to claude.ai for a Claude reset, only while Claude is at its limit", () => {
+    const link = (limit: EngineLimit) => mount(createElement(UsageRows, { limit })).querySelector<HTMLAnchorElement>("[data-usage-claude-reset]");
+    const shown = link(windows(100, 80, { blocked: true }))!;
+    expect(shown.textContent).toBe("Check for a reset on claude.ai");
+    expect(shown.href).toBe("https://claude.ai/settings/usage");
+    expect(link(windows(92, 80))).toBeNull();
+    expect(link({ ...windows(100, 80, { blocked: true }), driver: "codex" })).toBeNull();
+  });
+
   it("say how long ago the usage was read", () => {
     limits.rememberLimits({ checkedAt: NOW - 3 * 60_000, engines: [windows(38, 80)] });
     expect(mount(createElement(UsageRows, { limit: windows(38, 80) })).querySelector("[data-usage-checked]")?.textContent).toBe("checked 3 min ago");

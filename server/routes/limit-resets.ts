@@ -15,6 +15,8 @@ import { publicErrorText } from "../public-error.ts";
 
 export interface LimitResetRouteDeps {
   clock: LimitResetClock;
+  /** Reads each account's saved resets again when they are older than `maxAgeMs`. */
+  refreshSavedResets?(maxAgeMs?: number): Promise<void>;
   now?: () => number;
   routines: RoutineManager;
   requests: Pick<RoutineRequestService, "submit">;
@@ -36,8 +38,10 @@ export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler 
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === "/api/limit-resets" && method === "GET") {
       res.setHeader("cache-control", "no-store");
-      const fresh = deps.clock.ensureFresh();
-      if (url.searchParams.get("refresh") === "1" || deps.clock.report().checkedAt === 0) await fresh;
+      const asked = url.searchParams.get("refresh") === "1";
+      const fresh = deps.clock.ensureFresh(), resets = deps.refreshSavedResets?.(asked ? 0 : undefined);
+      if (asked || deps.clock.report().checkedAt === 0) await fresh;
+      if (asked) await resets;
       return json(res, 200, deps.clock.report());
     }
     if (path === "/api/limit-resets/release" && method === "POST") {

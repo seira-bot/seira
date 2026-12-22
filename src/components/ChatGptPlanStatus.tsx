@@ -1,15 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
 import { t } from "@/lib/i18n";
-import { openExternalLink } from "@/lib/app-links";
+import { OutsideLink } from "./OutsideLink";
 import { OpenAIMark } from "./ProviderIcons";
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
 
 export function ManageUsageLink({ href, className, children }: { href: string; className: string; children?: ReactNode }) {
-  return <a href={href} target="_blank" rel="noopener noreferrer" className={className} onClick={(event) => {
-    if (window.ogb?.openExternal) { event.preventDefault(); void openExternalLink(href); }
-  }}>{t("engineSetup.chatgpt.manageUsage")}{children}</a>;
+  return <OutsideLink href={href} className={className}>{t("engineSetup.chatgpt.manageUsage")}{children}</OutsideLink>;
 }
 
 /** Security: this marker only dismisses a welcome message; no sign-in data lives in the renderer. Settings passes

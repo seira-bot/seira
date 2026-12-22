@@ -14,6 +14,15 @@ export function codexVersionBehind(installed: string, latest: string): boolean {
   return a.prerelease;
 }
 
+/** False when either version cannot be read; a prerelease of `minimum` itself comes before it. */
+export function codexVersionAtLeast(installed: string | null | undefined, minimum: string): boolean {
+  const a = parseCodexReleaseVersion(installed ?? "");
+  const b = parseCodexReleaseVersion(minimum);
+  if (!a || !b) return false;
+  const apart = a.parts.map((part, index) => part - b.parts[index]!).find((difference) => difference !== 0);
+  return apart === undefined ? !a.prerelease || b.prerelease : apart > 0;
+}
+
 export function createCodexReleaseReader(fetchImpl: typeof fetch = fetch, now = Date.now) {
   let cached: Promise<string | null> | undefined;
   let expires = 0;

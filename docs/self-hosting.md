@@ -1809,6 +1809,16 @@ restart keeps the count) the person decides. **Settings → AI → When a limit 
 reached** turns it off (`continueAfterLimit.enabled` in `config.json`), which
 also removes the ones that wait.
 
+OpenAI saves usage-limit resets for some ChatGPT accounts. With codex-cli
+0.143.0 or newer, the usage card of a bot on Codex says how many are saved and
+when the first one runs out. Seira asks the account's own Codex
+(`account/rateLimits/read` on a short `codex app-server`), at most every five
+minutes while something shows the limits, and at once for **Check again**. When
+Codex does not answer, the card says nothing about resets; it never says none.
+Anthropic gives other apps no way to read or use a Claude reset, so a limited
+Claude shows **Check for a reset on claude.ai**, which opens
+`https://claude.ai/settings/usage`.
+
 An engine that posts the provider's raw error as its whole reply instead of
 failing the turn (omp's ACP mode sends `429 {"type":"error",…} retry-after-ms=…`
 that way) has that turn count as failed, not as a reply, and the person reads

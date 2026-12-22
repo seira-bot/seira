@@ -36,6 +36,13 @@ export interface LimitWindowUsage {
   resetsAt: number | null;
 }
 
+/** The usage-limit resets a provider saved for an account, to use when its owner chooses. */
+export interface SavedResets {
+  available: number;
+  /** Epoch ms when the first of them runs out; null when none does or the provider did not say. */
+  nextExpiresAt: number | null;
+}
+
 /** One engine's usage limit as Seira knows it now. */
 export interface EngineLimit {
   /** Engine instance id. */
@@ -57,6 +64,8 @@ export interface EngineLimit {
   held?: boolean;
   /** Every window the engine reported, in the engine's order. A server that predates it sends only the deciding window above. */
   windows?: LimitWindowUsage[];
+  /** Codex only. Absent when it is not known, which never means none; also absent from a server that predates it. */
+  savedResets?: SavedResets;
 }
 
 export interface EngineLimitsReport {

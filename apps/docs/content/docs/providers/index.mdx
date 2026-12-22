@@ -81,6 +81,12 @@ browser session. A sign-in page or redirect is evidence of where navigation land
 not confirmation that the requested task finished. Connection failures retain the
 selected computer/account and do not automatically replay uncertain actions.
 
+## Saved Codex resets
+
+OpenAI saves usage-limit resets for some ChatGPT accounts. When a bot runs on Codex with a ChatGPT sign-in, its usage card (hover over the usage ring or the model button) says how many resets are saved and when the first one runs out. This needs codex-cli 0.143.0 or newer. When Codex does not answer, the card says nothing about resets.
+
+Claude resets are on claude.ai only. When Claude is at its limit, **Check for a reset on claude.ai** in the same card opens your usage page there.
+
 ## Multiple Claude accounts
 
 Open **Settings → AI → Providers**, then **Add another Claude account** and give the account a name, such as **Work** or **Personal**. Seira creates a separate configuration-directory setting for it; it does not copy your existing login. Under **Manage account and sign-in**, copy the sign-in command and run it on the computer hosting Seira, then choose **Check account**. On Windows, use PowerShell. Claude handles the browser sign-in and stores its own credentials.

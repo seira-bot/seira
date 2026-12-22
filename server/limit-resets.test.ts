@@ -34,6 +34,16 @@ const codex = (primary: [number, number], secondary: [number, number]) => row("c
 }));
 const report = (...providers: PlanProviderRow[]): PlanUsageReport => ({ fetchedAt: iso(NOW), providers });
 
+it("adds an account's saved resets only when they are known", () => {
+  const saved: Record<string, { available: number; nextExpiresAt: number | null }> = { codex: { available: 0, nextExpiresAt: null } };
+  const clock = new LimitResetClock({ accounts: () => [], now: () => 1_000, savedResets: (engine) => saved[engine] });
+  clock.noteRefusal("codex", 9_000);
+  clock.noteRefusal("claude", 9_000);
+  expect(clock.limit("codex")?.savedResets).toEqual({ available: 0, nextExpiresAt: null });
+  expect(clock.limit("claude")).not.toHaveProperty("savedResets");
+  clock.stop();
+});
+
 describe("a Claude account's usage", () => {
   it("reaches the app's limits for a Claude instance with no setting, beside the other engines", () => {
     const accounts = planAccountsFromInstances({ claude: { driver: "claudeAgent" }, codex: { driver: "codex" } });

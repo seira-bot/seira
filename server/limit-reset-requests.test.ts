@@ -135,8 +135,8 @@ describe("the request service", () => {
 describe("the limit-reset routes", () => {
   function routes(reset: number | null = NOW + 2 * HOUR) {
     const h = harness(reset);
-    const created = vi.fn();
-    const handler = createLimitResetRoutes({
+    const created = vi.fn(), refreshSavedResets = vi.fn(async (_maxAgeMs?: number) => {});
+    const handler = createLimitResetRoutes({ refreshSavedResets,
       clock: h.clock, now: () => NOW, routines: h.routines, requests: h.service, engineName: (engine) => engine === "claude" ? "Claude" : engine,
       threadTitle: (botId, threadId) => botId === "scout" && threadId === "thread-1" ? "Quarterly report" : null,
       threadEngine: () => "claude", created,
@@ -151,8 +151,15 @@ describe("the limit-reset routes", () => {
       const out = await handler(ctx);
       return out === PASS ? null : { status, body: payload };
     };
-    return { ...h, call, created };
+    return { ...h, call, created, refreshSavedResets };
   }
+
+  it("reads the saved resets again with the limits, at once when a person asks", async () => {
+    const { call, refreshSavedResets } = routes();
+    await call("GET", "/api/limit-resets");
+    await call("GET", "/api/limit-resets?refresh=1");
+    expect(refreshSavedResets.mock.calls).toEqual([[undefined], [0]]);
+  });
 
   it("Try again now ends the engine's hold and answers with the limits as they are now (emails 1a1c2500, 1a1c136d)", async () => {
     const { call, clock } = routes();

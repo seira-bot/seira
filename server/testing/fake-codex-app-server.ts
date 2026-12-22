@@ -80,6 +80,8 @@
 //     later, and the dump records mcpReadyAtTurnStart
 //   FAKE_CODEX_ROLLOUT  rollout path thread/start and thread/resume report as `thread.path`; each happy turn appends a
 //     namespace-less function_call for retry_thread and codex's "unsupported call: retry_thread" output to it
+//   FAKE_CODEX_RESETS  JSON state file {usedPercent, resetsAt, credits, availableCount?, accountId?, readError?}, times in
+//     epoch seconds: account/rateLimits/read answers from it, and a turn meets the usage limit while usedPercent is 100
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 
@@ -112,6 +114,15 @@ const waitForGate = (path: string | undefined, timeoutMs = 15_000): Promise<void
       }
     }, 2);
   });
+
+const resetsState = (): any => process.env.FAKE_CODEX_RESETS ? JSON.parse(readFileSync(process.env.FAKE_CODEX_RESETS, "utf8")) : null;
+const rateLimits = (state: any) => ({ limitId: "codex", primary: { usedPercent: state.usedPercent, windowDurationMins: 300, resetsAt: state.resetsAt ?? null },
+  secondary: { usedPercent: 40, windowDurationMins: 10_080, resetsAt: (state.resetsAt ?? 0) + 86_400 } });
+/** Codex's words for a reset time, in local time: "Oct 17th, 2026 5:23 PM". */
+const retryAt = (seconds: number): string => {
+  const at = new Date(seconds * 1000), hour = at.getHours();
+  return `${at.toLocaleString("en-US", { month: "short" })} ${at.getDate()}th, ${at.getFullYear()} ${hour % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+};
 
 const updated = Boolean(process.env.FAKE_CODEX_UPDATED_FILE && existsSync(process.env.FAKE_CODEX_UPDATED_FILE));
 
@@ -603,6 +614,18 @@ process.stdin.on("data", (chunk) => {
         out({ jsonrpc: "2.0", id: msg.id, result: { account, requiresOpenaiAuth: true } });
         break;
       }
+      case "account/rateLimits/read": {
+        const state = resetsState();
+        if (!state || state.readError) {
+          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "failed to fetch codex rate limits: offline fixture" } });
+          break;
+        }
+        const credits = state.credits ?? null;
+        out({ jsonrpc: "2.0", id: msg.id, result: { ordinaryUsageAllowed: null, rateLimits: rateLimits(state), rateLimitsByLimitId: { codex: rateLimits(state) },
+          rateLimitResetCredits: state.noCreditsField ? null : { availableCount: state.availableCount ?? (credits ?? []).filter((credit: any) => credit.status === "available").length, credits },
+          accountId: state.accountId ?? null, rateLimitUpsell: null } });
+        break;
+      }
       case "model/list":
         if (msg.params?.cursor === "page-2") {
           out({
@@ -899,9 +922,10 @@ process.stdin.on("data", (chunk) => {
           notify("turn/completed", { turn: { status: "failed", error } });
           break;
         }
-        if (mode === "usage-limit") {
+        const limited = resetsState();
+        if (mode === "usage-limit" || limited?.usedPercent >= 100) {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
-          const error = { message: "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 5:23 PM.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null };
+          const error = { message: `You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at ${limited?.resetsAt ? retryAt(limited.resetsAt) : "5:23 PM"}.`, codexErrorInfo: "usageLimitExceeded", additionalDetails: null };
           notify("error", { willRetry: false, error });
           notify("turn/completed", { turn: { status: "failed", error } });
           break;
