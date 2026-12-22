@@ -168,3 +168,13 @@ Copyright (c) Konstantin Pschera (third_party/ayu/LICENSE).
 
 Night Owl and Light Owl, https://github.com/sdras/night-owl-vscode-theme,
 Copyright (c) 2018 Sarah Drasner (third_party/night-owl/LICENSE).
+
+The native WhatsApp helper (seira-wa/), which no Seira release includes, can be
+built with whatsapp-rust 0.8.0, https://github.com/oxidezap/whatsapp-rust,
+Copyright (c) 2025 João Lucas de Oliveira Lopes, used under the MIT License. It
+contains curve arithmetic from curve25519-dalek, Copyright (c) 2016-2021 isis
+agora lovecruft and Henry de Valence, used under the BSD 3-Clause License, and an
+ownership mechanism from buffa, https://github.com/anthropics/buffa, used under
+the Apache License, Version 2.0. The full license texts of these and of the other
+packages in its dependency graph are in
+third_party/seira-wa/THIRD_PARTY_LICENSES.txt.

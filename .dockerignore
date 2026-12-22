@@ -3,6 +3,7 @@ node_modules
 dist
 dist-server
 dist-electron
+seira-wa/target
 release
 .git
 .github

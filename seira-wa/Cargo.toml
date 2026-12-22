@@ -1,0 +1,25 @@
+[package]
+name = "seira-wa"
+version = "0.0.0"
+description = "Native WhatsApp helper process of Seira. Source only: no Seira release includes it."
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+repository = "https://github.com/seira-bot/seira"
+publish = false
+
+[features]
+default = []
+# Compiles the pinned WhatsApp client. The default build has no WhatsApp and no network code.
+client = ["dep:whatsapp-rust"]
+
+[dependencies]
+tokio-util = { version = "0.7", default-features = false }
+# The licence and provenance review covers this revision only. A different one needs a new review.
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "f326af669b36263a23ecbf682ab64580098b1faa", version = "=0.8.0", default-features = false, optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "test-util", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"

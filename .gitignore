@@ -7,6 +7,7 @@ dist-native
 # which package:prepare runs before electron-builder stages it
 dist-companion
 dist-server
+seira-wa/target/
 *.local
 .DS_Store
 *.tsbuildinfo
