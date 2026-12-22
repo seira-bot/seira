@@ -370,6 +370,22 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     expect(await instance.snapshot()).not.toHaveProperty("unacceptedSignIn");
   }, 60_000);
 
+  it("reports no unaccepted sign-in while the account is signed in without a token of its own", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instance = await create("antigravity-confirmed-over-set-aside", fake.executable);
+    const tokenPath = antigravityTokenPath(instance.instanceId);
+    confirmAntigravitySignIn(tokenPath, {}, await resolveAntigravityRuntime(fake.executable));
+    const key = {};
+    acp.holdAntigravitySignIn(tokenPath, key);
+    mkdirSync(dirname(tokenPath), { recursive: true });
+    writeFileSync(tokenPath, JSON.stringify({ fixture: "nobody took this" }));
+    acp.releaseAntigravitySignIn(tokenPath, key);
+    expect(() => acp.holdAntigravitySignIn(tokenPath, {})).toThrowError(SET_ASIDE);
+    expect(await instance.snapshot()).toMatchObject({ authenticated: true });
+    expect(await instance.snapshot()).not.toHaveProperty("unacceptedSignIn");
+  }, 60_000);
+
   it.each(STORED)("does not count a sign-in over $stored whose browser reads the result only after it expired", async ({ token }) => {
     const { instance, sessions, flowId } = await confirmedNotRead(`antigravity-read-late-${token ?? "none"}`, undefined, token);
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5 * 60_000 + 1_000);
