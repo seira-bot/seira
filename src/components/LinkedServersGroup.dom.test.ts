@@ -52,6 +52,13 @@ const reloadStarts = async () => {
   return answer;
 };
 
+/** Edit reads the list again. */
+const openEdit = async (now?: Record<string, unknown>) => {
+  if (now) fixture.api.mockResolvedValueOnce({ servers: [now] });
+  else fixture.api.mockRejectedValueOnce(new Error("offline"));
+  await click("Edit Other Seira");
+};
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setLocale("en");
@@ -136,7 +143,7 @@ describe("use an invite", () => {
 describe("edit a link", () => {
   it("sends the ticked bots and names them in the row", async () => {
     await mount([link()]);
-    await click("Edit Other Seira");
+    await openEdit();
     expect(group().textContent).not.toContain("Secret bot");
     expect(button("Save changes")!.disabled).toBe(true);
     await tick("Atlas");
@@ -151,7 +158,7 @@ describe("edit a link", () => {
 
   it("sends a new limit without the list of bots", async () => {
     await mount([link({ exposed: ["scout", "secret"] })]);
-    await click("Edit Other Seira");
+    await openEdit();
     await setValue(group().querySelector("select")!, "edits");
     fixture.api.mockResolvedValueOnce({ server: link({ exposed: ["scout", "secret"], cap: "edits" }) });
     await click("Save changes");
@@ -160,7 +167,7 @@ describe("edit a link", () => {
 
   it("drops deleted bots from a changed list and keeps a hidden one that is still ticked", async () => {
     await mount([link({ exposed: ["secret", "gone", "scout"] })]);
-    await click("Edit Other Seira");
+    await openEdit();
     await tick("Atlas");
     fixture.api.mockRejectedValueOnce(refused("One of those bots is not here.", 400));
     await click("Save changes");
@@ -173,7 +180,7 @@ describe("who the row says it reaches", () => {
   it("tells a hidden bot from one it can reach now, and lets the admin untick it", async () => {
     await mount([link({ exposed: ["secret"] })]);
     expect(group().textContent).toContain("This server cannot reach any bot here. On its list but hidden, so not reachable now: Secret bot");
-    await click("Edit Other Seira");
+    await openEdit();
     await tick("Secret bot (hidden)");
     fixture.api.mockResolvedValueOnce({ server: link() });
     await click("Save changes");
@@ -187,6 +194,15 @@ describe("who the row says it reaches", () => {
     expect(group().textContent).not.toContain("cannot reach any bot");
   });
 
+  it("takes such a bot off the list on a save", async () => {
+    await mount([link({ exposed: ["gone"] })]);
+    await openEdit();
+    expect(group().textContent).toContain("Saving also takes a bot that this page cannot show off the list.");
+    fixture.api.mockResolvedValueOnce({ server: link() });
+    await click("Save changes");
+    expect(JSON.parse(callsTo("PATCH")[0]![1].body)).toEqual({ exposed: [] });
+  });
+
   it("never reads a missing list of bots as no bots", async () => {
     await mount([link({ exposed: undefined })]);
     expect(group().textContent).toContain("Linked servers could not be loaded.");
@@ -195,15 +211,32 @@ describe("who the row says it reaches", () => {
 });
 
 describe("answers that come late or broken", () => {
-  it("starts an open form over when another admin took a bot away", async () => {
+  it("starts the form from the bots shared now, not from the list on screen", async () => {
     await mount([link({ exposed: ["scout"], cap: "auto" })]);
-    const answer = await reloadStarts();
+    const answer = later();
     await click("Edit Other Seira");
-    await tick("Atlas");
+    expect([...group().querySelectorAll<HTMLInputElement>("input, select")].every((field) => field.disabled)).toBe(true);
     await answer({ servers: [link()] });
-    expect(button("Save changes")!.disabled).toBe(true);
-    expect([...group().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].some((box) => box.checked)).toBe(false);
     expect(group().querySelector("select")!.value).toBe("ask");
+    await tick("Atlas");
+    fixture.api.mockResolvedValueOnce({ server: link({ exposed: ["atlas"] }) });
+    await click("Save changes");
+    expect(JSON.parse(callsTo("PATCH")[0]![1].body)).toEqual({ exposed: ["atlas"] });
+  });
+
+  it("closes the form of a link that ended meanwhile", async () => {
+    await mount([link()]);
+    await openEdit(link({ state: "ended" }));
+    expect(group().querySelector("form")).toBeNull();
+    expect(group().textContent).toContain("The other server ended this link.");
+  });
+
+  it("uses only the newest of two reads", async () => {
+    await mount([link({ exposed: ["scout"] })]);
+    const first = await reloadStarts(), second = await reloadStarts();
+    await second({ servers: [link()] });
+    await first({ servers: [link({ exposed: ["scout"] })] });
+    expect(group().textContent).toContain("cannot reach any bot");
   });
 
   it("does not bring a removed server back", async () => {

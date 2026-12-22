@@ -164,6 +164,7 @@ export function LinkedAgentsSettings() {
   const [serversError, setServersError] = useState(false);
   /** Goes up with each change to the servers here, so an answer read before the change is not used. */
   const serversChanged = useRef(0);
+  const lastRead = useRef(0);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -193,12 +194,12 @@ export function LinkedAgentsSettings() {
   }, []);
 
   /** A server joins from its own side, so the list is read again after an invite. A failed read keeps the list on screen. */
-  const reloadServers = async () => {
-    const before = serversChanged.current;
+  const reloadServers = async (): Promise<void> => {
+    const before = serversChanged.current, read = ++lastRead.current;
     try {
       const links = serverLinks(await api(BASE));
-      if (!alive.current) return;
-      if (before !== serversChanged.current) return void reloadServers();
+      if (!alive.current || read !== lastRead.current) return;
+      if (before !== serversChanged.current) return await reloadServers();
       setServers(links);
       setServersError(false);
     } catch { /* the list on screen stays */ }
@@ -307,7 +308,7 @@ export function LinkedAgentsSettings() {
   const stateText = (agent: LinkedAgent) => (agent.state === "online" ? t("linkedAgents.state.online") : agent.state === "offline" ? t("linkedAgents.state.offline") : t("linkedAgents.state.ended"));
 
   return <>
-    <LinkedServersGroup servers={servers} loadError={serversError} reload={() => void reloadServers()} onChange={changeServers} />
+    <LinkedServersGroup servers={servers} loadError={serversError} reload={reloadServers} onChange={changeServers} />
     <SettingsGroup label={t("linkedAgents.title")} block="linked-agents" description={t("linkedAgents.description")}
       actions={<button type="button" className="ui-button ui-button-sm" aria-expanded={open} data-linked-agent-open="" onClick={() => { setOpen(!open); setEditing(null); setError(null); }}>
         {open ? t("common.close") : t("linkedAgents.add")}
