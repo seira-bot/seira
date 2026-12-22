@@ -31,6 +31,19 @@ export interface PublishedAppsList {
   included?: { used: number; max: number };
 }
 
+/** A page a bot showed in a chat with show_html: a draft on the Estates page, never online by itself. Exactly one of
+ * botId and groupId says whose conversation it is. */
+export interface DraftPage {
+  threadId: string;
+  messageId: string;
+  title: string;
+  at: number;
+  botId?: string;
+  groupId?: string;
+  /** The bot or room that conversation belongs to. */
+  name: string;
+}
+
 /** Why POST /api/published-apps/delete did not delete. `no_token` and `token_refused` come with `manageUrl`. */
 export type PublishedAppDeleteRefusal = "gone" | "forbidden" | "no_token" | "token_refused" | "failed";
 

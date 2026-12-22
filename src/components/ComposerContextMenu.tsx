@@ -76,7 +76,7 @@ function Breakdown({ rows }: { rows: ContextRow[] }) {
 }
 
 /** A reading taken before the conversation was summarized says nothing about its size now. */
-function currentContext(bot: Bot, messages: readonly Message[]) {
+export function currentContext(bot: Bot, messages: readonly Message[]) {
   return compactedSinceReading(messages) ? undefined : bot.tasks?.find((task) => task.threadId === bot.threadId)?.usage?.context;
 }
 

@@ -16,7 +16,7 @@ export function dataDoctorOutcome(report: DoctorReport): VerbOutcome {
   const human = [
     `Data folder: ${report.dataDir} (checked by ${report.version})`,
     ...report.checks.flatMap((result) => [
-      `${MARK[result.status]!.padEnd(8)}${result.title}: ${result.summary}`,
+      `${MARK[result.status]!.padEnd(8)}${result.title}: ${result.summary}${result.code ? ` (${result.code})` : ""}`,
       ...(result.fixed ? [`        done: ${result.fixed}`] : []),
       ...(result.status !== "ok" && result.status !== "fixed" && result.instruction ? [`        what to do: ${result.instruction}`] : []),
       ...(result.status === "problem" && result.fixable && !report.fix.ran ? ["        seira doctor --data --fix repairs it"] : []),

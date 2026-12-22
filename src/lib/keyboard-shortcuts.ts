@@ -1,6 +1,7 @@
 import type { SendKey } from "./send-key";
 import { t } from "@/lib/i18n";
 import { en, type LocaleKey } from "@/locales";
+import { readSingleKeyShortcuts } from "./single-key-shortcuts";
 
 export interface ShortcutItem {
   id: string;
@@ -113,6 +114,24 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         macKeys: ["N"],
         winKeys: ["N"],
       },
+      {
+        id: "panel-new-thread",
+        description: "New thread (Panel, in the thread list)",
+        macKeys: ["N"],
+        winKeys: ["N"],
+      },
+      {
+        id: "panel-search",
+        description: "Search threads (Panel)",
+        macKeys: ["/"],
+        winKeys: ["/"],
+      },
+      {
+        id: "panel-list-move",
+        description: "Move through the thread list (Panel)",
+        macKeys: ["↑ / ↓", "Home / End"],
+        winKeys: ["↑ / ↓", "Home / End"],
+      },
     ],
   },
   {
@@ -159,6 +178,12 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         description: "Edit last message (when composer is empty)",
         macKeys: ["↑"],
         winKeys: ["↑"],
+      },
+      {
+        id: "use-suggestion",
+        description: "Use the suggested next message; press again for the next one (when composer is empty)",
+        macKeys: ["Tab"],
+        winKeys: ["Tab"],
       },
       {
         id: "close-panel",
@@ -290,7 +315,7 @@ export function shouldOpenKeyboardShortcuts(event: KeyboardEvent): boolean {
   if (event.defaultPrevented || event.isComposing || event.altKey) return false;
   const helpKey = event.key === "?" && !event.metaKey && !event.ctrlKey;
   const helpChord = event.key === "/" && (event.metaKey || event.ctrlKey) && !event.shiftKey;
-  if (!helpKey && !helpChord) return false;
+  if (!helpChord && !(helpKey && readSingleKeyShortcuts())) return false;
   const target = event.target;
   return !(target instanceof HTMLElement && (
     target.isContentEditable || target.closest("input, textarea, select, dialog, [role=dialog]")

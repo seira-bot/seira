@@ -1085,6 +1085,35 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     await vi.waitFor(async () => expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true), { timeout: 10_000 });
   }, 60_000);
 
+  it.each([
+    { outcome: "never answers", onSetConfig: "", signedIn: true },
+    { outcome: "refuses the account", onSetConfig: "reply(message.id, { error: { code: -32000, message: 'Authentication required' } });", signedIn: false },
+  ])("when the model survey $outcome after the lookup refreshed the stored token, the account reads signed in: $signedIn", async ({ onSetConfig, signedIn }) => {
+    const fake = fakeRuntime();
+    const where = join(fake.directory, "token-path");
+    writeFileSync(fake.executable, runtimeSource(`writeFileSync(readFileSync(here("token-path"), "utf8"), JSON.stringify({ fixture: "refreshed by the model lookup" })); reply(message.id, { result: {} });`)
+      .replace("else reply(", `else if (message.method === 'session/new') reply(message.id, { result: ${MODELS} });\n  else if (message.method === 'session/set_config_option') { ${onSetConfig} }\n  else reply(`)
+      .replace("import { createInterface }", "import { readFileSync, writeFileSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\nconst here = (name) => join(dirname(fileURLToPath(import.meta.url)), name);\nimport { createInterface }"));
+    const runtime = await resolveAntigravityRuntime(fake.executable);
+    const profile = await prepareAntigravityProfile({ instanceId: `survey-after-refresh-${signedIn}`, runtime, baseDir: fake.directory });
+    writeFileSync(where, profile.tokenPath);
+    mkdirSync(dirname(profile.tokenPath), { recursive: true });
+    writeFileSync(profile.tokenPath, JSON.stringify({ fixture: "a new sign-in" }));
+    confirmAntigravitySignIn(profile.tokenPath, {}, runtime);
+
+    expect((await probeAntigravityModels({ runtime, profile, fallbackDefault: "gemini", timeoutMs: 5_000 })).options.map((option) => option.id))
+      .toEqual(["gemini", "other"]);
+    expect(JSON.parse(readFileSync(profile.tokenPath, "utf8"))).toEqual({ fixture: "refreshed by the model lookup" });
+    if (signedIn) await vi.waitFor(async () => expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true), { timeout: 10_000 });
+    else {
+      // The runtime's exit is what could accept its token, so give it time to exit.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+      dropAntigravitySignInMemory();
+      expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+    }
+  }, 60_000);
+
   it("does not take a token a model lookup rewrites while the lookup runs, and never once the lookup is refused", async () => {
     const fake = fakeRuntime();
     const where = join(fake.directory, "token-path");

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { recentAppPages } from "./app-pages-db.ts";
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb,
   deleteThread,
@@ -88,6 +89,20 @@ describe("message-db", () => {
     insertMessage("t2", app("a3", true));
     insertMessage("t2", msg("m1", "{\"app\":{\"live\":true}}"));
     expect(liveAppRows()).toEqual([{ threadId: "t2", messageId: "a3" }, { threadId: "t1", messageId: "a1" }]);
+  });
+
+  it("lists the show_html pages newest first, without an MCP server's apps", () => {
+    const app = (id: string, at: number, more: Record<string, unknown> = {}) => ({ ...msg(id, "", { role: "bot", kind: "app", app: { title: `T-${id}`, doc: `d-${id}`, rev: 0, ...more } } as Partial<Message>), at });
+    insertMessage("t1", app("a1", 10));
+    insertMessage("t2", app("a2", 30, { source: "html" }));
+    insertMessage("t2", app("a3", 40, { source: "mcp" }));
+    insertMessage("t1", app("a4", 20, { title: " " }));
+    expect(recentAppPages(10)).toEqual([
+      { threadId: "t2", messageId: "a2", at: 30, title: "T-a2" },
+      { threadId: "t1", messageId: "a4", at: 20, title: "Page" },
+      { threadId: "t1", messageId: "a1", at: 10, title: "T-a1" },
+    ]);
+    expect(recentAppPages(1)).toHaveLength(1);
   });
 
   it("finds the first-reply rescue rows that never settled or ended", () => {

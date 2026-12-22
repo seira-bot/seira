@@ -51,6 +51,9 @@ export type RuntimeEvent = RuntimeEventBase &
     | { type: "session.model-variants"; model: string; variants: ModelVariantState }
     | { type: "session.exited"; reason?: string }
     | { type: "turn.started" }
+    /** The engine's guess at the person's next message, sent after its turn ended (Claude Code's
+     * `prompt_suggestion`). Carries no turnId: the turn it follows is already over. */
+    | { type: "turn.suggestion"; text: string }
     | {
         type: "turn.retrying";
         /** 1-based: the retry about to be launched (1 = first relaunch). */
@@ -204,7 +207,9 @@ export type RuntimeEvent = RuntimeEventBase &
         /** The provider rejected the stored history for this session. Discard only this matching cursor. */
         invalidatedSessionId?: string;
         /** `message` as a `chat.notice.*` key and params, when it is one of the server's fixed sentences. */
-        text?: ServerText }
+        text?: ServerText;
+        /** The stable code of an engine or provider failure (`SEI-ENG-305`), shown after the sentence. */
+        errorCode?: string }
     /** Something the person should know that did not fail the turn — for
      * example, a saved model the engine no longer offers was replaced. */
     | { type: "runtime.notice"; message: string; text?: ServerText }

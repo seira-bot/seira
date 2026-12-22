@@ -65,3 +65,57 @@ Language key: `serverError.page.notStored`
 You see: Cannot back up a symbolic link to the folder that contains it: {path}
 
 Language key: `serverError.backup.recursiveLink`
+
+### SEI-FILE-403
+
+The doctor finds: The data was written by a newer Seira, or data-format.json cannot be read.
+
+Check: `data-format` of `seira doctor --data`
+
+### SEI-FILE-404
+
+The doctor finds: The data folder's lease was left by a process that stopped, names another machine, or cannot be read.
+
+Check: `lease` of `seira doctor --data`
+
+### SEI-FILE-405
+
+The doctor finds: The data folder or a folder in it is missing, is a file, or this user cannot write to it.
+
+Check: `folders` of `seira doctor --data`
+
+### SEI-FILE-406
+
+The doctor finds: bots.json or groups.json is damaged, or this user cannot read it.
+
+Check: `registry` of `seira doctor --data`
+
+### SEI-FILE-407
+
+The doctor finds: Temp files are left from saves that did not finish.
+
+Check: `temp-files` of `seira doctor --data`
+
+### SEI-FILE-408
+
+The doctor finds: Engine-run records are left without the server that started them.
+
+Check: `engine-runs` of `seira doctor --data`
+
+### SEI-FILE-409
+
+The doctor finds: messages.db is damaged, could not be checked, or has a large write-ahead log.
+
+Check: `messages-db` of `seira doctor --data`
+
+### SEI-FILE-410
+
+The doctor finds: Other users can read private files in the data folder.
+
+Check: `secret-modes` of `seira doctor --data`
+
+### SEI-FILE-411
+
+The doctor finds: config.json cannot be read or understood.
+
+Check: `settings-file` of `seira doctor --data`

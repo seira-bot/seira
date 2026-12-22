@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { InstanceInfo } from "@/state/store";
 import type { EngineLimit } from "@/lib/limit-resets";
 import {
-  activePool, levelsFor, memberStatus, nextPoolMember, planConflict, poolPick, poolReady, poolRuns, stepsOf, suggestPaidMembers, suggestPoolMembers, isPaidMember, memberBilling, type AiPool,
+  activePool, levelsFor, memberStatus, nextPoolMember, nextPoolReason, planConflict, poolPick, poolReady, poolRuns, stepsOf, suggestPaidMembers, suggestPoolMembers, isPaidMember, memberBilling, type AiPool,
 } from "./ai-pool";
 
 const NOW = 1_000_000;
@@ -122,6 +122,17 @@ describe("nextPoolMember and poolPick", () => {
   const instances = [engine("a", "codex"), engine("b", "claudeAgent")];
   it("balances toward the AI with more left", () => {
     expect(nextPoolMember(pool(), instances, [limit("a", 70), limit("b", 20)], NOW)).toBe(1);
+  });
+  it("says why the next AI is next", () => {
+    const why = (limits: EngineLimit[], extra: Partial<AiPool> = {}) => {
+      const next = nextPoolMember(pool(extra), instances, limits, NOW);
+      return next === undefined ? undefined : [next, nextPoolReason(pool(extra), instances, limits, NOW, next)];
+    };
+    const hours = (count: number) => ({ resetsAt: NOW + count * 60 * 60_000 });
+    expect(why([limit("a", 70), limit("b", 20)])).toEqual([1, "mostLeft"]);
+    expect(why([limit("a", 70, hours(2)), limit("b", 20, hours(100))])).toEqual([0, "resetsSooner"]);
+    expect(why([limit("a", 100, hours(2)), limit("b", 20)])).toEqual([1, "only"]);
+    expect(why([limit("a", 70), limit("b", 20)], { mode: "inOrder" })).toEqual([0, "order"]);
   });
   it("has no next AI in turns mode", () => {
     expect(nextPoolMember(pool({ mode: "turns" }), instances, [], NOW)).toBeUndefined();

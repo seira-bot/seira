@@ -102,8 +102,8 @@ describe("pane 4 at 1280 px", () => {
     expect(buttons.filter((b) => b.tabIndex === 0)).toHaveLength(1);
     expect(buttons.every((b) => b.getAttribute("aria-pressed") === "false")).toBe(true);
     expect(pane()).toBeNull();
-    // The old computer button gives way to the toolbar.
-    expect(document.querySelector('[data-tour="computer"]')).toBeNull();
+    // The old computer button gives way to the toolbar; the app tour's computer step points at Screen instead.
+    expect([...document.querySelectorAll('[data-tour="computer"]')]).toEqual([button("screen")]);
 
     for (const [view, name] of [["screen", "Screen"], ["files", "Files"], ["details", "Details"], ["log", "Run log"]] as const) {
       click(button(view));

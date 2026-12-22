@@ -16,6 +16,7 @@ export interface PanelThread {
   status: ThreadStatus;
   section: PanelSection;
   unread: boolean;
+  pinned: boolean;
   at: number;
   current: boolean;
 }
@@ -102,6 +103,7 @@ export function panelThreads(owner: Bot | Group, context: PanelThreadContext): P
         status,
         section: panelSection({ archived: task.archivedAt !== undefined, snoozed: isSnoozed(task), pinned: task.pinned === true, status }),
         unread: task.unread === true,
+        pinned: task.pinned === true,
         at: threadRecency(task),
         current: task.threadId === shown,
       };

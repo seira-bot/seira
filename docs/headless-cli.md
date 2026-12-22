@@ -123,12 +123,12 @@ $ sudo seira doctor --host --data-dir /srv/seira
 ok    Ubuntu 24.04.1 LTS, kernel 6.8.0-45-generic
 ok    x86_64
 ok    Docker 27.3.1
-FAIL  Bot sandbox: AppArmor blocks unprivileged user namespaces
+FAIL  Bot sandbox: AppArmor blocks unprivileged user namespaces (SEI-SYS-405)
       fix: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0   (and put it in /etc/sysctl.d/ to keep it after a reboot)
 ok    seccomp is available
 ok    cgroup v2
 ok    412 GB free for /srv/seira
-warn  /srv/seira is not on an encrypted disk
+warn  /srv/seira is not on an encrypted disk (SEI-SYS-409)
       fix: use LUKS full-disk encryption, unless your provider encrypts the disk at rest
 ok    8 CPUs, 31 GB memory (a team of 20 needs 8 CPUs and 16 GB)
 ok    Port 8799 is free for the server
@@ -156,8 +156,29 @@ when the connector's box check does, and otherwise says to run the install
 command again.
 
 A problem fails the check (exit 7) and says its fix on the next line; a
-warning does not. `--json` prints `{ ok, problems, warnings, checks: [{ id,
-status, message, fix }] }`. On macOS and Windows it says it checks Linux
+warning does not. A problem or a warning ends with its error code, which
+`seira explain` and [Error codes](errors/README.md) explain:
+
+| Check | Code |
+|---|---|
+| Not Linux (`platform`) | `SEI-SYS-402` |
+| System (`system`) | `SEI-SYS-403` |
+| Processor (`arch`) | `SEI-SYS-404` |
+| Runs as root (`user`) | `SEI-SYS-201` |
+| Docker or Podman (`containers`) | `SEI-INST-408` |
+| User namespaces (`userns`) | `SEI-SYS-405` |
+| seccomp (`seccomp`) | `SEI-SYS-406` |
+| cgroup v2 (`cgroup`) | `SEI-SYS-407` |
+| Free disk (`disk`) | `SEI-SYS-408` |
+| Disk encryption (`encryption`) | `SEI-SYS-409` |
+| CPUs and memory (`size`) | `SEI-SYS-410` |
+| Server port (`port`) | `SEI-NET-401` |
+| Ports 80 and 443 (`web-ports`) | `SEI-NET-402` |
+| Clock (`clock`) | `SEI-SYS-411` |
+| A Seira connector check (`connector-…`) | `SEI-INST-201` |
+
+`--json` prints `{ ok, problems, warnings, checks: [{ id, status, code,
+message, fix }] }`, with `code` on a problem or a warning. On macOS and Windows it says it checks Linux
 servers, and exits 7.
 
 ## run and wait

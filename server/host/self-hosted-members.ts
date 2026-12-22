@@ -2,7 +2,8 @@
 // scope opened, or wrote in, runs without a shell (Ask, the guest's tool set, none of this computer's own Claude or
 // Codex setup), and so does all work it hands on. The bot keeps its own instructions, memory and departments: only
 // the shell and the owner's setup stay out. An admin's own conversations are unchanged, and so is a server one
-// person uses. The desktop app and a Cloud keep their own rules (shared-desktop.ts, outside-lineage.ts).
+// person uses. A user an admin marked trusted (signIn.trusted) is not a member here: their conversations run at the
+// bot's own level, as an admin's do; they keep the user scope everywhere else. The desktop app and a Cloud keep their own rules (shared-desktop.ts, outside-lineage.ts).
 
 export interface SelfHostedMemberDeps {
   /** A self-hosted server: not the desktop app, not a Cloud home, not a hosted workspace. */
@@ -11,6 +12,8 @@ export interface SelfHostedMemberDeps {
   shared(): boolean;
   /** Each person with the admin scope: a live admin device, and each admin address on the sign-in list. */
   admins(): ReadonlySet<string>;
+  /** Each user an admin trusts with the bot's own level: an exact address that is still on the users list. */
+  trusted(): ReadonlySet<string>;
   /** The person who opened the conversation (personKey); none for one opened in the app on this computer. */
   starter(threadId: string): string | undefined;
   /** The person behind each line a person wrote in the conversation, oldest first. */
@@ -19,7 +22,7 @@ export interface SelfHostedMemberDeps {
 
 export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
   /** A person whose admin device is gone counts as a member, so their conversation only asks more. */
-  const member = (person: string | undefined): boolean => person !== undefined && person !== "" && !deps.admins().has(person);
+  const member = (person: string | undefined): boolean => person !== undefined && person !== "" && !deps.admins().has(person) && !deps.trusted().has(person);
   /** Their words stay in the conversation, so once a member wrote there, every later turn reads them as context. */
   const driven = (threadId: string): boolean =>
     deps.selfHosted && deps.shared() && (member(deps.starter(threadId)) || deps.writers(threadId).some(member));

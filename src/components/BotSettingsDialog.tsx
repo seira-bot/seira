@@ -30,6 +30,7 @@ import { BOT_PANEL_ID, sidePanelCls } from "./bot-panel/side-panel";
 import { HistoryRollbackDialog, useBotHistory, useBotOverview } from "./bot-settings/useBotOverview";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useTeamName } from "./bot-access/ShareBotButton";
+import { PanelLastTurn } from "./panel/PanelLastTurn";
 
 /** Where the Library's memory, skills and folder rows lead in Advanced settings. */
 const LIBRARY_LINKS: Partial<Record<SimplePageId, BotSettingsSection>> = { memory: "memory", skills: "skills", folder: "access" };
@@ -205,6 +206,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
             onClose={() => dispatch({ type: "toggleSettings", open: false })}
           />
         )}
+        <PanelLastTurn bot={bot} />
       </aside>
       <HistoryRollbackDialog history={history} returnFocusRef={dialogRef} />
     </>

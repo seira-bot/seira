@@ -1,7 +1,7 @@
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power"; import { cloudSells } from "@/lib/cloud-sale";
 import { api, ApiError, retryRequest, snapshotArrays } from "./api";
 import { togglePlugins } from "./plugins-panel";
-import { loadOlderPage, MESSAGE_PAGE_SIZE, reduceOlderMessages } from "./message-history";
+import { ensureLatestPage, loadOlderPage, MESSAGE_PAGE_SIZE, reduceLatestMessages, reduceOlderMessages, resetLatestLoaded } from "./message-history";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
 import { addForkOptimistic, reduceForkPanel, removeForkOptimistic, runForkEffect, type ForkPanelAction, type ForkPanelState } from "./fork-panel";
 import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -117,7 +117,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "taskSuggestions" | "settingsCard" | "uiPlace" | "themeCard" | "whiteboardCard" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "bugOffer" | "engineCompaction" | "stoppedBy" | "teamAsk" | "teamRequest" | "teamSuggestion" | "teamIntro" | "handoff" | "fromTodo" | "todoBatch" | "threadRootId" | "replyCount"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "taskSuggestions" | "suggestedReplies" | "settingsCard" | "uiPlace" | "themeCard" | "whiteboardCard" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "bugOffer" | "engineCompaction" | "stoppedBy" | "teamAsk" | "teamRequest" | "teamSuggestion" | "teamIntro" | "handoff" | "fromTodo" | "todoBatch" | "threadRootId" | "alsoInRoom" | "replyCount"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app";
@@ -133,7 +133,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
   goalRun?: GroupGoalRunCardData; burst?: BurstCardData;
   call?: import("../../shared/wire").LiveCallRecord;
   channelMode?: "chat" | "goal";
-  tool?: { name: string; ok?: boolean; spoken?: string; setup?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; notice?: true; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; clipped?: boolean; nameCode?: string; nameParams?: Record<string, string | number>; summaryCode?: string; summaryParams?: Record<string, string | number>; rescue?: import("../../shared/first-reply-rescue").FirstReplyRescue; step?: import("../../shared/turn-progress").LiveStep; whose?: { person: string; app: string }; label?: string; problem?: string; bugReportUrl?: string };
+  tool?: { name: string; ok?: boolean; spoken?: string; setup?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; errorCode?: string; partial?: boolean; notice?: true; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; clipped?: boolean; nameCode?: string; nameParams?: Record<string, string | number>; summaryCode?: string; summaryParams?: Record<string, string | number>; rescue?: import("../../shared/first-reply-rescue").FirstReplyRescue; step?: import("../../shared/turn-progress").LiveStep; whose?: { person: string; app: string }; label?: string; problem?: string; bugReportUrl?: string };
   steered?: boolean;
   via?: "api" | "call";
   callId?: string;
@@ -553,7 +553,7 @@ export interface AppState {
   signInFocus: { botId: string; messageId: string; url: string; site: string; place: import("../../shared/wire").Surface; requestId: number; consumed: boolean } | null;
   dataView: import("@/lib/composer-attachments").DataViewContext | null;
   focusMessage: { threadId: string; messageId: string; matchText?: string; nonce: number; consumed: boolean } | null;
-  roomThreadRoot: { threadId: string; rootId: string } | null;
+  roomThreadRoot: { threadId: string; rootId: string; focusRequest?: number } | null;
   unreadDivider: UnreadDivider | null;
   connected: boolean;
   hydrated?: true;
@@ -631,7 +631,7 @@ export type Action =
       groupId: string;
       text: string;
       sendId?: string;
-      replyToId?: string;
+      replyToId?: string; threadRootId?: string; alsoInRoom?: boolean;
       threadId?: string;
       mode?: "chat" | "goal"; mentions?: string[]; pointed?: import("../../shared/app-frame/point").PointedElement[];
       onError?: () => void;
@@ -681,6 +681,7 @@ export type Action =
   | { type: "threadActive"; threadId: string; activeLeafId: string }
   | { type: "loadOlderMessages"; threadId: string }
   | { type: "olderMessages"; threadId: string; generation: number; messages: Message[]; hasMore: boolean }
+  | { type: "latestMessages"; threadId: string; generation: number; messages: Message[]; hasMore: boolean; activeLeafId?: string | null }
   | { type: "answerCard"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
   | { type: "onboardingCardReopened"; botId: string; messageId: string }
   | { type: "answerCardFailed"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
@@ -747,7 +748,7 @@ export type Action =
   | { type: "toggleActivity"; open?: boolean }
   | { type: "focusMessage"; threadId: string; messageId: string; matchText?: string }
   | { type: "focusMessageConsumed"; nonce: number }
-  | { type: "selectRoomThreadRoot"; threadId: string; rootId: string | null }
+  | { type: "selectRoomThreadRoot"; threadId: string; rootId: string | null; focusRequest?: number }
   | { type: "unreadDividerDone"; threadId: string }
   | { type: "toggleAppSettings"; open?: boolean; section?: AppSettingsSection; anchor?: string; cloudLink?: boolean; phonePairing?: boolean }
   | { type: "toggleShortcuts"; open?: boolean }
@@ -919,8 +920,8 @@ export function reducer(state: AppState, action: Action): AppState {
       return state.loadingOlder[action.threadId]
         ? state
         : { ...state, loadingOlder: { ...state.loadingOlder, [action.threadId]: true } };
-    case "olderMessages":
-      return reduceOlderMessages(state, action);
+    case "olderMessages": return reduceOlderMessages(state, action);
+    case "latestMessages": return reduceLatestMessages(state, action);
     case "sectionDeleted":
       return {
         ...state, sections: action.sections,
@@ -1412,7 +1413,7 @@ export function reducer(state: AppState, action: Action): AppState {
         },
       };
     case "selectRoomThreadRoot":
-      return { ...state, roomThreadRoot: action.rootId ? { threadId: action.threadId, rootId: action.rootId } : null };
+      return { ...state, roomThreadRoot: action.rootId ? { threadId: action.threadId, rootId: action.rootId, ...(action.focusRequest ? { focusRequest: action.focusRequest } : {}) } : null };
     case "focusMessageConsumed":
       if (!state.focusMessage || state.focusMessage.nonce !== action.nonce) return state;
       return { ...state, focusMessage: { ...state.focusMessage, consumed: true } };
@@ -1780,6 +1781,7 @@ export function reducer(state: AppState, action: Action): AppState {
         null,
         action.mode ?? "chat",
       );
+      if (action.threadRootId) { message.threadRootId = action.threadRootId; if (action.alsoInRoom) message.alsoInRoom = true; }
       message.optimisticThreadOrderAt = group.tasks?.find((task) => task.threadId === threadId)?.lastThreadOrderAt;
       const stamped = bumpThreadUpdatedAt(withPanel, threadId, message.at, threadId === group.threadId);
       if (threadId !== group.threadId) return stamped;
@@ -2048,7 +2050,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
   });
   const [store] = useState(() => createAppStore<AppState, Action, ServerFrame>(reducer, withRememberedTrayPin(restoreBotSettingsSection(initialState))));
   const rawDispatch = store.dispatch, state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
-  const stateRef = useRef(state), selectionRevision = useRef(0);
+  const stateRef = useRef(state), selectionRevision = useRef(0), latestPagesInFlight = useRef(new Set<string>()), latestLoaded = useRef(new Set<string>());
   stateRef.current = state;
   const showThreads = useShowThreads();
   const showThreadsRef = useRef(showThreads);
@@ -2580,6 +2582,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
           } else if (room) {
             api(`/api/groups/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: room }) }).catch(() => {});
           }
+          void ensureLatestPage(store.getState(), latestPagesInFlight.current, rawDispatch, bot?.threadId ?? room ?? undefined, undefined, latestLoaded.current);
           break;
         }
         case "createGroup":
@@ -2617,7 +2620,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
                 replyToId: action.replyToId,
                 threadId,
                 sendId,
-                mode: action.mode ?? "chat", ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}),
+                mode: action.mode ?? "chat", ...(action.threadRootId ? { threadRootId: action.threadRootId, ...(action.alsoInRoom ? { alsoInRoom: true } : {}) } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}),
               }),
             }), arrived))
             .then((sent) => {
@@ -2977,20 +2980,17 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         })
         .catch(() => {});
       const chat = () =>
-        api(`/api/bots?messages=${MESSAGE_PAGE_SIZE}`).then((answer) => snapshotArrays(answer, "bots")).then(({ bots, groups, sections, computerControl, botQueuedMessages }) => {
+        api("/api/bots?messages=1").then((answer) => snapshotArrays(answer, "bots")).then(({ bots, groups, sections, computerControl, botQueuedMessages }) => {
           if (!alive) return;
           rawDispatch({
-            type: "hydrate",
-            bots,
-            groups: groups ?? [],
-            sections: sections ?? [],
-            computerControl: computerControl ?? {},
-            botQueuedMessages,
+            type: "hydrate", bots, groups: groups ?? [], sections: sections ?? [],
+            computerControl: computerControl ?? {}, botQueuedMessages,
             preserveNavigation: selectionRevision.current !== navigationAtStart,
-            navigationSince,
-            taskIdsAtStart,
-            resumeId: readLastConversation() ?? undefined,
+            navigationSince, taskIdsAtStart, resumeId: readLastConversation() ?? undefined,
           });
+          stateRef.current = store.getState();
+          resetLatestLoaded(latestLoaded.current, stateRef.current);
+          void ensureLatestPage(stateRef.current, latestPagesInFlight.current, rawDispatch, undefined, () => alive, latestLoaded.current);
         });
       const peripherals = peripheralParts.map((part) => ({
         key: part.key,

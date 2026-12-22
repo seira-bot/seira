@@ -3,16 +3,18 @@ import { hintSeenPatch, welcomeDue } from "@/lib/onboarding";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { emailGateDone } from "@/lib/analytics";
 import { anchorFor, cardAnswered, nextSpotlight, placementFor, tourComplete, type ChatObservation, type SpotlightId } from "@/lib/first-conversation";
+import { ghostChoices } from "@/lib/ghost-suggestion";
 import { t } from "@/lib/i18n";
 import { api, useStore } from "@/state/store";
 import type { SeiraState } from "@/components/seira-character";
 import { Spotlight } from "./Spotlight";
 
-const COPY: Record<SpotlightId, { key: "onboarding.spot.composer" | "onboarding.spot.model" | "onboarding.spot.approval" | "onboarding.spot.connector"; character: SeiraState }> = {
+const COPY: Record<SpotlightId, { key: "onboarding.spot.composer" | "onboarding.spot.model" | "onboarding.spot.approval" | "onboarding.spot.connector" | "onboarding.spot.suggestion"; character: SeiraState }> = {
   "spot.composer": { key: "onboarding.spot.composer", character: "greet" },
   "spot.model": { key: "onboarding.spot.model", character: "idle" },
   "spot.approval": { key: "onboarding.spot.approval", character: "attention" },
   "spot.connector": { key: "onboarding.spot.connector", character: "idle" },
+  "spot.suggestion": { key: "onboarding.spot.suggestion", character: "greet" },
 };
 
 /** Spotlights on the first chat, in Advanced mode only: Simple mode's cards carry a one-line hint instead. */
@@ -54,6 +56,7 @@ export function FirstConversationTour({ quiet = false }: { quiet?: boolean }) {
     connectorVisible: Boolean(
       bot?.messages.some((m) => m.kind === "connector" && m.connector && !m.connector.dismissed && m.connector.status !== "connected"),
     ),
+    suggestionVisible: ghostChoices(bot?.messages, busy).length > 0,
   };
 
   const dismiss = useCallback(() => {
@@ -77,7 +80,7 @@ export function FirstConversationTour({ quiet = false }: { quiet?: boolean }) {
     const next = nextSpotlight(observation, seen, active);
     if (next !== active) setActive(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eligible, seen, active, dismiss, observation.replyStarted, observation.replyFinished, observation.approvalVisible, observation.connectorVisible]);
+  }, [eligible, seen, active, dismiss, observation.replyStarted, observation.replyFinished, observation.approvalVisible, observation.connectorVisible, observation.suggestionVisible]);
 
   if (!eligible || !active || !bot || cardAnswered(active, observation)) return null;
   const copy = COPY[active];

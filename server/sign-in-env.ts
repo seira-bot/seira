@@ -39,12 +39,33 @@ export function signInEnvRefusal(asked: Partial<Record<SignInList, string[]>> | 
   return null;
 }
 
-/** A save of the lists replaces them and keeps the switch; a save of the switch alone keeps the lists. */
-export function mergeSignInPatch(stored: JsonObject, patch: { admins?: string[]; members?: string[]; mailThroughSeira?: boolean }): JsonObject {
-  const { mailThroughSeira, ...lists } = patch;
+/** A save of the lists replaces them and keeps the switch and the trusted users still on the users list (the
+ * environment's, when it names one); a save of the switch or the trusted users alone keeps the lists. */
+export function mergeSignInPatch(stored: JsonObject, patch: { admins?: string[]; members?: string[]; trusted?: string[]; mailThroughSeira?: boolean }, env: NodeJS.ProcessEnv = process.env): JsonObject {
+  const { mailThroughSeira, trusted, ...lists } = patch;
   const listsSent = lists.admins !== undefined || lists.members !== undefined;
   const next: JsonObject = listsSent ? { ...lists } : { ...stored };
   if (mailThroughSeira !== undefined) next.mailThroughSeira = mailThroughSeira;
   else if (listsSent && stored.mailThroughSeira !== undefined) next.mailThroughSeira = stored.mailThroughSeira;
+  const kept = trusted ?? (Array.isArray(stored.trusted) ? stored.trusted.filter((entry): entry is string => typeof entry === "string") : undefined);
+  if (kept !== undefined) {
+    const members = signInFromEnv(env).members ?? (Array.isArray(next.members) ? next.members.filter((entry): entry is string => typeof entry === "string") : []);
+    next.trusted = trustedUsers({ members, trusted: kept });
+  }
   return next;
+}
+
+/** Security invariant: trust is only ever for an exact address on the users list, never a whole @domain and never an
+ * address taken off the list, so a person removed and added again comes back untrusted. */
+export function trustedUsers(signIn: { members?: readonly string[]; trusted?: readonly string[] } | undefined): string[] {
+  const members = new Set(splitEmails((signIn?.members ?? []).join(",")).filter((entry) => !entry.startsWith("@")));
+  return [...new Set(splitEmails((signIn?.trusted ?? []).join(",")))].filter((entry) => members.has(entry));
+}
+
+/** Security invariant: the saved trust, kept to the users the server lets in at start, or null when it already is. Run
+ * at start, so an address taken out of SEIRA_SIGNIN_MEMBER_EMAILS and later put back comes back untrusted. */
+export function staleTrustPruned(signIn: { members?: readonly string[]; trusted?: readonly string[] } | undefined): string[] | null {
+  const saved = signIn?.trusted ?? [];
+  const kept = trustedUsers(signIn);
+  return saved.length === kept.length ? null : kept;
 }

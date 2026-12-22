@@ -132,6 +132,7 @@ describe("Panel pane 2 status", () => {
   it("shows each thread's preview as speaker and text, and bold titles for unread", async () => {
     await draw();
     expect(row("n-idle").querySelector("[data-panel-preview]")?.textContent).toBe("Nova: All set for today");
+    expect(document.getElementById(row("n-idle").getAttribute("aria-describedby")!)?.textContent).toBe("Nova: All set for today");
     expect(row("n-wait").querySelector("[data-panel-preview]")?.textContent).toBe("Nova: Which vendor should I pick?");
     expect(row("n-run").querySelector("[data-panel-preview]")?.textContent).toBe(t("sidebar.preview.you", { text: "Write the memo" }));
     expect(row("n-wait").hasAttribute("data-unread")).toBe(true);
@@ -192,7 +193,9 @@ describe("Panel pane 2 sections", () => {
     expect(fold.textContent).toBe(t("panel.section.archived", { count: 1 }));
     unfold("archived");
     expect(rowsIn("archived")).toEqual(["n-arch"]);
-    expect(fold.getAttribute("aria-controls")).toBe(document.querySelector('[data-panel-section="archived"] ul')!.id);
+    const archived = document.querySelector('[data-panel-section="archived"] [role="listbox"]')!;
+    expect(fold.getAttribute("aria-controls")).toBe(archived.id);
+    expect(archived.getAttribute("aria-labelledby")).toBe(fold.id);
   });
 
   it("keeps a pinned thread in Pinned whatever its state, and its badge still shows it", async () => {
@@ -201,12 +204,16 @@ describe("Panel pane 2 sections", () => {
     expect(row("n-pin").dataset.status).toBe("waiting");
   });
 
-  it("names each section with a heading", async () => {
+  it("is one listbox with the four sections as named groups of options", async () => {
     await draw();
-    const headings = [...document.querySelectorAll<HTMLElement>('[data-panel-pane="threads"] h3')].map((el) => el.textContent);
-    expect(headings).toEqual([t("panel.section.pinned"), t("panel.section.needsYou"), t("panel.section.inProgress"), t("panel.section.recent")]);
-    const needsYou = document.querySelector('[data-panel-section="needsYou"] ul')!;
-    expect(document.getElementById(needsYou.getAttribute("aria-labelledby")!)?.textContent).toBe("Needs you");
+    const listbox = document.querySelector<HTMLElement>('[data-panel-pane="threads"] [role="listbox"]')!;
+    expect(listbox.getAttribute("aria-label")).toBe(t("panel.list"));
+    const groups = [...listbox.querySelectorAll<HTMLElement>(':scope > [role="group"]')];
+    expect(groups.map((group) => document.getElementById(group.getAttribute("aria-labelledby")!)?.textContent))
+      .toEqual([t("panel.section.pinned"), t("panel.section.needsYou"), t("panel.section.inProgress"), t("panel.section.recent")]);
+    expect(groups.map((group) => group.dataset.panelSection)).toEqual(["pinned", "needsYou", "inProgress", "recent"]);
+    for (const group of groups) expect(group.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('[data-panel-pane="threads"] [role="radiogroup"], [data-panel-pane="threads"] [role="tablist"], [role="application"]')).toHaveLength(0);
   });
 
   it("draws no empty section", async () => {

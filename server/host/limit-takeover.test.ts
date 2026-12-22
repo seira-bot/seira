@@ -8,7 +8,7 @@ import type { ModelSelection } from "../../shared/wire.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
 import { LimitResetClock, UNNAMED_LIMIT_MS } from "../limit-resets.ts";
 import { parseOpenCodeUsage } from "../plan-usage.ts";
-import { MODEL_HOLD_MS, SIGNED_OUT_RECHECK_MS, SIGNED_OUT_REPEAT_MS, createLimitTakeover, signedOutStop, type LimitTakeoverDeps, type TakeoverEngine } from "./limit-takeover.ts";
+import { MODEL_HOLD_MS, OUTAGE_HOLD_MS, OUTAGE_MAX_HOLD_MS, SIGNED_OUT_RECHECK_MS, SIGNED_OUT_REPEAT_MS, createLimitTakeover, outageStop, signedOutStop, type LimitTakeoverDeps, type TakeoverEngine } from "./limit-takeover.ts";
 
 const NOW = Date.parse("2026-10-27T10:00:00Z");
 const HOUR = 3_600_000;
@@ -137,6 +137,18 @@ describe("which AI carries on while one is limited", () => {
     const keyed = { "codex-2": { environment: { OPENAI_API_KEY: "sk-test" } } } as unknown as InstanceConfigMap;
     expect(takeover({ engines: () => [CODEX, secondCodex], configs: () => keyed, chosen: () => [on("codex-2", "gpt-6")] }).instance.backups("kai", on("codex", "gpt-6")),
       "a pay-per-use key on the same AI is fine as a backup the person chose").toEqual([on("codex-2", "gpt-6")]);
+  });
+
+  it("keeps a backup's own effort, and gives one without the conversation's when that AI has it", () => {
+    const levels = (instance: TakeoverEngine, effortLevels: string[], modelVariants = false) => ({ ...instance, capabilities: { ...TOOLS, effortLevels, modelVariants } as unknown as TakeoverEngine["capabilities"] });
+    const from: ModelSelection = { ...on("claude", "claude-opus-5-5"), effort: "high" };
+    const engines = () => [CLAUDE, levels(CODEX, ["low", "high"]), levels(GO, ["low"], true)];
+    const chosen = (...list: ModelSelection[]) => takeover({ engines, chosen: () => list }).instance.backups("kai", from);
+    expect(chosen(on("codex", "gpt-6"))).toEqual([{ ...on("codex", "gpt-6"), effort: "high" }]);
+    expect(chosen({ ...on("codex", "gpt-6"), effort: "low" })).toEqual([{ ...on("codex", "gpt-6"), effort: "low" }]);
+    expect(chosen({ ...on("codex", "gpt-6"), effort: "max" }), "a level that AI lacks is dropped").toEqual([{ ...on("codex", "gpt-6"), effort: "high" }]);
+    expect(chosen(on("opencode", "go-default"))).toEqual([on("opencode", "go-default")]);
+    expect(chosen({ ...on("opencode", "go-default"), variant: "thinking" })).toEqual([{ ...on("opencode", "go-default"), variant: "thinking" }]);
   });
 
   it("has none for an AI it doesn't know", () => {
@@ -466,6 +478,84 @@ describe("an AI that is signed out", () => {
   });
 });
 
+describe("an AI whose provider is failing", () => {
+  const event = (type: string, extra: Record<string, unknown> = {}) =>
+    ({ eventId: "e", provider: "claudeAgent", createdAt: new Date(NOW).toISOString(), threadId: "t1", type, ...extra }) as RuntimeEvent;
+  const CLAUDE_ON = on("claude", "claude-opus-5-5"), CODEX_ON = on("codex", "gpt-6");
+  const fails = (instance: ReturnType<typeof takeover>["instance"], selection = CLAUDE_ON, said = "Claude is overloaded right now (HTTP 529). This is usually temporary, so try again in a few minutes.") => {
+    instance.noteRuntimeEvent("kai", selection, event("turn.started"));
+    instance.noteRuntimeEvent("kai", selection, event("runtime.error", { message: said }));
+    instance.noteRuntimeEvent("kai", selection, event("turn.completed", { ok: false, stopReason: "error" }));
+  };
+  const works = (instance: ReturnType<typeof takeover>["instance"]) => {
+    instance.noteRuntimeEvent("kai", CLAUDE_ON, event("turn.started"));
+    instance.noteRuntimeEvent("kai", CLAUDE_ON, event("turn.completed", { ok: true }));
+  };
+
+  it.each([
+    ["Claude is overloaded right now (HTTP 529).", true],
+    ["API Error: 500 Internal server error", true],
+    ["Codex had a temporary server problem (HTTP 503). Try again in a few minutes.", true],
+    ["read ECONNRESET", true],
+    ["TypeError: fetch failed", false],
+    ["getaddrinfo EAI_AGAIN api.example.com", false],
+    ["Claude hit a rate limit (HTTP 429). Wait a minute, then run it again.", false],
+    ["You've hit your weekly limit", false],
+    ["Invalid API key (HTTP 401)", false],
+    ["the reply was cut after 512 tokens", false],
+    ["Request timed out", false],
+  ])("reads %j as an outage: %s", (said, outage) => {
+    expect(outageStop("error", said)).toBe(outage);
+    expect(outageStop("tool_error", said), "never a failed tool call").toBe(false);
+  });
+
+  it("starts new turns on the backup for a few minutes, says so in the conversation only, and longer when it fails again", () => {
+    const { instance, told, record, now } = takeover({ chosen: () => [CODEX_ON] });
+    fails(instance);
+    expect(instance.heldAtStart(KAI, CLAUDE_ON)).toEqual({ scope: "outage" });
+    expect(instance.canCarry(CLAUDE_ON, CLAUDE_ON)).toBe(false);
+    expect(instance.carriedOn(KAI, "t2", CLAUDE_ON, CODEX_ON, { scope: "outage" })).toEqual([
+      { name: "recovery: Claude is having problems, so Codex took over.", nameCode: "chat.notice.failoverOutage", nameParams: { from: "Claude", to: "Codex" }, ok: true },
+    ]);
+    expect(told).toEqual([]);
+    expect(record.mock.calls.at(-1)![0]).toMatchObject({ threadId: "t2", why: "outage", resetsAt: null });
+    fails(instance);
+    now.at += OUTAGE_HOLD_MS;
+    expect(instance.heldAtStart(KAI, CLAUDE_ON), "failures while it is held add nothing").toBeNull();
+
+    fails(instance);
+    now.at += OUTAGE_HOLD_MS;
+    expect(instance.outageHeld("claude")).toBe(true);
+    now.at += OUTAGE_HOLD_MS;
+    expect(instance.outageHeld("claude")).toBe(false);
+    for (let i = 0; i < 6; i++) { fails(instance); now.at += OUTAGE_MAX_HOLD_MS; expect(instance.outageHeld("claude")).toBe(false); }
+
+    fails(instance);
+    works(instance);
+    expect(instance.heldAtStart(KAI, CLAUDE_ON), "a turn that works ends it").toBeNull();
+    fails(instance);
+    now.at += OUTAGE_HOLD_MS;
+    expect(instance.outageHeld("claude"), "and the next wait is short again").toBe(false);
+  });
+
+  it("tries its own AI as usual when no backup can take over, and never hands a turn to an AI that is failing too", () => {
+    const alone = takeover();
+    fails(alone.instance);
+    expect(alone.instance.heldAtStart(KAI, CLAUDE_ON, true)).toBeNull();
+    const both = takeover({ chosen: () => [CODEX_ON] });
+    fails(both.instance);
+    fails(both.instance, CODEX_ON);
+    expect(both.instance.backups("kai", CLAUDE_ON, "outage")).toEqual([]);
+    expect(both.instance.heldAtStart(KAI, CLAUDE_ON)).toBeNull();
+  });
+
+  it("goes to the backups chosen for an outage, never another sign-in to the same service", () => {
+    const work = engine("claude-work", "claudeAgent", ["claude-opus-5-5"]);
+    const { instance } = takeover({ engines: () => [CLAUDE, work, CODEX, GO], chosen: () => [on("opencode", "go-default")], outageChosen: () => [on("claude-work", "claude-opus-5-5"), CODEX_ON] });
+    expect(instance.backups("kai", CLAUDE_ON, "outage")).toEqual([CODEX_ON]);
+  });
+});
+
 it("sends a signed-out AI's turns only to the backups a turn its AI never started would get", () => {
   const event = (type: string, extra: Record<string, unknown> = {}) =>
     ({ eventId: "e", provider: "claudeAgent", createdAt: new Date(NOW).toISOString(), threadId: "t1", type, ...extra }) as RuntimeEvent;
@@ -477,6 +567,58 @@ it("sends a signed-out AI's turns only to the backups a turn its AI never starte
   expect(instance.backups("kai", on("codex", "gpt-6")), "a usage limit's backups stay its own").toEqual([on("opencode", "go-default")]);
   startup = [on("codex", "gpt-6")];
   expect(instance.heldAtStart(KAI, on("claude", "claude-opus-5-5"))).toEqual({ scope: "signed-out" });
+});
+
+describe("rotating accounts of one service", () => {
+  const plan = { access: "subscription" } as const, MAIN = { ...CLAUDE, ...plan };
+  const TWO = engine("claude-two", "claudeAgent", ["claude-sonnet-5", "claude-opus-5-5"], plan), THREE = engine("claude-three", "claudeAgent", ["claude-haiku-5-5"], plan);
+  const own = on("claude", "claude-opus-5-5"), engines = () => [MAIN, CODEX, TWO, THREE], chosen = () => [on("codex", "gpt-6")];
+
+  it("moves a limited conversation to the other accounts first, on the same model where they offer it", () => {
+    const { instance } = takeover({ engines, chosen, rotates: () => true });
+    for (const scope of ["engine", "model", "credits"] as const) {
+      expect(instance.backups("kai", own, scope).filter((backup) => backup.instanceId !== "claude"), scope)
+        .toEqual([own.model, "claude-haiku-5-5", "gpt-6"].map((model, at) => on(["claude-two", "claude-three", "codex"][at]!, model)));
+    }
+    expect(instance.limitBackupAllowed(CLAUDE, TWO)).toBe(true);
+  });
+
+  it("does not while it is off, nor for a sign-out, an outage or the AI pool", () => {
+    const off = takeover({ engines, chosen }).instance, rotating = takeover({ engines, chosen, rotates: () => true }).instance;
+    expect(off.backups("kai", own)).toEqual(chosen());
+    expect(off.limitBackupAllowed(CLAUDE, TWO)).toBe(false);
+    expect(rotating.backups("kai", own, "signed-out")).toEqual(chosen());
+    expect(rotating.backups("kai", own, "outage")).toEqual(chosen());
+    expect(rotating.canCarry(own, on("claude-two", "claude-opus-5-5"))).toBe(false);
+  });
+
+  it("skips an account that is limited, signed out or bills each use, and never starts from a key", () => {
+    const configs = () => ({ "claude-three": { access: "api" } }) as unknown as InstanceConfigMap;
+    const limited = takeover({ engines, chosen, configs, rotates: () => true, blockedUntil: (id) => (id === "claude-two" ? NOW + HOUR : null) }).instance;
+    expect(limited.backups("kai", own)).toEqual(chosen());
+    expect(limited.backups("kai", on("claude-three", "claude-haiku-5-5"))).toEqual(chosen());
+    const out = takeover({ engines, chosen, configs, rotates: () => true }).instance;
+    out.noteSignedOut("claude-two");
+    expect(out.backups("kai", own)).toEqual(chosen());
+  });
+});
+
+describe("rotating accounts keeps to the person's own plans", () => {
+  const plan = { access: "subscription" } as const, MAIN = { ...CLAUDE, ...plan };
+  it.each([
+    ["a custom endpoint", { access: "custom" }, undefined],
+    ["an account with a stored key", { ...plan, snapshot: { state: "available", authenticated: true, billing: "metered" } }, undefined],
+    ["an AI of the company", plan, "claude-other"],
+  ] as const)("never moves a conversation to or from %s", (_what, extra, company) => {
+    const OTHER = engine("claude-other", "claudeAgent", ["claude-opus-5-5"], extra), chosen = () => [on("codex", "gpt-6")];
+    const { instance } = takeover({ engines: () => [MAIN, CODEX, OTHER], chosen, rotates: () => true, context: { company: (id) => id === company } });
+    for (const [from, to] of [[MAIN, OTHER], [OTHER, MAIN]] as const) {
+      expect(instance.backups("kai", on(from.instanceId, "claude-opus-5-5"))).toEqual(chosen());
+      expect(instance.limitBackupAllowed(from, to)).toBe(false);
+    }
+    const asked = takeover({ engines: () => [MAIN, CODEX, OTHER], chosen: () => [on("claude-other", "claude-opus-5-5")], rotates: () => true, context: { company: (id) => id === company } });
+    expect(asked.instance.backups("kai", on("claude", "claude-opus-5-5")), "as while rotation is off").toEqual([]);
+  });
 });
 
 describe("canCarry", () => {

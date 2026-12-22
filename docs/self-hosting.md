@@ -299,7 +299,10 @@ Debian 13 and Fedora), SELinux hosts and ARM64 have not been tried.
 ## Troubleshooting
 
 A refusal from the server carries an error code such as `SEI-AUTH-111`. Look it up in [Error codes](errors/README.md): the
-area says which part of Seira refused, and the first digit says who can fix it.
+area says which part of Seira refused, and the first digit says who can fix it. `seira doctor --host` and
+`seira doctor --data` end each problem or warning with a code as well: `SEI-SYS-`, `SEI-NET-` and `SEI-INST-` codes for
+the machine ([doctor --host](headless-cli.md#doctor---host)), `SEI-FILE-` codes for the data folder
+([the doctor](#the-doctor-checking-and-repairing-the-data)).
 
 | You see | It means | Do this |
 |---|---|---|
@@ -1083,9 +1086,11 @@ Try again. Afterwards the server is what the window opens, and this computer
 works for it by itself as it does for My Cloud: no access dialog, only the
 menu bar's item with Pause.
 
-To use this computer again, open the server menu at the top of the sidebar and
-choose **Bring bots back to this computer**. This computer opens with every
-routine and other automation off. Turn on only the ones you want. Your bots also
+While your bots live on the server, this computer's copy is stopped, so there is
+no plain switch to it. To use this computer again, choose **Bring bots back to
+this computer** in the server menu at the top of the sidebar, or next to This
+computer in **Settings → Updates & help → Your computers**. Seira asks first.
+Then this computer opens with every routine and other automation off. Turn on only the ones you want. Your bots also
 stay on the server.
 
 Until then, a bot that asks for a teammate living in your other place says where
@@ -1481,9 +1486,29 @@ A bot on another engine (Grok, or another ACP engine) still answers a user,
 but its engine keeps its own shell, so it can run commands on the
 server for them. Settings → People names such bots to admins; move them to
 one of those engines, or invite only people you trust with them. To give a
-person a shell again, make them an admin. A server one
+person a shell again, make them an admin, or, to keep them a user, choose
+**Always allow** beside them in Settings → People (below). A server one
 person uses, the desktop app (see "Share this computer") and Seira Cloud keep
 their own rules.
+
+#### Always allow a trusted user
+
+A user you trust as much as an admin does not have to work in Ask. In
+Settings → People, choose **Always allow** beside them and confirm. Their
+conversations then run at each bot's own level, as an admin's do, Full
+access and the shell included. They stay a user everywhere else: they still
+can't change settings, people or keys, and a department limit still holds.
+**Ask first again** takes it back at once, for their next turn.
+
+- Only an address on the users list can be trusted, never a whole `@domain`.
+  A person taken off the list loses the trust, and comes back untrusted if
+  you add them again.
+- A conversation another, untrusted user opened or wrote in still runs in
+  Ask, also when a trusted user writes there.
+- The list lives in `config.json` under `signIn.trusted`. An address there
+  that is not also on the users list is ignored, and the server drops it when
+  it starts. So an address you take out of `SEIRA_SIGNIN_MEMBER_EMAILS` and put
+  back later comes back untrusted too.
 
 ### Who may answer a card
 
@@ -1756,7 +1781,8 @@ picked for it. Nobody is asked.
   working folder the current one has, and one the conversation's approval level
   can move to without asking (Auto-accept edits stays on an AI that has it).
   Never another sign-in to the same subscription, which would rotate accounts
-  around the provider's limit; a pay-per-use API key on the same AI is fine.
+  around the provider's limit, unless you turned that on (see "Rotate accounts"
+  below); a pay-per-use API key on the same AI is fine.
 - **What moves.** The person's message that met the limit is sent again on that
   AI, in that conversation alone; the bot's own model and its other
   conversations stay where they are. While the limit lasts, every new turn and
@@ -1771,6 +1797,19 @@ picked for it. Nobody is asked.
   a sleep the Cloud was stopped for keeps them. A conversation that moved goes
   back once its AI's limit has reset, with one line saying so.
 
+With no AI to carry on, a person's conversation continues by itself: the server
+makes the same one-time automation as the chat's **Continue at … when your limit
+resets**, due a minute after the reset (or timed later, when the AI named no
+reset). It costs no tokens while it waits. It is only for a limit on the whole
+AI, in a person's own chat with a bot: not for routine runs, hand-offs, the bot
+API, a turn the person stopped, or a shared Cloud conversation. A message from
+the person or **Don't continue** removes it. Conversations that wait for the
+same AI start a minute apart, the most recently active first. After three in a
+row that met the limit again (counted in `limit-continuations.json`, so a
+restart keeps the count) the person decides. **Settings → AI → When a limit is
+reached** turns it off (`continueAfterLimit.enabled` in `config.json`), which
+also removes the ones that wait.
+
 An engine that posts the provider's raw error as its whole reply instead of
 failing the turn (omp's ACP mode sends `429 {"type":"error",…} retry-after-ms=…`
 that way) has that turn count as failed, not as a reply, and the person reads
@@ -1781,8 +1820,31 @@ such an error among other words stays a reply.
 
 This is on by default. Start the server with `SEIRA_QUOTA_SWITCH=0` to switch it
 off: then only the backups Automatic recovery names take over, and the
-notification says the bot waits. Any other value, or none, leaves it on. It
-has no setting in `config.json` yet.
+notification says the bot waits, and no conversation continues by itself after
+the reset. Any other value, or none, leaves it on. It has no setting in
+`config.json` yet.
+
+### Rotate accounts (Experimental)
+
+**This can break the provider's terms. The provider can limit or close your
+accounts.** Seira cannot prevent that or get an account back. For Claude, all
+accounts that take turns can be affected, and Anthropic can act without notice.
+Read the terms of your provider before you turn this on.
+
+Settings → AI → Rotate accounts at the usage limit (Advanced) is off by default.
+Turning it on shows this warning, and it stays off until you agree. On, a
+conversation whose account reached its usage limit moves to another signed-in
+subscription account of the same service, on the same model when that account has
+it, and only then to your backups. It goes back once the first account's limit
+has reset. A sign-out, an outage and the AI pool do not rotate accounts.
+
+Only accounts on a plan of your own take turns. A custom endpoint, a pay-per-use
+API key and an AI that belongs to your company never do, in either direction.
+
+In `config.json` it is `accountRotation`: `{ "enabled": true, "accepted": 1 }`.
+`accepted` is the version of the warning you agreed to; without it, nothing
+rotates. When a new version of Seira changes the warning, rotation stays off
+until you agree again. Bots cannot turn it on.
 
 ### When an engine is signed out
 
@@ -1803,6 +1865,30 @@ that moved goes back once the AI is signed in again in the app, or a turn on it
 works. No AI is picked for a sign-out by itself, so with no such backup nothing
 moves. A new turn tries the signed-out AI again an hour after its last refusal,
 unless its status still says signed out.
+
+### When an engine's service has problems
+
+When a turn stops because its AI's provider is overloaded (HTTP 529), failing
+(HTTP 5xx) or drops the connection, and the engine's own retries did not help,
+the person's message is sent again on a backup, by the same rules as a usage
+limit: the bot's own backup AIs, then the AI pool, then the app-wide backups
+while Automatic recovery is on. The conversation says so in one line, and
+nothing is sent as a notification.
+
+- **Only before anything ran.** Once the turn wrote part of an answer or called
+  a tool, nothing is sent again and the turn fails as before.
+- **Not when this computer is offline.** An address that does not resolve, a
+  bare "fetch failed", a time-out or a short rate limit moves nothing.
+- **How long.** New turns of every bot on that AI start on a backup for 5
+  minutes. If the AI fails again after that, the wait doubles, up to an hour; a
+  turn on it that works ends the wait. A conversation that moved goes back at
+  its first turn after the wait. The wait is not saved: a restart tries the AI
+  again at once.
+
+A backup with no effort level of its own runs at the level the conversation
+had, when that AI offers it, here and for a usage limit or a sign-out.
+
+`SEIRA_QUOTA_SWITCH=0` switches this off too.
 
 ### Which engine a new bot uses
 
@@ -2426,22 +2512,23 @@ seira doctor --data --json          # the report as JSON
 docker compose exec seira seira doctor --data   # Docker
 ```
 
-`--data-dir DIR` points it at another folder. It exits 0 when everything is
-fine (after `--fix`, fine now) and 8 when a problem is left. `--fix` changes
-nothing when it runs as a user other than the data folder's owner (Linux and
-macOS).
+Each line that reports a problem ends with the check's error code, such as
+`(SEI-FILE-407)`, and `--json` has it as `code`. `--data-dir DIR` points it at
+another folder. It exits 0 when everything is fine (after `--fix`, fine now)
+and 8 when a problem is left. `--fix` changes nothing when it runs as a user
+other than the data folder's owner (Linux and macOS).
 
-| Check | Looks at | Repaired by `--fix` |
-|---|---|---|
-| Data format | `data-format.json` | Never. Data from a newer version stops every repair: install that version, or roll back. |
-| Data folder lease | `seira-server.lease` | A lease a dead process on this machine left is retired. A live server means nothing is changed. |
-| Folders | the data folder, `events`, `native` | Missing folders are made. |
-| Bots and rooms | `bots.json`, `groups.json` | A damaged file (not a whole list) is put back from the whole temp file of a save that was cut short. With no such copy, a copy of the damaged file is kept and you are told how to restore it. A file this user cannot read at all is reported as not checked and left alone. |
-| Unfinished saves | `<file>.<pid>.<id>.tmp` at the top of the data folder | Moved into the backup. |
-| Engine-run records | `engine-runs/` | Records with neither a server nor a process to stop are moved into the backup. |
-| Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
-| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
-| Settings file | `config.json` | Never: it tells you `seira config restore latest` when dated copies exist. |
+| Check | Code | Looks at | Repaired by `--fix` |
+|---|---|---|---|
+| Data format | `SEI-FILE-403` | `data-format.json` | Never. Data from a newer version stops every repair: install that version, or roll back. |
+| Data folder lease | `SEI-FILE-404` | `seira-server.lease` | A lease a dead process on this machine left is retired. A live server means nothing is changed. |
+| Folders | `SEI-FILE-405` | the data folder, `events`, `native` | Missing folders are made. |
+| Bots and rooms | `SEI-FILE-406` | `bots.json`, `groups.json` | A damaged file (not a whole list) is put back from the whole temp file of a save that was cut short. With no such copy, a copy of the damaged file is kept and you are told how to restore it. A file this user cannot read at all is reported as not checked and left alone. |
+| Unfinished saves | `SEI-FILE-407` | `<file>.<pid>.<id>.tmp` at the top of the data folder | Moved into the backup. |
+| Engine-run records | `SEI-FILE-408` | `engine-runs/` | Records with neither a server nor a process to stop are moved into the backup. |
+| Messages database | `SEI-FILE-409` | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
+| Private files | `SEI-FILE-410` | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
+| Settings file | `SEI-FILE-411` | `config.json` | Never: it tells you `seira config restore latest` when dated copies exist. |
 
 Before changing anything, a repair copies it into
 `<data>/doctor-backups/<time>/`, with a `manifest.json` that lists what changed

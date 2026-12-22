@@ -7,6 +7,7 @@ import { arch, cpus, homedir, release, totalmem } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 
 import { SEIRA_HOSTS, seiraOrigin } from "../../electron/seira-hosts.mjs";
+import { ERROR_CODE_BY_CHECK, type DoctorCheckKey, type ErrorCode } from "../../shared/error-codes.ts";
 import { EXIT, flag, usageError } from "./args.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 import { acceptedWireNames } from "../../electron/phone-wire-names.mjs";
@@ -15,9 +16,15 @@ const CLOCK_ORIGIN = seiraOrigin(SEIRA_HOSTS.site);
 
 export type HostStatus = "ok" | "warn" | "FAIL";
 
+type HostCheckName<Key = DoctorCheckKey> = Key extends `host.${infer Name}` ? Name : never;
+/** A connector check is reported as `connector-<its id>`. */
+type HostCheckId = HostCheckName | `connector-${string}`;
+
 export interface HostCheck {
   id: string;
   status: HostStatus;
+  /** On a warning or a problem: its SEI- code in the error catalog. */
+  code?: ErrorCode;
   message: string;
   fix?: string;
 }
@@ -59,9 +66,10 @@ const GB = 1_000_000_000;
 const SIGNED_REQUEST_SKEW_S = 300;
 const NTP_FIX = "sudo timedatectl set-ntp true";
 
-const ok = (id: string, message: string): HostCheck => ({ id, status: "ok", message });
-const warn = (id: string, message: string, fix?: string): HostCheck => ({ id, status: "warn", message, ...(fix ? { fix } : {}) });
-const fail = (id: string, message: string, fix: string): HostCheck => ({ id, status: "FAIL", message, fix });
+const codeOf = (id: HostCheckId): ErrorCode => ERROR_CODE_BY_CHECK[`host.${id.startsWith("connector-") ? "connector" : id as HostCheckName}`].code;
+const ok = (id: HostCheckId, message: string): HostCheck => ({ id, status: "ok", message });
+const warn = (id: HostCheckId, message: string, fix?: string): HostCheck => ({ id, status: "warn", code: codeOf(id), message, ...(fix ? { fix } : {}) });
+const fail = (id: HostCheckId, message: string, fix: string): HostCheck => ({ id, status: "FAIL", code: codeOf(id), message, fix });
 
 function osRelease(probe: HostProbe): Record<string, string> {
   const text = probe.read("/etc/os-release") ?? probe.read("/usr/lib/os-release") ?? "";
@@ -268,7 +276,7 @@ export function hostReport(checks: readonly HostCheck[]): { result: Record<strin
     result: { ok: problems === 0, problems, warnings, checks },
     exitCode: problems ? EXIT.hostMissing : EXIT.done,
     human: [
-      ...checks.flatMap((check) => [`${check.status.padEnd(6)}${check.message}`, ...(check.fix && check.status !== "ok" ? [`      fix: ${check.fix}`] : [])]),
+      ...checks.flatMap((check) => [`${check.status.padEnd(6)}${check.message}${check.code ? ` (${check.code})` : ""}`, ...(check.fix && check.status !== "ok" ? [`      fix: ${check.fix}`] : [])]),
       problems ? `${plural(problems, "problem")}${warnings ? `, ${plural(warnings, "warning")}` : ""}.` : `Ready${warnings ? `, with ${plural(warnings, "warning")}` : ""}.`,
     ],
   };

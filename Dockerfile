@@ -50,7 +50,7 @@ RUN node /stage/prepare-cloudflared.mjs --current --root /stage \
 # client is copied: no daemon, no buildx or compose plugin. The digest is the
 # multi-platform index (amd64 and arm64), so the build cannot change under the
 # tag; the tag stays for people to read.
-FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
+FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967 AS docker-cli
 
 # The JavaScript build is the same for every CPU, so it runs once on the build
 # host's own; only the Data engine's native tree below follows the image's CPU.

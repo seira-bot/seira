@@ -4,13 +4,13 @@ import { knownInstances } from "@/state/known-instances";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { AI_POOL_MODES, AI_POOL_RESERVES, type AiPoolMode } from "../../shared/ai-pool";
-import { AI_POOL_STEP_CHOICES, levelsFor, MODE_LABEL_KEY, isPaidMember, memberBilling, nextPoolMember, stepsOf, suggestPaidMembers, suggestPoolMembers, type AiPool, type PoolSteps } from "@/lib/ai-pool";
+import { AI_POOL_STEP_CHOICES, levelsFor, MODE_LABEL_KEY, isPaidMember, memberBilling, nextPoolMember, nextPoolReason, stepsOf, suggestPaidMembers, suggestPoolMembers, type AiPool, type PoolSteps } from "@/lib/ai-pool";
 import { useEngineLimits } from "@/lib/limit-resets";
 import { SettingRow, SettingsFoldRow, SettingsRows, Switch } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { AddRows, MemberRows, textButton } from "./AiPoolMembers";
 
-const MODE_LINE_KEY = { even: "settings.aiPool.modeEvenLine", turns: "settings.aiPool.modeTurnsLine", inOrder: "settings.aiPool.modeInOrderLine" } as const satisfies Record<AiPoolMode, string>;
+const MODE_LINE_KEY = { even: "settings.aiPool.modeBalanceLine", turns: "settings.aiPool.modeTurnsLine", inOrder: "settings.aiPool.modeInOrderLine" } as const satisfies Record<AiPoolMode, string>;
 
 const PAID_LINE_KEY = { even: "settings.aiPool.paidModeEven", turns: "settings.aiPool.paidModeTurns", inOrder: "settings.aiPool.paidModeInOrder" } as const satisfies Record<AiPoolMode, string>;
 
@@ -159,7 +159,7 @@ export function AiPoolSettings() {
     </span>}
     {value.enabled && !error && !saving && !notice && <span data-ai-pool-status="">{t("settings.aiPool.status", { count: value.members.length, bots: bots.length - idle.length, total: bots.length })}</span>}
   </>;
-  const list = { pool: value, instances: state.instances, hidden: state.hiddenInstances, limits, now, saving, next, onMembers: setMembers, onSignIn: openProviders };
+  const list = { pool: value, instances: state.instances, hidden: state.hiddenInstances, limits, now, saving, next, why: next === undefined ? undefined : nextPoolReason(value, state.instances, limits, now, next), onMembers: setMembers, onSignIn: openProviders };
   const stepOptions = [...AI_POOL_STEP_CHOICES, ...(steps === "custom" ? ["custom" as const] : [])];
   const reserves = AI_POOL_RESERVES.includes(reserve) ? AI_POOL_RESERVES : [...AI_POOL_RESERVES, reserve];
   return (
@@ -186,7 +186,7 @@ export function AiPoolSettings() {
             {reserves.map((percent) => <option key={percent} value={percent}>{percent === 0 ? t("settings.aiPool.reserveNone") : t("settings.aiPool.percent", { percent })}</option>)}
           </Select>
         </SettingRow>
-        {value.mode === "even" && <SettingRow title={t("settings.aiPool.steps")} subtitle={t("settings.aiPool.stepsLine")}>
+        {value.mode === "even" && <SettingRow title={t("settings.aiPool.steps")} subtitle={t("settings.aiPool.stepsQuietLine")}>
           <Select id="ai-pool-steps" aria-label={t("settings.aiPool.steps")} value={steps} disabled={saving}
             onChange={(event) => { const choice = AI_POOL_STEP_CHOICES.find((key) => key === event.target.value); if (choice) change(withSteps(value, choice)); }}>
             {stepOptions.map((key) => <option key={key} value={key}>{key === "custom" ? t("settings.aiPool.stepsCustom") : t("settings.aiPool.percent", { percent: key })}</option>)}

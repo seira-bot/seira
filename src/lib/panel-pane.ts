@@ -7,17 +7,18 @@ export type PanelPaneSlot = PanelPaneView | "inbox" | "notifications";
 
 export const PANEL_PANE_VIEWS: readonly PanelPaneView[] = ["screen", "files", "details", "log"];
 
-/** Docked beside the chat from 1280 px, over the chat from 1024 px, its own step below. */
-export type PanelPaneTier = "dock" | "overlay" | "step";
+/** Docked beside the chat from 1280 px, over the chat from 1024 px, its own step below, a bottom sheet on a phone. */
+export type PanelPaneTier = "dock" | "overlay" | "step" | "sheet";
 
 export const PANEL_DOCK_MIN = 1280;
 export const PANEL_OVERLAY_MIN = 1024;
+export const PANEL_STEP_MIN = 768;
 export const PANEL_PANE_WIDTH = 360;
 export const PANEL_THREADS_WIDTH = 280;
 export const PANEL_CHAT_MIN = 480;
 
 export function panelPaneTier(width: number): PanelPaneTier {
-  return width >= PANEL_DOCK_MIN ? "dock" : width >= PANEL_OVERLAY_MIN ? "overlay" : "step";
+  return width >= PANEL_DOCK_MIN ? "dock" : width >= PANEL_OVERLAY_MIN ? "overlay" : width >= PANEL_STEP_MIN ? "step" : "sheet";
 }
 
 export interface PanelColumns { tier: PanelPaneTier; width: number; placesWidth: number; threadsWidth: number; paneOpen: boolean }
@@ -41,7 +42,8 @@ export function useWindowWidth(): number {
 export function usePanelPaneTier(): PanelPaneTier {
   const dock = useMediaQuery(`(min-width: ${PANEL_DOCK_MIN}px)`, true);
   const overlay = useMediaQuery(`(min-width: ${PANEL_OVERLAY_MIN}px)`, true);
-  return dock ? "dock" : overlay ? "overlay" : "step";
+  const step = useMediaQuery(`(min-width: ${PANEL_STEP_MIN}px)`, true);
+  return dock ? "dock" : overlay ? "overlay" : step ? "step" : "sheet";
 }
 
 function signal<T>(initial: T) {

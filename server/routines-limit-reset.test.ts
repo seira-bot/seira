@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createWorkflowHost, type WorkflowTurnOptions } from "./host/workflow-host.ts";
+import { LimitResetClock } from "./limit-resets.ts";
 import { recoverRun } from "./routine-recovery.ts";
 import { RoutineManager, type RoutineRun } from "./routines.ts";
 
@@ -221,6 +222,58 @@ describe("Move to after reset", () => {
     h.reset("claude", START + 3 * HOUR);
     expect(h.manager.retimeLimitResets()).toBe(1);
     expect(h.manager.listRoutines()[0]!.nextRunAt).toBe(START + 3 * HOUR + 60_000);
+  });
+
+  it("runs at once when the limit reset before its time, and is not moved to the next window by the same read", async () => {
+    const h = harness();
+    h.reset("claude", START + 60 * HOUR);
+    h.reset("codex", START + 60 * HOUR);
+    h.create("once");
+    const other = h.manager.create({ name: "Other", prompt: "Wait.", botId: "scout", schedule: { type: "limit_reset", engine: "codex" } });
+    h.at(START + HOUR);
+    h.reset("claude", START + 6 * HOUR);
+    expect(h.manager.runForEarlyReset("claude")).toBe(1);
+    expect(h.manager.retimeLimitResets()).toBe(0);
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(h.manager.listRoutines().find((routine) => routine.id === other.id)!.nextRunAt, "another AI's limit still holds").toBe(START + 60 * HOUR + 60_000);
+    h.manager.retimeLimitResets();
+    h.at(START + 7 * HOUR);
+    await h.manager.tick();
+    expect(h.started, "exactly once").toHaveLength(1);
+  });
+
+  it("a Codex reset days early starts the waiting run on the usage read that shows it", async () => {
+    const h = harness();
+    let manager: RoutineManager | undefined;
+    const clock = new LimitResetClock({ accounts: () => [{ id: "codex", name: "Codex", driver: "codex", environment: {} }], now: h.options.now,
+      onEarlyReset: (engine) => manager?.runForEarlyReset(engine), onChange: () => manager?.retimeLimitResets() });
+    const read = (fiveHour: number, weekly: number, at: number, weekEnd: number) => clock.noteUsage({ fetchedAt: new Date(h.options.now()).toISOString(), providers: [{ id: "codex", name: "Codex", driver: "codex", ok: true, error: null, plan: null, models: [], extra: [],
+      fiveHour: { available: true, usedPercent: fiveHour, remainingPercent: 100 - fiveHour, resetsAt: new Date(at).toISOString() },
+      weekly: { available: true, usedPercent: weekly, remainingPercent: 100 - weekly, resetsAt: new Date(weekEnd).toISOString() } }] });
+    clock.noteRefusal("codex", START + 65 * HOUR);
+    read(30, 100, START + HOUR, START + 65 * HOUR);
+    manager = new RoutineManager({ ...h.options, limitResetAt: (engine) => clock.resetAt(engine) });
+    manager.create({ name: "Finish", prompt: "Finish.", botId: "scout", schedule: { type: "limit_reset", engine: "codex" } });
+    expect(manager.listRoutines()[0]!.nextRunAt).toBe(START + 65 * HOUR + 60_000);
+    h.at(START + 10 * 60_000);
+    read(1, 0, START + 5 * HOUR, START + 168 * HOUR);
+    await manager.tick();
+    expect(h.started).toHaveLength(1);
+    clock.stop();
+  });
+
+  it("every reset: an early reset counts as one, and the next run waits for the next window", async () => {
+    const h = harness();
+    h.reset("claude", START + 60 * HOUR);
+    h.create("every_reset");
+    h.at(START + HOUR);
+    h.reset("claude", START + 6 * HOUR);
+    h.manager.runForEarlyReset("claude");
+    h.manager.retimeLimitResets();
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(h.manager.listRoutines()[0]!.nextRunAt).toBe(START + 6 * HOUR + 60_000);
   });
 
   it("moves a one-time schedule's time, and leaves a run already after the reset alone", () => {

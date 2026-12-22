@@ -505,6 +505,9 @@ test("the menu offers bringing the bots back to this computer only when asked to
   item.click();
   assert.deepEqual(calls, ["back"]);
   assert.equal(env.workspaceMenuTemplate(state, base).some((entry) => entry.id === "workspace-bring-back"), false);
+  const local = (options) => env.workspaceMenuTemplate(state, { ...base, ...options }).some((entry) => entry.id === "workspace-local");
+  assert.equal(local({}), true);
+  assert.equal(local({ onBringBack() {} }), false, "no plain switch to a copy that is stopped");
 });
 
 test("withServerName saves a trimmed name for a saved server and refuses an empty, long or used one", () => {

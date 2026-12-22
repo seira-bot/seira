@@ -13,3 +13,19 @@ Wait or check the service: a provider, download site or network did not answer a
 You see: The request took too long. Check the connection and try again.
 
 Language key: `serverError.request.bodyTimeout`
+
+## 4xx: Host
+
+The admin, on the machine: disk, folders, memory, permissions or a program on the host.
+
+### SEI-NET-401
+
+The doctor finds: Another program holds the server's port.
+
+Check: `port` of `seira doctor --host`
+
+### SEI-NET-402
+
+The doctor finds: Ports 80 and 443 are in use; serving on your own domain (--domain) needs them.
+
+Check: `web-ports` of `seira doctor --host`

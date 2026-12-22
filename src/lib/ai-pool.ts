@@ -109,8 +109,23 @@ export function nextPoolMember(pool: AiPool, instances: readonly InstanceInfo[],
     const blocked = instance ? leftOf(instance, limits, now) === 0 : false;
     return { eligible: Boolean(instance && poolReady(instance)) && !blocked, paid: Boolean(instance && billsEachUse(instance)), ...reading };
   });
-  const picked = pickPoolMember({ mode: pool.mode, levels: pool.levels ?? AI_POOL_LEVELS, floor: pool.floor ?? 0, members, currentIndex: -1, fresh: true });
+  const picked = pickPoolMember({ mode: pool.mode, levels: pool.levels ?? AI_POOL_LEVELS, floor: pool.floor ?? 0, members, currentIndex: -1, fresh: true, now });
   return members[picked.index]?.eligible ? picked.index : undefined;
+}
+
+export type PoolNextReason = "order" | "only" | "mostLeft" | "resetsSooner";
+
+/** Why `next` is the AI that takes the next new conversation, in the words Settings shows. */
+export function nextPoolReason(pool: AiPool, instances: readonly InstanceInfo[], limits: readonly EngineLimit[], now: number, next: number): PoolNextReason | undefined {
+  const left = pool.members.map((member) => {
+    const instance = instances.find((candidate) => candidate.instanceId === member.instanceId);
+    return instance && poolReady(instance) && !billsEachUse(instance) ? leftOf(instance, limits, now) : 0;
+  });
+  if (left.filter((percent) => percent !== 0).length < 2) return left[next] === 0 ? undefined : "only";
+  if (pool.mode === "inOrder") return "order";
+  const own = left[next];
+  if (pool.mode !== "even" || !own) return undefined;
+  return left.every((percent) => (percent ?? 0) <= own) ? "mostLeft" : "resetsSooner";
 }
 
 export function poolPick(pool: AiPool, instances: readonly InstanceInfo[], limits: readonly EngineLimit[], current: ModelSelection, now: number): ModelSelection | undefined {

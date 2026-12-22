@@ -1,4 +1,5 @@
 import { machineMemoryBytes, maxBotMemoryGb, validBotMemoryGb } from "../bot-memory-budget.ts";
+import { onlyKeepsRecoveryBackups } from "../automatic-recovery.ts";
 import { liveSavePatch } from "../live-config.ts";
 import { macAppStore } from "../mac-app-store.ts";
 import { forgetChangedRecipients, safeModelUrl } from "../model-consent.ts";
@@ -31,6 +32,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { CompanionConfigResponse } from "../../packages/phone-protocol/src/responses.ts";
 import { checkedAiPoolMembers } from "./ai-pool-patch.ts";
 import { parseConfigPatchForPerson } from "../decider/config-errors.ts";
+import { rotatesAccounts } from "../../shared/limit-backup.ts";
 import { teamPersonalHint } from "../../shared/cloud-hints.ts";
 import { DECIDER_KEY_ERROR, deciderIncludedHere, deciderPatchKey, deciderSavePatch, deciderBorrowedKey, type Decider } from "../decider/index.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -205,9 +207,10 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       // Later backups are checked only when they are sent, so one that went away never blocks changing the first.
       const recoveryOn = patch.automaticRecovery?.enabled ?? cfg.automaticRecovery?.enabled ?? false;
       const firstSent = Boolean(patch.automaticRecovery?.enabled), laterSent = recoveryOn && patch.automaticRecoveryLaterBackups !== undefined;
-      if (firstSent || laterSent) {
+      const sentBackups = [...(firstSent ? [patch.automaticRecovery?.backup] : []), ...(laterSent ? patch.automaticRecoveryLaterBackups ?? [] : [])];
+      if (!onlyKeepsRecoveryBackups(cfg, sentBackups)) {
         const backups: ModelSelection[] = [];
-        for (const raw of [...(firstSent ? [patch.automaticRecovery?.backup] : []), ...(laterSent ? patch.automaticRecoveryLaterBackups ?? [] : [])]) {
+        for (const raw of sentBackups) {
           const checked = checkedModelSelection(raw, undefined, true);
           if (!checked.ok) return json(res, checked.status, refusalBody(checked));
           const target = registry.get(checked.selection.instanceId)!;
@@ -218,6 +221,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
         if (firstSent && patch.automaticRecovery) patch.automaticRecovery.backup = backups.shift();
         if (laterSent) patch.automaticRecoveryLaterBackups = backups;
+      }
+      if (patch.accountRotation?.enabled && !rotatesAccounts(patch.accountRotation)) {
+        return json(res, 400, { error: "Read the account rotation warning and agree to it before you turn this on." });
       }
       if (patch.aiPool?.enabled) {
         const checked = checkedAiPoolMembers(patch.aiPool.members, { check: (raw) => checkedModelSelection(raw, undefined, true), engine: (id) => registry.get(id) ?? undefined, configs: () => instanceConfigs(cfg), policyRefusal: policyModelRefusal });

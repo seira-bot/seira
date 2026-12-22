@@ -8,6 +8,7 @@ description: Look up a SEI- error code to see which part of Seira refused, who c
 When the Seira server refuses or fails a request, its reply carries a code such as `SEI-AUTH-111` next to the message.
 The code stays the same in every language and in every release, so you can search for it here or quote it in a bug report.
 In a terminal, `seira explain SEI-AUTH-111` prints the same explanation, with no server running.
+When a turn fails because of its engine or AI provider, the chat shows a code such as `SEI-ENG-305` after the sentence.
 
 `SEI-<AREA>-<NNN>`: `AREA` is the part of Seira that refused, and the first digit of `NNN` says who can fix it.
 
@@ -146,7 +147,25 @@ Fault in Seira. You see: Could not finish signing you in. Try again in a moment.
 
 Outside service. You see: The request took too long. Check the connection and try again.
 
+### SEI-NET-401
+
+Host. The doctor finds: Another program holds the server's port.
+
+Check: `port` of `seira doctor --host`
+
+### SEI-NET-402
+
+Host. The doctor finds: Ports 80 and 443 are in use; serving on your own domain (--domain) needs them.
+
+Check: `web-ports` of `seira doctor --host`
+
 ## INST: Installing and updating engines and other programs
+
+### SEI-INST-201
+
+Setup. The doctor finds: A check of the Seira connector on this server fails or warns.
+
+Check: `connector` of `seira doctor --host`
 
 ### SEI-INST-301
 
@@ -232,6 +251,12 @@ Host. You see: \{name\} is installed, but it doesn't start on this computer (\{f
 
 Host. You see: \{name\} was downloaded, but it doesn't start on this computer (\{failure\}). Nothing was installed.
 
+### SEI-INST-408
+
+Host. The doctor finds: Docker or Podman is missing, not running, or out of this user's reach; the bots' box needs one of them.
+
+Check: `containers` of `seira doctor --host`
+
 ### SEI-INST-501
 
 Fault in Seira. You see: \{name\}'s install details are invalid. Nothing was downloaded.
@@ -294,6 +319,10 @@ Input or refusal. You see: Model IDs can be changed for added OpenAI-compatible 
 
 Input or refusal. You see: \{model\} is the default model. Choose another default model before removing it from this server.
 
+### SEI-ENG-114
+
+Input or refusal. You see: The AI provider refused the history of this thread, so running it again with the same history fails the same way. A new thread starts without that history.
+
 ### SEI-ENG-201
 
 Setup. You see: Save a Cloudflare Workers AI, Jev or OpenRouter key before turning on fast decisions.
@@ -322,6 +351,42 @@ Setup. You see: \{name\} is signed out.
 
 Setup. You see: Claude can't use Full access while Seira runs as the administrator account. Choose Ask for approval or Approve for me for this bot, or run Seira as a normal user.
 
+### SEI-ENG-208
+
+Setup. You see: The AI provider's account is out of credits. Add credits with the provider, then run it again.
+
+### SEI-ENG-209
+
+Setup. You see: The AI provider refused the turn because the input schema of one of this bot's tools is too large or in a form it does not accept, so nothing ran. Turn off the MCP server or app that tool comes from for this bot, or switch the bot to another AI.
+
+### SEI-ENG-210
+
+Setup. You see: The AI provider refused the turn because this model takes fewer tools than this bot offers, so nothing ran. Turn off some of this bot's apps or MCP servers, or switch the bot to another model.
+
+### SEI-ENG-211
+
+Setup. You see: The engine can't use this bot's model here, so choose another model for this bot.
+
+### SEI-ENG-212
+
+Setup. You see: The engine's program is not installed on the server. Install the engine, then run it again.
+
+### SEI-ENG-213
+
+Setup. You see: The engine refused the signed-in account or its key. Sign in to the engine again, or enter a working key.
+
+### SEI-ENG-214
+
+Setup. You see: The engine's account has no active subscription or plan for this. Check the plan with the provider.
+
+### SEI-ENG-215
+
+Setup. You see: The engine's account has no credit left for a pay-as-you-go model. Add credits with the provider, or choose a model the plan includes.
+
+### SEI-ENG-216
+
+Setup. You see: The engine's account reached a quota, or the provider does not serve this region. Check the account's plan and limits with the provider.
+
 ### SEI-ENG-301
 
 Outside service. You see: this provider account is being updated — try again shortly
@@ -329,6 +394,34 @@ Outside service. You see: this provider account is being updated — try again s
 ### SEI-ENG-302
 
 Outside service. You see: \{name\} didn't answer within \{seconds\} seconds.
+
+### SEI-ENG-303
+
+Outside service. You see: This AI account has reached its usage limit. Wait for it to reset, or switch this bot to another AI.
+
+### SEI-ENG-304
+
+Outside service. You see: The AI provider hit a rate limit. Wait a minute, then run it again.
+
+### SEI-ENG-305
+
+Outside service. You see: The AI provider is overloaded right now. This is usually temporary, so try again in a few minutes.
+
+### SEI-ENG-306
+
+Outside service. You see: The AI provider had a temporary server problem. Try again in a few minutes.
+
+### SEI-ENG-307
+
+Outside service. You see: The AI provider stopped with an error, and the row quotes its reason.
+
+### SEI-ENG-308
+
+Outside service. You see: The AI provider behind the engine is not answering. Wait, check its status page, and try again.
+
+### SEI-ENG-309
+
+Outside service. You see: The engine could not load its list of models from the provider. Wait, then try again.
 
 ## BOT: Bots, departments, bot defaults, presets and setup
 
@@ -742,6 +835,60 @@ Host. You see: This app's page is not stored on this computer.
 
 Host. You see: Cannot back up a symbolic link to the folder that contains it: \{path\}
 
+### SEI-FILE-403
+
+Host. The doctor finds: The data was written by a newer Seira, or data-format.json cannot be read.
+
+Check: `data-format` of `seira doctor --data`
+
+### SEI-FILE-404
+
+Host. The doctor finds: The data folder's lease was left by a process that stopped, names another machine, or cannot be read.
+
+Check: `lease` of `seira doctor --data`
+
+### SEI-FILE-405
+
+Host. The doctor finds: The data folder or a folder in it is missing, is a file, or this user cannot write to it.
+
+Check: `folders` of `seira doctor --data`
+
+### SEI-FILE-406
+
+Host. The doctor finds: bots.json or groups.json is damaged, or this user cannot read it.
+
+Check: `registry` of `seira doctor --data`
+
+### SEI-FILE-407
+
+Host. The doctor finds: Temp files are left from saves that did not finish.
+
+Check: `temp-files` of `seira doctor --data`
+
+### SEI-FILE-408
+
+Host. The doctor finds: Engine-run records are left without the server that started them.
+
+Check: `engine-runs` of `seira doctor --data`
+
+### SEI-FILE-409
+
+Host. The doctor finds: messages.db is damaged, could not be checked, or has a large write-ahead log.
+
+Check: `messages-db` of `seira doctor --data`
+
+### SEI-FILE-410
+
+Host. The doctor finds: Other users can read private files in the data folder.
+
+Check: `secret-modes` of `seira doctor --data`
+
+### SEI-FILE-411
+
+Host. The doctor finds: config.json cannot be read or understood.
+
+Check: `settings-file` of `seira doctor --data`
+
 ## SEC: Secrets, credentials and mailboxes
 
 ### SEI-SEC-101
@@ -1002,6 +1149,72 @@ Setup. You see: This server's Premium key is part of its setup, so it can't be c
 
 ## SYS: The Seira process and the computer it runs on
 
+### SEI-SYS-201
+
+Setup. The doctor finds: The server runs as root, and Claude Code refuses Full access for a root process.
+
+Check: `user` of `seira doctor --host`
+
 ### SEI-SYS-401
 
 Host. You see: This task did not start because there is not enough memory on this computer. Free some memory or stop another task, then retry. Nothing was sent to the AI.
+
+### SEI-SYS-402
+
+Host. The doctor finds: doctor --host ran on macOS or Windows; it checks the Linux server that will host Seira.
+
+Check: `platform` of `seira doctor --host`
+
+### SEI-SYS-403
+
+Host. The doctor finds: The server's Linux is not one Seira is tested on (Ubuntu 24.04 or 22.04, or Debian 12).
+
+Check: `system` of `seira doctor --host`
+
+### SEI-SYS-404
+
+Host. The doctor finds: The processor is not x86_64: Seira's images are built for x86_64 and arm64, and a self-hosted Team server runs on x86_64 only.
+
+Check: `arch` of `seira doctor --host`
+
+### SEI-SYS-405
+
+Host. The doctor finds: Bot sandbox: the kernel, AppArmor or a kernel setting does not allow unprivileged user namespaces.
+
+Check: `userns` of `seira doctor --host`
+
+### SEI-SYS-406
+
+Host. The doctor finds: Bot sandbox: the kernel has no seccomp.
+
+Check: `seccomp` of `seira doctor --host`
+
+### SEI-SYS-407
+
+Host. The doctor finds: Only cgroup v1 is mounted; the bots' box needs cgroup v2.
+
+Check: `cgroup` of `seira doctor --host`
+
+### SEI-SYS-408
+
+Host. The doctor finds: The disk of the data folder has too little free space (the server needs 10 GB, a Team server 100 GB), or it could not be read.
+
+Check: `disk` of `seira doctor --host`
+
+### SEI-SYS-409
+
+Host. The doctor finds: The data folder is not on an encrypted disk, or the doctor could not tell.
+
+Check: `encryption` of `seira doctor --host`
+
+### SEI-SYS-410
+
+Host. The doctor finds: Too little memory or too few CPUs: the server needs 2 GB, a Team server 4 CPUs and 8 GB.
+
+Check: `size` of `seira doctor --host`
+
+### SEI-SYS-411
+
+Host. The doctor finds: The clock is off network time or not kept synchronised; signed requests allow 300 seconds.
+
+Check: `clock` of `seira doctor --host`

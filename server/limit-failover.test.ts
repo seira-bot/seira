@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ROTATION_WARNING, rotatesAccounts } from "../shared/limit-backup.ts";
 import { failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
 
 const claude = { instanceId: "claude", driverKind: "claudeAgent" };
@@ -16,6 +17,13 @@ describe("limitBackupAllowed", () => {
     expect(limitBackupAllowed({ instanceId: "codex", driverKind: "codex" }, { instanceId: "codex-2", driverKind: "codex" })).toBe(false);
     expect(limitBackupAllowed({ instanceId: "antigravity", driverKind: "antigravityAgent" }, { instanceId: "antigravity-2", driverKind: "antigravityAgent" })).toBe(false);
     expect(limitBackupAllowed({ instanceId: "opencodeGo", driverKind: "opencodeGo" }, { instanceId: "opencodeGo-2", driverKind: "opencodeGo" })).toBe(false);
+  });
+
+  it("allows another sign-in once the person agreed to rotate accounts, and still never the same engine", () => {
+    expect(limitBackupAllowed(claude, { instanceId: "claude-work", driverKind: "claudeAgent" }, {}, true)).toBe(true);
+    expect(limitBackupAllowed(claude, claude, {}, true)).toBe(false);
+    expect(rotatesAccounts({ enabled: true, accepted: ROTATION_WARNING })).toBe(true);
+    for (const rotation of [undefined, { enabled: true }, { enabled: true, accepted: ROTATION_WARNING - 1 }, { enabled: false, accepted: ROTATION_WARNING }]) expect(rotatesAccounts(rotation)).toBe(false);
   });
 
   it("allows another engine, or the same engine on a pay-per-use key", () => {
@@ -37,7 +45,7 @@ describe("LimitFailovers", () => {
   afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
   const from = { instanceId: "claude", model: "claude-sonnet-5" };
   const to = { instanceId: "codex", model: "gpt-fake-default" };
-  function fixture(options: { blocked?: number | null; current?: typeof from | null; allowed?: boolean; signedOut?: () => boolean } = {}) {
+  function fixture(options: { blocked?: number | null; current?: typeof from | null; allowed?: boolean; signedOut?: () => boolean; outage?: () => boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "seira-limit-failovers-"));
     dirs.push(dir);
     let now = NOW;
@@ -46,7 +54,7 @@ describe("LimitFailovers", () => {
     const switched: LimitFailover[] = [];
     const deps = {
       file: join(dir, "limit-failovers.json"), now: () => now,
-      blockedUntil: () => state.blocked, threadModel: () => state.current, signedOut: options.signedOut,
+      blockedUntil: () => state.blocked, threadModel: () => state.current, signedOut: options.signedOut, outage: options.outage,
       switchBack: (failover: LimitFailover) => { if (options.allowed === false) return false; switched.push(failover); state.current = failover.from; return true; },
       note: (_threadId: string, line: string) => notes.push(line), engineName: (engine: string) => engine === "claude" ? "Claude" : engine,
     };
@@ -64,6 +72,25 @@ describe("LimitFailovers", () => {
     expect(f.notes).toEqual(["Claude's limit has reset, so this conversation is back on Claude."]);
     expect(f.failovers.restore("scout", "t")).toBe(false);
     expect(f.notes).toHaveLength(1);
+  });
+
+  it("tries an engine whose provider failed again once the wait after it is over, a restart included", () => {
+    let down = true;
+    const f = fixture({ outage: () => down });
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: null, at: NOW, why: "outage" });
+    f.at(NOW + 1);
+    expect(f.failovers.restore("scout", "t")).toBe(false);
+    down = false;
+    expect(new LimitFailovers(f.deps).restore("scout", "t")).toBe(true);
+    expect(f.notes).toEqual(["Claude had problems earlier, so this conversation tries Claude again."]);
+  });
+
+  it("keeps waiting for the first engine's reset when the backup's provider fails", () => {
+    const f = fixture();
+    const third = { instanceId: "opencode", model: "go-default" };
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
+    f.failovers.record({ botId: "scout", threadId: "t", from: to, to: third, resetsAt: null, at: NOW + 1, why: "outage" });
+    expect(f.failovers.list()).toEqual([{ botId: "scout", threadId: "t", from, to: third, resetsAt: NOW + HOUR, at: NOW }]);
   });
 
   it("stays on the backup while the engine is still known to refuse, or the switch is not allowed now", () => {

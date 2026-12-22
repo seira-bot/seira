@@ -13,6 +13,7 @@ import { capital } from "@/lib/automations";
 import type { LocaleKey } from "@/locales";
 import { appendInspectorRuntime, mergeInspectorSnapshot, INSPECTOR_WINDOW_LIMIT } from "@/lib/inspector-window";
 import { SidePaneRoot } from "./panel/side-pane-root";
+import { PanelLastTurn } from "./panel/PanelLastTurn";
 
 const tabLabel = (key: LocaleKey) => (activeLocale() === "en" ? t(key) : capital(t(key)));
 
@@ -233,6 +234,7 @@ export function InspectorPanel({ bot }: { bot: Bot }) {
         ))}
       </div>}
       </div>
+      <PanelLastTurn bot={bot} trace />
     </SidePaneRoot>
   );
 }

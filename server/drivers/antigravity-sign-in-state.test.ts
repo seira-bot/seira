@@ -14,7 +14,9 @@ import {
   holdAntigravitySignIn,
   noteAntigravitySignInRequired,
   removeAntigravitySignIn,
+  releaseAntigravitySignIn,
   retryAntigravityPendingTransitions,
+  watchAntigravityAccountRuntime,
   type AntigravityProfile,
 } from "./antigravity-acp.ts";
 import type { AntigravityRuntime } from "./antigravity-runtime.ts";
@@ -635,5 +637,116 @@ describe("an authentication transition that cannot be stored", () => {
       restart();
       expect(await antigravityProfileAuthenticated(handle.profile, runtime)).toBe(true);
     });
+  });
+});
+
+describe("a token that a live runtime refreshes more than once", () => {
+  /** Two runtimes of one account; each one's exit is in the test's hands. */
+  function twoRuntimes(id: string) {
+    const { tokenPath, profile } = account(id);
+    signIn(tokenPath, "{\"v\":1}");
+    const ends: Array<() => void> = [];
+    const watches = [0, 1].map(() => watchAntigravityAccountRuntime(tokenPath, new Promise<void>((resolve) => ends.push(resolve))));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    return { tokenPath, profile, watches, end: async (index: number) => { ends[index]!(); await settle(); } };
+  }
+
+  it("accepts the second refresh of the same live runtime", async () => {
+    const { tokenPath, profile, end } = twoRuntimes("second-refresh");
+    writeFileSync(tokenPath, "{\"v\":22}");
+    await end(1);
+    expect(stored(tokenPath).accepted).toBe(stampOf(tokenPath));
+    writeFileSync(tokenPath, "{\"v\":333}");
+    await end(0);
+    expect(stored(tokenPath).accepted).toBe(stampOf(tokenPath));
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true);
+    restart();
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(true);
+  });
+
+  it("does not move the stamp of a refused runtime, so its later token is not accepted", async () => {
+    const { tokenPath, profile, watches, end } = twoRuntimes("refused-no-move");
+    const accepted = stored(tokenPath).accepted;
+    watches[0]!.refuse();
+    writeFileSync(tokenPath, "{\"v\":22}");
+    await end(1);
+    expect(stored(tokenPath).accepted).toBe(accepted);
+    await end(0);
+    expect(stored(tokenPath).accepted).toBe(accepted);
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+  });
+
+  it("does not accept a token written by a runtime that has not vouched", async () => {
+    const { tokenPath, profile } = account("not-vouched");
+    signIn(tokenPath, "{\"v\":1}");
+    const accepted = stored(tokenPath).accepted;
+    let endLookup = () => {};
+    let endTurn = () => {};
+    watchAntigravityAccountRuntime(tokenPath, new Promise<void>((resolve) => { endLookup = resolve; }), false);
+    watchAntigravityAccountRuntime(tokenPath, new Promise<void>((resolve) => { endTurn = resolve; }));
+    writeFileSync(tokenPath, "{\"v\":22}");
+    endTurn();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stored(tokenPath).accepted).toBe(accepted);
+    endLookup();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stored(tokenPath).accepted).toBe(accepted);
+    expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+  });
+});
+
+describe("a token a runtime rewrites after the owner signed out", () => {
+  /** An accepted sign-in, and two runtimes of the account that still run: the first one was refused. */
+  function signedInWithLiveRuntimes(id: string) {
+    const acct = account(id);
+    const key = {};
+    holdAntigravitySignIn(acct.tokenPath, key);
+    writeFileSync(acct.tokenPath, '{"token":"first"}');
+    confirmAntigravitySignIn(acct.tokenPath, {}, runtime, key);
+    const exits: Array<() => void> = [];
+    const watch = (refused: boolean) => {
+      const exited = new Promise<void>((resolve) => { exits.push(resolve); });
+      const watcher = watchAntigravityAccountRuntime(acct.tokenPath, exited);
+      if (refused) watcher.refuse();
+    };
+    watch(true);
+    watch(false);
+    return { ...acct, exits };
+  }
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  it("lets a new sign-in start once the runtimes have exited, and removes the leftover token", async () => {
+    const { tokenPath, id, baseDir, exits } = signedInWithLiveRuntimes("rewrite-after-sign-out");
+    await removeAntigravitySignIn(id, baseDir);
+    writeFileSync(tokenPath, '{"token":"rewritten by the runtime"}');
+    for (const exit of exits) exit();
+    await settle();
+    expect(stored(tokenPath).unaccepted).toHaveLength(1);
+    expect(() => holdAntigravitySignIn(tokenPath, {})).not.toThrow();
+    expect(existsSync(tokenPath)).toBe(false);
+    expect(stored(tokenPath).unaccepted).toEqual([]);
+  });
+
+  it("keeps the token set aside while a runtime of the account still runs", async () => {
+    const { tokenPath, id, baseDir, exits } = signedInWithLiveRuntimes("rewrite-runtime-alive");
+    await removeAntigravitySignIn(id, baseDir);
+    writeFileSync(tokenPath, '{"token":"rewritten by the runtime"}');
+    exits[0]!();
+    await settle();
+    expect(() => holdAntigravitySignIn(tokenPath, {})).toThrowError(/nobody accepted/u);
+    expect(existsSync(tokenPath)).toBe(true);
+    exits[1]!();
+    await settle();
+    expect(() => holdAntigravitySignIn(tokenPath, {})).not.toThrow();
+  });
+
+  it("still refuses a token from a sign-in nobody accepted when the owner did not sign out", () => {
+    const { tokenPath } = account("foreign-token");
+    const key = {};
+    holdAntigravitySignIn(tokenPath, key);
+    writeFileSync(tokenPath, '{"token":"foreign"}');
+    releaseAntigravitySignIn(tokenPath, key);
+    expect(() => holdAntigravitySignIn(tokenPath, {})).toThrowError(/nobody accepted/u);
+    expect(existsSync(tokenPath)).toBe(true);
   });
 });

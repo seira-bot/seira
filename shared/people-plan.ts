@@ -59,6 +59,8 @@ export interface PeoplePlanStatus {
   premiumPrice?: PremiumPrice;
   /** Bots whose engine keeps a shell in a user's conversation on this self-hosted server. Absent when none. */
   shellBots?: string[];
+  /** Users' conversations on this self-hosted server run in Ask without a shell, unless an admin trusts the user. */
+  usersAsk?: boolean;
 }
 
 /** The most people one invite request may add. */

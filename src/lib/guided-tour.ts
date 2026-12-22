@@ -9,6 +9,7 @@ export type TourStepId =
   | "tour.tools"
   | "tour.apps"
   | "tour.apps-panel"
+  | "tour.estates"
   | "tour.automations"
   | "tour.automations-page"
   | "tour.done";
@@ -45,6 +46,7 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "tour.tools", anchor: "tools", skipIfMissing: true, placement: "right", onExit: "openTools" },
   { id: "tour.apps", anchor: "nav-apps", skipIfMissing: true, placement: "right", onEnter: "openTools", onExit: "openApps" },
   { id: "tour.apps-panel", anchor: "apps-panel", placement: "below", onEnter: "openApps", onExit: "closeApps" },
+  { id: "tour.estates", anchor: "nav-estates", skipIfMissing: true, placement: "right", onEnter: "openTools" },
   { id: "tour.automations", anchor: "nav-automations", skipIfMissing: true, placement: "right", onEnter: "openTools", onExit: "openAutomations" },
   { id: "tour.automations-page", anchor: "automations-page", skipIfMissing: true, placement: "below", onEnter: "openAutomations", onExit: "backToChat" },
   { id: "tour.done", anchor: "composer", placement: "above" },
@@ -59,17 +61,26 @@ const SIMPLE_STEPS: Partial<Record<TourStepId, Partial<TourStep>>> = {
 
 const SIMPLE_TOUR_STEPS: TourStep[] = TOUR_STEPS.map((step) => ({ ...step, ...SIMPLE_STEPS[step.id] }));
 
-/** The steps as the current mode draws them: the same ids and order, so progress carries across a mode switch. */
-export function tourSteps(advanced: boolean): TourStep[] {
-  return advanced ? TOUR_STEPS : SIMPLE_TOUR_STEPS;
+// Panel's chat header has no Computer button: Screen in its side pane toolbar opens the bot's screen, and Files,
+// Details and Run log share that one pane. The Screen button carries the same `computer` anchor.
+const PANEL_STEPS: Partial<Record<TourStepId, Partial<TourStep>>> = {
+  "tour.computer": { copy: "onboarding.tour.computer-panel" },
+};
+
+const PANEL_TOUR_STEPS: TourStep[] = TOUR_STEPS.map((step) => ({ ...step, ...PANEL_STEPS[step.id] }));
+
+/** The steps as the current mode draws them: the same ids and order, so progress carries across a mode switch.
+ * `panel` is true while Panel's three panes are on screen. */
+export function tourSteps(advanced: boolean, panel = false): TourStep[] {
+  return !advanced ? SIMPLE_TOUR_STEPS : panel ? PANEL_TOUR_STEPS : TOUR_STEPS;
 }
 
 function stepDone(record: OnboardingStatus | undefined, id: TourStepId): boolean {
   return (record?.hintsSeen ?? []).includes(id);
 }
 
-export function currentStep(record: OnboardingStatus | undefined, advanced = true): TourStep | null {
-  return tourSteps(advanced).find((step) => !stepDone(record, step.id)) ?? null;
+export function currentStep(record: OnboardingStatus | undefined, advanced = true, panel = false): TourStep | null {
+  return tourSteps(advanced, panel).find((step) => !stepDone(record, step.id)) ?? null;
 }
 
 export function stepNumber(step: TourStep): { current: number; total: number } {

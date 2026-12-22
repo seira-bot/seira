@@ -1,7 +1,7 @@
 import {
   Activity, AtSign, Bot, Brain, Copy, Cpu, Ellipsis, FolderOpen, FolderPlus, GraduationCap, Inbox, Info, LayoutTemplate,
   Library, ListTodo, MessageSquare, MessageSquarePlus, MessagesSquare, Monitor, MoreHorizontal, Paperclip, Phone, Plus,
-  Presentation, Puzzle, RefreshCw, Reply, Rocket, RotateCcw, Search, Server, Settings, Slash, Smile, SquareKanban,
+  Presentation, Puzzle, RefreshCw, Reply, Landmark, RotateCcw, Search, Server, Settings, Slash, Smile, SquareKanban,
   SquarePen, Target, Trash2, UserPlus, UserRound, Users, UsersRound, Workflow, Zap, type LucideIcon,
 } from "lucide-react";
 import type { UiPlaceId } from "../../shared/ui-places";
@@ -22,7 +22,7 @@ export const PALETTE_PLACE_ICONS: Readonly<Record<UiPlaceId | typeof TEAM_MAP_ID
   "sidebar.board": SquareKanban,
   "sidebar.automations": Zap,
   "sidebar.files": FolderOpen,
-  "sidebar.published-apps": Rocket,
+  "sidebar.published-apps": Landmark,
   "sidebar.apps": Puzzle,
   "sidebar.account": UserRound,
   "sidebar.settings": Settings,
@@ -59,6 +59,7 @@ export const PALETTE_PLACE_ICONS: Readonly<Record<UiPlaceId | typeof TEAM_MAP_ID
   "message.actions": Ellipsis,
   "message.copy": Copy,
   "message.reply": Reply,
+  "message.reply-in-thread": MessagesSquare,
   "message.regenerate": RefreshCw,
   "message.draw-workflow": Workflow,
   "message.todo-selection": ListTodo,

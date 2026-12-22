@@ -285,6 +285,34 @@ test("when this computer's server does not lift the stop, the choice and journal
   set.own.close();
 });
 
+test("choosing This computer while its copy is stopped asks first, and only a yes brings the bots back", async () => {
+  const set = bringBackSetup(), asked = [];
+  await set.own.askBringBack(async (words) => { asked.push(words); return false; });
+  assert.equal(asked[0].message, "Bring bots back to this computer?");
+  assert.match(asked[0].detail, /Your bots also stay on Garage server\./);
+  assert.deepEqual(asked[0].buttons, ["Bring back", "Cancel"]);
+  assert.deepEqual(set.calls, [], "a no changes nothing");
+  assert.equal(set.opened(), 0);
+  assert.equal(set.own.canBringBack(), true);
+  await set.own.askBringBack(async () => true);
+  assert.equal(set.opened(), 1);
+  assert.equal(set.own.canBringBack(), false);
+  set.own.close();
+});
+
+test("only this computer's own page and the home server's page learn that the bots can come back", async () => {
+  const set = bringBackSetup();
+  assert.equal(set.own.offersBringBack(null), true);
+  assert.equal(set.own.offersBringBack(garage.origin), true);
+  assert.equal(set.own.offersBringBack("https://other.example"), false);
+  await set.own.bringBack();
+  assert.equal(set.own.offersBringBack(null), false);
+  set.own.close();
+  const moving = bringBackSetup({ phase: "final" });
+  assert.equal(moving.own.offersBringBack(null), false);
+  moving.own.close();
+});
+
 test("the bots cannot come back before the move is done", async () => {
   const set = bringBackSetup({ phase: "final" });
   assert.equal(set.own.canBringBack(), false);

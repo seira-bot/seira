@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { dataFolder, NOW, UUID } from "../testing/doctor-folders.ts";
 import { dataDoctorOutcome } from "./command.ts";
-import { runDoctor } from "./run.ts";
+import { dataCheckCode, defaultChecks, runDoctor } from "./run.ts";
 import { DOCTOR_STATE_FILE, doctorAtStart, doctorSummary } from "./start.ts";
 import type { DoctorCheck } from "./types.ts";
 
@@ -78,6 +78,25 @@ describe("seira doctor --data", () => {
     expect(existsSync(temp)).toBe(true);
     expect(outcome.human).toContain("        seira doctor --data --fix repairs it");
     expect(outcome.result).toMatchObject({ ok: false, counts: { problems: expect.any(Number), fixed: 0 } });
+  });
+
+  it("prints the catalog code of each check that finds something, and has it in --json, and none on a check that is fine", () => {
+    const data = dataFolder();
+    stray(data);
+    const outcome = dataDoctorOutcome(runDoctor({ dataDir: data, version: "1.0.0", mode: "command", fix: false, now: () => NOW, pidAlive: () => false }));
+    const checks = (JSON.parse(JSON.stringify(outcome.result)) as { checks: { id: string; status: string; code?: string }[] }).checks;
+    expect(checks.find((check) => check.id === "temp-files")).toMatchObject({ status: "problem", code: "SEI-FILE-407" });
+    expect(checks.filter((check) => check.status === "ok" && check.code)).toEqual([]);
+    expect(outcome.human.find((line) => line.startsWith("PROBLEM Unfinished saves: "))).toMatch(/ \(SEI-FILE-407\)$/);
+    expect(outcome.human.filter((line) => line.startsWith("ok      ")).join("\n")).not.toContain("SEI-");
+  });
+
+  it("has a catalog code for every check, also on a check that failed", () => {
+    for (const check of defaultChecks()) expect(dataCheckCode(check.id), check.id).toMatch(/^SEI-FILE-\d{3}$/);
+    const broken: DoctorCheck = { id: "settings-file", title: "Settings file", looksAt: "config.json", check: () => { throw new Error("boom"); } };
+    const outcome = dataDoctorOutcome(runDoctor({ dataDir: dataFolder(), version: "1.0.0", mode: "command", fix: false, checks: [broken], now: () => NOW }));
+    expect(outcome.human).toContain("FAILED  Settings file: The check itself failed: boom (SEI-FILE-411)");
+    expect(outcome.result).toMatchObject({ checks: [{ id: "settings-file", status: "failed", code: "SEI-FILE-411" }] });
   });
 
   it("with --fix takes the lease for its run, repairs, and exits 0 when all is fine", () => {

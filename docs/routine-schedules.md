@@ -94,7 +94,9 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   The next date advances without replaying every missed minute. Routines found
   late in the same pass start 15 seconds apart (at most 40 steps, then again
   from the first), so a long downtime does not start them all in one second.
-  A "when my limit resets" routine runs however late it is found. When the
+  A "when my limit resets" routine runs however late it is found. If the limit
+  resets before its time, as after a limit reset you used yourself, it runs as
+  soon as a usage check shows that. When the
   scheduler itself got to a routine late because it was waiting on another
   run's start (a pass ended after the run came due), the row says that
   instead ("…because the scheduler was held up starting another run") and the
@@ -271,7 +273,9 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
     notification per bot and cause saying what to do, and no more until one of
     that bot's runs completes. A usage limit that says when it resets (Claude
     Code does) puts the run back for just after the reset, if that is within
-    12 hours.
+    12 hours. The automation that continues a chat after a limit (see "When an
+    engine runs out" in self-hosting.md) is not put back: a new one follows it,
+    at most three in a row.
   - The log says what happened ("Retried after the engine stalled ·
     Completed"), and each routine shows "N of M runs OK this week".
 - Existing one-time, daily/weekday and interval schedules are not migrated or

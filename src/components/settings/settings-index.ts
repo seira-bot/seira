@@ -208,7 +208,9 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     synonyms: ["bulk", "switch provider", "move all bots", "set model for all", "change provider"] },
   { id: "keys", page: "ai", anchor: "ai-keys", labelKey: "settings.ai.otherServices", topFor: ["api keys", "api key"], synonyms: ["keys", "key", "openai", "anthropic", "xai", "openrouter", "router", "base url", "mistral", "groq", "cerebras", "deepseek", "opencode", "composio", "elevenlabs"] },
   { id: "backup-model", page: "ai", anchor: "backup-model", labelKey: "settings.recovery.title", sectionKey: "settings.ai.backupModel", advanced: true, synonyms: ["backup model", "fallback", "recovery"] },
+  { id: "account-rotation", page: "ai", anchor: "account-rotation", labelKey: "settings.rotation.title", advanced: true, synonyms: ["rotate accounts", "several accounts", "second account", "multi account", "usage limit"] },
   { id: "ai-pool", page: "ai", anchor: "ai-pool", labelKey: "settings.pool.title", sectionKey: "settings.ai.pool", synonyms: ["ai pool", "share usage", "usage limit", "balance", "spread", "round robin", "take turns", "reserve"] },
+  { id: "limit-reached", page: "ai", anchor: "limit-reached", labelKey: "settings.limitReached.continue", sectionKey: "settings.limitReached.title", synonyms: ["usage limit", "limit reached", "limit resets", "continue after limit", "resume work", "carry on"] },
   { id: "routing", page: "ai", anchor: "routing", labelKey: "settings.ai.routing", advanced: true, synonyms: ["decision and extraction", "decision", "extraction", "routing", "who answers", "jev", "typesafe", "cloudflare", "workers ai", "system one", "decision key"] },
   { id: "images", page: "ai", anchor: "images", labelKey: "settings.ai.images", advanced: true, synonyms: ["image generation", "images", "generate", "picture", "image key", "picture key", "gpt image", "nano banana"] },
   { id: "about-you", page: "bots", anchor: "about-you", labelKey: "settings.bots.aboutYou", topFor: ["name", "my name", "photo", "avatar", "picture", "profile", "profile picture", "about me"], synonyms: ["rules", "rules for every bot"] },
@@ -245,7 +247,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "trash", page: "data", anchor: "trash", labelKey: "settings.trash.title", topFor: ["trash", "bin", "recycle bin"], synonyms: ["deleted", "deleted threads", "deleted conversations", "restore", "undelete", "recover"] },
   { id: "activity", page: "data", anchor: "activity", labelKey: "settings.section.activity", when: browserAdmin, topFor: ["activity", "audit", "audit log"], synonyms: ["history", "who did what"] },
   { id: "members", page: "people", anchor: "members", labelKey: "settings.people.members", when: (ctx) => ctx.here ? ctx.sharing === true : !ctx.cloud, synonyms: ["members", "invite", "roles", "admins"] },
-  { id: "linked-agents", page: "people", anchor: "linked-agents", labelKey: "linkedAgents.title", when: (ctx) => ctx.admin && (ctx.here ? ctx.sharing === true : !ctx.cloud), topFor: ["linked agents", "a2a"], synonyms: ["agents", "peer", "peers", "token", "other apps", "linked servers"] },
+  { id: "linked-servers", page: "people", anchor: "linked-servers", labelKey: "linkedServers.title", when: (ctx) => ctx.admin && (ctx.here ? ctx.sharing === true : !ctx.cloud), topFor: ["linked servers"], synonyms: ["seira", "peer servers"] },
+  { id: "linked-agents", page: "people", anchor: "linked-agents", labelKey: "linkedAgents.title", when: (ctx) => ctx.admin && (ctx.here ? ctx.sharing === true : !ctx.cloud), topFor: ["linked agents", "a2a"], synonyms: ["agents", "peer", "peers", "token", "other apps"] },
   { id: "bot-access", page: "people", anchor: "bot-access", labelKey: "settings.section.botAccess", when: (ctx) => ctx.team, synonyms: ["bot access", "who can", "share", "permissions"] },
   { id: "account", page: "account", labelKey: "settings.page.account", topFor: ["sign in", "log in", "log out", "sign out", "email"], synonyms: ["account", "seira cloud"] },
   { id: "organization", page: "account", anchor: "organization", labelKey: "settings.section.organization", when: (ctx) => ctx.organization, synonyms: ["company", "organisation", "managed"] },
@@ -336,7 +339,7 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
     if (value > 0) hits.push({ entry: { id: `page:${page.id}`, page: page.id, labelKey: page.labelKey }, elsewhere: false, score: value, advanced: simpleHides(page.id) || undefined });
   }
   for (const entry of SETTINGS_INDEX) {
-    if (ctx.macAppStore && ["apps", "backup-model", "routing", "images", "tool-time"].includes(entry.id)) continue;
+    if (ctx.macAppStore && ["apps", "backup-model", "account-rotation", "routing", "images", "tool-time"].includes(entry.id)) continue;
     if (!canSearchSettingsPage(entry.page, ctx)) continue;
     const resolvedLabel = label(entry);
     const value = score(query, resolvedLabel, entry.synonyms ?? [], entry.topFor ?? []);

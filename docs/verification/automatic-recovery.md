@@ -5,22 +5,26 @@ settings → Backup AIs in Simple) are used in order with no switch: choosing on
 turns it on for that bot. Settings → AI → Backup model → Automatic recovery is off by
 default; turned on with a backup model (`automaticRecovery.backup`), it covers
 every bot that has no backups of its own. Up to four later backups
-(`automaticRecoveryLaterBackups`, set through the app settings tool or
-`config.json`) are tried after it, in order, each once, with duplicates dropped,
+(`automaticRecoveryLaterBackups`, set in the same card, through the app settings
+tool or in `config.json`) are tried after it, in order, each once, with duplicates dropped,
 and count only while there is a first backup: an older client that clears
 `automaticRecovery` leaves them stored and unused. In `config.json`, list no more
 than four entries in `automaticRecoveryLaterBackups`. Duplicate entries count
 toward this limit. With five or more entries, Seira ignores the file and uses
 defaults. They sit in a field of their own so an older Seira, whose `automaticRecovery`
 accepts only `enabled` and `backup`, still loads the config and keeps the field
-when it saves. The Settings card chooses the first backup only, looks as it did
-and never sends the later ones; turning recovery off keeps the last complete choice. A later
+when it saves. The Settings card lists all of them in order, with each AI's sign-in
+and usage, and adds, moves, removes and changes them; it sends the later ones only when they
+change. Turning recovery off keeps the list. A later
 backup that is gone is checked only when the later list is sent, so it never
-blocks changing the first. The same lists also feed the usage-limit takeover
+blocks the switch or a change of the first model. The same lists also feed the usage-limit takeover
 (`server/host/limit-takeover.ts`), which never needed the switch: at a usage
 limit a conversation moves to the first of them that can take over (for one
 model's own limit, that AI's default model goes first) and goes back once the
-limit resets. When an ACP engine fails during startup, before sending
+limit resets. A provider that fails a turn before anything ran (overloaded, HTTP
+5xx, a dropped connection) moves the conversation the same way, but to the
+app-wide list only while Automatic recovery is on; `server/quota-switch.e2e.test.ts`
+covers it with a fake Claude that answers 529. When an ACP engine fails during startup, before sending
 the prompt or receiving any tool, permission, file or assistant activity, the
 driver can report a recoverable failure **only after its process has stopped**.
 Claude can also report a refused sign-in before any model or tool activity.

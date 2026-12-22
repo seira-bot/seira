@@ -26,7 +26,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await removeTempDir(dir);
 });
 
-async function fixture(env: NodeJS.ProcessEnv = {}, premiumPrice?: () => Promise<PremiumPrice | null>, shellBots?: () => string[]) {
+async function fixture(env: NodeJS.ProcessEnv = {}, premiumPrice?: () => Promise<PremiumPrice | null>, shellBots?: () => string[], usersAsk?: () => boolean) {
   const dataDir = mkdtempSync(join(tmpdir(), "seira-people-route-"));
   dirs.push(dataDir);
   const state = { sessions: [] as PeopleSession[], revoked: [] as string[] };
@@ -37,7 +37,7 @@ async function fixture(env: NodeJS.ProcessEnv = {}, premiumPrice?: () => Promise
   });
   people.admit("boss@corp.test");
   const audits: unknown[] = [];
-  const route = createPeoplePlanRoutes({ people, premiumPrice, shellBots, audit: (_auth, _req, row) => audits.push(row) });
+  const route = createPeoplePlanRoutes({ people, premiumPrice, shellBots, usersAsk, audit: (_auth, _req, row) => audits.push(row) });
   const server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://host").pathname;
     void route({ req, res, url: new URL(req.url ?? "/", "http://host"), path, method: req.method ?? "GET", auth: {} as never, json, readBody }).then((out) => {
@@ -69,6 +69,14 @@ describe("people plan routes", () => {
     expect((await call("GET", "/api/people/plan")).body).toMatchObject({ shellBots: ["Grok desk"] });
     bots.length = 0;
     expect((await call("GET", "/api/people/plan")).body).not.toHaveProperty("shellBots");
+  });
+
+  it("says when users' conversations run in Ask, so an admin can trust some of them", async () => {
+    let ask = true;
+    const { call } = await fixture({}, undefined, undefined, () => ask);
+    expect((await call("GET", "/api/people/plan")).body).toMatchObject({ usersAsk: true });
+    ask = false;
+    expect((await call("GET", "/api/people/plan")).body).not.toHaveProperty("usersAsk");
   });
 
   const PRICE: PremiumPrice = { amount: 12345, currency: "IDR", interval: "month" };

@@ -24,6 +24,9 @@ import { Sidebar } from "@/components/Sidebar";
 import { ChatView } from "@/components/ChatView";
 import { GroupView } from "@/components/GroupView";
 import { ThreadListPane, ThreadListRail } from "@/components/ThreadListPane";
+import { PanelActivityPane } from "@/components/panel/PanelActivityPane";
+import { usePanelActivityOpen, usePanelActivityRouting } from "@/lib/panel-activity";
+import { shownThreadId } from "@/lib/panel-threads";
 import { BotDock, useBotDockBots } from "@/components/BotDock";
 import { useBotDock } from "@/lib/sidebar-preferences";
 import { usePanelLayout } from "@/lib/panel-layout";
@@ -108,7 +111,7 @@ import { PairPage } from "./pair/PairPage";
 import { WebPanelPage } from "@/components/WebPanelPage";
 import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
 import { refreshPublishedApps } from "@/lib/own-published-apps";
-import { useThreadLocation } from "@/hooks/use-thread-location";
+import { useThreadLocation } from "@/hooks/use-thread-location"; import { usePanelStepFocus } from "@/hooks/use-panel-step-focus";
 import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 import { LastThreadRecorder } from "@/state/last-thread-recorder";
 import { openThread } from "@/state/thread-navigation";
@@ -137,7 +140,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const sidebarInline = useMediaQuery(SIDEBAR_INLINE, false);
   const stateRef = useRef(state);
   stateRef.current = state;
-  const panelLayout = usePanelLayout();
+  const panelLayout = usePanelLayout(), narrowLayout = usePanelLayout(true) && !panelLayout;
   const narrowFork = !sidebarInline || panelLayout ? state.forkPanel : null;
   useEffect(() => {
     if (!narrowFork) return;
@@ -178,7 +181,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(state.config?.team));
-  const threadHistory = useThreadLocation(state, dispatch, showThreads);
   const sideLists = useTeamSideLists(state);
   useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useGlance(); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence(state, dispatch); useTeamPresence(state);
@@ -235,8 +237,22 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const teamWelcomeRecord = useTeamWelcomeRecord(team && invited ? team.id : null);
   const teamWelcomeOn = teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && state.activeView === "chat";
   const panelOwner = panelLayout && !firstRun && !teamWelcomeOn && !chiefStep && !(!remoteClient && localVmWorkspaceBotId) ? group ?? bot : undefined;
+  // Below the inline-sidebar width Panel shows the owner list, the thread list and the chat one at a time.
+  const narrowPanel = narrowLayout && !sidebarInline && !firstRun && !teamWelcomeOn && !chiefStep && !(!remoteClient && localVmWorkspaceBotId);
+  const narrowOwner = narrowPanel ? group ?? bot : undefined;
+  const threadHistory = useThreadLocation(state, dispatch, showThreads, Boolean(narrowOwner), sideLists);
+  const { threadOwner } = threadHistory;
+  const pane = narrowOwner ? threadHistory.pane : null;
+  const sidePaneOwner = panelOwner ?? (pane === "chat" ? narrowOwner : undefined);
+  const ownersOpen = pane === "owners" || (!pane && drawerOpen);
+  usePanelStepFocus(pane, narrowOwner, (step) => {
+    if (step === "chat") menuButtonRef.current?.focus();
+    else document.querySelector<HTMLElement>((step === "owners" ? "[data-sidebar-root]" : '[data-panel-pane="threads"]') + " button:not(:disabled)")?.focus();
+  });
   const panelStepShown = panelOwner && panelTier === "step" ? panelPaneOpen ? "context" : !threadListHidden && panelStep === "threads" ? "threads" : "chat" : undefined;
   usePanelF6(panelLayout);
+  const panelActivityOpen = usePanelActivityOpen();
+  usePanelActivityRouting(panelOwner && { ownerId: panelOwner.id, threadId: shownThreadId(panelOwner) });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -378,18 +394,18 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <BriefingDeckHost />
       {!framed && strips}
       <div className="relative flex min-h-0 flex-1">
-      {!calendarFocus && <button
+      {!calendarFocus && (!pane || pane === "chat") && <button
         type="button"
         ref={menuButtonRef}
-        aria-label={t("app.openBotList")}
-        aria-expanded={drawerOpen}
-        onClick={openDrawer}
+        aria-label={t(pane ? "panel.show" : "app.openBotList")}
+        aria-expanded={pane ? undefined : drawerOpen}
+        onClick={pane ? threadHistory.back : openDrawer}
         className="absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden"
       >
         <Menu size={18} className="max-md:hidden" />
         <ChevronLeft size={20} aria-hidden="true" className="hidden max-md:block" />
       </button>}
-      {drawerOpen && !calendarFocus && (
+      {drawerOpen && !pane && !calendarFocus && (
         <div
           aria-hidden
           onMouseDown={(e) => e.target === e.currentTarget && hideDrawer()}
@@ -410,13 +426,15 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {!calendarFocus && <Sidebar
         threadHistory={threadHistory}
         collapseToIcons={collapseSidebar}
-        open={drawerOpen}
-        onClose={closeDrawer}
+        open={ownersOpen}
+        onClose={pane ? threadHistory.openChat : closeDrawer}
       />}
       {panelOwner && (threadListHidden ? <ThreadListRail /> : (
-        <PanelThreadsSlot owner={panelOwner} threadId={panelOwner.threadId} paneOpen={panelPaneOpen}><ThreadListPane key={`thread-list:${panelOwner.id}`} owner={panelOwner} /></PanelThreadsSlot>
+        <PanelThreadsSlot owner={panelOwner} threadId={panelOwner.threadId} paneOpen={panelPaneOpen}>{panelActivityOpen ? <PanelActivityPane recent={inboxRecent} /> : <ThreadListPane key={`thread-list:${panelOwner.id}`} owner={panelOwner} />}</PanelThreadsSlot>
       ))}
-      {state.activeView === "team-map" ? (
+      {pane === "threads" && threadOwner ? (
+        <ThreadListPane key={`thread-list:${threadOwner.id}`} owner={threadOwner} onBack={threadHistory.back} onOpen={threadHistory.openChat} />
+      ) : pane === "owners" ? null : state.activeView === "team-map" ? (
         <TeamMapPage />
       ) : state.activeView === "files" ? (
         <FilesView />
@@ -469,7 +487,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         </main>
       )}
       {/* Sibling panels need distinct keys: two keyed `bot.id` collide in React's keyed reconciliation. */}
-      <PanelSidePane enabled={Boolean(panelOwner)} owner={panelOwner} notificationsShown={notificationTray}>
+      <PanelSidePane enabled={Boolean(sidePaneOwner)} owner={sidePaneOwner} notificationsShown={notificationTray}>
       {state.settingsOpen && bot && (
         remoteClient
           ? <RemoteAgentSettingsPanel bot={bot} overlay={state.computerOpen && !twoSidePanelsFit} />

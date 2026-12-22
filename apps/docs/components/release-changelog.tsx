@@ -4,6 +4,8 @@ import ReactMarkdown from 'react-markdown';
 const RELEASE_REPOSITORY = 'seira-bot/seira';
 const RELEASES_PER_PAGE = 100;
 const MAX_RELEASE_PAGES = 10;
+// scripts/release-notes.mjs writes this line below the curated notes. The list of pull requests under it stays on GitHub.
+const ALL_CHANGES = '<!-- all-changes -->';
 const LEGACY_DRAFT_NOTES =
   /^Draft assembled by the release workflow from seira-bot\/seira@([0-9a-f]{40})\. Edit these notes, then publish\.\s*$/i;
 
@@ -54,7 +56,7 @@ function compareVersions(
 }
 
 function releaseNotes(release: GitHubRelease) {
-  const body = release.body?.trim();
+  const body = release.body?.split(ALL_CHANGES)[0].trim() || release.body?.trim();
   if (!body) return 'No release notes were provided for this build.';
 
   const legacyDraft = LEGACY_DRAFT_NOTES.exec(body);

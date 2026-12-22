@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acpRuntimeFailure } from "./failure-words.ts";
+import { AcpReportedFailure, acpRuntimeFailure } from "./failure-words.ts";
 
 describe("acpRuntimeFailure: an MCP server that failed to connect at session start", () => {
   it("says the connected apps could not be set up when dsh's composio client fails", () => {
@@ -33,5 +33,25 @@ describe("acpRuntimeFailure: an MCP server that failed to connect at session sta
     const error = new Error("mcp-client(composio): initial connection or tool synchronization failed");
     const text = { key: "chat.notice.acpNoReason", params: { provider: "DeepSeek Harness" } } as const;
     expect(acpRuntimeFailure(error, "DeepSeek Harness", { text })).toEqual({ message: error.message, text });
+  });
+});
+
+describe("acpRuntimeFailure: error codes", () => {
+  it("codes a failure by its words first, and by the provider's class when its words name none", () => {
+    expect(acpRuntimeFailure(new Error("Internal error: API error (status 529 Overloaded) (session/prompt)"), "Grok", undefined, "upstream_outage"))
+      .toMatchObject({ errorCode: "SEI-ENG-305" });
+    expect(acpRuntimeFailure(new Error("UPSTREAM_UNAVAILABLE"), "OpenCode", undefined, "upstream_outage"))
+      .toEqual({ message: "UPSTREAM_UNAVAILABLE", errorCode: "SEI-ENG-308" });
+    expect(acpRuntimeFailure(new Error("Something else broke"), "Grok")).toEqual({ message: "Something else broke" });
+  });
+
+  it("codes the account's own wording by the provider's class", () => {
+    expect(acpRuntimeFailure(new Error("401"), "Copilot", { message: "Sign in to Copilot again." }, "invalid_credentials"))
+      .toEqual({ message: "Sign in to Copilot again.", text: undefined, errorCode: "SEI-ENG-213" });
+  });
+
+  it("keeps the code of a failure the agent reported as a reply", () => {
+    const failure = new AcpReportedFailure({ message: "Grok is overloaded right now.", errorCode: "SEI-ENG-305" }, false);
+    expect(acpRuntimeFailure(failure, "Grok")).toMatchObject({ errorCode: "SEI-ENG-305" });
   });
 });

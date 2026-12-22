@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Message } from "../store.ts";
-import { createPeerLimitResend, nothingRan, type PeerLimitResendDeps, type PeerTurnOpts } from "./peer-limit-resend.ts";
+import { nothingRan } from "../turn-outcome.ts";
+import { createPeerLimitResend, type PeerLimitResendDeps, type PeerTurnOpts } from "./peer-limit-resend.ts";
 
 type Outcome = { ok: boolean; text: string };
 type Opts = PeerTurnOpts<Outcome> & { origin?: { kind: string } };
@@ -47,10 +48,9 @@ function fixture(rows: Message[] = [], overrides: Partial<PeerLimitResendDeps<Op
       activePath: () => rows, appendMessage: (_threadId: string, row: Message) => { appended.push(row); return row; }, switchTaskModel,
     },
     registry: { get: (id: string) => id === "codex" ? engine("codex", "codex") : engine("claude", "claude") },
-    takeover: () => ({ backups: () => [{ instanceId: "codex", model: "gpt" }], carriedOn: () => [{ name: "recovery: Claude is at its limit, Codex carries on", ok: true }] }),
+    takeover: () => ({ limitBackupAllowed: () => true, backups: () => [{ instanceId: "codex", model: "gpt" }], carriedOn: () => [{ name: "recovery: Claude is at its limit, Codex carries on", ok: true }] }),
     turnStops: { read: () => ({ error: `Claude says: ${LIMIT}`, flags: { limit: "engine" } }), failureCause: () => `Claude says: ${LIMIT}` },
     hostedModels: null,
-    providerConfigs: () => ({}),
     quotaSwitchEnabled: () => true,
     policyModelRefusal: () => undefined,
     checkedTaskModelSwitch: (_bot: unknown, selection: unknown) => ({ ok: true, selection }),
@@ -111,6 +111,17 @@ describe("peer limit resend", () => {
     guest.resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: peerOpts, userMessage: ask });
     guest.resend.ended(guest.failed, "gen-1", false);
     expect(guest.resend.hold("gen-1", { ok: false, text: "limit" })).toBe(false);
+  });
+
+  it("resends a teammate's hand-off its provider failed, and leaves a relayed ask to be reported", () => {
+    const down = "Claude is overloaded right now (HTTP 529).";
+    const outage = { turnStops: { read: () => ({ error: down }), failureCause: () => down } } as never;
+    for (const [opts, held] of [[{ coordination: { id: "child" } }, true], [peerOpts, false]] as const) {
+      const { resend, failed } = fixture([ask, failure], outage);
+      resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: opts as Opts, userMessage: ask });
+      resend.ended(failed, "gen-1", false);
+      expect(resend.hold("gen-1", { ok: false, text: down })).toBe(held);
+    }
   });
 
   it("never resends after a tool call or a reply, or for a sign-out or any other failure", () => {

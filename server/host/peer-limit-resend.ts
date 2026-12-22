@@ -1,12 +1,10 @@
 import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
-import type { InstanceConfigMap } from "../contracts.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
-import { limitBackupAllowed } from "../limit-failover.ts";
 import { turnLimitScope, type QuotaSwitchDeps, type SettledTurn } from "../quota-switch.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
-import type { TurnStops } from "../turn-outcome.ts";
+import { nothingRan, type TurnStops } from "../turn-outcome.ts";
 import type { LimitTakeover, TakeoverScope } from "./limit-takeover.ts";
 
 /** The start options a bot-to-bot turn keeps when it is resent: all of them, so it never gains authority. */
@@ -52,10 +50,9 @@ type EndedTurn = SettledTurn & { threadId: string; turnId?: string; ok: boolean 
 export interface PeerLimitResendDeps<Opts, Outcome> {
   store: Pick<Store, "botByThread" | "projectBotForTask" | "taskByThread" | "activePath" | "appendMessage" | "switchTaskModel">;
   registry: Pick<ProviderRegistry, "get">;
-  takeover(): Pick<LimitTakeover, "backups" | "carriedOn">;
+  takeover(): Pick<LimitTakeover, "backups" | "carriedOn" | "limitBackupAllowed">;
   turnStops: Pick<TurnStops, "read" | "failureCause">;
   hostedModels: ReturnType<typeof hostedModelPolicy>;
-  providerConfigs(): InstanceConfigMap;
   quotaSwitchEnabled(): boolean;
   policyModelRefusal(instance: { instanceId: string; driverKind: string }): string | undefined;
   checkedTaskModelSwitch(
@@ -81,28 +78,14 @@ export interface PeerLimitResendDeps<Opts, Outcome> {
 }
 
 /**
- * True when the failed turn left nothing behind: no tool call, no reply, no file. Its own failure row, the
- * engine's limit sentence (`stopError`, sometimes sent as reply text) and the hand-off's request card, written
- * just before the turn (sometimes in the same millisecond), do not count.
- */
-export function nothingRan(rows: readonly Message[], since: number, turnId: string | undefined, stopError?: string): boolean {
-  const said = stopError?.trim();
-  // The turn's digest is written after it ends and only sums it up.
-  return !rows.some((row) => row.at >= since && row.role === "bot" && row.kind !== "digest" && row.roomRequest?.phase !== "request" && (!turnId || !row.turnId || row.turnId === turnId) && (
-    row.kind === "activity" ? Boolean(row.tool?.itemId)
-      : row.kind === "text" ? Boolean(row.text?.trim()) && row.text!.trim() !== said
-        : true));
-}
-
-/**
- * Resends a bot-to-bot turn once to the bot's backup AI when its own AI hit a usage limit before anything ran. The
+ * Resends a bot-to-bot turn once to the bot's backup AI when its own AI hit a usage limit, or its provider failed, before anything ran. The
  * resend keeps the turn's options as they were (sender, provenance, the hand-off it answers), so it never gains authority.
  */
 export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcome extends { ok: boolean; text: string }>(deps: PeerLimitResendDeps<Opts, Outcome>) {
   const { store, registry } = deps;
   /** The thread's running bot-to-bot turn. */
   const running = new Map<string, PeerTurn<Opts>>();
-  /** Turns that met a limit before anything ran, until their resend is taken. */
+  /** Turns that met a limit or an outage before anything ran, until their resend is taken. */
   const claimed = new Map<string, Claimed<Opts, Outcome>>();
   /** A tracked turn's end that came before its dispatch named the turn, until the dispatch binds it. */
   const unbound = new Map<string, { event: EndedTurn; capped: boolean }>();
@@ -119,7 +102,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
     unbound.delete(turn.threadId);
   }
 
-  /** At the turn's end, before its hand-off hears the outcome: keeps it for a resend only for a usage limit met before anything ran. */
+  /** At the turn's end, before its hand-off hears the outcome: keeps it for a resend only for a usage limit or an outage met before anything ran. */
   function ended(event: EndedTurn, generation: string, capped: boolean): void {
     const turn = running.get(event.threadId);
     if (turn?.generation !== generation) return;
@@ -129,6 +112,8 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
     // Held only where the bot's own turn end resends it or reports the failure (never a room's thread).
     const stop = event.ok || capped || !store.botByThread(event.threadId) || !deps.quotaSwitchEnabled() ? undefined : deps.turnStops.read(event.threadId, event.turnId);
     const scope = stop && turnLimitScope(event, stop.flags, deps.turnStops.failureCause(event));
+    // A relayed ask no hand-off waits for is reported when it fails, and may be retried from there.
+    if (scope === "outage" && !turn.opts.coordination) return;
     if (!scope || scope === "signed-out" || !nothingRan(store.activePath(event.threadId), turn.since, event.turnId, stop?.error)) return;
     claimed.set(event.threadId, { ...turn, scope, turnId: event.turnId, stopError: stop?.error });
     // The thread settled before the dispatch named this turn: resend now, once its hand-off has held the outcome.
@@ -187,7 +172,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
       const backup = deps.takeover().backups(turn.botId, from, turn.scope, approvalModeFor(current)).find(candidate => {
         const target = registry.get(candidate.instanceId);
         return target?.enabled && (candidate.instanceId !== from.instanceId || candidate.model !== from.model)
-          && (candidate.instanceId === from.instanceId ? turn.scope !== "engine" : !instance || limitBackupAllowed(instance, target, deps.providerConfigs()[candidate.instanceId]));
+          && (candidate.instanceId === from.instanceId ? turn.scope !== "engine" : !instance || deps.takeover().limitBackupAllowed(instance, target));
       });
       if (!backup) return giveUp();
       const checked = deps.checkedTaskModelSwitch(current, backup, false, false, true);

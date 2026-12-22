@@ -35,6 +35,8 @@ export interface RoutineFailureFacts {
   backupReady?: boolean;
   /** The next run a recurring routine's schedule starts, for a run that schedule started, and one interval of that schedule. */
   nextScheduled?: { at: number; interval: number };
+  /** What follows a usage limit is decided elsewhere (limit-continuations.ts): the run does not wait for the reset itself. */
+  continuedApart?: boolean;
   text?: ServerText;
   /** The turn's reply came back; only a step it ran failed or wasn't allowed (the runtime error's `partial`). */
   partial?: boolean;
@@ -252,7 +254,7 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
   const reset = verdict.resetsAt;
   // A recurring routine's next scheduled run, due within one interval after the reset, does the same work: no start at the reset.
   const nextCovers = reset !== undefined && facts.nextScheduled !== undefined && facts.nextScheduled.at <= reset + facts.nextScheduled.interval;
-  if (reset && !nextCovers && reset > now && reset - now <= LIMIT_WAIT_MS && requeueOnce(run, "usage_limit", failure, now, reset + AFTER_RESET_MS)) {
+  if (reset && !nextCovers && !facts.continuedApart && reset > now && reset - now <= LIMIT_WAIT_MS && requeueOnce(run, "usage_limit", failure, now, reset + AFTER_RESET_MS)) {
     return { queued: true, ...(first ? { alert: { detail: `This bot's AI reached its usage limit. This run starts again at ${when(reset + AFTER_RESET_MS)}.` } } : {}) };
   }
   run.ownerCause = verdict.cause;

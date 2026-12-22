@@ -2,8 +2,11 @@
 import { act, createElement, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initialState, openBot, openBotThread, reducer, type Action, type AppState, type Bot, type Group } from "@/state/store";
+import { initialState, openBot, openBotThread, openThread, reducer, type Action, type AppState, type Bot, type Group } from "@/state/store";
+import { openChatLink } from "@/components/ThreadRefs";
 import { SidebarThreadHistory } from "@/components/SidebarThreadHistory";
+import { botForSide } from "@/state/team-side";
+import { panelStatusCounts, panelThreads } from "@/lib/panel-threads";
 import { useThreadLocation } from "./use-thread-location";
 
 const scout: Bot = {
@@ -36,12 +39,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function mount(threadsShown: boolean, start = ready) {
+async function mount(threadsShown: boolean, start = ready, narrow = false, lists?: Pick<AppState, "bots" | "groups">) {
   function Chat() {
     const [state, update] = useReducer(reducer, start);
     dispatch = update;
     current = state;
-    controls = useThreadLocation(state, update, threadsShown);
+    controls = useThreadLocation(state, update, threadsShown, narrow, lists);
     return createElement(SidebarThreadHistory, { controls, compact: false });
   }
   host = document.createElement("div");
@@ -200,4 +203,93 @@ it("uses the visible buttons to revisit a room and a bot, including after reload
   await visit("Forward");
   expect(current.selectedId).toBe(room.id);
   expect(button("Forward").disabled).toBe(true);
+});
+
+describe("Narrow Panel history", () => {
+  it.each(["me", "team"] as const)("shows only the %s titles and counts after Back", async (side) => {
+    const bot: Bot = { ...scout, yourAccess: "chat", tasks: [
+      { threadId: "scout-main", title: "Shared report", createdAt: 1, sharedChat: true, busy: true },
+      { threadId: "notes", title: "Private notes", createdAt: 2, private: true, activity: "waiting-on-you" },
+    ] };
+    const bots = [writer, botForSide(bot, side)];
+    await mount(true, { ...ready, bots: [bot, writer] }, true, { bots, groups: [] });
+    await act(async () => controls.openChat());
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    const owner = controls.threadOwner;
+    if (!owner) throw new Error("Missing thread list");
+    expect(panelThreads(owner, { bots }).map((row) => row.title)).toEqual([side === "me" ? "Private notes" : "Shared report"]);
+    expect(panelStatusCounts(owner, bots)).toEqual({ running: Number(side === "team"), waiting: Number(side === "me"), failed: 0 });
+  });
+
+  it("returns to the owner list when the selected room is absent on this side", async () => {
+    await mount(true, { ...ready, selectedId: room.id }, true, { bots: [scout], groups: [] });
+    await act(async () => controls.openChat());
+    await traverse("back");
+    expect(controls.pane).toBe("owners");
+    expect(controls.threadOwner).toBeUndefined();
+  });
+
+  it("puts the owner and thread lists behind a chat and restores them after reload", async () => {
+    await mount(true, ready, true);
+    expect(controls.pane).toBe("owners");
+    await act(async () => controls.openChat());
+    expect(controls.pane).toBe("chat");
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    await act(async () => root?.unmount());
+    await mount(true, ready, true);
+    expect(controls.pane).toBe("threads");
+    await traverse("back");
+    expect(controls.pane).toBe("owners");
+    await traverse("forward");
+    expect(controls.pane).toBe("threads");
+    await traverse("forward");
+    expect(controls.pane).toBe("chat");
+  });
+
+  it.each(["notification", "link"])("opens the current chat from either list on a %s", async (source) => {
+    await mount(true, ready, true);
+    // The act() result is not a real promise: await each call instead of chaining .then().
+    const open = async () => {
+      await act(async () => {
+        if (source === "notification") openThread(dispatch, { botId: scout.id, threadId: scout.threadId }, current, true);
+        else openChatLink(dispatch, "seira://thread/scout-main?bot=scout", current, true);
+      });
+      await settleBot(scout, "scout-main");
+    };
+    expect(controls.pane).toBe("owners");
+    await open();
+    expect(controls.pane).toBe("chat");
+    await traverse("back");
+    await settleBot(scout, "scout-main");
+    expect(controls.pane).toBe("threads");
+    await open();
+    expect(controls.pane).toBe("chat");
+    expect(query().get("thread")).toBe("scout-main");
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    await traverse("back");
+    expect(controls.pane).toBe("owners");
+  });
+
+  it("opens the chosen bot and returns to its own list", async () => {
+    await mount(true, ready, true);
+    await act(async () => openBot(dispatch, writer, true));
+    expect(controls.pane).toBe("chat");
+    expect(query().get("thread")).toBe("writer-main");
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    expect(current.selectedId).toBe("writer");
+  });
+
+  it("opens a room link with its thread list one step back", async () => {
+    history.replaceState(null, "", "/chat?bot=room&thread=room-main");
+    await mount(true, ready, true);
+    expect(current.selectedId).toBe("room");
+    expect(controls.pane).toBe("chat");
+    await traverse("back");
+    expect(controls.pane).toBe("threads");
+    expect(query().get("bot")).toBe("room");
+  });
 });

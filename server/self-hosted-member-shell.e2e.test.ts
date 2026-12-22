@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -26,7 +27,7 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
     const peer = (await runControlSeira(["new-bot", "--name", "Peer", "--url", url]) as any).bot as { id: string };
     await waitForExit(server, { signal: "SIGTERM" });
     const configPath = join(dataDir, "config.json");
-    writeFileSync(configPath, JSON.stringify({ ...JSON.parse(readFileSync(configPath, "utf8")), signIn: { admins: [], members: [MEMBER] } }, null, 2));
+    writeFileSync(configPath, JSON.stringify({ ...JSON.parse(readFileSync(configPath, "utf8")), signIn: { admins: [], members: [MEMBER], trusted: ["gone@example.test"] } }, null, 2));
     const registry = new SessionRegistry({ file: join(dataDir, "sessions.json"), emailScopes: () => ["client"] });
     const token = registry.issue({ label: MEMBER, email: MEMBER, scopes: ["client"] }).token;
     registry.close();
@@ -38,6 +39,8 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
     await expect.poll(async () => {
       try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     }, { timeout: hostTimeout(30_000) }).toBe(true);
+    // Trust saved for someone no longer on the users list is gone once the server has started.
+    expect(JSON.parse(readFileSync(configPath, "utf8")).signIn.trusted).toEqual([]);
 
     const api = async (method: string, path: string, body?: unknown) => {
       const response = await fetch(url + path, { method, headers: { "content-type": "application/json", origin: url, authorization: `Bearer ${token}` },
@@ -46,15 +49,19 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
       expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
       return result;
     };
-    const confinedTurn = async (threadId: string) => {
-      for (const name of readdirSync(dumps)) rmSync(join(dumps, name));
-      await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello", threadId });
+    const turnArgv = async (threadId: string) => {
+      const text = `hello ${randomUUID()}`;
+      await api("POST", `/api/bots/${bot.id}/messages`, { text, threadId });
       let argv: string[] = [];
       await expect.poll(() => {
-        const files = readdirSync(dumps).filter((name) => name.endsWith(".json"));
-        argv = files.length ? JSON.parse(readFileSync(join(dumps, files.at(-1)!), "utf8")).argv : [];
+        const turns = readdirSync(dumps).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(dumps, name), "utf8")) as { argv: string[]; prompt?: unknown });
+        argv = turns.find((turn) => JSON.stringify(turn.prompt ?? "").includes(text))?.argv ?? [];
         return argv.length > 0;
       }, { timeout: hostTimeout(30_000) }).toBe(true);
+      return argv;
+    };
+    const confinedTurn = async (threadId: string) => {
+      const argv = await turnArgv(threadId);
       expect(argv).toContain("--restricted");
       expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("default");
       expect(argv[argv.indexOf("--tools") + 1]).not.toMatch(/Bash/);
@@ -86,6 +93,16 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
     const proposed = await owner("POST", "/api/internal/profile-requests", { fromBotId: peer.id, fromThreadId: opened, changes: { title: "Scout" }, reason: "asked" },
       { authorization: `Bearer ${await capability(peer.id, opened!)}` });
     expect(proposed.body.state, JSON.stringify(proposed.body)).toBe("pending");
+
+    // An admin always allows the member: Settings reads the trust back, the member does not, and their next conversation keeps the bot's level.
+    expect((await owner("PUT", "/api/config", { signIn: { trusted: [MEMBER] } })).status).toBe(200);
+    expect((await owner("GET", "/api/config")).body.signIn.trusted).toEqual([MEMBER]);
+    expect((await api("GET", "/api/config")).signIn.trusted).toBeUndefined();
+    const trustedThread = ((await api("POST", `/api/bots/${bot.id}/tasks`, { title: "trusted" })).task as { threadId: string }).threadId;
+    expect(await turnArgv(trustedThread)).not.toContain("--restricted");
+    expect((await owner("PUT", "/api/config", { signIn: { trusted: [] } })).status).toBe(200);
+    expect((await owner("GET", "/api/config")).body.signIn.trusted).toEqual([]);
+    await confinedTurn(trustedThread);
   } finally {
     if (restarted) await waitForExit(server, { signal: "SIGTERM" });
     await fixture.close();

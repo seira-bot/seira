@@ -8,6 +8,7 @@
 //   FAKE_CLAUDE_API_ERROR  text for the api-error frame (default: overloaded)
 //   FAKE_CLAUDE_API_ERROR_KIND  the api-error frame's `error` (default: unknown); FAKE_CLAUDE_API_ERROR_STATUS its result's
 //     api_error_status; FAKE_CLAUDE_NO_TERMINAL_REASON=1: the result has no terminal_reason, only stop_reason "stop_sequence"
+//   FAKE_CLAUDE_SUGGESTION  text: --help lists --prompt-suggestions, and a turn launched with it sends this prompt_suggestion after its result
 //   FAKE_CLAUDE_RATE_LIMIT  JSON rate_limit_info reported in a `rate_limit_event` after init
 //   FAKE_CLAUDE_LIMITED_FILE  path: while it exists, every turn plays usage-limit with the file's JSON rate_limit_info
 //   FAKE_CLAUDE_MCP_FAILED  comma list of MCP servers init reports as failed (`mcp_servers`)
@@ -375,7 +376,7 @@ if (argv[0] === "--help") {
   const [maj = 0, min = 0, pat = 0] = (process.env.FAKE_CLAUDE_VERSION ?? "2.1.232").split(".").map(Number);
   const has = process.env.FAKE_CLAUDE_AUTOCOMPACT !== "0" && (maj > 2 || (maj === 2 && (min > 1 || (min === 1 && pat >= 122))));
   process.stdout.write(
-    `Usage: claude [options]\n\nOptions:\n  --model <model>  Model\n${has ? "  --autocompact <tokens>  Compaction window\n" : ""}  -h, --help  Display help\n`,
+    `Usage: claude [options]\n\nOptions:\n  --model <model>  Model\n${has ? "  --autocompact <tokens>  Compaction window\n" : ""}${process.env.FAKE_CLAUDE_SUGGESTION ? "  --prompt-suggestions [value]  Turn on prompt suggestions\n" : ""}  -h, --help  Display help\n`,
   );
   process.exit(0);
 }
@@ -1196,6 +1197,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
       modelUsage: runningCost.modelUsage,
       ...(queued === "zero" ? { queued_turn_count: 0 } : queued === "count" ? { queued_turn_count: lateSteers.length } : {}),
     });
+    if (process.env.FAKE_CLAUDE_SUGGESTION && argv.includes("--prompt-suggestions=true")) out({ type: "prompt_suggestion", suggestion: process.env.FAKE_CLAUDE_SUGGESTION, uuid: `fake-suggestion-${process.pid}`, session_id: sessionId });
     turnRunning = false;
     finishIfDone();
   };

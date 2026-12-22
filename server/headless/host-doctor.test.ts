@@ -127,6 +127,40 @@ describe("doctor --host", () => {
     expect(report.exitCode).toBe(0);
     expect(report.human.at(-1)).toBe("Ready, with 7 warnings.");
     expect(byId(checks, "clock")!.message).toBe("Clock is 45 s ahead of network time");
+    expect(report.human).toContain("warn  Clock is 45 s ahead of network time (SEI-SYS-411)");
+  });
+
+  it("gives each warning and problem its catalog code, in the text and in --json, and none to a passing check", async () => {
+    const checks = await checkHost(probe({
+      arch: "s390x", euid: 0, cpus: 2, memoryBytes: 1 * 2 ** 30, freeBytes: () => 6 * GB, clockOffset: async () => 600_000,
+      lists: { "/proc/self/ns": ["mnt", "net"] },
+      commands: { docker: { missing: true }, podman: { missing: true } },
+      files: { "/etc/os-release": "ID=fedora\n", "/proc/self/status": "", "/sys/fs/cgroup/cgroup.controllers": null, "/sys/dev/block/253:0/dm/uuid": null,
+        "/proc/net/tcp": tcp(22, 443, 8799) },
+    }), { ...OPTIONS, domain: "seira.example.com" });
+    expect(Object.fromEntries(checks.map((check) => [check.id, check.code]))).toEqual({
+      system: "SEI-SYS-403", arch: "SEI-SYS-404", user: "SEI-SYS-201", containers: "SEI-INST-408", userns: "SEI-SYS-405", seccomp: "SEI-SYS-406",
+      cgroup: "SEI-SYS-407", disk: "SEI-SYS-408", encryption: "SEI-SYS-409", size: "SEI-SYS-410", port: "SEI-NET-401", "web-ports": "SEI-NET-402",
+      clock: "SEI-SYS-411",
+    });
+    const report = hostReport(checks);
+    expect(report.human).toContain("FAIL  Bot sandbox: this kernel has no seccomp (SEI-SYS-406)");
+    for (const check of checks) expect(report.human).toContain(`${check.status.padEnd(6)}${check.message} (${check.code})`);
+    expect(JSON.parse(JSON.stringify(report.result))).toMatchObject({ checks: expect.arrayContaining([{ id: "port", status: "FAIL", code: "SEI-NET-401",
+      message: expect.any(String), fix: expect.any(String) }]) });
+    const healthy = await checkHost(probe(), OPTIONS);
+    expect(healthy.filter((check) => "code" in check)).toEqual([]);
+    expect(hostReport(healthy).human.join("\n")).not.toContain("SEI-");
+  });
+
+  it("gives a connector check that fails or warns the connector's code, and a platform other than Linux its own", async () => {
+    const run = async (command: string, args: string[]): Promise<CommandResult> => command === "docker" && args[0] === "exec"
+      ? { ok: false, stdout: `${JSON.stringify({ checks: [{ id: "box", ok: false }, { id: "disk", ok: true, warning: true }] })}\n`, stderr: "", missing: false }
+      : { ok: true, stdout: command === "docker" ? "29.1.3\n" : "yes\n", stderr: "", missing: false };
+    const checks = await checkHost(probe({ run }), OPTIONS);
+    expect(byId(checks, "connector-box")).toMatchObject({ status: "FAIL", code: "SEI-INST-201" });
+    expect(byId(checks, "connector-disk")).toMatchObject({ status: "warn", code: "SEI-INST-201" });
+    expect(await checkHost(probe({ platform: "darwin" }), OPTIONS)).toEqual([expect.objectContaining({ id: "platform", code: "SEI-SYS-402" })]);
   });
 
   it("warns, and still passes, when the CLI runs as root", async () => {
@@ -170,7 +204,7 @@ describe("doctor --host", () => {
   it.each([["darwin", "macOS"], ["win32", "Windows"]] as const)("says it is for Linux servers on %s", async (platform, name) => {
     const report = hostReport(await checkHost(probe({ platform }), OPTIONS));
     expect(report.exitCode).toBe(7);
-    expect(report.human[0]).toBe(`FAIL  doctor --host checks a Linux server, and this is ${name}`);
+    expect(report.human[0]).toBe(`FAIL  doctor --host checks a Linux server, and this is ${name} (SEI-SYS-402)`);
   });
 
   it("takes the data folder, port and domain from its flags, else the environment", async () => {
@@ -198,6 +232,6 @@ describe("doctor --host", () => {
     const io: HeadlessIo = { out: (text) => out.push(text), err: () => undefined, readStdin: async () => "" };
     expect(await runHeadless(["doctor", "--host", "--json"], { io, env: {} })).toBe(7);
     expect(out).toHaveLength(1);
-    expect(JSON.parse(out[0]!)).toMatchObject({ ok: false, problems: 1, checks: [{ id: "platform", status: "FAIL", fix: expect.any(String) }] });
+    expect(JSON.parse(out[0]!)).toMatchObject({ ok: false, problems: 1, checks: [{ id: "platform", status: "FAIL", code: "SEI-SYS-402", fix: expect.any(String) }] });
   });
 });

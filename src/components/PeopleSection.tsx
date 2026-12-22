@@ -124,7 +124,10 @@ export function accessLine(grant: AccessGrant | undefined, botName: (id: string)
   ].join(", ") || t("people.access.none");
 }
 
-export function PeopleTable({ people, busy, onRole, onRemove, onLink, onCode, readOnly = false, access, onAccess, botName }: {
+/** A listed user, by exact address, whom an admin may trust with the bot's own level instead of Ask. */
+export const trustable = (person: Person): boolean => person.role === "member" && !person.isDomain && !person.via;
+
+export function PeopleTable({ people, busy, onRole, onRemove, onLink, onCode, readOnly = false, access, onAccess, botName, trusted, onTrust }: {
   people: Person[];
   busy: boolean;
   onRole: (person: Person, role: Role) => void;
@@ -137,6 +140,9 @@ export function PeopleTable({ people, busy, onRole, onRemove, onLink, onCode, re
   access?: Record<string, AccessGrant> | null;
   onAccess?: (person: Person) => void;
   botName?: (id: string) => string;
+  /** Users trusted with the bot's own level; absent where users' conversations don't run in Ask. */
+  trusted?: ReadonlySet<string> | null;
+  onTrust?: (person: Person, trust: boolean) => void;
 }) {
   if (people.length === 0) return <p className="text-[13px] text-ink-secondary">{t(readOnly ? "people.portal.empty" : "people.empty")}</p>;
   // The person and their access sit beside the role and the numbers; the actions take a line of their own.
@@ -159,6 +165,7 @@ export function PeopleTable({ people, busy, onRole, onRemove, onLink, onCode, re
             {person.via && <span data-person-via className="block text-[12px] text-ink-secondary [overflow-wrap:anywhere]">{t("people.plan.joinedVia", { domain: person.via })}</span>}
             {person.devices > 0 && <span className="block text-[12px] text-ink-secondary">{t("people.devices", { count: String(person.devices) })}</span>}
             {access && <span data-person-access className="block text-[12px] text-ink-secondary [overflow-wrap:anywhere]">{accessOf(person)}</span>}
+            {trusted && trustable(person) && <span data-person-trust className="block text-[12px] text-ink-secondary">{t(trusted.has(person.entry) ? "people.trust.on" : "people.trust.off")}</span>}
           </span>
           <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", person.role === "admin" ? "bg-accent/15 text-accent" : "bg-control text-ink-secondary")}>
             {person.role === "admin" ? t("people.roleAdmin") : t("people.roleMember")}
@@ -170,6 +177,7 @@ export function PeopleTable({ people, busy, onRole, onRemove, onLink, onCode, re
           {!readOnly && <span data-person-actions className="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] sm:justify-end">
             {!person.via && <button type="button" disabled={busy} onClick={() => onLink(person)} aria-label={t("people.link")} title={t("people.link")} className="rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50"><Link2 size={13} /></button>}
             {onCode && personNeedsCode(person) && <button type="button" disabled={busy} data-person-code-action={person.entry} onClick={() => onCode(person)} className="text-ink-secondary hover:text-ink disabled:opacity-50">{t("personCode.button")}</button>}
+            {trusted && onTrust && trustable(person) && <button type="button" disabled={busy} data-person-trust-action={person.entry} onClick={() => onTrust(person, !trusted.has(person.entry))} className="text-ink-secondary hover:text-ink disabled:opacity-50">{t(trusted.has(person.entry) ? "people.trust.stop" : "people.trust.start")}</button>}
             {access && onAccess && person.role === "member" && !person.via && <button type="button" disabled={busy} onClick={() => onAccess(person)} className="text-ink-secondary hover:text-ink disabled:opacity-50">{t("people.access.change")}</button>}
             {!person.via && <button type="button" disabled={busy} onClick={() => onRole(person, person.role === "admin" ? "member" : "admin")} className="text-ink-secondary hover:text-ink disabled:opacity-50">
               {person.role === "admin" ? t("people.makeMember") : t("people.makeAdmin")}
@@ -213,6 +221,7 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
   const [session, setSession] = useState<SessionState | null>(null);
   const [membership, setMembership] = useState<Membership | null>(null);
   const [lists, setLists] = useState<SignInLists | null>(null);
+  const [trusted, setTrusted] = useState<string[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [base, setBase] = useState<string>(typeof window !== "undefined" ? window.location.origin : "");
   const [emailOffered, setEmailOffered] = useState<boolean | null>(null);
@@ -250,6 +259,7 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
       setMembership(authority);
       setCodesOffered(serverGivesPersonCodes(config) && (await serverSupportsPersonCodes()));
       setLists(current);
+      setTrusted(Array.isArray(config?.signIn?.trusted) ? config.signIn.trusted.filter((entry: unknown): entry is string => typeof entry === "string").map((entry: string) => entry.trim().toLowerCase()) : []);
       setSeiraMail({ on: config?.signIn?.mailThroughSeira === true, offered: config?.signIn?.ownMailServer === false && config?.signIn?.seiraMailAvailable === true });
       const signedIn = Array.isArray(sessions?.sessions) ? sessions.sessions : [];
       const spent = Array.isArray(usage?.groups) ? usage.groups : [];
@@ -299,6 +309,23 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
     } finally {
       setBusy(false);
     }
+  };
+
+  const trust = (person: Person, on: boolean) => {
+    if (on && !window.confirm(t("people.trust.confirm", { email: person.entry }))) return;
+    const next = on ? [...new Set([...trusted, person.entry])] : trusted.filter((entry) => entry !== person.entry);
+    void (async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        await api("/api/config", { method: "PUT", body: JSON.stringify({ signIn: { trusted: next } }) });
+        await load();
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
   const botName = (id: string) => store.bots.find((bot) => bot.id === id)?.name ?? id;
@@ -359,6 +386,8 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
           access={choices && !choices.access.unreadable ? choices.access.people : null}
           botName={botName}
           onAccess={(person) => setDialog({ edit: { entry: person.entry, grant: choices ? grantFor(choices.access.people, person.entry) ?? null : null } })}
+          trusted={plan?.usersAsk ? new Set(trusted) : null}
+          onTrust={trust}
         />
       </div>
       {codeFor && <PersonCodePanel entry={codeFor.entry} role={codeFor.role} onClose={() => setCodeFor(null)} />}

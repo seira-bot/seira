@@ -1,17 +1,5 @@
+# The list of merged pull requests that GitHub adds below the curated release notes (docs/releasing.md, "Release notes").
 changelog:
   exclude:
     labels:
       - ignore-for-release
-  categories:
-    - title: New features
-      labels:
-        - enhancement
-    - title: Fixes
-      labels:
-        - bug
-    - title: Documentation
-      labels:
-        - documentation
-    - title: Other changes
-      labels:
-        - "*"

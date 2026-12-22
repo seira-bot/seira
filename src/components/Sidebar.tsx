@@ -8,7 +8,7 @@ import { approvalModeFor } from "../../shared/approval-mode";
 import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
 import { ADV_ACTIONS_PAD_1, ADV_ACTIONS_PAD_3, AdvancedRoomStack, AdvancedRoomText, AdvancedThreadText } from "./SidebarAdvancedRows"; import { advancedSectionAdd } from "./sidebar-advanced-add"; import { formatRowTime } from "./sidebar-row-time"; import { BotRowPreview } from "./SidebarBotRowPreview";
 import { openBotRow, openRoomRow } from "@/state/thread-navigation";
-import { usePanelLayout } from "@/lib/panel-layout"; import { usePanelSidebar } from "@/lib/panel-sidebar"; import { PanelBotRow, PanelRoomRow } from "./PanelSidebarRows"; import { commitBotName } from "./sidebar-bot-rename";
+import { usePanelLayout } from "@/lib/panel-layout"; import { usePanelSidebar } from "@/lib/panel-sidebar"; import { PanelActivityRow, PanelBotRow, PanelRoomRow } from "./PanelSidebarRows"; import { commitBotName } from "./sidebar-bot-rename";
 
 import { BotAvatar } from "./Avatar";
 import { BotModelBadge, botTooltip } from "./BotModelBadge"; import { SidebarBotRole } from "./BotRole";
@@ -157,7 +157,7 @@ export const GroupListItem = memo(function GroupListItem({
   onMenu: (menu: { groupId: string; x: number; y: number }) => void;
 }) {
   const dispatch = useStoreDispatch(), bots = useStoreSelector((s) => s.bots, sameDrawnBots), instances = useStoreSelector((s) => s.instances);
-  const advanced = useAdvancedMode(), panel = usePanelLayout();
+  const advanced = useAdvancedMode(), panel = usePanelLayout(true);
   const selected = useStoreSelector((s) => s.activeView === "chat" && s.selectedId === group.id);
   const [threadsOpen, setThreadsOpen] = useSearchDisclosure(`group:${group.id}`, query ?? "", searchMatchesThreads(query ?? "", group.tasks), selected);
   const wasSelected = useRef(selected);
@@ -955,7 +955,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const deletingRoom = deletingRoomId ? state.groups.find((g) => g.id === deletingRoomId) : undefined;
   const [plusOpen, setPlusOpen] = useState(false);
   const plusMotion = useMenuMotion(plusOpen);
-  const advanced = useAdvancedMode(), panel = usePanelSidebar();
+  const advanced = useAdvancedMode(), panel = usePanelSidebar(true);
   const BotRow = panel ? PanelBotRow : BotListItem, RoomRow = panel ? PanelRoomRow : GroupListItem;
   const attentionPinned = useAttentionPinned();
   const inboxSupport = useInboxSupport();
@@ -1227,7 +1227,9 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       data-sidebar
       onClick={(event) => {
         // The phone's list covers the whole screen: choosing the bot that is already open has to dismiss it too.
-        if (phone && open && event.target instanceof Element && !(event.target instanceof HTMLInputElement) && event.target.closest("[data-sidebar-bot-row], [data-sidebar-hero]")) onClose();
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+        if ((phone && open && !(target instanceof HTMLInputElement) && target.closest("[data-sidebar-bot-row], [data-sidebar-hero]")) || (panel && target.closest("[data-sidebar-group-row]"))) onClose();
       }}
       style={{ "--sidebar-width": `${sizing.width}px`, "--sidebar-max": sidePanelOpen ? advanced ? "320px" : "280px" : "calc(100vw - 320px)" } as CSSProperties}
       className={cn(
@@ -1311,7 +1313,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
           />
         </div>
       </div>}
-      {!q && <TeamSideSwitch compact={density === "icons"} listOnly={phone} />}{!q && <SidebarInboxRow icons={density === "icons"} large={!advanced || advDesk} running={attentionHasRunningWork(attention)} onOpened={phone ? onClose : undefined} />}{!q && deskLook && <><SimpleBoardRow /><SimpleAutomationsRow /></>}
+      {!q && panel && <PanelActivityRow icons={density === "icons"} />}{!q && <TeamSideSwitch compact={density === "icons"} listOnly={phone} />}{!q && <SidebarInboxRow icons={density === "icons"} large={!advanced || advDesk} running={attentionHasRunningWork(attention)} onOpened={phone ? onClose : undefined} />}{!q && deskLook && <><SimpleBoardRow /><SimpleAutomationsRow /></>}
       {universalPins && pinnedBots.length > 0 && !simpleDesk && (
         <div
           data-sidebar-universal-pins=""

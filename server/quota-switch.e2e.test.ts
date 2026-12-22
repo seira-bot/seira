@@ -18,7 +18,7 @@ const jsonLines = (path: string): any[] => existsSync(path)
   ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 async function withQuotaFixture(
-  options: { env?: Record<string, string>; otherSignInOnly?: boolean },
+  options: { env?: Record<string, string>; otherSignInOnly?: boolean; claude?: Record<string, string> },
   check: (fixture: {
     api: (method: string, path: string, body?: unknown) => Promise<any>;
     control: (...args: string[]) => Promise<any>;
@@ -39,7 +39,7 @@ async function withQuotaFixture(
     ({ driver: "claudeAgent", displayName, config: { cli: FAKE_CLI }, environment });
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({
     instances: {
-      claude: engine(LIMITED, { FAKE_CLAUDE_MODE: "usage-limit" }),
+      claude: engine(LIMITED, options.claude ?? { FAKE_CLAUDE_MODE: "usage-limit" }),
       ...(options.otherSignInOnly
         ? { backup: engine(OTHER_SIGN_IN, { FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_PROMPTS: backupFile, FAKE_CLAUDE_TOOL_CALLS: "[]" }) }
         : { codex: { driver: "codex", config: { cli: FAKE_CODEX }, environment: { FAKE_CODEX_DUMP: backupFile } } }),
@@ -141,6 +141,44 @@ it("carries the request on with the backup the person chose: the exact message t
     expect(bots.tasks.find((task: any) => task.threadId === threadId)).toMatchObject({ busy: false });
   });
 }, 240_000);
+
+it("carries the request on with the backup when the AI's provider fails before anything ran, and files nothing for it", async () => {
+  await withQuotaFixture({ claude: { FAKE_CLAUDE_MODE: "api-error", FAKE_CLAUDE_API_ERROR_STATUS: "529" } }, async ({ api, control, backupPrompts }) => {
+    const text = "SUMMARISE_THE_OUTAGE_7Q";
+    const { bot, threadId, messages, state } = await meetTheLimit(api, control, text, true, "codex");
+    await expect.poll(async () => (await messages()).findLast((message) => message.role === "bot" && message.kind === "text")?.text, { timeout: 30_000 }).toBe("done from fake codex");
+    const after = await messages();
+    expect(after.filter((message) => message.tool?.name === `notice: continuing on Codex while ${LIMITED} is having problems`)).toHaveLength(1);
+    expect(backupPrompts()).toHaveLength(1);
+    const { task } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Next conversation" });
+    await control("send", "--bot", bot.id, "--task", task.threadId, "--text", "second question");
+    await control("wait", "--bot", bot.id, "--task", task.threadId, "--timeout", "30");
+    const next = (await api("GET", `/api/threads/${task.threadId}/messages?limit=100`)).messages as any[];
+    expect(next.filter((message) => message.tool?.name === `recovery: ${LIMITED} is having problems, so Codex took over.`)).toHaveLength(1);
+    expect(next.filter((message) => message.role === "user")).toHaveLength(1);
+    expect(next.findLast((message) => message.role === "bot" && message.kind === "text")?.text).toBe("done from fake codex");
+    const bots = await state();
+    expect(bots.modelSelection.instanceId).toBe("claude");
+    const { notifications } = await api("GET", "/api/notifications");
+    expect(notifications.filter((entry: any) => ["incident", "turn-failed", "notice"].includes(entry.kind) && entry.botId === bot.id)).toEqual([]);
+    expect(threadId).not.toBe(task.threadId);
+  });
+}, 150_000);
+
+it("moves to another account of the same AI only after the person agreed to the rotation warning", async () => {
+  await withQuotaFixture({ otherSignInOnly: true }, async ({ api, control, backupPrompts }) => {
+    await expect(api("PUT", "/api/config", { accountRotation: { enabled: true } })).rejects.toThrow("Read the account rotation warning");
+    expect((await api("GET", "/api/config")).accountRotation).toEqual({ enabled: false });
+    await api("PUT", "/api/config", { accountRotation: { enabled: true, accepted: 1 } });
+    const text = "ROTATE_THIS_REQUEST_9R";
+    const { bot, messages, state } = await meetTheLimit(api, control, text, true);
+    // Its Chief hears of the limit on that account too, so only this bot's own prompt counts.
+    await expect.poll(() => backupPrompts().map((prompt) => JSON.stringify(prompt)).filter((prompt) => prompt.includes(`workspaces/${bot.id}`) && prompt.includes(text)).length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(async () => (await messages()).findLast((message) => message.role === "bot" && message.kind === "text")?.text, { timeout: 30_000 }).toBe("hello from fake claude");
+    expect((await messages()).filter((message) => message.tool?.name === `notice: continuing on ${OTHER_SIGN_IN} after hitting the usage limit`)).toHaveLength(1);
+    expect((await state()).modelSelection.instanceId).toBe("claude");
+  });
+}, 150_000);
 
 it("never moves to another sign-in of the same AI: it says once that the bot waits, and sends nothing again", async () => {
   await withQuotaFixture({ otherSignInOnly: true }, async ({ api, control, backupPrompts }) => {

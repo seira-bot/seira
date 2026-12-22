@@ -275,6 +275,63 @@ export const ERROR_CODE_BY_KEY = {
   "serverError.file.tooLarge": "SEI-FILE-107",
 } as const satisfies Record<string, ErrorCode>;
 
+/** Every check of `seira doctor --host` (`host.<id>`) and `seira doctor --data` (`data.<id>`) that can fail or warn: its
+ * error code and what it found. The same rules as `ERROR_CODE_BY_KEY`: a code never moves to another check, and the code
+ * of a removed check moves to `RETIRED_ERROR_CODES`. */
+export const ERROR_CODE_BY_CHECK = {
+  "host.platform": { code: "SEI-SYS-402", text: "doctor --host ran on macOS or Windows; it checks the Linux server that will host Seira." },
+  "host.system": { code: "SEI-SYS-403", text: "The server's Linux is not one Seira is tested on (Ubuntu 24.04 or 22.04, or Debian 12)." },
+  "host.arch": { code: "SEI-SYS-404", text: "The processor is not x86_64: Seira's images are built for x86_64 and arm64, and a self-hosted Team server runs on x86_64 only." },
+  "host.user": { code: "SEI-SYS-201", text: "The server runs as root, and Claude Code refuses Full access for a root process." },
+  "host.containers": { code: "SEI-INST-408", text: "Docker or Podman is missing, not running, or out of this user's reach; the bots' box needs one of them." },
+  "host.userns": { code: "SEI-SYS-405", text: "Bot sandbox: the kernel, AppArmor or a kernel setting does not allow unprivileged user namespaces." },
+  "host.seccomp": { code: "SEI-SYS-406", text: "Bot sandbox: the kernel has no seccomp." },
+  "host.cgroup": { code: "SEI-SYS-407", text: "Only cgroup v1 is mounted; the bots' box needs cgroup v2." },
+  "host.disk": { code: "SEI-SYS-408", text: "The disk of the data folder has too little free space (the server needs 10 GB, a Team server 100 GB), or it could not be read." },
+  "host.encryption": { code: "SEI-SYS-409", text: "The data folder is not on an encrypted disk, or the doctor could not tell." },
+  "host.size": { code: "SEI-SYS-410", text: "Too little memory or too few CPUs: the server needs 2 GB, a Team server 4 CPUs and 8 GB." },
+  "host.port": { code: "SEI-NET-401", text: "Another program holds the server's port." },
+  "host.web-ports": { code: "SEI-NET-402", text: "Ports 80 and 443 are in use; serving on your own domain (--domain) needs them." },
+  "host.clock": { code: "SEI-SYS-411", text: "The clock is off network time or not kept synchronised; signed requests allow 300 seconds." },
+  "host.connector": { code: "SEI-INST-201", text: "A check of the Seira connector on this server fails or warns." },
+  "data.data-format": { code: "SEI-FILE-403", text: "The data was written by a newer Seira, or data-format.json cannot be read." },
+  "data.lease": { code: "SEI-FILE-404", text: "The data folder's lease was left by a process that stopped, names another machine, or cannot be read." },
+  "data.folders": { code: "SEI-FILE-405", text: "The data folder or a folder in it is missing, is a file, or this user cannot write to it." },
+  "data.registry": { code: "SEI-FILE-406", text: "bots.json or groups.json is damaged, or this user cannot read it." },
+  "data.temp-files": { code: "SEI-FILE-407", text: "Temp files are left from saves that did not finish." },
+  "data.engine-runs": { code: "SEI-FILE-408", text: "Engine-run records are left without the server that started them." },
+  "data.messages-db": { code: "SEI-FILE-409", text: "messages.db is damaged, could not be checked, or has a large write-ahead log." },
+  "data.secret-modes": { code: "SEI-FILE-410", text: "Other users can read private files in the data folder." },
+  "data.settings-file": { code: "SEI-FILE-411", text: "config.json cannot be read or understood." },
+} as const satisfies Record<string, { code: ErrorCode; text: string }>;
+
+export type DoctorCheckKey = keyof typeof ERROR_CODE_BY_CHECK;
+
+/** Engine and provider failures that end a turn: the chat's failed-turn row shows the code after its sentence. Keyed by
+ * `engine.<EngineFailureKind>` (server/drivers/engine-errors.ts) and `provider.<ProviderErrorCode>` (server/contracts.ts),
+ * with the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
+export const ERROR_CODE_BY_FAILURE = {
+  "engine.credits": { code: "SEI-ENG-208", text: "The AI provider's account is out of credits. Add credits with the provider, then run it again." },
+  "engine.usage_limit": { code: "SEI-ENG-303", text: "This AI account has reached its usage limit. Wait for it to reset, or switch this bot to another AI." },
+  "engine.rate_limit": { code: "SEI-ENG-304", text: "The AI provider hit a rate limit. Wait a minute, then run it again." },
+  "engine.overloaded": { code: "SEI-ENG-305", text: "The AI provider is overloaded right now. This is usually temporary, so try again in a few minutes." },
+  "engine.server": { code: "SEI-ENG-306", text: "The AI provider had a temporary server problem. Try again in a few minutes." },
+  "engine.refused": { code: "SEI-ENG-307", text: "The AI provider stopped with an error, and the row quotes its reason." },
+  "engine.tool_schema": { code: "SEI-ENG-209", text: "The AI provider refused the turn because the input schema of one of this bot's tools is too large or in a form it does not accept, so nothing ran. Turn off the MCP server or app that tool comes from for this bot, or switch the bot to another AI." },
+  "engine.tool_count": { code: "SEI-ENG-210", text: "The AI provider refused the turn because this model takes fewer tools than this bot offers, so nothing ran. Turn off some of this bot's apps or MCP servers, or switch the bot to another model." },
+  "engine.model_no_route": { code: "SEI-ENG-211", text: "The engine can't use this bot's model here, so choose another model for this bot." },
+  "engine.history_rejected": { code: "SEI-ENG-114", text: "The AI provider refused the history of this thread, so running it again with the same history fails the same way. A new thread starts without that history." },
+  "provider.missing_cli": { code: "SEI-ENG-212", text: "The engine's program is not installed on the server. Install the engine, then run it again." },
+  "provider.invalid_credentials": { code: "SEI-ENG-213", text: "The engine refused the signed-in account or its key. Sign in to the engine again, or enter a working key." },
+  "provider.inactive_subscription": { code: "SEI-ENG-214", text: "The engine's account has no active subscription or plan for this. Check the plan with the provider." },
+  "provider.insufficient_funds": { code: "SEI-ENG-215", text: "The engine's account has no credit left for a pay-as-you-go model. Add credits with the provider, or choose a model the plan includes." },
+  "provider.quota_or_region_restriction": { code: "SEI-ENG-216", text: "The engine's account reached a quota, or the provider does not serve this region. Check the account's plan and limits with the provider." },
+  "provider.upstream_outage": { code: "SEI-ENG-308", text: "The AI provider behind the engine is not answering. Wait, check its status page, and try again." },
+  "provider.model_catalog_outage": { code: "SEI-ENG-309", text: "The engine could not load its list of models from the provider. Wait, then try again." },
+} as const satisfies Record<`${"engine" | "provider"}.${string}`, { code: ErrorCode; text: string }>;
+
+export type ErrorFailureKey = keyof typeof ERROR_CODE_BY_FAILURE;
+
 /** Codes that Seira no longer sends. They stay documented so that an old report can still be read. */
 export const RETIRED_ERROR_CODES: Readonly<Record<ErrorCode, string>> = {};
 

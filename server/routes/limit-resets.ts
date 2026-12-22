@@ -4,11 +4,12 @@
 //   POST /api/limit-resets/continue     {botId, threadId}: the stopped turn's "Continue when your limit resets"
 //   POST /api/limit-resets/after-reset  {routineId, engine}: move only that automation's next run past the reset
 //   POST /api/limit-resets/release      {engine}: "Try again now", end the engine's limit hold at once
-import { AFTER_RESET_MS, type LimitResetSchedule } from "../../shared/limit-reset.ts";
+import { AFTER_RESET_MS } from "../../shared/limit-reset.ts";
+import { limitContinuation, waitingContinuation } from "../limit-continuations.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { LimitResetClock } from "../limit-resets.ts";
 import type { RoutineRequestService } from "../routine-requests.ts";
-import type { Routine, RoutineManager } from "../routines.ts";
+import type { RoutineManager } from "../routines.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { publicErrorText } from "../public-error.ts";
 
@@ -24,20 +25,6 @@ export interface LimitResetRouteDeps {
   engineName(engine: string): string;
   /** The automation the button made, for whoever's it is (a Cloud home's authors). */
   created?(routineId: string, auth: RequestAuth): void;
-}
-
-const MAX_TITLE = 60;
-
-/** What the continuation is told: the previous turn stopped on the limit, so it picks up from there without redoing work. */
-export function continueInstructions(title: string, engine: string): string {
-  return `Continue the conversation “${title}” where it stopped. Your previous turn here was cut off because ${engine}'s usage limit ` +
-    "was reached before you finished. Read the conversation, pick up exactly where you left off and finish the work; do not redo " +
-    "what is already done. Then say in a sentence or two what you finished.";
-}
-
-function waitingIn(routines: readonly Routine[], botId: string, threadId: string): Routine | undefined {
-  return routines.find((routine) => routine.enabled && routine.botId === botId && routine.sourceThreadId === threadId &&
-    routine.schedule.type === "limit_reset" && routine.schedule.repeat === "once");
 }
 
 const text = (value: unknown, max: number) => typeof value === "string" && value.trim() && value.length <= max ? value.trim() : null;
@@ -66,16 +53,12 @@ export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler 
       if (!botId || !threadId) return json(res, 400, { error: "botId and threadId are required" });
       const title = deps.threadTitle(botId, threadId);
       if (title === null) return json(res, 404, { error: "no such conversation" });
-      const existing = waitingIn(deps.routines.listRoutines(), botId, threadId);
+      const existing = waitingContinuation(deps.routines.listRoutines(), { botId, threadId });
       if (existing) return json(res, 200, { routine: existing });
       const engine = deps.threadEngine(botId, threadId);
       if (!engine) return json(res, 409, { error: "This conversation has no engine to wait for." });
-      const short = title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1).trimEnd()}…` : title;
-      const schedule: Omit<LimitResetSchedule, "at"> = { type: "limit_reset", engine, repeat: "once" };
       try {
-        const submitted = await deps.requests.submit({ botId, threadId, proposal: { action: "create", routine: {
-          name: `Continue “${short}”`.slice(0, 80), instructions: continueInstructions(short, deps.engineName(engine)), schedule,
-        } } });
+        const submitted = await deps.requests.submit({ botId, threadId, proposal: { action: "create", routine: limitContinuation(title, { id: engine, name: deps.engineName(engine) }) } });
         const routineId = submitted.result?.resultId;
         const routine = routineId ? deps.routines.listRoutines().find((candidate) => candidate.id === routineId) : undefined;
         if (routine) deps.created?.(routine.id, auth);
