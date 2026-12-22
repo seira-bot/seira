@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { PublishedApp, PublishedAppDeleteRefusal, PublishedAppsList } from "../../../shared/published-apps";
+import type { DraftPage, PublishedApp, PublishedAppDeleteRefusal, PublishedAppsList } from "../../../shared/published-apps";
 import type { WhiteboardSummary } from "../../../shared/whiteboard";
 import { openExternalLink } from "@/lib/app-links";
+import { landOnSearchHit } from "@/lib/focus-message";
+import { useShowThreads } from "@/lib/thread-preferences";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { showAppBesideChat } from "@/lib/page-open";
@@ -12,7 +14,7 @@ import { api, ApiError } from "@/state/api";
 import { useStore, type AppState } from "@/state/store";
 import { SeiraCharacter } from "../seira-character";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "../ToolPageShell";
-import { chatForThread, DraftBoardCard } from "./DraftBoardCard";
+import { chatForThread, DraftBoardCard, DraftPageCard } from "./DraftBoardCard";
 import { PublishedAppCard, type DeleteProblem } from "./PublishedAppCard";
 
 const DELETE_PROBLEMS: Record<PublishedAppDeleteRefusal, LocaleKey> = {
@@ -30,6 +32,17 @@ export function chatFor(app: PublishedApp, state: Pick<AppState, "bots" | "group
   return room ? { type: "select", id: room.id } : bot ? { type: "select", id: bot.id } : null;
 }
 
+type DraftKind = "all" | "whiteboards" | "apps";
+type Draft = { kind: "whiteboard"; at: number; board: WhiteboardSummary } | { kind: "app"; at: number; page: DraftPage };
+
+/** Whiteboards and pages from chats as one list, the latest change first. */
+export function draftList(boards: readonly WhiteboardSummary[], pages: readonly DraftPage[]): Draft[] {
+  return [
+    ...boards.map((board): Draft => ({ kind: "whiteboard", at: board.updatedAt, board })),
+    ...pages.map((page): Draft => ({ kind: "app", at: page.at, page })),
+  ].sort((a, b) => b.at - a.at);
+}
+
 /** Everything the person's bots put online, as cards. */
 export function PublishedAppsPage() {
   const { state, dispatch } = useStore();
@@ -37,6 +50,9 @@ export function PublishedAppsPage() {
   const [included, setIncluded] = useState<PublishedAppsList["included"]>();
   const [failed, setFailed] = useState(false);
   const [boards, setBoards] = useState<WhiteboardSummary[]>([]);
+  const [pages, setPages] = useState<DraftPage[]>([]);
+  const [shown, setShown] = useState<DraftKind>("all");
+  const showThreads = useShowThreads();
   const back = useRef<HTMLButtonElement>(null);
   const loading = useRef<AbortController | null>(null);
 
@@ -61,6 +77,8 @@ export function PublishedAppsPage() {
     const controller = new AbortController();
     api<{ whiteboards: WhiteboardSummary[] }>("/api/whiteboards?recent=1", { signal: controller.signal })
       .then((list) => { if (!controller.signal.aborted) setBoards(list.whiteboards); }, () => undefined);
+    api<{ pages: DraftPage[] }>("/api/draft-pages", { signal: controller.signal })
+      .then((list) => { if (!controller.signal.aborted) setPages(list.pages); }, () => undefined);
     return () => controller.abort();
   }, []);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
@@ -81,6 +99,15 @@ export function PublishedAppsPage() {
     dispatch(chat.action);
     openWhiteboard(board.threadId, { boardId: board.id });
   };
+  const showPage = (page: DraftPage) => {
+    const hit = { ...page, role: "bot", kind: "app", snippet: "", matchStart: 0, matchLength: 0, onActivePath: true };
+    void landOnSearchHit(hit, state, dispatch, showThreads).catch(() => dispatch({ type: "error", message: t("chat.conversationGone") }));
+  };
+  const drafts = draftList(boards, pages);
+  // The kinds can be picked only while both are listed; otherwise every draft shows.
+  const mixed = boards.length > 0 && pages.length > 0;
+  const filter: DraftKind = mixed ? shown : "all";
+  const listed = drafts.filter((draft) => filter === "all" || (filter === "whiteboards" ? draft.kind === "whiteboard" : draft.kind === "app"));
   const remove = async (app: PublishedApp): Promise<DeleteProblem | null> => {
     try {
       await api("/api/published-apps/delete", { method: "POST", body: JSON.stringify({ id: app.id }) });
@@ -108,7 +135,7 @@ export function PublishedAppsPage() {
               <p className="text-[14px] text-ink-secondary">{t("publishedApps.loadFailed")}</p>
               <button type="button" className="ui-button mt-4" onClick={() => void load()}>{t("common.tryAgain")}</button>
             </section>
-          ) : apps && apps.length === 0 && boards.length === 0 ? (
+          ) : apps && apps.length === 0 && drafts.length === 0 ? (
             <section aria-label={t("publishedApps.empty.title")} className="px-6 py-16 text-center">
               <SeiraCharacter state="sleep" size={96} className="mx-auto mb-2" />
               <h2 className="text-[17px] font-semibold text-ink">{t("publishedApps.empty.title")}</h2>
@@ -122,12 +149,29 @@ export function PublishedAppsPage() {
               ))}
             </ul>
           ) : null}
-          {apps && boards.length > 0 && (
-            <section aria-labelledby="estates-drafts" data-estates-drafts={boards.length} className={apps.length > 0 ? "mt-8" : ""}>
+          {apps && drafts.length > 0 && (
+            <section aria-labelledby="estates-drafts" data-estates-drafts={drafts.length} className={apps.length > 0 ? "mt-8" : ""}>
               <h2 id="estates-drafts" className="text-[15px] font-semibold text-ink">{t("publishedApps.drafts.title")}</h2>
               <p className="mt-1 mb-3 text-[13px] leading-relaxed text-ink-secondary">{t("publishedApps.drafts.body")}</p>
+              {mixed && (
+                <div role="group" aria-label={t("publishedApps.drafts.filterLabel")} className="mb-3 flex flex-wrap gap-1.5">
+                  {([["all", "publishedApps.drafts.filter.all", drafts.length], ["whiteboards", "publishedApps.drafts.filter.whiteboards", boards.length],
+                    ["apps", "publishedApps.drafts.filter.apps", pages.length]] as const).map(([kind, label, count]) => (
+                    <button key={kind} type="button" data-draft-filter={kind} aria-pressed={filter === kind} onClick={() => setShown(kind)}
+                      className={`rounded-full px-3 py-1 text-[13px] transition-colors ${filter === kind ? "bg-ink text-panel" : "bg-raised/70 text-ink-secondary hover:text-ink"}`}>
+                      {t(label, { count })}
+                    </button>
+                  ))}
+                </div>
+              )}
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-4">
-                {boards.map((board) => {
+                {listed.map((draft) => {
+                  if (draft.kind === "app") {
+                    const { page } = draft;
+                    const here = page.botId ? state.bots.some((bot) => bot.id === page.botId) : state.groups.some((room) => room.id === page.groupId);
+                    return <DraftPageCard key={`app:${page.threadId}:${page.messageId}`} page={page} onShow={here ? () => showPage(page) : undefined} />;
+                  }
+                  const { board } = draft;
                   const chat = chatForThread(board.threadId, state);
                   return <DraftBoardCard key={board.id} board={board} place={chat?.name} onOpen={chat ? () => openBoard(board) : undefined} />;
                 })}

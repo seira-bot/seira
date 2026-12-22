@@ -2,6 +2,7 @@ import { userError } from "../user-errors.ts";
 import { basename, join } from "node:path";
 
 import type { BotsResponse, SearchResponse, WireBot, WireGroup } from "../../shared/wire.ts";
+import type { DraftPage } from "../../shared/published-apps.ts";
 import { NO_SUCH_BOT } from "../../shared/bot-read.ts";
 import {
   ATTACHMENTS_DIR, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
@@ -15,6 +16,7 @@ import { speakerOf, type PersonName } from "../replies.ts";
 import type { Coordinator } from "../coordinator.ts";
 import type { WorkspaceAccess } from "../enterprise.ts";
 import type { GroupUsageReader } from "../group-thread-usage.ts";
+import { recentAppPages } from "../app-pages-db.ts";
 import { readMessage, searchMessagesAsync } from "../message-db.ts";
 import { cappedMediaRange, MessageMediaLinks, STREAMABLE_MEDIA_MIMES } from "../message-media-links.ts";
 import {
@@ -30,6 +32,9 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 import { PublicError } from "../public-error.ts";
 
 const UPLOADED_NAME = /^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/;
+/** Pages read for the Estates drafts list, and how many of the newest this person can see are sent. */
+const DRAFT_PAGES_READ = 2_000;
+const DRAFT_PAGES_SENT = 200;
 
 export type MessagePage = { messages: Array<Message | Record<string, unknown>>; hasMore?: boolean; activeLeafId: string | null };
 
@@ -496,6 +501,27 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       }
       res.writeHead(200, { ...headers, "content-length": String(size) });
       return res.end(attachment.bytes);
+    }
+
+    if (method === "GET" && path === "/api/draft-pages") {
+      // Read past pages this person can't see or that left the conversation's current path, then send the newest.
+      const trashed = store.trashedThreadIds();
+      const activePaths = new Map<string, Set<string>>();
+      const onActivePath = (threadId: string, messageId: string) => {
+        let ids = activePaths.get(threadId);
+        if (!ids) activePaths.set(threadId, (ids = new Set(store.activePath(threadId).map((message) => message.id))));
+        return ids.has(messageId);
+      };
+      const pages: DraftPage[] = [];
+      for (const row of recentAppPages(DRAFT_PAGES_READ)) {
+        if (pages.length >= DRAFT_PAGES_SENT) break;
+        if (trashed.has(row.threadId) || !visible.thread(row.threadId)) continue;
+        const bot = store.botByThread(row.threadId, true);
+        const group = bot ? undefined : store.groupByThread(row.threadId, true);
+        if ((!bot && !group) || !onActivePath(row.threadId, row.messageId)) continue;
+        pages.push({ ...row, ...(bot ? { botId: bot.id, name: bot.name } : { groupId: group!.id, name: group!.name }) });
+      }
+      return json(res, 200, { pages });
     }
 
     if (method === "GET" && path === "/api/search") {
