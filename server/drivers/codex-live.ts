@@ -51,8 +51,8 @@ export interface CodexLiveDeps {
   env(): Record<string, string | undefined>;
   /** Output of `--version`, or null when unknown. */
   version(): Promise<string | null>;
-  /** Approval settings of the chat path for a mode. `effectiveConfig` is set for the custom mode. */
-  approvalParams(mode: ApprovalMode, effectiveConfig: unknown): LiveCodexApprovalParams;
+  /** Approval settings of the chat path for a mode, for the process that runs it. `effectiveConfig` is set for the custom mode. */
+  approvalParams(mode: ApprovalMode, effectiveConfig: unknown, child: LiveCodexChild): LiveCodexApprovalParams;
   /** True when an error means the app-server rejects the named permission profile. */
   permissionProfileUnsupported(error: unknown): boolean;
   /** Return the params with the sandbox the app-server resolved. Throw when it is missing or differs. */
@@ -359,7 +359,7 @@ export function codexLiveVoice(deps: CodexLiveDeps): CodexLiveVoice {
       }
       if (input.guestConfined && !codexGuestConfigClosed(effectiveConfig, new Set())) throw new EngineLiveVoiceError("failed");
       endPhase("thread");
-      let params = deps.approvalParams(input.approvalMode, effectiveConfig);
+      let params = deps.approvalParams(input.approvalMode, effectiveConfig, child);
       const selection = decodeCodexSelection(input.model);
       const startThread = () => request("thread/start", {
         cwd: input.cwd,

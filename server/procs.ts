@@ -398,6 +398,14 @@ export function hostStdio(stdio: SpawnOptions["stdio"], envFd: number): NonNulla
   return [...base, envFd] as NonNullable<SpawnOptions["stdio"]>;
 }
 
+const boxedChildren = new WeakSet<ChildProcess>();
+
+/** Whether this process was started in the bot box. Security: ask this, not the bot's settings, before giving up another
+ * protection because of the box: the settings can change between the start and the question. */
+export function runsInBotBox(child: ChildProcess): boolean {
+  return boxedChildren.has(child);
+}
+
 export function spawnCli(
   cli: string,
   args: string[],
@@ -463,6 +471,7 @@ export function spawnCli(
     const spawnedAt = Date.now();
     child.once("exit", (code) => { if (code !== null && code !== 0 && Date.now() - spawnedAt < FAST_EXIT_MS) memoryFence.recheck(); });
   }
+  if (boxed) boxedChildren.add(child);
   rememberLiveSpawn(child, [resolved.command, ...resolved.args]);
   // Node reports most refused spawns (EAGAIN, EMFILE, ENOENT) on the child, a tick later, with no pid.
   child.once("error", (error: NodeJS.ErrnoException) => { if (!child.pid) refused(error.code); });

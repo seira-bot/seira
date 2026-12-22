@@ -26,7 +26,7 @@ import { serverVersion } from "../environment.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { chatgptPlanCodexArgs, PLAN_TOKEN_BRIDGE_ENV, planTokenRenewal, startPlanTokenBridge, type PlanTokenBridge } from "./codex-plan-token.ts";
 export { chatgptPlanCodexArgs } from "./codex-plan-token.ts";
-import { type BoxSpawnOptions, captureCliTree, describeSpawnFailure, killCliTree, spawnCli, waitForExit } from "../procs.ts";
+import { type BoxSpawnOptions, captureCliTree, describeSpawnFailure, killCliTree, runsInBotBox, spawnCli, waitForExit } from "../procs.ts";
 import { cliVersionProbe } from "../cli-version-probe.ts";
 import { codexLiveVoice } from "./codex-live.ts";
 import { codexLaunch, codexLaunchesStarting, codexLaunchSlot, codexRpcTimeoutMs, keepStopping, RELAUNCH_EXIT_WAIT_MS, spawnHoldingSlot, tryCodexLaunchSlot } from "./codex-process.ts";
@@ -1281,7 +1281,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // Omitting these on a resumed thread would keep the previous named mode.
           approvalParams = customApprovalParams(effectiveConfig);
         } else {
-          approvalParams = namedApprovalParams(approvalMode, turn.folders);
+          approvalParams = namedApprovalParams(approvalMode, turn.folders, runsInBotBox(child));
         }
         // Codex's `never` means "do not ask to escalate", not "grant every requested permission":
         // only Full may synthesize approvals.
@@ -1446,7 +1446,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const probe = await readCliVersion(childEnv());
       return "version" in probe ? probe.version : null;
     },
-    approvalParams: (mode, effectiveConfig) => mode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(mode),
+    approvalParams: (mode, effectiveConfig, child) => mode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(mode, undefined, runsInBotBox(child)),
     permissionProfileUnsupported,
     withResolvedSandbox,
     spawn: (args, options) => spawnCli(...codexLaunch(config.cli, args), { ...options, stdio: ["pipe", "pipe", "pipe"], ...boxOptions(boxedCodexHome(options.env)) }, "bot"),

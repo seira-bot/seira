@@ -11,9 +11,18 @@ export interface CodexApprovalParams {
 }
 
 /** Codex persists these on its native thread, so they are explicit on start, resume and every turn.
- * Codex has no narrower "edits only" sandbox, so a stray Edits value asks. */
-export function namedApprovalParams(mode: Exclude<ApprovalMode, "custom">, folders?: TurnFolders): CodexApprovalParams {
-  if (mode === "full" && folders?.limited) {
+ * Codex has no narrower "edits only" sandbox, so a stray Edits value asks.
+ *
+ * `boxed`: the process runs in the bot box, whose seccomp filter refuses the mounts Codex's own Linux sandbox needs, so
+ * every command would fail in it (codex-cli 0.179.0). The box then stands in for that sandbox. Security: only for a
+ * process that does run in the box. With no sandbox `on-request` runs every command without asking, so Ask and Approve
+ * for me use `untrusted`, which asks before each one. */
+export function namedApprovalParams(mode: Exclude<ApprovalMode, "custom">, folders?: TurnFolders, boxed = false): CodexApprovalParams {
+  if (boxed && mode !== "full") {
+    const asks = { approvalPolicy: "untrusted", approvalsReviewer: mode === "auto" ? "auto_review" : "user" };
+    return { thread: { ...asks, sandbox: "danger-full-access" }, turn: { ...asks, sandboxPolicy: { type: "dangerFullAccess" } } };
+  }
+  if (mode === "full" && folders?.limited && !boxed) {
     return {
       thread: { approvalPolicy: "never", approvalsReviewer: "user", sandbox: "workspace-write" },
       turn: { approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "workspaceWrite", networkAccess: true } },

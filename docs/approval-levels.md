@@ -356,7 +356,7 @@ multi-question card renders its structured form on current apps instead.
 
 | Provider | Ask | Auto-accept edits | Auto | Full access |
 | --- | --- | --- | --- | --- |
-| Codex | `on-request` approvals, `workspace-write` sandbox, you review | not offered (Ask already writes in the workspace) | same sandbox, native `auto_review` reviewer | `never` approvals, `danger-full-access` sandbox |
+| Codex | `on-request` approvals, `workspace-write` sandbox, you review | not offered (Ask already writes in the workspace) | same sandbox, native `auto_review` reviewer | `never` approvals, `danger-full-access` sandbox. In the bot box, Ask and Auto use `untrusted` approvals and no sandbox of Codex's own ([bot-box.md](bot-box.md#codex-in-the-box)) |
 | Claude | Native `default` | Native `acceptEdits` | Native `auto` | Native `bypassPermissions` |
 | Cursor | Native default | not offered | Native `--auto-review` | Native `--force` |
 | Antigravity | Not run: the turn stops before the prompt | Not run: the turn stops before the prompt | Legacy `auto` behaves as Ask; UI Auto selects Full access | Most permissive session mode (`yolo`, else `auto`) plus automatic approval of remaining tool-permission requests; shown as Auto |

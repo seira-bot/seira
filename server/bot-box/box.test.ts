@@ -10,7 +10,7 @@ import { boxUploadsDir, under, visibleInBox } from "./plan.ts";
 import { homeProgramsDistrusted, serverMayRunFrom, serverPath } from "./program-trust.ts";
 import { DENIED_SYSCALLS, seccompBytes } from "./seccomp.ts";
 import { engineInstallRoots, npmEnginesPrefix } from "../engine-roots.ts";
-import { spawnCli } from "../procs.ts";
+import { runsInBotBox, spawnCli } from "../procs.ts";
 import { waitForExit } from "../procs.ts";
 
 const bridge = { socat: "/usr/bin/socat", bridgeScript: "/app/dist-server/bot-box/box-bridge.js", node: "/usr/local/bin/node" };
@@ -418,6 +418,7 @@ describe("spawnCli goes through the box", () => {
       let out = "";
       child.stdout.on("data", (chunk) => { out += chunk; });
       await waitForExit(child, 10_000);
+      expect(runsInBotBox(child), "the process says where it runs").toBe(existsSync(record));
       return { out: out.trim(), boxed: existsSync(record), argv: existsSync(record) ? readFileSync(record, "utf8") : "" };
     };
     const boxed = await run("bot");

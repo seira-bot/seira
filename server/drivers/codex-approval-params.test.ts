@@ -43,3 +43,21 @@ describe("a limited full turn", () => {
     expect((withFolderGrants(resolved, { limited: true, grants: [] }, "/work").turn.sandboxPolicy as any).networkAccess).toBe(true);
   });
 });
+
+describe("a turn in the bot box", () => {
+  it("leaves Codex's own sandbox off, and asks before every command unless the bot has Full access", () => {
+    for (const [mode, reviewer] of [["ask", "user"], ["edits", "user"], ["auto", "auto_review"]] as const) {
+      for (const folders of [undefined, { limited: true, grants }]) {
+        const params = namedApprovalParams(mode, folders, true);
+        expect(params.thread, mode).toEqual({ approvalPolicy: "untrusted", approvalsReviewer: reviewer, sandbox: "danger-full-access" });
+        expect(withFolderGrants(params, folders, "/work").turn, mode).toEqual({ approvalPolicy: "untrusted", approvalsReviewer: reviewer, sandboxPolicy: { type: "dangerFullAccess" } });
+      }
+    }
+    expect(namedApprovalParams("full", { limited: true, grants }, true)).toEqual(namedApprovalParams("full"));
+  });
+
+  it("changes nothing for a turn outside the box", () => {
+    for (const mode of ["ask", "auto", "full"] as const) expect(namedApprovalParams(mode, { limited: true, grants }, false)).toEqual(namedApprovalParams(mode, { limited: true, grants }));
+    expect(namedApprovalParams("ask", undefined, false).turn).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
+  });
+});

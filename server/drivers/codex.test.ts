@@ -1095,6 +1095,24 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(policy.writableRoots).toEqual([folders.grants[1].path]);
     });
 
+    it("goes by the process it started: in the bot box Ask asks before every command with Codex's own sandbox off, else nothing changes", async () => {
+      const turnStart = async (boxed: boolean, approvalMode: "ask" | "full") => {
+        const inBox = vi.spyOn(procs, "runsInBotBox").mockReturnValue(boxed);
+        await create({ mode: "resume" });
+        const dump = join(scratch, `boxed-${boxed}-${approvalMode}.json`);
+        process.env.FAKE_CODEX_DUMP = dump;
+        await instance.adapter.sendTurn({ threadId: "t-boxed", text: "continue", approvalMode, folders });
+        await recorder.until((event) => event.type === "turn.completed");
+        inBox.mockRestore();
+        const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params: Record<string, any> }>;
+        return calls.find((call) => call.method === "turn/start")!.params;
+      };
+      expect(await turnStart(true, "ask")).toMatchObject({ approvalPolicy: "untrusted", sandboxPolicy: { type: "dangerFullAccess" } });
+      expect(await turnStart(true, "full")).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+      expect(await turnStart(false, "ask")).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
+      expect(await turnStart(false, "full")).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite" } });
+    });
+
     it("leaves full access as it was when the turn is not limited", async () => {
       expect(await turnPolicy("full", { folders: { ...folders, limited: false } })).toEqual({ type: "dangerFullAccess" });
       expect(await turnPolicy("full", {})).toEqual({ type: "dangerFullAccess" });

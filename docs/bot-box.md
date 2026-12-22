@@ -45,11 +45,27 @@ With **Only chosen folders** on, `HOME` is an empty private folder (`tmpfs`). Th
 - the working folder, the bot's own folder and the chosen folders;
 - for a Codex turn on the person's own sign-in or a ChatGPT plan, the one Codex home in the data folder that Seira made
   for that instance, read-write (`BoxRequest.codexHome`). Its links lead to `~/.codex`. Seira names this folder itself,
-  and a custom MCP server's `CODEX_HOME` never reaches Codex's own environment. Other instances' homes stay hidden.
+  and a custom MCP server's `CODEX_HOME` never reaches Codex's own environment. Other instances' homes stay
+  hidden, except as listed [below](#what-it-does-not-do-yet).
 
 Each entry is checked with `lstat` and its real path. A symbolic link that leaves `HOME` is not put back. An environment
 path inside `HOME`, or one that holds `HOME`, is dropped. The command line of an MCP server that someone configured
 gives a limited box no path its folders do not give. A change of a bot's folders gives it a new box on its next turn.
+
+## Codex in the box
+
+Codex starts bubblewrap for each command in its `workspace-write` and `read-only` sandboxes. The box's seccomp filter
+refuses the mounts that needs, so each command would fail. For a process that runs in the box, Seira turns Codex's own
+sandbox off, and the box is the sandbox:
+
+| Level | Codex settings in the box |
+|---|---|
+| Ask, Approve for me | `untrusted` approvals: Codex asks, or its reviewer checks, before every command, also one that only reads |
+| Full access | `never` approvals. The box alone limits files and network, also with **Only chosen folders** |
+| Custom | Your own settings, unchanged. Commands fail when they choose `workspace-write` or `read-only`; pick another level |
+
+The decision follows the process Seira started, not the bot's setting. Outside the box nothing changes. With Full
+access in the box, a command can also write the engines' sign-in folders and the bot's own folder.
 
 ## The two gates
 
@@ -147,6 +163,8 @@ On a Linux computer (scope `limited`) these stay open:
   the box. An engine home per bot closes this; it is not built.
 - **Codex chats.** All bots on one Codex instance share its Codex home, so a limited bot can read and change the Codex
   chats of the other bots on that instance. A home per bot closes this too.
+- **A data folder outside `HOME`.** An environment path below it, other than one a custom MCP server names in
+  `CODEX_HOME`, is still bound read-write, so it can show another instance's folder.
 - **The bots' browser** runs outside the box. It does not read local files, except uploads.
 - **Turns with no tools**, such as keep-warm pings and compaction, run outside the box.
 - **A fake-IP proxy** (a TUN proxy that answers every name with an address in `198.18.0.0/15`) hides the real
