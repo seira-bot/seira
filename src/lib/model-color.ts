@@ -1,3 +1,4 @@
+import { withoutModelNamespace } from "../../shared/model-namespace";
 import type { ProviderIconPreset } from "../../shared/provider-icon";
 import { contrastRatio, fromOklch, toOklch } from "./color-contrast";
 
@@ -64,11 +65,6 @@ const DRIVER_FAMILIES: ReadonlyArray<readonly [RegExp, string]> = [
   [/greenference/i, "greenference"],
 ];
 
-const GATEWAY = /^(?:opencode-go|opencode|zen|openrouter|vercel|groq|fireworks(?:-ai)?|together(?:_ai)?|deepinfra|cerebras|togetherai|ollama|lmstudio|local)\//;
-
-/** Provider namespaces an aggregator or a model id can carry, stripped before hashing so one model keeps one tone. */
-const PROVIDER_NAMESPACE = /^(?:anthropic|openai|google|meta-llama|meta|mistralai|deepseek|qwen|moonshotai|moonshot|x-ai|xai|z-ai|zhipu|minimax|cohere|perplexity|amazon|nvidia|nousresearch|microsoft|cursor|factory)\//;
-
 /** The model id inside a usage group key (`model:<driver>/<model>`), or the key itself. */
 export function modelIdOf(groupKey: string): string {
   if (!groupKey.startsWith("model:")) return groupKey;
@@ -87,10 +83,7 @@ function driverOf(groupKey: string): string | undefined {
 
 /** The model name without the gateway prefix, a provider namespace or the free/beta marker, so one model keeps one tone. */
 function coreModelId(model: string): string {
-  let id = model.trim().toLowerCase();
-  if (GATEWAY.test(id)) id = id.replace(GATEWAY, "");
-  while (PROVIDER_NAMESPACE.test(id)) id = id.replace(PROVIDER_NAMESPACE, "");
-  return id.replace(/(?::|-)(?:free|beta|preview|latest)$/, "");
+  return withoutModelNamespace(model.trim().toLowerCase()).replace(/(?::|-)(?:free|beta|preview|latest)$/, "");
 }
 
 /** The provider family a model belongs to, by its model id or its driver; unknown models use the neutral family. */
