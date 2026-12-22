@@ -54,7 +54,7 @@ linuxBox("the box plan", () => {
     expect(visibleInBox(plan, "/tmp/seira-system-y/prompt.txt")).toBe("ro");
     expect(visibleInBox(plan, "/app/dist-server/index.js")).toBe("ro");
     expect(visibleInBox(plan, "/usr/local/bin/claude")).toBe("ro");
-    for (const hidden of ["messages.db", "config.json", "logins.json", "providers/x", "tools/y", "box/egress.sock",
+    for (const hidden of ["messages.db", "config.json", "estate-connection.json", "logins.json", "providers/x", "tools/y", "box/egress.sock",
       "workspaces/bot-b/MEMORY.md", "task-workspaces/bot-b/thread-9/notes.md", "task-workspaces/bot-a/thread-2/notes.md",
       "bots/bot-b/SOUL.md", "bots/bot-a/other.json"]) {
       expect(visibleInBox(plan, join(dataDir, hidden)), hidden).toBe("none");
