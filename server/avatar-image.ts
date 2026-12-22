@@ -3,7 +3,7 @@ import { z } from "zod";
 import { IMAGE_MAX_PER_TURN_DEFAULT } from "../shared/image-generation.ts";
 import { codexImageLogin } from "./codex-image-login.ts";
 import {
-  customImageUrl, generateImage, IMAGE_GENERATION_TIMEOUT_MS, imageGenerationReady, imageSlotConfigured, imageSlots,
+  customImageUrl, generateImage, IMAGE_GENERATION_TIMEOUT_MS, imageGenerationReady, imageProviderKey, imageSlotConfigured, imageSlots,
   type GeneratedImage, type ImageCredentials, type ImageSlot,
 } from "./image-generation.ts";
 import type { BotRecord } from "./store.ts";
@@ -45,6 +45,7 @@ export function avatarImageStatus(cfg: ImageCredentials) {
     customKeyConfigured: Boolean(cfg.imageGen?.customApiKey?.trim()),
     geminiConfigured: Boolean(cfg.imageGen?.geminiKey?.trim()),
     openrouterConfigured: Boolean(cfg.openrouter?.key?.trim()),
+    elevenlabsConfigured: Boolean(imageProviderKey(cfg, "elevenlabs")),
   };
 }
 

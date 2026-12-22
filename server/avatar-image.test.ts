@@ -126,7 +126,7 @@ describe("avatar image generation", () => {
       provider: "openai", configured: false, model: "gpt-image-2", customUrl: "", customModel: "",
       primary: { provider: "openai", model: "gpt-image-2", configured: false }, fallback: null, ready: false, maxPerTurn: 4,
       openaiConfigured: false, openaiShared: false, codexSignedIn: false, codexPlan: null,
-      xaiConfigured: false, customKeyConfigured: false, geminiConfigured: false, openrouterConfigured: false,
+      xaiConfigured: false, customKeyConfigured: false, geminiConfigured: false, openrouterConfigured: false, elevenlabsConfigured: false,
     });
     expect(avatarImageStatus({ imageGen: { key: "k", primary: { provider: "gemini" }, fallback: { provider: "openai" } } })).toMatchObject({
       primary: { provider: "gemini", configured: false }, fallback: { provider: "openai", configured: true }, ready: true,

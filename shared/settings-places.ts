@@ -54,7 +54,7 @@ export const SETTINGS_PLACES = [
   {"id":"limit-reached","path":"Settings → AI → When a limit is reached → Continue work after the limit resets","words":["usage limit","limit reached","limit resets","continue after limit","resume work","carry on"]},
   {"id":"saved-resets","path":"Settings → AI → When a limit is reached → Bots may use a saved reset","words":["codex reset","saved reset","usage limit reset","always keep"]},
   {"id":"routing","path":"Settings → AI → Routing and extraction","words":["decision and extraction","decision","extraction","routing","who answers","jev","typesafe","cloudflare","workers ai","system one","decision key"],"advanced":true},
-  {"id":"images","path":"Settings → AI → Images","words":["image generation","images","generate","picture","image key","picture key","gpt image","nano banana"],"advanced":true},
+  {"id":"images","path":"Settings → AI → Images","words":["image generation","images","generate","picture","image key","picture key","gpt image","nano banana","elevenlabs images"],"advanced":true},
   {"id":"about-you","path":"Settings → You and your bots → About you","words":["name","my name","photo","avatar","picture","profile","profile picture","about me","rules","rules for every bot"],"advanced":true},
   {"id":"away-emails","path":"Settings → You and your bots → About you → Email me when I'm away","words":["away","emails","email me"],"advanced":true},
   {"id":"your-rhythm","path":"Settings → You and your bots → Your rhythm","words":["rhythm","my rhythm","forget my rhythm","morning brief","brief time","when i am here","active hours","heat map","first here","last here","meetings"],"advanced":true},
