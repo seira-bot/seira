@@ -11,6 +11,19 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.230", items: [
+    { id: "continueAfterLimit", icon: Timer, kind: "new" },
+    { id: "backupOutage", icon: LifeBuoy, kind: "new" },
+    { id: "backupList", icon: ListChecks, kind: "improved" },
+    { id: "defaultModelTrash", icon: Bot, kind: "fixed" },
+    { id: "antigravityStays", icon: KeyRound, kind: "fixed" },
+    { id: "chatDrafts", icon: Landmark, kind: "improved" },
+    { id: "botsBackHere", icon: Monitor, kind: "improved" },
+    { id: "poolResetsFirst", icon: Layers, kind: "improved" },
+    { id: "rotateAccounts", icon: ArrowRightLeft, kind: "new" },
+    { id: "limitResetEarly", icon: RefreshCw, kind: "fixed" },
+    { id: "chatgptPlanSteady", icon: Plug, kind: "fixed" },
+  ] },
   { version: "0.1.229", items: [
     { id: "antigravitySignInAgain", icon: KeyRound, kind: "fixed" },
     { id: "listFirst", icon: Gauge, kind: "improved" },

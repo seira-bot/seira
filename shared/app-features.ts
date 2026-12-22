@@ -137,6 +137,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Bring bots back to this computer",
     place: "The server menu at the top of the sidebar, or next to This computer in Settings → Updates & help → Your computers (desktop app)",
     does: "After Make <server> my home, this computer's copy is stopped, so there is no plain switch to it. This opens it again with every routine off. The bots also stay on the server.",
+    releaseNotes: ["botsBackHere"],
   },
   {
     id: "memory-for-bots",
@@ -408,7 +409,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity"],
+    releaseNotes: ["claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady"],
   },
   {
     id: "glm-coding-plan",
@@ -422,19 +423,21 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI pool",
     place: "Settings → AI → AI pool",
     does: "Shares work across two to ten AIs, such as Claude and Codex, so one plan's limit lasts longer: balance usage (what resets soonest goes first), take turns, or go in order. A bot sets it when you ask; only you add a pay-per-use AI.",
-    releaseNotes: ["aiPool", "aiPoolEasy", "aiPoolBot"],
+    releaseNotes: ["aiPool", "aiPoolEasy", "aiPoolBot", "poolResetsFirst"],
   },
   {
     id: "continue-after-limit",
     name: "Continue after a limit resets",
     place: "Settings → AI → When a limit is reached; the stopped message in the chat",
     does: "Work cut off by an AI's usage limit carries on by itself in the same chat once the limit resets, when no other AI takes over. The chat says when, with Don't continue. On by default; it asks no AI while it waits.",
+    releaseNotes: ["continueAfterLimit", "limitResetEarly"],
   },
   {
     id: "account-rotation",
     name: "Rotate accounts (Experimental)",
     place: "Settings → AI → Rotate accounts at the usage limit",
     does: "At a usage limit, moves a conversation to the person's other account of the same service. Off by default. It can break the provider's terms and get accounts closed, so only the person turns it on, after a warning.",
+    releaseNotes: ["rotateAccounts"],
   },
   {
     id: "models",
@@ -442,7 +445,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the model choices and each AI account's usage limits, and can ask to switch its own model. A ring in the sidebar shows how much of the AI plan is left.",
     tools: ["list_models", "propose_model", "usage_limits"],
-    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition", "newThreadModel", "apiKeyUsage"],
+    releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition", "newThreadModel", "apiKeyUsage", "backupOutage", "backupList", "defaultModelTrash"],
   },
   {
     id: "spending",
@@ -521,7 +524,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
     does: "Pages and apps a bot put online, each with its link, who can open it, a preview and Delete. Drafts lists chat whiteboards and show_html pages (slides, mockups). Publishing needs the person's request; app hosting is in Cloud plans.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
-    releaseNotes: ["estates", "estatesDrafts"],
+    releaseNotes: ["estates", "estatesDrafts", "chatDrafts"],
   },
   {
     id: "widgets",

@@ -20,6 +20,10 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
+  it("starts with 0.1.230 and its usage limit and backup AI changes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.230");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["continueAfterLimit", "backupOutage", "backupList", "defaultModelTrash", "antigravityStays", "chatDrafts", "botsBackHere", "poolResetsFirst", "rotateAccounts", "limitResetEarly", "chatgptPlanSteady"]);
+  });
   it("keeps the Antigravity sign-in and first load changes for 0.1.229", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.229")!.items.map(item => item.id)).toEqual(["antigravitySignInAgain", "listFirst"]);
   });
