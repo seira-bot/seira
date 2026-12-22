@@ -52,8 +52,8 @@ pnpm exec vitest run server/workspace-backup-workflow.test.ts --silent=false
 
 The app has no screen for this yet. An admin of the new server starts it:
 
-1. On the old server, `POST /api/workspace-backup/export` gives the export's
-   `id` and `sha256`. `POST /api/workspace-backup/move-out` with that `id` gives
+1. On the old server, the reply of a new export holds its `id` and `sha256`.
+   `POST /api/workspace-backup/move-out` with that `id` gives
    a `token` that reads only this export and ends with it, after an hour at most.
 2. On the new server, `POST /api/workspace-backup/move-in` with
    `{ address, id, token, sha256 }` answers 202 with a new `id`. The address must
