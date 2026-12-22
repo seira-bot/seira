@@ -85,6 +85,11 @@ where they belong instead of adding new places.
   built-in workflow "Review bot work", which a run that needs a look starts. Its rules decide when, and its bot
   step writes only text: the cause shown in the run's sheet. It changes nothing, reaches no connected app and
   runs at most 20 times a day. Turning it off removes the workflow.
+  A tenth (2026-12-22): **Continue work after the limit resets** in Settings → AI → When a limit is reached.
+  It is on by default, because work a usage limit cut off should not wait for a click. It creates the same one-time
+  automation as the chat's Continue button. The chat says when it runs and offers **Don't continue**. A message from
+  the person replaces it, and after three in a row that meet the limit again the person decides. Off, nothing new
+  is created and what waits is removed; the button stays.
 - **Glance is the one place outside the window** (2026-11-23). It is a small
   visor at the top centre of the screen in the desktop app. On Linux Wayland
   the visor shows through a small X11 (XWayland) helper process, because a

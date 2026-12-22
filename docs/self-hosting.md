@@ -1794,6 +1794,19 @@ picked for it. Nobody is asked.
   a sleep the Cloud was stopped for keeps them. A conversation that moved goes
   back once its AI's limit has reset, with one line saying so.
 
+With no AI to carry on, a person's conversation continues by itself: the server
+makes the same one-time automation as the chat's **Continue at … when your limit
+resets**, due a minute after the reset (or timed later, when the AI named no
+reset). It costs no tokens while it waits. It is only for a limit on the whole
+AI, in a person's own chat with a bot: not for routine runs, hand-offs, the bot
+API, a turn the person stopped, or a shared Cloud conversation. A message from
+the person or **Don't continue** removes it. Conversations that wait for the
+same AI start a minute apart, the most recently active first. After three in a
+row that met the limit again (counted in `limit-continuations.json`, so a
+restart keeps the count) the person decides. **Settings → AI → When a limit is
+reached** turns it off (`continueAfterLimit.enabled` in `config.json`), which
+also removes the ones that wait.
+
 An engine that posts the provider's raw error as its whole reply instead of
 failing the turn (omp's ACP mode sends `429 {"type":"error",…} retry-after-ms=…`
 that way) has that turn count as failed, not as a reply, and the person reads
@@ -1804,8 +1817,9 @@ such an error among other words stays a reply.
 
 This is on by default. Start the server with `SEIRA_QUOTA_SWITCH=0` to switch it
 off: then only the backups Automatic recovery names take over, and the
-notification says the bot waits. Any other value, or none, leaves it on. It
-has no setting in `config.json` yet.
+notification says the bot waits, and no conversation continues by itself after
+the reset. Any other value, or none, leaves it on. It has no setting in
+`config.json` yet.
 
 ### When an engine is signed out
 
