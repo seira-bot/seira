@@ -19,9 +19,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.228 and its group chat thread and Panel phone and keyboard changes", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.228");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["roomThreadReply", "roomThreadSummaries", "panelPhoneSheet", "panelThreadKeys"]);
+  it("starts with 0.1.229 and its Antigravity sign-in and first load changes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.229");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["antigravitySignInAgain", "listFirst"]);
+  });
+  it("keeps the group chat thread and Panel phone and keyboard changes for 0.1.228", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.228")!.items.map(item => item.id)).toEqual(["roomThreadReply", "roomThreadSummaries", "panelPhoneSheet", "panelThreadKeys"]);
   });
   it("keeps the trusted users, linked servers and narrow Panel changes for 0.1.227", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.227")!.items.map(item => item.id)).toEqual(["trustedUsers", "linkedServersList", "panelNarrow"]);
