@@ -23,7 +23,7 @@ import type { BugOffer } from "../../shared/devs-report-status";
 import type { LocaleKey } from "@/locales";
 import { isProviderSafetyBlock, PROVIDER_SAFETY_HELP_URL } from "../../shared/provider-safety";
 import { THIS_COMPUTER_NOT_READY } from "../../shared/your-computer";
-import { usePastLimitNotice, useLimitResetContinue } from "./EngineUsage";
+import { usePastLimitNotice, useLimitResetContinue, useWaitingContinuation } from "./EngineUsage";
 import { useFailedTurnFix } from "./FailedTurnFix";
 import { useReactor } from "@/lib/cloud-guest";
 import { t } from "@/lib/i18n";
@@ -34,7 +34,7 @@ export function ErrorRow({
   message,
   headline: plainHeadline,
   onRetry,
-  action, control, review,
+  action, status, control, review,
   setupInstance,
   claudeUpdateInstance,
   errorCode,
@@ -45,6 +45,7 @@ export function ErrorRow({
   errorCode?: string;
   onRetry?: () => void;
   action?: { label: string; onClick: () => void } | null; /** a setting's own control that fixes this failure, below the row's action */ control?: ReactNode;
+  /** what happens next by itself, above the row's action */ status?: string;
   /** a text button after the retry or action button */ review?: ReactNode;
   setupInstance?: InstanceInfo;
   claudeUpdateInstance?: InstanceInfo;
@@ -68,6 +69,7 @@ export function ErrorRow({
           <span className="min-w-0 break-words">{withCode(headline, errorCode)}</span>
         </div>
         {headline !== message && <details className="mt-2 text-[12px] text-ink-secondary"><summary className="cursor-pointer">{macCuaReason ? t("computer.mac.permission.driverDetail") : t("chat.error.details")}</summary><p className="mt-1 break-words">{message}</p></details>}
+        {status && <p role="status" className="mt-1.5 text-[13px] text-ink-secondary">{status}</p>}
         {macCuaReason &&
           <MacCuaRecoveryActions reason={message} />}
         {usageUrl ? (
@@ -141,16 +143,23 @@ type FailedTurnProps = { tool: NonNullable<Message["tool"]>; engine: InstanceInf
 
 /** A failed turn. In Panel the newest one is a Needs-you card: it waits on the person until they try again or reply. */
 export function FailedTurnRow({ needsYou = false, ...props }: FailedTurnProps & { needsYou?: boolean }) {
+  const waiting = useWaitingContinuation(props.botId, props.threadId);
+  const automatic = needsYou ? waiting?.automatic : undefined;
   return (
-    <PanelNeedsYou kind="failed" active={needsYou && !props.tool.notice} botId={props.botId}>
-      <FailedTurnBody {...props} />
+    <PanelNeedsYou kind="failed" active={needsYou && !props.tool.notice && !automatic} botId={props.botId}>
+      <FailedTurnBody {...props} waiting={waiting !== undefined} automatic={automatic} />
     </PanelNeedsYou>
   );
 }
 
-function FailedTurnBody({ tool, engine, onRetry, botId, threadId, messageAt, offer }: FailedTurnProps) {
+function FailedTurnBody({ tool, engine, onRetry, botId, threadId, messageAt, offer, waiting, automatic }: FailedTurnProps & {
+  /** A continuation already waits in this conversation. */
+  waiting: boolean;
+  /** Seira set that one up by itself, for this turn. */
+  automatic?: NonNullable<ReturnType<typeof useWaitingContinuation>>["automatic"];
+}) {
   const viewer = useReactor();
-  const resume = useLimitResetContinue(botId, threadId, tool.limitResetsAt), fix = useFailedTurnFix(tool, botId, threadId);
+  const resume = useLimitResetContinue(botId, threadId, tool.limitResetsAt, waiting), fix = useFailedTurnFix(tool, botId, threadId);
   const past = usePastLimitNotice(tool, messageAt);
   if (tool.place && botId) return <PlaceFailedRow place={tool.place} botId={botId} threadId={threadId} onRetry={onRetry} notice={tool.notice} />;
   const credit = trialCreditKind(failedTurnCause(tool.name) ?? "");
@@ -158,14 +167,14 @@ function FailedTurnBody({ tool, engine, onRetry, botId, threadId, messageAt, off
   const { cause, notice } = failedTurnNotice(tool);
   const reviewId = offer?.state === "offer" && offer.for === viewer ? offer.id : undefined;
   if (tool.partial) return <PartlyDoneRow cause={withCode(notice ?? cause, tool.errorCode)} onRetry={onRetry} review={reviewId && <ReviewReportButton offerId={reviewId} tone="warning" />} />;
-  if (past) return past;
+  if (past && !automatic) return past;
   const signedOut = signedOutEngine(tool, engine);
   return (
     <ErrorRow
       message={notice ?? cause}
       headline={signedOut ? t("chat.error.signedOut", { name: signedOut.displayName }) : notice ?? plainErrorLine(cause)}
       onRetry={onRetry}
-      action={resume ?? fix.action} control={fix.control}
+      action={automatic?.action ?? resume ?? fix.action} status={automatic?.status} control={fix.control}
       review={reviewId && <ReviewReportButton offerId={reviewId} tone="danger" />}
       setupInstance={tool.setup ? engine : undefined}
       claudeUpdateInstance={tool.claudeUpdate ? claudeUpdateTarget(engine) : undefined}

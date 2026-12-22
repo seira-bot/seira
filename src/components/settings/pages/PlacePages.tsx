@@ -8,6 +8,7 @@ import { useStore } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
 import { AdminOnly } from "../../AdminOnly";
 import { useProvidersRefused } from "@/lib/use-providers-refused";
+import { LimitReachedSettings } from "../../LimitReachedSettings";
 import { AutomaticRecoverySettings } from "../../AutomaticRecoverySettings";
 import { AiPoolSettings } from "../../AiPoolSettings";
 import { AwayEmailsSetting } from "../../AwayEmailsSetting";
@@ -176,6 +177,7 @@ export function AiPage() {
   if (ctx.macAppStore && !providersRefused) return <AdminOnly>
     <SettingsGroup label={t("settings.ai.providers")} block="providers"><MacAppStoreProviders /></SettingsGroup>
     <ModelSettings />
+    <LimitReachedSettings />
   </AdminOnly>;
   return <>
     <div role="status" className="empty:sr-only">{providersRefused && <p data-admin-only className="text-[13px] text-ink-secondary">{t("settings.ai.providersAdminOnly")}</p>}</div>
@@ -184,6 +186,7 @@ export function AiPage() {
         <EnginesSettings simple more={{ id: "ai-more", open: more, onToggle: () => setMore((open) => !open) }} />
       </div>
       <ModelSettings />
+      <LimitReachedSettings />
       {!ctx.advanced && (
         <SettingsGroup block="ai-keys-fold" label={t("settings.ai.services")}>
           <SettingsRows icons>

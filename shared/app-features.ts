@@ -419,6 +419,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["aiPool", "aiPoolEasy", "aiPoolBot"],
   },
   {
+    id: "continue-after-limit",
+    name: "Continue after a limit resets",
+    place: "Settings → AI → When a limit is reached; the stopped message in the chat",
+    does: "Work cut off by an AI's usage limit carries on by itself in the same chat once the limit resets, when no other AI takes over. The chat says when, with Don't continue. On by default; it asks no AI while it waits.",
+  },
+  {
     id: "models",
     name: "Models and usage",
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
