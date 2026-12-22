@@ -1113,6 +1113,18 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(await turnStart(false, "full")).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite" } });
     });
 
+    it("says that Codex's reviewer is inactive for Approve for me in the bot box, and only there", async () => {
+      for (const [boxed, approvalMode, notice] of [[true, "auto", "inactive"], [true, "ask", undefined], [false, "auto", undefined]] as const) {
+        const inBox = vi.spyOn(procs, "runsInBotBox").mockReturnValue(boxed);
+        await create({ mode: "approval" });
+        await instance.adapter.sendTurn({ threadId: "t-boxed-review", text: "go", approvalMode });
+        const opened = await recorder.until((event) => event.type === "request.opened") as { nativeReview?: string };
+        expect(opened.nativeReview, `${boxed} ${approvalMode}`).toBe(notice);
+        await instance.dispose();
+        inBox.mockRestore();
+      }
+    });
+
     it("sends no prompt when a managed policy replaced the approvals of a turn in the bot box", async () => {
       vi.spyOn(procs, "runsInBotBox").mockReturnValue(true);
       vi.stubEnv("FAKE_CODEX_RESOLVED_APPROVAL", "on-request");

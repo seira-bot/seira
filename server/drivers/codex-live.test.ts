@@ -17,6 +17,7 @@ import { CodexDriver } from "./codex.ts";
 import { decodeCodexSelection, encodeCodexSelection } from "./codex-catalog.ts";
 import { codexTurnConfigArgs } from "./codex-guest.ts";
 import { codexLiveAppServerArgs, codexOwnLoginArgs } from "./codex-own-login-args.ts";
+import { namedApprovalParams, withResolvedSandbox } from "./codex-approval-params.ts";
 import { codexLiveVoice, codexVersionTooOld, type CodexLiveDeps, type CodexLiveTimeouts, type LiveCodexChild } from "./codex-live.ts";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-codex-app-server.ts");
@@ -511,6 +512,22 @@ describe("codexLiveVoice scripted process", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(((await failure) as EngineLiveVoiceError).refusal).toBe("failed");
     expect(exited).toHaveBeenCalled();
+  });
+
+  it("starts no call when a managed policy replaced the approvals of a call in the bot box", async () => {
+    for (const [approvalPolicy, starts] of [["untrusted", 1], ["on-request", 0]] as const) {
+      const p = scripted({ approvalParams: (mode) => namedApprovalParams(mode as "ask", undefined, true), withResolvedSandbox });
+      const abort = new AbortController();
+      const failure = p.live.start(p.input({ signal: abort.signal })).then(() => null, (error) => error);
+      await p.reply("initialize", {});
+      await p.reply("account/read", { account: { type: "chatgpt" } });
+      await p.reply("thread/start", { thread: { id: "t1" }, approvalPolicy, sandbox: { type: "dangerFullAccess" } });
+      if (starts) await vi.waitFor(() => expect(p.requestsOf("thread/realtime/start")).toHaveLength(1));
+      abort.abort();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(((await failure) as EngineLiveVoiceError).refusal).toBe("failed");
+      expect(p.requestsOf("thread/realtime/start"), approvalPolicy).toHaveLength(starts);
+    }
   });
 
   it("starts no process when the call has already ended", async () => {

@@ -65,8 +65,9 @@ sandbox off, and the box is the sandbox:
 | Full access | `never` approvals. The box alone limits files and network, also with **Only chosen folders** |
 | Custom | Your own settings, unchanged. With `workspace-write` or `read-only`, commands fail and a file change asks to run without the sandbox; pick another level |
 
-The decision follows the process Seira started, not the bot's setting. Outside the box nothing changes. A turn does not
-start when Codex answers with another approval policy than the one Seira asked for, as a managed policy can cause.
+The decision follows the process Seira started, not the bot's setting. Outside the box nothing changes. With
+Codex's own sandbox off, a turn or call that must ask does not start when Codex answers with another approval policy, as
+a managed policy can cause.
 
 These do not ask at Ask:
 

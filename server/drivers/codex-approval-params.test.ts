@@ -60,7 +60,7 @@ describe("a turn in the bot box", () => {
     const session = (approvalPolicy?: string) => ({ approvalPolicy, sandbox: { type: "dangerFullAccess" } });
     for (const mode of ["ask", "auto"] as const) {
       const params = namedApprovalParams(mode, undefined, true);
-      for (const other of ["on-request", "never", undefined]) expect(() => withResolvedSandbox(params, session(other)), `${mode} ${other}`).toThrow("did not accept the approval setting");
+      for (const other of ["on-request", "never", undefined]) expect(() => withResolvedSandbox(params, session(other)), `${mode} ${other}`).toThrow("replaced the approval setting");
       expect(withResolvedSandbox(params, session("untrusted")).turn).toMatchObject({ approvalPolicy: "untrusted" });
     }
     expect(withResolvedSandbox(namedApprovalParams("full", undefined, true), session("never")).turn).toMatchObject({ approvalPolicy: "never" });

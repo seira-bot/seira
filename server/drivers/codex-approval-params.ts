@@ -70,7 +70,7 @@ export function withResolvedSandbox(params: CodexApprovalParams, session: unknow
   // Security: a managed requirement can swap the approval policy for one that runs every command unasked with the
   // sandbox off, and thread/start then still succeeds (codex-cli 0.179.0).
   if (params.turn.approvalPolicy === "untrusted" && sandbox.type === "dangerFullAccess" && plainRecord(session)?.approvalPolicy !== "untrusted") {
-    throw new Error("Codex did not accept the approval setting this bot needs in its protected box, so the turn was not started. Ask the administrator of this computer to allow the \"untrusted\" approval policy for Codex.");
+    throw new Error("Codex replaced the approval setting this bot needs, and commands could then run without asking, so the turn was not started. Ask the administrator of this computer to allow the \"untrusted\" approval policy for Codex.");
   }
   return { ...params, turn: { ...params.turn, sandboxPolicy: sandbox } };
 }
