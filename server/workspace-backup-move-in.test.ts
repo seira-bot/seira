@@ -336,7 +336,7 @@ describe("the route", () => {
     expect(delays.some((delay) => delay > 59 * 60_000 && delay <= 60 * 60_000)).toBe(true);
   });
 
-  it("names the running pull in the status, and reports it to the server only while it runs", async () => {
+  it("names a pull in the status to the person who started it, and reports it to the server only while it runs", async () => {
     const address = await stalled();
     const fresh = await workspace("new");
     const { body } = await fresh.call("POST", "move-in", request(address));
@@ -349,6 +349,24 @@ describe("the route", () => {
     expect(fresh.pulling()).toBe(false);
     expect((await fresh.call("GET", "status")).body).not.toHaveProperty("moveInId");
   });
+
+  it("still names a pull that arrived or failed, until it is validated or deleted", async () => {
+    const old = await workspace("old");
+    const exported = (await old.call("POST", "export", { password: PASSWORD })).body;
+    const { token } = (await old.call("POST", "move-out", { id: exported.id })).body;
+    const fresh = await workspace("new");
+    const named = async () => (await fresh.call("GET", "status")).body.moveInId;
+    const wrong = (await fresh.call("POST", "move-in", { address: old.url, id: exported.id, token, sha256: "0".repeat(64) })).body.id;
+    expect((await fresh.settled(wrong)).state).toBe("failed");
+    expect(await named()).toBe(wrong);
+    await fresh.call("DELETE", `move-in/${wrong}`);
+    expect(await named()).toBeUndefined();
+    const { id } = (await fresh.call("POST", "move-in", { address: old.url, id: exported.id, token, sha256: exported.sha256 })).body;
+    expect((await fresh.settled(id)).state).toBe("ready");
+    expect(await named()).toBe(id);
+    expect((await fresh.call("POST", "preview", { id, password: PASSWORD })).status).toBe(200);
+    expect(await named()).toBeUndefined();
+  }, 20_000);
 
   it("does not let failed pulls fill the places for backup files", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});

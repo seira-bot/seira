@@ -659,7 +659,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "backups",
     name: "Backups",
     place: "Settings → Import & export → Take things out → Export full backup",
-    does: "A full backup of chats, bots and settings. Backup files end in .seirabackup, and older backup files still open.",
+    does: "A full backup of chats, bots and settings, saved as a .seirabackup file. Older backup files still open. On a server with an https address, the export can make a move code instead, and a new server pulls the backup with it.",
     releaseNotes: ["backupName", "backupParts", "backupCheck", "backupSizes", "restoreChecklist"],
   },
   {

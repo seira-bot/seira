@@ -8,7 +8,9 @@ import { uploadBackupInChunks } from "@/lib/workspace-backup-upload";
 import { backupSizeText, leftOutConfirmed, readBackupSizes, sortedBackupParts, totalWithout, type WorkspaceBackupSizes } from "@/lib/workspace-backup-sizes";
 import { hasAutomationItem, readDoneItems, readRestoreChecklist, writeDoneItems, type ChecklistItem, type ChecklistItemId } from "@/lib/workspace-restore-checklist";
 import { LearnMore, SETTINGS_INPUT, SettingRow, SettingsField, SettingsRows, Switch } from "./SettingsPrimitives";
+import { moveOutAddress, writeMoveCode } from "@/lib/workspace-move-code";
 import { SettingsDialog } from "./settings/SettingsDialog";
+import { MoveCodeDialog, MoveInDialog, moveInLine, useWorkspaceMoveIn } from "./WorkspaceMoveIn";
 
 /** The size report of one opening of the export form. `request` is 0 when no form is open. */
 type SizesState = { request: number; sizes: WorkspaceBackupSizes | null; unavailable: boolean };
@@ -29,7 +31,7 @@ function partLabel(part: string): string {
   }
 }
 
-type BackupStatus = { busy: boolean; pendingRestore?: boolean; restarts?: boolean; lastRestoreId?: string; needsAction?: unknown; leftBehind?: unknown };
+type BackupStatus = { busy: boolean; moveInId?: string; pendingRestore?: boolean; restarts?: boolean; lastRestoreId?: string; needsAction?: unknown; leftBehind?: unknown };
 const buttonClass = "cursor-pointer inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-medium text-accent-ink disabled:opacity-40";
 const validPassword = (value: string) => value.length >= 12 && value.length <= 1024;
 
@@ -159,19 +161,25 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
   const [sizesState, setSizesState] = useState<SizesState>(NO_SIZES);
   const sizes = sizesState.sizes;
   const [leaveOut, setLeaveOut] = useState<string[]>([]);
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState<"file" | "moved" | null>(null);
   const [more, setMore] = useState(false);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [uploadFailed, setUploadFailed] = useState(false);
   const [unfinishedUpload, setUnfinishedUpload] = useState<string | null>(null);
   const [done, setDone] = useState<string[]>([]);
+  const [asMoveCode, setAsMoveCode] = useState(false);
+  const [moveCode, setMoveCode] = useState<string | null>(null);
+  const [movingIn, setMovingIn] = useState(false);
+  /** A pulled backup that waits for its password. */
+  const [movedId, setMovedId] = useState<string | null>(null);
+  const showMoved = () => { setMovingIn(false); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); setImporting("moved"); };
   const { dispatch } = useStore();
   const fileInput = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
     try {
       const result: BackupStatus = await api("/api/workspace-backup/status");
-      if (alive.current) { setStatus(result); setError(null); setDone(result.lastRestoreId ? readDoneItems(result.lastRestoreId) : []); }
+      if (alive.current) { setStatus(result); setError(null); if (result.moveInId) move.follow(result.moveInId); setDone(result.lastRestoreId ? readDoneItems(result.lastRestoreId) : []); }
     } catch (cause) {
       if (alive.current) { setStatus(null); setError(cause instanceof Error ? cause.message : String(cause)); }
     }
@@ -181,6 +189,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     void refresh();
     return () => { alive.current = false; };
   }, []);
+  const move = useWorkspaceMoveIn((id) => { setMovedId(id); if (movingIn) showMoved(); });
 
   const perform = async (operation: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (lock.current || !status || status.busy || status.pendingRestore) return;
@@ -198,7 +207,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     // leave out, stop with a message: a silent full export would put the files back in a backup the person trimmed.
     if (leaveOut.some((part) => !sizes?.canLeaveOut.includes(part))) throw new Error(t("backup.leaveOutUnavailable"));
     const skipped = leaveOut;
-    const result: { id: string; filename: string; summary?: BackupSummary } = await api("/api/workspace-backup/export", {
+    const result: { id: string; filename: string; sha256?: string; summary?: BackupSummary } = await api("/api/workspace-backup/export", {
       method: "POST", body: JSON.stringify({ password: exportPassword, clientState: collectWorkspaceClientState(), ...(skipped.length ? { leaveOut: skipped } : {}) }),
     });
     // HTTP success is not enough: the summary of the new backup must list every part that the person chose to leave
@@ -209,6 +218,14 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     if (!alive.current) return;
     const url = `/api/workspace-backup/download/${encodeURIComponent(result.id)}`;
     setDownload({ url, filename: result.filename });
+    const address = asMoveCode ? moveOutAddress() : null;
+    if (address) {
+      const { token }: { token: string } = await api("/api/workspace-backup/move-out", { method: "POST", body: JSON.stringify({ id: result.id }) });
+      if (!alive.current) return;
+      setMoveCode(writeMoveCode({ address, id: result.id, token, sha256: result.sha256 ?? "" }));
+      closeExport();
+      return;
+    }
     const link = document.createElement("a");
     link.href = url;
     link.download = result.filename;
@@ -220,16 +237,17 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
   });
 
   const previewBackup = () => perform("preview", async () => {
-    if (!file || !importPassword) return;
+    const moved = importing === "moved";
+    if (!(moved ? movedId : file) || !importPassword) return;
     setPreview(null);
     setConfirmation("");
     setUploadFailed(false);
-    let id = uploadedId;
-    if (!id) {
+    let id = moved ? movedId : uploadedId;
+    if (!id && file) {
       try {
         id = await uploadBackupInChunks(file, {
           api, resumeId: unfinishedUpload,
-          onStarted: (started) => { if (alive.current) setUnfinishedUpload(started); },
+          onStarted: (started) => { if (alive.current) { setUnfinishedUpload(started); setMovedId(null); } },
           onProgress: (percent) => { if (alive.current) setUploadPercent(percent); },
         });
       } catch (cause) {
@@ -243,10 +261,13 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     const result: { id: string; summary: BackupSummary } = await api("/api/workspace-backup/preview", {
       method: "POST", body: JSON.stringify({ id, password: importPassword }),
     }).catch((cause: unknown) => {
-      if (cause instanceof Error && "status" in cause && cause.status === 404 && alive.current) setUploadedId(null);
+      if (cause instanceof Error && "status" in cause && cause.status === 404 && alive.current) {
+        setUploadedId(null);
+        if (moved) { setMovedId(null); throw new Error(t("backup.moveIn.gone")); }
+      }
       throw cause;
     });
-    if (alive.current) { setPreview({ id: result.id, summary: result.summary }); setUploadedId(null); setImportPassword(""); }
+    if (alive.current) { setPreview({ id: result.id, summary: result.summary }); setUploadedId(null); setImportPassword(""); if (moved) setMovedId(null); }
   });
 
   const restoreBackup = () => perform("restore", async () => {
@@ -278,7 +299,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     ? <WorkspaceRestoreChecklist items={readRestoreChecklist(status)} done={done} onToggle={toggleDone} onOpen={() => dispatch({ type: "showRoutines" })} />
     : null;
   const disabled = busy !== null || !status || status.busy || Boolean(status.pendingRestore);
-  const closeExport = () => { setExporting(false); setExportPassword(""); setConfirmPassword(""); setLeaveOut([]); setSizesState(NO_SIZES); };
+  const closeExport = () => { setExporting(false); setExportPassword(""); setConfirmPassword(""); setLeaveOut([]); setSizesState(NO_SIZES); setAsMoveCode(false); };
   // The size report is read-only. A server without it (older version) answers with an error: the form then works as before, with no sizes.
   // A Team Cloud answers 403: the totals would include other members' private data, so the form shows a line and no numbers.
   // Each opening of the form has its own request number, and a reply for an earlier opening is dropped.
@@ -310,7 +331,8 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     {leaveOut.length > 0 && <p data-backup-leave-out-warning="" className="text-[12px] leading-4 text-warning">{t("backup.leaveOutWarning")}</p>}
     <p className="text-[12px] leading-4 text-ink-secondary">{t("backup.sizes.upperBound")} {t("backup.sizes.space")}</p>
   </section>;
-  const closeImport = () => { setImporting(false); setFile(null); setUploadedId(null); setUnfinishedUpload(null); setUploadFailed(false); setUploadPercent(null); setPreview(null); setConfirmation(""); setImportPassword(""); };
+  const source = importing === "moved" ? movedId : file;
+  const closeImport = () => { setImporting(null); setFile(null); setUploadedId(null); setUnfinishedUpload(null); setUploadFailed(false); setUploadPercent(null); setPreview(null); setConfirmation(""); setImportPassword(""); };
   if (status?.pendingRestore) {
     return layout({ exportRow: null, importRow: <div className="px-4 py-3"><WorkspaceBackupRestartNotice serverRestarts={status.restarts === true} /></div> });
   }
@@ -325,9 +347,17 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
         </>}>
         <button type="button" className="ui-button" disabled={disabled} data-backup-export="" onClick={openExport}>{t("backup.exportAction")}</button>
       </SettingRow>,
-      importRow: <SettingRow title={t("backup.import")} subtitle={t("backup.importShort")}>
-        <button type="button" className="ui-button" disabled={disabled} data-backup-import="" onClick={() => setImporting(true)}>{t("backup.chooseFile")}</button>
-      </SettingRow>,
+      importRow: <><SettingRow title={t("backup.import")} subtitle={t("backup.importShort")}>
+        <button type="button" className="ui-button" disabled={disabled} data-backup-import="" onClick={() => setImporting("file")}>{t("backup.chooseFile")}</button>
+      </SettingRow>
+      <SettingRow title={t("backup.moveIn.title")} subtitle={t("backup.moveIn.short")}
+        message={<>
+          {move.running && !movingIn && <span role="status" className="tabular-nums">{moveInLine(move.progress)}</span>}
+          {movedId && !importing && <span role="status" data-move-in-arrived="">{t("backup.moveIn.arrived")}</span>}
+          {move.error && !movingIn && <span role="alert" className="break-words text-danger">{move.error}</span>}
+        </>}>
+        <button type="button" className="ui-button" disabled={disabled && !move.running} data-backup-move-in="" onClick={() => movedId ? showMoved() : setMovingIn(true)}>{movedId ? t("backup.moveIn.continue") : move.running ? t("backup.moveIn.show") : t("backup.moveIn.enter")}</button>
+      </SettingRow></>,
       checklist,
     })}
     {exporting && (
@@ -341,38 +371,44 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
           <SettingsField label={t("backup.confirmPassword")}>
             <input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required disabled={disabled} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className={SETTINGS_INPUT} />
           </SettingsField>
+          {moveOutAddress() && <div className="flex items-center justify-between gap-3 text-[13px] leading-[18px] text-ink">
+            <span className="flex flex-col gap-0.5"><span>{t("backup.moveOut.switch")}</span><span className="text-[12px] leading-4 text-ink-secondary">{t("backup.moveOut.switchHint")}</span></span>
+            <Switch checked={asMoveCode} disabled={disabled} aria-label={t("backup.moveOut.switch")} data-backup-move-out="" onClick={() => setAsMoveCode((current) => !current)} />
+          </div>}
           {error && <p role="alert" className="whitespace-pre-line break-words text-[12px] leading-4 text-danger">{error}</p>}
           <div className="flex items-center justify-end gap-2">
             <button type="button" className="ui-button" onClick={closeExport}>{t("common.cancel")}</button>
             <button type="submit" className="ui-button ui-button-primary gap-1.5" disabled={disabled || !validPassword(exportPassword) || exportPassword !== confirmPassword}>
-              {busy === "export" && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{busy === "export" ? t("backup.exporting") : t("backup.exportAction")}
+              {busy === "export" && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{busy === "export" ? t("backup.exporting") : asMoveCode ? t("backup.moveOut.make") : t("backup.exportAction")}
             </button>
           </div>
         </form>
       </SettingsDialog>
     )}
+    {moveCode && <MoveCodeDialog code={moveCode} onClose={() => setMoveCode(null)} />}
+    {movingIn && <MoveInDialog move={move} onClose={() => setMovingIn(false)} />}
     {importing && (
-      <SettingsDialog title={t("backup.import")} onClose={closeImport}>
+      <SettingsDialog title={t(importing === "moved" ? "backup.moveIn.title" : "backup.import")} onClose={closeImport}>
         <form id="backup-import" className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); void previewBackup(); }}>
-          <p className="text-[13px] leading-[18px] text-ink-secondary">{t("backup.importHint")}</p>
-          <SettingsField label={t("backup.file")}>
+          {!(importing === "moved" && preview) && <p className="text-[13px] leading-[18px] text-ink-secondary">{t(importing === "moved" ? "backup.moveIn.arrived" : "backup.importHint")}</p>}
+          {importing === "file" && <SettingsField label={t("backup.file")}>
             <span className="flex items-center gap-3">
               <input ref={fileInput} type="file" accept=".seirabackup,.ombbackup" className="sr-only" tabIndex={-1} disabled={disabled}
                 onChange={(event) => { setFile(event.target.files?.[0] ?? null); setUploadedId(null); setUnfinishedUpload(null); setUploadFailed(false); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); }} />
               <button type="button" className="ui-button shrink-0" disabled={disabled} onClick={() => fileInput.current?.click()}>{t("backup.chooseFile")}</button>
               <span className="min-w-0 truncate text-[13px] leading-5 text-ink-secondary">{file?.name ?? t("backup.noFile")}</span>
             </span>
-          </SettingsField>
+          </SettingsField>}
           {!preview && (
             <SettingsField label={t("backup.importPassword")}>
-              <input type="password" autoComplete="off" maxLength={1024} required disabled={disabled || !file} value={importPassword} onChange={(event) => setImportPassword(event.target.value)} className={SETTINGS_INPUT} />
+              <input type="password" autoComplete="off" maxLength={1024} required disabled={disabled || !source} value={importPassword} onChange={(event) => setImportPassword(event.target.value)} className={SETTINGS_INPUT} />
             </SettingsField>
           )}
           {!preview && error && <p role="alert" className="break-words text-[12px] leading-4 text-danger">{error}</p>}
           {!preview && (
             <div className="flex items-center justify-end gap-2">
               <button type="button" className="ui-button" onClick={closeImport}>{t("common.cancel")}</button>
-              <button type="submit" disabled={disabled || !file || !importPassword} className="ui-button ui-button-primary gap-1.5">
+              <button type="submit" disabled={disabled || !source || !importPassword} className="ui-button ui-button-primary gap-1.5">
                 {busy === "preview" && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{busy === "preview" ? (uploadPercent === null ? t("backup.validating") : t("backup.uploading", { percent: uploadPercent })) : uploadFailed ? t("connectors.action.retry") : t("backup.validate")}
               </button>
             </div>

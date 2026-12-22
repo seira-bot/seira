@@ -82,6 +82,24 @@ or files. Protect the server's disk and account accordingly; these recovery file
 are not protected by the export password. Allow extra free disk space for staging
 and the previous workspace.
 
+### Move straight to a new server
+
+A new server can pull the backup from the old one, so the file does not pass
+through your computer. The old server must have a public `https` address.
+
+1. On the old server, open the export form as above and turn on **Move to
+   another server**. Select **Make move code**, then copy the code.
+2. On the new server, open **Settings → Import & export → Bring things in** and
+   select **Enter move code…** next to **Move in from another server**. Paste the
+   code and check that the address is your old server.
+3. When the backup has arrived, enter its password, check the preview, and
+   confirm as with a file.
+
+The code works for up to one hour and for that one backup only. Anyone who has it
+can download the encrypted file, but cannot open it without the password. The
+download continues after a broken connection and after you close the page. The new
+server checks the file against the old server's checksum before it uses it.
+
 Only restore backups you trust: instructions, skills and bot permissions are
 included. Scheduled routines and webhooks are paused, calendar
 calls are not automatically restarted, and unfinished delegated work is not

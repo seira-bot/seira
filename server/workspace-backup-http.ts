@@ -276,7 +276,7 @@ export function createWorkspaceBackupRoutes(options: {
     try {
       check(req, auth);
       if (method === "GET" && path === `${PREFIX}/status`) {
-        const moveInId = [...artifacts].find(([, artifact]) => artifact.owner === owner(auth) && pullUnderWay(artifact))?.[0];
+        const moveInId = [...artifacts].find(([, artifact]) => artifact.owner === owner(auth) && artifact.pull)?.[0];
         json(res, 200, {
           ...options.status(),
           ...(moveInId ? { moveInId } : {}),

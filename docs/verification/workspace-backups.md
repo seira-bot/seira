@@ -50,7 +50,16 @@ pnpm exec vitest run server/workspace-backup-workflow.test.ts --silent=false
 
 ## Move in from another server
 
-The app has no screen for this yet. An admin of the new server starts it:
+On the old server, Settings → Import & export → Take things out → **Export full
+backup** has the switch **Move to another server** when the page is open over
+https. It gives one move code. On the new server, the row **Move in from another
+server** in Settings → Import & export → Bring things in takes that code, shows the
+old server's address, and follows the pull. The password, the preview and
+**REPLACE** come after it, as for an uploaded file. The code is
+`seira-move-1.` and the base64url of a JSON list: address, export id, token,
+SHA-256. The app never stores it.
+
+The same steps over HTTP:
 
 1. On the old server, the reply of a new export holds its `id` and `sha256`.
    `POST /api/workspace-backup/move-out` with that `id` gives
@@ -60,7 +69,8 @@ The app has no screen for this yet. An admin of the new server starts it:
    be public and use https.
 3. `GET /api/workspace-backup/move-in/<id>` gives `state` (`pulling`, `ready` or
    `failed`), `received`, `total` and, after a failure, `error`. `DELETE` stops it.
-   While a pull runs, the backup status reply gives its id as `moveInId`.
+   The backup status reply gives the id of the last pull as `moveInId` until the
+   file is validated or the pull is deleted, so a reloaded page finds it again.
 4. A `ready` file goes to `preview` and `restore` by that `id`, as an upload does.
 
 The pull resumes after a broken connection and stops after six tries that bring
@@ -80,6 +90,7 @@ pnpm exec vitest run server/workspace-backup.test.ts \
   server/workspace-backup-move-in-address.test.ts \
   server/workspace-backup-maintenance.test.ts \
   server/webhook-ingress.test.ts server/request-auth.test.ts
+pnpm exec vitest run src/components/WorkspaceMoveIn.test.ts src/lib/workspace-move-code.test.ts
 SEIRA_UI_E2E=1 pnpm exec vitest run scripts/testing/workspace-backup-ui.e2e.test.ts
 ```
 
