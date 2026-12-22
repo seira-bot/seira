@@ -227,11 +227,16 @@ place, so a replay never skips the one-time question above.
 
 ### Facts about this computer need no screen
 
-A question such as "check this computer's specs" is not computer use. When Seira starts a CLI engine on the person's own
-computer itself (`server/engine-shell.ts`), the prompt tells the bot that its shell runs there and that read-only commands
-answer such a question, also when screen control is not available. It is still held to its approval level and folders. An
-API engine, a custom ACP agent, or an engine that a custom command starts (`ssh host codex`, `wsl codex`) gets the
-opposite: Seira cannot tell where its shell runs, so it must name that limit and not report another machine's facts.
+A question such as "check this computer's specs" is not computer use. In a bot's own chat, when Seira starts the engine's
+own CLI on the person's computer (`server/engine-shell.ts`), the prompt tells the bot that its shell runs there and that
+read-only commands answer such a question, also when screen control is not available. Its approval level still applies,
+and the prompt tells it to keep to its folders.
+
+In every other case the prompt says that Seira cannot tell where the bot's shell runs, so the bot names that limit and
+does not report another machine's facts: an API engine, a custom ACP agent, Hermes (its settings can send commands
+elsewhere), a CLI path that is not the engine's own program (`ssh host codex`, a wrapper script), and a bot or instance
+whose own tools are narrowed. A wrapper that has the same name as the engine's program is not recognized. Group rooms get
+neither text.
 
 ## Browser use: three tiers
 

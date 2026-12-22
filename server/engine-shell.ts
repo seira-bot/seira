@@ -1,13 +1,21 @@
+import { narrowsNativeTools } from "../shared/tool-scope.ts";
 import { splitCliString } from "./env-path.ts";
-import { launchesThroughWsl } from "./harness/wsl-launch.ts";
-import { supportsWorkspaceFiles } from "./workspace.ts";
 
-/** Whether the shell of this engine is known to run on this server's own machine: a CLI engine that Seira starts here
- * itself. An API engine has no shell, and a custom command (`ssh host codex`, `wsl codex`, `docker exec …`) can start the
- * engine on another machine, so neither counts; nor does a custom ACP agent, whose command is the person's own. */
-export function engineShellRunsHere(driverKind: string, config: unknown, platform: NodeJS.Platform = process.platform): boolean {
-  if (!supportsWorkspaceFiles(driverKind) || driverKind === "customAcp") return false;
-  const cli = (config as { cli?: unknown } | null | undefined)?.cli;
+/** Engines whose own settings can send commands to a container or another machine while the CLI runs here. */
+const SHELL_CAN_BE_ELSEWHERE: ReadonlySet<string> = new Set(["hermesAgent"]);
+
+/** Whether this engine is known to have a shell on this server's own machine: its own CLI (`defaultCli`, none for an API
+ * engine), which Seira starts here. Any other command can start it elsewhere (`ssh host codex`, a wrapper script), and a
+ * narrowed tool selection can leave the shell out, so those are not known. A wrapper with the CLI's own name is not seen. */
+export function engineShellRunsHere(
+  engine: { driverKind: string; defaultCli: unknown; config?: unknown }, toolScope?: unknown,
+): boolean {
+  const { cli, tools, disallowedTools } = (engine.config ?? {}) as { cli?: unknown; tools?: unknown; disallowedTools?: unknown };
+  if (typeof engine.defaultCli !== "string" || !engine.defaultCli || SHELL_CAN_BE_ELSEWHERE.has(engine.driverKind)) return false;
+  if (narrowsNativeTools(toolScope) || tools !== undefined || (Array.isArray(disallowedTools) && disallowedTools.length)) return false;
   if (cli === undefined || cli === "") return true;
-  return typeof cli === "string" && splitCliString(cli).length === 1 && !launchesThroughWsl(cli, platform);
+  if (typeof cli !== "string") return false;
+  const command = splitCliString(cli);
+  const name = command[0]?.split(/[\\/]/).at(-1)?.replace(/\.(?:exe|cmd)$/i, "");
+  return command.length === 1 && name === engine.defaultCli;
 }
