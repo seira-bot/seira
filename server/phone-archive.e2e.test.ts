@@ -34,12 +34,18 @@ it("offers archive only to a paired admin and sends both changes to another clie
     const { bot } = await api("POST", "/api/bots", { name: "Archive probe" });
     const desktop = await connect();
     const hello = (stream: SseRecorder) => stream.until(frame => frame.kind === "hello");
-    expect(await hello(phone)).toMatchObject({ botArchiveRestore: true, botChiefOfStaff: true });
+    expect(await hello(phone)).toMatchObject({ botArchiveRestore: true, botChiefOfStaff: true, botDuplicate: true });
     for (const stream of [reader, desktop]) {
       const frame = await hello(stream);
       expect(frame).not.toHaveProperty("botArchiveRestore");
       expect(frame).not.toHaveProperty("botChiefOfStaff");
+      expect(frame).not.toHaveProperty("botDuplicate");
     }
+    const request = { retryKey: "duplicate-probe-0001" };
+    const copy = await api("POST", `/api/bots/${bot.id}/duplicate`, request, admin);
+    expect(copy.bot).toMatchObject({ name: "Archive probe copy" });
+    await desktop.until(frame => frame.kind === "bot" && frame.bot.id === copy.bot.id);
+    expect((await api("POST", `/api/bots/${bot.id}/duplicate`, request, admin)).bot.id).toBe(copy.bot.id);
     for (const hidden of [true, false]) {
       const saved = await api("PATCH", `/api/bots/${bot.id}`, { hidden }, admin);
       expect(saved.bot).toMatchObject({ id: bot.id, hidden });

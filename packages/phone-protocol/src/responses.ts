@@ -215,6 +215,13 @@ export interface BotCreateResponse<Message = WireMessage> {
   paused?: true;
 }
 
+/** POST /api/bots/:id/duplicate: 201 with the copy as a BotCreateResponse, or 200 with the same copy when this key made
+ * it before. The server chooses every field of the copy. Send the same key again after a lost answer. */
+export interface BotDuplicateRequest {
+  /** 16 to 128 letters, digits, - and _; new for each copy a person asks for. */
+  retryKey: string;
+}
+
 /** PATCH /api/bots/:id. */
 export interface BotUpdateResponse {
   bot: WireBot;

@@ -942,8 +942,9 @@ export type ServerFrame =
   /** Always the first frame of an event stream. `cursor` is `<stream id>:<last seq>`; `resumed`: the frames after the
    * client's `since` follow, so it keeps what it has; otherwise it loads everything again.
    * `botArchiveRestore` lets this paired admin send a bot PATCH with only the boolean `hidden` field.
-   * `botChiefOfStaff` permits POST /api/bots/:id/chief-of-staff with only the boolean `chiefOfStaff` field. */
-  | { kind: "hello"; cursor: string; resumed: boolean; botArchiveRestore?: true; botChiefOfStaff?: true }
+   * `botChiefOfStaff` permits POST /api/bots/:id/chief-of-staff with only the boolean `chiefOfStaff` field.
+   * `botDuplicate` permits POST /api/bots/:id/duplicate with only a `retryKey` (BotDuplicateRequest). */
+  | { kind: "hello"; cursor: string; resumed: boolean; botArchiveRestore?: true; botChiefOfStaff?: true; botDuplicate?: true }
   /** From a computer's companion, on a phone's own stream, when where the phone may connect changes. It has no seq. */
   | ({ kind: "companion.endpoints" } & CompanionEndpointsSnapshot)
   | { kind: "sections"; sections: string[] }

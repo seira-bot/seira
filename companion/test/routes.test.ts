@@ -49,6 +49,7 @@ describe("what the app may do", () => {
     ["GET", "/api/companion/endpoints"],
     ["GET", "/api/bots"],
     ["POST", "/api/bots"],
+    ["POST", "/api/bots/bot_123/duplicate"],
     ["PATCH", "/api/bots/bot_123"],
     ["DELETE", "/api/bots/bot_123"],
     ["PUT", "/api/bots/order"],

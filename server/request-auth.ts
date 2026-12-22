@@ -461,6 +461,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // A Team Cloud member makes a bot of their own and deletes it while nobody else can use it: the handlers refuse every
   // other session without the admin scope, and a member's bot takes only what memberBotCreateViolation allows.
   { methods: ["POST"], path: /^\/api\/bots$/ },
+  // A copy of a bot, made whole by the server: the handler checks the caller against the source and takes no field of the copy.
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/duplicate$/ },
   { methods: ["DELETE"], path: /^\/api\/bots\/[\w-]+$/ },
   { methods: ["PUT"], path: /^\/api\/bots\/order$/ }, // the fleet's display order; the handler accepts only bots the caller sees
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/respond$/ },

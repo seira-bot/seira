@@ -7,7 +7,13 @@ export type BotCreateProfile = Partial<Pick<BotRecord,
   "toolScope" | "createdBy" | "reportsTo"
 >> & { approvalMode?: Exclude<ApprovalMode, "custom"> };
 
+export type BotCopiedFields = Partial<Omit<BotRecord,
+  "id" | "threadId" | "tasks" | "name" | "visibility" | "access" | "createdBy" | "reportsTo" | "createRetry" | "resumeCursors" | "createdAt"
+>>;
+
 export interface BotCreateOptions {
+  /** The rest of a copied bot, saved in the same write that first records it. */
+  copied?: BotCopiedFields;
   seedMessages?: boolean;
   id?: string;
   threadId?: string;
