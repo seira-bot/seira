@@ -75,7 +75,8 @@ function workspaceSenderAllowed(event, contents, state, localOrigin) {
 /** Native menu choices, never renderer-supplied destinations or callbacks. `iconFor`: a saved colour's small dot, when main can draw one.
  * `places`: the one line saying which side has which bots, shown first; `copyToCloud`: the send line under the list. `foldSublabels`: where menus show no sublabels (Windows, Linux), My Cloud's status line
  * joins its name instead of vanishing. `locals`: the workspaces of this computer's own (local-profiles.mjs), each opened by
- * `onLocal(id)` (`shown`: the one on screen); `onNewLocal`: a new one, named on this computer's own page. */
+ * `onLocal(id)` (`shown`: the one on screen); `onNewLocal`: a new one, named on this computer's own page. `onBringBack`:
+ * this computer's copy is stopped, so that takes the place of switching to it. */
 function workspaceMenuTemplate(state, { onSwitch, onConnect, onForget, onAddCloud, sublabels = {}, iconFor = null, places = null, copyToCloud = null, foldSublabels = false, homeOrigin = null, remoteOnly = false, onShowLocal = null, locals = [], onLocal = null, onNewLocal = null, onBringBack = null, text = englishText }) {
   const active = activeEnvironment(state), { t } = text;
   const own = onLocal ? locals.map((local) => ({ id: `workspace-local-${local.id}`, label: local.label, type: "radio", checked: local.shown === true, click: () => onLocal(local.id) })) : [];
@@ -86,7 +87,7 @@ function workspaceMenuTemplate(state, { onSwitch, onConnect, onForget, onAddClou
   if (homeOrigin) return homeMenuTemplate(state, { onSwitch, onForget, sublabels, iconFor, foldSublabels, homeOrigin, own: remoteOnly ? [] : own, fresh: remoteOnly ? [] : fresh, showLocal, t });
   return [
     ...(places ? [{ id: "workspace-places", label: places, enabled: false }, { type: "separator" }] : []),
-    ...(remoteOnly ? [] : [{ id: "workspace-local", label: t("place.local"), type: "radio", checked: !active && !own.some((item) => item.checked), ...(iconFor && cleanColor(state.localColor) ? { icon: iconFor(state.localColor) } : {}), click: () => onSwitch(LOCAL_ID) }, ...own]),
+    ...(remoteOnly ? [] : [...(onBringBack ? [] : [{ id: "workspace-local", label: t("place.local"), type: "radio", checked: !active && !own.some((item) => item.checked), ...(iconFor && cleanColor(state.localColor) ? { icon: iconFor(state.localColor) } : {}), click: () => onSwitch(LOCAL_ID) }]), ...own]),
     ...[...state.environments].filter((entry) => !remoteOnly || entry.kind !== "local").sort((a, b) => listedPlace(b) - listedPlace(a)).flatMap((entry) => {
       const icon = iconFor && cleanColor(entry.color) ? iconFor(entry.color) : null;
       const status = Object.hasOwn(sublabels, entry.id) ? sublabels[entry.id] : entry.team ? teamRoleLabel(entry.team.role, t) : null;

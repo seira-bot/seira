@@ -232,6 +232,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/desktop/shared-computer-control
 /api/diagnostics/bots
 /api/diagnostics/performance
+/api/draft-pages
 /api/edition
 /api/email
 /api/email/accounts
