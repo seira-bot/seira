@@ -38,10 +38,10 @@ prompt or dialog: visibility is access control and the log is a record.
   actor and redacted before/after values; `seira access` writes the
   same row as the command line. Months are pruned by the decision log's
   retention window. The packaged desktop app records nothing.
-- **Activity view.** `GET /api/admin-activity?from=&to=&who=&what=&limit=`
+- **Activity view.** `GET /api/admin-activity?from=&to=&who=&what=&peer=&limit=`
   and `GET /api/admin-activity.csv` (admin only) merge the admin rows with the
   decision log's answered cards (`what=decisions` adds automatic ones).
-  **Settings → Data → Activity** shows them with who / what / when filters and a CSV
+  **Settings → Data → Activity** shows them with who / what / linked server / when filters and a CSV
   link, for admins in a browser.
 
 ## Driving it

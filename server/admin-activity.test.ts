@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   activityCsv,
   activityEntries,
+  activityPeers,
   adminActionRecorded,
   adminActionRecordedStrictly,
   adminActivityFileFor,
@@ -318,6 +319,22 @@ describe("linked servers", () => {
     expect(linked.every((entry) => entry.who === "Branch office (another Seira)")).toBe(true);
     expect(activityEntries([], rows, { what: "all", who: "branch" })).toHaveLength(2);
     expect(parseActivityWhat("linked-server")).toBe("linked-server");
+  });
+
+  it("shows the rows of one peer, and lists each peer by its latest name, a removed one too", () => {
+    const row = (at: string, action: string, id: string, name: string, kind = "linked-server"): AdminActionRow =>
+      ({ at: `2026-09-21T09:0${at}:00.000Z`, category: "linked-server", action, target: { kind, id, name }, actor: BOSS });
+    const rows: AdminActionRow[] = [
+      row("0", "linked-server.handoff", PEER.linkId, "Branch office"),
+      row("1", "linked-server.handoff", "fedcba9876543210", "Partner agent", "a2a-peer"),
+      row("2", "linked-server.remove", PEER.linkId, "Branch office 2"),
+      { at: "2026-09-21T09:03:00.000Z", category: "linked-server", action: "linked-server.invite", target: { kind: "linked-server-invite" }, actor: BOSS },
+      { at: "2026-09-21T09:04:00.000Z", category: "bot", action: "bot.update", target: { kind: "bot", id: PEER.linkId, name: "Ops" }, actor: BOSS },
+    ];
+    const answered = { at: "2026-09-21T09:05:00.000Z", threadId: "t1", decision: "user-approved", source: "user" } as const;
+    expect(activityPeers(rows)).toEqual([{ id: PEER.linkId, name: "Branch office 2" }, { id: "fedcba9876543210", name: "Partner agent" }]);
+    expect(activityEntries([answered], rows, { what: "all", peer: PEER.linkId }).map((entry) => entry.type === "admin" && entry.action)).toEqual(["linked-server.remove", "linked-server.handoff"]);
+    expect(activityEntries([answered], rows, { what: "all" })).toHaveLength(6);
   });
 
   it("labels a linked server without a name plainly", () => {

@@ -29,6 +29,7 @@ export const FIELD_ENTRIES: Record<string, FieldCoverage> = {
   openai: { entries: ["keys.openaiApiKey"] },
   openrouter: { entries: ["keys.openrouterApiKey"] },
   budgets: { excluded: "A spending limit is set only by the owner, so a bot cannot lift it." },
+  savedCodexResets: { excluded: "A saved reset can't be given back, so only the owner lets bots use one." },
   usageCaps: { excluded: "A usage cap is set only by the owner, so a bot cannot lift it." },
   billing: { excluded: "The operator sets sell prices; they are not a person's setting." },
   openaiCompat: { entries: ["providers.openaiCompat.url", "providers.openaiCompat.model"] },

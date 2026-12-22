@@ -8,7 +8,7 @@ import type { ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contra
 import { createCoordinator, type Coordinator, type HostTurnResult } from "./coordinator.ts";
 import { PROBE_TIMEOUT_MS } from "./engine-install.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { createQuotaSwitch, NOT_NOW, quotaSwitchEnabled, type QuotaRequest, type QuotaSwitch, type QuotaSwitchDeps, type QuotaSwitchEngine } from "./quota-switch.ts";
+import { createQuotaSwitch, NOT_NOW, quotaSwitchEnabled, type QuotaRequest, type QuotaSwitch, type QuotaSwitchDeps, type QuotaSwitchEngine, type StoppedTurn } from "./quota-switch.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 import { toolFailureMessage } from "./drivers/tool-failure.ts";
 
@@ -295,6 +295,69 @@ describe("quota switch", () => {
       expect(thread().modelSelection).toEqual(CODEX);
       expect(told[0]!.facts).toEqual({ resetsAt: 1_900_000_000_000, scope: "engine", backup: CODEX });
       expect(moves).toEqual([{ threadId: bot.threadId, from: defaultSelection(), to: CODEX, resetsAt: 1_900_000_000_000 }]);
+    });
+
+    describe("with a saved reset", () => {
+      let answers: boolean;
+      const turnStopped = vi.fn(async (_stopped: StoppedTurn) => answers), turnWorked = vi.fn();
+      const line = { text: "1 Claude reset used, 1 left. Wren is carrying on.", words: { key: "chat.notice.savedResetContinuing", params: { engine: "Claude", left: 1, name: "Wren" } } };
+      beforeEach(() => {
+        answers = true;
+        backups = [];
+        flags = { limit: "engine" };
+        turnStopped.mockClear();
+        turnWorked.mockClear();
+        deps.savedResets = { turnStopped, turnWorked };
+        quota = createQuotaSwitch(deps);
+      });
+
+      it("asks for one only when no backup took over", async () => {
+        backups = [CODEX];
+        await limited({ messageId: said("hi") });
+        expect(resend).toHaveBeenCalledTimes(1);
+        expect(turnStopped).not.toHaveBeenCalled();
+      });
+
+      it("names the stopped message, and says nothing of waiting once it carries on", async () => {
+        const messageId = said("hi");
+        await limited({ messageId });
+        expect(turnStopped).toHaveBeenCalledWith({ botId: bot.id, threadId: bot.threadId, engine: "claude", messageId, rootId: expect.any(String), at: expect.any(Number) });
+        expect(told).toEqual([]);
+        answers = false;
+        await limited({ messageId: said("again") });
+        expect(told).toEqual([{ botId: bot.id, from: defaultSelection(), facts: { scope: "engine" } }]);
+      });
+
+      it("asks for none for one model's own limit, a routine, or work with no message to send again", async () => {
+        const messageId = said("hi");
+        flags = { limit: "model" };
+        await limited({ messageId });
+        flags = { limit: "engine" };
+        await limited({ messageId, origin: { kind: "routine" } as unknown as QuotaRequest["origin"] });
+        await limited({ messageId, stopped: true });
+        await limited({});
+        expect(turnStopped).not.toHaveBeenCalled();
+      });
+
+      it("sends the message again on the same AI, unless the conversation went on", async () => {
+        const messageId = said("hi");
+        await limited({ messageId });
+        const stopped = turnStopped.mock.calls[0]![0];
+        store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Half an answer" });
+        expect(await quota.resume(stopped, line)).toBe(true);
+        expect(resend.mock.calls[0]![2]).toMatchObject({ id: messageId });
+        expect(thread().modelSelection).toEqual(defaultSelection());
+        expect(notices().at(-1)).toMatchObject({ name: `notice: ${line.text}`, nameCode: line.words.key, ok: true });
+        said("something else");
+        expect(await quota.resume(stopped, line)).toBe(false);
+        expect(await quota.resume({ ...stopped, engine: "codex" }, line)).toBe(false);
+        expect(resend).toHaveBeenCalledTimes(1);
+      });
+
+      it("forgets a stop once a turn works there", () => {
+        quota.turnSucceeded(thread(), bot.threadId, 5);
+        expect(turnWorked).toHaveBeenCalledWith(bot.threadId, "claude", 5);
+      });
     });
 
     it("for one model's own limit carries on with the same AI's other model", async () => {

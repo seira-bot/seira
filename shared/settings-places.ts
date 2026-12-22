@@ -52,6 +52,7 @@ export const SETTINGS_PLACES = [
   {"id":"account-rotation","path":"Settings → AI → Rotate accounts at the usage limit","words":["rotate accounts","several accounts","second account","multi account","usage limit"],"advanced":true},
   {"id":"ai-pool","path":"Settings → AI → AI pool → Share usage across AIs","words":["ai pool","share usage","usage limit","balance","spread","round robin","take turns","reserve"]},
   {"id":"limit-reached","path":"Settings → AI → When a limit is reached → Continue work after the limit resets","words":["usage limit","limit reached","limit resets","continue after limit","resume work","carry on"]},
+  {"id":"saved-resets","path":"Settings → AI → When a limit is reached → Bots may use a saved reset","words":["codex reset","saved reset","usage limit reset","always keep"]},
   {"id":"routing","path":"Settings → AI → Routing and extraction","words":["decision and extraction","decision","extraction","routing","who answers","jev","typesafe","cloudflare","workers ai","system one","decision key"],"advanced":true},
   {"id":"images","path":"Settings → AI → Images","words":["image generation","images","generate","picture","image key","picture key","gpt image","nano banana"],"advanced":true},
   {"id":"about-you","path":"Settings → You and your bots → About you","words":["name","my name","photo","avatar","picture","profile","profile picture","about me","rules","rules for every bot"],"advanced":true},

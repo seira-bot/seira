@@ -421,3 +421,18 @@ export function createServerLogger(open) {
     }
   };
 }
+
+/** Reads what the report needs: the local server's answers while it runs (`request`), and the ends of this app's logs. */
+export async function collectDiagnostics({ request, logDir, crashLog, crashReportIds, appInfo }) {
+  const asked = (route) => request(route, { signal: AbortSignal.timeout(3_000) }).then((res) => (res.ok ? res.json() : null)).catch(() => null);
+  const configSummary = await asked("/api/config");
+  const measured = await asked("/api/diagnostics/performance");
+  const tail = (file) => readSafeLogTail(file)?.tail ?? "";
+  return buildDiagnosticsReport({
+    appInfo, crashReportIds,
+    configSummary: configSummary ?? {}, performance: typeof measured?.text === "string" ? measured.text : "",
+    logTail: tail(path.join(logDir, "server.log")),
+    desktopLogTail: tail(crashLog),
+    updaterLogTail: tail(path.join(logDir, "updater.log")),
+  });
+}

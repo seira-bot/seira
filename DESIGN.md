@@ -92,6 +92,10 @@ where they belong instead of adding new places.
   is created and what waits is removed; the button stays.
   An eleventh (2026-12-22): **Rotate accounts at the usage limit** in Settings → AI, in Advanced. It is Experimental and
   off by default. It is the one switch with a warning to agree to first, because it can break a provider's terms.
+  A twelfth (2026-12-22): **Bots may use a saved reset** in Settings → AI → When a limit is reached, with
+  **Always keep** (0, 1 or 2) under it while it is on. It is off by default, because a used Codex reset can't be given
+  back. On, a bot uses one only when no backup AI carries on and the wait is over an hour. Only the owner or an
+  admin changes it; a bot can read it but not change it. The group shows it only when Codex is set up.
 - **Glance is the one place outside the window** (2026-11-23). It is a small
   visor at the top centre of the screen in the desktop app. On Linux Wayland
   the visor shows through a small X11 (XWayland) helper process, because a

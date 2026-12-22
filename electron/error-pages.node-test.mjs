@@ -3,7 +3,7 @@ import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { buildErrorPage, rendererRecoveryPage, showBootFailure } from "./error-pages.mjs";
+import { buildErrorPage, rendererRecoveryPage, serverUnreachablePage, showBootFailure } from "./error-pages.mjs";
 import nativeText from "./native-text.cjs";
 
 const page = (url) => decodeURIComponent(url.slice("data:text/html;charset=utf-8,".length));
@@ -74,4 +74,12 @@ test("AC-02: the recovery page has a Reload link in the same window, in the app'
   assert.match(html, /<img src="data:image\/png;base64,/u);
   const pt = page(rendererRecoveryPage({ retryUrl: "http://127.0.0.1:8799" }, nativeText.createNativeText({ saved: "pt-br" })));
   assert.ok(pt.includes(">Recarregar</a>"));
+});
+
+test("the page for a saved server that didn't load names it as text and tries again in the same window", () => {
+  const html = page(serverUnreachablePage({ name: "Office <b>", origin: "https://bots.example.test" }));
+  assert.ok(html.includes("Office &lt;b&gt; is not reachable"));
+  assert.ok(html.includes('<a href="https://bots.example.test"'));
+  assert.ok(!html.includes("target="));
+  assert.match(html, />Try again<\/a>/u);
 });

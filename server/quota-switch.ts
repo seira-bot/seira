@@ -38,6 +38,9 @@ export interface QuotaRequest {
   recoveryTried?: readonly string[];
 }
 
+/** A person's message whose turn a usage limit stopped. */
+export interface StoppedTurn { botId: string; threadId: string; engine: string; messageId: string; rootId?: string; at: number }
+
 export type SettledTurn = Parameters<TurnStops["failureCause"]>[0];
 
 export interface QuotaSwitchDeps {
@@ -59,6 +62,13 @@ export interface QuotaSwitchDeps {
   resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }, recoveryTried?: readonly string[]) => Promise<unknown>;
   /** The person's own turn met its AI's usage limit and no AI carries it on: it may continue once that limit resets. */
   stopsAtLimit?: (botId: string, threadId: string) => void;
+  savedResets?: {
+    /** The person's own message that its AI's usage limit stopped and no other AI carries on. True once a saved reset
+     * carries it on, or will in a moment. Never rejects. */
+    turnStopped(stopped: StoppedTurn): Promise<boolean>;
+    /** A turn worked on `engine`; `startedAt` when it is known. */
+    turnWorked(threadId: string, engine: string, startedAt?: number): void;
+  };
   enabled?: () => boolean;
   after?: (ms: number, run: () => void) => { cancel(): void };
 }
@@ -67,8 +77,11 @@ export interface QuotaSwitch {
   /** "outage": the provider failed before anything ran and a backup answers the person's message instead, so this turn
    * is no failure to report. Null otherwise. Never rejects. */
   turnFailed(bot: BotRecord, event: SettledTurn, internal: boolean): Promise<"outage" | null>;
+  /** Sends the stopped message again on the same AI, after `line`; false when it is no longer the last thing asked there.
+   * Never rejects. */
+  resume(stopped: StoppedTurn, line: { text: string; words: ServerText }): Promise<boolean>;
   /** Never throws. */
-  turnSucceeded(bot: BotRecord, threadId: string): void;
+  turnSucceeded(bot: BotRecord, threadId: string, startedAt?: number): void;
   /** Null when `requestId` is not an open quota card of this thread. "unavailable": refused, and the offer stays open. Never rejects. */
   answer(threadId: string, requestId: string, behavior: "allow" | "deny" | "answer", message: unknown): Promise<QuotaAnswer> | null;
 }
@@ -211,7 +224,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
    * signed in again (the turn start's own check). A provider's failure moves the message only when the turn left nothing
    * behind, and is told in the conversation alone. */
   const turnFailed = async (bot: BotRecord, event: SettledTurn, internal: boolean): Promise<"outage" | null> => {
-    const { threadId } = event;
+    const { threadId } = event, at = Date.now();
     try {
       // Read before any await: the record is this turn's only now.
       const request = deps.request(threadId);
@@ -255,6 +268,12 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       } finally {
         building.delete(build);
       }
+      const messageId = scope === "engine" && deps.savedResets ? resendable(store, threadId, request.messageId)?.id : undefined;
+      if (messageId) {
+        const rootId = rootOf(threadId, request), held = heldBy(bot.id, threadId, rootId);
+        // "busy" is this turn itself, still being settled.
+        if ((!held || held === "busy") && await deps.savedResets!.turnStopped({ botId: bot.id, threadId, engine: from.instanceId, messageId, ...(rootId ? { rootId } : {}), at })) return null;
+      }
       tell();
       const latest = deps.request(threadId);
       if (flags?.limit === "engine" && request.kind !== "handoff" && (!latest || latest === request)) deps.stopsAtLimit?.(bot.id, threadId);
@@ -265,8 +284,31 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     }
   };
 
-  const turnSucceeded = (bot: BotRecord, threadId: string): void => {
+  const resume: QuotaSwitch["resume"] = async ({ botId, threadId, engine, messageId, rootId }, line) => {
+    try {
+      limited.delete(engine);
+      const bot = store.projectBotForTask(botId, threadId), original = resendable(store, threadId, messageId);
+      if (!bot || bot.modelSelection.instanceId !== engine || !original || openCard(threadId) || heldBy(botId, threadId, rootId)) return false;
+      const path = store.activePath(threadId);
+      if (path.slice(path.findIndex((message) => message.id === messageId) + 1).some((message) => message.role === "user")) return false;
+      notice(threadId, line.text, true, false, line.words);
+      const running = deps.registry.instances().find((candidate) => candidate.instanceId === engine), name = running ? nameOf(running) : engine;
+      try {
+        await deps.resend(botId, threadId, original, original.replyToId ? store.messagesFor(threadId).find((message) => message.id === original.replyToId) : undefined, spokenLineFields(original.via, original.callId));
+      } catch (error) {
+        const why = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+        if (store.taskByThread(botId, threadId)) notice(threadId, `could not continue on ${name}: ${why}`, false, false, { key: "chat.notice.backupCouldNotContinue", params: { name, error: why } });
+      }
+      return true;
+    } catch (error) {
+      console.warn(`quota switch: could not resume ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  };
+
+  const turnSucceeded = (bot: BotRecord, threadId: string, startedAt?: number): void => {
     limited.delete(bot.modelSelection.instanceId);
+    deps.savedResets?.turnWorked(threadId, bot.modelSelection.instanceId, startedAt);
     for (const build of building) if (build.threadId === threadId) build.stale = true;
     try {
       const open = openCard(threadId);
@@ -381,5 +423,5 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     return deciding;
   };
 
-  return { turnFailed, turnSucceeded, answer };
+  return { turnFailed, resume, turnSucceeded, answer };
 }

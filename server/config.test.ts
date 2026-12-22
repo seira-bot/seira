@@ -58,6 +58,12 @@ const reloaded = (patch: object, cfg: AppConfig = {}) =>
   changedInstanceIds(engineLaunches(instanceConfigs(cfg), {}), engineLaunches(instanceConfigs({ ...cfg, ...patch } as AppConfig), {}));
 
 describe("configuration boundaries", () => {
+  it("lets bots use saved Codex resets only when the owner said so, and keeps 0, 1 or 2", () => {
+    expect(parseStoredConfig({}).savedCodexResets).toBeUndefined();
+    for (const saved of ['{"enabled":false}', '{"enabled":true,"keep":2}']) expect(parseConfigPatch({ savedCodexResets: JSON.parse(saved) })).toEqual({ savedCodexResets: JSON.parse(saved) });
+    for (const saved of ['{"enabled":true,"keep":3}', '{"enabled":"yes"}', '{"keep":1}', '{"enabled":true,"now":true}']) expect(() => parseConfigPatch({ savedCodexResets: JSON.parse(saved) }), saved).toThrow();
+  });
+
   it("requires an explicit backup to opt into automatic recovery without reloading engines", () => {
     expect(parseStoredConfig({}).automaticRecovery).toBeUndefined();
     expect(parseConfigPatch({ automaticRecovery: { enabled: false } })).toEqual({ automaticRecovery: { enabled: false } });

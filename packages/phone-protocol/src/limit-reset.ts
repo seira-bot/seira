@@ -43,6 +43,15 @@ export interface SavedResets {
   nextExpiresAt: number | null;
 }
 
+/** What became of a request to use a saved reset. Only "reset" used one for certain; "unsure" may have. */
+export interface ResetUseReport {
+  outcome: "reset" | "unavailable" | "notAtLimit" | "otherLimit" | "nothingToReset" | "noCredit" | "alreadyRedeemed" | "refused" | "unsure" | "cooldown" | "notAllowed";
+  /** With "reset": how many are left. */
+  left?: number;
+  /** With "reset": the conversation it was asked from is carrying on. */
+  continued?: boolean;
+}
+
 /** One engine's usage limit as Seira knows it now. */
 export interface EngineLimit {
   /** Engine instance id. */

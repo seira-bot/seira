@@ -2,7 +2,7 @@ import { t, tFromServer } from "./i18n";
 import { namesLocale } from "./clock-time";
 import { en, type LocaleKey } from "@/locales";
 
-export const ACTIVITY_WHATS = ["all", "approvals", "decisions", "config", "people", "session", "webhook", "bot-api", "mcp", "engine", "bot", "budget", "visibility"] as const;
+export const ACTIVITY_WHATS = ["all", "approvals", "decisions", "config", "people", "session", "webhook", "bot-api", "mcp", "engine", "bot", "budget", "visibility", "linked-server"] as const;
 export type ActivityWhat = typeof ACTIVITY_WHATS[number];
 
 export type ActivityEntry =
@@ -35,6 +35,8 @@ export type ActivityEntry =
 export interface ActivityFilters {
   who: string;
   what: ActivityWhat;
+  /** The id of the linked server or A2A agent whose rows show, or empty for every one. */
+  peer: string;
   from: string;
   to: string;
 }
@@ -43,6 +45,7 @@ export function activityQuery(filters: ActivityFilters): string {
   const params = new URLSearchParams();
   if (filters.who.trim()) params.set("who", filters.who.trim());
   if (filters.what !== "all") params.set("what", filters.what);
+  if (filters.peer) params.set("peer", filters.peer);
   if (filters.from) params.set("from", filters.from);
   if (filters.to) params.set("to", filters.to);
   const query = params.toString();
@@ -59,6 +62,25 @@ export function whoLabel(who: string): string {
 function known(key: string): key is LocaleKey {
   return Object.hasOwn(en, key);
 }
+
+const CROSSING_RESULTS = {
+  started: "activity.crossing.started", done: "activity.crossing.done", failed: "activity.crossing.failed", refused: "activity.crossing.refused",
+} as const satisfies Record<string, LocaleKey>;
+
+export interface Crossing { peer: string; from: string; to: string; result: keyof typeof CROSSING_RESULTS }
+
+/** A hand-off that crossed to or from a linked server or was refused, or null for any other row. */
+export function crossingOf(entry: ActivityEntry): Crossing | null {
+  if (entry.type !== "admin" || (entry.action !== "linked-server.handoff" && entry.action !== "linked-server.refused")) return null;
+  const after = entry.after ?? {};
+  const text = (...keys: string[]) => keys.map((key) => after[key]).find((value): value is string => typeof value === "string" && value !== "") ?? "—";
+  const here = text("botName", "bot"), there = text("farBotName", "farBot");
+  const outgoing = after.direction === "sent" || after.direction === "result-received";
+  const result = entry.action === "linked-server.refused" ? "refused" : after.state === "done" || after.state === "failed" ? after.state : "started";
+  return { peer: entry.target?.name || whoLabel(entry.who), from: outgoing ? here : there, to: outgoing ? there : here, result };
+}
+
+export const crossingResult = (crossing: Crossing): string => t(CROSSING_RESULTS[crossing.result]);
 
 export function describeEntry(entry: ActivityEntry): string {
   if (entry.type === "approval") {

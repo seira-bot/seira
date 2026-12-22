@@ -800,7 +800,7 @@ describe("the linked servers manager", () => {
     now += ADMIT.windowMs;
     expect((await sync([handoff("h-4")])).status).toBe(200);
     expect(rows.filter((row) => row.action === "linked-server.refused").map((row) => row.after)).toEqual([
-      { reason: "bot", bot: "writer", farBot: "scout", handoff: "h-1", count: 1 }, { reason: "bot", bot: "writer", farBot: "scout", handoff: "h-4", count: 3 }]);
+      { reason: "bot", bot: "writer", botName: "Writer", farBot: "scout", farBotName: "Scout", handoff: "h-1", count: 1 }, { reason: "bot", bot: "writer", botName: "Writer", farBot: "scout", farBotName: "Scout", handoff: "h-4", count: 3 }]);
     expect(rows.filter((row) => row.action === "linked-server.handoff")).toEqual([]);
   });
 

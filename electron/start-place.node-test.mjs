@@ -17,6 +17,7 @@ function launch({ remembered = null, kind = "cloud", opens = {}, workspaces = ["
     ensureWindow: () => { w.windows++; },
     server: async (id) => { w.steps.push(`server:${id}`); if (id === "throws") throw new Error("boom"); return servers.includes(id); },
   };
+  w.args = args;
   w.run = () => openStartPlace(args);
   return w;
 }
@@ -78,4 +79,14 @@ test("nobody signed in: home as ever, and the place stays remembered for when th
   assert.equal(await w.run(), "home");
   assert.deepEqual(w.steps, ["refresh", "show"]);
   assert.deepEqual(w.remembered, { profile: "work" });
+});
+
+test("an app used only for its servers opens the saved one, never the workspace of this computer or the Cloud remembered", async () => {
+  for (const [kind, kept] of [["computer", null], ["cloud", { server: "vps" }]]) {
+    const w = launch({ remembered: { profile: "work" }, kind });
+    w.args.only = { id: "vps", show: () => { w.steps.push("only:vps"); } };
+    assert.equal(await w.run(), "only");
+    assert.deepEqual(w.steps, ["refresh", "only:vps"]);
+    assert.deepEqual(w.remembered, kept, "with My Cloud as home, a window opened later shows the server too");
+  }
 });

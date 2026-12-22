@@ -1816,6 +1816,30 @@ when the first one runs out. Seira asks the account's own Codex
 (`account/rateLimits/read` on a short `codex app-server`), at most every five
 minutes while something shows the limits, and at once for **Check again**. When
 Codex does not answer, the card says nothing about resets; it never says none.
+The owner or an admin can use one from that card or below the stopped message.
+Bots use one by themselves only with **Settings → AI → When a limit is reached →
+Bots may use a saved reset** on (`savedCodexResets` in `config.json`:
+`{"enabled": true, "keep": 1}`; off by default). It applies to a person's own
+chat message, not to routine runs, webhooks or hand-offs, and only when no
+backup carries on, the reset is more than an hour away at a known time, and
+more are saved than `keep`. Where other people sign in, only a message from the
+owner or an admin counts, in a conversation nobody else wrote in; a trusted
+user's does not. `SEIRA_QUOTA_SWITCH=0` stops it too.
+
+The setting does not stop a bot that can run any command on the server's own
+computer. When the server also lets that computer in without a sign-in, as a
+headless server does by default (`SEIRA_LOOPBACK_TRUST=service` turns that off),
+such a bot can use a reset, or change this setting, through Seira's API. With
+Codex signed in there it can also ask Codex itself. Keep those bots on **Ask**.
+
+Each use (`account/rateLimitResetCredit/consume`) is written to
+`codex-reset-uses.json` in the data directory (0600) before Codex is asked. When
+the answer is lost, only that same request is repeated. Do not delete the file:
+it stops a second reset from being used for the first. If it can't be read, no
+reset is used until you repair or remove it. Uses are in **Settings → Data →
+Activity** as `engine.use-saved-reset`. `limit-stopped.json` lists the
+conversations that carry on after a reset.
+
 Anthropic gives other apps no way to read or use a Claude reset, so a limited
 Claude shows **Check for a reset on claude.ai**, which opens
 `https://claude.ai/settings/usage`.
@@ -2034,8 +2058,8 @@ each credited with their own change. The desktop app, and a server one person
 uses, keep no such log.
 
 **Settings → Data → Activity** (admins, in the browser) shows these rows together
-with the cards people answered, filtered by who, what and when, and exports
-them as CSV. The same over the API:
+with the cards people answered, filtered by who, what, when and
+[linked server](linked-servers.md#the-record), and exports them as CSV. The same over the API:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" \
@@ -2047,7 +2071,8 @@ curl -H "Authorization: Bearer $TOKEN" -o activity.csv \
 `what` is `all` (admin changes and answered cards, the default), `approvals`,
 `decisions` (every decision, automatic ones too), or one of `config`,
 `people`, `session`, `webhook`, `mcp`, `engine`, `bot`, `budget`,
-`visibility`; `who` matches part of a name or email; without `from` the list
+`visibility`, `linked-server`; `who` matches part of a name or email; `peer` is
+the id of a linked server or A2A agent; without `from` the list
 starts 30 days ago. Nothing here is sent to your organization's cloud Admin,
 which keeps its own activity log.
 

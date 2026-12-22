@@ -56,7 +56,8 @@ test("main asks the mode for every surface that names a place", () => {
     "places: () => [...(remoteOnly.applies() ? [] : [{ id: LOCAL_ID, local: true }])",
     "computer: () => !remoteOnly.applies() &&",
     "onShowLocal: remoteOnly.applies() ? showThisComputer : null",
-    "changed: on => { remoteOnlyChanged();",
+    "changed: () => remoteOnlyChanged()",
+    "changed: remoteOnly.changed",
   ]) assert.ok(main.includes(wired), wired);
   assert.equal(main.split("hides: remoteOnly.hides").length - 1, 2, "Glance and notifications");
 });

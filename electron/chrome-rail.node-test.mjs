@@ -405,3 +405,15 @@ test("the rail's page that couldn't load (this app's server was restarting) load
   w.rail.refresh();
   assert.equal(loads(), 3, "and the load that worked stays");
 });
+
+test("a new main window gets a rail of its own, and the old window closing after it takes nothing away", async () => {
+  const w = world();
+  w.rail.attach(w.win);
+  const next = appWindow();
+  w.rail.attach(next.win);
+  w.win.emit("closed");
+  assert.equal(w.made[0].webContents.closed, true, "the old window's rail is gone");
+  assert.equal(w.rail.shown(), true);
+  assert.deepEqual(next.children, [w.made[1]]);
+  assert.equal(w.made[1].webContents.closed, false);
+});

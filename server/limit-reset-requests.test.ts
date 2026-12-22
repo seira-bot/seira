@@ -9,7 +9,9 @@ import { callTool, type ToolCallContext } from "./drivers/agents-call.ts";
 import { LimitResetClock } from "./limit-resets.ts";
 import { RoutineRequestService, type RoutineRequestMessage, type RoutineRequestOptionCard, type RoutineRequestStore } from "./routine-requests.ts";
 import { RoutineManager } from "./routines.ts";
+import { denyReason as companionDenial } from "../companion/src/routes.ts";
 import { continueInstructions } from "./limit-continuations.ts";
+import { ownerOrAdmin, serviceAllowed, type RequestAuth } from "./request-auth.ts";
 import { createLimitResetRoutes } from "./routes/limit-resets.ts";
 import { PASS, type RouteContext } from "./routes/table.ts";
 
@@ -136,22 +138,23 @@ describe("the limit-reset routes", () => {
   function routes(reset: number | null = NOW + 2 * HOUR) {
     const h = harness(reset);
     const created = vi.fn(), refreshSavedResets = vi.fn(async (_maxAgeMs?: number) => {});
-    const handler = createLimitResetRoutes({ refreshSavedResets,
+    const useSavedReset = vi.fn((auth: RequestAuth) => ownerOrAdmin(auth) ? Promise.resolve({ outcome: "reset" as const, left: 1, continued: true }) : null);
+    const handler = createLimitResetRoutes({ refreshSavedResets, useSavedReset,
       clock: h.clock, now: () => NOW, routines: h.routines, requests: h.service, engineName: (engine) => engine === "claude" ? "Claude" : engine,
       threadTitle: (botId, threadId) => botId === "scout" && threadId === "thread-1" ? "Quarterly report" : null,
       threadEngine: () => "claude", created,
     });
-    const call = async (method: string, path: string, body?: unknown) => {
+    const call = async (method: string, path: string, body?: unknown, auth: unknown = { kind: "loopback", scopes: ["admin"] }) => {
       let status = 0, payload: any;
       const ctx = {
-        req: {}, res: { setHeader: () => {} }, url: new URL(`http://x${path}`), path: path.split("?")[0], method, auth: { kind: "loopback", scopes: [] },
+        req: {}, res: { setHeader: () => {} }, url: new URL(`http://x${path}`), path: path.split("?")[0], method, auth,
         json: (_res: unknown, code: number, value: unknown) => { status = code; payload = value; },
         readBody: async () => body ?? null,
       } as unknown as RouteContext;
       const out = await handler(ctx);
       return out === PASS ? null : { status, body: payload };
     };
-    return { ...h, call, created, refreshSavedResets };
+    return { ...h, call, created, refreshSavedResets, useSavedReset };
   }
 
   it("reads the saved resets again with the limits, at once when a person asks", async () => {
@@ -159,6 +162,28 @@ describe("the limit-reset routes", () => {
     await call("GET", "/api/limit-resets");
     await call("GET", "/api/limit-resets?refresh=1");
     expect(refreshSavedResets.mock.calls).toEqual([[undefined], [0]]);
+  });
+
+  it("uses a saved reset for the owner and for an admin's session, and for nobody else", async () => {
+    const { call, useSavedReset } = routes();
+    const body = { engine: "codex", botId: "scout", threadId: "thread-1" }, path = "/api/limit-resets/use-saved";
+    for (const auth of [{ kind: "loopback", scopes: ["admin"] }, { kind: "session", scopes: ["admin", "client"] }]) {
+      expect(await call("POST", path, body, auth)).toMatchObject({ status: 200, body: { outcome: "reset", left: 1, continued: true, limits: { engines: expect.any(Array) } } });
+    }
+    expect(useSavedReset).toHaveBeenLastCalledWith(expect.anything(), "codex", { botId: "scout", threadId: "thread-1" });
+    for (const auth of [{ kind: "loopback", trust: "service", scopes: ["client"] }, { kind: "session", scopes: ["client"] }]) expect(await call("POST", path, body, auth)).toMatchObject({ status: 403 });
+    expect(serviceAllowed("POST", path)).toBe(false);
+    expect(companionDenial({ method: "POST", path, authenticated: true })).not.toBeNull();
+  });
+
+  it("uses a saved reset only for an AI, and a conversation, that is there", async () => {
+    const { call, useSavedReset } = routes();
+    const path = "/api/limit-resets/use-saved";
+    expect(await call("POST", path, {})).toMatchObject({ status: 400 });
+    for (const conversation of [{ botId: "scout", threadId: "other" }, { botId: "scout", threadId: " thread-1 " }, { threadId: "thread-1" }]) expect(await call("POST", path, { engine: "codex", ...conversation })).toMatchObject({ status: 404 });
+    expect(useSavedReset).not.toHaveBeenCalled();
+    expect(await call("POST", path, { engine: "codex" })).toMatchObject({ status: 200 });
+    expect(useSavedReset).toHaveBeenLastCalledWith(expect.anything(), "codex", null);
   });
 
   it("Try again now ends the engine's hold and answers with the limits as they are now (emails 1a1c2500, 1a1c136d)", async () => {

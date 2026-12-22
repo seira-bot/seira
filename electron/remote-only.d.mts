@@ -7,3 +7,12 @@ export declare function remoteOnlyApplies(on: boolean, state: State): boolean;
 export declare function createRemoteOnly(deps: { on(): boolean; state(): State; localOrigin(): string }): { applies(): boolean; hides(origin: string): boolean };
 /** The state with a saved server active in place of This computer, or the same state when nothing changes. */
 export declare function withRemoteOnlyActive<S extends State>(state: S, on: boolean): S;
+type Server = { name: string; origin: string };
+/** Asks what to do about a saved server that didn't load: try again, show This computer, or stay. */
+export declare function createUnreachableServer(deps: {
+  showMessageBox(options: object): Promise<{ response: number }>;
+  showPage(server: Server): unknown;
+  retry(server: Server): unknown;
+  showComputer(): unknown;
+  t(key: string, params?: Record<string, string | number>): string;
+}): (server: Server, reason: string) => Promise<void>;

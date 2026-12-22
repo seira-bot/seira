@@ -1,5 +1,5 @@
 import { readBotActivity } from "../activity.ts";
-import { activityCsv, activityEntries, flushAdminActivity, parseActivityWhat, readAdminActivityRange } from "../admin-activity.ts";
+import { activityCsv, activityEntries, activityPeers, ADMIN_ACTIVITY_CATEGORIES, flushAdminActivity, parseActivityWhat, readAdminActivityRange } from "../admin-activity.ts";
 import { loadBrand } from "../brand.ts";
 import { browserEngineStatus, ensureChrome, installAgentBrowserBinary, resolveAgentBrowserBinary } from "../browser-engine.ts";
 import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, instanceConfigs, type AppConfig } from "../config.ts";
@@ -39,7 +39,7 @@ export interface StatusRouteDeps {
   /** On a Team Cloud: false for someone else's private chat, whose words never reach this session's lists. */
   threadShown?(auth: RequestAuth): (threadId: string) => boolean;
   /** On a Team Cloud: the decision and admin rows as this reader may see them (host/private-records.ts). */
-  records?: Pick<PrivateRecords, "decisionRow" | "adminActionShown">;
+  records?: Pick<PrivateRecords, "decisionRow" | "adminActionShown" | "adminActionRow">;
   /** Whether bots run in the bot box: the Seira connector reads it on a server its owner runs, on or off and nothing more. */
   boxOn?(): boolean;
   /** The highest use of each past plan window; each read of /api/plan-usage is offered to it. */
@@ -207,10 +207,14 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
       const range = parseUsageRange(fromParam, url.searchParams.get("to"));
       if (!range) return json(res, 400, { error: "from and to must be dates (YYYY-MM-DD), from no later than to, at most a year apart" });
       const what = parseActivityWhat(url.searchParams.get("what"));
-      if (!what) return json(res, 400, { error: "what must be all, approvals, decisions, config, people, session, webhook, mcp, engine, bot, budget or visibility" });
+      if (!what) return json(res, 400, { error: `what must be one of: all, approvals, decisions, ${ADMIN_ACTIVITY_CATEGORIES.join(", ")}` });
+      const peer = url.searchParams.get("peer") ?? "";
+      if (peer && !/^[0-9a-f]{16}$/u.test(peer)) return json(res, 400, { error: "peer must be the id of a linked server" });
       await flushAdminActivity(DATA_DIR); // rows are appended in the background; a change already answered is listed
-      const entries = activityEntries(readDecisionRange(DATA_DIR, range).map(decision), readAdminActivityRange(DATA_DIR, range).filter(deps.records?.adminActionShown(auth) ?? (() => true)), {
+      const actions = readAdminActivityRange(DATA_DIR, range).filter(deps.records?.adminActionShown(auth) ?? (() => true)).map(deps.records?.adminActionRow(auth) ?? ((row) => row));
+      const entries = activityEntries(readDecisionRange(DATA_DIR, range).map(decision), actions, {
         what,
+        ...(peer ? { peer } : {}),
         who: (url.searchParams.get("who") ?? "").slice(0, 200),
       });
       if (path.endsWith(".csv")) {
@@ -229,6 +233,7 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
       return json(res, 200, {
         entries: entries.slice(0, limit),
         total: entries.length,
+        peers: activityPeers(actions),
         from: range.from.toISOString(),
         to: range.to.toISOString(),
         retentionDays: boundRetentionDays(),

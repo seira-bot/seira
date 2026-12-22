@@ -68,11 +68,16 @@ export function threadOpenerLabel(task: Pick<Task, "openedBy">): string | null {
   return name ? t("task.openedBy", { name }) : null;
 }
 
+/** The name saved when the thread opened, so a rename or a removed link does not change it. */
+export function threadServerLabel(task: Pick<Task, "openedBy">): string | null {
+  const server = task.openedBy?.serverName?.trim();
+  return server ? t("task.fromServer", { server }) : null;
+}
+
 export function threadByline(task: Pick<Task, "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil">): string | null {
-  const closer = task.closedBy?.name.trim();
-  if (closer) return t("task.closedBy", { name: closer });
-  if (isArchived(task)) return t("task.archived");
-  return isSnoozed(task) ? t("task.snoozed") : threadOpenerLabel(task);
+  const closer = task.closedBy?.name.trim(), server = threadServerLabel(task);
+  const ended = closer ? t("task.closedBy", { name: closer }) : isArchived(task) ? t("task.archived") : isSnoozed(task) ? t("task.snoozed") : null;
+  return server ? [server, ended].filter(Boolean).join(" · ") : ended ?? threadOpenerLabel(task);
 }
 
 /** Present, not truthy: a thread stored with archivedAt: 0 is archived. */
@@ -349,7 +354,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
         onKeyDown={(event) => { if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; } if (event.key === "Enter") { event.preventDefault(); finishRename(true); } else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finishRename(false); } }}
         dir="auto" className="m-1 min-w-0 flex-1 rounded border border-accent/50 bg-inset px-2 py-1 text-[13px] text-ink outline-none" /> : <button
         type="button" data-sidebar-thread-row={task.threadId} aria-current={current ? "page" : undefined} data-look="sidebar-thread" data-ui={ui("sidebar.thread")}
-        title={[displayTitle, updatedStamp, status, closed ? t("task.closed") : null, archived ? t("task.archived") : null, snoozed ? t("task.snoozed") : null, task.unread ? t("task.unread") : null].filter(Boolean).join(" · ")}
+        title={[displayTitle, threadServerLabel(task), updatedStamp, status, closed ? t("task.closed") : null, archived ? t("task.archived") : null, snoozed ? t("task.snoozed") : null, task.unread ? t("task.unread") : null].filter(Boolean).join(" · ")}
         {...(selectMode ? { role: "checkbox", "aria-checked": checked, "aria-disabled": !tickable, "aria-label": t("task.bulk.rowCheck", { title: displayTitle }) } : {})}
         onClick={choose} onDoubleClick={selectMode ? undefined : startRename} onContextMenu={contextMenu}
         onKeyDown={(event) => { if (opensRowMenuFromKey(event.key, event.shiftKey, selectMode)) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); openMenu(rect.left, rect.bottom); } }}

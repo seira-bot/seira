@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { activityQuery, describeEntry, formatValue, whoLabel, type ActivityEntry } from "@/lib/activity";
+import { activityQuery, crossingOf, describeEntry, formatValue, whoLabel, type ActivityEntry } from "@/lib/activity";
 import { setLocale } from "@/lib/i18n";
 import { ActivityRow } from "./ActivitySection";
 
@@ -18,9 +18,10 @@ const approval: ActivityEntry = {
 
 describe("activity helpers", () => {
   it("builds the query the list and the CSV share, leaving empty filters out", () => {
-    expect(activityQuery({ who: "", what: "all", from: "", to: "" })).toBe("");
-    expect(activityQuery({ who: " ada ", what: "visibility", from: "2026-09-01", to: "2026-09-30" }))
+    expect(activityQuery({ who: "", what: "all", peer: "", from: "", to: "" })).toBe("");
+    expect(activityQuery({ who: " ada ", what: "visibility", peer: "", from: "2026-09-01", to: "2026-09-30" }))
       .toBe("?who=ada&what=visibility&from=2026-09-01&to=2026-09-30");
+    expect(activityQuery({ who: "", what: "linked-server", peer: "0123456789abcdef", from: "", to: "" })).toBe("?what=linked-server&peer=0123456789abcdef");
   });
 
   it("says what happened in the reader's words", () => {
@@ -48,5 +49,38 @@ describe("activity row", () => {
     expect(html).toContain("Approved: Bash in Ops");
     expect(html).toContain("echo hi");
     expect(html).not.toContain("aria-expanded");
+  });
+});
+
+describe("a hand-off to or from a linked server", () => {
+  const crossing = (action: string, after: Record<string, unknown>): ActivityEntry => ({
+    type: "admin", at: "2026-09-21T09:00:00.000Z", who: "Local service", what: "linked-server", action,
+    target: { kind: "linked-server", id: "0123456789abcdef", name: "Branch office" },
+    after: { bot: "b-writer", botName: "Writer", farBot: "b-scout", farBotName: "Scout", handoff: "h1", ...after },
+  });
+
+  it("shows the peer, both bots, the time and the result, and no hand-off text", () => {
+    const html = renderToStaticMarkup(createElement(ActivityRow, { entry: crossing("linked-server.handoff", { direction: "sent", state: "started", text: "Draft the launch post" }) }));
+    expect(html).toContain(">Branch office</span>");
+    expect(html).toContain("Hand-off from Writer to Scout");
+    expect(html).toContain('dateTime="2026-09-21T09:00:00.000Z"');
+    expect(html).toContain(">Started</span>");
+    expect(html).not.toContain("Draft the launch post");
+    expect(html).not.toContain("aria-expanded");
+  });
+
+  it.each([
+    ["linked-server.handoff", { direction: "received", state: "started" }, { from: "Scout", to: "Writer", result: "started" }],
+    ["linked-server.handoff", { direction: "result-sent", state: "done" }, { from: "Scout", to: "Writer", result: "done" }],
+    ["linked-server.handoff", { direction: "result-received", state: "failed" }, { from: "Writer", to: "Scout", result: "failed" }],
+    ["linked-server.refused", { reason: "limit", count: 1 }, { from: "Scout", to: "Writer", result: "refused" }],
+  ])("reads %s %o from the bot that asked to the bot that was asked", (action, after, expected) => {
+    expect(crossingOf(crossing(action, after))).toEqual({ peer: "Branch office", ...expected });
+  });
+
+  it("names a bot by its id in a row from before names were kept, and leaves other rows alone", () => {
+    expect(crossingOf(crossing("linked-server.handoff", { direction: "sent", state: "started", botName: undefined, farBotName: undefined }))).toMatchObject({ from: "b-writer", to: "b-scout" });
+    expect(crossingOf(crossing("linked-server.update", {}))).toBeNull();
+    expect(crossingOf(approval)).toBeNull();
   });
 });

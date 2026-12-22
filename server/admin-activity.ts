@@ -442,15 +442,27 @@ export type ActivityEntry =
       after?: Record<string, unknown>;
     };
 
+const peerId = (row: AdminActionRow): string | undefined => (row.category === "linked-server" ? row.target?.id : undefined);
+
+/** Each linked server and A2A agent that `actions` name, by its latest name there. A removed link stays listed. */
+export function activityPeers(actions: readonly AdminActionRow[]): Array<{ id: string; name: string }> {
+  const latest = new Map<string, { at: string; name: string }>();
+  for (const row of actions) {
+    const id = peerId(row);
+    if (id && row.at >= (latest.get(id)?.at ?? "")) latest.set(id, { at: row.at, name: row.target?.name || id });
+  }
+  return [...latest].map(([id, { name }]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export function activityEntries(
   decisions: readonly DecisionRow[],
   actions: readonly AdminActionRow[],
-  filter: { what: ActivityWhat; who?: string },
+  filter: { what: ActivityWhat; who?: string; peer?: string },
 ): ActivityEntry[] {
   const who = filter.who?.trim().toLowerCase() ?? "";
   const entries: ActivityEntry[] = [];
   const wantDecision = (row: DecisionRow) =>
-    filter.what === "decisions" || ((filter.what === "all" || filter.what === "approvals") && row.source === "user");
+    !filter.peer && (filter.what === "decisions" || ((filter.what === "all" || filter.what === "approvals") && row.source === "user"));
   for (const row of decisions) {
     if (!wantDecision(row)) continue;
     const clean = redactSecrets(row) as DecisionRow;
@@ -470,6 +482,7 @@ export function activityEntries(
   if (filter.what !== "approvals" && filter.what !== "decisions") {
     for (const row of actions) {
       if (filter.what !== "all" && row.category !== filter.what) continue;
+      if (filter.peer && peerId(row) !== filter.peer) continue;
       entries.push({
         type: "admin",
         at: row.at,

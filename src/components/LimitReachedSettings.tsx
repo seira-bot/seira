@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { api, useStore, type ConfigStatus } from "@/state/store";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
+import { SavedResetSettings } from "./SavedResetSettings";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimitives";
 
 interface LimitChoice {
@@ -31,7 +32,7 @@ export function LimitReachedSettings() {
   if (!choices.length) return null;
   return (
     <SettingsGroup label={t("settings.limitReached.title")} block="limit-reached">
-      <SettingsRows>{choices.map(({ choice, on }) => <ChoiceRow key={choice.id} choice={choice} on={on} />)}</SettingsRows>
+      <SettingsRows>{choices.map(({ choice, on }) => <ChoiceRow key={choice.id} choice={choice} on={on} />)}<SavedResetSettings /></SettingsRows>
     </SettingsGroup>
   );
 }

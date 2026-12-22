@@ -5,7 +5,7 @@ import { api } from "@/state/store";
 import { routineLineText } from "@/lib/activity-text";
 import { cn } from "@/lib/cn";
 import { intlLocale, t } from "@/lib/i18n";
-import { ACTIVITY_WHATS, activityQuery, describeEntry, formatValue, whoLabel, type ActivityEntry, type ActivityFilters, type ActivityWhat } from "@/lib/activity";
+import { ACTIVITY_WHATS, activityQuery, crossingOf, crossingResult, describeEntry, formatValue, whoLabel, type ActivityEntry, type ActivityFilters, type ActivityWhat } from "@/lib/activity";
 import type { LocaleKey } from "@/locales";
 import { Select } from "./Select";
 import { Card, SETTINGS_INLINE_INPUT, SettingRow, SettingsEmptyRow, SettingsFormFoot, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
@@ -14,15 +14,17 @@ const inputClass = "rounded-lg border border-hairline/40 bg-inset px-3 py-2 text
 
 export function ActivityRow({ entry }: { entry: ActivityEntry }) {
   const [open, setOpen] = useState(false);
-  const detail = entry.type === "admin" && (entry.changed?.length || entry.before || entry.after);
+  const crossing = crossingOf(entry);
+  const detail = !crossing && entry.type === "admin" && (entry.changed?.length || entry.before || entry.after);
   return (
     <li className="border-b border-hairline/20 py-2 text-[13px]" data-activity-entry={entry.type}>
       <div className="grid grid-cols-[auto_1fr] items-start gap-x-3">
         <time className="whitespace-nowrap tabular-nums text-ink-secondary" dateTime={entry.at}>{new Date(entry.at).toLocaleString(intlLocale())}</time>
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="font-medium text-ink">{whoLabel(entry.who)}</span>
-            <span className="min-w-0 break-words text-ink">{describeEntry(entry)}</span>
+            <span className="font-medium text-ink">{crossing ? crossing.peer : whoLabel(entry.who)}</span>
+            <span className="min-w-0 break-words text-ink">{crossing ? t("activity.crossing.line", { from: crossing.from, to: crossing.to }) : describeEntry(entry)}</span>
+            {crossing && <span data-crossing-result={crossing.result} className={crossing.result === "done" ? "text-success" : crossing.result === "started" ? "text-ink-secondary" : "text-danger"}>{crossingResult(crossing)}</span>}
           </div>
           {entry.type === "approval" && entry.summary && <div className="mt-0.5 truncate text-[12px] text-ink-secondary">{routineLineText(entry.summaryCode, entry.summary, entry.summaryParams)}</div>}
           {detail && (
@@ -52,7 +54,8 @@ export function ActivityRow({ entry }: { entry: ActivityEntry }) {
 }
 
 export function ActivitySection() {
-  const [filters, setFilters] = useState<ActivityFilters>({ who: "", what: "all", from: "", to: "" });
+  const [filters, setFilters] = useState<ActivityFilters>({ who: "", what: "all", peer: "", from: "", to: "" });
+  const [peers, setPeers] = useState<Array<{ id: string; name: string }>>([]);
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [days, setDays] = useState<number | null>(null);
@@ -65,9 +68,11 @@ export function ActivitySection() {
     setLoading(true);
     setError(null);
     try {
-      const body = await api(`/api/admin-activity${query}`) as { entries: ActivityEntry[]; total: number; retentionDays: number };
+      const body = await api(`/api/admin-activity${query}`) as { entries: ActivityEntry[]; total: number; peers?: Array<{ id: string; name: string }>; retentionDays: number };
       setEntries(body.entries);
       setTotal(body.total);
+      // A peer seen under other dates stays in the list, so the chosen one is never missing from it.
+      setPeers((seen) => [...new Map([...seen, ...(body.peers ?? [])].map((peer) => [peer.id, peer])).values()]);
       setDays(body.retentionDays);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -82,6 +87,9 @@ export function ActivitySection() {
   }, [load]);
 
   const set = (patch: Partial<ActivityFilters>) => setFilters((current) => ({ ...current, ...patch }));
+  const pickWhat = (what: ActivityWhat) => set({ what, ...(what === "linked-server" ? {} : { peer: "" }) });
+  const pickPeer = (peer: string) => set({ peer, ...(peer ? { what: "linked-server" as const } : {}) });
+  const peerOptions = <><option value="">{t("activity.peer.all")}</option>{peers.map((peer) => <option key={peer.id} value={peer.id}>{peer.name}</option>)}</>;
   if (settings) {
     // In Settings: one section (its description is the foot line), Export CSV as its one action, the filters as rows
     // with their controls on one edge, and the entries in a card of their own.
@@ -94,10 +102,13 @@ export function ActivitySection() {
               className={cn(SETTINGS_INLINE_INPUT, "w-[200px] text-left")} />
           </SettingRow>
           <SettingRow title={t("activity.what")}>
-            <Select value={filters.what} onChange={(e) => set({ what: e.target.value as ActivityWhat })} aria-label={t("activity.what")}>
+            <Select value={filters.what} onChange={(e) => pickWhat(e.target.value as ActivityWhat)} aria-label={t("activity.what")}>
               {ACTIVITY_WHATS.map((what) => <option key={what} value={what}>{t(`activity.what.${what}` as LocaleKey)}</option>)}
             </Select>
           </SettingRow>
+          {peers.length > 0 && <SettingRow title={t("activity.peer")}>
+            <Select value={filters.peer} onChange={(e) => pickPeer(e.target.value)} aria-label={t("activity.peer")}>{peerOptions}</Select>
+          </SettingRow>}
           <SettingRow title={t("activity.dates")}>
             <input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => set({ from: e.target.value })} aria-label={t("activity.from")}
               className={cn(SETTINGS_INLINE_INPUT, "w-[140px] text-left")} />
@@ -125,10 +136,14 @@ export function ActivitySection() {
         </label>
         <label className="flex flex-col gap-1 text-[12px] text-ink-secondary">
           {t("activity.what")}
-          <Select value={filters.what} onChange={(e) => set({ what: e.target.value as ActivityWhat })}>
+          <Select value={filters.what} onChange={(e) => pickWhat(e.target.value as ActivityWhat)}>
             {ACTIVITY_WHATS.map((what) => <option key={what} value={what}>{t(`activity.what.${what}` as LocaleKey)}</option>)}
           </Select>
         </label>
+        {peers.length > 0 && <label className="flex flex-col gap-1 text-[12px] text-ink-secondary">
+          {t("activity.peer")}
+          <Select value={filters.peer} onChange={(e) => pickPeer(e.target.value)}>{peerOptions}</Select>
+        </label>}
         <label className="flex flex-col gap-1 text-[12px] text-ink-secondary">
           {t("activity.from")}
           <input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => set({ from: e.target.value })} className={inputClass} />

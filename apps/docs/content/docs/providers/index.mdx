@@ -85,6 +85,18 @@ selected computer/account and do not automatically replay uncertain actions.
 
 OpenAI saves usage-limit resets for some ChatGPT accounts. When a bot runs on Codex with a ChatGPT sign-in, its usage card (hover over the usage ring or the model button) says how many resets are saved and when the first one runs out. This needs codex-cli 0.143.0 or newer. When Codex does not answer, the card says nothing about resets.
 
+When that Codex account is at its limit, the owner or an admin can choose **Use one** in the card, or **Use 1 saved reset** below the stopped message in the chat, and then **Use 1 reset**. This can't be undone. The stopped chat carries on at once, and other chats that the same limit stopped follow a few seconds apart.
+
+To let bots use a reset by themselves, go to **Settings → AI → When a limit is reached** and switch on **Bots may use a saved reset**. It is off by default, and only the owner or an admin can change it. No bot tool changes it, but a bot that can run any command on a server you host yourself may reach it through Seira's API (see the self-hosting guide). A bot then uses one reset only when:
+
+- no backup AI or pool takes over,
+- the limit resets by itself in more than an hour, at a known time, and
+- more resets are saved than **Always keep** says. A reset that expires within 12 hours may still be used.
+
+On a server where other people sign in, only a message from the owner or an admin counts, in a chat nobody else wrote in.
+
+Bots use the reset that expires first, at most one an hour for each account. The chat then says, for example, **1 Codex reset used, 1 left. Pepper is carrying on.** If Codex does not confirm a reset, Seira asks about that same reset again and never uses a second one for it.
+
 Claude resets are on claude.ai only. When Claude is at its limit, **Check for a reset on claude.ai** in the same card opens your usage page there.
 
 ## Multiple Claude accounts

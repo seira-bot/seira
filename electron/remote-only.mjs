@@ -24,3 +24,29 @@ export function withRemoteOnlyActive(state, on) {
   if (!remoteOnlyApplies(on, state) || !onThisComputer(state)) return state;
   return environments.withActive(state, state.environments.find(handSaved).id);
 }
+
+/**
+ * A saved server that didn't load while This computer is hidden: the window keeps a page with Try again, and a dialog
+ * offers the way back to This computer. Falling back there by itself would start the server the person turned off.
+ * @param {{ showMessageBox(options: object): Promise<{ response: number }>, showPage(server: { name: string, origin: string }): unknown,
+ *   retry(server: { name: string, origin: string }): unknown, showComputer(): unknown, t(key: string, params?: object): string }} deps
+ */
+export function createUnreachableServer({ showMessageBox, showPage, retry, showComputer, t }) {
+  let asking = false;
+  return async (server, reason) => {
+    await showPage(server);
+    if (asking) return;
+    asking = true;
+    let response = 2;
+    try {
+      ({ response } = await showMessageBox({
+        type: "warning", noLink: true, defaultId: 0, cancelId: 2,
+        buttons: [t("cloudHome.tryAgain"), t("native.menu.showLocal"), t("native.common.cancel")],
+        message: t("native.dialog.unreachable.title", { name: server.name }),
+        detail: t("native.remoteOnly.unreachable", { reason }),
+      }));
+    } finally { asking = false; }
+    if (response === 0) await retry(server);
+    else if (response === 1) await showComputer();
+  };
+}

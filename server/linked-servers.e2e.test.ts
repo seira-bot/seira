@@ -13,6 +13,7 @@ type Fixture = Awaited<ReturnType<typeof launchVerificationServer>>;
 type Json = Record<string, unknown>;
 type Message = { kind?: string; role?: string; text?: string; card?: { requestId?: string; answered?: unknown; dismissed?: unknown; expired?: unknown };
   roomRequest?: { phase?: string }; tool?: { name?: string; output?: string } };
+type Entry = { action: string; at: string; target?: { id?: string; name?: string }; after?: Json };
 type LinkRow = { id: string; name: string; role: string; state: string; exposed: string[]; cap: string; bots: Array<{ id: string; name: string }> };
 type Bot = { id: string; name: string; activeTaskId: string };
 
@@ -37,6 +38,11 @@ function place(fixture: Fixture) {
     providerTurns: (): Array<{ botId: string; permissionMode?: string; approval?: { behavior: string } }> => readJsonLines(`${planPath}.evidence.jsonl`),
     messages: async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).messages as Message[],
     links: async () => (await api("GET", "/api/linked-servers")).servers as LinkRow[],
+    /** The saved server name of each thread of this bot that a linked server's work opened. */
+    async savedNames(botId: string) {
+      const bots = (await api("GET", "/api/bots?messages=0")).bots as Array<{ id: string; tasks?: Array<{ openedBy?: { serverName?: string } }> }>;
+      return bots.find((bot) => bot.id === botId)!.tasks!.flatMap((task) => task.openedBy?.serverName ?? []);
+    },
     /** Approval cards that wait for an answer in any conversation of this bot. */
     async openApprovals(botId: string) {
       const bots = (await api("GET", "/api/bots?messages=0")).bots as Array<{ id: string; tasks?: Array<{ threadId: string }> }>;
@@ -161,7 +167,24 @@ describe("a guest link between two servers", () => {
     expect((await head.call("POST", "/api/linked-servers/sync", { ack: 0, frames: [], wait: 0 }, { token: "not-a-link-credential" })).status).toBe(401);
   });
 
-  it("ends on both sides when the inviting server removes the link", async () => {
+  it("lists each hand-off by peer for an admin, with both bots, the time and the result and none of its words", async () => {
+    const [mine] = await head.links();
+    const seen = await head.api("GET", `/api/admin-activity?what=linked-server&peer=${mine!.id}`);
+    expect(seen.peers).toEqual([{ id: mine!.id, name: "Branch office" }]);
+    const crossings = (seen.entries as Entry[]).filter((entry) => entry.action === "linked-server.handoff");
+    expect(crossings.map((entry) => entry.after?.state).sort()).toEqual(["done", "done", "started", "started"]);
+    for (const entry of crossings) {
+      expect(entry).toMatchObject({ target: { id: mine!.id, name: "Branch office" }, after: { bot: atlas.id, botName: "Atlas", farBot: writer.id, farBotName: "Writer" } });
+      expect(Date.parse(entry.at)).not.toBeNaN();
+    }
+    expect(JSON.stringify(seen)).not.toMatch(/orders|export branch|pushed/u);
+    expect((await head.api("GET", "/api/admin-activity?peer=0000000000000000")).entries).toEqual([]);
+    await head.api("GET", "/api/admin-activity?peer=not-a-link", undefined, 400);
+    expect((await head.call("GET", `/api/admin-activity?peer=${mine!.id}`, undefined, { token })).status).toBe(403);
+  });
+
+  it("ends on both sides when the inviting server removes the link, and its work threads and rows keep the server's name", async () => {
+    const saved = await head.savedNames(atlas.id);
     const [mine] = await head.links();
     await head.api("DELETE", `/api/linked-servers/${mine!.id}`);
     expect(await head.links()).toEqual([]);
@@ -169,5 +192,8 @@ describe("a guest link between two servers", () => {
     await expect.poll(async () => (await branch.links())[0]?.state, { timeout: 30_000 }).toMatch(/^(ended|offline)$/u);
     expect((await head.call("POST", "/api/linked-servers/sync", { ack: 0, frames: [], wait: 0 }, { token })).status).toBe(401);
     expect((await branch.links())[0]!.bots).toEqual([]);
+    expect(saved).toContain("Branch office");
+    expect(await head.savedNames(atlas.id)).toEqual(saved);
+    expect((await head.api("GET", "/api/admin-activity?what=linked-server")).peers).toMatchObject([{ id: mine!.id }]);
   }, hostTimeout(60_000));
 });

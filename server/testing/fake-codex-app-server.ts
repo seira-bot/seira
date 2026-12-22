@@ -82,7 +82,10 @@
 //   FAKE_CODEX_ROLLOUT  rollout path thread/start and thread/resume report as `thread.path`; each happy turn appends a
 //     namespace-less function_call for retry_thread and codex's "unsupported call: retry_thread" output to it
 //   FAKE_CODEX_RESETS  JSON state file {usedPercent, resetsAt, credits, availableCount?, accountId?, readError?}, times in
-//     epoch seconds: account/rateLimits/read answers from it, and a turn meets the usage limit while usedPercent is 100
+//     epoch seconds: account/rateLimits/read answers from it, and a turn meets the usage limit while usedPercent is 100.
+//     account/rateLimitResetCredit/consume writes to it: `calls` lists {idempotencyKey, creditId, outcome}, a reset empties
+//     the window and marks its credit redeemed. `consume` changes the answer: an outcome to give, "refuse" (-32600), "error"
+//     (-32603), "exit" (before it spends), "spend-then-exit" or "spend-then-error"
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 
@@ -123,6 +126,29 @@ const rateLimits = (state: any) => ({ limitId: "codex", primary: { usedPercent: 
 const retryAt = (seconds: number): string => {
   const at = new Date(seconds * 1000), hour = at.getHours();
   return `${at.toLocaleString("en-US", { month: "short" })} ${at.getDate()}th, ${at.getFullYear()} ${hour % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+};
+
+/** Null: no answer at all. */
+const consumeReset = (params: any): { outcome: string } | { error: { code: number; message: string } } | null => {
+  const file = process.env.FAKE_CODEX_RESETS!, state = resetsState(), mode = state.consume;
+  const { idempotencyKey, creditId = null } = params ?? {};
+  const calls: any[] = state.calls ?? [];
+  const settle = (outcome: string) => { writeFileSync(file, JSON.stringify({ ...state, calls: [...calls, { idempotencyKey, creditId, outcome }] })); return outcome; };
+  if (mode === "refuse" || mode === "error" || mode === "exit") {
+    settle(mode);
+    return mode === "exit" ? null : { error: { code: mode === "refuse" ? -32600 : -32603, message: "ada@example.test: fixture refusal" } };
+  }
+  if (mode && !mode.startsWith("spend-then-")) return { outcome: settle(mode) };
+  if (calls.some((call) => call.idempotencyKey === idempotencyKey && call.outcome === "reset")) return { outcome: settle("alreadyRedeemed") };
+  const usable = (state.credits ?? []).filter((credit: any) => credit.status === "available");
+  const spent = creditId ? usable.find((credit: any) => credit.id === creditId) : usable[0];
+  if (!spent && !(state.credits === undefined && state.availableCount > 0)) return { outcome: settle("noCredit") };
+  if (state.usedPercent < 100) return { outcome: settle("nothingToReset") };
+  if (spent) spent.status = "redeemed";
+  if (state.availableCount) state.availableCount -= 1;
+  state.usedPercent = 0;
+  settle("reset");
+  return mode === "spend-then-exit" ? null : mode === "spend-then-error" ? { error: { code: -32603, message: "timed out" } } : { outcome: "reset" };
 };
 
 const updated = Boolean(process.env.FAKE_CODEX_UPDATED_FILE && existsSync(process.env.FAKE_CODEX_UPDATED_FILE));
@@ -625,6 +651,12 @@ process.stdin.on("data", (chunk) => {
         out({ jsonrpc: "2.0", id: msg.id, result: { ordinaryUsageAllowed: null, rateLimits: rateLimits(state), rateLimitsByLimitId: { codex: rateLimits(state) },
           rateLimitResetCredits: state.noCreditsField ? null : { availableCount: state.availableCount ?? (credits ?? []).filter((credit: any) => credit.status === "available").length, credits },
           accountId: state.accountId ?? null, rateLimitUpsell: null } });
+        break;
+      }
+      case "account/rateLimitResetCredit/consume": {
+        const answer = consumeReset(msg.params);
+        if (!answer) process.exit(1);
+        out("error" in answer ? { jsonrpc: "2.0", id: msg.id, error: answer.error } : { jsonrpc: "2.0", id: msg.id, result: answer });
         break;
       }
       case "model/list":

@@ -9,10 +9,11 @@ import type { Routine, RoutineInput, RoutineManager, RoutineRun } from "./routin
 /** Automatic continuations in a row that met the limit again before the person decides whether to go on. */
 export const MAX_AUTOMATIC_CONTINUATIONS = 3;
 const MAX_TITLE = 60;
+const CONTINUES = "Continue the conversation “";
 
 /** What the continuation is told: the previous turn stopped on the limit, so it picks up from there without redoing work. */
 export function continueInstructions(title: string, engine: string): string {
-  return `Continue the conversation “${title}” where it stopped. Your previous turn here was cut off because ${engine}'s usage limit ` +
+  return `${CONTINUES}${title}” where it stopped. Your previous turn here was cut off because ${engine}'s usage limit ` +
     "was reached before you finished. Read the conversation and check the current state first (files, messages sent, anything started): " +
     "time has passed, and part of the work may be done. Then pick up exactly where you left off and finish the work; do not redo " +
     "what is already done. Then say in a sentence or two what you finished.";
@@ -35,6 +36,11 @@ const continues = (routine: Routine, { botId, threadId }: Conversation) => routi
 /** The one-time automation that already waits for the reset to continue this conversation, whoever made it. */
 export function waitingContinuation(routines: readonly Routine[], conversation: Conversation): Routine | undefined {
   return routines.find((routine) => routine.enabled && continues(routine, conversation));
+}
+
+/** The ones that only pick the cut-off turn up again: not a task of its own that was planned for the reset. */
+export function cutOffContinuations(routines: readonly Routine[], conversation: Conversation): Routine[] {
+  return routines.filter((routine) => routine.enabled && continues(routine, conversation) && (routine.autoContinue || routine.prompt.includes(CONTINUES)));
 }
 
 export interface LimitContinuationDeps {

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { credentialConfigPatch, credentialIsConfigured } from "../../shared/credential-request.ts";
 import type { AppConfig } from "../config.ts";
 import { consequenceKey } from "./confirm.ts";
+import { FIELD_ENTRIES } from "./coverage.ts";
 import { createSettingsRegistry, type RegistryDeps, type SettingEntry, type WritableEntry } from "./registry.ts";
 
 const PIN = "SEIRA_DECISION_RETENTION_DAYS";
@@ -27,6 +28,17 @@ function registry(cfg: Record<string, unknown>) {
   };
   return { entries, entry, saved };
 }
+
+it("only shows a bot whether bots may use saved resets: none can change it", () => {
+  const read = (savedCodexResets?: object) => {
+    const entry = registry(savedCodexResets ? { savedCodexResets } : {}).entries.find((one) => one.id === "ai.savedResets")!;
+    expect(entry).not.toHaveProperty("write");
+    return entry.tier === "owner-only" && entry.read();
+  };
+  expect(read()).toBe("off");
+  expect(read({ enabled: true, keep: 1 })).toBe("on, always keeps 1");
+  expect(FIELD_ENTRIES.savedCodexResets).toHaveProperty("excluded");
+});
 
 describe("a provider address change (AC-09)", () => {
   const withKeys = {

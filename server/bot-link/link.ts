@@ -145,7 +145,7 @@ export interface BotLinkDeps {
 export type LinkRefusal = "bot" | "unavailable" | "root" | "limit" | "files" | "error";
 /** One crossing of a guest link, for the activity record: who, and which hand-off, never its words. `bot` is the bot of
  * this server, `far` the peer's. A restart sends a hand-off again, so `sent` can come twice for one `id`. */
-export type LinkEvent = { peer: string; bot: string; far: string; id: string } & ({ kind: "sent" | "received" } | { kind: "refused"; reason: LinkRefusal }
+export type LinkEvent = { peer: string; bot: string; far: string; farName?: string; id: string } & ({ kind: "sent" | "received" } | { kind: "refused"; reason: LinkRefusal }
   | { kind: "result-sent" | "result-received"; ok: boolean; outcome?: string });
 
 /** How far a guest link trusts its peer. */
@@ -236,7 +236,7 @@ export function createBotLink(deps: BotLinkDeps) {
   const openOf = (peer: string) => Object.values(state?.work ?? {}).filter((one) => one.peer === peer && atWork(one)).length + [...fetching.values()].filter((one) => one === peer).length;
   const workFor = (peer: string, frame: HandoffFrame, person = false): Work => ({ peer, root: linkRoot(frame.id), from: frame.from.name,
     ...(person && frame.person && !policy ? { person: frame.person } : {}), at: now(), ...(policy ? { to: frame.to, by: frame.from.botId } : {}) });
-  const crossing = (peer: string, frame: HandoffFrame) => ({ peer, bot: frame.to, far: frame.from.botId, id: frame.id });
+  const crossing = (peer: string, frame: HandoffFrame) => ({ peer, bot: frame.to, far: frame.from.botId, farName: frame.from.name, id: frame.id });
   const directory = (): LinkedBot[] => deps.bots().filter((bot) => !bot.hidden && !bot.movedTo && /^[\w-]{1,128}$/u.test(bot.id) && offered(bot)).map((bot) => ({
     id: bot.id, name: bot.name, ...(bot.title ? { title: bot.title.slice(0, 200) } : {}), ...(bot.description ? { description: bot.description.slice(0, 400) } : {}),
     ...(deps.model?.(bot) ? { model: deps.model(bot)!.slice(0, 200) } : {}), level: deps.level(bot),
@@ -395,7 +395,7 @@ export function createBotLink(deps: BotLinkDeps) {
     if (policy) { frame.origin = { kind: "outside" }; delete frame.person; frame.from.threadId = opaque(frame.from.threadId); frame.thread = opaque(frame.thread); }
     const files = deps.files?.carried(node.id, "sent") ?? [];
     if (files.length) frame.files = metaOf(files);
-    audit({ kind: "sent", peer: address.peer, bot: frame.from.botId, far: address.botId, id: node.id });
+    audit({ kind: "sent", peer: address.peer, bot: frame.from.botId, far: address.botId, farName: remoteOf(node.botId)?.bot.name, id: node.id });
     return new Promise<HostTurnResult>((settle) => {
       const entry: Pending = { peer: address.peer, frame, files, settle, threadId: node.threadId, cancelled: false, tries: 0 };
       const abort = () => {
@@ -466,7 +466,7 @@ export function createBotLink(deps: BotLinkDeps) {
     if (policy && Object.keys(state.work).length > RECORDS_MAX) prune();
     work.done = { ok: result.ok, ...(result.outcome ? { outcome: result.outcome } : {}), ...(result.text !== undefined ? { text: result.text.slice(0, 2_000) } : {}) };
     save();
-    audit({ kind: "result-sent", peer: work.peer, bot: work.to ?? "", far: work.by ?? "", id, ok: result.ok, ...(result.outcome ? { outcome: result.outcome } : {}) });
+    audit({ kind: "result-sent", peer: work.peer, bot: work.to ?? "", far: work.by ?? "", farName: work.from, id, ok: result.ok, ...(result.outcome ? { outcome: result.outcome } : {}) });
     dispatchResult(id);
   }
   /** Work whose turn here ended while a crash kept its result out of the record: the runtime's row has it. */
@@ -591,7 +591,7 @@ export function createBotLink(deps: BotLinkDeps) {
           pending.delete(frame.id);
           resulted.add(frame.id);
           keepAlive();
-          audit({ kind: "result-received", peer, bot: entry.frame.from.botId, far: entry.frame.to, id: frame.id, ok: frame.ok, ...(frame.outcome ? { outcome: frame.outcome } : {}) });
+          audit({ kind: "result-received", peer, bot: entry.frame.from.botId, far: entry.frame.to, farName: remoteOf(linkedId(peer, entry.frame.to))?.bot.name, id: frame.id, ok: frame.ok, ...(frame.outcome ? { outcome: frame.outcome } : {}) });
           if (!entry.cancelled) entry.settle({ ok: frame.ok, text: `${frame.text || (frame.ok ? "" : "The work failed there without saying why.")}${note}` });
         };
         if (!entry || entry.cancelled || !frame.files?.length || !deps.files) return finish();
