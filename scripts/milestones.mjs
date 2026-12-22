@@ -6,7 +6,12 @@ const ZERO_SHA = "0".repeat(40);
 const TITLE = /^v(\d+)\.(\d+)\.(\d+)$/;
 const PLAIN_VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 export const RELEASE_AFTER_ITEMS = 25;
-export const RELEASE_AFTER_HOURS = 24;
+export const RELEASE_AFTER_HOURS = 12;
+/** Releases a day, by the date in RELEASE_TIME_ZONE. An urgent fix does not count against it. */
+export const MAX_RELEASES_A_DAY = 2;
+export const RELEASE_TIME_ZONE = "Asia/Jakarta";
+/** A closed bug with one of these labels makes the next release due at once. */
+export const URGENT_LABELS = ["P0", "P1"];
 export const RELEASE_ISSUE_LABELS = ["agent-ready", "P2", "area: ci"];
 const LISTED_CHANGES = 200;
 // The issue list can lag a few seconds behind a create, so the confirm step reads it again before it gives up.
@@ -190,6 +195,19 @@ async function listPages(api, path) {
   }
 }
 
+/** An issue that was closed as done, not a pull request: the labels of a pull request are not triaged. */
+export function isUrgentFix(item) {
+  if (item.pull_request || item.state_reason === "not_planned" || item.state_reason === "duplicate") return false;
+  const labels = (item.labels ?? []).map((label) => label.name);
+  return labels.includes("bug") && URGENT_LABELS.some((label) => labels.includes(label));
+}
+
+/** How many of these releases were published on the day of `now`. */
+export function releasesToday(releases, now) {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: RELEASE_TIME_ZONE, dateStyle: "short" });
+  return releases.filter((each) => !each.draft && !each.prerelease && each.published_at && day.format(new Date(each.published_at)) === day.format(now)).length;
+}
+
 export function releaseIssueBody(title, changes) {
   const listed = changes.slice(0, LISTED_CHANGES).map((each) => `- #${each.number} ${each.title}`);
   const more = changes.length > LISTED_CHANGES ? [`- and ${changes.length - LISTED_CHANGES} more in the milestone`] : [];
@@ -210,7 +228,8 @@ export function releaseIssueBody(title, changes) {
 }
 
 // Opens the `Release v<next>` issue for an agent once the next milestone has no open item,
-// and it holds RELEASE_AFTER_ITEMS changes or the last release is RELEASE_AFTER_HOURS old.
+// and it holds an urgent fix. Without one, the milestone needs RELEASE_AFTER_ITEMS changes or a last release that is
+// RELEASE_AFTER_HOURS old, and the day needs fewer than MAX_RELEASES_A_DAY releases.
 // It waits while the version on main is not published yet, so it never asks twice for one release.
 export async function askForRelease({ api, repository, version, milestone, log, now = Date.now(), sleep = wait }) {
   let latest;
@@ -230,10 +249,19 @@ export async function askForRelease({ api, repository, version, milestone, log, 
     log(`Milestone ${current.title} has ${current.open_issues} open item(s), so the release waits.`);
     return;
   }
-  const hours = (now - Date.parse(latest.published_at)) / 3_600_000;
-  if (current.closed_issues < RELEASE_AFTER_ITEMS && !(hours >= RELEASE_AFTER_HOURS)) {
-    log(`Milestone ${current.title} has ${current.closed_issues} change(s) and the last release is ${Math.floor(hours)} hour(s) old, so the release waits.`);
-    return;
+  const changes = (await listPages(api, `/repos/${repository}/issues?state=closed&milestone=${current.number}`))
+    .sort((a, b) => a.number - b.number);
+  if (!changes.some(isUrgentFix)) {
+    const hours = (now - Date.parse(latest.published_at)) / 3_600_000;
+    if (current.closed_issues < RELEASE_AFTER_ITEMS && !(hours >= RELEASE_AFTER_HOURS)) {
+      log(`Milestone ${current.title} has ${current.closed_issues} change(s) and the last release is ${Math.floor(hours)} hour(s) old, so the release waits.`);
+      return;
+    }
+    const today = releasesToday(await api.rest("GET", `/repos/${repository}/releases?per_page=30`), now);
+    if (today >= MAX_RELEASES_A_DAY) {
+      log(`${today} releases are out today, so ${current.title} waits for tomorrow.`);
+      return;
+    }
   }
   const title = `Release ${current.title}`;
   const open = await listPages(api, `/repos/${repository}/issues?state=open`);
@@ -241,8 +269,6 @@ export async function askForRelease({ api, repository, version, milestone, log, 
     log(`${title} is already open.`);
     return;
   }
-  const changes = (await listPages(api, `/repos/${repository}/issues?state=closed&milestone=${current.number}`))
-    .sort((a, b) => a.number - b.number);
   const issue = await api.rest("POST", `/repos/${repository}/issues`, {
     title,
     body: releaseIssueBody(current.title, changes),

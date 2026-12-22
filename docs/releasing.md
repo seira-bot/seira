@@ -41,6 +41,32 @@ The server image `ghcr.io/seira-bot/seira:v<version>` comes from the
 `@seira-bot/seira` comes from the `npm publish` workflow (see
 [Publish to npm](#publish-to-npm)).
 
+## When to release
+
+| Release | When it is due |
+| --- | --- |
+| Urgent | At once, when a `P0` or `P1` bug or a security problem is fixed on `main` |
+| Regular | After 25 changes, or 12 hours after the last release, and at most two releases a day |
+
+- The day is the date in Jakarta (UTC+7). Count every release that is out on
+  that date, urgent ones too. After two, only an urgent release goes out.
+- Many small releases a day make each person update several times, and the app
+  then shows only the first six notes of all the versions that the person
+  skipped.
+- Do not release when nothing changed for the people who use Seira, for
+  example after changes to tests, CI, or documents only.
+- A release is held while `main` is red, while a `P0` issue is open, or while a
+  change that is already on `main` breaks something that worked.
+- When a release is due and `CI` is green, merge the release pull request. A
+  release that is due does not wait for one more feature.
+- The version goes up by one patch number. A minor or major version needs a
+  decision by a maintainer, for example when people must do something by hand
+  after the update.
+
+The [milestones workflow](#milestones) opens the release issue by these rules.
+It cannot see a security fix that has no public issue: a maintainer starts that
+release.
+
 ## Release notes
 
 People who use Seira read the notes, not the people who build it. One entry in
@@ -918,7 +944,7 @@ To plan an open issue for a release, set its milestone by hand.
 
 After each push to `main`, the workflow checks the next milestone.
 The current version must be published, and the next milestone must have changes and no open items.
-The workflow opens a `Release v<version>` issue after 25 changes or 24 hours since the last release.
+The workflow opens a `Release v<version>` issue when a release is due (see [When to release](#when-to-release)).
 The issue lists the changes and the instructions in [step 1](#1-bump-the-version-in-a-pull-request).
 The workflow confirms that this is the first open issue with that title.
 It then adds `agent-ready`, `P2` and `area: ci` in one request.
