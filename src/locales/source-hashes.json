@@ -41111,7 +41111,14 @@
       "publishedApps.drafts.filterLabel": "6d59e58eeaa84d52b6a4ed6a3d9b117607d2f4a3278107980eb8388e58bcc1d5",
       "publishedApps.drafts.filter.all": "a58a77340ecb2e91cb868c8db90cac0fe1aca289680cb4bc23cb7955588fdce2",
       "publishedApps.drafts.filter.whiteboards": "272bf51932f822e1d04f2187343cc9d0a63d56de04c136b9c64a3eb9aa4127f7",
-      "publishedApps.drafts.filter.apps": "90eb43a5826762d7618391b6ba04a40f74ab1e60388d07aced2ef2107b7a0c08"
+      "publishedApps.drafts.filter.apps": "90eb43a5826762d7618391b6ba04a40f74ab1e60388d07aced2ef2107b7a0c08",
+      "linkedAgents.bots": "f17c0acbd8e50c780760bb7c6493264736305603acae6f076b1eecb0e26f5118",
+      "linkedAgents.botsFor": "f408216c8cadd9fdbb7575ba746ba0f8920983f4ef23df7f48eeedd555e0f71d",
+      "linkedAgents.botsHint": "a65f5df761955428ae9de98000d46c09c2970b0150b99fc7f31733bf1d8c3497",
+      "linkedAgents.botsNone": "dfcf31fa515729773fac0ad42e4d7b44b515c693d44a7597dbb26e1af70b8098",
+      "linkedAgents.saveBots": "11471870752f5c5faf94a023bdb15284873d47e8647ee270717fd82b0c6ee5e6",
+      "linkedAgents.savingBots": "23e39291d6135814ed7c936e278974544b0df5fbf0eb0427b6700979b7472a93",
+      "linkedAgents.botsSaved": "c50c32826f20bd872bc100e1414787586e53fabc587dc13ec21ed97aa60bd8ec"
     },
     "zh": {
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",

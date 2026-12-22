@@ -68,11 +68,12 @@ function TokenCard({ reveal, onDone }: { reveal: Reveal; onDone: () => void }) {
   );
 }
 
-/** The bots of this server one agent may call. Hidden bots are not offered; an id the agent already has stays in the list until it is saved. */
+/** The bots of this server one agent may call. Only ticked bots on the list are saved, so an id of a hidden or deleted bot drops out. */
 function BotPicker({ agent, busy, onSave, onClose }: { agent: LinkedAgent; busy: boolean; onSave: (ids: string[]) => void; onClose: () => void }) {
   const { state } = useStore();
   const bots = state.bots.filter((bot) => !bot.hidden);
   const [picked, setPicked] = useState<string[]>(() => agent.exposed ?? []);
+  const save = () => onSave(picked.filter((id) => bots.some((bot) => bot.id === id)));
   const toggle = (id: string) => setPicked((now) => (now.includes(id) ? now.filter((one) => one !== id) : [...now, id]));
   return (
     <div data-linked-agent-bots="" className="flex flex-col gap-2 px-4 pb-4 pt-1">
@@ -86,7 +87,7 @@ function BotPicker({ agent, busy, onSave, onClose }: { agent: LinkedAgent; busy:
       ))}
       <div className="flex items-center justify-end gap-2">
         <button type="button" disabled={busy} onClick={onClose} className="ui-button ui-button-sm">{t("linkedAgents.cancel")}</button>
-        <button type="button" disabled={busy} data-linked-agent-bots-save="" onClick={() => onSave(picked)} className="ui-button ui-button-md ui-button-primary rounded-full">
+        <button type="button" disabled={busy} data-linked-agent-bots-save="" onClick={save} className="ui-button ui-button-md ui-button-primary rounded-full">
           {busy ? t("linkedAgents.savingBots") : t("linkedAgents.saveBots")}
         </button>
       </div>
@@ -267,7 +268,7 @@ export function LinkedAgentsSettings() {
               <button type="button" disabled={busy !== null} data-danger="" data-linked-agent-remove-confirm="" onClick={() => void remove(agent)} className="ui-button ui-button-sm">{t("linkedAgents.removeConfirm")}</button>
               <button type="button" disabled={busy !== null} onClick={() => setConfirming(null)} className="ui-button ui-button-sm">{t("linkedAgents.cancel")}</button>
             </> : <>
-              <button type="button" disabled={busy !== null} data-linked-agent-bots-button="" aria-expanded={choosing === agent.id} aria-label={t("linkedAgents.botsFor", { name: agent.name })} onClick={() => { setChoosing(choosing === agent.id ? null : agent.id); setError(null); setNotice(null); }} className="ui-button ui-button-sm">{t("linkedAgents.bots")}</button>
+              {agent.inbound && <button type="button" disabled={busy !== null} data-linked-agent-bots-button="" aria-expanded={choosing === agent.id} aria-label={t("linkedAgents.botsFor", { name: agent.name })} onClick={() => { setChoosing(choosing === agent.id ? null : agent.id); setError(null); setNotice(null); }} className="ui-button ui-button-sm">{t("linkedAgents.bots")}</button>}
               <button type="button" disabled={busy !== null} data-linked-agent-token-button="" aria-label={t("linkedAgents.newTokenFor", { name: agent.name })} onClick={() => void newToken(agent)} className="ui-button ui-button-sm">
                 {busy === agent.id ? t("linkedAgents.making") : t("linkedAgents.newToken")}
               </button>

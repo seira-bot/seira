@@ -289,10 +289,11 @@ describe("remove", () => {
 
 describe("choose the bots an agent may call", () => {
   const box = (name: string) => [...host.querySelectorAll<HTMLInputElement>('[data-linked-agent-bots] input[type="checkbox"]')].find((one) => one.parentElement?.textContent === name)!;
+  const caller = (exposed: string[] = []) => agent(ID, "Partner agent", { exposed, inbound: { urls: [] } });
   const tick = async (name: string) => act(async () => { box(name).click(); });
 
   it("offers visible bots only, with the ones already exposed ticked", async () => {
-    await mount([agent(ID, "Partner agent", { exposed: ["atlas"] })]);
+    await mount([caller(["atlas"])]);
     await click("Choose the bots Partner agent may call");
     expect(box("Scout").checked).toBe(false);
     expect(box("Atlas").checked).toBe(true);
@@ -300,7 +301,7 @@ describe("choose the bots an agent may call", () => {
   });
 
   it("saves the picked ids with PATCH and shows the saved list", async () => {
-    await mount([agent(ID, "Partner agent")]);
+    await mount([caller()]);
     await click("Choose the bots Partner agent may call");
     await tick("Scout");
     await tick("Atlas");
@@ -313,8 +314,22 @@ describe("choose the bots an agent may call", () => {
     expect(host.querySelector("[data-linked-agent-bots]")).toBeNull();
   });
 
+  it("saves only bots that are on the list, not a hidden or deleted one the agent still had", async () => {
+    await mount([caller(["atlas", "secret", "deleted-bot"])]);
+    await click("Choose the bots Partner agent may call");
+    await tick("Scout");
+    fixture.api.mockResolvedValueOnce({ server: caller(["atlas", "scout"]) });
+    await click("Save bots");
+    expect(JSON.parse(callsTo("PATCH")[0]![1].body)).toEqual({ exposed: ["atlas", "scout"] });
+  });
+
+  it("offers no picker for an agent that does not call in", async () => {
+    await mount([agent(ID, "Partner agent", { outbound: { url: "https://agent.example/rpc", hasToken: true } })]);
+    expect(button("Choose the bots Partner agent may call")).toBeUndefined();
+  });
+
   it("shows the server's sentence for a refused id and keeps the picker open", async () => {
-    await mount([agent(ID, "Partner agent")]);
+    await mount([caller()]);
     await click("Choose the bots Partner agent may call");
     await tick("Scout");
     fixture.api.mockRejectedValueOnce(refused("One of those bots is not here.", 400));
@@ -324,7 +339,7 @@ describe("choose the bots an agent may call", () => {
   });
 
   it("shows one plain line for a server fault", async () => {
-    await mount([agent(ID, "Partner agent")]);
+    await mount([caller()]);
     await click("Choose the bots Partner agent may call");
     await tick("Scout");
     fixture.api.mockRejectedValueOnce(refused("stack trace detail", 500));

@@ -4,9 +4,9 @@ A link joins your Seira server to a Seira server of another owner, so that a bot
 the other side and get the result back. Each side chooses which of its own bots the other side may see, and caps the
 approval level that the other side's work runs at.
 
-Only an admin manages links. There is no Settings page for links yet: an admin uses the routes on this page, with the
-same sign-in as the rest of the API (`Authorization: Bearer $TOKEN`, a session with admin access). A request without
-admin access gets 403.
+Only an admin manages links. Settings → People lists the links, adds and removes A2A agents, and chooses the bots that
+an A2A agent may call. For everything else, an admin uses the routes on this page, with the same sign-in as the rest of
+the API (`Authorization: Bearer $TOKEN`, a session with admin access). A request without admin access gets 403.
 
 ## What you need
 
@@ -152,6 +152,10 @@ toward the 20, in the rule against a third server and in the caps. The rules of 
 the exposed list, the approval cap, the limits and the record.
 
 ### Add a link to an A2A agent
+
+In Settings → People → Linked agents, select **Add an agent**. A new agent can call no bot. For an agent that calls
+this server, select **Bots** in its row, tick the bots that it may call, and select **Save bots**. The routes below do
+the same.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
