@@ -415,7 +415,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "ai-pool",
     name: "AI pool",
     place: "Settings → AI → AI pool",
-    does: "Shares work across two to ten AIs, such as several Claude accounts and Codex, so one plan's limit lasts longer: balance usage, take turns, or go in order. A bot sets it when you ask; only you add a pay-per-use AI.",
+    does: "Shares work across two to ten AIs, such as Claude and Codex, so one plan's limit lasts longer: balance usage (what resets soonest goes first), take turns, or go in order. A bot sets it when you ask; only you add a pay-per-use AI.",
     releaseNotes: ["aiPool", "aiPoolEasy", "aiPoolBot"],
   },
   {

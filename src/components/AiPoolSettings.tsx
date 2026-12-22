@@ -10,7 +10,7 @@ import { SettingRow, SettingsFoldRow, SettingsRows, Switch } from "./SettingsPri
 import { Select } from "./Select";
 import { AddRows, MemberRows, textButton } from "./AiPoolMembers";
 
-const MODE_LINE_KEY = { even: "settings.aiPool.modeEvenLine", turns: "settings.aiPool.modeTurnsLine", inOrder: "settings.aiPool.modeInOrderLine" } as const satisfies Record<AiPoolMode, string>;
+const MODE_LINE_KEY = { even: "settings.aiPool.modeBalanceLine", turns: "settings.aiPool.modeTurnsLine", inOrder: "settings.aiPool.modeInOrderLine" } as const satisfies Record<AiPoolMode, string>;
 
 const PAID_LINE_KEY = { even: "settings.aiPool.paidModeEven", turns: "settings.aiPool.paidModeTurns", inOrder: "settings.aiPool.paidModeInOrder" } as const satisfies Record<AiPoolMode, string>;
 
@@ -186,7 +186,7 @@ export function AiPoolSettings() {
             {reserves.map((percent) => <option key={percent} value={percent}>{percent === 0 ? t("settings.aiPool.reserveNone") : t("settings.aiPool.percent", { percent })}</option>)}
           </Select>
         </SettingRow>
-        {value.mode === "even" && <SettingRow title={t("settings.aiPool.steps")} subtitle={t("settings.aiPool.stepsLine")}>
+        {value.mode === "even" && <SettingRow title={t("settings.aiPool.steps")} subtitle={t("settings.aiPool.stepsQuietLine")}>
           <Select id="ai-pool-steps" aria-label={t("settings.aiPool.steps")} value={steps} disabled={saving}
             onChange={(event) => { const choice = AI_POOL_STEP_CHOICES.find((key) => key === event.target.value); if (choice) change(withSteps(value, choice)); }}>
             {stepOptions.map((key) => <option key={key} value={key}>{key === "custom" ? t("settings.aiPool.stepsCustom") : t("settings.aiPool.percent", { percent: key })}</option>)}
