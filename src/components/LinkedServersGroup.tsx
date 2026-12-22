@@ -22,6 +22,18 @@ export interface ServerLink {
   exposed: string[];
   cap: Cap;
 }
+
+/** The servers in an answer. Throws when one is not whole: a missing list of bots must never read as "reaches no bot". */
+export function serverLinks(answer: unknown): ServerLink[] {
+  const servers = (answer as { servers?: Array<{ kind?: unknown }> } | null)?.servers ?? [];
+  return servers.filter((one) => one.kind === "seira").map(serverLink);
+}
+function serverLink(value: unknown): ServerLink {
+  const link = value as Partial<ServerLink> | null | undefined;
+  if (typeof link?.id !== "string" || typeof link.name !== "string" || !Array.isArray(link.exposed) || !CAPS.some((cap) => cap === link.cap)) throw new Error("not a linked server");
+  return link as ServerLink;
+}
+
 /** It lives only in this state: closing the card or leaving the page drops it. */
 interface Invite { invite: string; expiresAt: number }
 type Panel = "join" | { edit: string } | { remove: string } | null;
@@ -32,8 +44,8 @@ const failure = (cause: unknown) => (cause instanceof ApiError && cause.status <
 function InviteCard({ made, onDone }: { made: Invite; onDone: () => void }) {
   const { state, copy } = useCopyFeedback(made.invite);
   return (
-    <div data-linked-server-invite="" role="status" className="flex flex-col gap-2 px-4 py-3">
-      <p className="text-[13px] font-medium leading-[18px] text-ink">{t("linkedServers.inviteTitle")}</p>
+    <div data-linked-server-invite="" className="flex flex-col gap-2 px-4 py-3">
+      <p role="status" className="text-[13px] font-medium leading-[18px] text-ink">{t("linkedServers.inviteTitle")}</p>
       <p className="text-[12px] leading-4 text-ink-secondary">{t("linkedServers.inviteOnce", { time: formatTime(made.expiresAt) })}</p>
       <span className="flex min-w-0 items-center gap-2">
         <code className="min-w-0 select-all break-all font-mono text-[12px] leading-4 text-ink">{made.invite}</code>
@@ -73,10 +85,12 @@ function JoinForm({ busy, error, onJoin }: { busy: boolean; error: string | null
 }
 
 /** Only what the admin changed is sent, so a new limit alone leaves the list of bots as it is. A changed list holds only
- * ticked bots on screen, so a hidden or deleted bot drops out of it. */
+ * ticked bots on screen, so a deleted bot drops out of it.
+ * Security invariant: the form is keyed by the saved bots and limit, so a change by another admin starts it over and a
+ * save never brings back what that admin took away. */
 function EditForm({ server, busy, error, onSave, onClose }: { server: ServerLink; busy: boolean; error: string | null; onSave: (patch: Patch) => void; onClose: () => void }) {
   const { state } = useStore();
-  const bots = state.bots.filter((bot) => !bot.hidden);
+  const bots = state.bots.filter((bot) => !bot.hidden || server.exposed.includes(bot.id));
   const [picked, setPicked] = useState<string[]>(server.exposed);
   const [cap, setCap] = useState<Cap>(server.cap);
   const toggle = (id: string) => setPicked((now) => (now.includes(id) ? now.filter((one) => one !== id) : [...now, id]));
@@ -96,7 +110,7 @@ function EditForm({ server, busy, error, onSave, onClose }: { server: ServerLink
       {bots.map((bot) => (
         <label key={bot.id} className="flex items-center gap-2 text-[13px] leading-[18px] text-ink">
           <input type="checkbox" checked={picked.includes(bot.id)} disabled={busy} onChange={() => toggle(bot.id)} />
-          {bot.name}
+          {bot.hidden ? t("linkedServers.hiddenBot", { bot: bot.name }) : bot.name}
         </label>
       ))}
       <SettingsField label={t("linkedAgents.cap")} hint={t("linkedServers.capHint")}>
@@ -130,6 +144,16 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
   const [notice, setNotice] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const inviteButton = useRef<HTMLButtonElement>(null);
+  /** The button that gets the focus when the one in use goes away. */
+  const focusNext = useRef<"invite" | { remove: string } | null>(null);
+  const removeButtons = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => {
+    const next = focusNext.current;
+    if (!next || busy !== null) return;
+    focusNext.current = null;
+    (next === "invite" ? inviteButton.current : removeButtons.current.get(next.remove))?.focus();
+  });
 
   const show = (next: Panel) => { setPanel(next); setError(null); setNotice(null); };
   const run = async (what: string, work: () => Promise<() => void>) => {
@@ -150,44 +174,52 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
     setMade(null);
     void run("invite", async () => {
       const answer: Invite = await api(`${BASE}/invites`, { method: "POST" });
+      if (typeof answer.invite !== "string" || !Number.isFinite(answer.expiresAt)) throw new Error("not an invite");
       return () => setMade({ invite: answer.invite, expiresAt: answer.expiresAt });
     });
   };
   const join = (invite: string) => void run("join", async () => {
-    const { server }: { server: ServerLink } = await api(`${BASE}/join`, { method: "POST", body: JSON.stringify({ invite }) });
+    const server = serverLink((await api(`${BASE}/join`, { method: "POST", body: JSON.stringify({ invite }) }))?.server);
     return () => { upsert(server); setPanel(null); setNotice(t("linkedServers.joined", { name: server.name })); };
   });
   const save = (id: string, patch: Patch) => void run(id, async () => {
-    const { server }: { server: ServerLink } = await api(`${BASE}/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+    const server = serverLink((await api(`${BASE}/${id}`, { method: "PATCH", body: JSON.stringify(patch) }))?.server);
     return () => { upsert(server); setPanel(null); setNotice(t("linkedAgents.changesSaved")); };
   });
   const remove = (id: string) => void run(id, async () => {
     await api(`${BASE}/${id}`, { method: "DELETE" });
-    return () => { onChange((now) => now.filter((one) => one.id !== id)); setPanel(null); setNotice(t("linkedServers.removed")); };
+    return () => { onChange((now) => now.filter((one) => one.id !== id)); setPanel(null); focusNext.current = "invite"; setNotice(t("linkedServers.removed")); };
   });
 
   const editing = typeof panel === "object" && panel !== null && "edit" in panel ? panel.edit : null;
   const removing = typeof panel === "object" && panel !== null && "remove" in panel ? panel.remove : null;
   const reach = (server: ServerLink) => {
-    if (server.exposed.length === 0) return t("linkedServers.noBots");
-    const names = state.bots.filter((bot) => server.exposed.includes(bot.id)).map((bot) => bot.name);
-    return names.length > 0 ? t("linkedServers.reaches", { bots: names.join(", ") }) : null;
+    const listed = state.bots.filter((bot) => server.exposed.includes(bot.id));
+    const names = (hidden: boolean) => listed.filter((bot) => Boolean(bot.hidden) === hidden).map((bot) => bot.name).join(", ");
+    const now = names(false), later = names(true);
+    const unseen = server.exposed.some((id) => !state.bots.some((bot) => bot.id === id));
+    return [
+      now ? t("linkedServers.reaches", { bots: now }) : unseen ? "" : t("linkedServers.noBots"),
+      later && t("linkedServers.reachesHidden", { bots: later }),
+      unseen && t("linkedServers.reachesUnseen"),
+    ].filter(Boolean).join(" ");
   };
 
+  const waiting = busy !== null || (servers === null && !loadError);
   return (
     <SettingsGroup label={t("linkedServers.title")} block="linked-servers" description={t("linkedServers.description")}
       actions={<>
-        <button type="button" disabled={busy !== null} className="ui-button ui-button-sm" onClick={makeInvite}>
+        <button ref={inviteButton} type="button" disabled={waiting} className="ui-button ui-button-sm" onClick={makeInvite}>
           {t(busy === "invite" ? "linkedAgents.making" : "linkedServers.makeInvite")}
         </button>
-        <button type="button" disabled={busy !== null} className="ui-button ui-button-sm" aria-expanded={panel === "join"} onClick={() => show(panel === "join" ? null : "join")}>
+        <button type="button" disabled={waiting} className="ui-button ui-button-sm" aria-expanded={panel === "join"} onClick={() => show(panel === "join" ? null : "join")}>
           {t(panel === "join" ? "common.close" : "linkedServers.useInvite")}
         </button>
       </>}>
       <SettingsRows>
         {servers === null && !loadError && <SettingsSkeletonRows />}
         {loadError && <SettingsEmptyRow><span role="alert" className="text-danger">{t("linkedServers.loadFailed")}</span></SettingsEmptyRow>}
-        {made && <InviteCard made={made} onDone={() => { setMade(null); reload(); }} />}
+        {made && <InviteCard made={made} onDone={() => { setMade(null); focusNext.current = "invite"; reload(); }} />}
         {panel === "join" && <JoinForm busy={busy === "join"} error={error} onJoin={join} />}
         {servers?.length === 0 && !made && panel !== "join" && <SettingsEmptyRow>{t("linkedServers.empty")}</SettingsEmptyRow>}
         {servers?.map((server) => (
@@ -198,14 +230,14 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
               message={removing === server.id ? t("linkedServers.removeAsk") : server.state === "ended" ? t("linkedServers.endedHint") : reach(server)}>
               {removing === server.id ? <>
                 <button type="button" disabled={busy !== null} data-danger="" onClick={() => remove(server.id)} className="ui-button ui-button-sm">{t("linkedServers.removeConfirm")}</button>
-                <button type="button" disabled={busy !== null} onClick={() => show(null)} className="ui-button ui-button-sm">{t("linkedAgents.cancel")}</button>
+                <button key="cancel" type="button" autoFocus disabled={busy !== null} onClick={() => { focusNext.current = { remove: server.id }; show(null); }} className="ui-button ui-button-sm">{t("linkedAgents.cancel")}</button>
               </> : <>
                 {server.state !== "ended" && <button type="button" disabled={busy !== null} aria-expanded={editing === server.id} aria-label={t("linkedAgents.editFor", { name: server.name })}
                   onClick={() => show(editing === server.id ? null : { edit: server.id })} className="ui-button ui-button-sm">{t("linkedAgents.edit")}</button>}
-                <button type="button" disabled={busy !== null} aria-label={t("linkedAgents.removeFor", { name: server.name })} onClick={() => show({ remove: server.id })} className="ui-button ui-button-sm">{t("linkedAgents.remove")}</button>
+                <button type="button" ref={(node) => { if (node) removeButtons.current.set(server.id, node); else removeButtons.current.delete(server.id); }} disabled={busy !== null} aria-label={t("linkedAgents.removeFor", { name: server.name })} onClick={() => show({ remove: server.id })} className="ui-button ui-button-sm">{t("linkedAgents.remove")}</button>
               </>}
             </SettingRow>
-            {editing === server.id && <EditForm server={server} busy={busy !== null} error={error} onSave={(patch) => save(server.id, patch)} onClose={() => show(null)} />}
+            {editing === server.id && <EditForm key={JSON.stringify([server.exposed, server.cap])} server={server} busy={busy !== null} error={error} onSave={(patch) => save(server.id, patch)} onClose={() => show(null)} />}
           </Fragment>
         ))}
         {error && panel !== "join" && editing === null && <SettingsEmptyRow><span role="alert" className="text-danger">{error}</span></SettingsEmptyRow>}

@@ -4,7 +4,7 @@ import { ApiError } from "@/state/api";
 import { api, useStore } from "@/state/store";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
-import { LinkedServersGroup, type ServerLink } from "./LinkedServersGroup";
+import { LinkedServersGroup, serverLinks, type ServerLink } from "./LinkedServersGroup";
 import { Select } from "./Select";
 import { SETTINGS_INPUT, SettingRow, SettingsEmptyRow, SettingsField, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { SettingsSkeletonRows } from "./settings/SettingsStates";
@@ -161,6 +161,9 @@ export function LinkedAgentsSettings() {
   const [servers, setServers] = useState<ServerLink[] | null>(null);
   const [agents, setAgents] = useState<LinkedAgent[] | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [serversError, setServersError] = useState(false);
+  /** Goes up with each change to the servers here, so an answer read before the change is not used. */
+  const serversChanged = useRef(0);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -182,17 +185,28 @@ export function LinkedAgentsSettings() {
       .then((answer: { servers?: LinkedServerAnswer[] }) => {
         if (controller.signal.aborted) return;
         const links = answer.servers ?? [];
-        setServers(links.filter((link): link is ServerLink => link.kind === "seira"));
         setAgents(links.filter(isAgent));
+        try { setServers(serverLinks(answer)); } catch { setServersError(true); }
       })
-      .catch(() => { if (!controller.signal.aborted) setLoadError(true); });
+      .catch(() => { if (!controller.signal.aborted) { setLoadError(true); setServersError(true); } });
     return () => { alive.current = false; controller.abort(); };
   }, []);
 
   /** A server joins from its own side, so the list is read again after an invite. A failed read keeps the list on screen. */
-  const reloadServers = () => void api(BASE)
-    .then((answer: { servers?: LinkedServerAnswer[] }) => { if (alive.current) setServers((answer.servers ?? []).filter((link): link is ServerLink => link.kind === "seira")); })
-    .catch(() => undefined);
+  const reloadServers = async () => {
+    const before = serversChanged.current;
+    try {
+      const links = serverLinks(await api(BASE));
+      if (!alive.current) return;
+      if (before !== serversChanged.current) return void reloadServers();
+      setServers(links);
+      setServersError(false);
+    } catch { /* the list on screen stays */ }
+  };
+  const changeServers = (change: (now: ServerLink[]) => ServerLink[]) => {
+    serversChanged.current += 1;
+    setServers((now) => change(now ?? []));
+  };
 
   const upsert = (server: LinkedAgent) => setAgents((now) => (now ?? []).some((one) => one.id === server.id)
     ? (now ?? []).map((one) => (one.id === server.id ? server : one))
@@ -293,7 +307,7 @@ export function LinkedAgentsSettings() {
   const stateText = (agent: LinkedAgent) => (agent.state === "online" ? t("linkedAgents.state.online") : agent.state === "offline" ? t("linkedAgents.state.offline") : t("linkedAgents.state.ended"));
 
   return <>
-    <LinkedServersGroup servers={servers} loadError={loadError} reload={reloadServers} onChange={(change) => setServers((now) => change(now ?? []))} />
+    <LinkedServersGroup servers={servers} loadError={serversError} reload={() => void reloadServers()} onChange={changeServers} />
     <SettingsGroup label={t("linkedAgents.title")} block="linked-agents" description={t("linkedAgents.description")}
       actions={<button type="button" className="ui-button ui-button-sm" aria-expanded={open} data-linked-agent-open="" onClick={() => { setOpen(!open); setEditing(null); setError(null); }}>
         {open ? t("common.close") : t("linkedAgents.add")}

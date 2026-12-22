@@ -42,6 +42,16 @@ async function mount(servers: unknown[] = []) {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
 
+/** The next answer waits until the returned function gives it. */
+const later = () => { let answer!: (value: unknown) => void; fixture.api.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })); return (value: unknown) => act(async () => { answer(value); await Promise.resolve(); }); };
+const reloadStarts = async () => {
+  fixture.api.mockResolvedValueOnce({ invite: INVITE, expiresAt: Date.now() + 900_000 });
+  await click("Make an invite");
+  const answer = later();
+  await click("Done");
+  return answer;
+};
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setLocale("en");
@@ -148,14 +158,118 @@ describe("edit a link", () => {
     expect(JSON.parse(callsTo("PATCH")[0]![1].body)).toEqual({ cap: "edits" });
   });
 
-  it("drops hidden and deleted bots from a changed list", async () => {
+  it("drops deleted bots from a changed list and keeps a hidden one that is still ticked", async () => {
     await mount([link({ exposed: ["secret", "gone", "scout"] })]);
     await click("Edit Other Seira");
     await tick("Atlas");
     fixture.api.mockRejectedValueOnce(refused("One of those bots is not here.", 400));
     await click("Save changes");
-    expect(JSON.parse(callsTo("PATCH")[0]![1].body)).toEqual({ exposed: ["scout", "atlas"] });
+    expect(JSON.parse(callsTo("PATCH")[0]![1].body)).toEqual({ exposed: ["secret", "scout", "atlas"] });
     expect(group().querySelector('form [role="alert"]')?.textContent).toBe("One of those bots is not here.");
+  });
+});
+
+describe("who the row says it reaches", () => {
+  it("tells a hidden bot from one it can reach now, and lets the admin untick it", async () => {
+    await mount([link({ exposed: ["secret"] })]);
+    expect(group().textContent).toContain("This server cannot reach any bot here. On its list but hidden, so not reachable now: Secret bot");
+    await click("Edit Other Seira");
+    await tick("Secret bot (hidden)");
+    fixture.api.mockResolvedValueOnce({ server: link() });
+    await click("Save changes");
+    expect(JSON.parse(callsTo("PATCH")[0]![1].body)).toEqual({ exposed: [] });
+    expect(group().textContent).not.toContain("Secret bot");
+  });
+
+  it("does not claim that it reaches no bot when the list holds one that is not on this page", async () => {
+    await mount([link({ exposed: ["gone"] })]);
+    expect(group().textContent).toContain("Its list holds a bot that this page cannot show.");
+    expect(group().textContent).not.toContain("cannot reach any bot");
+  });
+
+  it("never reads a missing list of bots as no bots", async () => {
+    await mount([link({ exposed: undefined })]);
+    expect(group().textContent).toContain("Linked servers could not be loaded.");
+    expect(group().textContent).not.toContain("cannot reach");
+  });
+});
+
+describe("answers that come late or broken", () => {
+  it("starts an open form over when another admin took a bot away", async () => {
+    await mount([link({ exposed: ["scout"], cap: "auto" })]);
+    const answer = await reloadStarts();
+    await click("Edit Other Seira");
+    await tick("Atlas");
+    await answer({ servers: [link()] });
+    expect(button("Save changes")!.disabled).toBe(true);
+    expect([...group().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].some((box) => box.checked)).toBe(false);
+    expect(group().querySelector("select")!.value).toBe("ask");
+  });
+
+  it("does not bring a removed server back", async () => {
+    await mount([link()]);
+    const answer = await reloadStarts();
+    await click("Remove Other Seira");
+    fixture.api.mockResolvedValueOnce({ ok: true });
+    await click("Remove server");
+    fixture.api.mockResolvedValueOnce({ servers: [] });
+    await answer({ servers: [link()] });
+    expect(group().textContent).not.toContain("Other Seira");
+  });
+
+  it("waits for the first list before it offers an invite", async () => {
+    const answer = later();
+    await act(async () => { root.render(createElement(LinkedAgentsSettings)); });
+    expect(button("Make an invite")!.disabled).toBe(true);
+    expect(button("Use an invite")!.disabled).toBe(true);
+    await answer({ servers: [] });
+    expect(button("Make an invite")!.disabled).toBe(false);
+  });
+
+  it("reports an answer that holds no invite or no server", async () => {
+    await mount([]);
+    fixture.api.mockResolvedValueOnce({});
+    await click("Make an invite");
+    expect(group().querySelector('[role="alert"]')?.textContent).toBe("That did not work. Try again.");
+    expect(group().querySelector("[data-linked-server-invite]")).toBeNull();
+    await click("Use an invite");
+    await paste(INVITE);
+    fixture.api.mockResolvedValueOnce({});
+    await click("Link server");
+    expect(group().querySelector('form [role="alert"]')?.textContent).toBe("That did not work. Try again.");
+  });
+
+  it("clears the load error when a later read works", async () => {
+    fixture.api.mockRejectedValueOnce(new Error("boom"));
+    await act(async () => { root.render(createElement(LinkedAgentsSettings)); });
+    expect(group().textContent).toContain("could not be loaded");
+    const answer = await reloadStarts();
+    await answer({ servers: [link()] });
+    expect(group().textContent).toContain("Other Seira");
+    expect(group().textContent).not.toContain("could not be loaded");
+  });
+
+  it("drops an invite that comes after the page closed", async () => {
+    await mount([]);
+    const answer = later();
+    await click("Make an invite");
+    await act(async () => root.unmount());
+    await answer({ invite: INVITE, expiresAt: Date.now() + 900_000 });
+    expect(document.body.innerHTML).not.toContain(INVITE);
+    root = createRoot(host);
+  });
+});
+
+describe("focus", () => {
+  it("goes to Cancel when Remove asks, back to Remove, and to Make an invite after Done", async () => {
+    await mount([link()]);
+    await click("Remove Other Seira");
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    await click("Cancel");
+    expect(document.activeElement).toBe(button("Remove Other Seira"));
+    const answer = await reloadStarts();
+    expect(document.activeElement).toBe(button("Make an invite"));
+    await answer({ servers: [] });
   });
 });
 
