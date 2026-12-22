@@ -3375,6 +3375,22 @@ button:disabled.bg-danger {
   }
 }
 
+/* Panel's thread list writes a status as a word on the open, hovered and ticked rows, where these skins' tones miss
+   4.5:1. A custom theme brings its own status colours, so it is left alone. */
+:root:not([data-theme])[data-skin="daylight"] [data-panel-pane="threads"] {
+  --color-success: #007440;
+  --color-warning: #945600;
+  --color-danger: #c51d2d;
+}
+:root:not([data-theme])[data-skin="graphite"] [data-panel-pane="threads"] {
+  --color-danger: #e57279;
+}
+:root:not([data-theme])[data-skin="pop"] [data-panel-pane="threads"] {
+  --color-success: #157347;
+  --color-warning: #875800;
+  --color-danger: #c01b10;
+}
+
 .menu-surface {
   background: var(--color-menu);
   border-radius: var(--radius-menu);
