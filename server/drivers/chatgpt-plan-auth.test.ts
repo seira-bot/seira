@@ -1,14 +1,17 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type Server } from "node:http";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as atomic from "../atomic.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
+
+vi.mock("../atomic.ts", { spy: true });
 
 // Real loopback callback and signed synthetic OIDC/JWKS/token/model endpoints; no real account or token.
 describe("official ChatGPT plan OAuth", () => {
@@ -29,8 +32,8 @@ describe("official ChatGPT plan OAuth", () => {
     return controller;
   };
   const stored = () => JSON.parse(readFileSync(join(directory, "credentials.json"), "utf8"));
-  const expire = () => {
-    const record = stored(); record.tokens.expiresAt = Date.now() - 1000;
+  const expire = (left = -1000) => {
+    const record = stored(); record.tokens.expiresAt = Date.now() + left;
     writeFileSync(join(directory, "credentials.json"), JSON.stringify(record), { mode: 0o600 });
   };
   async function begin(controller: ChatGptPlanAuthController) {
@@ -262,6 +265,82 @@ describe("official ChatGPT plan OAuth", () => {
     const results = await Promise.all([run(), run()]);
     expect(results.map((result) => result.stdout)).toEqual(["fixture-access-rotated", "fixture-access-rotated"]);
     expect(calls.filter((call) => call.params.get("grant_type") === "refresh_token")).toHaveLength(1);
+  });
+  const renewals = () => calls.filter((call) => call.params.get("grant_type") === "refresh_token");
+  it("renews a token that ends soon, and keeps using it while ChatGPT can't renew it for the moment", async () => {
+    const controller = create(); await callback(controller);
+    expire(4 * 60_000); mode = "refresh-server-error";
+    expect(await controller.accessToken()).toBe("fixture-access-private");
+    expect(await controller.accessToken(), "asked once, not once a turn").toBe("fixture-access-private");
+    expect(renewals()).toHaveLength(1);
+    mode = "success";
+    expect(await create().accessToken()).toBe("fixture-access-rotated");
+
+    expire(4 * 60_000); mode = "refresh-jwks-unavailable";
+    expect(await create().accessToken()).toBe("fixture-access-rotated");
+    expect(renewals()).toHaveLength(2);
+    expire(5_000);
+    await expect(create().accessToken(), "too close to its end to start a turn").rejects.toThrow("identity keys are unavailable");
+  });
+  it("still signs out at once when ChatGPT refuses the renewal for good, though the token has minutes left", async () => {
+    const controller = create(); await callback(controller);
+    expire(4 * 60_000); mode = "refresh-revoked";
+    await expect(controller.accessToken()).rejects.toThrow("Continue with ChatGPT");
+    expect(stored().tokens).toBeUndefined();
+  });
+  it("saves a renewed token again when the disk refuses it, without a second renewal", async () => {
+    const controller = create(); await callback(controller); expire();
+    const write = vi.mocked(atomic.writeFileAtomic);
+    const refuse = () => { throw new Error("ENOSPC"); };
+    write.mockImplementationOnce(refuse);
+    expect(await controller.accessToken()).toBe("fixture-access-rotated");
+    expect(stored().tokens.refresh).toBe("fixture-refresh-rotated");
+
+    const record = stored(); record.tokens = { ...record.tokens, access: "old", refresh: "old-refresh", expiresAt: Date.now() - 1000 };
+    writeFileSync(join(directory, "credentials.json"), JSON.stringify(record), { mode: 0o600 });
+    write.mockImplementationOnce(refuse).mockImplementationOnce(refuse).mockImplementationOnce(refuse);
+    expect(await controller.accessToken()).toBe("fixture-access-rotated");
+    expect(stored().tokens.refresh, "the disk took none of the three tries").toBe("old-refresh");
+    expect(await controller.accessToken()).toBe("fixture-access-rotated");
+    expect(stored().tokens.refresh).toBe("fixture-refresh-rotated");
+    expect(renewals()).toHaveLength(2);
+  });
+  describe("a lock its process left behind", () => {
+    const lock = () => join(directory, ".credentials.lock");
+    const deadPid = async () => {
+      const child = promisify(execFile)(process.execPath, ["-e", ""]); const { pid } = child.child; await child; return pid!;
+    };
+    const leave = (owner: string, minutesOld = 0) => {
+      writeFileSync(lock(), owner, { mode: 0o600 });
+      const at = new Date(Date.now() - minutesOld * 60_000); utimesSync(lock(), at, at);
+    };
+    it("is taken over at once when that process is gone, by one caller at a time", async () => {
+      const controller = create(); await callback(controller); expire();
+      leave(`${await deadPid()} ${hostname()} x`);
+      expect(await Promise.all([controller.accessToken(), create().accessToken(), create().accessToken()])).toEqual(Array(3).fill("fixture-access-rotated"));
+      expect(renewals()).toHaveLength(1);
+      expect(existsSync(lock())).toBe(false);
+      expect(existsSync(`${lock()}.clearing`)).toBe(false);
+    });
+    it("is taken over when the same process id is this one after a restart", async () => {
+      const controller = create(); await callback(controller);
+      leave(`${process.pid} ${hostname()} x`, 24 * 60);
+      expect(await controller.accessToken()).toBe("fixture-access-private");
+    });
+    it.each([
+      ["an owner that still runs", () => `${process.ppid} ${hostname()} x`, 60],
+      ["an owner on another host", () => `999999999 another-host x`, 1],
+      ["an owner that has not written its name yet", () => "", 0],
+    ])("stays with %s", async (_who, owner, minutes) => {
+      const controller = create(); await callback(controller);
+      leave(owner(), minutes);
+      const waiting = controller.accessToken();
+      expect(await Promise.race([waiting, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 300))])).toBe("still waiting");
+      expect(readFileSync(lock(), "utf8")).toBe(owner());
+      utimesSync(lock(), new Date(0), new Date(0));
+      if (_who === "an owner that still runs") leave(`${await deadPid()} ${hostname()} x`);
+      expect(await waiting).toBe("fixture-access-private");
+    });
   });
   it("retains credentials on temporary refresh failure but clears tokens on terminal revocation", async () => {
     const controller = create(); await callback(controller); expire();
