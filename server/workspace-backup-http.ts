@@ -17,8 +17,11 @@ import {
 import type { RequestAuth } from "./request-auth.ts";
 import { LEAVE_OUT_PARTS, parseLeaveOut, partSizesAsync, singleFlightSizes } from "./workspace-backup-parts.ts";
 import { teamCloudBackup } from "./workspace-backup-team-private.ts";
+import { checkMoveInUrl, moveInSourceOrigin, MoveInAddressError } from "./workspace-backup-move-in-address.ts";
+import { pullMoveInBackup, type MoveInSource } from "./workspace-backup-move-in.ts";
+import type { WorkspaceMoveInStatus } from "../shared/workspace-backup.ts";
 import { userErrorFields } from "./user-errors.ts";
-import { PublicError } from "./public-error.ts";
+import { PublicError, publicErrorText } from "./public-error.ts";
 
 const PREFIX = "/api/workspace-backup";
 const MAX_UPLOAD_BYTES = MAX_WORKSPACE_BACKUP_UPLOAD_BYTES;
@@ -29,12 +32,20 @@ const EXPIRES_MS = 60 * 60_000;
 /** setTimeout fires at once for a delay above this. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const passwordSchema = z.string().min(12, "Use a password of at least 12 characters.").max(1024);
+const moveInSchema = z.object({
+  address: z.string().max(2048),
+  id: z.string().uuid(),
+  token: z.string().max(512).regex(/^[\w-]+$/, "That move code is not valid. Copy it again from the old server."),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/, "The checksum must be 64 lowercase hexadecimal characters."),
+}).strict();
 const failure = (message: string, status = 400) => new PublicError(message, status);
 type Artifact = {
-  owner: string; kind: "download" | "upload" | "uploading" | "staged"; path?: string; expires: number; summary?: WorkspaceBackupSummary;
+  owner: string; kind: "download" | "upload" | "uploading" | "pulling" | "staged"; path?: string; expires: number; summary?: WorkspaceBackupSummary;
   inUse?: boolean;
-  /** `uploading` only: the announced size and the bytes stored. */
+  /** `uploading` and `pulling` only: the announced size and the bytes stored. */
   total?: number; received?: number;
+  /** A file that comes from the old server. `error` is set when the pull failed and its file is gone. */
+  pull?: { stop: AbortController; done: Promise<void>; error?: string };
 };
 /** The status shows only how many bots stayed behind. The folder paths stay in the private receipt. */
 function leftBehindCount(value: unknown): { bots: number } | null {
@@ -83,6 +94,8 @@ export function createWorkspaceBackupRoutes(options: {
   restart?: () => void;
   /** How long a finished export can be read. Default one hour; tests give a short time. */
   exportLifetimeMs?: number;
+  /** Pulls an export from an old server (server/workspace-backup-move-in.ts). Tests give their own. */
+  pullMoveIn?: typeof pullMoveInBackup;
   /** Signs in a new server to read one export (server/workspace-backup-move-out.ts). */
   moveOut?: {
     issue(exportId: string, expiresAt: number): { token: string };
@@ -203,6 +216,47 @@ export function createWorkspaceBackupRoutes(options: {
       operating = false;
     }
   }
+  /** Runs after the request that started it has its answer. It ends with the sign-in that started it, or after an hour. */
+  function startPull(auth: RequestAuth, source: MoveInSource): string {
+    replacePrevious(auth, ["upload", "uploading", "pulling", "staged"]);
+    if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before moving in another.", 409);
+    const id = randomUUID();
+    const file = join(uploadDirectory(), `${id}.seirabackup`);
+    const stop = new AbortController();
+    const artifact: Artifact = { owner: owner(auth), kind: "pulling", path: file, received: 0, expires: Date.now() + EXPIRES_MS, inUse: true };
+    const session = auth.kind === "session" ? auth.session : undefined;
+    const unwatch = session ? options.moveOut?.watch(session.id, () => stop.abort()) : undefined;
+    const deadline = setTimeout(() => stop.abort(), Math.max(0, Math.min(EXPIRES_MS, (session?.expiresAt ?? Infinity) - Date.now()))).unref();
+    const run = async () => {
+      try {
+        await (options.pullMoveIn ?? pullMoveInBackup)(source, {
+          file, maxBytes: MAX_UPLOAD_BYTES, signal: stop.signal,
+          onProgress: (received, total) => { artifact.received = received; artifact.total = total; },
+        });
+        if (stop.signal.aborted) throw failure("The move was stopped.", 409);
+        artifact.kind = "upload";
+      } catch (error) {
+        removeUpload(file);
+        artifact.path = undefined;
+        artifact.pull!.error = publicErrorText(error, "workspace backup move-in", "The backup could not be moved in. Try again.");
+      } finally {
+        clearTimeout(deadline);
+        unwatch?.();
+        artifact.inUse = false;
+        artifact.expires = Date.now() + EXPIRES_MS;
+        scheduleExpiry();
+      }
+    };
+    artifact.pull = { stop, done: Promise.resolve() };
+    artifacts.set(id, artifact);
+    artifact.pull.done = run();
+    return id;
+  }
+  const moveIn = (id: string, auth: RequestAuth): Artifact => {
+    const artifact = get(id, auth, artifacts.get(id)?.kind === "upload" ? "upload" : "pulling");
+    if (!artifact.pull) throw failure("This backup has expired or belongs to another session. Start the move again.", 404);
+    return artifact;
+  };
   return async (req: IncomingMessage, res: ServerResponse, path: string, auth: RequestAuth): Promise<boolean> => {
     if (!path.startsWith(`${PREFIX}/`)) return false;
     res.setHeader("cache-control", "no-store");
@@ -272,6 +326,39 @@ export function createWorkspaceBackupRoutes(options: {
           return true;
         }
       }
+      const incoming = /^\/api\/workspace-backup\/move-in(?:\/([\w-]+))?$/.exec(path);
+      if (incoming) {
+        if (method === "POST" && !incoming[1]) {
+          const body = moveInSchema.parse(await options.readBody(req));
+          const source = moveInSourceOrigin(body.address);
+          if (!("origin" in source)) throw new MoveInAddressError(source.rule);
+          await checkMoveInUrl(source.origin);
+          check(req, auth);
+          const id = await operate(async () => startPull(auth, { origin: source.origin, exportId: body.id, token: body.token, sha256: body.sha256 }));
+          json(res, 202, { id });
+          return true;
+        }
+        if (method === "GET" && incoming[1]) {
+          const artifact = moveIn(incoming[1], auth);
+          const status: WorkspaceMoveInStatus = {
+            state: artifact.pull!.error !== undefined ? "failed" : artifact.kind === "upload" ? "ready" : "pulling",
+            received: artifact.received ?? 0,
+            total: artifact.total ?? null,
+            ...(artifact.pull!.error !== undefined ? { error: artifact.pull!.error } : {}),
+          };
+          json(res, 200, status);
+          return true;
+        }
+        if (method === "DELETE" && incoming[1]) {
+          const artifact = moveIn(incoming[1], auth);
+          artifact.pull!.stop.abort();
+          await artifact.pull!.done;
+          if (artifact.inUse) throw failure("This backup is being checked. Try again in a moment.", 409);
+          if (artifacts.get(incoming[1]) === artifact) remove(incoming[1], artifact);
+          json(res, 200, { ended: true });
+          return true;
+        }
+      }
       const download = /^\/api\/workspace-backup\/download\/([\w-]+)$/.exec(path);
       if (method === "GET" && download) {
         const artifact = get(download[1], auth, "download");
@@ -311,7 +398,7 @@ export function createWorkspaceBackupRoutes(options: {
         await operate(async () => {
           const length = Number(req.headers["content-length"]);
           if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_UPLOAD_BYTES) throw failure("Select a backup containing no more than 10 GB of workspace data.", 413);
-          replacePrevious(auth, ["upload", "uploading", "staged"]);
+          replacePrevious(auth, ["upload", "uploading", "pulling", "staged"]);
           if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
           const directory = uploadDirectory();
           const id = randomUUID();
@@ -335,7 +422,7 @@ export function createWorkspaceBackupRoutes(options: {
         const body = z.object({ bytes: z.number().int() }).parse(await options.readBody(req));
         if (body.bytes <= 0 || body.bytes > MAX_UPLOAD_BYTES) throw failure("Select a backup containing no more than 10 GB of workspace data.", 413);
         await operate(async () => {
-          replacePrevious(auth, ["upload", "uploading", "staged"]);
+          replacePrevious(auth, ["upload", "uploading", "pulling", "staged"]);
           if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
           const id = randomUUID();
           const file = join(uploadDirectory(), `${id}.seirabackup`);

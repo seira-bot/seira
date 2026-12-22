@@ -54,6 +54,6 @@ it("restores an encrypted workspace through the real server and continues its or
   expect(result).toMatchObject({
     ok: true, identicalIds: true, transcriptPreserved: true, conversationContinued: true,
     attachmentBytesPreserved: true, skillAndProfilePreserved: true, sourceCredentialsExcluded: true, destinationCredentialsUnchanged: true,
-    clientStateAllowlisted: true, oldDataSafetyCopy: true,
+    clientStateAllowlisted: true, oldDataSafetyCopy: true, pulledFromSource: true,
   });
 }, 150_000);
