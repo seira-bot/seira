@@ -68,7 +68,7 @@ describe("GET /api/needs-you/answered", () => {
     const w = setup();
     for (const fields of [
       { appSettingRequest: { setting: "x" } }, { accessRequest: { botId: "b" } }, { outsideWrite: { kind: "memory" } }, { quotaSwitch: { engines: [] } },
-      { teamMemoryRequest: {} }, { mcpRequest: {} }, { computerAsk: {} }, { waitRequest: {} }, { aLaterKind: true },
+      { teamMemoryRequest: {} }, { mcpRequest: {} }, { computerAsk: {} }, { requestType: "permission", answered: "allow", yourComputer: { app: "Notes" } }, { waitRequest: {} }, { aLaterKind: true },
     ]) w.card(w.atlas.threadId, NOW - 1_000, { ...answer("hidden"), ...fields });
     w.store.appendMessage(w.atlas.threadId, { role: "bot", kind: "options", at: NOW - 1_000, signIn: {}, secret: {}, card: { title: "Sign in", subtitle: "", options: [], ...answer("hidden") } } as never);
     w.card(w.atlas.threadId, NOW - 1_000, { answered: "unavailable", dismissed: true });
@@ -87,6 +87,22 @@ describe("GET /api/needs-you/answered", () => {
     expect(items).toHaveLength(2);
     expect(JSON.stringify(items)).not.toContain(token);
     expect(JSON.stringify(items)).not.toMatch(/deploy|\/srv/u);
+  });
+
+  it("leaves out a tool name that is a sentence, and a question that ended without an answer", async () => {
+    const w = setup();
+    const sentence = w.card(w.atlas.threadId, NOW - 1_000, { title: "Run a command?", requestType: "permission", tool: "Run rm -rf /srv/x?", answered: "allow" });
+    w.card(w.atlas.threadId, NOW - 2_000, { answered: "deny" });
+    expect((await w.get()).items).toEqual([{ id: sentence.id, at: NOW - 1_000, botId: w.atlas.id, threadId: w.atlas.threadId, kind: "approval", title: "Run a command?", answer: "allow" }]);
+  });
+
+  it("lists a routine's card and its copy in the reported chat once", async () => {
+    const w = setup();
+    w.card(w.pepper.threadId, NOW - 3_000, answer("earlier"));
+    const original = w.card(w.pepper.threadId, NOW - 2_000, answer("B"));
+    const copy = w.store.appendMessage(w.atlas.threadId, { role: "bot", kind: "options", at: NOW - 1_000, card: original.card!,
+      automation: { routineId: "r", runId: "run", name: "Report", trigger: "schedule", executionThreadId: w.pepper.threadId, scheduledFor: NOW - 4_000, copyOf: original.id } });
+    expect((await w.get("?limit=2")).items.map((item) => [item.id, item.text])).toEqual([[copy.id, "B"], [expect.any(String), "earlier"]]);
   });
 
   it("keeps to the conversations and asks that are this person's, before it counts", async () => {

@@ -10,12 +10,15 @@ import { plainTitle, questionText, reportAccess, threadOwners, type TodaySources
 const ANSWER_CHARS = 2_000;
 
 /** Everything a plain question or approval card holds. A card with any other field (a sign-in, a setting, a proposal, a
- * card kind added later) can hold an answer that is not for a list, so it is left out. */
+ * card kind added later) can hold words that are not for a list, so it is left out. */
 const PLAIN_FIELDS: ReadonlySet<string> = new Set<keyof OptionCardData>([
   "title", "subtitle", "summaryCode", "summaryParams", "options", "requestType", "answered", "answeredText", "answeredBy", "dismissed",
   "requestId", "tool", "held", "heldCode", "allowKey", "allowSession", "commandAllowlist", "approvalScope", "questionRequest", "fixedOptions",
   "outboundRequest",
 ]);
+
+/** A tool's name as an engine or an MCP server gives it. Some engines put a sentence there, which can hold the command. */
+const TOOL_NAME = /^[\w.:-]{1,128}$/u;
 
 const answerer = (by: CardAnswerer | undefined): AnsweredAsk["answeredBy"] =>
   by ? { kind: by.kind, ...("name" in by ? { name: by.name } : {}) } : undefined;
@@ -28,9 +31,10 @@ function answeredAs(card: OptionCardData): Pick<AnsweredAsk, "kind" | "title" | 
     const text = redactSecretsInText(card.answeredText);
     return { kind: "question", title: redactSecretsInText(questionText(card)), answer: "answer", text: text.length > ANSWER_CHARS ? `${text.slice(0, ANSWER_CHARS - 1)}…` : text };
   }
-  if (card.answered !== "allow" && card.answered !== "deny") return null;
+  // A question that ended without an answer is settled as denied; nobody approved or refused anything.
+  if ((card.answered !== "allow" && card.answered !== "deny") || isPersistentQuestionCard(card)) return null;
   // The title names the kind of action. What it would do is tool input, which stays in the conversation.
-  return { kind: "approval", title: plainTitle(card.title), ...(card.tool ? { tool: card.tool } : {}), answer: card.answered };
+  return { kind: "approval", title: plainTitle(card.title), ...(card.tool && TOOL_NAME.test(card.tool) ? { tool: card.tool } : {}), answer: card.answered };
 }
 
 /** The newest `limit` answered asks this viewer may see. The limit counts only those. */
@@ -38,6 +42,8 @@ export function answeredAsks(sources: TodaySources, viewer: TodayViewer, limit: 
   const owners = threadOwners(sources);
   const { seen } = reportAccess(sources, viewer, owners, now);
   const items: AnsweredAsk[] = [];
+  // A routine copies its card into the chat it reports to, and this viewer may see one of the two or both.
+  const listed = new Set<string>();
   for (const row of answeredCardRows(now - ANSWERED_ASKS_WINDOW_MS)) {
     if (items.length >= limit) break;
     const botId = row.fromBotId ?? owners.get(row.threadId)?.botId;
@@ -45,7 +51,9 @@ export function answeredAsks(sources: TodaySources, viewer: TodayViewer, limit: 
     let card: OptionCardData;
     try { card = JSON.parse(row.card) as OptionCardData; } catch { continue; }
     const answered = answeredAs(card);
-    if (!answered) continue;
+    const original = row.copyOf ?? row.id;
+    if (!answered || listed.has(original)) continue;
+    listed.add(original);
     const by = answerer(card.answeredBy);
     items.push({ id: row.id, at: row.at, botId, threadId: row.threadId, ...answered, ...(by ? { answeredBy: by } : {}) });
   }

@@ -440,6 +440,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/move/forget
 /api/move/freeze
 /api/needs-you
+/api/needs-you/answered
 /api/notifications
 /api/notifications/:id/read
 /api/notifications/read-all

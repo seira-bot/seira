@@ -370,7 +370,8 @@ Allowed in the first release:
   (`GET /api/needs-you/answered`): what was asked, the answer, who gave it and
   when it was asked, for the last 30 days, 20 unless `limit` says otherwise and
   50 at most. An approval names its tool, never the command or its input. A card
-  of any other kind (a sign-in, a setting, a proposal) is left out.
+  of any other kind (a sign-in, a setting, a proposal, the use of your own
+  computer) is left out.
 - Create a basic bot.
 - Duplicate a bot (`POST /api/bots/:id/duplicate`). The body carries only a
   retry key. The harness reads the source, keeps its limits on the copy (what it

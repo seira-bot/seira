@@ -8,13 +8,13 @@ export function attentionSelect(multiExecuteInput: string): string {
     "CASE WHEN kind = 'options' THEN json_extract(json, '$.card') END AS card";
 }
 
-export interface AnsweredCardRow { threadId: string; id: string; at: number; card: string; fromBotId: string | null }
+export interface AnsweredCardRow { threadId: string; id: string; at: number; card: string; fromBotId: string | null; copyOf: string | null }
 
 /** Every settled card that was asked since `since`, newest first; an inbox copy is not one. Read one at a time: a caller
  * stops once it has enough. */
 export function answeredCards(db: DatabaseSync, workKinds: string, since: number): IterableIterator<AnsweredCardRow> {
   return db.prepare(
-    "SELECT thread_id AS threadId, id, at, json_extract(json, '$.card') AS card, json_extract(json, '$.from.botId') AS fromBotId " +
+    "SELECT thread_id AS threadId, id, at, json_extract(json, '$.card') AS card, json_extract(json, '$.from.botId') AS fromBotId, json_extract(json, '$.automation.copyOf') AS copyOf " +
     `FROM messages INDEXED BY messages_work_at WHERE ${workKinds} AND kind = 'options' AND at >= ? ` +
     "AND json_extract(json, '$.card.requestId') IS NOT NULL AND json_extract(json, '$.card.answered') IS NOT NULL " +
     "AND json_extract(json, '$.helperIntro') IS NULL AND json_extract(json, '$.inbox') IS NULL ORDER BY at DESC",
