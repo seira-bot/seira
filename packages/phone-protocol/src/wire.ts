@@ -806,6 +806,7 @@ export interface GroupTask {
    * the global group turn limit. Direct chats do not use this limit. */
   turnTimeoutMinutes?: number;
   /** Epoch ms when the person archived this thread; absent while it is in the list. */ archivedAt?: number;
+  /** Epoch ms until the person snoozed this thread, or 0 until new activity. */ snoozedUntil?: number;
   /** Epoch ms when a person moved this thread to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed thread out. */ trashedAt?: number; /** Server-only mark: epoch ms when the removal of this trashed thread began. Never sent to a client. */ purgingAt?: number; /** Server-only: upload names kept while that removal runs. */ purgeUploads?: string[]; /** Server-only: engine sessions kept while that removal runs. */ purgeSessions?: string[];
   /** A card in this thread waits on the person, with no turn running. */ activity?: "waiting-on-you";
   /** Epoch ms of the newest message, or createdAt when the thread has none. */

@@ -22,13 +22,15 @@ const originOf = (url) => { try { return new URL(url).origin; } catch { return n
  *   mayNotify: (contents: unknown, url: string) => boolean,
  *   reveal: () => void,
  *   openPlace: (origin: string) => unknown,
+ *   hides?: (origin: string) => boolean,
  *   now?: () => number }} deps
  * `window`: the main window, if any. `mayNotify`: the same rule that lets its page use `new Notification`. `reveal`: raises
- * the window. `openPlace`: main's own switch to the place at an origin.
+ * the window. `openPlace`: main's own switch to the place at an origin. `hides`: the person left that place out of this app
+ * (remote-only.mjs), so its page's banners are dropped.
  */
-export function installDesktopNotifications({ ipcMain, Notification, nativeImage, fetch, window, mayNotify, reveal, openPlace, now = Date.now }) {
+export function installDesktopNotifications({ ipcMain, Notification, nativeImage, fetch, window, mayNotify, reveal, openPlace, hides = () => false, now = Date.now }) {
   // Electron drops a notification's handlers once nothing holds it, so each is held until it is replaced or dismissed.
-  const live = new Map();
+  const live = new Map(), from = new WeakMap();
   let waiting = null;
 
   const page = () => { const win = window(); return win && !win.isDestroyed() ? win.webContents : null; };
@@ -63,6 +65,8 @@ export function installDesktopNotifications({ ipcMain, Notification, nativeImage
 
   ipcMain.handle("desktop-notifications:show", async (event, note) => {
     const origin = askingOrigin(event);
+    // Not false: a page told false shows a banner of its own.
+    if (origin && hides(origin)) return true;
     if (!origin || !Notification.isSupported() || !note || typeof note !== "object") return false;
     const { title, body, tag, silent, picture, botId, threadId } = note;
     if (!text(title) || !ID.test(String(botId)) || !ID.test(String(threadId))) return false;
@@ -71,6 +75,7 @@ export function installDesktopNotifications({ ipcMain, Notification, nativeImage
     const shown = new Notification({ title: text(title), body: text(body), silent: silent === true, ...(image ? { icon: image } : {}) });
     const replaced = live.get(key);
     live.set(key, shown);
+    from.set(shown, origin);
     replaced?.close();
     shown.on("close", () => { if (live.get(key) === shown) live.delete(key); });
     shown.on("click", () => { if (live.get(key) === shown) live.delete(key); bring(origin, { botId, threadId }); });
@@ -79,6 +84,11 @@ export function installDesktopNotifications({ ipcMain, Notification, nativeImage
   });
 
   return {
+    /** Takes down every banner of the place at `origin`, and a click on one that still waits for it to open. */
+    closeFrom(origin) {
+      if (waiting?.origin === origin) waiting = null;
+      for (const shown of live.values()) if (from.get(shown) === origin) shown.close();
+    },
     /** The window finished loading a page: a click that was waiting for this place lands now. */
     arrived() {
       if (!waiting) return;

@@ -522,6 +522,12 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       const asked = messages.findIndex((m: any) => m.text?.includes("SECRET-AFTER-77"));
       return asked >= 0 && messages.slice(asked + 1).some((m: any) => m.role === "bot" && m.from?.botId === ids.pub && m.text);
     })).toBe(true);
+    expect(await waitFor(async () => {
+      const { body } = await api("GET", "/api/bots?messages=0", undefined, BOSS);
+      const room = (body.groups ?? []).find((g: any) => g.id === ids.roomMixed);
+      const bot = (body.bots ?? []).find((b: any) => b.id === ids.pub);
+      return Boolean(room && !room.busyBotId && bot && !bot.busy);
+    })).toBe(true);
     await new Promise((r) => setTimeout(r, 500));
     expect(logLines()).toBe(linesBefore);
     const roomToken = await fetch(`${BASE}/api/testing/internal-capability`, {

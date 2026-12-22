@@ -1,7 +1,7 @@
 import environments from "./environments.cjs";
 import { createLocalServerLaunch } from "./local-server-launch.mjs";
 import { handSaved } from "./own-home-main.mjs";
-import { createUnreachableServer, remoteOnlyApplies, withRemoteOnlyActive } from "./remote-only.mjs";
+import { createRemoteOnly, createUnreachableServer, withRemoteOnlyActive } from "./remote-only.mjs";
 
 /**
  * Remote-only mode in the main process: the launch that keeps this computer's server from starting, and every way back.
@@ -34,7 +34,7 @@ export function createRemoteOnlyMain({ prefs, state, local, window, places, trus
       if (old) { window.create(); old.destroy(); }
       await resumeLaunch();
     } });
-  const applies = () => remoteOnlyApplies(prefs.remoteOnly(), state());
+  const { applies, hides } = createRemoteOnly({ on: () => prefs.remoteOnly(), state, localOrigin: local.origin });
 
   /** The mode went on or off. Off starts a held server; on leaves a running one until the app quits, so no work stops. */
   function changed(on) {
@@ -55,6 +55,7 @@ export function createRemoteOnlyMain({ prefs, state, local, window, places, trus
   return {
     localServer,
     applies,
+    hides,
     changed,
     turnOff,
     /** Decides at launch, once, whether this computer's server stays off. */

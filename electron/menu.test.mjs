@@ -288,4 +288,20 @@ describe("buildApplicationMenu", () => {
       expect(onSwitch).toHaveBeenCalledWith("local");
     }
   });
+
+  it("leaves This computer and its workspaces out while the app is only for saved servers, with one item that shows them again", () => {
+    const lab = { id: "lab", name: "Lab", kind: "local", dataDir: "/data/lab" };
+    for (const platform of ["darwin", "linux", "win32"]) {
+      const items = (options) => build(platform, { environments: [...environments, lab], sublabels: { lab: "lab" }, ...options }).find((entry) => entry.label === "Server").submenu;
+      const labels = (options) => items(options).map((item) => item.label);
+      expect(labels({})).toEqual(expect.arrayContaining(["This computer", "Lab — lab"]));
+      const onShowLocal = vi.fn();
+      expect(labels({ onShowLocal })).not.toContain("This computer");
+      expect(labels({ onShowLocal })).not.toContain("Lab — lab");
+      const show = items({ onShowLocal }).find((item) => item.id === "show-local");
+      expect(show.label).toBe("Show This computer again");
+      show.click();
+      expect(onShowLocal).toHaveBeenCalledOnce();
+    }
+  });
 });

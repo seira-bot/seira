@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, BellOff, CheckCheck, Clock, FolderInput, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, BellOff, CheckCheck, Clock, FolderInput, Mail, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -79,7 +79,9 @@ export function PanelThreadMenu({ row, at, ops, folders, folderId, onRename, onA
       }}>
       {item("rename", <Pencil size={16} aria-hidden="true" />, t("task.renameAria"), onRename)}
       {item("pin", row.pinned ? <PinOff size={16} aria-hidden="true" /> : <Pin size={16} aria-hidden="true" />, t(row.pinned ? "sidebar.bot.unpin" : "sidebar.bot.pin"), () => ops.pin(row.threadId, row.title, !row.pinned))}
-      {row.unread && item("read", <CheckCheck size={16} aria-hidden="true" />, t("sidebar.bot.simple.markRead"), () => ops.markRead(row.threadId))}
+      {row.unread
+        ? item("read", <CheckCheck size={16} aria-hidden="true" />, t("sidebar.bot.simple.markRead"), () => ops.markRead(row.threadId))
+        : item("unread", <Mail size={16} aria-hidden="true" />, t("sidebar.bot.simple.markUnread"), () => ops.markUnread(row.threadId))}
       {ops.snooze && onSnooze && (snoozed
         ? item("unsnooze", <BellOff size={16} aria-hidden="true" />, t("task.stopSnoozing"), () => ops.snooze!(row.threadId, false))
         : item("snooze", <Clock size={16} aria-hidden="true" />, t("panel.action.snoozeTomorrow"), onSnooze, { disabled: running }))}

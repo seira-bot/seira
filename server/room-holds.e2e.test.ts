@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ let data = "";
 let base = "";
 let stderr = "";
 let slowGate = "";
+let turnDumps = "";
 
 type StateMessage = {
   id: string;
@@ -56,11 +57,14 @@ beforeAll(async () => {
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Room holds test</title>");
   writeFileSync(join(staticDir, "assets", "smoke.css"), "body{}");
   slowGate = join(home, "slow-finish");
+  turnDumps = join(home, "turn-dumps");
+  mkdirSync(turnDumps);
   writeFileSync(join(data, "config.json"), JSON.stringify({
     instances: {
       // Holds its turn open until the gate file exists; its closing reply echoes the prompt it was given.
       patient: fixture("Patient fixture", { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: slowGate }),
       quick: fixture("Quick fixture", { FAKE_CLAUDE_MODE: "happy" }),
+      recorded: fixture("Recorded fixture", { FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP_DIR: turnDumps }),
       // a working note that names a teammate, then the actual answer
       narrator: fixture("Narrating fixture", {
         FAKE_CLAUDE_MODE: "happy",
@@ -215,6 +219,65 @@ describe("stop @Bot holds one room member", { timeout: 60_000 }, () => {
       await expect.poll(async () => botTexts((await snapshot(room.id)).messages, bee.id).length, { timeout: 15_000 }).toBe(1);
     } finally {
       await cleanup(room?.id, [ann.id, bee.id]);
+    }
+  });
+});
+
+describe("a group mention tells the sender who it skipped", { timeout: 60_000 }, () => {
+  const notices = (messages: StateMessage[]) =>
+    messages.filter((message) => message.tool?.name?.startsWith("notice: Skipped by the group mention")).map((message) => message.tool!.name);
+
+  it("names archived, paused and stopped members in one notice, wakes none of them, and keeps the notice from the bots", async () => {
+    const ann = await createBot("Ann", "recorded");
+    const bee = await createBot("Bee", "recorded");
+    const cy = await createBot("Cy", "recorded");
+    const dot = await createBot("Dot", "recorded");
+    const zed = await createBot("Zed", "recorded");
+    const outsider = await createBot("Outsider", "recorded");
+    const everyone = [ann, bee, cy, dot, zed, outsider];
+    let room: { id: string } | undefined;
+    try {
+      for (const bot of [ann, bee, cy, dot, outsider]) {
+        expect((await api("PATCH", `/api/bots/${bot.id}`, { section: "Operations" })).status).toBe(200);
+      }
+      room = await createRoom("Skip room", [ann.id, bee.id, cy.id, dot.id, zed.id], { kind: "mentions" });
+      const roomId = room!.id;
+      for (const bot of [dot, zed, outsider]) expect((await api("PATCH", `/api/bots/${bot.id}`, { hidden: true })).status).toBe(200);
+      expect((await api("POST", "/api/paused", { kind: "bot", id: cy.id, paused: true })).status).toBe(200);
+      expect((await api("POST", `/api/groups/${roomId}/holds`, { botId: bee.id, held: true })).status).toBe(200);
+
+      const settled = async () => {
+        const { room: current, messages } = await snapshot(roomId);
+        return {
+          working: current?.working,
+          notices: notices(messages),
+          heldChips: chips(messages, HELD("Bee")).length,
+          spoke: everyone.filter((bot) => botTexts(messages, bot.id).length).map(({ name }) => name),
+        };
+      };
+      const department = "notice: Skipped by the group mention: Dot (archived); Cy (paused); Bee (stopped in this room).";
+      await send(roomId, "@Operations status?");
+      await expect.poll(settled, { timeout: 15_000 }).toEqual({ working: false, notices: [department], heldChips: 0, spoke: ["Ann"] });
+
+      await send(roomId, "@Ann anything else?");
+      await expect.poll(async () => botTexts((await snapshot(roomId)).messages, ann.id).length, { timeout: 15_000 }).toBe(2);
+      await expect.poll(settled, { timeout: 15_000 }).toEqual({ working: false, notices: [department], heldChips: 0, spoke: ["Ann"] });
+
+      await send(roomId, "@room good morning");
+      await expect.poll(settled, { timeout: 15_000 }).toEqual({
+        working: false,
+        notices: [department, "notice: Skipped by the group mention: Dot, Zed (archived); Cy (paused)."],
+        heldChips: 0,
+        spoke: ["Ann", "Bee"],
+      });
+
+      const turns = readdirSync(turnDumps).map((file) => readFileSync(join(turnDumps, file), "utf8"));
+      expect(turns).toHaveLength(4);
+      expect(turns.filter((turn) => turn.includes("@Operations status?")).length).toBeGreaterThan(0);
+      expect(turns.filter((turn) => turn.includes("Skipped by"))).toEqual([]);
+    } finally {
+      await api("POST", "/api/paused", { kind: "bot", id: cy.id, paused: false }).catch(() => undefined);
+      await cleanup(room?.id, everyone.map((bot) => bot.id));
     }
   });
 });
