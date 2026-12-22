@@ -1,6 +1,6 @@
 import { type ServerText } from "../shared/server-text.ts";
-// A conversation whose engine hit its usage limit, or was signed out, continues on the configured backup, and goes back to
-// its own engine once that limit has reset or it is signed in again.
+// A conversation whose engine hit its usage limit, was signed out, or whose provider failed, continues on the configured
+// backup, and goes back to its own engine once that limit has reset, it is signed in again, or the outage's wait is over.
 import { readFileSync } from "node:fs";
 
 import { otherSignInOfSameSubscription } from "../shared/limit-backup.ts";
@@ -46,6 +46,7 @@ export function failoverLine(from: string, to: string, resetsAt: number | undefi
 
 export function backLine(engine: string, why?: LimitFailover["why"]): string {
   return why === "signed-out" ? `${engine} is signed in again, so this conversation is back on ${engine}.`
+    : why === "outage" ? `${engine} had problems earlier, so this conversation tries ${engine} again.`
     : `${engine}'s limit has reset, so this conversation is back on ${engine}.`;
 }
 
@@ -53,6 +54,13 @@ export function backLine(engine: string, why?: LimitFailover["why"]): string {
 export function signedOutLine(from: string, to: string): string {
   return `${from} is signed out, so ${to} took over.`;
 }
+
+/** "Claude is having problems, so Codex took over." */
+export function outageLine(from: string, to: string): string {
+  return `${from} is having problems, so ${to} took over.`;
+}
+
+const BACK_NOTICE = { "signed-out": "chat.notice.failoverSignedInAgain", outage: "chat.notice.failoverOutageOver" } as const;
 
 export interface LimitFailover {
   botId: string;
@@ -62,8 +70,9 @@ export interface LimitFailover {
   /** When `from`'s limit resets; unknown means its usage decides, after UNKNOWN_RESET_WAIT_MS. */
   resetsAt: number | null;
   at: number;
-  /** `from` was signed out, not limited: the conversation goes back once it is signed in again. */
-  why?: "signed-out";
+  /** `from` was signed out, not limited: the conversation goes back once it is signed in again. `outage`: its
+   * provider failed, and the conversation goes back once the wait after that is over. */
+  why?: "signed-out" | "outage";
 }
 
 /** With no reset time known, a conversation tries its own engine again no sooner than this. */
@@ -76,6 +85,8 @@ export interface LimitFailoverDeps {
   blockedUntil: (engine: string, model?: string) => number | null;
   /** This engine refused a turn because it is signed out, and has not been signed in again since. */
   signedOut?: (engine: string) => boolean;
+  /** This engine's provider failed moments ago, and new turns still go elsewhere. */
+  outage?: (engine: string) => boolean;
   /** The thread's model now, or null when the thread is gone. */
   threadModel: (botId: string, threadId: string) => ModelSelection | null;
   /** Switches the thread back; false when that is not allowed now (a busy thread, a permission change). */
@@ -90,7 +101,7 @@ function load(file: string): LimitFailover[] {
     const rows = JSON.parse(readFileSync(file, "utf8")) as unknown;
     return Array.isArray(rows) ? rows.filter((row): row is LimitFailover => typeof row?.botId === "string" && typeof row?.threadId === "string" &&
       typeof row?.from?.instanceId === "string" && typeof row?.to?.instanceId === "string" && (row.resetsAt === null || Number.isFinite(row.resetsAt)) &&
-      Number.isFinite(row.at) && (row.why === undefined || row.why === "signed-out")) : [];
+      Number.isFinite(row.at) && (row.why === undefined || row.why === "signed-out" || row.why === "outage")) : [];
   } catch {
     return [];
   }
@@ -105,11 +116,17 @@ export class LimitFailovers {
     this.rows = load(deps.file);
   }
 
-  /** A thread moved to `to` because `from`'s usage limit refused it, or `from` was signed out. */
+  /** A thread moved to `to` because `from`'s usage limit refused it, `from` was signed out, or its provider failed. */
   record(failover: LimitFailover): void {
     const earlier = this.rows.find((row) => row.threadId === failover.threadId);
     // A second failover keeps the engine the conversation started on, so it still goes back there.
-    const from = earlier && sameModelSelection(earlier.to, failover.from) ? earlier.from : failover.from;
+    const carried = earlier && sameModelSelection(earlier.to, failover.from) ? earlier : undefined;
+    const from = carried?.from ?? failover.from;
+    // The backup's own outage says nothing about the first engine: what that one waits for stays as it was.
+    if (carried && failover.why === "outage") {
+      this.rows = [...this.rows.filter((row) => row !== carried), { ...carried, to: failover.to }];
+      return this.save();
+    }
     // A reset already past when the limit refused names no time: the engine's own hold decides when it goes back.
     const resetsAt = failover.resetsAt !== null && failover.resetsAt > failover.at ? failover.resetsAt : null;
     this.rows = [...this.rows.filter((row) => row.threadId !== failover.threadId), { ...failover, from, resetsAt }].slice(-500);
@@ -124,12 +141,13 @@ export class LimitFailovers {
     const now = this.deps.now?.() ?? Date.now();
     const current = this.deps.threadModel(botId, threadId);
     if (!current || !sameModelSelection(current, row.to)) return this.forget(threadId);
-    const waitUntil = row.why === "signed-out" ? row.at : row.resetsAt ?? row.at + UNKNOWN_RESET_WAIT_MS;
+    const waitUntil = row.why ? row.at : row.resetsAt ?? row.at + UNKNOWN_RESET_WAIT_MS;
     if (waitUntil > now || this.deps.blockedUntil(row.from.instanceId, row.from.model) !== null) return false;
     if (row.why === "signed-out" && this.deps.signedOut?.(row.from.instanceId)) return false;
+    if (this.deps.outage?.(row.from.instanceId)) return false;
     if (!this.deps.switchBack(row)) return false;
     this.forget(threadId);
-    this.deps.note(threadId, backLine(this.deps.engineName(row.from.instanceId), row.why), row.why === "signed-out" ? { key: "chat.notice.failoverSignedInAgain", params: { engine: this.deps.engineName(row.from.instanceId) } } : undefined);
+    this.deps.note(threadId, backLine(this.deps.engineName(row.from.instanceId), row.why), row.why ? { key: BACK_NOTICE[row.why], params: { engine: this.deps.engineName(row.from.instanceId) } } : undefined);
     return true;
   }
 

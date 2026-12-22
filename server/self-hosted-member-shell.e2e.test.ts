@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -48,16 +49,13 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
       expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
       return result;
     };
-    let turn = 0;
-    // A slow host writes an earlier turn's dump after the folder is cleared, so a turn is found by its own text.
     const turnArgv = async (threadId: string) => {
-      const text = `hello ${++turn}.`;
-      for (const name of readdirSync(dumps)) rmSync(join(dumps, name));
+      const text = `hello ${randomUUID()}`;
       await api("POST", `/api/bots/${bot.id}/messages`, { text, threadId });
       let argv: string[] = [];
       await expect.poll(() => {
-        const dumped = readdirSync(dumps).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(dumps, name), "utf8")));
-        argv = dumped.find((dump) => JSON.stringify(dump.prompt).includes(text))?.argv ?? [];
+        const turns = readdirSync(dumps).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(dumps, name), "utf8")) as { argv: string[]; prompt?: unknown });
+        argv = turns.find((turn) => JSON.stringify(turn.prompt ?? "").includes(text))?.argv ?? [];
         return argv.length > 0;
       }, { timeout: hostTimeout(30_000) }).toBe(true);
       return argv;

@@ -13,7 +13,7 @@ export type QueueWhy = "plan-limit" | "memory" | "behind-turn" | "dispatch";
 const QUEUE_WHY: ReadonlySet<string> = new Set<QueueWhy>(["plan-limit", "memory", "behind-turn", "dispatch"]);
 export type LimitScope = "engine" | "model" | "credits";
 const LIMIT_SCOPES: ReadonlySet<string> = new Set<LimitScope>(["engine", "model", "credits"]);
-export type FailoverWhy = "limit" | "signed-out";
+export type FailoverWhy = "limit" | "signed-out" | "outage";
 
 /** Stop reasons drivers settle a turn with that may be shown as they are; any other becomes "other". */
 const STOP_CODES: ReadonlySet<string> = new Set(["ok", "interrupted", "auth_required", "rpc_error", "shutdown_timeout", "provider_safety",
@@ -91,7 +91,7 @@ export function parseTurnTiming(value: unknown): TurnTiming | null {
     retries: count(raw.retries, 1e6), backoffMs: count(raw.backoffMs), ...(retryWhy.length ? { retryWhy } : {}),
     ...(LIMIT_SCOPES.has(raw.limit as string) ? { limit: raw.limit as LimitScope } : {}),
     ...(typeof raw.limitResetsAt === "number" ? { limitResetsAt: count(raw.limitResetsAt, 1e14) } : {}),
-    ...(raw.failover === "limit" || raw.failover === "signed-out" ? { failover: raw.failover } : {}),
+    ...(raw.failover === "limit" || raw.failover === "signed-out" || raw.failover === "outage" ? { failover: raw.failover } : {}),
     tools,
   };
 }
