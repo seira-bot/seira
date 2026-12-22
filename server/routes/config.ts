@@ -1,4 +1,5 @@
 import { machineMemoryBytes, maxBotMemoryGb, validBotMemoryGb } from "../bot-memory-budget.ts";
+import { onlyKeepsRecoveryBackups } from "../automatic-recovery.ts";
 import { liveSavePatch } from "../live-config.ts";
 import { macAppStore } from "../mac-app-store.ts";
 import { forgetChangedRecipients, safeModelUrl } from "../model-consent.ts";
@@ -205,9 +206,10 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       // Later backups are checked only when they are sent, so one that went away never blocks changing the first.
       const recoveryOn = patch.automaticRecovery?.enabled ?? cfg.automaticRecovery?.enabled ?? false;
       const firstSent = Boolean(patch.automaticRecovery?.enabled), laterSent = recoveryOn && patch.automaticRecoveryLaterBackups !== undefined;
-      if (firstSent || laterSent) {
+      const sentBackups = [...(firstSent ? [patch.automaticRecovery?.backup] : []), ...(laterSent ? patch.automaticRecoveryLaterBackups ?? [] : [])];
+      if (!onlyKeepsRecoveryBackups(cfg, sentBackups)) {
         const backups: ModelSelection[] = [];
-        for (const raw of [...(firstSent ? [patch.automaticRecovery?.backup] : []), ...(laterSent ? patch.automaticRecoveryLaterBackups ?? [] : [])]) {
+        for (const raw of sentBackups) {
           const checked = checkedModelSelection(raw, undefined, true);
           if (!checked.ok) return json(res, checked.status, refusalBody(checked));
           const target = registry.get(checked.selection.instanceId)!;
