@@ -11952,7 +11952,7 @@ const botCreateDeps: BotCreateRouteDeps = {
   routines: () => routines,
   storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot, visibleTo: (auth) => visibleTo(viewerFor(auth)), team: CLOUD_TEAM && teamOwners.people ? { name: CLOUD_TEAM.name, people: teamOwners.people } : null,
   personaliseSetupCard: (bot) => setupSuggestions.personalise(bot.id), chiefChanged: (changed) => chiefRooms.moved(changed),
-}; ROUTES.push(createBotCreateRoutes(botCreateDeps), createBotDuplicateRoute({ ...botCreateDeps, sessionLive: (id) => sessions.isLive(id), saveUsageCaps: (usageCaps) => { saveConfig({ usageCaps }); Object.assign(cfg, loadConfig()); } }), createTeamOwnerRoutes({ team: CLOUD_TEAM, people: teamOwners.people, store, presence: teamPresence.of, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }), sees: (auth, botId) => visibleTo(viewerFor(auth)).bot(botId), publicBot,
+}; ROUTES.push(createBotCreateRoutes(botCreateDeps), createBotDuplicateRoute({ ...botCreateDeps, held: (botId) => botHolds.held(botId), sessionLive: (id) => sessions.isLive(id), saveUsageCaps: (usageCaps) => { saveConfig({ usageCaps }); Object.assign(cfg, loadConfig()); } }), createTeamOwnerRoutes({ team: CLOUD_TEAM, people: teamOwners.people, store, presence: teamPresence.of, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }), sees: (auth, botId) => visibleTo(viewerFor(auth)).bot(botId), publicBot,
   profileOf: (email) => teamHost.people.profile(personKey({ id: "", email })) }));
 ROUTES.push(createBotSettingsRoutes({
   store, cfg, registry, commandAllowlist, commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS,

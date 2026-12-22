@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NO_SUCH_BOT } from "../../shared/bot-read.ts";
 import type { WireBot } from "../../shared/wire.ts";
-import { VisibleSet, type Viewer } from "../bot-visibility.ts";
+import { VisibleSet, type ResolvedGrant, type Viewer } from "../bot-visibility.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
+import { effectiveFolderAccess } from "../folder-access.ts";
 import type { ModelSelection } from "../contracts.ts";
 import { privateUntilShared } from "../new-bot-sharing.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
@@ -24,8 +25,8 @@ const member = (email: string) => session({ membershipAuthority: "team", email, 
 
 beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
 
-function fixture(options: { team?: boolean; max?: number; live?: () => boolean; caps?: UsageCapsConfig; model?: BotDuplicateRouteDeps["checkedModelSelection"] } = {}) {
-  const cfg = { ...(options.caps ? { usageCaps: options.caps } : {}) } as AppConfig;
+function fixture(options: { team?: boolean; max?: number; live?: () => boolean; held?: string[]; grant?: ResolvedGrant; caps?: UsageCapsConfig; model?: BotDuplicateRouteDeps["checkedModelSelection"] } = {}) {
+  const cfg = (options.caps ? { usageCaps: options.caps } : {}) as AppConfig;
   const open = () => {
     const store = new Store(() => sonnet);
     if (options.team) store.newBotSharing = privateUntilShared;
@@ -42,10 +43,10 @@ function fixture(options: { team?: boolean; max?: number; live?: () => boolean; 
         const team = who.kind === "session" && who.session.membershipAuthority === "team";
         const viewer: Viewer = team && !who.scopes.includes("admin") ? { kind: "member", email: who.session.email } : { kind: "all" };
         const audiences = options.team ? { of: () => undefined, person: null } : undefined;
-        return new VisibleSet(store.bots as never, store.groups as never, viewer, undefined, audiences);
+        return new VisibleSet(store.bots as never, store.groups as never, viewer, undefined, audiences, options.grant);
       },
       team: options.team ? { name: "Team", people: { has: () => true } } : null,
-      sessionLive: options.live ?? (() => true), saveUsageCaps,
+      held: (id: string) => options.held?.includes(id) === true, sessionLive: options.live ?? (() => true), saveUsageCaps,
     } as unknown as BotDuplicateRouteDeps);
     const sent: Array<{ status: number; body: any }> = [];
     const path = `/api/bots/${id}/duplicate`;
@@ -121,6 +122,49 @@ describe("duplicating a bot from a phone", () => {
   ])("starts a copy of %j at %s", async (fields, level) => {
     const fx = fixture();
     expect((await fx.copyOf(fx.source(fields as Partial<BotRecord>))).approvalMode).toBe(level);
+  });
+
+  it.each([true, false])("keeps a read-only folder read-only where the department may write (limited: %s)", async (limited) => {
+    const fx = fixture();
+    const readOnly = { path: "/data", write: false };
+    const copy = await fx.copyOf(fx.source({ section: "Lab", folderAccess: { limited, folders: [readOnly, { path: "/work", write: true }] } }));
+    expect(copy.folderAccess).toEqual({ limited, folders: [readOnly] });
+    const effective = effectiveFolderAccess(copy.folderAccess, { name: "Lab", access: { limited: false, folders: [{ path: "/data", write: true }] } });
+    expect(effective?.folders).toEqual([expect.objectContaining(readOnly)]);
+  });
+
+  it("makes no copy of a person's own Seira, for themselves or an admin, and none of a paused bot", async () => {
+    const fx = fixture({ team: true });
+    const seira = fx.source({ defaultBot: { person: "ada@example.test" } as BotRecord["defaultBot"] }, { createdBy: "ada@example.test" });
+    const ada = session({ membershipAuthority: "team", email: "ada@example.test", pairedDevice: true }, ["admin", "client"]);
+    for (const auth of [ada, member("ada@example.test"), OWNER]) expect((await fx.send(seira.id, undefined, auth)).status).toBe(403);
+    const held: string[] = [];
+    const paused = fixture({ held });
+    const bot = paused.source();
+    held.push(bot.id);
+    expect((await paused.send(bot.id)).status).toBe(409);
+    expect(paused.store.bots.filter((each) => each.createRetry)).toEqual([]);
+  });
+
+  it("makes a limited member no copy they could not use", async () => {
+    const grant = { departments: new Map(), bots: new Map() } as { departments: Map<string, "view" | "chat">; bots: Map<string, "view" | "chat"> };
+    const fx = fixture({ team: true, grant: grant as unknown as ResolvedGrant });
+    const bot = fx.source({ visibility: "everyone", access: { everyone: "edit", people: {} } }, { section: "Lab", createdBy: "ada@example.test" });
+    grant.bots.set(bot.id, "chat");
+    const bea = member("bea@example.test");
+    expect((await fx.send(bot.id, undefined, bea)).status).toBe(403);
+    grant.departments.set("Lab", "view");
+    expect((await fx.send(bot.id, undefined, bea)).status).toBe(403);
+    grant.departments.set("Lab", "chat");
+    expect((await fx.send(bot.id, undefined, bea)).status).toBe(201);
+    expect((await fx.send(bot.id, undefined, bea)).status).toBe(200);
+  });
+
+  it("numbers the name after the bots its maker sees only", async () => {
+    const fx = fixture({ team: true });
+    fx.source({}, { name: "Payroll copy", createdBy: "ada@example.test" });
+    const own = fx.source({}, { name: "Payroll", createdBy: "bea@example.test" });
+    expect((await fx.copyOf(own, member("bea@example.test"))).name).toBe("Payroll copy");
   });
 
   it("answers a source that is missing or not this person's to read the same way, and makes nothing", async () => {

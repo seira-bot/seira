@@ -39,6 +39,13 @@ function copyName(source: string, taken: ReadonlySet<string>): string {
   }
 }
 
+/** A folder listed as read-only narrows what the bot's department or engine would allow there, so it stays; a folder the
+ * source may change does not. */
+function copiedFolders({ folderAccess }: BotRecord): Pick<BotRecord, "folderAccess"> {
+  const folders = structuredClone(folderAccess?.folders.filter((folder) => !folder.write) ?? []);
+  return folderAccess?.limited || folders.length ? { folderAccess: { limited: folderAccess?.limited === true, folders } } : {};
+}
+
 /** The copy asks unless its source runs at a level a copy may start at: Custom belongs to one reviewed grant, and
  * Approve for me on this computer needs a warning that only the bot's Settings shows. Full access is left to the
  * workspace's own default, which is never above it. */
@@ -75,7 +82,7 @@ export function botCopy(source: BotRecord, bots: readonly Pick<BotRecord, "name"
       ...same,
       ...copiedApproval(source),
       ...appsFromCreator(source, { visibility, ...(person.email ? { createdBy: person.email } : {}) }),
-      ...(source.folderAccess?.limited ? { folderAccess: { limited: true, folders: [] } } : {}),
+      ...copiedFolders(source),
       ...(source.outbound?.policy === "ask" ? { outbound: { policy: "ask" as const } } : {}),
       ...(source.browserProfile === "guest" ? { browserProfile: "guest" } : {}),
       ...(ownServer

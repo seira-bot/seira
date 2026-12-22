@@ -16,6 +16,8 @@ import { PASS, type RouteHandler } from "./table.ts";
 export type BotDuplicateRouteDeps = Pick<BotCreateRouteDeps,
   "store" | "cfg" | "maxWorkspaceBots" | "paused" | "hostedModels" | "checkedModelSelection" | "wireBot" | "visibleTo" | "team"
 > & {
+  /** Whether a person paused the bot, its department or every bot. */
+  held(botId: string): boolean;
   sessionLive(sessionId: string): boolean;
   saveUsageCaps(caps: UsageCapsConfig): void;
 };
@@ -51,6 +53,8 @@ export function createBotDuplicateRoute(deps: BotDuplicateRouteDeps): RouteHandl
     const visible = deps.visibleTo(auth);
     const source = store.bots.find((bot) => bot.id === sourceId);
     if (!source || !visible.bot(source.id)) return json(res, 404, { error: NO_SUCH_BOT });
+    // Security invariant: a person's own Seira is hidden from every admin only by its mark, which a copy does not carry.
+    if (source.defaultBot?.person) return json(res, 403, { error: "forbidden: a person's own Seira cannot be duplicated" });
     if (!admin && (source.defaultBot || !atLeast(visible.level(source.id), "edit"))) {
       return json(res, 403, { error: "forbidden: only someone who can edit this bot can duplicate it" });
     }
@@ -61,12 +65,14 @@ export function createBotDuplicateRoute(deps: BotDuplicateRouteDeps): RouteHandl
       return json(res, again.status, again.body);
     }
     if (source.movedTo) return json(res, 409, { error: "This bot is moving or has moved to another workspace." });
+    if (deps.held(source.id)) return json(res, 409, { error: "This bot is paused. Resume it first." });
+    if (!visible.keepsNewBotIn(source.section)) return json(res, 403, { error: "forbidden: you cannot add a bot to this bot's department" });
     const checked = deps.checkedModelSelection(source.modelSelection);
     if (!checked.ok) return json(res, checked.status, refusalBody(checked));
     if (deps.hostedModels && !deps.hostedModels.allows(checked.selection)) return json(res, 400, { error: deps.hostedModels.error() });
     if (store.bots.length >= deps.maxWorkspaceBots) return json(res, 409, { error: botLimitRefusal(deps.maxWorkspaceBots) });
 
-    const { profile, fields } = botCopy(source, store.bots, { admin, email, team: Boolean(deps.team) });
+    const { profile, fields } = botCopy(source, store.bots.filter((bot) => visible.bot(bot.id)), { admin, email, team: Boolean(deps.team) });
     const id = newId();
     const before = cfg.usageCaps;
     const caps = capsWithCopy(before, source.id, id);
