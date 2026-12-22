@@ -57,3 +57,10 @@ it("prefers a live patch over an older fetched copy while loading", () => {
   expect(loaded.forkPanel).toMatchObject({ loading: false, activeLeafId: source.id });
   expect(loaded.forkPanel?.messages[0]?.text).toBe("Updated");
 });
+
+it("shows a thread reply sent in a forked group chat as a thread reply at once", () => {
+  const start = { ...state({ ...panel(), kind: "group", ownerId: "room" }), groups: [{ id: "room", threadId: "main" }] } as unknown as AppState;
+  const sent = addForkOptimistic(start, { type: "sendGroup", groupId: "room", threadId: "fork", text: "In the thread", sendId: "send-1", threadRootId: "source" });
+  expect(sent.forkPanel?.messages.at(-1)).toMatchObject({ text: "In the thread", threadRootId: "source" });
+  expect(sent.forkPanel?.messages.at(-1)).not.toHaveProperty("alsoInRoom");
+});

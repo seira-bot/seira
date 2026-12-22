@@ -3,13 +3,13 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Bot, Group, Message } from "@/state/store";
+import type { Bot, Group } from "@/state/store";
 import { restoreComposerDraft } from "@/lib/drafts";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn() }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), roomThreadRoot: null as { threadId: string; rootId: string } | null }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, useStore: () => ({ state: { ...original.initialState, bots: [scout] }, dispatch: fixture.dispatch }) };
+  return { ...original, useStore: () => ({ state: { ...original.initialState, bots: [scout], roomThreadRoot: fixture.roomThreadRoot }, dispatch: fixture.dispatch }) };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/lib/use-mention-tools", () => ({ useMentionTools: () => [] }));
@@ -28,7 +28,6 @@ const room: Group = {
   defaultResponder: { kind: "member", botId: scout.id }, bulletin: "", unread: false, createdAt: 1, setupCompletedAt: 1, messages: [],
 };
 const draft = `group:${room.id}:${room.threadId}`;
-const line = (id: string, extra: Partial<Message> = {}): Message => ({ id, role: "user", kind: "text", at: 1, text: "Who checks?", ...extra });
 
 let root: Root;
 let container: HTMLDivElement;
@@ -50,23 +49,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const replyWith = (replyTo: Message) => {
-  flushSync(() => root.render(createElement(Composer, { group: room, members: [scout], replyTo, onConsumeReply: () => {} })));
-  flushSync(() => restoreComposerDraft(draft, { text: "Me", attachments: [] }));
+it("sends what is typed in the group chat's message box to the group chat, also while a thread is open", () => {
+  fixture.roomThreadRoot = { threadId: room.threadId, rootId: "root" };
+  flushSync(() => root.render(createElement(Composer, { group: room, members: [scout] })));
+  flushSync(() => restoreComposerDraft(draft, { text: "For everyone", attachments: [] }));
   flushSync(() => container.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-  return fixture.dispatch.mock.calls.map(([action]) => action);
-};
-
-it("sends Reply to message into the message's thread once it has a reply, and opens that thread", () => {
-  const actions = replyWith(line("root", { replyCount: 1 }));
-  expect(actions).toContainEqual(expect.objectContaining({ type: "sendGroup", text: "Me", replyToId: "root", threadRootId: "root" }));
-  expect(actions).toContainEqual({ type: "selectRoomThreadRoot", threadId: "room-thread", rootId: "root" });
-});
-
-it("keeps Reply to message in the room for a message without replies", () => {
-  const actions = replyWith(line("root"));
-  const send = actions.find((action) => action.type === "sendGroup");
-  expect(send).toMatchObject({ replyToId: "root" });
+  const send = fixture.dispatch.mock.calls.map(([action]) => action).find((action) => action.type === "sendGroup");
+  expect(send).toMatchObject({ text: "For everyone", threadId: "room-thread" });
+  expect(send.replyToId).toBeUndefined();
   expect(send).not.toHaveProperty("threadRootId");
-  expect(actions.some((action) => action.type === "selectRoomThreadRoot")).toBe(false);
 });

@@ -88,6 +88,12 @@ describe("a cancelled turn in a room", () => {
     });
   });
 
+  it("retries a thread reply in its thread, not in the group chat", () => {
+    render([ask, { id: "reply", role: "user", kind: "text", at: 3, text: "Check again", threadRootId: "ask", alsoInRoom: true }, { ...cancel, id: "cancel-2", at: 4 }]);
+    flushSync(() => retry()!.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "sendGroup", text: "Check again", threadRootId: "ask", alsoInRoom: true }));
+  });
+
   it("offers no Retry when a bot's line started the stopped turn", () => {
     const peer: Message = { id: "peer", role: "user", kind: "text", at: 3, text: "Check the logs", peerAsk: { botId: "lead", name: "Lead" } };
     render([ask, peer, { ...cancel, id: "cancel-2", at: 4 }]);

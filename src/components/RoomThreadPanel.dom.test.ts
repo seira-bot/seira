@@ -28,6 +28,7 @@ const room = {
   ],
 } as unknown as Group;
 const posted: Array<Record<string, unknown>> = [];
+let refuse = false;
 const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
 
 const { StoreProvider, useStore } = await import("@/state/store");
@@ -64,6 +65,7 @@ beforeAll(async () => {
     if (path.startsWith("/api/bots?")) return json({ bots: [], groups: [room] });
     if (init?.method === "POST" && path === "/api/groups/room/messages") {
       posted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      if (refuse) return Promise.resolve(new Response(JSON.stringify({ error: "no" }), { status: 409 }));
       return json({ ok: true, threadId: "elsewhere", queued: true, queueId: "q" });
     }
     return json({});
@@ -154,4 +156,23 @@ it("puts the cursor back in the reply box when Reply in thread asks again for th
   expect(document.activeElement).toBe(host.querySelector("[data-room-thread-box]"));
   await act(async () => { replyInThread(storeDispatch!, "room-thread", { id: "r1", threadRootId: "root" }); });
   expect(panel()?.getAttribute("data-room-thread-panel")).toBe("root");
+});
+
+it("keeps an unsent reply for its thread when the pane closes", async () => {
+  await openThread();
+  await type("Half a thought");
+  await act(async () => { host.querySelector<HTMLButtonElement>("[data-room-thread-close]")!.click(); });
+  expect(panel()).toBeNull();
+  await openThread();
+  expect(host.querySelector<HTMLTextAreaElement>("[data-room-thread-box]")!.value).toBe("Half a thought");
+});
+
+it("puts a reply the server refused back in the box", async () => {
+  refuse = true;
+  await type("Do not lose me");
+  await act(async () => { host.querySelector<HTMLButtonElement>("[data-room-thread-send]")!.click(); });
+  await settle();
+  refuse = false;
+  expect(host.querySelector<HTMLTextAreaElement>("[data-room-thread-box]")!.value).toBe("Do not lose me");
+  expect(panel()!.querySelector("[data-room-thread-line^=optimistic-]:last-of-type")?.textContent ?? "").not.toContain("Do not lose me");
 });

@@ -1,5 +1,8 @@
 import { CornerDownRight, MessagesSquare } from "lucide-react";
+import { useReactor } from "@/lib/cloud-guest";
 import { t } from "@/lib/i18n";
+import { otherSpeaker } from "@/lib/own-profile";
+import { replyAuthor } from "@/lib/replies";
 import type { Action, Message } from "@/state/store";
 
 /** The thread replies on this page, per root: a reply that arrives after the page loaded counts at once. */
@@ -26,18 +29,15 @@ export function shownInRoom(message: Pick<Message, "threadRootId" | "alsoInRoom"
   return !message.threadRootId || message.alsoInRoom === true;
 }
 
-export function RoomThreadCopyLink({ threadId, rootId, dispatch }: { threadId: string; rootId: string; dispatch: (action: Action) => void }) {
+export function RoomThreadCopyLink({ threadId, rootId, root, dispatch }: { threadId: string; rootId: string; root?: Message; dispatch: (action: Action) => void }) {
+  const reactor = useReactor();
+  const name = root && (otherSpeaker(root, reactor !== "user" ? reactor : null) ?? replyAuthor(root, t("room.fallbackBot")));
   return (
     <button type="button" data-room-thread-copy={rootId} title={t("room.thread.openFromCopy")}
       className="mt-1 flex cursor-pointer items-center gap-1 rounded-md px-1 text-[12px] text-ink-secondary hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
       onClick={() => dispatch({ type: "selectRoomThreadRoot", threadId, rootId })}>
       <CornerDownRight className="size-3.5 rtl:-scale-x-100" aria-hidden />
-      {t("room.thread.sentFromThread")}
+      {name ? t("room.thread.sentFromThreadTo", { name }) : t("room.thread.sentFromThread")}
     </button>
   );
-}
-
-/** The thread a reply to this message joins: the thread it is in, or its own thread once it has replies. */
-export function replyThreadRoot(message: Pick<Message, "id" | "threadRootId" | "replyCount">): string | undefined {
-  return message.threadRootId ?? ((message.replyCount ?? 0) > 0 ? message.id : undefined);
 }

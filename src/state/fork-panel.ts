@@ -77,6 +77,7 @@ export function addForkOptimistic(state: AppState, action: ForkSend): AppState {
     (action.threadId ?? selectedThreadId) !== panel.threadId || panel.messages.some((message) => message.sendId === action.sendId)) return state;
   const message = optimisticUserMessage(action.text, action.sendId, action.replyToId, panel.activeLeafId,
     action.type === "sendGroup" ? action.mode ?? "chat" : undefined);
+  if (action.type === "sendGroup" && action.threadRootId) Object.assign(message, { threadRootId: action.threadRootId, ...(action.alsoInRoom ? { alsoInRoom: true } : {}) });
   return { ...state, forkPanel: { ...panel, messages: [...panel.messages, message], activeLeafId: message.id } };
 }
 

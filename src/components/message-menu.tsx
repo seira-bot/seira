@@ -13,11 +13,12 @@ import { TODO_MENU_KEYS, todoMenuItems, type TodoMenuSource } from "@/components
 
 export type PinAction = { pinned: boolean; onToggle: () => void; hint?: string };
 
+export function copyItem(text: string): MessageMenuItem[] {
+  return text.trim() ? [{ key: "copy", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessage"), onSelect: () => { void copyText(text); } }] : [];
+}
+
 export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem[] {
-  return [
-    { key: "reply", icon: <Reply {...ACTION_ICON} />, label: t("chat.reply"), onSelect: onReply },
-    ...(text.trim() ? [{ key: "copy", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessage"), onSelect: () => { void copyText(text); } }] : []),
-  ];
+  return [{ key: "reply", icon: <Reply {...ACTION_ICON} />, label: t("chat.reply"), onSelect: onReply }, ...copyItem(text)];
 }
 
 export function replyInThreadItem(onSelect: () => void): MessageMenuItem {

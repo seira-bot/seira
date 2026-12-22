@@ -6106,6 +6106,7 @@
   "room.thread.replyInThread": "Reply in thread",
   "room.thread.alsoSendToRoom": "Also send to group chat",
   "room.thread.sentFromThread": "Replied in a thread",
+  "room.thread.sentFromThreadTo": "Replied in thread to {name}",
   "room.thread.openFromCopy": "Open the thread",
   "room.aBot": "A bot",
   "room.memberWorkingElsewhere": "{name} is working in another thread",

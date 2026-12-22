@@ -5769,6 +5769,7 @@
   "room.thread.replyInThread": "Responder na conversa",
   "room.thread.alsoSendToRoom": "Também enviar para o grupo",
   "room.thread.sentFromThread": "Respondeu em uma conversa",
+  "room.thread.sentFromThreadTo": "Respondeu na conversa de {name}",
   "room.thread.openFromCopy": "Abrir a conversa",
   "room.aBot": "Um bot",
   "room.memberWorkingElsewhere": "{name} está trabalhando em outra conversa",

@@ -40,7 +40,7 @@ import { loadedThreadReplies, RoomThreadCopyLink, RoomThreadPill, shownInRoom } 
 import { canReplyInThread, replyInThread, RoomThreadPanel } from "./RoomThreadPanel";
 import { RoomThreadSummaries } from "./RoomThreadSummaries";
 import { ClusterLabel } from "./RoomClusterLabel";
-import { replyAndCopy, replyInThreadItem, roomPin, useBotMessageMenu, userMessageMenu, userSaveItems } from "./message-menu";
+import { copyItem, replyAndCopy, replyInThreadItem, roomPin, useBotMessageMenu, userMessageMenu, userSaveItems } from "./message-menu";
 import { forkMessageItem, ForkLinks } from "./ForkMessage";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { RawMarkdownView, RawToggleAction } from "./RawMarkdownToggle";
@@ -184,7 +184,8 @@ function RoomTextMessage({
   const pin = roomPin(group, m, dispatch);
   const threadable = !group.dm && canReplyInThread(m);
   const openThread = () => replyInThread(dispatch, group.threadId, m);
-  const replyItems = (text: string) => [...(threadable ? [replyInThreadItem(openThread)] : []), ...replyAndCopy(() => onReply(m), text)];
+  const replyItems = (text: string) => group.dm ? replyAndCopy(() => onReply(m), text) : [...(threadable ? [replyInThreadItem(openThread)] : []), ...copyItem(text)];
+  const replyAction = group.dm ? <ReplyAction onReply={() => onReply(m)} /> : threadable && <ReplyInThreadAction onReply={openThread} />;
   const forkAction = !phone && !group.dm && m.kind === "text" && !m.id.startsWith("optimistic-")
     ? [forkMessageItem({ kind: "group", ownerId: group.id, threadId: group.threadId, messageId: m.id }, dispatch, roomThreadWorking(group, group.threadId))] : [];
   const botMenu = useBotMessageMenu({
@@ -206,8 +207,7 @@ function RoomTextMessage({
   const tabled = Boolean(blocks?.some((block) => block.kind === "table"));
   const botActions = !user && (
     <MessageActions side="bot" forceOpen={viewRaw || speaking} menu={[...botMenu, ...forkAction]} contextItems={replyItems(botText)}>
-      <ReplyAction onReply={() => onReply(m)} />
-      {threadable && <ReplyInThreadAction onReply={openThread} />}
+      {replyAction}
       {canReact && m.from && <ReactAction threadId={group.threadId} message={m} />}
       {botText && <CopyButton text={botText} className={messageActionClass} />}
       {botText && viewRaw && <RawToggleAction active onToggle={() => setViewRaw(false)} className={messageActionClass} />}
@@ -220,8 +220,7 @@ function RoomTextMessage({
       <div className={cn("flex w-full items-end gap-1.5", user ? "justify-end" : "justify-start")}>
         {user && (
           <MessageActions side="user" menu={[...userMessageMenu({ messageId: m.id, pin, save: userSaveItems(botMenu) }), ...forkAction]} contextItems={replyItems(display)}>
-            <ReplyAction onReply={() => onReply(m)} />
-            {threadable && <ReplyInThreadAction onReply={openThread} />}
+            {replyAction}
             {Boolean(display.trim()) && <CopyButton text={display} className={messageActionClass} />}
           </MessageActions>
         )}
@@ -249,9 +248,9 @@ function RoomTextMessage({
                   message={target}
                   fallbackName={t("room.fallbackBot")}
                   compact
-                  onJump={() =>
-                    dispatch({ type: "focusMessage", threadId: group.threadId, messageId: target.id })
-                  }
+                  onJump={() => dispatch(shownInRoom(target)
+                    ? { type: "focusMessage", threadId: group.threadId, messageId: target.id }
+                    : { type: "selectRoomThreadRoot", threadId: group.threadId, rootId: target.threadRootId! })}
                 />
               </div>
             ) : null;
@@ -319,7 +318,7 @@ function RoomTextMessage({
       </div>
       <ReactionChips threadId={group.threadId} message={m} bots={members} align={user ? "end" : "start"} canReact={canReact} />
       <RoomThreadPill threadId={group.threadId} message={m} loaded={loadedReplies} dispatch={dispatch} />
-      {m.alsoInRoom && m.threadRootId && <RoomThreadCopyLink threadId={group.threadId} rootId={m.threadRootId} dispatch={dispatch} />}
+      {m.alsoInRoom && m.threadRootId && <RoomThreadCopyLink threadId={group.threadId} rootId={m.threadRootId} root={transcript.find((candidate) => candidate.id === m.threadRootId)} dispatch={dispatch} />}
       <ForkLinks kind="group" ownerId={group.id} threadId={group.threadId} messageId={m.id} phone={phone} />
       {!user && m.routedBy && <RoutedByLine routedBy={m.routedBy} />}
     </div>
@@ -389,7 +388,7 @@ export const Transcript = memo(function Transcript({
       text: retryRequest.text,
       threadId: group.threadId,
       mode: retryRequest.mode,
-      ...(retryRequest.replyToId ? { replyToId: retryRequest.replyToId } : {}),
+      ...(retryRequest.replyToId ? { replyToId: retryRequest.replyToId } : {}), ...(retryRequest.threadRootId ? { threadRootId: retryRequest.threadRootId, ...(retryRequest.alsoInRoom ? { alsoInRoom: true } : {}) } : {}),
     });
   }, [dispatch, group.id, group.threadId, retryRequest, roomBusy]);
   const focus = state.focusMessage;
@@ -687,7 +686,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       {membersOpen && !remoteClient && !group.dm && (
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
       )}
-      {!inForkPanel && state.roomThreadRoot?.threadId === group.threadId && (
+      {state.roomThreadRoot?.threadId === group.threadId && (
         <RoomThreadPanel key={state.roomThreadRoot.rootId} group={group} rootId={state.roomThreadRoot.rootId} focusRequest={state.roomThreadRoot.focusRequest} dispatch={dispatch} />
       )}
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">

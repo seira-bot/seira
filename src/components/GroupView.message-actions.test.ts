@@ -71,7 +71,8 @@ describe("room message actions", () => {
     const html = markup([text("a", "bot", "The build is green")]);
     expect(html).toContain('data-testid="message-actions"');
     expect(html).toContain("Copy message");
-    expect(html).toContain("Reply to message");
+    expect(html).toContain("Reply in thread");
+    expect(html).not.toContain("Reply to message");
     expect(html).toContain('aria-haspopup="menu"');
     expect(html).not.toContain("Show raw markdown");
     expect(html).not.toContain("Pin message");
@@ -160,7 +161,8 @@ describe("room message actions", () => {
     expect(html.match(/aria-label="Save a copy of report\.pdf"/g)).toHaveLength(1);
     expect(html).toMatch(/<section[^>]*class="mt-2\.5 /);
     expect(html).toContain('data-testid="message-actions"');
-    expect(html).toContain("Reply to message");
+    expect(html).toContain("Reply in thread");
+    expect(html).not.toContain("Reply to message");
     expect(html).toContain('aria-haspopup="menu"');
   });
 });

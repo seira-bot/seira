@@ -305,7 +305,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "room-message-replies",
     name: "Replies to a group chat message",
     place: "A group chat: the replies pill under a message, or Reply in thread beside any message (point at it or right-click it)",
-    does: "Opens a pane with the message on top, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. Reply on a message with replies posts into them.",
+    does: "Opens a pane with the message on top, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. It is the only reply action in a group chat.",
     releaseNotes: ["roomThreadReply"],
   },
   {
