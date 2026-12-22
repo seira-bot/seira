@@ -26,6 +26,7 @@ import {
   confirmAntigravitySignIn,
   adoptAntigravitySignIn,
   forgetAntigravitySignIn,
+  stopAntigravityLookups,
   watchAntigravityAccountRuntime,
   noteAntigravitySignInRequired,
   prepareAntigravityProfile,
@@ -346,6 +347,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       // sign-in is removed at once, and once more when those processes are gone. A new sign-in waits for that.
       signOut: async () => {
         auth.cancel();
+        stopAntigravityLookups(tokenPath);
         await base.adapter.stopAll();
         await removeAntigravitySignIn(input.instanceId, undefined, cli);
         if (!runtimeProcesses.count(input.instanceId)) return;

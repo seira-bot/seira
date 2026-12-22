@@ -356,6 +356,19 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     expect((await instance.snapshot()).authenticated).toBe(false);
   }, 60_000);
 
+  it("lets go of a sign-in its browser never comes back for once it expires, so the models can be read again", async () => {
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const { instance } = await confirmedNotRead("antigravity-never-read");
+    const tokenPath = antigravityTokenPath(instance.instanceId);
+    await vi.waitFor(() => expect(timers.mock.calls.filter(([, delay]) => (delay ?? 0) > 200_000).length).toBeGreaterThan(1));
+    expect(() => acp.assertAntigravityLookupMayStart(tokenPath)).toThrowError(/under way/u);
+    const [expire] = timers.mock.calls.filter(([, delay]) => (delay ?? 0) > 200_000).at(-1)!;
+    timers.mockRestore();
+    (expire as () => void)();
+    await vi.waitFor(() => acp.assertAntigravityLookupMayStart(tokenPath), { timeout: 10_000 });
+    expect((await instance.snapshot()).authenticated).toBe(false);
+  }, 60_000);
+
   it("counts a sign-in without a token once the browser that started it pastes the redirect, and not another's", async () => {
     ensureDirs();
     const fake = fakeRuntime();

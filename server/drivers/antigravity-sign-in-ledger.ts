@@ -125,6 +125,7 @@ function loadSignInState(tokenPath: string): void {
   // a sign-out it could not store. Nothing accepted before this start is available until a new sign-in commits.
   const cutShort = state?.run != null && !state.run.clean;
   if (cutShort) uncertainAccounts.add(tokenPath);
+  if (state?.signedOut) signedOutAccounts.add(tokenPath);
   const interrupted = state === null ? { before: null } : state.pending;
   acceptedTokens.set(tokenPath, cutShort ? null : state?.accepted ?? null);
   const token = tokenSnapshot(tokenPath);
@@ -154,6 +155,7 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
   const saved = writeSignInState(tokenPath, {
     accepted: acceptedTokens.get(tokenPath) ?? null,
     ...(grant ? { grant } : {}),
+    ...(signedOutAccounts.has(tokenPath) ? { signedOut: true as const } : {}),
     refused: [...(refusedTokens.get(tokenPath) ?? [])],
     unaccepted: [...(unacceptedTokens.get(tokenPath) ?? [])],
     pending: held ? { before: held.before } : null,
@@ -268,6 +270,10 @@ export function trackAntigravityLookup(tokenPath: string, stop: () => void, exit
     }),
   };
   running.add(lookup);
+}
+
+export function stopAntigravityLookups(tokenPath: string): void {
+  for (const lookup of modelLookups.get(tokenPath) ?? []) lookup.stop();
 }
 
 /** Security: while any runtime of the account has not vouched (a lookup still running, or one refused and not yet
@@ -416,7 +422,8 @@ const signInRuntimes = new Map<string, Map<object, SignInRuntime>>();
 type SignInRuntime = { letGo: boolean; stopped: Promise<void> };
 
 const SIGN_IN_STOPPING = "An earlier Google sign-in for this account is still stopping. Try again in a moment.";
-const SIGN_IN_UNDER_WAY = "A Google sign-in for this Antigravity account is under way. The models are read once it ends.";
+const SIGN_IN_UNDER_WAY = "A Google sign-in for this Antigravity account is under way. Read the models again after it ends.";
+const LOOKUP_STOPPING = "Seira still reads this account's models. Try again in a moment.";
 const SIGN_IN_NOT_SAVED = "Google sign-in could not be saved. Sign in again in a moment.";
 const SIGN_OUT_NOT_SAVED = "Signing out could not be saved. Try again in a moment.";
 const SIGN_IN_UNAVAILABLE = "Google sign-in cannot start for this account right now. Try again in a moment.";
@@ -445,7 +452,7 @@ export async function antigravityProfileFree(tokenPath: string, timeoutMs: numbe
       const lookups = [...modelLookups.get(tokenPath) ?? []];
       const running = [...signInRuntimes.get(tokenPath)?.values() ?? [], ...lookups];
       if (!running.length) return;
-      for (const lookup of lookups) lookup.stop();
+      stopAntigravityLookups(tokenPath);
       if ((await Promise.race([Promise.all(running.map((entry) => entry.stopped)), deadline])) === "late") return;
     }
   } finally {
@@ -458,15 +465,17 @@ function folderIsLink(tokenPath: string): boolean {
   try { return lstatSync(dirname(tokenPath)).isSymbolicLink(); } catch { return false; }
 }
 
-/** A stored token of another Google sign-in than the one accepted last. The account reads signed out with it. A token that
- * cannot be told apart, such as a refresh no runtime was there to accept, is not one. */
+/** A stored token the account does not have: one of another Google sign-in than the one accepted last, or any token
+ * written after the owner signed out. While the sign-in of the last accepted token is not known, nothing tells another
+ * sign-in's token from a refresh, and the token stays. */
 function leftoverToken(tokenPath: string, token: TokenSnapshot): boolean {
+  if (signedOutAccounts.has(tokenPath)) return true;
   const known = acceptedGrants.get(tokenPath)?.grant ?? null;
   return known !== null && token.usable && token.stamp !== acceptedTokens.get(tokenPath) && token.grant !== known;
 }
 
 /** A sign-in named by `key` begins, with the token stored now as the one that may count until it is accepted. Security:
- * not while another sign-in or a sign-in runtime that has not exited holds the profile, nor over a token set aside from
+ * not while another sign-in, or a sign-in runtime or model lookup that has not exited, holds the profile, nor over a token set aside from
  * a sign-in nobody took, which the new runtime would read. A token of another sign-in goes first, since the runtime could
  * confirm this one with it and store none. Nothing else is removed: a stored token can be the account's own. */
 export function holdAntigravitySignIn(tokenPath: string, key: object): void {
@@ -474,7 +483,9 @@ export function holdAntigravitySignIn(tokenPath: string, key: object): void {
   if (pendingTransitions.has(tokenPath)) runPendingTransition(tokenPath);
   if (pendingTransitions.has(tokenPath)) throw new PublicError(SIGN_IN_UNAVAILABLE, 503);
   if (leaseFailed.has(tokenPath) && !persistSignInState(tokenPath)) throw new PublicError(SIGN_IN_UNAVAILABLE, 503);
-  if (signInsUnderWay.has(tokenPath) || signInRuntimes.get(tokenPath)?.size || modelLookups.get(tokenPath)?.size) throw new PublicError(SIGN_IN_STOPPING, 409);
+  if (signInsUnderWay.has(tokenPath) || signInRuntimes.get(tokenPath)?.size) throw new PublicError(SIGN_IN_STOPPING, 409);
+  if (modelLookups.get(tokenPath)?.size) throw new PublicError(LOOKUP_STOPPING, 409);
+  acceptRefreshedToken(tokenPath);
   const stored = tokenSnapshot(tokenPath);
   let before = stored?.stamp ?? null;
   if (before !== null && unacceptedTokens.get(tokenPath)?.has(before)) {
@@ -526,7 +537,7 @@ export function confirmAntigravitySignIn(tokenPath: string, owner: object, runti
   loadSignInState(tokenPath);
   const held = signInsUnderWay.get(tokenPath);
   if (key !== undefined && held?.key !== key) return;
-  const earlier = { accepted: acceptedTokens.get(tokenPath) ?? null, refused: refusedTokens.get(tokenPath), unaccepted: unacceptedTokens.get(tokenPath), confirmed: confirmedSignIns.get(tokenPath) };
+  const earlier = { accepted: acceptedTokens.get(tokenPath) ?? null, refused: refusedTokens.get(tokenPath), unaccepted: unacceptedTokens.get(tokenPath), confirmed: confirmedSignIns.get(tokenPath), grant: acceptedGrants.get(tokenPath), signedOut: signedOutAccounts.has(tokenPath) };
   refusedTokens.delete(tokenPath);
   signInsUnderWay.delete(tokenPath);
   signedOutAccounts.delete(tokenPath);
@@ -540,7 +551,6 @@ export function confirmAntigravitySignIn(tokenPath: string, owner: object, runti
   if (setAside || token?.usable) {
     if (confirmedSignIns.get(tokenPath)?.owner === owner) confirmedSignIns.delete(tokenPath);
   } else confirmedSignIns.set(tokenPath, { owner, runtime: antigravityRuntimeIdentity(runtime) });
-  const earlierGrant = acceptedGrants.get(tokenPath);
   if (token?.usable && !setAside) acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
   if (persistSignInState(tokenPath)) {
     clearSignInScratch(tokenPath);
@@ -555,7 +565,8 @@ export function confirmAntigravitySignIn(tokenPath: string, owner: object, runti
     else memory.delete(tokenPath);
   }
   acceptedTokens.set(tokenPath, earlier.accepted);
-  if (earlierGrant) acceptedGrants.set(tokenPath, earlierGrant);
+  if (earlier.signedOut) signedOutAccounts.add(tokenPath);
+  if (earlier.grant) acceptedGrants.set(tokenPath, earlier.grant);
   else acceptedGrants.delete(tokenPath);
   if (earlier.confirmed) confirmedSignIns.set(tokenPath, earlier.confirmed);
   else confirmedSignIns.delete(tokenPath);

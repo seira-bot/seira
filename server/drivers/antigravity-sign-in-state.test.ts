@@ -313,7 +313,7 @@ describe("the stored credential after a restart", () => {
     const { baseDir, tokenPath, profile, id } = account("signed-out");
     signIn(tokenPath);
     await removeAntigravitySignIn(id, baseDir);
-    expect(stored(tokenPath)).toEqual(state());
+    expect(stored(tokenPath)).toEqual(state({ signedOut: true }));
     expect(existsSync(tokenPath)).toBe(false);
     writeFileSync(tokenPath, '{"written":"as a runtime exits"}');
     expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
@@ -788,6 +788,53 @@ describe("a stored token when a sign-in begins", () => {
     expect(await antigravityProfileAuthenticated(profile)).toBe(true);
   });
 
+  it.each([["the same run", () => {}], ["a restart", restart], ["a crash", crash]])("goes when it was written after a sign-out, also of the same sign-in, in %s", async (_, ends) => {
+    const { baseDir, tokenPath, id } = account("after-sign-out");
+    signIn(tokenPath, token("own", "first"));
+    await removeAntigravitySignIn(id, baseDir);
+    writeFileSync(tokenPath, token("own", "written by a late lookup"));
+    ends();
+    const key = {};
+    holdAntigravitySignIn(tokenPath, key);
+    expect(existsSync(tokenPath)).toBe(false);
+    writeFileSync(tokenPath, token("next", "first"));
+    confirmAntigravitySignIn(tokenPath, {}, runtime, key);
+    expect(stored(tokenPath)).not.toHaveProperty("signedOut");
+  });
+
+  it("stays when a turn that still runs stored it, so a cancelled sign-in leaves the account signed in", async () => {
+    const { tokenPath, profile } = account("turn-refreshed");
+    signIn(tokenPath, token("own", "first"));
+    watchAntigravityAccountRuntime(tokenPath, new Promise<void>(() => {}));
+    writeFileSync(tokenPath, token("rotated", "by the turn"));
+    const key = {};
+    holdAntigravitySignIn(tokenPath, key);
+    releaseAntigravitySignIn(tokenPath, key);
+    expect(await antigravityProfileAuthenticated(profile)).toBe(true);
+  });
+
+  it("stays when the state on disk is from before the sign-in's name was recorded and it is not the accepted token", async () => {
+    const { tokenPath } = account("old-state");
+    writeFileSync(tokenPath, token("unknown", "first"));
+    writeSignInState(tokenPath, state({ accepted: "another" }));
+    holdAntigravitySignIn(tokenPath, {});
+    expect(existsSync(tokenPath)).toBe(true);
+  });
+
+  it("keeps the earlier sign-in's name when the new one cannot be stored", () => {
+    const { tokenPath } = account("not-stored");
+    signIn(tokenPath, token("own", "first"));
+    const { grant } = stored(tokenPath);
+    const key = {};
+    holdAntigravitySignIn(tokenPath, key);
+    writeFileSync(tokenPath, token("next", "first"));
+    failing("write");
+    expect(() => confirmAntigravitySignIn(tokenPath, {}, runtime, key)).toThrowError(/could not be saved/u);
+    recoverStorage();
+    finishAntigravityRun();
+    expect(stored(tokenPath)).toMatchObject({ grant });
+  });
+
   it("keeps the name of the last sign-in, and no token, on disk through a refusal", () => {
     const { tokenPath } = account("refused-grant");
     signIn(tokenPath, token("own", "first"));
@@ -803,11 +850,11 @@ describe("a stored token when a sign-in begins", () => {
     let exit = () => {};
     const stop = vi.fn();
     trackAntigravityLookup(tokenPath, stop, new Promise<void>((resolve) => { exit = resolve; }));
-    expect(() => holdAntigravitySignIn(tokenPath, {})).toThrowError(/still stopping/u);
+    expect(() => holdAntigravitySignIn(tokenPath, {})).toThrowError(/still reads/u);
     expect(stop).not.toHaveBeenCalled();
     await antigravityProfileFree(tokenPath, 10);
     expect(stop).toHaveBeenCalled();
-    expect(() => holdAntigravitySignIn(tokenPath, {})).toThrowError(/still stopping/u);
+    expect(() => holdAntigravitySignIn(tokenPath, {})).toThrowError(/still reads/u);
     exit();
     await antigravityProfileFree(tokenPath, 1_000);
     assertAntigravityLookupMayStart(tokenPath);

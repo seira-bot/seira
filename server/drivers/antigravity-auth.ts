@@ -62,13 +62,15 @@ interface AuthFlow {
   callbackSent: boolean;
 }
 
+interface UnacceptedSignIn { flowId: string | null; expiresAt: number; runtime: AntigravityRuntime; key: object }
+
 export class AntigravityAuthController {
   private flow: AuthFlow | null = null;
   private ended: ProviderAuthenticationStatus | null = null;
   /** The runtime's success for this sign-in (`flowId` null for one it finished at once) that the browser session which
    * started it has not taken yet, until when it may, the runtime that signed in, and the key it holds the profile by.
    * Cancelling or starting again drops it. */
-  private unaccepted: { flowId: string | null; expiresAt: number; runtime: AntigravityRuntime; key: object } | null = null;
+  private unaccepted: UnacceptedSignIn | null = null;
   /** The sign-in the browser session took last, so reading it again changes nothing. Starting again drops it. */
   private taken: { flowId: string | null } | null = null;
   /** Security: the sign-in begun last, held until the browser session takes it or can no longer take it. */
@@ -89,7 +91,6 @@ export class AntigravityAuthController {
     this.cancel();
     this.taken = null;
     const attempt = this.attempt;
-    await antigravityProfileFree(profile.tokenPath, this.stopWaitMs);
     let foundUrl!: (value: ReturnType<typeof parseAntigravityAuthorizationUrl>) => void;
     let failUrl!: (error: Error) => void;
     const urlPromise = new Promise<ReturnType<typeof parseAntigravityAuthorizationUrl>>((resolveUrl, reject) => {
@@ -97,6 +98,8 @@ export class AntigravityAuthController {
       failUrl = reject;
     });
     const relay = await botBox.openRelay();
+    // Nothing is awaited between this and the hold below, so no model lookup starts in between.
+    await antigravityProfileFree(profile.tokenPath, this.stopWaitMs);
     if (attempt !== this.attempt) {
       relay?.close();
       throw new Error(CANCELLED);
@@ -148,7 +151,7 @@ export class AntigravityAuthController {
       this.stopStarting = null;
       if (outcome.kind === "done") {
         closeAll();
-        this.unaccepted = { flowId: null, expiresAt, runtime, key: held.key };
+        this.awaitAcceptance({ flowId: null, expiresAt, runtime, key: held.key });
         this.onSignedIn();
         return { phase: "succeeded", flowId: null, authorizationUrl: null, expiresAt: null };
       }
@@ -159,7 +162,7 @@ export class AntigravityAuthController {
         completed: authenticated.then(
           () => {
             if (!this.end(flow, "succeeded")) return;
-            this.unaccepted = { flowId: flow.id, expiresAt: flow.expiresAt, runtime, key: held.key };
+            this.awaitAcceptance({ flowId: flow.id, expiresAt: flow.expiresAt, runtime, key: held.key });
             this.onSignedIn();
           },
           (error) => {
@@ -193,6 +196,22 @@ export class AntigravityAuthController {
     }
   }
 
+  /** A browser that never comes back must not keep the profile held, so the success also expires on its own. */
+  private awaitAcceptance(unaccepted: UnacceptedSignIn): void {
+    this.unaccepted = unaccepted;
+    setTimeout(() => {
+      if (this.unaccepted === unaccepted) this.expireUnaccepted(unaccepted);
+    }, Math.max(0, unaccepted.expiresAt - Date.now())).unref();
+  }
+
+  private expireUnaccepted({ flowId }: UnacceptedSignIn): void {
+    this.unaccepted = null;
+    this.letGo();
+    if (this.ended?.phase === "succeeded" && this.ended.flowId === flowId) {
+      this.ended = { phase: "expired", flowId, authorizationUrl: null, expiresAt: null, message: EXPIRED };
+    }
+  }
+
   private letGo(): void {
     const held = this.held;
     if (!held) return;
@@ -223,11 +242,8 @@ export class AntigravityAuthController {
       const unaccepted = this.unaccepted;
       if (ended.phase !== "succeeded" || !unaccepted || unaccepted.flowId !== flowId || Date.now() < unaccepted.expiresAt) return { ...ended };
       // The runtime finished in time, but the browser came back for it too late.
-      this.unaccepted = null;
-      this.letGo();
-      const expired: ProviderAuthenticationStatus = { phase: "expired", flowId, authorizationUrl: null, expiresAt: null, message: EXPIRED };
-      this.ended = expired;
-      return { ...expired };
+      this.expireUnaccepted(unaccepted);
+      return { ...this.ended! };
     }
     return { phase: "expired", flowId, authorizationUrl: null, expiresAt: null, message: EXPIRED };
   }
@@ -261,13 +277,7 @@ export class AntigravityAuthController {
       return { acceptance: "accepted", runtime: unaccepted.runtime, key: unaccepted.key };
     }
     if (!unaccepted && this.taken && this.taken.flowId === flowId) return { acceptance: "already" };
-    if (unaccepted && unaccepted.flowId === flowId) {
-      this.unaccepted = null;
-      this.letGo();
-      if (this.ended?.phase === "succeeded" && this.ended.flowId === flowId) {
-        this.ended = { phase: "expired", flowId, authorizationUrl: null, expiresAt: null, message: EXPIRED };
-      }
-    }
+    if (unaccepted && unaccepted.flowId === flowId) this.expireUnaccepted(unaccepted);
     return { acceptance: "rejected" };
   }
 

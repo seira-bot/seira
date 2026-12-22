@@ -39,6 +39,7 @@ export {
   noteAntigravitySignInRequired,
   antigravityProfileFree,
   assertAntigravityLookupMayStart,
+  stopAntigravityLookups,
   trackAntigravityLookup,
   holdAntigravitySignIn,
   watchAntigravitySignInRuntime,
@@ -353,6 +354,8 @@ export class AntigravityAcpClient {
   private readonly cli: boolean;
   /** On Windows a running executable pins its file and directory: do not rename or delete before this settles. */
   readonly exited: Promise<void>;
+  /** The process itself is gone. A program it left behind can hold `exited` back by keeping an output open. */
+  readonly ended: Promise<void>;
 
   constructor(
     runtime: AntigravityRuntime,
@@ -377,6 +380,10 @@ export class AntigravityAcpClient {
     this.child.stderr!.setEncoding("utf8");
     this.child.stderr!.on("data", (chunk: string) => this.consumeDiagnostics(chunk));
     this.child.once("error", (error) => this.failAll(error));
+    this.ended = new Promise((resolve) => {
+      this.child.once("exit", () => resolve());
+      this.child.once("close", () => resolve());
+    });
     this.exited = new Promise((resolve) => {
       this.child.once("close", (code, signal) => {
         if (authorizationUrlFromLine(this.diagnosticBuffer) === null) this.noteDiagnostic(this.diagnosticBuffer);
@@ -709,7 +716,7 @@ export async function probeAntigravityModels(input: {
   const seen = antigravitySignInSeen(input.profile.tokenPath);
   assertAntigravityLookupMayStart(input.profile.tokenPath);
   const client = new AntigravityAcpClient(input.runtime, input.profile, input.cwd ?? input.profile.directory);
-  trackAntigravityLookup(input.profile.tokenPath, () => client.close(), client.exited);
+  trackAntigravityLookup(input.profile.tokenPath, () => client.close(), client.ended);
   // The lookup is an account runtime too: a token it refreshes stays the accepted one, as for a turn's runtime, but only
   // once the lookup has found the account's models. Until then a status read does not take its token.
   const watch = watchAntigravityAccountRuntime(input.profile.tokenPath, client.exited, false);
