@@ -1,15 +1,21 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { BoardSources } from "../board.ts";
 import type { BoardClosure, BoardClosures } from "../board-closed.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
+import { createTodosHost, TodoError } from "../host/todos-host.ts";
+import { TodoStore, type TodoRecord } from "../todos.ts";
 import { createBoardRoutes } from "./board.ts";
+import { createTodoActions } from "./todos.ts";
 import { PASS, type RouteContext } from "./table.ts";
 
 const NOW = 1_800_000_000_000;
 
-function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { level?: string; more?: ReturnType<BoardSources["handoffs"]>; todos?: unknown[]; todoRefusal?: (todoId: string) => string | null; todoReadable?: (todoId: string) => boolean; closeTodo?: (todoId: string) => void; memberRefusal?: string } = {}) {
+function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { level?: string; more?: ReturnType<BoardSources["handoffs"]>; todos?: unknown[]; todoRefusal?: (todoId: string) => string | null; todoReadable?: (todoId: string) => boolean; closeTodo?: (todoId: string) => void; memberRefusal?: string; todoActions?: Parameters<typeof createBoardRoutes>[0]["todoActions"]; board?: Partial<BoardSources> } = {}) {
   const closed = new Map<string, BoardClosure>();
   const closures: BoardClosures = {
     get: (id) => closed.get(id),
@@ -33,6 +39,7 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
       { id: "rt-ghost", name: "Ghost brief", botId: "ghost", enabled: true, schedule: { type: "once", at: NOW + 60_000 }, nextRunAt: NOW + 60_000, createdAt: NOW - 10 },
     ],
   };
+  Object.assign(sources, options.board);
   const visible = {
     everything: false,
     thread: (id: string) => !(hidden.threads ?? []).includes(id),
@@ -44,6 +51,7 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
     level: (id: string) => ((hidden.bots ?? []).includes(id) ? "none" : options.level ?? "chat"),
   } as unknown as VisibleSet;
   const route = createBoardRoutes({ sources: () => sources, visibleFor: () => visible, closures, closerName: () => "Rama", now: () => NOW,
+    todoActions: options.todoActions ?? { start: async () => { throw new Error("not here"); }, change: () => { throw new Error("not here"); } },
     ...(options.closeTodo ? { closeTodo: (todoId: string) => options.closeTodo!(todoId) } : {}),
     ...(options.todoRefusal ? { todoRefusal: (_auth: RequestAuth, todoId: string) => options.todoRefusal!(todoId) } : {}),
     ...(options.todoReadable ? { todoReadable: (_auth: RequestAuth, todoId: string) => options.todoReadable!(todoId) } : {}),
@@ -186,5 +194,121 @@ describe("POST /api/board/close", () => {
     expect(await call("POST", "/api/board/close", {})).toMatchObject({ status: 400 });
     expect(await close(call, "handoff:h3", "x".repeat(201))).toMatchObject({ status: 400 });
     expect(closed.size).toBe(0);
+  });
+});
+
+describe("POST /api/board/move", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+  /** The Board over a real todo store, so that a move is the change that the todo routes make. */
+  function withTodos(options: { changeRefusal?: string; routineRefusal?: string; unreadable?: string[]; level?: string; startRefusal?: string } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "board-move-"));
+    dirs.push(dir);
+    let n = 0;
+    const store = new TodoStore({ dataDir: dir, newId: () => `t${++n}`, now: () => NOW });
+    const bots = [{ id: "atlas", name: "Atlas" }];
+    const host = createTodosHost({ store, bots: () => bots, routines: () => null, teamCloud: false, levelFor: () => "chat", audienceOf: () => "team" });
+    const started: string[] = [];
+    const visible = { thread: () => true, bot: () => true, group: () => true, shows: () => true, level: () => options.level ?? "chat" } as unknown as VisibleSet;
+    const readable = (todo: TodoRecord) => !(options.unreadable ?? []).includes(todo.id);
+    const todoActions = createTodoActions({
+      store, host, visibleFor: () => visible, threadOwner: () => undefined, personName: () => "Rama", withPerson: (_auth, work) => work(),
+      runner: { wake: () => {}, startNow: async (id) => {
+        if (options.startRefusal) throw new TodoError(409, options.startRefusal);
+        started.push(id);
+        return store.get(id)!;
+      } },
+      routineRefusal: () => options.routineRefusal ?? null, changeRefusal: () => options.changeRefusal ?? null,
+      todoPerson: () => ({ key: "p", viewer: { kind: "member", email: "ada@example.test" } }), readable: (_auth, todo) => readable(todo),
+    });
+    const { call, closed } = setup({}, {
+      todoActions, ...(options.level ? { level: options.level } : {}), closeTodo: (id) => { host.markDone(id, { kind: "person", name: "Rama" }); },
+      todoReadable: (id) => readable(store.get(id)!), board: { todos: () => ({ todos: store.live(), picker: "atlas" }) },
+      more: [{ id: "failed", parentId: "root", threadId: "t-failed", botId: "scout", text: "Fetch", createdAt: NOW - 500, status: "failed", result: "No access", mode: "work" }],
+    });
+    const add = (title: string, botId?: string) => host.add([{ title, ...(botId ? { botId } : {}) }], { kind: "person", name: "Rama" }).todos[0]!.id;
+    const columnOf = async (cardId: string) => (await call("GET", "/api/board")).body.cards.find((card: { id: string }) => card.id === cardId)?.column;
+    const move = (cardId: string, column: string, more: object = {}) => call("POST", "/api/board/move", { cardId, column, ...more });
+    return { add, call, closed, columnOf, host, move, started, store };
+  }
+
+  it("moves a Needs you card to Done, as the close does, and a client may call it", async () => {
+    const w = withTodos();
+    expect(await w.move("handoff:failed", "done", { reason: "Handled" })).toMatchObject({ status: 200, body: { ok: true } });
+    expect(w.closed.get("handoff:failed")).toEqual({ at: NOW, by: { kind: "person", name: "Rama" }, reason: "Handled" });
+    expect(await w.columnOf("handoff:failed")).toBe("done");
+    const todo = w.add("Stuck", "atlas");
+    w.store.update(todo, (one) => { one.status = "needs-you"; });
+    expect((await w.move(`todo:${todo}`, "done")).status).toBe(200);
+    expect(w.store.get(todo)!.status).toBe("done");
+    expect(requiredScope("POST", "/api/board/move")).toBe("client");
+    expect((await w.call("GET", "/api/board/move")).status).toBe(405);
+  });
+
+  it("starts a todo in To do, and puts a finished one back in the queue of its bot", async () => {
+    const w = withTodos();
+    const todo = w.add("Write the plan", "atlas");
+    expect((await w.move(`todo:${todo}`, "working")).status).toBe(200);
+    expect(w.started).toEqual([todo]);
+    w.host.markDone(todo, { kind: "person", name: "Rama" }, "Written");
+    expect(await w.columnOf(`todo:${todo}`)).toBe("done");
+    expect((await w.move(`todo:${todo}`, "todo")).status).toBe(200);
+    expect(w.store.get(todo)).toMatchObject({ status: "queued", botId: "atlas", attempts: 0 });
+    expect(await w.columnOf(`todo:${todo}`)).toBe("todo");
+  });
+
+  it("refuses every other move with 409 and changes nothing", async () => {
+    const w = withTodos();
+    const queued = w.add("Queued", "atlas"), open = w.add("Open"), working = w.add("Working", "atlas"), waiting = w.add("Waiting", "atlas"), done = w.add("Done", "atlas");
+    w.store.update(working, (one) => { one.status = "working"; });
+    w.store.update(waiting, (one) => { one.status = "needs-you"; });
+    w.host.markDone(done, { kind: "person", name: "Rama" });
+    const before = JSON.stringify(w.store.live());
+    const legal = new Set([`todo:${queued} working`, `todo:${waiting} done`, `todo:${done} todo`, "handoff:failed done"]);
+    const cards = [...[queued, open, working, waiting, done].map((id) => `todo:${id}`), "handoff:failed", "handoff:h1", "routine:r1", "routine:r3", "thread:t-chat"];
+    for (const card of cards) for (const column of ["todo", "working", "needs-you", "done"]) {
+      if (legal.has(`${card} ${column}`)) continue;
+      expect((await w.move(card, column)).status, `${card} ${column}`).toBe(409);
+    }
+    expect(JSON.stringify(w.store.live())).toBe(before);
+    expect(w.started).toEqual([]);
+    expect(w.closed.size).toBe(0);
+  });
+
+  it("answers a card that the person may not read as a missing one (security)", async () => {
+    const w = withTodos({ unreadable: ["t1"] });
+    const todo = w.add("Private", "atlas");
+    for (const card of [`todo:${todo}`, "todo:none"]) expect(await w.move(card, "working")).toMatchObject({ status: 404, body: { error: "no such card" } });
+    expect(w.started).toEqual([]);
+  });
+
+  it("keeps the rules of the todo routes on who may change a todo (security)", async () => {
+    for (const [options, error] of [[{ level: "view" }, /You cannot/u], [{ changeRefusal: "Only its writer can." }, /Only its writer can\./u]] as const) {
+      const w = withTodos(options);
+      const queued = w.add("Queued", "atlas"), done = w.add("Done", "atlas");
+      w.host.markDone(done, { kind: "person", name: "Rama" });
+      for (const [card, column] of [[queued, "working"], [done, "todo"]]) {
+        const refused = await w.move(`todo:${card}`, column!);
+        expect(refused.status).toBe(403);
+        expect(refused.body.error).toMatch(error);
+      }
+      expect(w.started).toEqual([]);
+      expect(w.store.get(done)!.status).toBe("done");
+    }
+    const w = withTodos({ routineRefusal: "Only people who can edit Atlas can change this." });
+    const repeating = w.add("Digest", "atlas");
+    w.store.update(repeating, (one) => { one.status = "done"; one.finishedAt = NOW; one.routineId = "r1"; });
+    expect((await w.move(`todo:${repeating}`, "todo")).status).toBe(403);
+  });
+
+  it("passes on why a todo cannot start, and refuses a wrong body and a member of a shared desktop", async () => {
+    const w = withTodos({ startRefusal: "This todo already started." });
+    const todo = w.add("Plan", "atlas");
+    expect(await w.move(`todo:${todo}`, "working")).toMatchObject({ status: 409, body: { error: "This todo already started." } });
+    expect((await w.move(`todo:${todo}`, "elsewhere")).status).toBe(400);
+    expect((await w.move(`todo:${todo}`, "working", { reason: "Now" })).status).toBe(400);
+    const member = setup({}, { memberRefusal: "Ask the owner." });
+    expect(await member.call("POST", "/api/board/move", { cardId: "thread:t-chat", column: "done" })).toMatchObject({ status: 403, body: { error: "Ask the owner." } });
   });
 });

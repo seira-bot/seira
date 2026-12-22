@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { atLeast } from "../../shared/bot-access.ts";
-import { BOARD_CLOSE_REASON_CHARS } from "../../shared/board.ts";
+import { BOARD_CLOSE_REASON_CHARS, type BoardCard, type BoardColumn } from "../../shared/board.ts";
 import { startRunVisible, type VisibleSet } from "../bot-visibility.ts";
 import { boardView, type BoardSources, type BoardViewer } from "../board.ts";
 import type { BoardClosures } from "../board-closed.ts";
+import { TodoError } from "../host/todos-host.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import type { TodoActions } from "./todos.ts";
 
 export interface BoardRouteDeps {
   sources: () => BoardSources;
@@ -19,6 +21,8 @@ export interface BoardRouteDeps {
   /** Whether this person may read a todo (on a personal Cloud a guest reads only their own). Absent: yes. A todo card
    * this person may not read is left out, and its close gets 404. */
   todoReadable?: (auth: RequestAuth, todoId: string) => boolean;
+  /** Starts a todo or puts it back in its queue, with the checks of the todo routes. */
+  todoActions: TodoActions;
   /** Security invariant: a member of a shared desktop has no Board, so no owner's work reaches them. This is why they may
    * not close a card, else null. They read an empty Board. */
   memberRefusal?: (auth: RequestAuth) => string | null;
@@ -29,8 +33,26 @@ const NO_WORK: BoardSources = { handoffs: () => [], threads: [], runs: () => [],
 
 const closeBody = z.object({ cardId: z.string().min(1).max(200), reason: z.string().max(BOARD_CLOSE_REASON_CHARS).optional() });
 
+const moveBody = z.object({ cardId: z.string().min(1).max(200), column: z.enum(["todo", "working", "needs-you", "done"]), reason: z.string().max(BOARD_CLOSE_REASON_CHARS).optional() });
+
+/** What moving a card by hand does, or why it may not move. A column follows from the state of the work, so a move can only
+ * run an action that changes that state. */
+function moveOf(card: BoardCard, column: BoardColumn): { action: "close" | "start" | "queue" } | { refusal: string } {
+  if (card.column === column) return { refusal: "the card is already in that column" };
+  if (column === "needs-you") return { refusal: "only a bot can move a card to Needs you" };
+  if (column === "done") return card.column === "needs-you" ? { action: "close" } : { refusal: "only a card in Needs you can be moved to Done" };
+  if (card.kind !== "todo" || !card.todoId) return { refusal: "only its bot can move this card there" };
+  if (column === "working") {
+    if (card.column !== "todo") return { refusal: "only a todo in To do can start" };
+    return card.botId ? { action: "start" } : { refusal: "give the todo to a bot first" };
+  }
+  return card.column === "done" ? { action: "queue" } : { refusal: "only a finished todo can go back to To do" };
+}
+
 /** GET /api/board: every open or recently finished piece of work this viewer may see, as cards in four columns.
- * POST /api/board/close: move one of the viewer's Needs you cards to Done. */
+ * POST /api/board/close: move one of the viewer's Needs you cards to Done.
+ * POST /api/board/move {cardId, column, reason?}: the same for `done`; a todo in To do starts with `working`; a finished
+ * todo goes back to its bot's queue with `todo`. Every other move gets 409. */
 export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
   const viewerOf = (visible: VisibleSet, auth: RequestAuth): BoardViewer => ({
     thread: (threadId) => visible.thread(threadId),
@@ -41,8 +63,21 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
   });
   const view = (visible: VisibleSet, auth: RequestAuth) =>
     boardView({ ...deps.sources(), closed: (cardId) => deps.closures.get(cardId) }, viewerOf(visible, auth), deps.now?.() ?? Date.now());
+  /** Moves a Needs you card to Done; its error, or null once it moved. */
+  const close = (visible: VisibleSet, auth: RequestAuth, card: BoardCard, reason: string | undefined): { status: number; error: string } | null => {
+    if (card.column !== "needs-you") return { status: 409, error: "only a card in Needs you can be moved to Done" };
+    if (!atLeast(visible.level(card.botId), "chat")) return { status: 403, error: "you cannot chat with this card's bot" };
+    if (card.kind === "todo" && card.todoId) {
+      const refusal = deps.todoRefusal?.(auth, card.todoId);
+      if (refusal) return { status: 403, error: refusal };
+    }
+    const by = { kind: "person" as const, name: deps.closerName(auth) };
+    if (card.kind === "todo" && card.todoId && deps.closeTodo) deps.closeTodo(card.todoId, by, reason);
+    else deps.closures.close(card.id, by, reason);
+    return null;
+  };
   return async ({ req, res, path, method, auth, json, readBody }) => {
-    if (path !== "/api/board" && path !== "/api/board/close") return PASS;
+    if (path !== "/api/board" && path !== "/api/board/close" && path !== "/api/board/move") return PASS;
     const memberRefused = deps.memberRefusal?.(auth) ?? null;
     if (memberRefused !== null) {
       return path === "/api/board" && method === "GET" ? json(res, 200, boardView(NO_WORK, viewerOf(deps.visibleFor(auth), auth), deps.now?.() ?? Date.now())) : json(res, 403, { error: memberRefused });
@@ -54,15 +89,31 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
       const visible = deps.visibleFor(auth);
       const card = view(visible, auth).cards.find((candidate) => candidate.id === parsed.data.cardId);
       if (!card) return json(res, 404, { error: "no such card" });
-      if (card.column !== "needs-you") return json(res, 409, { error: "only a card in Needs you can be moved to Done" });
-      if (!atLeast(visible.level(card.botId), "chat")) return json(res, 403, { error: "you cannot chat with this card's bot" });
-      if (card.kind === "todo" && card.todoId) {
-        const refusal = deps.todoRefusal?.(auth, card.todoId);
-        if (refusal) return json(res, 403, { error: refusal });
+      const failed = close(visible, auth, card, parsed.data.reason);
+      return failed ? json(res, failed.status, { error: failed.error }) : json(res, 200, { ok: true });
+    }
+    if (path === "/api/board/move") {
+      if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+      const parsed = moveBody.safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "cardId and a column of the Board are required, and reason is at most 200 characters" });
+      const { cardId, column, reason } = parsed.data;
+      if (reason !== undefined && column !== "done") return json(res, 400, { error: "a reason goes only with a move to Done" });
+      const visible = deps.visibleFor(auth);
+      const card = view(visible, auth).cards.find((candidate) => candidate.id === cardId);
+      if (!card) return json(res, 404, { error: "no such card" });
+      const move = moveOf(card, column);
+      if ("refusal" in move) return json(res, 409, { error: move.refusal });
+      if (move.action === "close") {
+        const failed = close(visible, auth, card, reason);
+        return failed ? json(res, failed.status, { error: failed.error }) : json(res, 200, { ok: true });
       }
-      const by = { kind: "person" as const, name: deps.closerName(auth) };
-      if (card.kind === "todo" && card.todoId && deps.closeTodo) deps.closeTodo(card.todoId, by, parsed.data.reason);
-      else deps.closures.close(card.id, by, parsed.data.reason);
+      try {
+        if (move.action === "start") await deps.todoActions.start(auth, card.todoId!);
+        else deps.todoActions.change(auth, card.todoId!, { status: "queued" });
+      } catch (error) {
+        if (error instanceof TodoError) return json(res, error.status, { error: error.message });
+        throw error;
+      }
       return json(res, 200, { ok: true });
     }
     if (method !== "GET") return json(res, 405, { error: "method not allowed" });

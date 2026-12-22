@@ -39,9 +39,8 @@ function viewerOf(visible: VisibleSet) {
   return { bot: (botId: string) => visible.bot(botId), thread: (threadId: string) => visible.thread(threadId), audience: (audience: Audience) => visible.shows(audience) };
 }
 
-/** GET and POST /api/todos, PATCH, DELETE and POST …/start and …/restore on one todo, and PUT /api/todos/picker.
- * A todo the viewer cannot see looks like a missing one. */
-export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
+/** The rules on who may see and change a todo, and the changes the Board makes too, so that both follow the same rules. */
+export function createTodoActions(deps: Omit<TodoRouteDeps, "memberRefusal">) {
   const { store, host } = deps;
   const mayChat = (visible: VisibleSet, botId: string | undefined) => !botId || atLeast(visible.level(botId), "chat");
   const sees = (visible: VisibleSet, auth: RequestAuth, todo: TodoRecord) => todoVisible(todo, viewerOf(visible)) && (deps.readable?.(auth, todo) ?? true);
@@ -90,6 +89,37 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
     if (!visible.bot(botId)) throw new TodoError(400, "That bot is not on your team.");
     if (!mayChat(visible, botId)) throw new TodoError(403, "You cannot give work to this bot.");
   }
+
+  /** Starts a queued todo now. */
+  async function start(auth: RequestAuth, id: string): Promise<TodoRecord> {
+    const visible = deps.visibleFor(auth);
+    const current = seen(visible, auth, store.get(id));
+    if (!mayChat(visible, ownerBot(current))) throw new TodoError(403, "You cannot start work for this bot.");
+    guardChange(auth, current);
+    return deps.runner.startNow(current.id);
+  }
+
+  function change(auth: RequestAuth, id: string, body: TodoPatch): TodoRecord {
+    const visible = deps.visibleFor(auth);
+    const current = seen(visible, auth, store.get(id));
+    if (!mayChat(visible, ownerBot(current))) throw new TodoError(403, "You cannot change this bot's todos.");
+    guardChange(auth, current);
+    if (typeof body.botId === "string") mayGive(visible, body.botId);
+    checkStart(visible, auth, body.start);
+    guardRoutine(auth, current.routineId);
+    return deps.withPerson(auth, () => host.patch(current.id, body, { kind: "person", name: deps.personName(auth) }));
+  }
+
+  return { mayChat, sees, ownerBot, checkSource, checkStart, seen, guardRoutine, guardChange, mayGive, start, change };
+}
+
+export type TodoActions = Pick<ReturnType<typeof createTodoActions>, "start" | "change">;
+
+/** GET and POST /api/todos, PATCH, DELETE and POST …/start and …/restore on one todo, and PUT /api/todos/picker.
+ * A todo the viewer cannot see looks like a missing one. */
+export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
+  const { store, host } = deps;
+  const { mayChat, sees, ownerBot, checkSource, checkStart, seen, guardRoutine, guardChange, mayGive, start, change } = createTodoActions(deps);
 
   return async ({ req, res, path, method, auth, json, readBody }) => {
     const isPicker = path === "/api/todos/picker";
@@ -141,9 +171,7 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
       const current = seen(visible, auth, store.get(id!));
       if (action === "/start") {
         if (method !== "POST") return json(res, 405, { error: "method not allowed" });
-        if (!mayChat(visible, ownerBot(current))) throw new TodoError(403, "You cannot start work for this bot.");
-        guardChange(auth, current);
-        return json(res, 200, { todo: publicTodo(await deps.runner.startNow(current.id)) });
+        return json(res, 200, { todo: publicTodo(await start(auth, current.id)) });
       }
       if (method === "DELETE") {
         if (!mayChat(visible, ownerBot(current))) throw new TodoError(403, "You cannot change this bot's todos.");
@@ -155,12 +183,7 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
       if (method === "PATCH") {
         const body = (await readBody(req)) as TodoPatch | null;
         if (!body || typeof body !== "object" || Array.isArray(body)) throw new TodoError(400, "Send the change to make.");
-        if (!mayChat(visible, ownerBot(current))) throw new TodoError(403, "You cannot change this bot's todos.");
-        guardChange(auth, current);
-        if (typeof body.botId === "string") mayGive(visible, body.botId);
-        checkStart(visible, auth, body.start);
-        guardRoutine(auth, current.routineId);
-        return json(res, 200, { todo: publicTodo(deps.withPerson(auth, () => host.patch(current.id, body, person))) });
+        return json(res, 200, { todo: publicTodo(change(auth, current.id, body)) });
       }
       return json(res, 405, { error: "method not allowed" });
     } catch (error) {

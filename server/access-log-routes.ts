@@ -27,6 +27,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/auth/stream-ticket
 /api/board
 /api/board/close
+/api/board/move
 /api/bot-defaults
 /api/bot-defaults/avatar
 /api/bot-defaults/skills/preview

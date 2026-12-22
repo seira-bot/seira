@@ -118,6 +118,7 @@ describe("what the app may do", () => {
     ["GET", "/api/search"],
     ["GET", "/api/needs-you/answered"],
     ["GET", "/api/board"],
+    ["POST", "/api/board/move"],
     ["POST", "/api/board/close"],
     ["GET", "/api/whiteboards"],
     ["GET", "/api/whiteboards/board_1"],
@@ -190,8 +191,10 @@ describe("what it may not", () => {
     expect(ask("POST", "/api/board")?.status).toBe(404);
     expect(ask("POST", "/api/needs-you/answered")?.status).toBe(404);
     expect(ask("GET", "/api/needs-you")?.status).toBe(404);
+    expect(ask("GET", "/api/board/move")?.status).toBe(404);
+    expect(ask("POST", "/api/todos/t1/start")?.status).toBe(404);
     expect(ask("GET", "/api/board/close")?.status).toBe(404);
-    expect(ask("POST", "/api/board/move")?.status).toBe(404);
+    expect(ask("POST", "/api/board/move/extra")?.status).toBe(404);
     expect(ask("POST", "/api/board/close/extra")?.status).toBe(404);
   });
 

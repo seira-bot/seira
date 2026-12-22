@@ -209,7 +209,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Read-only: questions and approvals already answered, without tool input. Other card kinds are left out.
   { method: "GET", path: /^\/api\/needs-you\/answered$/ },
   { method: "GET", path: /^\/api\/board$/ },
-  { method: "POST", path: /^\/api\/board\/close$/ },
+  // A move can start a todo or put a finished one back in its queue, as the same person can on the computer.
+  { method: "POST", path: /^\/api\/board\/(?:close|move)$/ },
   // Whiteboards are read-only on a phone: the list, one board, its changes, and its pictures.
   { method: "GET", path: /^\/api\/whiteboards$/ },
   { method: "GET", path: /^\/api\/whiteboards\/[\w-]+$/ },
