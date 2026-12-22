@@ -2,8 +2,7 @@ import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { TeamAudienceLabel } from "./TeamSideSwitch";
 import { useComposerDictation } from "@/lib/use-composer-dictation";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
-import { X } from "lucide-react";
-import { ComposerMicButton, ComposerStopButton } from "./ComposerBarButtons";
+import { X } from "lucide-react"; import { ComposerMicButton, ComposerStopButton } from "./ComposerBarButtons";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
 import { visibleMessages, currentTaskBot, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { cn } from "@/lib/cn";
@@ -80,7 +79,7 @@ import { ApprovalChip, AttachButton, ComposerPlusMenu, GoalToggle, TeachTaskButt
 import { PhonePlus } from "./PhonePlus";
 import { useThreadApproval } from "./thread-approval";
 import { useTallPill } from "./composer-wrap";
-import { ComposerReplyStrip } from "./ReplyQuote";
+import { ComposerReplyStrip } from "./ReplyQuote"; import { useGroupTagConfirm } from "./GroupTagConfirm";
 import { escapeCancelsReply } from "@/lib/replies";
 import { useThreadRefs } from "./ThreadRefs";
 import {
@@ -245,7 +244,7 @@ export function Composer({
   const [highlight, setHighlight] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [dismissedSlashAt, setDismissedSlashAt] = useState<number | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null), groupTag = useGroupTagConfirm(group);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
   const caretRef = useRef(0);
@@ -562,7 +561,7 @@ export function Composer({
       dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...retry });
     }
   };
-  const send = (followUp: FollowUp | undefined = followUpFor(false)) => {
+  const send = (followUp: FollowUp | undefined = followUpFor(false), confirmed = false) => {
     if (locked || attachmentPending) return;
     if (todo.run()) return;
     if (
@@ -574,8 +573,9 @@ export function Composer({
     }
     const composed = composeMessage(serializeThreadRefs(effectiveText, threads, currentBotId), attachments);
     if (!composed) return;
-    stopDictation();
     const body = restoredRequestText(draftId) ?? composed;
+    if (!confirmed && effectiveChannelMode !== "goal" && groupTag.asks(body, picks.ids(body))) return;
+    stopDictation();
     const dataContext = dataContextFor(body, store.state().computerOpen ? store.state().dataView : null, !group && bot ? { botId: bot.id, threadId } : undefined);
     const sentDraft: ComposerDraftSnapshot = {
       draftId,
@@ -993,7 +993,7 @@ export function Composer({
       </div>
       <ConnectedInstallLine />
       <div className="pointer-events-auto">
-      {approvalDialogs}
+      {approvalDialogs}{groupTag.dialog(() => send(undefined, true), inputRef)}
       </div>
     </div>
   );

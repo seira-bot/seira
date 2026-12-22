@@ -347,3 +347,167 @@ describe("image preview copy button", () => {
     }
   });
 });
+
+describe("image viewer zoom and pan", () => {
+  it("zooms with header buttons, +/-/0 keys, ctrl+wheel, double-click, and resets on image change", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const images = [
+      { src: "/api/files/one.png", name: "one.png" },
+      { src: "/api/files/two.png", name: "two.png" },
+    ];
+    await act(async () => {
+      root.render(createElement(AttachmentPreviewDialog, { image: images[0]!, images, onClose: () => {} }));
+    });
+    try {
+      const btn = (action: string) => document.querySelector<HTMLButtonElement>(`button[data-zoom-action="${action}"]`)!;
+      const img = () => document.querySelector<HTMLImageElement>('div[role="dialog"] img')!;
+
+      expect(btn("out").disabled).toBe(true);
+      expect(btn("fit").textContent).toBe("Fit");
+
+      // Header zoom in button
+      await act(async () => { btn("in").click(); });
+      expect(btn("fit").textContent).toBe("125%");
+      expect(img().style.transform).toContain("scale(1.25)");
+      expect(btn("out").disabled).toBe(false);
+
+      // Keyboard '+' zooms in further, '-' zooms out, '0' resets
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "+" })); });
+      expect(btn("fit").textContent).toBe("156%");
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "-" })); });
+      expect(btn("fit").textContent).toBe("125%");
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "0" })); });
+      expect(btn("fit").textContent).toBe("Fit");
+      expect(img().style.transform).toBe("");
+
+      // Non-passive wheel with ctrlKey (touchpad pinch / Ctrl+scroll) prevents page zoom and zooms image
+      const wheel = new WheelEvent("wheel", { deltaY: -80, ctrlKey: true, cancelable: true, bubbles: true });
+      // happy-dom drops ctrlKey on WheelEvent constructor options.
+      Object.defineProperty(wheel, "ctrlKey", { value: true });
+      await act(async () => { img().parentElement!.dispatchEvent(wheel); });
+      expect(wheel.defaultPrevented).toBe(true);
+      expect(btn("fit").textContent).not.toBe("Fit");
+
+      // Navigating to another image resets zoom back to fit
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })); });
+      expect(btn("fit").textContent).toBe("Fit");
+      expect(img().style.transform).toBe("");
+
+      // Double-click toggles between fit and actual/fallback size
+      await act(async () => { img().parentElement!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })); });
+      expect(btn("fit").textContent).toBe("200%");
+      await act(async () => { img().parentElement!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })); });
+      expect(btn("fit").textContent).toBe("Fit");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("ignores pointer capture and double-click on previous/next buttons", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const images = [
+      { src: "/api/files/one.png", name: "one.png" },
+      { src: "/api/files/two.png", name: "two.png" },
+    ];
+    await act(async () => {
+      root.render(createElement(AttachmentPreviewDialog, { image: images[0]!, images, onClose: () => {} }));
+    });
+    try {
+      const btn = (action: string) => document.querySelector<HTMLButtonElement>(`button[data-zoom-action="${action}"]`)!;
+      const nextBtn = () => document.querySelector<HTMLButtonElement>('button[aria-label="Next image"]')!;
+      const prevBtn = () => document.querySelector<HTMLButtonElement>('button[aria-label="Previous image"]')!;
+      const viewport = () => document.querySelector<HTMLImageElement>('div[role="dialog"] img')!.parentElement!;
+
+      // Double-click on Next should not zoom the image.
+      await act(async () => {
+        nextBtn().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      });
+      expect(btn("fit").textContent).toBe("Fit");
+
+      // Zoom in first, then verify pointerdown on Next/Previous does not capture the pointer on viewport.
+      await act(async () => { btn("in").click(); });
+      expect(btn("fit").textContent).toBe("125%");
+
+      const captureSpy = vi.fn();
+      Object.defineProperty(viewport(), "setPointerCapture", { configurable: true, value: captureSpy });
+
+      await act(async () => {
+        nextBtn().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: "mouse" }));
+      });
+      expect(captureSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        prevBtn().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerId: 2, pointerType: "mouse" }));
+      });
+      expect(captureSpy).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("allows single-finger touch pan while zoomed and stops dragging when a second finger starts a pinch", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const image = { src: "/api/files/one.png", name: "one.png" };
+    await act(async () => {
+      root.render(createElement(AttachmentPreviewDialog, { image, onClose: () => {} }));
+    });
+    try {
+      const btn = (action: string) => document.querySelector<HTMLButtonElement>(`button[data-zoom-action="${action}"]`)!;
+      const img = () => document.querySelector<HTMLImageElement>('div[role="dialog"] img')!;
+      const viewport = () => img().parentElement!;
+
+      Object.defineProperty(viewport(), "clientWidth", { configurable: true, value: 400 });
+      Object.defineProperty(viewport(), "clientHeight", { configurable: true, value: 300 });
+      Object.defineProperty(img(), "offsetWidth", { configurable: true, value: 400 });
+      Object.defineProperty(img(), "offsetHeight", { configurable: true, value: 300 });
+      Object.defineProperty(viewport(), "setPointerCapture", { configurable: true, value: vi.fn() });
+      Object.defineProperty(viewport(), "releasePointerCapture", { configurable: true, value: vi.fn() });
+
+      // Zoom in to 200% (image is 800x600 in 400x300 viewport, so max pan is x=±200, y=±150).
+      await act(async () => { viewport().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })); });
+      expect(btn("fit").textContent).toBe("200%");
+
+      // Single touch pointer drags the image.
+      await act(async () => {
+        viewport().dispatchEvent(new PointerEvent("pointerdown", {
+          bubbles: true, cancelable: true, button: 0, pointerId: 10, pointerType: "touch", clientX: 100, clientY: 100,
+        }));
+      });
+      await act(async () => {
+        viewport().dispatchEvent(new PointerEvent("pointermove", {
+          bubbles: true, cancelable: true, button: 0, pointerId: 10, pointerType: "touch", clientX: 150, clientY: 130,
+        }));
+      });
+      expect(img().style.transform).toContain("translate3d(50px, 30px, 0)");
+
+      // Second finger starts a pinch via touchstart — drag stops and further pointermove is ignored.
+      await act(async () => {
+        const touchStart = new Event("touchstart", { bubbles: true, cancelable: true });
+        Object.defineProperty(touchStart, "touches", {
+          value: [
+            { clientX: 150, clientY: 130 },
+            { clientX: 250, clientY: 130 },
+          ],
+        });
+        viewport().dispatchEvent(touchStart);
+      });
+      await act(async () => {
+        viewport().dispatchEvent(new PointerEvent("pointermove", {
+          bubbles: true, cancelable: true, button: 0, pointerId: 10, pointerType: "touch", clientX: 200, clientY: 180,
+        }));
+      });
+      expect(img().style.transform).toContain("translate3d(50px, 30px, 0)");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+});

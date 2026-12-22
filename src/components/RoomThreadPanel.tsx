@@ -8,6 +8,7 @@ import { useReactor } from "@/lib/cloud-guest";
 import { formatTime, type Action, type Group, type Message } from "@/state/store";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { sidePanelCls } from "./bot-panel/side-panel";
+import { useGroupTagConfirm } from "./GroupTagConfirm";
 
 const THREAD_LINE_KINDS = new Set<Message["kind"]>(["text", "widget", "app"]);
 
@@ -36,16 +37,18 @@ export function RoomThreadPanel({ group, rootId, focusRequest, dispatch }: { gro
   const [alsoInRoom, setAlsoInRoom] = useState(false);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const threadId = group.threadId;
+  const groupTag = useGroupTagConfirm(group);
   useEffect(() => { boxRef.current?.focus({ preventScroll: true }); }, [rootId, focusRequest]);
 
   const close = () => {
     dispatch({ type: "selectRoomThreadRoot", threadId, rootId: null });
     document.querySelector<HTMLElement>(`[data-room-thread-pill="${CSS.escape(rootId)}"]`)?.focus();
   };
-  const send = (event?: FormEvent) => {
+  const send = (event?: FormEvent, confirmed = false) => {
     event?.preventDefault();
     const text = draft.trim();
     if (!text || !root) return;
+    if (!confirmed && groupTag.asks(text)) return;
     dispatch({ type: "sendGroup", groupId: group.id, threadId, text, threadRootId: rootId, ...(alsoInRoom ? { alsoInRoom: true } : {}), onError: () => prependComposerDraft(draftId, text) });
     setDraft("");
     setAlsoInRoom(false);
@@ -60,6 +63,7 @@ export function RoomThreadPanel({ group, rootId, focusRequest, dispatch }: { gro
   };
 
   return (
+    <>
     <aside data-room-thread-panel={rootId} aria-label={t("room.thread.title")} onKeyDown={onKeyDown} className={sidePanelCls(true, true)}>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-hairline/40 ps-4 pe-2">
         <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">{t("room.thread.title")}</h2>
@@ -93,6 +97,8 @@ export function RoomThreadPanel({ group, rootId, focusRequest, dispatch }: { gro
         </label>
       </form>
     </aside>
+    {groupTag.dialog(() => send(undefined, true), boxRef)}
+    </>
   );
 }
 

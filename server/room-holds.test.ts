@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  addressesEveryone,
-  applyHoldDirective,
-  classifyHoldDirective,
-  isStopCommand,
-  MAX_HELD_MESSAGES,
-  rememberHeldMessage,
-  stopWordPlacement,
-} from "./room-holds.ts";
+import { addressesEveryone, applyHoldDirective, classifyHoldDirective, stopWordPlacement } from "../shared/room-holds.ts";
+import { isStopCommand, MAX_HELD_MESSAGES, rememberHeldMessage } from "./room-holds.ts";
 
 const members = ["scout", "pixel", "bee"];
 

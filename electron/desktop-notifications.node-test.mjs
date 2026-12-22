@@ -9,7 +9,7 @@ import { installDesktopNotifications } from "./desktop-notifications.mjs";
 const CLOUD = "https://studio.example.com", COMPUTER = "http://127.0.0.1:8799";
 const NOTE = { title: "Scout resumed", body: "Results in", tag: "seira:scout", botId: "scout", threadId: "work-thread" };
 
-function world({ shown = CLOUD, supported = true, mayNotify = true, picture = async () => null } = {}) {
+function world({ shown = CLOUD, supported = true, mayNotify = true, picture = async () => null, hides = undefined } = {}) {
   const banners = [], log = [];
   class Banner extends EventEmitter {
     closed = false;
@@ -31,7 +31,7 @@ function world({ shown = CLOUD, supported = true, mayNotify = true, picture = as
     Notification: Banner,
     nativeImage: { createFromBuffer: (buffer) => ({ isEmpty: () => buffer.length === 0, bytes: buffer.length }) },
     fetch: async (url) => { asked.push(url); const body = await picture(url); return { ok: body !== null, arrayBuffer: async () => new TextEncoder().encode(body ?? "").buffer }; },
-    window: () => ({ isDestroyed: () => false, webContents }), mayNotify: () => mayNotify,
+    window: () => ({ isDestroyed: () => false, webContents }), mayNotify: () => mayNotify, hides,
     reveal: () => log.push("reveal"), openPlace: (origin) => log.push(`place ${origin}`), now: () => at.now,
   });
   const fromPage = { sender: webContents, senderFrame: mainFrame };
@@ -201,4 +201,28 @@ test("the bridge asks main, and holds a click that comes back before the page ha
   channels.get("desktop-notifications:open")({}, { botId: "atlas", threadId: "next" });
   assert.equal(heard.length, 2);
   stop();
+});
+
+test("a place left out of the app shows no banner, and its page is not told to show its own", async () => {
+  const w = world({ shown: COMPUTER, hides: (origin) => origin === COMPUTER });
+  assert.equal(await w.show(), true);
+  assert.deepEqual([w.banners.length, w.log], [0, []]);
+  const other = world({ hides: (origin) => origin === COMPUTER });
+  await other.show();
+  assert.equal(other.banners.length, 1, "a saved server's page still notifies");
+});
+
+test("closing a place's banners leaves the others, and a click still waiting for that place opens nothing", async () => {
+  const w = world({ shown: COMPUTER });
+  await w.show();
+  await w.show({ ...NOTE, tag: "seira:nova", botId: "nova" });
+  w.at.shown = CLOUD; w.fromPage.senderFrame.url = `${CLOUD}/`;
+  await w.show();
+  w.banners[1].emit("click");
+  assert.equal(w.log.at(-1), `place ${COMPUTER}`);
+  w.closeFrom(COMPUTER);
+  assert.deepEqual(w.banners.map((banner) => banner.closed), [true, false, false], "the clicked banner is already gone");
+  w.at.shown = COMPUTER;
+  w.arrived();
+  assert.equal(w.log.at(-1), `place ${COMPUTER}`);
 });

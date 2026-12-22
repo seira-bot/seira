@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { remoteOnlyApplies, remoteOnlyAvailable, withRemoteOnlyActive } from "./remote-only.mjs";
+import { createRemoteOnly, remoteOnlyApplies, remoteOnlyAvailable, withRemoteOnlyActive } from "./remote-only.mjs";
 
 const VPS = { id: "vps", kind: "remote", name: "Office", origin: "https://bots.example.test" };
 const HOME = { id: "home", kind: "remote", name: "My Cloud", origin: "https://home.example.test", home: true };
@@ -37,4 +38,25 @@ test("a named workspace of This computer is part of This computer: the window mo
   assert.equal(withRemoteOnlyActive(onLab, false), onLab, "off: the same state");
   const noServer = state("lab", LAB, HOME);
   assert.equal(withRemoteOnlyActive(noServer, true), noServer, "no saved server: stays on the workspace");
+});
+
+test("the mode leaves out This computer's address only while it applies", () => {
+  const LOCAL = "http://127.0.0.1:8799", at = { on: false, state: state("vps", VPS) };
+  const mode = createRemoteOnly({ on: () => at.on, state: () => at.state, localOrigin: () => LOCAL });
+  assert.deepEqual([mode.applies(), mode.hides(LOCAL)], [false, false], "off");
+  at.on = true;
+  assert.deepEqual([mode.applies(), mode.hides(LOCAL), mode.hides(VPS.origin)], [true, true, false]);
+  at.state = state("local", HOME);
+  assert.deepEqual([mode.applies(), mode.hides(LOCAL)], [false, false], "the last saved server is gone");
+});
+
+test("main asks the mode for every surface that names a place", () => {
+  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  for (const wired of [
+    "places: () => [...(remoteOnly.applies() ? [] : [{ id: LOCAL_ID, local: true }])",
+    "computer: () => !remoteOnly.applies() &&",
+    "onShowLocal: remoteOnly.applies() ? showThisComputer : null",
+    "changed: on => { remoteOnlyChanged();",
+  ]) assert.ok(main.includes(wired), wired);
+  assert.equal(main.split("hides: remoteOnly.hides").length - 1, 2, "Glance and notifications");
 });

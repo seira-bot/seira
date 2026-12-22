@@ -39,3 +39,12 @@ describe("a notice that carries a prefilled bug report", () => {
     expect(render(notice())).not.toContain("<a ");
   });
 });
+
+describe("the notice of a group mention that skipped members", () => {
+  it("shows its words as a status line in the room, without the prefix", () => {
+    const html = render({ id: "n2", role: "bot", kind: "activity", at: 2,
+      tool: { name: "notice: Skipped by the group mention: Dot (archived); Bee (stopped in this room).", ok: true } } as Message);
+    expect(html).toContain('role="status"');
+    expect(html).toContain(">Skipped by the group mention: Dot (archived); Bee (stopped in this room).</span>");
+  });
+});

@@ -321,6 +321,7 @@ Link           https://seira.example.com/pair#code=RR8Y-BLR6-H939
 
 - **A browser:** open the link. The code is filled in; press **Connect**. That browser is paired for 30 days, renewed on use as above.
 - **The desktop app:** choose **＋ → Connect to a server** and paste the link, or type the address and the code. The rail at the window's left edge switches between your own machine and every server you added.
+- **Only this server in the desktop app:** to stop showing This computer, turn on Advanced mode. Then, in **Settings → Updates & help**, turn on **Use this app only for my servers**. This computer then leaves the places list, the Server menus, Glance, notifications and My Cloud's bot lists. Its data stays. **Show This computer again** in the Server menu brings it back.
 - **The phone:** scan the QR code from the iOS app's pairing screen, or paste the whole link into its address field. A code from `pair --phone` can chat, approve, and read; creating bots, changing models, and connecting apps stay with you in the server's UI.
 
 Worth knowing: a code works **once**, for **10 minutes** (`--ttl 24h` keeps it open up to a day, for a device you set up later; it is still single use, and a server restart ends every open code); the link only works on that address (typing the code by hand: open `…/pair` and enter it); five wrong codes in five minutes from one address lock pairing there for five minutes; `--phone` mints a code for a device that may chat and approve but not change settings or pair others.
