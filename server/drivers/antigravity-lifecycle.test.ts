@@ -277,6 +277,7 @@ describe("Antigravity validation shutdown", () => {
     } finally {
       Object.defineProperty(process, "platform", platform);
     }
+    expect(vi.mocked(spawnCli).mock.calls[0][2].box, "a limited bot's box has the profile").toMatchObject({ instanceHome: scratch[0] });
     const environment = vi.mocked(spawnCli).mock.calls[0][2].env!;
     expect(environment.TEMP).toBe(shared);
     expect(environment.TMP).toBe(shared);

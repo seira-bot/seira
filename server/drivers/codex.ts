@@ -58,6 +58,7 @@ import { volatilePartsOf, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
 import { codexAccountEmail, codexHome } from "./codex-identity.ts";
+import { instanceHome } from "./instance-home.ts";
 import { codexOwnHome, keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
 import { mcpAppApprovalForm, mcpAppApprovalText, mcpElicitationDeclined, plainRecord } from "./codex-app-approval.ts";
 import { archivedNativeCodexThread, CODEX_MISSING_CREDENTIALS, codexProviderMismatch, CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexOutputLost, CODEX_OUTPUT_LOST_MESSAGE, CodexRpcError, codexSignInExpired, codexPlanModelRefused, codexSignInRefused, codexUserError, codexUserFailure, missingNativeCodexThread, type CodexRoute } from "./codex-errors.ts";
@@ -291,14 +292,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     // OpenAI can refuse Codex's own ChatGPT login while `codex login status` still reports it. Only a
     // stored ChatGPT login is marked: an API-key login cannot be fixed by a ChatGPT sign-in.
     const ownLogin = !plan && !routed;
-    /** The Codex home below the data folder that a launch has in the bot box; undefined when it runs in the person's own.
+    /** The Codex home below the data folder that a launch has in the bot box; undefined when it has none there.
      * Security: read before any MCP server's environment joins `env`, and only the folder Seira makes for this instance. */
     const boxedCodexHome = (env: Record<string, string | undefined>): string | undefined => {
-      const home = plan ? join(planDirectory, "codex") : ownLogin ? codexOwnHome(instanceId) : undefined;
+      const home = plan ? join(planDirectory, "codex") : ownLogin ? codexOwnHome(instanceId) : instanceHome(instanceId, input.environment.CODEX_HOME);
       return home === env.CODEX_HOME ? home : undefined;
     };
-    const boxOptions = (codexHome: string | undefined, custom: { box?: { allowEnv: string[] } } = {}): Pick<BoxSpawnOptions, "box"> =>
-      codexHome ? { box: { ...custom.box, codexHome } } : custom;
+    const boxOptions = (home: string | undefined, custom: { box?: { allowEnv: string[] } } = {}): Pick<BoxSpawnOptions, "box"> =>
+      home ? { box: { ...custom.box, instanceHome: home } } : custom;
     const loginCheck = codexLoginCheck(config.cli);
     const loginMark = (): [string, string] | null => {
       const env = childEnv();

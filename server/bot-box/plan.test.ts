@@ -527,7 +527,7 @@ linuxBox("a bot's folder list", () => {
       expect(locked.writable.filter((path) => under(path, missing) && !under(path, join(missing, ".seira")))).toEqual([]);
     });
 
-    describe("the Codex home Seira chose", () => {
+    describe("the instance folder Seira chose", () => {
       const others = ["config.json", "messages.db", "box/harness.sock", "workspaces/other/MEMORY.md", "task-workspaces/other/t/a.md", `providers/codex-own/${"b".repeat(64)}/codex/auth.json`, `providers/chatgpt-plan/${"a".repeat(64)}/credentials.json`, "providers/engine-status.json"];
       const place = (name: string, dataInHome: boolean) => {
         const home = join(root, name, "home"), data = dataInHome ? join(home, ".seira") : join(root, name, "data");
@@ -541,7 +541,7 @@ linuxBox("a bot's folder list", () => {
 
       it.each([["inside", true], ["outside", false]])("is the only engine home of the data folder in the box, with the data folder %s HOME", (name, dataInHome) => {
         const { home, data, own, ask } = place(`codex-${name}`, dataInHome);
-        const plan = ask({ codexHome: own });
+        const plan = ask({ instanceHome: own });
         expect(visibleInBox(plan, join(own, "auth.json"))).toBe("rw");
         expect(visibleInBox(plan, join(home, ".codex", "auth.json")), "where its links lead").toBe("rw");
         expect(plan.writable).toContain(own);
@@ -549,10 +549,43 @@ linuxBox("a bot's folder list", () => {
         for (const other of others) expect(visibleInBox(plan, join(data, other)), other).toBe("none");
       });
 
+      const uuid = "0b6c1a52-7c1e-4a55-9d0e-5f7a3c2b1d00", company = `company.${"c".repeat(24)}.anthropic`;
+      it.each([
+        ["CLAUDE_CONFIG_DIR", `claude-${uuid}`],
+        ["CLAUDE_CONFIG_DIR", `company/${company}/claude`],
+        ["CLAUDE_CONFIG_DIR", "hosted/claude"],
+        ["CODEX_HOME", `codex-endpoint-${uuid}`],
+        ["CODEX_HOME", `company/${company}/codex`],
+        ["CODEX_HOME", "hosted/codex"],
+        ["GEMINI_HOME", `antigravity/${"d".repeat(64)}`],
+        ["GEMINI_HOME", `antigravity/${"d".repeat(64)}/cli`],
+      ])("gives %s the folder providers/%s and nothing beside it", (name, folder) => {
+        for (const dataInHome of [true, false]) {
+          const { home, data, ask } = place(`instance-${name}-${folder.replaceAll("/", "_")}-${dataInHome}`, dataInHome);
+          const own = join(data, "providers", ...folder.split("/"));
+          mkdirSync(own, { recursive: true });
+          const env = { HOME: home, [name]: own };
+          const plan = ask({ env, instanceHome: own });
+          expect(visibleInBox(plan, join(own, "login.json"))).toBe("rw");
+          for (const other of [...others, `providers/claude-${uuid.replace("0", "1")}/.credentials.json`, `providers/company/other/claude/x`, `providers/antigravity/${"e".repeat(64)}/antigravity-acp/acp_token.json`]) expect(visibleInBox(plan, join(data, other)), other).toBe("none");
+          expect(visibleInBox(ask({ env }), join(own, "login.json")), "from the environment alone").toBe("none");
+        }
+      });
+
+      it("drops an environment path below a data folder outside HOME", () => {
+        const { home, data, ask } = place("data-env", false);
+        for (const path of [data, join(data, "providers"), join(data, "bots"), join(data, "providers", `claude-${uuid}`)]) {
+          mkdirSync(path, { recursive: true });
+          const plan = ask({ env: { HOME: home, XDG_DATA_HOME: path, HERMES_HOME: path } });
+          expect(plan.writable, path).not.toContain(path);
+          for (const other of others) expect(visibleInBox(plan, join(data, other)), `${path}: ${other}`).toBe("none");
+        }
+      });
+
       it("does not come back from the environment alone, nor for a configured server", () => {
         const inHome = place("codex-env", true), apart = place("codex-env-apart", false);
-        expect(visibleInBox(inHome.ask({}), join(inHome.own, "auth.json"))).toBe("none");
-        for (const { own, ask } of [inHome, apart]) expect(visibleInBox(ask({ codexHome: own, configured: true }), join(own, "auth.json"))).toBe("none");
+        for (const { own, ask } of [inHome, apart]) expect(visibleInBox(ask({}), join(own, "auth.json"))).toBe("none");
+        for (const { own, ask } of [inHome, apart]) expect(visibleInBox(ask({ instanceHome: own, configured: true }), join(own, "auth.json"))).toBe("none");
       });
 
       it.skipIf(process.platform === "win32")("is never another part of the data folder, or a folder behind a link", () => {
@@ -560,16 +593,16 @@ linuxBox("a bot's folder list", () => {
         const linked = join(data, "providers", "codex-own", "c".repeat(64)), account = join(data, "providers", "chatgpt-plan", "a".repeat(64));
         symlinkSync(join(data, "workspaces"), linked);
         mkdirSync(join(data, "workspaces", "codex"), { recursive: true });
-        for (const codexHome of [data, join(data, "providers"), join(data, "providers", "codex-own"), join(data, "providers", "chatgpt-plan"), account, relative(process.cwd(), join(account, "codex")), join(data, "workspaces"), join(data, "providers", "..", "workspaces"), join(data, "providers", "missing"), linked, join(linked, "codex"), join(root, "codex-wrong")]) {
-          const plan = ask({ codexHome });
-          expect(plan.writable, codexHome).not.toContain(codexHome);
-          for (const other of [...others, "workspaces/codex/x"]) expect(visibleInBox(plan, join(data, other)), `${codexHome}: ${other}`).toBe("none");
+        for (const instanceHome of [data, join(data, "providers"), join(data, "providers", "company"), join(data, "providers", "hosted"), join(data, "providers", "antigravity"), join(data, "providers", "codex-own"), join(data, "providers", "chatgpt-plan"), account, relative(process.cwd(), join(account, "codex")), join(data, "workspaces"), join(data, "providers", "..", "workspaces"), join(data, "providers", "missing"), linked, join(linked, "codex"), join(root, "codex-wrong")]) {
+          const plan = ask({ instanceHome });
+          expect(plan.writable, instanceHome).not.toContain(instanceHome);
+          for (const other of [...others, "workspaces/codex/x"]) expect(visibleInBox(plan, join(data, other)), `${instanceHome}: ${other}`).toBe("none");
         }
       });
 
       it("changes nothing for a box that is not limited", () => {
         const { own, ask } = place("codex-open", true);
-        expect(ask({ codexHome: own, folders: undefined }).mounts).toEqual(ask({ folders: undefined }).mounts);
+        expect(ask({ instanceHome: own, folders: undefined }).mounts).toEqual(ask({ folders: undefined }).mounts);
       });
     });
 

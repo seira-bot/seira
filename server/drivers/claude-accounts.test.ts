@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ensureDirs } from "../config.ts";
+import { DATA_DIR, ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
+import * as procs from "../procs.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import { CLAUDE_ACCOUNT_ENV_KEYS, ClaudeDriver, resolveClaudeConfigDir } from "./claude.ts";
@@ -122,6 +123,29 @@ describe("Claude account configuration", () => {
         expect(call.env).toEqual({});
       }
     }));
+  });
+
+  it("names the account's folder below the data folder for the bot box, and no other folder", async () => {
+    const spawned = vi.spyOn(procs, "spawnCli");
+    const instanceId = `claude-${instances.length}`, own = join(DATA_DIR, "providers", instanceId);
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, "fixture-auth.json"), JSON.stringify({ loggedIn: true, email: "own@example.test" }));
+    const boxOf = async (provider: ProviderInstance, threadId: string) => {
+      const recorder = recordEvents(provider.adapter);
+      await provider.adapter.sendTurn({ threadId, text: "hello" });
+      await recorder.until(event => event.type === "turn.completed");
+      recorder.stop();
+      const box = spawned.mock.calls.findLast(([, , , owner]) => owner === "bot")![2].box;
+      return typeof box === "object" ? box.instanceHome : undefined;
+    };
+    try {
+      expect(await boxOf(await create(own), "account-own")).toBe(own);
+      expect(await boxOf(await create(own), "account-of-another-instance")).toBeUndefined();
+      expect(await boxOf(await create(account("chosen")), "account-chosen")).toBeUndefined();
+    } finally {
+      spawned.mockRestore();
+      await removeTempDir(own);
+    }
   });
 
   it("honors the existing environment account when configDir is absent", async () => {

@@ -31,6 +31,8 @@ export interface KeepWarmContract {
   args: readonly string[];
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /** The account's own folder below the data folder, which the turn's box also has. */
+  instanceHome?: string;
   system: string | null;
   mcpServers: Record<string, unknown> | null;
   settings: Record<string, unknown> | null;
@@ -118,8 +120,8 @@ export function parseKeepWarmResult(stdout: string, stderr: string, code: number
  * (spawnCli boxes a spawn that names `box`; with the box off the spawn is unchanged). The box is asked for by name, never
  * by owner: a fork is not the bot's engine, so nothing tracks it as one. `dir` holds the fork's private files; the deny
  * hook in it is named only inside the settings file, so the folder is put in the box, read-only. */
-export function forkSpawnOptions(contract: Pick<KeepWarmContract, "cwd">, env: NodeJS.ProcessEnv, dir: string): CliSpawnOptions {
-  return { cwd: contract.cwd, env, stdio: ["pipe", "pipe", "pipe"], engineHome: true, botWork: true, box: { ro: [dir] } };
+export function forkSpawnOptions(contract: Pick<KeepWarmContract, "cwd" | "instanceHome">, env: NodeJS.ProcessEnv, dir: string): CliSpawnOptions {
+  return { cwd: contract.cwd, env, stdio: ["pipe", "pipe", "pipe"], engineHome: true, botWork: true, box: { ro: [dir], ...(contract.instanceHome ? { instanceHome: contract.instanceHome } : {}) } };
 }
 
 /** Never throws. The credentialed MCP config, settings and prompt live in a 0700 temp dir removed at exit. */

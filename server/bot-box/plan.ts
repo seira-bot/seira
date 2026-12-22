@@ -85,9 +85,9 @@ export interface BoxRequest {
    * added), not ones Seira built. Security: none of them puts anything of the data folder in the box but the
    * bot's own folders, so an environment value naming a folder there is not made writable. */
   configured?: boolean;
-  /** The Codex home in the data folder that Seira chose for this process (codex.ts). Security: a limited box has only this
+  /** The engine folder in the data folder that Seira chose for this process's provider instance. Security: a limited box has only this
    * one of the engines' homes there, so it must never be a value read from the environment alone. */
-  codexHome?: string;
+  instanceHome?: string;
   /** A host unix socket the box dials out to, so the server can reach a port the engine listens on inside the box's own
    * network, such as a sign-in's callback. Only an isolated box has one. */
   relay?: string;
@@ -247,13 +247,20 @@ function namedInHome(home: string, dataDir: string): (name: string) => string | 
   };
 }
 
-/** One instance's Codex home below the data folder: `providers/<kind>/<sha256 of the instance>/codex`. */
-const CODEX_HOME_IN_DATA = /^providers\/(?:codex-own|chatgpt-plan)\/[0-9a-f]{64}\/codex$/;
+/** One provider instance's engine folder below the data folder, by who makes it: codex.ts, antigravity-acp.ts,
+ * claude-accounts.ts and claude-endpoints.ts, codex-endpoints.ts, managed-desktop.ts, hosted-models.ts. */
+const INSTANCE_HOMES_IN_DATA = [
+  /^providers\/(?:codex-own|chatgpt-plan)\/[0-9a-f]{64}\/codex$/,
+  /^providers\/antigravity\/[0-9a-f]{64}(?:\/cli)?$/,
+  /^providers\/(?:claude|codex-endpoint)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+  /^providers\/company\/company\.[0-9a-f]{24}\.[a-z0-9-]+\/(?:claude|codex)$/,
+  /^providers\/hosted\/(?:claude|codex)$/,
+];
 
-/** `path` when it is one instance's Codex home in the data folder and a real folder with no link on the way, else null. */
-function codexHomeInData(dataDir: string, path: string): string | null {
+/** `path` when it is one instance's engine folder in the data folder and a real folder with no link on the way, else null. */
+function instanceHomeInData(dataDir: string, path: string): string | null {
   const full = resolve(path), name = relative(dataDir, full);
-  if (!isAbsolute(path) || !CODEX_HOME_IN_DATA.test(name.split(sep).join("/"))) return null;
+  if (!isAbsolute(path) || !INSTANCE_HOMES_IN_DATA.some((shape) => shape.test(name.split(sep).join("/")))) return null;
   try {
     return statSync(full).isDirectory() && realpathSync(full) === join(realpathSync(dataDir), name) ? full : null;
   } catch { return null; }
@@ -459,14 +466,16 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
     if (limited) {
       const path = resolve(value), real = realPathOf(path);
       if (holdsHome(real) || holdsHome(path)) continue;
+      // Below the data folder a limited box has only its own folders and `instanceHome`, wherever that folder is.
+      if (under(path, dataDir) || under(real, realPathOf(dataDir))) continue;
       const inside = (base: string) => under(path, base) || under(real, realPathOf(base));
       if ((under(real, realHome) || under(path, home)) && !keptSignIns.some(inside) && !grants.some((grant) => inside(grant.path))) continue;
     }
     if (request.configured && (under(resolve(value), dataDir) || under(dataDir, resolve(value))) && !ownFolders.some((folder) => under(resolve(value), folder))) continue;
     rw(resolve(value));
   }
-  if (limited && request.codexHome && !request.configured) {
-    const home = codexHomeInData(dataDir, request.codexHome);
+  if (limited && request.instanceHome && !request.configured) {
+    const home = instanceHomeInData(dataDir, request.instanceHome);
     if (home && !writable.includes(home)) rw(home);
   }
   for (const path of request.rw ?? []) {

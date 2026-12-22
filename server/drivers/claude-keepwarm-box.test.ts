@@ -39,6 +39,7 @@ const boxedForks = (wrap: { mock: { results: Array<{ value: unknown }> } }, kind
 
 describe("a fork's spawn", () => {
   it("asks for the bot box by name, with its private folder read-only in it", () => {
+    expect(forkSpawnOptions({ cwd: "/work/t1", instanceHome: "/data/providers/claude-a" }, {}, "/tmp/x").box).toEqual({ ro: ["/tmp/x"], instanceHome: "/data/providers/claude-a" });
     const options = forkSpawnOptions({ cwd: "/work/t1" }, { PATH: "/usr/bin" }, "/tmp/seira-keepwarm-x");
     expect(options).toMatchObject({ cwd: "/work/t1", engineHome: true, botWork: true, box: { ro: ["/tmp/seira-keepwarm-x"] } });
   });

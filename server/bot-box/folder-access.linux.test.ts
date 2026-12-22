@@ -144,7 +144,7 @@ describe.skipIf(desktop.box !== "bwrap")(`only the bots limited to chosen folder
     keepChatsOutOfCodexHistory(env, "codex", dataDir, false, []);
     const codexHome = env.CODEX_HOME!;
     const script = `cat "$CODEX_HOME/auth.json"; echo refreshed > "$CODEX_HOME/auth.json"; mkdir -p "$CODEX_HOME/sessions"; ${write(join(codexHome, "sessions", "s.jsonl"))}; cat "${sibling}" "${join(dataDir, "config.json")}" 2>&1`;
-    const wrapped = box.wrap({ command: "/bin/sh", args: ["-c", script], cwd: project, conversationBot: "bot-1", threadId: "thread-1", env, codexHome })!;
+    const wrapped = box.wrap({ command: "/bin/sh", args: ["-c", script], cwd: project, conversationBot: "bot-1", threadId: "thread-1", env, instanceHome: codexHome })!;
     const out = await new Promise<string>((resolve) => {
       const child = spawn(wrapped.command, wrapped.args, { env: wrapped.env, stdio: ["ignore", "pipe", "pipe", ...wrapped.extraFds] });
       for (const fd of wrapped.extraFds) try { closeSync(fd); } catch {}
