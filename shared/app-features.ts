@@ -419,6 +419,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["aiPool", "aiPoolEasy", "aiPoolBot"],
   },
   {
+    id: "account-rotation",
+    name: "Rotate accounts (Experimental)",
+    place: "Settings → AI → Rotate accounts at the usage limit",
+    does: "At a usage limit, moves a conversation to the person's other account of the same service. Off by default. It can break the provider's terms and get accounts closed, so only the person turns it on, after a warning.",
+  },
+  {
     id: "models",
     name: "Models and usage",
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",

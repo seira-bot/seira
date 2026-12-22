@@ -98,6 +98,8 @@ export interface ConfigStatus {
   /** Tried in order after `automaticRecovery.backup`, and unused without one. Absent from older servers. */
   automaticRecoveryLaterBackups?: ModelSelection[];
   /** Different AIs that share usage: a conversation on a member may move to another member at the start of a turn. */
+  /** At a usage limit, conversations move to another account of the same service. Absent from older servers. */
+  accountRotation?: { enabled: boolean; accepted?: number };
   aiPool?: { enabled: boolean; mode: "even" | "turns" | "inOrder"; members: ModelSelection[]; levels?: number[]; floor?: number };
   /** Prompt-cache keep-warm for idle Claude threads. Absent from older servers. */
   cacheKeepWarm?: { enabled: boolean; windowMinutes: number };

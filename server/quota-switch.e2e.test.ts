@@ -165,6 +165,21 @@ it("carries the request on with the backup when the AI's provider fails before a
   });
 }, 150_000);
 
+it("moves to another account of the same AI only after the person agreed to the rotation warning", async () => {
+  await withQuotaFixture({ otherSignInOnly: true }, async ({ api, control, backupPrompts }) => {
+    await expect(api("PUT", "/api/config", { accountRotation: { enabled: true } })).rejects.toThrow("Read the account rotation warning");
+    expect((await api("GET", "/api/config")).accountRotation).toEqual({ enabled: false });
+    await api("PUT", "/api/config", { accountRotation: { enabled: true, accepted: 1 } });
+    const text = "ROTATE_THIS_REQUEST_9R";
+    const { bot, messages, state } = await meetTheLimit(api, control, text, true);
+    // Its Chief hears of the limit on that account too, so only this bot's own prompt counts.
+    await expect.poll(() => backupPrompts().map((prompt) => JSON.stringify(prompt)).filter((prompt) => prompt.includes(`workspaces/${bot.id}`) && prompt.includes(text)).length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(async () => (await messages()).findLast((message) => message.role === "bot" && message.kind === "text")?.text, { timeout: 30_000 }).toBe("hello from fake claude");
+    expect((await messages()).filter((message) => message.tool?.name === `notice: continuing on ${OTHER_SIGN_IN} after hitting the usage limit`)).toHaveLength(1);
+    expect((await state()).modelSelection.instanceId).toBe("claude");
+  });
+}, 150_000);
+
 it("never moves to another sign-in of the same AI: it says once that the bot waits, and sends nothing again", async () => {
   await withQuotaFixture({ otherSignInOnly: true }, async ({ api, control, backupPrompts }) => {
     const { bot, threadId, messages, state } = await meetTheLimit(api, control, "LEAVE_THIS_WHERE_IT_IS_7M");

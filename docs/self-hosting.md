@@ -1779,7 +1779,8 @@ picked for it. Nobody is asked.
   working folder the current one has, and one the conversation's approval level
   can move to without asking (Auto-accept edits stays on an AI that has it).
   Never another sign-in to the same subscription, which would rotate accounts
-  around the provider's limit; a pay-per-use API key on the same AI is fine.
+  around the provider's limit, unless you turned that on (see "Rotate accounts"
+  below); a pay-per-use API key on the same AI is fine.
 - **What moves.** The person's message that met the limit is sent again on that
   AI, in that conversation alone; the bot's own model and its other
   conversations stay where they are. While the limit lasts, every new turn and
@@ -1806,6 +1807,25 @@ This is on by default. Start the server with `SEIRA_QUOTA_SWITCH=0` to switch it
 off: then only the backups Automatic recovery names take over, and the
 notification says the bot waits. Any other value, or none, leaves it on. It
 has no setting in `config.json` yet.
+
+### Rotate accounts (Experimental)
+
+**This can break the provider's terms. The provider can limit or close your
+accounts.** Seira cannot prevent that or get an account back. For Claude, all
+accounts that take turns can be affected, and Anthropic can act without notice.
+Read the terms of your provider before you turn this on.
+
+Settings → AI → Rotate accounts at the usage limit (Advanced) is off by default.
+Turning it on shows this warning, and it stays off until you agree. On, a
+conversation whose account reached its usage limit moves to another signed-in
+subscription account of the same service, on the same model when that account has
+it, and only then to your backups. It goes back once the first account's limit
+has reset. A sign-out, an outage and the AI pool do not rotate accounts.
+
+In `config.json` it is `accountRotation`: `{ "enabled": true, "accepted": 1 }`.
+`accepted` is the version of the warning you agreed to; without it, nothing
+rotates. When a new version of Seira changes the warning, rotation stays off
+until you agree again. Bots cannot turn it on.
 
 ### When an engine is signed out
 

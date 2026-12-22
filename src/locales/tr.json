@@ -1894,6 +1894,7 @@
   "settings.threads.saving": "Kaydediliyor…",
   "settings.threads.error": "Konu sınırı kaydedilemedi. Lütfen tekrar deneyin.",
   "settings.recovery.title": "Otomatik kurtarma",
+  "settings.rotation.title": "Kullanım sınırında hesapları değiştir",
   "settings.recovery.enable": "Bir yedek model kullan",
   "settings.recovery.scopeHanded": "Kurmay Başkanı ve aktarılan işler dahil olmak üzere doğrudan bot konuları için geçerlidir. Kanallar dahil değildir. Yalnızca bu konu değişir; bot varsayılanları değişmeden kalır.",
   "settings.recovery.chooseEngine": "Bir sağlayıcı seçin",
