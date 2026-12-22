@@ -192,6 +192,13 @@ describe("backupNote", () => {
     expect(backupNote(main, engine("codex-stored-key", "codex", { snapshot: { state: "available", account: { method: "api-key" } } }))).toMatch(/^Another sign-in/);
   });
 
+  it("drops the note between plan accounts that take turns, never for an endpoint or a company AI", () => {
+    const plan = { access: "subscription" } as const, own = engine("codex", "codex", plan);
+    expect(backupNote(own, engine("codex-sub1", "codex", plan), true)).toBeUndefined();
+    expect(backupNote(own, engine("codex-gateway", "codex", { access: "custom" }), true)).toMatch(/^Another sign-in/);
+    expect(backupNote(own, engine("company.codex", "codex", { ...plan, managed: { organizationId: "o", organizationName: "Org" } }), true)).toMatch(/^Another sign-in/);
+  });
+
   it("keeps the same-account note and says nothing for other AIs or pay-per-use keys", () => {
     expect(backupNote(main, main)).toBe("Same account as the main AI: it shares the usage limit.");
     expect(backupNote(main, engine("claude", "claudeAgent"))).toBeUndefined();

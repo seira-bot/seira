@@ -162,7 +162,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const goTo = useMemo(() => goToItems(facts).filter(({ target }) => {
     if (!state.config?.macAppStore) return true;
     const id = target.type === "place" ? target.place.id : target.id;
-    return !id.startsWith("apps.") && !["sidebar.apps", "chat.screen", "panel.tab-computer", "apps", "backup-model", "routing", "images"].includes(id);
+    return !id.startsWith("apps.") && !["sidebar.apps", "chat.screen", "panel.tab-computer", "apps", "backup-model", "account-rotation", "routing", "images"].includes(id);
   }), [facts, locale, state.config?.macAppStore]);
   const onChat = state.activeView === "chat";
   const chatBot = onChat ? state.bots.find((candidate) => candidate.id === state.selectedId) : undefined;

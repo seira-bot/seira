@@ -15,12 +15,12 @@ const PAY_PER_USE_KEYS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_A
 
 type Engine = { instanceId: string; driverKind: string };
 
-/** Whether `to` may take over a turn `from`'s usage limit refused. Never the same engine, and never another sign-in to
- * the same subscription engine: rotating accounts to get past a provider's usage limit breaks its terms and can get the
- * accounts closed. Another engine, or a pay-per-use key on the same one, is fine. */
-export function limitBackupAllowed(from: Engine, to: Engine, toConfig?: Pick<InstanceConfig, "environment" | "access">): boolean {
+/** Whether `to` may take over a turn `from`'s usage limit refused. Never the same engine, and another sign-in to the same
+ * subscription engine only when the person agreed to it (`rotates`): rotating accounts to get past a provider's usage
+ * limit can break its terms and get the accounts closed. Another engine, or a pay-per-use key on the same one, is fine. */
+export function limitBackupAllowed(from: Engine, to: Engine, toConfig?: Pick<InstanceConfig, "environment" | "access">, rotates = false): boolean {
   if (to.instanceId === from.instanceId) return false;
-  if (!otherSignInOfSameSubscription(from, to)) return true;
+  if (rotates || !otherSignInOfSameSubscription(from, to)) return true;
   return billsEachUse(toConfig);
 }
 

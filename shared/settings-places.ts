@@ -49,6 +49,7 @@ export const SETTINGS_PLACES = [
   {"id":"all-bots-model","path":"Settings → AI → Model for all bots","words":["change model","every bot","bulk","switch provider","move all bots","set model for all","change provider"]},
   {"id":"keys","path":"Settings → AI → Other services","words":["api keys","api key","keys","key","openai","anthropic","xai","openrouter","router","base url","mistral","groq","cerebras","deepseek","opencode","composio","elevenlabs"]},
   {"id":"backup-model","path":"Settings → AI → Backup model → Automatic recovery","words":["backup model","fallback","recovery"],"advanced":true},
+  {"id":"account-rotation","path":"Settings → AI → Rotate accounts at the usage limit","words":["rotate accounts","several accounts","second account","multi account","usage limit"],"advanced":true},
   {"id":"ai-pool","path":"Settings → AI → AI pool → Share usage across AIs","words":["ai pool","share usage","usage limit","balance","spread","round robin","take turns","reserve"]},
   {"id":"limit-reached","path":"Settings → AI → When a limit is reached → Continue work after the limit resets","words":["usage limit","limit reached","limit resets","continue after limit","resume work","carry on"]},
   {"id":"routing","path":"Settings → AI → Routing and extraction","words":["decision and extraction","decision","extraction","routing","who answers","jev","typesafe","cloudflare","workers ai","system one","decision key"],"advanced":true},

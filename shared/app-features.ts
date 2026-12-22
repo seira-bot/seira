@@ -431,6 +431,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Work cut off by an AI's usage limit carries on by itself in the same chat once the limit resets, when no other AI takes over. The chat says when, with Don't continue. On by default; it asks no AI while it waits.",
   },
   {
+    id: "account-rotation",
+    name: "Rotate accounts (Experimental)",
+    place: "Settings → AI → Rotate accounts at the usage limit",
+    does: "At a usage limit, moves a conversation to the person's other account of the same service. Off by default. It can break the provider's terms and get accounts closed, so only the person turns it on, after a warning.",
+  },
+  {
     id: "models",
     name: "Models and usage",
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",

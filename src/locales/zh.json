@@ -2837,6 +2837,7 @@
   "settings.threads.saving": "正在保存…",
   "settings.threads.error": "无法保存对话上限。请再试一次。",
   "settings.recovery.title": "自动恢复",
+  "settings.rotation.title": "达到用量上限时轮换账号",
   "settings.recovery.enable": "使用备用模型",
   "settings.recovery.scopeHanded": "适用于直接机器人对话，包括 Chief 和转交出去的工作。不包含群组。只有当前对话会切换；机器人的默认设置保持不变。",
   "settings.recovery.ownBackups": "有自己备用模型的机器人（模型 → 此机器人的备用模型）会改用它们，无论这里是否开启。",

@@ -22,8 +22,8 @@ import { macAppStore, storeInstances } from "./mac-app-store.ts";
 import { newBotDefaultsSchema, type NewBotDefaults } from "./new-bot-defaults.ts";
 import { replaySettings } from "./replay-settings.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../shared/wire.ts";
-import { automaticRecoverySchema, defaultModelSelectionSchema, laterRecoveryBackupsSchema } from "./model-selection-schema.ts";
-import { aiPoolSchema, type AiPoolConfig } from "./ai-pool.ts";
+import { defaultModelSelectionSchema } from "./model-selection-schema.ts";
+import { aiSharingShape, saveAiSharing, type AiSharingConfig } from "./config-ai-sharing.ts";
 import { type InstanceConfigMap, type McpServerSpec, type ModelSelection } from "./contracts.ts";
 import { API_KEY_FLEET, DEFAULT_FLEET, OPENAI_API_INSTANCE, OPENROUTER_API_INSTANCE, CLAUDE_API_INSTANCE, PRODUCT_FLEET_ADDITIONS } from "./instance-fleets.ts";
 export { CLAUDE_API_INSTANCE, OPENAI_API_INSTANCE, OPENROUTER_API_INSTANCE, XAI_API_INSTANCE } from "./instance-fleets.ts";
@@ -309,10 +309,7 @@ const appConfigSchema = z.object({
   /** Who may sign in with an emailed code: addresses or `@domain` entries; admins get every scope, members chat only. */
   signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional(), trusted: z.array(z.string().max(320)).max(500).optional(), mailThroughSeira: z.boolean().optional() }).optional(),
   defaultModelSelection: defaultModelSelectionSchema.optional(),
-  automaticRecovery: automaticRecoverySchema.optional(),
-  /** Tried in order after `automaticRecovery.backup`; see laterRecoveryBackupsSchema. */
-  automaticRecoveryLaterBackups: laterRecoveryBackupsSchema.optional(),
-  aiPool: aiPoolSchema.optional(), continueAfterLimit: z.object({ enabled: z.boolean() }).strict().optional(),
+  ...aiSharingShape,
   cacheKeepWarm: cacheKeepWarmSchema.optional(),
   newBotDefaults: newBotDefaultsSchema.optional(),
   newBots: newBotsConfigSchema.optional(),
@@ -427,7 +424,7 @@ const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers:
   .extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), memory: memoryPatchSchema.optional(), decisions: decisionsPatchSchema.optional() }); export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
 const jsonObjectSchema = z.record(z.string(), z.json());
 
-export interface AppConfig extends HelperConfig {
+export interface AppConfig extends HelperConfig, AiSharingConfig {
   customDomain?: string;
   /** `mailThroughSeira`: off by default; while true and no own mail server is set, sign-in codes go out through Seira's mail service, which sees each address and code and keeps neither.
    * `trusted`: users (exact addresses on `members`) whose conversations on a self-hosted server run at the bot's own
@@ -435,11 +432,6 @@ export interface AppConfig extends HelperConfig {
   signIn?: { admins?: string[]; members?: string[]; trusted?: string[]; mailThroughSeira?: boolean };
   /** Preferred selection for newly created bots; existing bots keep theirs. */
   defaultModelSelection?: ModelSelection;
-  /** Off by default; before any work starts, `backup` and then each of `automaticRecoveryLaterBackups` is tried once.
-   * Later backups without a `backup` stay stored, unused. */
-  automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
-  automaticRecoveryLaterBackups?: ModelSelection[];
-  aiPool?: AiPoolConfig; /** Work a usage limit cut off carries on by itself once the limit resets. On unless false. */ continueAfterLimit?: { enabled: boolean };
   cacheKeepWarm?: { enabled: boolean; windowMinutes?: number };
   /** UI creation template. Saving it never mutates a bot or grants access. */
   newBotDefaults?: NewBotDefaults;
@@ -926,10 +918,7 @@ function saveConfigNow(
   if (checkedPatch.botMemoryGb === null) delete disk.botMemoryGb; else if (checkedPatch.botMemoryGb !== undefined) disk.botMemoryGb = checkedPatch.botMemoryGb;
   if (checkedPatch.customDomain !== undefined) disk.customDomain = checkedPatch.customDomain;
   if (checkedPatch.signIn !== undefined) disk.signIn = mergeSignInPatch(jsonObjectSchema.safeParse(disk.signIn).data ?? {}, checkedPatch.signIn);
-  // Replace the section so clearing a backup cannot revive the old selection.
-  if (checkedPatch.automaticRecovery !== undefined) disk.automaticRecovery = checkedPatch.automaticRecovery;
-  if (checkedPatch.automaticRecoveryLaterBackups !== undefined) disk.automaticRecoveryLaterBackups = checkedPatch.automaticRecoveryLaterBackups;
-  if (checkedPatch.aiPool !== undefined) disk.aiPool = checkedPatch.aiPool; if (checkedPatch.continueAfterLimit !== undefined) disk.continueAfterLimit = checkedPatch.continueAfterLimit;
+  saveAiSharing(disk, checkedPatch);
   if (checkedPatch.cacheKeepWarm !== undefined) disk.cacheKeepWarm = checkedPatch.cacheKeepWarm; if (checkedPatch.usageCaps !== undefined) disk.usageCaps = checkedPatch.usageCaps;
   if (checkedPatch.defaultModelSelection !== undefined) {
     disk.defaultModelSelection = checkedPatch.defaultModelSelection;

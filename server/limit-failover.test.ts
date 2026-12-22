@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ROTATION_WARNING, rotatesAccounts } from "../shared/limit-backup.ts";
 import { failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
 
 const claude = { instanceId: "claude", driverKind: "claudeAgent" };
@@ -16,6 +17,13 @@ describe("limitBackupAllowed", () => {
     expect(limitBackupAllowed({ instanceId: "codex", driverKind: "codex" }, { instanceId: "codex-2", driverKind: "codex" })).toBe(false);
     expect(limitBackupAllowed({ instanceId: "antigravity", driverKind: "antigravityAgent" }, { instanceId: "antigravity-2", driverKind: "antigravityAgent" })).toBe(false);
     expect(limitBackupAllowed({ instanceId: "opencodeGo", driverKind: "opencodeGo" }, { instanceId: "opencodeGo-2", driverKind: "opencodeGo" })).toBe(false);
+  });
+
+  it("allows another sign-in once the person agreed to rotate accounts, and still never the same engine", () => {
+    expect(limitBackupAllowed(claude, { instanceId: "claude-work", driverKind: "claudeAgent" }, {}, true)).toBe(true);
+    expect(limitBackupAllowed(claude, claude, {}, true)).toBe(false);
+    expect(rotatesAccounts({ enabled: true, accepted: ROTATION_WARNING })).toBe(true);
+    for (const rotation of [undefined, { enabled: true }, { enabled: true, accepted: ROTATION_WARNING - 1 }, { enabled: false, accepted: ROTATION_WARNING }]) expect(rotatesAccounts(rotation)).toBe(false);
   });
 
   it("allows another engine, or the same engine on a pay-per-use key", () => {

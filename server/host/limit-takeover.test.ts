@@ -569,6 +569,58 @@ it("sends a signed-out AI's turns only to the backups a turn its AI never starte
   expect(instance.heldAtStart(KAI, on("claude", "claude-opus-5-5"))).toEqual({ scope: "signed-out" });
 });
 
+describe("rotating accounts of one service", () => {
+  const plan = { access: "subscription" } as const, MAIN = { ...CLAUDE, ...plan };
+  const TWO = engine("claude-two", "claudeAgent", ["claude-sonnet-5", "claude-opus-5-5"], plan), THREE = engine("claude-three", "claudeAgent", ["claude-haiku-5-5"], plan);
+  const own = on("claude", "claude-opus-5-5"), engines = () => [MAIN, CODEX, TWO, THREE], chosen = () => [on("codex", "gpt-6")];
+
+  it("moves a limited conversation to the other accounts first, on the same model where they offer it", () => {
+    const { instance } = takeover({ engines, chosen, rotates: () => true });
+    for (const scope of ["engine", "model", "credits"] as const) {
+      expect(instance.backups("kai", own, scope).filter((backup) => backup.instanceId !== "claude"), scope)
+        .toEqual([own.model, "claude-haiku-5-5", "gpt-6"].map((model, at) => on(["claude-two", "claude-three", "codex"][at]!, model)));
+    }
+    expect(instance.limitBackupAllowed(CLAUDE, TWO)).toBe(true);
+  });
+
+  it("does not while it is off, nor for a sign-out, an outage or the AI pool", () => {
+    const off = takeover({ engines, chosen }).instance, rotating = takeover({ engines, chosen, rotates: () => true }).instance;
+    expect(off.backups("kai", own)).toEqual(chosen());
+    expect(off.limitBackupAllowed(CLAUDE, TWO)).toBe(false);
+    expect(rotating.backups("kai", own, "signed-out")).toEqual(chosen());
+    expect(rotating.backups("kai", own, "outage")).toEqual(chosen());
+    expect(rotating.canCarry(own, on("claude-two", "claude-opus-5-5"))).toBe(false);
+  });
+
+  it("skips an account that is limited, signed out or bills each use, and never starts from a key", () => {
+    const configs = () => ({ "claude-three": { access: "api" } }) as unknown as InstanceConfigMap;
+    const limited = takeover({ engines, chosen, configs, rotates: () => true, blockedUntil: (id) => (id === "claude-two" ? NOW + HOUR : null) }).instance;
+    expect(limited.backups("kai", own)).toEqual(chosen());
+    expect(limited.backups("kai", on("claude-three", "claude-haiku-5-5"))).toEqual(chosen());
+    const out = takeover({ engines, chosen, configs, rotates: () => true }).instance;
+    out.noteSignedOut("claude-two");
+    expect(out.backups("kai", own)).toEqual(chosen());
+  });
+});
+
+describe("rotating accounts keeps to the person's own plans", () => {
+  const plan = { access: "subscription" } as const, MAIN = { ...CLAUDE, ...plan };
+  it.each([
+    ["a custom endpoint", { access: "custom" }, undefined],
+    ["an account with a stored key", { ...plan, snapshot: { state: "available", authenticated: true, billing: "metered" } }, undefined],
+    ["an AI of the company", plan, "claude-other"],
+  ] as const)("never moves a conversation to or from %s", (_what, extra, company) => {
+    const OTHER = engine("claude-other", "claudeAgent", ["claude-opus-5-5"], extra), chosen = () => [on("codex", "gpt-6")];
+    const { instance } = takeover({ engines: () => [MAIN, CODEX, OTHER], chosen, rotates: () => true, context: { company: (id) => id === company } });
+    for (const [from, to] of [[MAIN, OTHER], [OTHER, MAIN]] as const) {
+      expect(instance.backups("kai", on(from.instanceId, "claude-opus-5-5"))).toEqual(chosen());
+      expect(instance.limitBackupAllowed(from, to)).toBe(false);
+    }
+    const asked = takeover({ engines: () => [MAIN, CODEX, OTHER], chosen: () => [on("claude-other", "claude-opus-5-5")], rotates: () => true, context: { company: (id) => id === company } });
+    expect(asked.instance.backups("kai", on("claude", "claude-opus-5-5")), "as while rotation is off").toEqual([]);
+  });
+});
+
 describe("canCarry", () => {
   it("allows another AI, and refuses another plan sign-in of the same subscription", () => {
     const otherClaude = engine("claude-two", "claudeAgent", ["claude-opus-5-5"]);

@@ -4010,6 +4010,7 @@
   "botDock.aria": "Angeheftete Bots",
   "settings.profile.awayEmails": "Mail an mich, wenn ich weg bin",
   "settings.recovery.title": "Automatische Wiederherstellung",
+  "settings.rotation.title": "Konten beim Nutzungslimit wechseln",
   "settings.runCard.show": "Ausführungskarte zeigen",
   "settings.savedSteps.title": "Computeraufgaben ohne KI wiederholen",
   "settings.section.activity": "Aktivität",
