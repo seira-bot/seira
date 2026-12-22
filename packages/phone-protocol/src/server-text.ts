@@ -43,6 +43,9 @@ export interface ServerErrorBody {
   /** The stable error code people quote and look up (`SEI-AUTH-104`), documented in docs/errors. A client shows it as
    * sent and treats a code it does not know like any other. Never translated. */
   errorCode?: string;
+  /** Random reference (`ref_7KQ2M9XD`) of the server log line that holds the full error, when `error` leaves it out. A
+   * client may show it as sent. */
+  errorRef?: string;
   /** Values for the placeholders of `errorKey`. */
   errorParams?: ServerTextParams;
 }

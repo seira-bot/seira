@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ERROR_REF_FORMAT } from "../../shared/error-ref.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Message } from "../store.ts";
@@ -88,9 +89,10 @@ describe("POST /api/threads/:threadId/messages/:messageId/reactions", () => {
     try {
       const reply = await send({ emoji: "👍" });
       expect(reply.status).toBe(409);
-      expect(reply.body).toEqual({ error: GENERIC_PUBLIC_ERROR, code: "spend_cap" });
+      expect(reply.body).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT), code: "spend_cap" });
       expect(JSON.stringify(reply.body)).not.toContain("private.json");
       expect(logged.join("\n")).toContain("private.json");
+      expect(logged.join("\n")).toContain((reply.body as { errorRef: string }).errorRef);
     } finally {
       spy.mockRestore();
     }

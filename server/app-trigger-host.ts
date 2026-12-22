@@ -16,7 +16,7 @@ import { PASS, type RouteContext, type RouteHandler } from "./routes/table.ts";
 import { listTriggers, triggerTarget } from "./trigger-tools.ts";
 import { addressFor } from "./webhook-address.ts";
 import type { WebhookManager } from "./webhooks.ts";
-import { publicErrorText } from "./public-error.ts";
+import { publicErrorBody } from "./public-error.ts";
 import { linkWorkflow, type WorkflowCopyLookup } from "./workflows/routine-link.ts";
 
 type Bot = RosterMember & {
@@ -219,7 +219,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       }
       return PASS;
     } catch (error) {
-      return json(res, status(error), { error: publicErrorText(error, "app trigger request", "The automation request could not be finished.") });
+      return json(res, status(error), publicErrorBody(error, "app trigger request", "The automation request could not be finished."));
     }
   };
 
@@ -232,7 +232,8 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       try {
         return json(res, 200, await catalog(context.from, url.searchParams.get("app") ?? undefined, url.searchParams.get("search") ?? undefined));
       } catch (error) {
-        return json(res, 200, { error: `The events could not be listed: ${publicErrorText(error, "GET internal trigger events", "the event service could not be reached.")}` });
+        const failed = publicErrorBody(error, "GET internal trigger events", "the event service could not be reached.");
+        return json(res, 200, { ...failed, error: `The events could not be listed: ${failed.error}` });
       }
     }
     const target = triggerTarget(context.from, url.searchParams.get("forBotId") ?? undefined, (id) => deps.store.bot(id));
@@ -270,7 +271,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
         tool: applied.action === "create" ? "create_trigger" : "manage_trigger", summary: applied.summary });
       return json(res, 201, applied);
     } catch (error) {
-      return json(res, status(error), { error: publicErrorText(error, "app trigger request", "The automation request could not be finished.") });
+      return json(res, status(error), publicErrorBody(error, "app trigger request", "The automation request could not be finished."));
     }
   }
 

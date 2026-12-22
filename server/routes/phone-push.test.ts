@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ERROR_REF_FORMAT } from "../../shared/error-ref.ts";
 import { json, readBody } from "../harness/http.ts";
 import { PhonePush } from "../phone-push.ts";
 import { PublicError } from "../public-error.ts";
@@ -104,7 +105,7 @@ describe("/api/push/device", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(push, "register").mockRejectedValueOnce(new Error("EACCES: permission denied, open '/Users/someone/.seira/push/devices.json'"));
     const failed = await call("PUT", "/api/push/device", { platform: "apns", token: APNS });
-    expect(failed).toEqual({ status: 500, body: { error: "Could not save the registration" } });
+    expect(failed).toEqual({ status: 500, body: { error: "Could not save the registration", errorRef: expect.stringMatching(ERROR_REF_FORMAT) } });
     expect(String(logged.mock.calls[0]?.[0])).toContain("EACCES");
     logged.mockRestore();
   });

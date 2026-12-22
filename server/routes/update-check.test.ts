@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ERROR_REF_FORMAT } from "../../shared/error-ref.ts";
 import { json, readBody } from "../harness/http.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import type { ServerUpdater } from "../server-update.ts";
@@ -54,7 +55,7 @@ describe("update check route", () => {
       const response = await fetch(`${base}/api/updates/check`);
       expect(response.status).toBe(502);
       const text = await response.text();
-      expect(JSON.parse(text)).toEqual({ error: "Could not check for updates: the update service could not be reached." });
+      expect(JSON.parse(text)).toEqual({ error: "Could not check for updates: the update service could not be reached.", errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
       expect(text).not.toContain("ECONNREFUSED");
       expect(text).not.toContain("10.1.2.3");
       expect(text).not.toContain("/srv/seira");

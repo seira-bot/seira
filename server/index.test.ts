@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { ERROR_REF_FORMAT } from "../shared/error-ref.ts";
 import { GENERIC_PUBLIC_ERROR } from "./public-error.ts";
 import {
   Aes256Gcm,
@@ -8497,7 +8498,7 @@ describe("harness HTTP API", () => {
       const response = await pending;
       const body = await response.json();
       expect({ status: response.status, body }).toEqual({
-        status, body: status === 200 ? { result: { isError: true, content: [{ type: "text", text: message }] } } : { error: message },
+        status, body: status === 200 ? { result: { isError: true, content: [{ type: "text", text: message }] } } : { error: message, ...(mode === "disk" ? { errorRef: expect.stringMatching(ERROR_REF_FORMAT) } : {}) },
       });
     } finally {
       writeFileSync(gate + ".release", "");

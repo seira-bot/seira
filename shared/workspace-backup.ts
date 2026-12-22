@@ -55,6 +55,8 @@ export interface WorkspaceMoveInStatus {
   total: number | null;
   /** Set only for `failed`. */
   error?: string;
+  /** Set with `error` when the full error is only in the server log: the reference of its line. */
+  errorRef?: string;
 }
 
 export type WorkspaceBackupClientState = Record<string, string>;

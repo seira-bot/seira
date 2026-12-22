@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { PackageFormatError } from "../../shared/package-format.ts";
+import { ERROR_REF_FORMAT } from "../../shared/error-ref.ts";
 import { GENERIC_PUBLIC_ERROR, inheritingPublicDecision, withheld } from "../public-error.ts";
 import { ShareError } from "../share.ts";
 import { GithubTemplateError } from "../share-github.ts";
@@ -21,7 +22,7 @@ describe("the words of a share refusal", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const outside = withheld(new ShareError("could not read /srv/data/private.json", 400));
-      expect(refusal(outside)).toEqual({ status: 400, error: GENERIC_PUBLIC_ERROR });
+      expect(refusal(outside)).toEqual({ status: 400, error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
       expect(String(logged.mock.calls[0]![0])).toContain("private.json");
     } finally { logged.mockRestore(); }
   });
@@ -31,7 +32,7 @@ describe("the words of a share refusal", () => {
     try {
       const outside = withheld(new TeamExportError("could not read /srv/data/private.json"));
       const wrapped = inheritingPublicDecision(outside, new ShareError(outside.message, outside.status));
-      expect(refusal(wrapped)).toEqual({ status: 400, error: GENERIC_PUBLIC_ERROR });
+      expect(refusal(wrapped)).toEqual({ status: 400, error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
       const own = new TeamExportError("This department has no bots.");
       expect(refusal(inheritingPublicDecision(own, new ShareError(own.message, own.status)))).toEqual({ status: 400, error: "This department has no bots." });
     } finally { logged.mockRestore(); }

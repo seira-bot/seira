@@ -2,7 +2,7 @@ import { BOT_HELD_CODE, BOT_PAUSED_CODE } from "../shared/bot-limit.ts";
 import type { ServerErrorBody } from "../shared/server-text.ts";
 import { isFailedSave } from "./atomic.ts";
 import { hostFaultOf } from "./host-fault.ts";
-import { publicErrorText } from "./public-error.ts";
+import { publicErrorBody } from "./public-error.ts";
 import { userErrorFields } from "./user-errors.ts";
 
 const CLIENT_CODES: ReadonlySet<string> = new Set([
@@ -42,11 +42,11 @@ export interface RequestFailure {
   body: ServerErrorBody;
 }
 
-/** The reply to a request whose handler threw. Its text stays generic for an internal error (`publicErrorText`); the
+/** The reply to a request whose handler threw. Its text stays generic for an internal error (`publicErrorBody`); the
  * code names only a cause listed here, never a path or the error's own words. */
 export function requestFailure(error: unknown, where: string): RequestFailure {
   const status = (error as { status?: number } | null)?.status ?? 500;
   const own = (error as { code?: unknown } | null)?.code;
   const code = typeof own === "string" && CLIENT_CODES.has(own) ? own : saveFailureCode(error);
-  return { status, body: { error: publicErrorText(error, where), ...(code ? { code } : {}), ...userErrorFields(error) } };
+  return { status, body: { ...publicErrorBody(error, where), ...(code ? { code } : {}), ...userErrorFields(error) } };
 }

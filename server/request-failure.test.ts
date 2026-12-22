@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ERROR_REF_FORMAT } from "../shared/error-ref.ts";
 
 // Spied, not replaced: only the call a test makes fail fails, every other call reaches the real filesystem.
 vi.mock("node:fs", { spy: true });
@@ -11,7 +12,7 @@ const fs = await import("node:fs");
 const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
 const { DATA_DIR } = await import("./config.ts");
 const { json, readBody } = await import("./harness/http.ts");
-const { GENERIC_PUBLIC_ERROR } = await import("./public-error.ts");
+const { GENERIC_PUBLIC_ERROR, PublicError } = await import("./public-error.ts");
 const { RegistrySaveError } = await import("./registry-save.ts");
 const { requestFailure } = await import("./request-failure.ts");
 const { createBotCreateRoutes } = await import("./routes/bots-create.ts");
@@ -122,9 +123,11 @@ describe("a request whose save fails on the file system", () => {
     const target = failBotsSave(errno);
     const reply = await createBot();
     expect(reply.status).toBe(500);
-    expect(JSON.parse(reply.text)).toEqual({ error: GENERIC_PUBLIC_ERROR, code });
+    expect(JSON.parse(reply.text)).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT), code });
     for (const leak of [DATA_DIR, target, "bots.json", errno, "rename"]) expect(reply.text).not.toContain(leak);
-    expect(String(logged.mock.calls.flat().join("\n"))).toContain(errno);
+    const lines = String(logged.mock.calls.flat().join("\n"));
+    expect(lines).toContain(errno);
+    expect(lines).toContain(`failed (${JSON.parse(reply.text).errorRef}): `);
     expect(store.bots).toHaveLength(bots);
   });
 
@@ -136,7 +139,7 @@ describe("a request whose save fails on the file system", () => {
     const reply = await createBot();
     expect(opened()).not.toBe("");
     expect({ status: reply.status, body: JSON.parse(reply.text) }).toEqual({
-      status: 500, body: { error: GENERIC_PUBLIC_ERROR, code: "data_dir_not_writable" },
+      status: 500, body: { error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT), code: "data_dir_not_writable" },
     });
     for (const leak of [DATA_DIR, opened(), "bots.json", errno]) expect(reply.text).not.toContain(leak);
     expect(store.bots).toHaveLength(bots);
@@ -163,7 +166,7 @@ describe("a request whose save fails on the file system", () => {
       const { send } = await botServer([read]);
       vi.spyOn(console, "error").mockImplementation(() => {});
       const reply = await send("/api/read");
-      expect({ status: reply.status, body: JSON.parse(reply.text) }).toEqual({ status: 500, body: { error: GENERIC_PUBLIC_ERROR } });
+      expect({ status: reply.status, body: JSON.parse(reply.text) }).toEqual({ status: 500, body: { error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) } });
       expect(reply.text).not.toContain(dir);
     } finally {
       fs.chmodSync(file, 0o600);
@@ -176,7 +179,7 @@ describe("a request whose save fails on the file system", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     failBotsSave("EIO");
     const reply = await createBot();
-    expect({ status: reply.status, body: JSON.parse(reply.text) }).toEqual({ status: 500, body: { error: GENERIC_PUBLIC_ERROR } });
+    expect({ status: reply.status, body: JSON.parse(reply.text) }).toEqual({ status: 500, body: { error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) } });
   });
 });
 
@@ -186,7 +189,7 @@ describe("requestFailure", () => {
   it("finds the file-system error under a registry save that wraps it", () => {
     quiet();
     const wrapped = new RegistrySaveError("the bot", "bots.json", fsError("ENOSPC", "write", "/srv/data/bots.json.tmp"));
-    expect(requestFailure(wrapped, "PATCH request")).toEqual({ status: 500, body: { error: GENERIC_PUBLIC_ERROR, code: "disk_full" } });
+    expect(requestFailure(wrapped, "PATCH request")).toEqual({ status: 500, body: { error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT), code: "disk_full" } });
   });
 
   it("does not name a cause for an error that only carries the same code", () => {
@@ -195,23 +198,29 @@ describe("requestFailure", () => {
     const spawned = fsError("EACCES", "spawn /usr/local/bin/tool", "/usr/local/bin/tool");
     const signal = fsError("EPERM", "kill", "");
     for (const error of [notFs, spawned, signal, { code: "EROFS", syscall: "open" }]) {
-      expect(requestFailure(error, "POST request").body).toEqual({ error: GENERIC_PUBLIC_ERROR });
+      expect(requestFailure(error, "POST request").body).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
     }
   });
 
   it("names a refused open or copy only when a save threw it, and a full disk from either", () => {
     quiet();
     for (const error of [fsError("EACCES", "open", "/srv/data/a.png"), fsError("EPERM", "copyfile", "/srv/data/a.png")]) {
-      expect(requestFailure(error, "GET request").body).toEqual({ error: GENERIC_PUBLIC_ERROR });
+      expect(requestFailure(error, "GET request").body).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
     }
     for (const error of [fsError("ENOSPC", "open", "/srv/data/a.json"), fsError("EDQUOT", "copyfile", "/srv/data/a.json")]) {
-      expect(requestFailure(error, "POST request").body).toEqual({ error: GENERIC_PUBLIC_ERROR, code: "disk_full" });
+      expect(requestFailure(error, "POST request").body).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT), code: "disk_full" });
     }
+  });
+
+  it("gives a public error no reference and logs nothing", () => {
+    const logged = quiet();
+    expect(requestFailure(new PublicError("name is required"), "POST request")).toEqual({ status: 400, body: { error: "name is required" } });
+    expect(logged).not.toHaveBeenCalled();
   });
 
   it("keeps the status and the code an error already chose", () => {
     quiet();
     const busy = Object.assign(new Error("busy", { cause: fsError("ENOSPC", "write", "/srv/data/x") }), { status: 409, code: "guarded_busy" });
-    expect(requestFailure(busy, "POST request")).toEqual({ status: 409, body: { error: GENERIC_PUBLIC_ERROR, code: "guarded_busy" } });
+    expect(requestFailure(busy, "POST request")).toEqual({ status: 409, body: { error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT), code: "guarded_busy" } });
   });
 });

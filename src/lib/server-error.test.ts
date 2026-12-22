@@ -67,6 +67,22 @@ describe("a refusal the server names by key", () => {
     expect(serverErrorText({ error: "boom (SEI-AUTH-101)", errorCode: "SEI-AUTH-101" }, "boom (SEI-AUTH-101)")).toBe("boom (SEI-AUTH-101)");
   });
 
+  it("puts a well-formed log reference after the sentence and its code, and nothing else the server sends there", () => {
+    expect(serverErrorText({ error: "boom", errorRef: "ref_7KQ2M9XD" }, "boom")).toBe("boom (ref_7KQ2M9XD)");
+    expect(serverErrorText({ error: "boom", errorCode: "SEI-SYS-501", errorRef: "ref_7KQ2M9XD" }, "boom")).toBe("boom (SEI-SYS-501) (ref_7KQ2M9XD)");
+    setLocale("pt-br");
+    expect(serverErrorText({ error: WRONG, errorKey: "serverError.pair.codeWrong", errorRef: "ref_7KQ2M9XD" }, WRONG)).toBe(`${ptBr["serverError.pair.codeWrong"]} (ref_7KQ2M9XD)`);
+    for (const errorRef of ["see https://example.com", "ref_7KQ2M9X", "ref_7KQ2M9XDA", "ref_7kq2m9xd", "ref_7KQ2M9XI", "ref_7KQ2M9XD and more", 7]) {
+      expect(serverErrorText({ error: "boom", errorRef }, "boom")).toBe("boom");
+    }
+    expect(serverErrorText({ errorRef: "ref_7KQ2M9XD" }, "boom (ref_7KQ2M9XD)")).toBe("boom (ref_7KQ2M9XD)");
+  });
+
+  it("reaches the message of a failed api() call", async () => {
+    vi.stubGlobal("fetch", respond(500, { error: "boom", errorRef: "ref_7KQ2M9XD" }));
+    await expect(api("/api/example")).rejects.toMatchObject({ message: "boom (ref_7KQ2M9XD)", status: 500 });
+  });
+
   it("stays English without a key, with a key outside serverError., or with a param missing", () => {
     setLocale("pt-br");
     expect(serverErrorText({ error: "boom" }, "boom")).toBe("boom");

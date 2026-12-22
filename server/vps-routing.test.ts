@@ -20,6 +20,7 @@ import { CONTROL_BUSY, CONTROL_REFUSAL_PLAIN, controlRefusal, createControlClien
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import type { RoutineSchedule } from "../shared/routines.ts";
 import { workerPort } from "./testing/worker-port.ts";
+import { ERROR_REF_FORMAT } from "../shared/error-ref.ts";
 import { GENERIC_PUBLIC_ERROR } from "./public-error.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -385,6 +386,7 @@ posixOnly("VPS turn routing e2e (fake ACP fleet + fake docker over SSH)", () => 
       const failure = await api("POST", `${path}/screenshot`, {});
       expect(failure.status).toBe(500);
       expect(failure.body.error).toBe(GENERIC_PUBLIC_ERROR);
+      expect(failure.body.errorRef).toMatch(ERROR_REF_FORMAT);
       rmSync(failed, { force: true });
       expect((await api("POST", `${path}/screenshot`, {})).status).toBe(200);
     } finally {

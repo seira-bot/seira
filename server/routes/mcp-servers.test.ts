@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { ERROR_REF_FORMAT } from "../../shared/error-ref.ts";
 import { ONE_BOT_MCP_REFUSAL, WAPILOT_MCP_URL } from "../../shared/one-bot-mcp.ts";
 import { createServer, request as httpRequest, type RequestOptions, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -390,11 +391,14 @@ describe("an app that serves one bot only", () => {
       expect((await post("/api/mcp/servers", { name: "docs", type: "http", url: "http://127.0.0.1:9/mcp", headers: {} })).status).toBe(201);
       const refused = await post("/api/mcp/servers/docs/sign-in", {});
       expect(refused.status).toBe(502);
-      expect(await refused.json()).toEqual({ error: "Sign-in could not start. Try again later." });
-      expect(logged.mock.calls.map(([line]) => String(line)).join("\n")).toMatch(/mcp sign-in start failed: .*ECONNREFUSED/);
+      const body = await refused.json() as { errorRef: string };
+      expect(body).toEqual({ error: "Sign-in could not start. Try again later.", errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
+      const line = logged.mock.calls.map(([text]) => String(text)).find((text) => text.includes("mcp sign-in start failed"));
+      expect(line).toContain(`mcp sign-in start failed (${body.errorRef}): `);
+      expect(line).toContain("ECONNREFUSED");
       const throughCloudflare = await fetch(`${base}/api/mcp/servers/docs/sign-in`, { method: "POST", headers: { "content-type": "application/json", "cf-ray": "0000000000000000-AAA" }, body: "{}" });
       expect(throughCloudflare.status).toBe(500);
-      expect(await throughCloudflare.json()).toEqual({ error: "Sign-in could not start. Try again later." });
+      expect(await throughCloudflare.json()).toEqual({ error: "Sign-in could not start. Try again later.", errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
     } finally {
       start.mockRestore();
       logged.mockRestore();

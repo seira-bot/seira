@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ERROR_REF_FORMAT } from "../shared/error-ref.ts";
 import type { WorkspaceMoveInStatus } from "../shared/workspace-backup.ts";
 import { resolveRequestAuth } from "./request-auth.ts";
 import { SessionRegistry } from "./sessions.ts";
@@ -257,8 +258,10 @@ describe("the route", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const fresh = await workspace("new", { pullMoveIn: async () => { throw new Error("EACCES /private/path"); } });
     const { body } = await fresh.call("POST", "move-in", request("http://127.0.0.1:9"));
-    expect((await fresh.settled(body.id)).error).toBe("The backup could not be moved in. Try again.");
+    const status = await fresh.settled(body.id);
+    expect(status).toMatchObject({ state: "failed", error: "The backup could not be moved in. Try again.", errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
     expect(logged).toHaveBeenCalledOnce();
+    expect(String(logged.mock.calls[0]![0])).toContain(`failed (${status.errorRef}): `);
   });
 
   it("checks the address and every field before any request", async () => {

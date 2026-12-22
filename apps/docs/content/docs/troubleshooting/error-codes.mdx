@@ -23,6 +23,10 @@ When a turn fails because of its engine or AI provider, the chat shows a code su
 A code that starts with 5 is a fault in Seira. Open an issue with the code, the Seira version and what you did just
 before it. Leave out keys, passwords and the contents of your chats.
 
+Some messages end with a reference such as `ref_7KQ2M9XD`. The full error is then only in the server log. Send the
+reference to the server's admin, who finds the line with `journalctl --user -u seira | grep ref_7KQ2M9XD`, or with
+`grep ref_…` on the place where the server's output is kept.
+
 ## AUTH: Sign-in, pairing codes, email codes, passkeys and sessions
 
 ### SEI-AUTH-101

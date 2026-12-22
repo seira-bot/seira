@@ -1,7 +1,7 @@
 import { redactSecretsInText } from "../../shared/redact.ts";
 import type { RunReviewSettings } from "../../shared/usage-flags.ts";
 import type { PriceList } from "../prices.ts";
-import { isPublicError, publicErrorText } from "../public-error.ts";
+import { isPublicError, publicErrorBody } from "../public-error.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SpendState } from "../spend.ts";
 import type { UsageCapView } from "../host/usage-cap-gate.ts";
@@ -117,7 +117,7 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
           if (causes === true) builtIn!.enable();
           else if (causes === false) builtIn!.disable();
         } catch (error) {
-          return json(res, isPublicError(error) ? 503 : 500, { error: publicErrorText(error, "change run reviews", "Run reviews could not be changed.") });
+          return json(res, isPublicError(error) ? 503 : 500, publicErrorBody(error, "change run reviews", "Run reviews could not be changed."));
         }
         if (!deps.review.set({ ...(on !== undefined ? { on } : {}), ...(writer !== undefined ? { writer } : {}), ...(causes !== undefined ? { causes } : {}) })) return json(res, 500, { ok: false });
       }

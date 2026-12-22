@@ -14,7 +14,7 @@ import { BACKUP_OFFER, CLEANUP_ID_LIMIT, createServerUpdater, SERVER_UPDATE_DIR,
 import { createUpdateChecker, installKind, updateChannel, type UpdateCheck } from "../update-check.ts";
 import { createUpdateHoldNotice } from "../update-hold-notice.ts";
 import { PASS, type RouteHandler } from "./table.ts";
-import { publicErrorText } from "../public-error.ts";
+import { publicErrorBody } from "../public-error.ts";
 
 export interface UpdateCheckRouteDeps {
   check(): Promise<UpdateCheck>;
@@ -51,7 +51,8 @@ export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandle
     try {
       return json(res, 200, await deps.check());
     } catch (error) {
-      return json(res, 502, { error: `Could not check for updates: ${publicErrorText(error, "GET update check", "the update service could not be reached.")}` });
+      const failed = publicErrorBody(error, "GET update check", "the update service could not be reached.");
+      return json(res, 502, { ...failed, error: `Could not check for updates: ${failed.error}` });
     }
   };
 }

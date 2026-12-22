@@ -5,7 +5,7 @@ import type { WorkflowStarts } from "../host/workflow-starts.ts";
 import { WORKFLOW_ROUTINE_REFUSAL, type WorkflowRoutineEdits } from "../host/workflow-routine-edits.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Routine, RoutineManager } from "../routines.ts";
-import { isPublicError, publicErrorText } from "../public-error.ts";
+import { isPublicError, publicErrorBody } from "../public-error.ts";
 import { workflowCopy } from "../workflows/routine-link.ts";
 import { problemBody, validateWorkflowInput } from "../workflows/validate.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -179,7 +179,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
         } else if (kind !== "routine") await starts.linkEvent(kind, id, created.id);
       } catch (error) {
         host.remove(created.id);
-        return json(res, 409, { error: publicErrorText(error, "turn an automation into steps", "This could not be turned into steps.") });
+        return json(res, 409, publicErrorBody(error, "turn an automation into steps", "This could not be turned into steps."));
       }
       return json(res, 201, { workflow: host.get(created.id) ?? created, start: starts.list(created.id).find((start) => start.kind === kind && start.id === id) ?? null });
     }
@@ -209,7 +209,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
       } catch (error) {
         deps.routineEdits.edit(auth, linked, () => starts.restoreRoutines(before));
         await starts.restoreEvents(before);
-        return json(res, 409, { error: publicErrorText(error, "switch an automation", "This could not be switched.") });
+        return json(res, 409, publicErrorBody(error, "switch an automation", "This could not be switched."));
       }
       return json(res, 200, { starts: starts.list(workflow.id) });
     }
@@ -292,7 +292,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
         const started = host.runAgainFromEvent(old.runId, stepId!, origin.id, workflow, firstBot);
         return started ? json(res, 201, { run: started }) : json(res, 409, { error: "The automation can't run now." });
       } catch (error) {
-        return json(res, 409, { error: publicErrorText(error, "run an automation again", "The run could not start.") });
+        return json(res, 409, publicErrorBody(error, "run an automation again", "The run could not start."));
       }
     }
     const routine = deps.routines()?.listRoutines().find((candidate) => candidate.id === old.routineId);
@@ -316,7 +316,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
         const status = (error as unknown as { status?: unknown }).status;
         return json(res, typeof status === "number" ? status : 409, { error: error.message });
       }
-      return json(res, 500, { error: publicErrorText(error, "POST workflow step run again", "The run could not start.") });
+      return json(res, 500, publicErrorBody(error, "POST workflow step run again", "The run could not start."));
     }
   };
 }

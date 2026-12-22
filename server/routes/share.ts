@@ -19,7 +19,7 @@ import { zipFolder } from "../share-zip.ts";
 import type { BotRecord, GroupRecord } from "../store.ts";
 import { parseTeamManifest } from "../team-manifest.ts";
 import { PASS, type RouteHandler } from "./table.ts";
-import { publicErrorText, withheld } from "../public-error.ts";
+import { publicErrorBody, withheld } from "../public-error.ts";
 
 export interface ShareRouteDeps {
   host: ShareHost;
@@ -58,10 +58,10 @@ export interface ImportReaders {
 const NO_LIBRARY = "A team's own templates are on a Team Cloud.";
 
 /** Words for an untrusted folder's refusal: the format's own fixed sentence, else the text policy of every HTTP reply
- * (`publicErrorText`): an error that is withheld gives the generic text, and its detail goes to the server log. */
-export function refusal(error: unknown): { status: number; error: string } | null {
+ * (`publicErrorBody`): an error that is withheld gives the generic text, and its detail goes to the server log. */
+export function refusal(error: unknown): { status: number; error: string; errorRef?: string } | null {
   if (error instanceof ShareError || error instanceof GithubTemplateError || error instanceof PackageImportError) {
-    return { status: error.status, error: publicErrorText(error, "share request") };
+    return { status: error.status, ...publicErrorBody(error, "share request") };
   }
   if (error instanceof PackageFormatError) return { status: error.code === "too_large" ? 413 : 400, error: error.message };
   return null;
@@ -179,7 +179,8 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
   const answer = (res: ServerResponse, json: typeof sendJson, error: unknown) => {
     const known = refusal(error);
     if (!known) throw error;
-    return json(res, known.status, { error: known.error });
+    const { status, ...body } = known;
+    return json(res, status, body);
   };
   const mayOpen = (auth: RequestAuth, id: string) => {
     const record = host.record(id);
@@ -409,7 +410,8 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
     } catch (error) {
       const known = refusal(error);
       if (!known) throw error;
-      return reply(known.status, known.error);
+      const { status, ...body } = known;
+      return ctx.json(ctx.res, status, body);
     }
   };
 }

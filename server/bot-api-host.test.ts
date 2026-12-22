@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ERROR_REF_FORMAT } from "../shared/error-ref.ts";
 import { BotApiManager } from "./bot-api.ts";
 import { BOT_API_DEFAULT_WAIT_MS, MACHINE_MINTER, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import { PublicError } from "./public-error.ts";
@@ -366,8 +367,9 @@ describe("the Bot API door on the webhook receiver", () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     const failed = await send();
     expect(failed.status).toBe(500);
-    expect(await failed.json()).toEqual({ error: "Try again soon" });
-    expect(quiet.mock.calls.flat().join(" ")).toMatch(/Bot API request claim/);
+    const body = await failed.json() as { errorRef: string };
+    expect(body).toEqual({ error: "Try again soon", errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
+    expect(quiet.mock.calls.flat().join(" ")).toContain(`Bot API request claim failed (${body.errorRef}): `);
     quiet.mockRestore();
   });
 

@@ -45,6 +45,20 @@ or warns. When a chat's turn fails because of its engine or AI provider, the fai
 A code whose number starts with 5 is a fault in Seira. Open an issue with the code, the Seira version, and what you
 did just before it. Leave out keys, passwords and the contents of your chats.
 
+## Finding the log line of a failed request
+
+When the message only says that the server could not finish, the full error is in the server log. The reply then
+carries a random reference in the `errorRef` field, and the app shows it after the message, for example
+`(ref_7KQ2M9XD)`. The log line `[http] … failed (ref_7KQ2M9XD)` has the same reference. Search the server log for it:
+
+```sh
+journalctl --user -u seira | grep ref_7KQ2M9XD
+```
+
+If the server does not run as a systemd user service, use `grep ref_…` on the place where you keep its output. The
+reference holds nothing about the person or the request. The log line can name files and addresses of your server,
+so read it before you share it.
+
 ## Adding a code
 
 Every `serverError.*` key in `server/user-errors.ts` has a code in `ERROR_CODE_BY_KEY` in `shared/error-codes.ts`,

@@ -1,7 +1,8 @@
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it, vi } from "vitest";
+import { ERROR_REF_FORMAT } from "../shared/error-ref.ts";
 import { placeConfirmed, placeLostAs, PLACE_LOST_MESSAGE } from "./place-lost.ts";
-import { GENERIC_PUBLIC_ERROR, isPublicError, PublicError, publicErrorMessage, publicErrorText, PUBLIC_ERROR_MARK, inheritingPublicDecision, upstreamFailure, withheld } from "./public-error.ts";
+import { GENERIC_PUBLIC_ERROR, isPublicError, PublicError, publicErrorMessage, publicErrorBody, PUBLIC_ERROR_MARK, inheritingPublicDecision, upstreamFailure, withheld } from "./public-error.ts";
 import { userErrorThrown } from "./user-errors.ts";
 import { WebhookRequestError } from "./webhook-requests.ts";
 
@@ -19,18 +20,19 @@ describe("publicErrorMessage", () => {
   });
 });
 
-describe("publicErrorText", () => {
+describe("publicErrorBody", () => {
   it("gives the generic text for an unknown error, and logs the full error with secrets removed", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const internal = new Error("ENOENT: no such file /home/ada/.seira/config.json, token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789");
-      const text = publicErrorText(internal, "GET /api/example");
+      const { error: text, errorRef } = publicErrorBody(internal, "GET /api/example");
       expect(text).toBe(GENERIC_PUBLIC_ERROR);
       expect(text).not.toContain("ENOENT");
       expect(text).not.toContain("/home/ada");
       expect(logged).toHaveBeenCalledTimes(1);
       const line = String(logged.mock.calls[0]![0]);
-      expect(line).toContain("GET /api/example");
+      expect(errorRef).toMatch(ERROR_REF_FORMAT);
+      expect(line.startsWith(`[http] GET /api/example failed (${errorRef}): `)).toBe(true);
       expect(line).toContain("ENOENT");
       expect(line).not.toContain("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789");
     } finally { logged.mockRestore(); }
@@ -39,8 +41,8 @@ describe("publicErrorText", () => {
   it("gives the fallback for a value that is not an Error, and for a 5xx status", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(publicErrorText("/srv/private/path.ts:12", "x", "Not run.")).toBe("Not run.");
-      expect(publicErrorText(Object.assign(new Error("upstream said: internal host db-7"), { status: 502 }), "x")).toBe(GENERIC_PUBLIC_ERROR);
+      expect(publicErrorBody("/srv/private/path.ts:12", "x", "Not run.")).toEqual({ error: "Not run.", errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
+      expect(publicErrorBody(Object.assign(new Error("upstream said: internal host db-7"), { status: 502 }), "x")).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
     } finally { logged.mockRestore(); }
   });
 
@@ -52,21 +54,32 @@ describe("publicErrorText", () => {
       expect(caught).toBeInstanceOf(WebhookRequestError);
       expect((caught as WebhookRequestError).status).toBe(409);
       expect(isPublicError(caught)).toBe(true);
-      expect(publicErrorText(caught, "x")).toBe(PLACE_LOST_MESSAGE);
+      expect(publicErrorBody(caught, "x")).toEqual({ error: PLACE_LOST_MESSAGE });
       expect(logged).not.toHaveBeenCalled();
     } finally { logged.mockRestore(); }
   });
 
+  it("makes a new reference for each failure, from Crockford base32 only", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const same = new Error("boom");
+      const refs = Array.from({ length: 200 }, () => publicErrorBody(same, "x").errorRef!);
+      for (const ref of refs) expect(ref).toMatch(/^ref_[0-9A-HJKMNP-TV-Z]{8}$/);
+      expect(new Set(refs).size).toBe(refs.length);
+      expect(logged.mock.calls.map(([line]) => /\((ref_\w+)\)/.exec(String(line))?.[1])).toEqual(refs);
+    } finally { logged.mockRestore(); }
+  });
+
   it("keeps the message of a PublicError and of a language-pack error", () => {
-    expect(publicErrorText(new PublicError("name is required"), "x")).toBe("name is required");
-    expect(publicErrorText(userErrorThrown("serverError.email.invalid"), "x")).toBe("enter a valid email address");
+    expect(publicErrorBody(new PublicError("name is required"), "x")).toEqual({ error: "name is required" });
+    expect(publicErrorBody(userErrorThrown("serverError.email.invalid"), "x")).toEqual({ error: "enter a valid email address" });
   });
 
   it("fails closed: a status, a code or an error key on a plain Error does not make it public", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(publicErrorText(Object.assign(new Error("unknown instance /srv/x"), { status: 404 }), "x")).toBe(GENERIC_PUBLIC_ERROR);
-      expect(publicErrorText(Object.assign(new Error("db-7 refused"), { errorKey: "serverError.example" }), "x")).toBe(GENERIC_PUBLIC_ERROR);
+      expect(publicErrorBody(Object.assign(new Error("unknown instance /srv/x"), { status: 404 }), "x")).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
+      expect(publicErrorBody(Object.assign(new Error("db-7 refused"), { errorKey: "serverError.example" }), "x")).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
       expect(isPublicError(Object.assign(new Error("x"), { status: 400 }))).toBe(false);
     } finally { logged.mockRestore(); }
   });
@@ -80,7 +93,7 @@ describe("marked classes and withheld errors", () => {
 
   it("keeps the message of a class that sets the public mark, whatever its status", () => {
     expect(isPublicError(new ExampleRefusal("This name is taken."))).toBe(true);
-    expect(publicErrorText(new ExampleRefusal("This name is taken."), "x")).toBe("This name is taken.");
+    expect(publicErrorBody(new ExampleRefusal("This name is taken."), "x")).toEqual({ error: "This name is taken." });
   });
 
   it("gives the generic text, and logs, for an error that took back its public mark", () => {
@@ -88,7 +101,7 @@ describe("marked classes and withheld errors", () => {
     try {
       const outside = withheld(new ExampleRefusal("remote said: host db-7 refused"));
       expect(isPublicError(outside)).toBe(false);
-      expect(publicErrorText(outside, "x")).toBe(GENERIC_PUBLIC_ERROR);
+      expect(publicErrorBody(outside, "x")).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
       expect(String(logged.mock.calls[0]![0])).toContain("db-7");
     } finally { logged.mockRestore(); }
   });
@@ -96,7 +109,7 @@ describe("marked classes and withheld errors", () => {
   it("gives the fallback for a value that is not an Error, even when it has a mark", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(publicErrorText({ [PUBLIC_ERROR_MARK]: true, message: "/srv/private" }, "x", "Not run.")).toBe("Not run.");
+      expect(publicErrorBody({ [PUBLIC_ERROR_MARK]: true, message: "/srv/private" }, "x", "Not run.")).toEqual({ error: "Not run.", errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
     } finally { logged.mockRestore(); }
   });
 
@@ -105,7 +118,7 @@ describe("marked classes and withheld errors", () => {
     try {
       const outside = withheld(new PublicError("remote said: host db-7 refused", 502));
       expect(isPublicError(outside)).toBe(false);
-      expect(publicErrorText(outside, "x")).toBe(GENERIC_PUBLIC_ERROR);
+      expect(publicErrorBody(outside, "x")).toEqual({ error: GENERIC_PUBLIC_ERROR, errorRef: expect.stringMatching(ERROR_REF_FORMAT) });
       expect(outside.status).toBe(502);
       expect(String(logged.mock.calls[0]![0])).toContain("db-7");
     } finally { logged.mockRestore(); }
@@ -125,18 +138,26 @@ describe("marked classes and withheld errors", () => {
 
 describe("upstreamFailure", () => {
   const request = (headers: Record<string, string>) => ({ headers }) as unknown as IncomingMessage;
-  const text = publicErrorText(new PublicError("auth.example refused the sign-in."), "test");
+  const body = publicErrorBody(new PublicError("auth.example refused the sign-in."), "test");
 
   it("answers 502 to a request that did not come through Cloudflare", () => {
-    expect(upstreamFailure(request({}), text)).toEqual({ status: 502, body: { error: "auth.example refused the sign-in." } });
+    expect(upstreamFailure(request({}), body)).toEqual({ status: 502, body: { error: "auth.example refused the sign-in." } });
   });
 
   it("answers 500 through Cloudflare, so its page does not replace the error text", () => {
-    expect(upstreamFailure(request({ "cf-ray": "0000000000000000-AAA" }), text)).toEqual({ status: 500, body: { error: "auth.example refused the sign-in." } });
+    expect(upstreamFailure(request({ "cf-ray": "0000000000000000-AAA" }), body)).toEqual({ status: 500, body: { error: "auth.example refused the sign-in." } });
   });
 
-  it("takes only text that publicErrorText chose", () => {
+  it("keeps the reference of an internal error", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const internal = publicErrorBody(new Error("connect ECONNREFUSED"), "test", "Not reached.");
+      expect(upstreamFailure(request({}), internal).body).toEqual({ error: "Not reached.", errorRef: internal.errorRef });
+    } finally { logged.mockRestore(); }
+  });
+
+  it("takes only text that publicErrorBody chose", () => {
     // @ts-expect-error a plain string can hold the words of an internal error
-    expect(upstreamFailure(request({}), "connect ECONNREFUSED 10.0.0.7:8443").status).toBe(502);
+    expect(upstreamFailure(request({}), { error: "connect ECONNREFUSED 10.0.0.7:8443" }).status).toBe(502);
   });
 });

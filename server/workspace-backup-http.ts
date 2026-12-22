@@ -21,7 +21,7 @@ import { checkMoveInUrl, moveInSourceOrigin, MoveInAddressError } from "./worksp
 import { pullMoveInBackup, type MoveInSource } from "./workspace-backup-move-in.ts";
 import type { WorkspaceMoveInStatus } from "../shared/workspace-backup.ts";
 import { userErrorFields } from "./user-errors.ts";
-import { PublicError, publicErrorText } from "./public-error.ts";
+import { PublicError, publicErrorBody, type PublicErrorBody } from "./public-error.ts";
 
 const PREFIX = "/api/workspace-backup";
 const MAX_UPLOAD_BYTES = MAX_WORKSPACE_BACKUP_UPLOAD_BYTES;
@@ -45,7 +45,7 @@ type Artifact = {
   /** `uploading` and `pulling` only: the announced size and the bytes stored. */
   total?: number; received?: number;
   /** A file that comes from the old server. `error` is set when the pull failed and its file is gone. */
-  pull?: { stop: AbortController; done: Promise<void>; error?: string };
+  pull?: { stop: AbortController; done: Promise<void>; failed?: PublicErrorBody };
 };
 /** The status shows only how many bots stayed behind. The folder paths stay in the private receipt. */
 function leftBehindCount(value: unknown): { bots: number } | null {
@@ -167,7 +167,7 @@ export function createWorkspaceBackupRoutes(options: {
     }
   }
   /** A failed pull keeps only its reason, so it takes no place. */
-  const placesTaken = () => [...artifacts.values()].filter((artifact) => artifact.pull?.error === undefined).length;
+  const placesTaken = () => [...artifacts.values()].filter((artifact) => artifact.pull?.failed === undefined).length;
   function scheduleExpiry() {
     clearTimeout(expiryTimer);
     let next = leftovers.at(-1)?.expires ?? Infinity;
@@ -249,7 +249,7 @@ export function createWorkspaceBackupRoutes(options: {
       } catch (error) {
         removeUpload(file);
         artifact.path = undefined;
-        artifact.pull!.error = publicErrorText(error, "workspace backup move-in", "The backup could not be moved in. Try again.");
+        artifact.pull!.failed = publicErrorBody(error, "workspace backup move-in", "The backup could not be moved in. Try again.");
       } finally {
         clearTimeout(deadline);
         unwatch?.();
@@ -355,10 +355,10 @@ export function createWorkspaceBackupRoutes(options: {
         if (method === "GET" && incoming[1]) {
           const artifact = moveIn(incoming[1], auth);
           const status: WorkspaceMoveInStatus = {
-            state: artifact.pull!.error !== undefined ? "failed" : artifact.kind === "upload" ? "ready" : "pulling",
+            state: artifact.pull!.failed ? "failed" : artifact.kind === "upload" ? "ready" : "pulling",
             received: artifact.received ?? 0,
             total: artifact.total ?? null,
-            ...(artifact.pull!.error !== undefined ? { error: artifact.pull!.error } : {}),
+            ...artifact.pull!.failed,
           };
           json(res, 200, status);
           return true;
