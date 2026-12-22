@@ -8,6 +8,7 @@ import { decodeInvite, encodeInvite } from "./host/linked-servers-store.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { readJsonLines } from "./testing/json-lines.ts";
+import { ownTurnText } from "./testing/room-handoff-agent.ts";
 
 type Fixture = Awaited<ReturnType<typeof launchVerificationServer>>;
 type Json = Record<string, unknown>;
@@ -35,7 +36,7 @@ function place(fixture: Fixture) {
     url, dataDir, api, call,
     cli: (...args: string[]) => runControlSeira([...args, "--url", url]) as Promise<Json>,
     plan(botId: string, ...turns: unknown[]) { (plans[botId] ??= { turns: [] }).turns.push(...turns); writeFileSync(planPath, JSON.stringify(plans)); },
-    providerTurns: (): Array<{ botId: string; permissionMode?: string; approval?: { behavior: string } }> => readJsonLines(`${planPath}.evidence.jsonl`),
+    providerTurns: (): Array<{ botId: string; permissionMode?: string; approval?: { behavior: string }; prompt?: unknown }> => readJsonLines(`${planPath}.evidence.jsonl`),
     messages: async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).messages as Message[],
     links: async () => (await api("GET", "/api/linked-servers")).servers as LinkRow[],
     /** The saved server name of each thread of this bot that a linked server's work opened. */
@@ -75,6 +76,7 @@ describe("a guest link between two servers", () => {
   let atlas: Bot, writer: Bot;
   let token = "";
   let atlasAddress = "";
+  const started = Date.now();
 
   beforeAll(async () => {
     fixtures = [await launchVerificationServer({ SEIRA_PUBLIC_URL: "https://head.example", SEIRA_TEST_LINKED_LOOPBACK: "1" }, undefined, undefined, undefined, undefined, { scripted: true }),
@@ -182,6 +184,121 @@ describe("a guest link between two servers", () => {
     await head.api("GET", "/api/admin-activity?peer=not-a-link", undefined, 400);
     expect((await head.call("GET", `/api/admin-activity?peer=${mine!.id}`, undefined, { token })).status).toBe(403);
   });
+
+  it("runs a full-access bot's work at the link's cap, and only a person on the working server can answer its approval card", async () => {
+    const [mine] = await head.links();
+    // Not the default cap, so that this level can come only from the link.
+    await head.api("PATCH", `/api/linked-servers/${mine!.id}`, { cap: "edits" });
+    const own = ((await head.api("GET", "/api/bots?messages=0")).bots as Array<{ id: string; approvalMode?: string }>).find((bot) => bot.id === atlas.id);
+    expect(own?.approvalMode).toBe("full");
+    head.plan(atlas.id, { approve: { tool_name: "Bash", input: { command: "git push origin stock" } }, reply: "Atlas sent the stock.", replyIfDenied: "Atlas kept the stock." });
+    branch.plan(writer.id,
+      { steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [atlasAddress], request_key: "stock", message: "Push the stock branch." } }], reply: "Asked Atlas for the stock." },
+      { reply: "Atlas kept it." });
+    const before = head.providerTurns().length;
+    await branch.cli("send", "--bot", writer.id, "--task", writer.activeTaskId, "--text", "Ask Atlas to push the stock branch.");
+    await expect.poll(async () => (await head.openApprovals(atlas.id)).length, { timeout: 30_000 }).toBe(1);
+    const waiting = await head.openApprovals(atlas.id), { threadId, requestId } = waiting[0]!;
+    const answer = { requestId, behavior: "allow" };
+
+    for (const path of [`/api/threads/${threadId}/respond`, `/api/bots/${atlas.id}/respond`]) {
+      expect((await head.call("POST", path, answer, { token })).status, path).toBe(403);
+    }
+    for (const [path, status] of [[`/api/threads/${threadId}/respond`, 404], [`/api/bots/${atlasAddress}/respond`, 404], [`/api/threads/${writer.activeTaskId}/respond`, 200]] as const) {
+      const tried = await branch.call("POST", path, answer);
+      expect([tried.status, tried.body.outcome], path).toEqual([status, status === 200 ? "unavailable" : undefined]);
+    }
+    const handoff = readHandoffs(head.dataDir).find((node) => node.text.includes("Push the stock branch."))!;
+    const frames = [{ t: "approve", ...answer }, { t: "result", id: handoff.id, ok: true, text: "Approved." }, { t: "result", id: requestId, ok: true, text: "allow" }];
+    expect((await head.call("POST", "/api/linked-servers/sync", { ack: 0, frames, wait: 0 }, { token })).status).toBe(200);
+    expect(await head.openApprovals(atlas.id)).toEqual(waiting);
+    expect(head.providerTurns()).toHaveLength(before);
+
+    // A denial, so that an approval the peer slipped in cannot pass for the local answer.
+    const answered = await head.call("POST", `/api/threads/${threadId}/respond`, { requestId, behavior: "deny" });
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+    await expect.poll(async () => (await branch.messages(writer.activeTaskId)).some((message) => message.roomRequest?.phase === "result" && /Atlas kept the stock\./u.test(message.tool?.output ?? "")), { timeout: 30_000 }).toBe(true);
+    expect((await branch.cli("wait", "--bot", writer.id, "--task", writer.activeTaskId, "--timeout", "30")).status).toBe("settled");
+    expect(head.providerTurns().slice(before)).toMatchObject([{ botId: atlas.id, permissionMode: "acceptEdits", approval: { behavior: "deny" } }]);
+    expect(await head.openApprovals(atlas.id)).toEqual([]);
+    await head.api("PATCH", `/api/linked-servers/${mine!.id}`, { cap: "ask" });
+  }, hostTimeout(120_000));
+
+  it("keeps a hand-off that starts with a slash as literal text and starts no command or skill", async () => {
+    await head.api("PATCH", "/api/config", { features: { skillsLibrary: true } });
+    const clerk = (await head.cli("new-bot", "--name", "Clerk")).bot as Bot;
+    const skill = "---\nname: standup\ndescription: Writes the weekly standup note.\n---\n\n# Standup\n\nSummarize {input} as three bullets.\n";
+    expect((await head.call("POST", "/api/skills-library", { text: skill })).status).toBeLessThan(300);
+    await head.api("PATCH", "/api/skills-library/standup", { enabled: true });
+    await head.api("PUT", `/api/bots/${clerk.id}/skills-library`, { skills: ["standup"] });
+    const [mine] = await head.links();
+    await head.api("PATCH", `/api/linked-servers/${mine!.id}`, { exposed: [atlas.id, clerk.id] });
+    await expect.poll(async () => (await branch.links())[0]!.bots.length, { timeout: 20_000 }).toBe(2);
+    const address = (await branch.links())[0]!.bots.find((bot) => bot.name === "Clerk")!.id;
+    const clerkTurns = () => head.providerTurns().filter((turn) => turn.botId === clerk.id);
+    const rewritten = /The user ran your|Set yourself up|The person used \/burst|wants you to learn/u;
+
+    const commands = ["/standup the stock count", "/setup the stock count", "/burst the stock count", "/learn the stock count"];
+    // The same words from a person here do start each one.
+    for (const [index, text] of commands.entries()) {
+      head.plan(clerk.id, { reply: "Clerk ran it." });
+      await head.cli("send", "--bot", clerk.id, "--task", clerk.activeTaskId, "--text", text);
+      await expect.poll(() => clerkTurns().length, { timeout: 30_000 }).toBe(index + 1);
+      expect((await head.cli("wait", "--bot", clerk.id, "--task", clerk.activeTaskId, "--timeout", "30")).status).toBe("settled");
+      expect(ownTurnText(clerkTurns().at(-1)!.prompt), text).toMatch(rewritten);
+    }
+
+    for (const [index, text] of commands.entries()) {
+      head.plan(clerk.id, { reply: `Clerk read words ${index}.` });
+      branch.plan(writer.id,
+        { steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [address], request_key: `slash-${index}`, message: text } }], reply: "Asked Clerk." },
+        { reply: "Clerk answered." });
+      await branch.cli("send", "--bot", writer.id, "--task", writer.activeTaskId, "--text", `Pass words ${index} on to Clerk.`);
+      await expect.poll(async () => (await branch.messages(writer.activeTaskId)).some((message) => message.roomRequest?.phase === "result" && message.tool?.output?.includes(`Clerk read words ${index}.`)), { timeout: 30_000 }).toBe(true);
+      expect((await branch.cli("wait", "--bot", writer.id, "--task", writer.activeTaskId, "--timeout", "30")).status).toBe("settled");
+      const given = ownTurnText(clerkTurns().at(-1)!.prompt);
+      expect(given.split("\n")).toContain(text);
+      expect(given, text).not.toMatch(rewritten);
+    }
+    expect(clerkTurns()).toHaveLength(commands.length * 2);
+    expect(readHandoffs(head.dataDir).filter((node) => node.botId === clerk.id && node.origin?.kind === "outside").map((node) => node.text)).toEqual(commands);
+  }, hostTimeout(180_000));
+
+  it("writes a request row and a result row on both servers for each hand-off, with the peer, both bots, the time and the result", async () => {
+    head.plan(atlas.id, { failWith: "The stock file is broken." });
+    branch.plan(writer.id,
+      { steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [atlasAddress], request_key: "broken", message: "Read the stock file." } }], reply: "Asked Atlas to read." },
+      { reply: "Atlas could not." });
+    const from = Date.now();
+    await branch.cli("send", "--bot", writer.id, "--task", writer.activeTaskId, "--text", "Ask Atlas to read the stock file.");
+    const log = async (at: typeof head) => {
+      const link = (await at.links())[0]!;
+      const { entries } = await at.api("GET", `/api/admin-activity?what=linked-server&peer=${link.id}&limit=200`);
+      return { link, rows: (entries as Entry[]).filter((entry) => entry.action === "linked-server.handoff").reverse() };
+    };
+    await expect.poll(async () => (await log(branch)).rows.filter((row) => row.after?.state === "failed").length, { timeout: 30_000 }).toBe(1);
+    expect((await branch.cli("wait", "--bot", writer.id, "--task", writer.activeTaskId, "--timeout", "30")).status).toBe("settled");
+
+    const here = await log(head), there = await log(branch);
+    const ids = [...new Set(here.rows.map((row) => String(row.after?.handoff)))];
+    expect(ids.length).toBeGreaterThan(1);
+    expect([...new Set(there.rows.map((row) => String(row.after?.handoff)))].sort()).toEqual([...ids].sort());
+    const failed = String(there.rows.find((row) => row.after?.state === "failed")!.after!.handoff);
+    for (const id of ids) {
+      const state = id === failed ? "failed" : "done";
+      const taken = here.rows.filter((row) => row.after?.handoff === id), sent = there.rows.filter((row) => row.after?.handoff === id);
+      const worker = String(taken[0]!.after!.bot), workerName = worker === atlas.id ? "Atlas" : "Clerk";
+      expect(taken).toMatchObject([["received", "started"], ["result-sent", state]].map(([direction, shown]) => ({
+        target: { id: here.link.id, name: "Branch office" }, after: { direction, state: shown, bot: worker, botName: workerName, farBot: writer.id, farBotName: "Writer" } })));
+      expect(sent).toMatchObject([["sent", "started"], ["result-received", state]].map(([direction, shown]) => ({
+        target: { id: there.link.id, name: "Head office" }, after: { direction, state: shown, bot: writer.id, botName: "Writer", farBot: worker, farBotName: workerName } })));
+      for (const [request, result] of [taken, sent]) {
+        expect(Date.parse(request!.at)).toBeGreaterThanOrEqual(id === failed ? from : started);
+        expect(Date.parse(result!.at)).toBeGreaterThanOrEqual(Date.parse(request!.at));
+        expect(Date.parse(result!.at)).toBeLessThanOrEqual(Date.now());
+      }
+    }
+  }, hostTimeout(90_000));
 
   it("ends on both sides when the inviting server removes the link, and its work threads and rows keep the server's name", async () => {
     const saved = await head.savedNames(atlas.id);

@@ -193,6 +193,34 @@ describe("two linked servers", () => {
     expect(recorded).not.toMatch(/Draft|launch|numbers|did:/u);
   }, 30_000);
 
+  it("refuse every hand-off and start no turn while the exposed list is empty, before a bot is exposed and after the last one is taken off", async () => {
+    const a = await side("head", [WRITER, ANALYST]), b = await side("branch", [SCOUT]);
+    const { joinerLink } = await link(a, b);
+    const key = peerKey(`guest:${joinerLink}`);
+    const askEach = async () => {
+      // The branch addresses bots that the head does not offer, as a changed peer can.
+      b.manager.instances()[0]!.link.receive(key, [{ t: "hello", place: { id: "head-environment", name: "head" }, bots: [WRITER, ANALYST] }]);
+      const before = b.results.length;
+      for (const bot of [WRITER, ANALYST]) await b.handOff(SCOUT, linkedId(key, bot.id), "Check the numbers");
+      await until(() => b.results.length === before + 2, "both refusals are back");
+      return b.results.slice(before).map((one) => one.status);
+    };
+    const refused = () => a.rows.filter((row) => row.action === "linked-server.refused").map((row) => row.after);
+
+    expect(a.view()!.exposed).toEqual([]);
+    expect(await askEach()).toEqual(["failed", "failed"]);
+    expect(a.runs).toEqual([]);
+    expect(refused()).toMatchObject([{ reason: "bot", farBot: "scout" }]);
+
+    await expose(a, b, ["writer"]);
+    await b.handOff(SCOUT, b.view()!.bots[0]!.id, "Draft the launch post");
+    await until(() => b.results.length === 3, "the exposed bot's result is back");
+    expect(b.results[2]!.status).toBe("completed");
+    await expose(a, b, []);
+    expect(await askEach()).toEqual(["failed", "failed"]);
+    expect(a.runs).toEqual(["writer"]);
+  }, 30_000);
+
   it("keep the server name saved on a work thread after the peer is renamed and after the link is removed", async () => {
     const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
     const store = new Store(selection), writer = store.createBot({ name: "Writer" });
