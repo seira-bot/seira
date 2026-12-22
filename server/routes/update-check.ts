@@ -1,6 +1,7 @@
 // GET /api/updates/check: whether a newer version exists, and how this install is updated. Read-only, so client sessions may ask.
 // GET and POST /api/updates/server: the Update server button, for an admin's session only (server/server-update.ts).
 import type { IncomingMessage } from "node:http";
+import { join } from "node:path";
 import { z } from "zod";
 
 import { SERVER_REQUEST_ID } from "../../shared/server-restart.ts";
@@ -11,6 +12,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { ServerLifecycle } from "../server-lifecycle.ts";
 import { BACKUP_OFFER, CLEANUP_ID_LIMIT, createServerUpdater, SERVER_UPDATE_DIR, SERVER_UPDATE_DIR_ENV, SERVICE_UPDATE_DIR, type ServerUpdater } from "../server-update.ts";
 import { createUpdateChecker, installKind, updateChannel, type UpdateCheck } from "../update-check.ts";
+import { createUpdateHoldNotice } from "../update-hold-notice.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { publicErrorText } from "../public-error.ts";
 
@@ -65,12 +67,15 @@ export function updateRouteDeps(where: {
   dataDir: string;
   activeTurns(): number;
   actor(auth: RequestAuth, req: IncomingMessage): AdminActor;
-  lifecycle: Pick<ServerLifecycle, "hold" | "exclusive">;
-}): UpdateCheckRouteDeps & { server: ServerUpdater } {
+  lifecycle: Pick<ServerLifecycle, "hold" | "exclusive"> & Partial<Pick<ServerLifecycle, "recoveryHold">>;
+  /** Tells the admins that an update has held bot turns for a long time. */
+  tellHeld(): void;
+}): UpdateCheckRouteDeps & { server: ServerUpdater; turnRefused(): void } {
   const install = installKind({ ...where, serverRoot: SERVER_ROOT });
   const channel = updateChannel();
   const check = createUpdateChecker({ current: serverVersion(), install, channel });
   const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim() || (install === "docker" ? SERVER_UPDATE_DIR : install === "npm" ? SERVICE_UPDATE_DIR : undefined);
   const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: channel === "stable", service: Boolean(process.env.INVOCATION_ID?.trim()), lifecycle: where.lifecycle });
-  return { check, server, actor: where.actor };
+  const turnRefused = createUpdateHoldNotice({ file: join(where.dataDir, "update-hold-notice.json"), holding: server.holding, tell: where.tellHeld });
+  return { check, server, actor: where.actor, turnRefused };
 }

@@ -11,7 +11,7 @@ export type ServerUpdateMode = "button" | "command" | "held" | "none";
 
 /** How the last request went. `requested`: written, not yet taken by the host. `not-started`: the host never took it.
  * `uncertain`: the host took it, and no report of this request came back; new bot turns stay held until a report that carries its id arrives or an admin closes it.
- * `unconfirmed`: an admin closed an uncertain update; it is not a success. */
+ * `unconfirmed`: an uncertain update was closed, by an admin or once the host said that nothing runs; it is not a success. */
 export type ServerUpdateOutcome =
   | "requested"
   | "running"
@@ -62,6 +62,8 @@ export interface ServerUpdateRun extends ServerUpdateStorage {
   target?: string;
   /** For `unsafe`: the folder that failed, as "PATH user:group mode". */
   detail?: string;
+  /** For `unconfirmed`: no admin closed it. The server did, once the host said that nothing runs. */
+  unreported?: true;
   /** When it was asked for (ms since the epoch). */
   at: number;
   /** The asker's name for the request, as POST sent it. */

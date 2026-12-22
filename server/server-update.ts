@@ -34,6 +34,11 @@ const SHOWN_FOR_MS = 60 * 60_000;
 const REFRESH_MS = 30_000;
 /** How long a probe may wait for its answer; after it the owner close writes a new probe. */
 const PROBE_LIMIT_MS = 2 * 60_000;
+/** How long an update stays uncertain before this server, which runs the version it asked for, asks the runner whether
+ * anything runs now. Only an idle answer then ends the update: the time alone never does. */
+export const CONFIRM_AFTER_MS = 30 * 60_000;
+/** The gap between those questions while the runner gives no idle answer. */
+export const CONFIRM_GAP_MS = 10 * 60_000;
 const REQUEST_ACTION = "update.server";
 const DONE_ACTION = "update.server-done";
 const FAILED_ACTION = "update.server-failed";
@@ -67,7 +72,8 @@ const END_PROOFS = ["host", "rejected", "withdrawn", "unsent", "owner"] as const
  * operation id of this request; `rejected`, the runner wrote a receipt for this id that says it did not start it;
  * `withdrawn`, this server took its request file back before the host took it; `unsent`, an end that older versions wrote
  * for a request file that was never written (never written now); `owner`, an admin closed an update whose outcome stayed
- * uncertain, and the host said it is idle. A time limit, a missing request file, a failed write or a restart of the host
+ * uncertain, and the host said it is idle. `host` with the outcome `unconfirmed`: nothing runs on the host now, and no
+ * report says how this update ended. A time limit, a missing request file, a failed write or a restart of the host
  * never ends a request: it leaves it uncertain, and the hold stays. */
 export interface UpdateEnd extends ServerUpdateStorage {
   at: number;
@@ -88,6 +94,8 @@ export interface PendingUpdate {
   baseline: number;
   from: string;
   id?: string;
+  /** The version this server's own check offered when it was asked. */
+  target?: string;
   actor?: AdminActor;
   cleanupRequested?: true;
   /** When this server first found its request file gone: the host took it then or before. */
@@ -272,6 +280,7 @@ function pendingFrom(text: string): PendingUpdate | null {
     at: raw.at, baseline: raw.baseline, from: raw.from,
     ...(raw.cleanupRequested === true ? { cleanupRequested: true as const } : {}),
     ...(typeof raw.id === "string" ? { id: raw.id } : {}),
+    ...(typeof raw.target === "string" ? { target: raw.target } : {}),
     ...(raw.actor && typeof raw.actor === "object" ? { actor: raw.actor } : {}),
     ...(typeof raw.takenAt === "number" ? { takenAt: raw.takenAt } : {}),
     ...(raw.uncertain && typeof raw.uncertain === "object" && typeof (raw.uncertain as { at?: unknown }).at === "number" ? { uncertain: { at: (raw.uncertain as { at: number }).at } } : {}),
@@ -309,9 +318,17 @@ function outcomeOf(result: HostResult | undefined, from: string, version: string
 /** The run limit of the host's runner; the longer one when the runner does not say which it is. */
 export const runLimitOf = (runner: HostRunner | null): number => (runner?.layout === "service" ? RUN_LIMIT_MS.service : RUN_LIMIT_MS.docker);
 
+/** A record that an owner close made for a run the host still reported as running, with no request of this server: only
+ * such a record has the time of its run and no id. Its baseline is that run. */
+const ofHostRun = (pending: PendingUpdate): boolean => !pending.id && pending.takenAt !== undefined;
+
+/** The name of an update in the activity log: the id of its request, or the host's run when it has none. */
+const activityId = (pending: PendingUpdate): string => pending.id ?? `host-run-${pending.baseline}-${Math.floor((pending.takenAt ?? pending.at) / 1000)}`;
+
 /** Whether a report is of this request's run. A request saved with no id, which no report can name, has one proof: a run
- * after its baseline. */
-const reportsOn = (pending: PendingUpdate, last: HostRun): boolean => (pending.id ? last.op === pending.id : last.run > pending.baseline);
+ * after its baseline. A record of a host run also ends on the report of that run itself. */
+const reportsOn = (pending: PendingUpdate, last: HostRun): boolean =>
+  pending.id ? last.op === pending.id : last.run > pending.baseline || (ofHostRun(pending) && last.run === pending.baseline);
 
 /** How a request ended, or null while it is open. Only a terminal report of this request's run ends it as the host's
  * outcome: a report of another run, an older one, or one without an id is ignored. `waiting`: its request file is still
@@ -319,6 +336,8 @@ const reportsOn = (pending: PendingUpdate, last: HostRun): boolean => (pending.i
 export function endOf(pending: PendingUpdate, last: HostRun | null, waiting: boolean, version: string, receipt: HostReceipt | null = null): Omit<UpdateEnd, "at"> | null {
   if (pending.id && receipt && receipt.op === pending.id && receipt.state === "rejected") return { by: "rejected", to: version, outcome: "not-changed", reason: "refused" };
   if (waiting || !last || last.state !== "done" || !reportsOn(pending, last)) return null;
+  // A later run says that the host is free again, not how the run of this record ended.
+  if (ofHostRun(pending) && last.run !== pending.baseline) return { by: "host", to: version, outcome: "unconfirmed" };
   return {
     by: "host", to: version, ...(last.version ? { target: last.version } : {}), ...(last.detail ? { detail: last.detail } : {}),
     ...outcomeOf(last.result, pending.from, version),
@@ -349,6 +368,7 @@ export function runOf(pending: PendingUpdate | null, waiting: boolean, now: numb
     ...base, outcome: end.outcome, ...(end.reason ? { reason: end.reason } : {}), ...(end.to ? { to: end.to } : {}),
     ...storageResult(end),
     ...(end.target ? { target: end.target } : {}), ...(end.detail ? { detail: end.detail } : {}),
+    ...(end.outcome === "unconfirmed" && end.by !== "owner" ? { unreported: true as const } : {}),
   };
 }
 
@@ -451,6 +471,8 @@ export interface ServerUpdater {
   updating(): Promise<boolean>;
   /** The same answer, for new bot turns, which wait while it is true. It never throws: a state that can't be read holds turns. */
   handoff(): boolean;
+  /** The update that holds new bot turns now, and since when. Null when none does, or when the state can't be read. */
+  holding(): { id: string; since: number } | null;
 }
 
 /** Whether a file, or a link, is there. Throws when that can't be told. */
@@ -507,6 +529,10 @@ export function createServerUpdater(options: {
     category: "config" as const, action, target: { kind: "server", id: pending.id, name: `${pending.from} → ${to ?? "?"}` }, actor: pending.actor,
     ...(pending.cleanupRequested ? { after: { cleanupRequested: true, ...after } } : after ? { after } : {}),
   });
+  const unconfirmedRow = (pending: PendingUpdate, actor: AdminActor, after: Record<string, unknown>) => ({
+    category: "config" as const, action: UNCONFIRMED_ACTION, target: { kind: "server", id: activityId(pending), name: `${pending.from} → ?` }, actor,
+    after: { outcome: "unconfirmed", ...(pending.id ? {} : { hostRun: pending.baseline }), ...after },
+  });
   const save = (pending: PendingUpdate): PendingUpdate => {
     writePending(options.dataDir, pending);
     return pending;
@@ -553,6 +579,9 @@ export function createServerUpdater(options: {
     }
     const end = pending.ended;
     try {
+      if (ofHostRun(pending) && end.outcome === "unconfirmed" && !adminActionRecordedStrictly(options.dataDir, activityId(pending), [UNCONFIRMED_ACTION])) {
+        await recordAdminAction(options.dataDir, unconfirmedRow(pending, pending.actor ?? { kind: "loopback" }, { ended: end.by }));
+      }
       if (pending.id && pending.actor) {
         const owned = { ...pending, id: pending.id, actor: pending.actor };
         const to = end.target ?? end.to;
@@ -587,13 +616,14 @@ export function createServerUpdater(options: {
   function watch(): void {
     if (timer) return;
     timer = setInterval(() => {
-      void recordEnd().then((ok) => {
+      void recordEnd().then(async (ok) => {
+        if (ok && reachedTarget(readPending(options.dataDir))) await lifecycle.exclusive(confirmIdle);
         const pending = readPending(options.dataDir);
         if (ok && (!pending || (pending.ended && pending.recorded)) && timer) {
           clearInterval(timer);
           timer = null;
         }
-      });
+      }).catch(() => {});
     }, REFRESH_MS);
     timer.unref?.();
   }
@@ -629,7 +659,8 @@ export function createServerUpdater(options: {
     if (last?.state !== "running") return null;
     if (now() - last.at <= runLimitOf(readHostFacts(options.dir).runner)) return { stale: false, at: last.at, run: last.run };
     const closed = readPendingStrictly(options.dataDir)?.ended;
-    return closed?.by === "owner" && closed.at > last.at ? null : { stale: true, at: last.at, run: last.run };
+    // Every unconfirmed end has a proof, from after it began, that the host is idle.
+    return closed?.outcome === "unconfirmed" && closed.at > last.at ? null : { stale: true, at: last.at, run: last.run };
   }
 
   /** A request of this server that is open, or whose end is not in the activity log yet. */
@@ -651,6 +682,17 @@ export function createServerUpdater(options: {
       return unsettled(readPendingStrictly(options.dataDir)) || hostRunning() !== null;
     } catch {
       return true;
+    }
+  }
+
+  function holding(): { id: string; since: number } | null {
+    try {
+      const pending = readPendingStrictly(options.dataDir);
+      if (pending && unsettled(pending)) return { id: activityId(pending), since: ofHostRun(pending) ? pending.takenAt! : pending.at };
+      const running = hostRunning();
+      return running ? { id: activityId({ at: running.at, baseline: running.run, from: options.version }), since: running.at } : null;
+    } catch {
+      return null;
     }
   }
 
@@ -692,6 +734,7 @@ export function createServerUpdater(options: {
     const { last } = facts;
     const pending: PendingUpdate & { id: string; actor: AdminActor } = {
       at: now(), baseline: last?.run ?? 0, from: options.version, id: body.id ?? randomUUID(), actor,
+      ...(current.latest ? { target: current.latest } : {}),
       ...(cleanup ? { cleanupRequested: true } : {}),
     };
     try {
@@ -739,6 +782,61 @@ export function createServerUpdater(options: {
     return receipt !== null && receipt.kind === "probe" && receipt.state === "idle" && receipt.op === probe.id && receipt.at >= Math.floor(probe.at / 1000) * 1000;
   }
 
+  /** Asks the runner whether anything runs now. The old probe, if it is still unclaimed, is taken back first; then a new
+   * one goes out through the same hand-off. Null when the request slot is not free. */
+  function sendProbe(pending: PendingUpdate, slot: string): PendingUpdate | null {
+    if (pending.probe && present(slot)) withdrawRequest(slot, pending.probe.id);
+    if (present(slot)) return null;
+    const probe = { id: randomUUID(), at: now() };
+    const asked = save({ ...pending, probe });
+    writeFileSync(slot, `${probe.id}\nprobe\n`, { mode: 0o600, flag: "wx" });
+    return asked;
+  }
+
+  /** Ends an update as unconfirmed, after an idle answer to `probe`. The activity row goes first: without it the close
+   * fails and the hold stays. Null when it is closed. */
+  async function closeUnconfirmed(pending: PendingUpdate, probe: { id: string; at: number }, close: { by: "owner" | "host"; actor: AdminActor }): Promise<"unrecorded" | "unwritable" | null> {
+    try {
+      const idle = readHostReceiptStrictly(options.dir);
+      if (!adminActionRecordedStrictly(options.dataDir, activityId(pending), [UNCONFIRMED_ACTION])) {
+        await recordAdminAction(options.dataDir, unconfirmedRow(pending, close.actor, {
+          ended: close.by, probe: probe.id,
+          idle: { at: idle?.at, ...(idle?.last ? { last: idle.last } : {}), ...(idle?.outcome ? { outcome: idle.outcome } : {}) },
+        }));
+      }
+    } catch {
+      return "unrecorded";
+    }
+    try {
+      const closed: PendingUpdate = { ...pending };
+      delete closed.probe;
+      save({ ...closed, ended: { at: now(), by: close.by, outcome: "unconfirmed", ...(close.by === "owner" ? { resolver: close.actor } : { to: options.version }) } });
+      return null;
+    } catch {
+      return "unwritable";
+    }
+  }
+
+  /** An update that stayed uncertain for CONFIRM_AFTER_MS while this server runs the version it asked for. */
+  const reachedTarget = (pending: PendingUpdate | null): pending is PendingUpdate & { id: string; actor: AdminActor } =>
+    Boolean(pending && !pending.ended && pending.id && pending.actor && pending.uncertain && now() - pending.uncertain.at > CONFIRM_AFTER_MS
+      && pending.target === options.version && pending.from !== options.version);
+
+  /** Ends such an update as unconfirmed, on the same proof as an owner close: an idle answer to this server's own probe.
+   * While an update runs the runner gives none, so the hold stays; the question goes out again after CONFIRM_GAP_MS. */
+  async function confirmIdle(): Promise<void> {
+    if ((await lifecycle.recoveryHold?.()) != null) return;
+    const pending = readPendingStrictly(options.dataDir);
+    if (!requestFile || !reachedTarget(pending) || !readHostFacts(options.dir).runner?.probe) return;
+    const last = readHostRunStrictly(options.dir);
+    // A run that began after the question may have begun after the answer too.
+    const newer = pending.probe && last?.state === "running" && last.at >= Math.floor(pending.probe.at / 1000) * 1000;
+    const age = pending.probe ? now() - pending.probe.at : Infinity;
+    if (pending.probe && !newer && age < PROBE_LIMIT_MS && probeAnswered(pending.probe)) {
+      if ((await closeUnconfirmed(pending, pending.probe, { by: "host", actor: pending.actor })) === null) await recordEnd();
+    } else if (age >= CONFIRM_GAP_MS) sendProbe(pending, requestFile);
+  }
+
   /** An admin closes an update whose outcome stayed uncertain. It is recorded as unconfirmed, never as a success. It needs a
    * live answer: this server asks the runner, with a probe request through the same hand-off, whether anything runs now,
    * and closes only on an "idle" answer to its own probe, written after the probe. No answer, an old runner, or a runner
@@ -764,7 +862,7 @@ export function createServerUpdater(options: {
         return { status: 500, body: { error: "The last update could not be written to the activity log. Try again in a moment.", code: "unrecorded", status: await status() } };
       }
       try {
-        pending = save({ at: now(), baseline: stale.run, from: options.version, takenAt: stale.at, uncertain: { at: now() } });
+        pending = save({ at: now(), baseline: stale.run, from: options.version, actor, takenAt: stale.at, uncertain: { at: now() } });
       } catch {
         return { status: 500, body: { error: "The update could not be closed. Try again in a moment.", code: "unwritable", status: await status() } };
       }
@@ -777,12 +875,10 @@ export function createServerUpdater(options: {
       if (!requestFile || !runner?.probe) return await refuse("not-idle");
       const fresh = probe !== undefined && now() - probe.at < PROBE_LIMIT_MS;
       if (!fresh) {
-        // The old probe, if it is still unclaimed, is taken back first; then a new one goes out through the same hand-off.
-        if (probe && present(requestFile)) withdrawRequest(requestFile, probe.id);
-        if (present(requestFile)) return await refuse("not-idle");
-        probe = { id: randomUUID(), at: now() };
-        pending = save({ ...pending, probe });
-        writeFileSync(requestFile, `${probe.id}\nprobe\n`, { mode: 0o600, flag: "wx" });
+        const asked = sendProbe(pending, requestFile);
+        if (!asked) return await refuse("not-idle");
+        pending = asked;
+        probe = asked.probe;
       }
       const polls = Math.ceil((options.probeWaitMs ?? 15_000) / 250);
       for (let poll = 0; !probeAnswered(probe!); poll++) {
@@ -792,29 +888,11 @@ export function createServerUpdater(options: {
     } catch {
       return await refuse("unknown");
     }
-    // The activity row of the close goes first: without it the close fails and the hold stays.
-    try {
-      const idle = readHostReceiptStrictly(options.dir);
-      const target = pending.id ?? `host-run-${pending.baseline}-${Math.floor((pending.takenAt ?? pending.at) / 1000)}`;
-      if (!adminActionRecordedStrictly(options.dataDir, target, [UNCONFIRMED_ACTION])) {
-        await recordAdminAction(options.dataDir, {
-          category: "config", action: UNCONFIRMED_ACTION, target: { kind: "server", id: target, name: `${pending.from} → ?` }, actor,
-          after: {
-            outcome: "unconfirmed", ended: "owner", ...(pending.id ? {} : { hostRun: pending.baseline }), probe: probe!.id,
-            idle: { at: idle?.at, ...(idle?.last ? { last: idle.last } : {}), ...(idle?.outcome ? { outcome: idle.outcome } : {}) },
-          },
-        });
-      }
-    } catch {
+    const failed = await closeUnconfirmed(pending, probe!, { by: "owner", actor });
+    if (failed === "unrecorded") {
       return { status: 500, body: { error: "The update could not be closed: it could not be written to the activity log. Try again in a moment.", code: "unrecorded", status: await status() } };
     }
-    try {
-      const closed: PendingUpdate = { ...pending };
-      delete closed.probe;
-      save({ ...closed, ended: { at: now(), by: "owner", outcome: "unconfirmed", resolver: actor } });
-    } catch {
-      return { status: 500, body: { error: "The update could not be closed. Try again in a moment.", code: "unwritable", status: await status() } };
-    }
+    if (failed) return { status: 500, body: { error: "The update could not be closed. Try again in a moment.", code: "unwritable", status: await status() } };
     return { status: 200, body: { status: await status() } };
   }
 
@@ -822,6 +900,7 @@ export function createServerUpdater(options: {
     status,
     updating,
     handoff,
+    holding,
     request: (actor, body = {}) => lifecycle.exclusive(() => (body.resolve === true && body.cleanup === undefined ? resolve(actor) : request(actor, body))),
   };
 }

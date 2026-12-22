@@ -618,6 +618,16 @@ hold stays, and the app shows the command to run. The app then says it could not
 confirm the result, and the activity log records it as unconfirmed, never as a
 success. A runner that predates the operation id is not offered the button.
 
+An update can also end as unconfirmed without an admin. When it has been
+uncertain for more than 30 minutes, and this server runs the version it asked
+for, the server sends the same probe itself. Only an idle answer ends the
+update, as unconfirmed. With no idle answer the hold stays, and the server asks
+again after 10 minutes. The time alone never ends an update.
+
+When an update has held new work for more than 30 minutes and a turn or a routine
+is refused, the server's admins get one notification with the steps to close the
+update.
+
 A run that the host reports as running always counts as running, whatever its
 age. Elapsed time never proves that the host is idle. When the report is older
 than the limit of its runner, the app shows the update as not confirmed ("the

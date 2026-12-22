@@ -66,6 +66,7 @@ describe("update check route", () => {
       request: async () => { asked.push("request"); return { status: 202, body: { ok: true } }; },
       updating: async () => false,
       handoff: () => false,
+      holding: () => null,
     };
     const check = async (): Promise<UpdateCheck> => ({ current: "0.1.150", install: "docker", available: true });
     const admin = { kind: "session", session: {}, via: "cookie", scopes: ["admin", "client"] } as unknown as RequestAuth;
@@ -93,6 +94,7 @@ describe("update check route", () => {
       request: async (_actor, body) => { bodies.push(body); return { status: 202, body: { ok: true } }; },
       updating: async () => false,
       handoff: () => false,
+      holding: () => null,
     };
     const check = async (): Promise<UpdateCheck> => ({ current: "0.1.150", install: "docker", available: true });
     const admin = { kind: "session", session: {}, via: "cookie", scopes: ["admin", "client"] } as unknown as RequestAuth;

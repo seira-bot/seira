@@ -163,7 +163,7 @@ function runNote(status: ServerUpdateStatus | null): Pick<ServerUpdateView, "not
       return { note: `${result} ${reasonText(run.reason ?? "failed", status!, run)}`, noteTone: "danger" };
     }
     case "not-started": return { note: `${t("serverUpdate.notStarted")} ${t("serverUpdate.runOnServer", { command: "systemctl status seira-update.path" })}`, noteTone: "danger" };
-    case "unconfirmed": return { note: t("serverUpdate.unconfirmed"), noteTone: "danger" };
+    case "unconfirmed": return { note: t(run.unreported ? "serverUpdate.unreported" : "serverUpdate.unconfirmed"), noteTone: "danger" };
     default: return {};
   }
 }

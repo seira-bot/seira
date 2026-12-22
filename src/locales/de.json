@@ -258,6 +258,8 @@
   "server.usageCap.noticeTitle": "Nutzungslimit erreicht",
   "server.usageCap.noticeUnattended": "Unbeaufsichtigte Arbeit wird bis {resets} übersprungen: {cap} ({limit}) ist erreicht. Deine eigenen Nachrichten laufen weiter.",
   "server.usageCap.noticeEverything": "Bis {resets} startet keine neue Arbeit: {cap} ({limit}) ist erreicht.",
+  "server.updateHold.title": "Ein Server-Update hält deine Bots an",
+  "server.updateHold.body": "Bis es endet, können Bots keine Arbeit beginnen. Prüfe den Server. Wenn unter Einstellungen → Updates & Hilfe steht, dass unklar ist, ob das Update fertig ist, wähle dort „I checked the server“.",
   "server.teammates.queued.thread": "{bot} hat damit noch nicht begonnen: Ein früherer Durchlauf in diesem Thread läuft noch.",
   "server.teammates.queued.slots": "{bot} hat damit noch nicht begonnen: Es laufen bereits {busy} von {limit} Threads gleichzeitig.",
   "server.teammates.queued.room": "{bot} hat damit noch nicht begonnen: Es beendet gerade einen Durchlauf in einem Raum.",

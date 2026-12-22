@@ -26,7 +26,7 @@ import type { RequestAuth } from "./request-auth.ts";
 import { requiredScope } from "./request-auth.ts";
 import { mayUpdateServer } from "./routes/update-check.ts";
 import {
-  createServerUpdater, dockerRunnerSetup, endOf, uncertainOf, parseRun, parseRunner, readHostFacts, REQUEST_GAP_MS, RUN_LIMIT_MS, runLimitOf, runOf, serverUpdateStatus, serviceRunnerSetup, START_WAIT_MS, withdrawRequest,
+  CONFIRM_AFTER_MS, CONFIRM_GAP_MS, createServerUpdater, dockerRunnerSetup, endOf, uncertainOf, parseRun, parseRunner, readHostFacts, REQUEST_GAP_MS, RUN_LIMIT_MS, runLimitOf, runOf, serverUpdateStatus, serviceRunnerSetup, START_WAIT_MS, withdrawRequest,
   type HostFacts, type HostRun, type PendingUpdate,
 } from "./server-update.ts";
 import type { UpdateCheck } from "./update-check.ts";
@@ -341,7 +341,7 @@ describe("a request", () => {
     expect(done.status).toBe(202);
     expect((done.body.status as { run: unknown }).run).toEqual({ outcome: "requested", from: "0.1.150", at: NOW, id: expect.any(String) });
     expect(readFileSync(box.request, "utf8")).toMatch(/^[0-9a-f-]{36}\n$/);
-    expect(JSON.parse(readFileSync(join(box.data, "server-update.json"), "utf8"))).toEqual({ at: NOW, baseline: 3, from: "0.1.150", id: expect.any(String), actor: admin });
+    expect(JSON.parse(readFileSync(join(box.data, "server-update.json"), "utf8"))).toEqual({ at: NOW, baseline: 3, from: "0.1.150", target: "0.1.151", id: expect.any(String), actor: admin });
     await flushAdminActivity(box.data);
     const rows = readAdminActivityRange(box.data, { from: new Date(Date.now() - 60_000), to: new Date(Date.now() + 60_000) });
     expect(rows).toEqual([expect.objectContaining({ category: "config", action: "update.server", target: { kind: "server", id: done.body.request, name: "0.1.150 → 0.1.151" }, actor: admin })]);
@@ -1555,5 +1555,140 @@ describe("the shared lifecycle guard", () => {
   it("treats a recovery source that throws as not confirmed", async () => {
     const guard = createServerLifecycle({ moving: () => false, updating: () => false, recovery: () => { throw new Error("x"); } });
     expect(await guard.hold()).toBe("unknown");
+  });
+});
+
+describe("an update that stays uncertain", () => {
+  const LATE = Date.parse("2027-01-15T13:00:00Z");
+  const BEFORE = LATE - RUN_LIMIT_MS.docker - 3_600_000;
+  const TICK = 30_000;
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const actions = (box: ReturnType<typeof host>) => {
+    const file = join(box.data, "admin-activity", "2027-01.ndjson");
+    return (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []).map((line) => JSON.parse(line) as Record<string, any>).filter((row) => row.action === "update.server-unconfirmed");
+  };
+  /** An update to 0.1.151 that the host took and never reported as done; then this server runs `version`, and the update has just turned uncertain. */
+  async function uncertain(options: { version?: string; runnerFile?: string; report?: boolean } = {}) {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: BEFORE });
+    const box = host({ runnerFile: options.runnerFile });
+    const now = () => Date.now();
+    await updater(box, { now }).request(admin, { id: "req-0001" });
+    took(box);
+    if (options.report !== false) box.finish(`run=4\nstate=running\nat=${BEFORE / 1000 + 1}\nran=${BEFORE / 1000 + 1}\nop=req-0001\n`);
+    await updater(box, { now }).status();
+    vi.clearAllTimers();
+    vi.setSystemTime(LATE);
+    const one = updater(box, { now, version: options.version ?? "0.1.151" });
+    expect((await one.status()).run).toMatchObject({ outcome: "uncertain" });
+    return { box, one, now };
+  }
+  const settle = async () => {
+    for (let turn = 0; turn < 20; turn++) await new Promise((done) => setImmediate(done));
+  };
+  const pass = async (ms: number) => {
+    for (let gone = 0; gone < ms; gone += TICK) {
+      vi.advanceTimersByTime(TICK);
+      await settle();
+    }
+  };
+
+  it.each([["with a running report of the cut-off run", true], ["with no report", false]])("ends as unconfirmed after the time limit, on an idle answer, once this server runs the version it asked for, %s", async (_, report) => {
+    const { box, one } = await uncertain({ report });
+    await pass(CONFIRM_AFTER_MS);
+    expect(existsSync(box.request)).toBe(false);
+    expect(one.handoff()).toBe(true);
+    await pass(TICK);
+    expect(readFileSync(box.request, "utf8")).toMatch(/\nprobe\n$/);
+    expect(one.handoff()).toBe(true);
+    const probe = answerProbe(box, Date.now());
+    await pass(TICK);
+    await vi.waitFor(() => expect(one.handoff()).toBe(false));
+    expect(readPendingFile(box)).toMatchObject({ ended: { by: "host", outcome: "unconfirmed", to: "0.1.151" }, recorded: true });
+    expect((await one.status()).run).toMatchObject({ outcome: "unconfirmed", unreported: true });
+    expect(actions(box)).toEqual([expect.objectContaining({ target: expect.objectContaining({ id: "req-0001" }), actor: admin, after: expect.objectContaining({ outcome: "unconfirmed", ended: "host", probe }) })]);
+  });
+
+  it("does not end while the runner gives no idle answer, as when an update still runs, and asks again only after the gap", async () => {
+    const { box, one } = await uncertain();
+    await pass(CONFIRM_AFTER_MS + TICK);
+    const first = readFileSync(box.request, "utf8").split("\n")[0]!;
+    rmSync(box.request);
+    await pass(CONFIRM_GAP_MS - TICK);
+    expect(existsSync(box.request)).toBe(false);
+    await pass(TICK);
+    expect(readFileSync(box.request, "utf8").split("\n")[0]).not.toBe(first);
+    expect(one.handoff()).toBe(true);
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+    expect(actions(box)).toEqual([]);
+  });
+
+  it("does not end on an idle answer when a new run was reported after the question", async () => {
+    const { box, one } = await uncertain();
+    await pass(CONFIRM_AFTER_MS + TICK);
+    answerProbe(box, Date.now());
+    box.finish(`run=5\nstate=running\nat=${Math.floor(Date.now() / 1000) + 2}\nran=1\n`);
+    await pass(2 * TICK);
+    expect(one.handoff()).toBe(true);
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+  });
+
+  it.each([
+    ["this server still runs the version from before", { version: "0.1.150" }],
+    ["this server runs another version", { version: "0.1.152" }],
+    ["the runner answers no probe", { runnerFile: "layout=installer\ndir=/opt/seira\nheld=no\nops=yes\n" }],
+  ])("asks nothing and keeps the hold when %s", async (_, options) => {
+    const { box, one } = await uncertain(options);
+    await pass(CONFIRM_AFTER_MS + 10 * TICK);
+    expect(existsSync(box.request)).toBe(false);
+    expect(one.handoff()).toBe(true);
+    expect(readPendingFile(box)).not.toHaveProperty("ended");
+  });
+});
+
+describe("a close of a cut-off host run that the runner did not answer", () => {
+  const cutOff = async () => {
+    const box = host({ last: runningSince(RUN_LIMIT_MS.docker / 1000 + 600) });
+    expect(await updater(box).request(admin, { resolve: true })).toMatchObject({ status: 409, body: { code: "not-idle" } });
+    took(box);
+    return box;
+  };
+  const done = (run: number) => `run=${run}\nstate=done\nresult=updated\nat=${NOW / 1000 + 20}\nran=${NOW / 1000 + 10}\n`;
+
+  it("ends as unconfirmed, with its own row, when a later run ends", async () => {
+    const box = await cutOff();
+    const run = Number(/^run=(\d+)/m.exec(readFileSync(join(box.dir, "status", "last"), "utf8"))![1]);
+    box.finish(done(run + 1));
+    const one = updater(box, { now: () => NOW + 60_000 });
+    expect((await one.status()).run).toMatchObject({ outcome: "unconfirmed", unreported: true });
+    await one.status();
+    expect(one.handoff()).toBe(false);
+    expect((await rowsOf(box)).map((row) => [row.action, row.target?.id, row.after])).toEqual([
+      ["update.server-unconfirmed", expect.stringMatching(new RegExp(`^host-run-${run}-`)), { outcome: "unconfirmed", hostRun: run, ended: "host" }],
+    ]);
+  });
+
+  it("ends with the outcome of that run when the host reports it after all", async () => {
+    const box = await cutOff();
+    const run = Number(/^run=(\d+)/m.exec(readFileSync(join(box.dir, "status", "last"), "utf8"))![1]);
+    box.finish(done(run));
+    const one = updater(box, { version: "0.1.151", now: () => NOW + 60_000 });
+    expect((await one.status()).run).toMatchObject({ outcome: "updated" });
+    expect(one.handoff()).toBe(false);
+  });
+});
+
+describe("the update that holds turns", () => {
+  it("is named, with its start, for a request and for a host run, and is null when nothing holds or the state can't be read", async () => {
+    const box = host();
+    expect(updater(box).holding()).toBeNull();
+    await updater(box).request(admin, { id: "req-0001" });
+    took(box);
+    expect(updater(box, { now: () => NOW + 1000 }).holding()).toEqual({ id: "req-0001", since: NOW });
+    writeFileSync(pendingFile(box), "not json");
+    expect(updater(box).holding()).toBeNull();
+    const run = updater(host({ last: "run=7\nstate=running\nat=1799999000\nran=1799999000\n" })).holding();
+    expect(run).toEqual({ id: "host-run-7-1799999000", since: 1_799_999_000_000 });
   });
 });

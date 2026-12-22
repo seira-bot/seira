@@ -165,6 +165,8 @@ describe("the Update server row", () => {
     expect(view({ status: uncertain, waitedMs: SERVER_UPDATE_DEADLINE_MS }).action).toBe("resolve-update");
     const closed = button({ run: { outcome: "unconfirmed", from: "0.1.150", at: 1 } });
     expect(view({ status: closed })).toMatchObject({ note: "You closed this update without a confirmed result.", noteTone: "danger" });
+    const unreported = button({ run: { outcome: "unconfirmed", unreported: true, from: "0.1.150", at: 1 } });
+    expect(view({ status: unreported })).toMatchObject({ note: "The last update ended without a confirmed result. Check that the server works as it should.", noteTone: "danger" });
   });
 
   it("after 15 minutes without the server, says it is not back and what to run on it", () => {
