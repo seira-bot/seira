@@ -32,6 +32,7 @@ test("AC-41: the message filter keeps a short plain message and refuses every sh
 const A = "aB3dE5gH7jK9mN1pQ3sT5v";
 const n = (length) => A.repeat(Math.ceil(length / A.length)).slice(0, length);
 const SECRET_SAMPLES = [
+  `seira_ec_${n(43)}`,
   `omd_${n(43)}`, `sk-proj-${A}`, `sk_live_${A}`, `xai-${A}`, `gsk_${A}${A}`, `csk-${A}${A}`, `LLM|123456|${A}`, `hf_${A}${A}`,
   `pypi-AgE${A}${A}${A}${A}`, `ghp_${A}`, `github_pat_${A}`, `glpat-${A}`, `xoxb-${A}`, `xapp-1-${A}`, "AKIAABCDEFGHIJKLMNOP", `AIza${A}${A}`,
   `npm_${A}`, `ntn_${n(46)}`, `pplx-${n(48)}`, `whsec_${A}`, `SG.${n(22)}.${n(43)}`, `bak_${A}`, `eyJhbGciOiJIUzI1NiJ9.${A}.${A}`,

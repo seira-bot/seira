@@ -37,7 +37,7 @@ function safeTail(first, tail) {
 }
 
 // Security invariant (NFR-054): a credential in a message must never leave the computer. This list mirrors the key prefixes in shared/redact.ts; a test keeps the two in step.
-const KEY_START = /(?:^|[^A-Za-z0-9])(?:omd_|omg_|sk-|rk_|sk_|xai-|gsk_|csk-|LLM\||hf_|pypi-|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|gl(?:pat|dt|rtr?)-|xox[abposr]-|xapp-|AKIA|ASIA|AIza|npm_|ntn_|pplx-|whsec_|SG\.|bak_|eyJ)/;
+const KEY_START = /(?:^|[^A-Za-z0-9])(?:omd_|omg_|seira_ec_|sk-|rk_|sk_|xai-|gsk_|csk-|LLM\||hf_|pypi-|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|gl(?:pat|dt|rtr?)-|xox[abposr]-|xapp-|AKIA|ASIA|AIza|npm_|ntn_|pplx-|whsec_|SG\.|bak_|eyJ)/;
 const LONG_WITH_DIGIT = /(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}/;
 
 const contains = (text, needle) => needle.length >= 2 && text.toLowerCase().includes(needle.toLowerCase());
