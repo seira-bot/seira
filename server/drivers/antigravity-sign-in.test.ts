@@ -1282,6 +1282,25 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     expect(await signedIn()).toBe(true);
   }, 60_000);
 
+  it.each([
+    { who: "the old lookup writes its own sign-in's token", written: stored("own", "refreshed by the lookup"), signedIn: false },
+    { who: "the turn refreshes the new sign-in's token", written: stored("new", "refreshed by the turn"), signedIn: true },
+  ])("after another sign-in replaced the one a lookup started on, and $who, the account reads signed in: $signedIn", async ({ written, signedIn: expected }) => {
+    const { profile, runtime, signedIn, endTurn, lookupExited } = await lookupBesideTurn(`lookup-replaced-${expected}`, "");
+    await endTurn();
+    const key = {};
+    acp.holdAntigravitySignIn(profile.tokenPath, key);
+    writeFileSync(profile.tokenPath, stored("new", "first"));
+    confirmAntigravitySignIn(profile.tokenPath, {}, runtime, key);
+    let endNewTurn = () => {};
+    acp.watchAntigravityAccountRuntime(profile.tokenPath, new Promise<void>((resolve) => { endNewTurn = resolve; }));
+    writeFileSync(profile.tokenPath, written);
+    await lookupExited();
+    endNewTurn();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await signedIn()).toBe(expected);
+  }, 60_000);
+
   it("does not remove an unproven token through a linked folder", async () => {
     const { profile, endTurn, lookupExited } = await lookupBesideTurn("lookup-linked-folder", "", stored("another", "lookup"));
     await lookupExited();

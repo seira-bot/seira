@@ -23,6 +23,8 @@ const addStamp = (stamps: Map<string, Set<string>>, tokenPath: string, stamp: st
 /** Security: the stamp of the one stored token a sign-in accepted, by token path. Once an account has stored state, no
  * other token is usable after a restart, whatever the token file looks like. */
 const acceptedTokens = new Map<string, string | null>();
+/** The Google sign-in of the accepted token, as last read. It counts only while `stamp` is still the accepted one. */
+const acceptedGrants = new Map<string, { stamp: string; grant: string | null }>();
 /** Accounts with stored state, or with state this process tried to store. An account without it predates the state. */
 const accountsWithState = new Set<string>();
 /** Accounts whose last refusal or sign-out did not finish on disk, or whose stored state could not be trusted. A token
@@ -158,7 +160,7 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
 
 /** Forgets what this process holds about every account, as a restart does. The stored state stays. */
 export function dropAntigravitySignInMemory(): void {
-  for (const memory of [refusedTokens, unacceptedTokens, unprovenTokens, acceptedTokens, tokenWatchers, signInsUnderWay, confirmedSignIns, signInGenerations, signInRuntimes]) memory.clear();
+  for (const memory of [refusedTokens, unacceptedTokens, unprovenTokens, acceptedTokens, acceptedGrants, tokenWatchers, signInsUnderWay, confirmedSignIns, signInGenerations, signInRuntimes]) memory.clear();
   signedOutAccounts.clear();
   loadedStates.clear();
   accountsWithState.clear();
@@ -172,8 +174,8 @@ export function dropAntigravitySignInMemory(): void {
 
 /** Runtime processes of an account that started on its accepted token, by token path: each holds that token's stamp. A
  * watcher vouches for a token its runtime rewrites only once `vouching` is set. A refused watcher stays until its runtime
- * exits, so a token it may still write is set aside then. `grant` is the sign-in it started on. */
-type TokenWatcher = { stamp: string; grant: string | null; vouching: boolean; refused: boolean };
+ * exits, so a token it may still write is set aside then. */
+type TokenWatcher = { stamp: string; vouching: boolean; refused: boolean };
 const tokenWatchers = new Map<string, Set<TokenWatcher>>();
 
 /** What a caller does with its runtime's watcher: `vouch` once the runtime has shown the account is signed in, `refuse`
@@ -193,7 +195,8 @@ export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promis
   const stamp = acceptedTokens.get(tokenPath) ?? null;
   const started = stamp === null ? null : tokenSnapshot(tokenPath);
   if (stamp === null || started?.stamp !== stamp) return none;
-  const watcher: TokenWatcher = { stamp, grant: started.grant, vouching, refused: false };
+  acceptedGrants.set(tokenPath, { stamp, grant: started.grant });
+  const watcher: TokenWatcher = { stamp, vouching, refused: false };
   const watchers = tokenWatchers.get(tokenPath) ?? new Set<TokenWatcher>();
   watchers.add(watcher);
   tokenWatchers.set(tokenPath, watchers);
@@ -202,7 +205,7 @@ export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promis
     // set aside for all of them, not only for its own watcher.
     if (watcher.refused) setAsideUnaccepted(tokenPath);
     else if (watcher.vouching) acceptRefreshedToken(tokenPath);
-    else noteUnproven(tokenPath, watcher.grant);
+    else noteUnproven(tokenPath);
     watchers.delete(watcher);
     if (!watchers.size && tokenWatchers.get(tokenPath) === watchers) tokenWatchers.delete(tokenPath);
   });
@@ -219,14 +222,16 @@ function setAsideUnaccepted(tokenPath: string): void {
   persistSignInState(tokenPath);
 }
 
-/** A lookup that started on `grant` ended without an answer about the account. A token of that same sign-in is a refresh,
- * its own or a turn's, and stays for a runtime that vouches to accept. While a sign-in is under way, only the token stored
+/** A lookup ended without an answer about the account. A token of the sign-in accepted now is a refresh, its own or a
+ * turn's, and stays for a runtime that vouches to accept. While a sign-in is under way, only the token stored
  * before it began can be the lookup's: any other is for that sign-in to accept or set aside. */
-function noteUnproven(tokenPath: string, grant: string | null): void {
+function noteUnproven(tokenPath: string): void {
   const token = tokenSnapshot(tokenPath);
   const held = signInsUnderWay.get(tokenPath);
-  if (token === null || token.stamp === acceptedTokens.get(tokenPath) || (held && held.before !== token.stamp)) return;
-  if (grant !== null && token.grant === grant) return;
+  const accepted = acceptedTokens.get(tokenPath) ?? null;
+  const own = acceptedGrants.get(tokenPath);
+  if (token === null || token.stamp === accepted || (held && held.before !== token.stamp)) return;
+  if (own && own.stamp === accepted && own.grant !== null && own.grant === token.grant) return;
   addStamp(unprovenTokens, tokenPath, token.stamp);
 }
 
@@ -243,6 +248,7 @@ function acceptRefreshedToken(tokenPath: string): void {
     acceptedTokens.set(tokenPath, accepted);
     return;
   }
+  acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
   // Security: a runtime that is still running may refresh again. Only watchers that vouch, are not refused and hold the
   // old accepted stamp move on, so the next refresh of that runtime is accepted too.
   for (const watcher of watchers) {
@@ -483,6 +489,7 @@ export function confirmAntigravitySignIn(tokenPath: string, owner: object, runti
     if (confirmedSignIns.get(tokenPath)?.owner === owner) confirmedSignIns.delete(tokenPath);
   } else confirmedSignIns.set(tokenPath, { owner, runtime: antigravityRuntimeIdentity(runtime) });
   if (persistSignInState(tokenPath)) {
+    if (token && !setAside) acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
     clearSignInScratch(tokenPath);
     uncertainAccounts.delete(tokenPath);
     pendingTransitions.delete(tokenPath);
