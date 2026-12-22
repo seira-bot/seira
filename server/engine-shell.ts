@@ -1,4 +1,5 @@
 import { narrowsNativeTools } from "../shared/tool-scope.ts";
+import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { splitCliString } from "./env-path.ts";
 
 /** Engines whose own settings can send commands to a container or another machine while the CLI runs here. */
@@ -18,4 +19,13 @@ export function engineShellRunsHere(
   const command = splitCliString(cli);
   const name = command[0]?.split(/[\\/]/).at(-1)?.replace(/\.(?:exe|cmd)$/i, "");
   return command.length === 1 && name === engine.defaultCli;
+}
+
+/** For surfacePrompt: whether this bot's own shell is known to run on this computer. Undefined with computer access Off. */
+export function hostShellOf(
+  instance: { driverKind: string; instanceId: string }, bot: { computer?: unknown; toolScope?: unknown }, configs: Record<string, { config?: unknown } | undefined>,
+): { runsHere: boolean; platform: NodeJS.Platform } | undefined {
+  if (bot.computer === "off") return undefined;
+  const defaults = BUILT_IN_DRIVERS.find((driver) => driver.driverKind === instance.driverKind)?.defaultConfig() as { cli?: unknown } | undefined;
+  return { runsHere: engineShellRunsHere({ driverKind: instance.driverKind, defaultCli: defaults?.cli, config: configs[instance.instanceId]?.config }, bot.toolScope), platform: process.platform };
 }

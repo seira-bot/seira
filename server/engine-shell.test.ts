@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineShellRunsHere } from "./engine-shell.ts";
+import { engineShellRunsHere, hostShellOf } from "./engine-shell.ts";
 
 const codex = (config?: unknown) => ({ driverKind: "codex", defaultCli: "codex", config });
 
@@ -28,5 +28,20 @@ describe("engineShellRunsHere", () => {
     const claude = (config: unknown) => ({ driverKind: "claudeAgent", defaultCli: "claude", config });
     expect(engineShellRunsHere(claude({ tools: ["Read"] }))).toBe(false);
     expect(engineShellRunsHere(claude({ disallowedTools: ["Bash"] }))).toBe(false);
+  });
+});
+
+describe("hostShellOf", () => {
+  const instance = { driverKind: "codex", instanceId: "codex" };
+
+  it("reads the engine's own program and this instance's settings", () => {
+    expect(hostShellOf(instance, {}, {})).toEqual({ runsHere: true, platform: process.platform });
+    expect(hostShellOf(instance, {}, { codex: { config: { cli: "ssh build-host codex" } } })?.runsHere).toBe(false);
+    expect(hostShellOf(instance, {}, { other: { config: { cli: "ssh build-host codex" } } })?.runsHere).toBe(true);
+    expect(hostShellOf({ ...instance, driverKind: "unknown" }, {}, {})?.runsHere).toBe(false);
+  });
+
+  it("says nothing with computer access Off", () => {
+    expect(hostShellOf(instance, { computer: "off" }, {})).toBeUndefined();
   });
 });
