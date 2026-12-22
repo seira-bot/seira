@@ -16,6 +16,15 @@ const PASSWORD = "fake-E2E-Passw0rd!";
 const USERNAME = "alice@example.com";
 const INVOICES = { url: "https://example.com/invoices", html: "<title>Invoices</title><h1>March invoices</h1>" };
 
+/** What the desktop app hands its own server once computer control is ready; the driver itself never runs here. */
+function desktopRecord(): string {
+  const record = join(mkdtempSync(join(tmpdir(), "seira-saved-login-cua-")), "cua-connection.json");
+  writeFileSync(record, JSON.stringify({
+    mode: "embedded", status: "ready", socketPath: join(dirname(record), "cua.sock"), mcpCommand: "/fixture/cua-driver", mcpArgs: ["mcp"], mcpEnv: {},
+  }), { mode: 0o600 });
+  return record;
+}
+
 /** The bridge plays the running browser: the stand-in engine forwards each command, relay command and MCP call here. */
 /** `cuaRecord`: the desktop app's driver record, handed to this server as the app hands it to its own. */
 async function browserFixture(url: string, cuaRecord?: string) {
@@ -227,13 +236,35 @@ it.skipIf(process.platform === "win32")("fills a login kept to one bot on its gu
   }
 }, 120_000);
 
-// Auto mounts this computer only on macOS and Windows, and the stand-in browser is a shebang script.
+// The stand-in driver record is accepted only on macOS and Windows, and the stand-in browser is a shebang script.
+it.runIf(process.platform === "darwin")("on This computer, fills in the bot's own browser open beside it, without moving the conversation", async () => {
+  const record = desktopRecord();
+  const browser = await browserFixture("https://example.com/login", record);
+  const { page, api, evidence, answered } = browser;
+  page.answer = () => ({ navigate: INVOICES });
+  try {
+    expect((await api("PATCH", "/api/config", { features: { browser: true } })).status).toBe(200);
+    const bot = (await api("POST", "/api/bots", { name: "Statements" })).body.bot;
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "local", browserProfile: "guest" })).status).toBe(200);
+    expect((await api("POST", "/api/logins", { site: "example.com", username: USERNAME, password: PASSWORD, bots: [bot.id] })).status).toBe(201);
+    writeFileSync(browser.planPath, JSON.stringify({ [bot.id]: { turns: [{ steps: [{ tool: "fill_login", arguments: {} }], reply: "Signed in." }] } }));
+
+    await runControlSeira(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Sign in to example.com and get the invoices.", "--url", browser.base]);
+    await expect.poll(() => evidence().length, { timeout: 20_000 }).toBe(1);
+    expect(evidence()[0].system).toContain("Two surfaces are mounted");
+    const [filled] = answered(0, "fill_login");
+    expect(filled.content[0].text).toBe(`Filled the username and the password for ${USERNAME} on example.com and submitted it; the page is now https://example.com/invoices (“Invoices”). Check you are signed in.`);
+    expect(page.sent).toEqual([{ email: USERNAME, password: PASSWORD, csrf: "token-not-a-secret" }]);
+    expect(JSON.stringify(evidence())).not.toContain(PASSWORD);
+    expect(JSON.stringify(browser.engineArgs)).not.toContain(PASSWORD);
+  } finally {
+    await browser.close();
+    await removeTempDir(dirname(record));
+  }
+}, 120_000);
+
 it.runIf(process.platform === "darwin")("on Auto, signs in in the bot's own browser beside this computer, never on the person's screen", async () => {
-  // What the desktop app hands its own server once computer control is ready; the driver itself never runs here.
-  const record = join(mkdtempSync(join(tmpdir(), "seira-saved-login-cua-")), "cua-connection.json");
-  writeFileSync(record, JSON.stringify({
-    mode: "embedded", status: "ready", socketPath: join(dirname(record), "cua.sock"), mcpCommand: "/fixture/cua-driver", mcpArgs: ["mcp"], mcpEnv: {},
-  }), { mode: 0o600 });
+  const record = desktopRecord();
   const browser = await browserFixture("https://example.com/login", record);
   const { page, api, evidence, answered } = browser;
   page.answer = () => ({ navigate: INVOICES });

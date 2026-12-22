@@ -16,6 +16,8 @@ type Answer = { ok: boolean; text: string };
 
 export interface FillLoginTurnDeps {
   place(bot: BotRecord, threadId: string): Surface | null;
+  /** This turn has the built-in browser's tools, also beside a computer. */
+  browserInTurn(bot: BotRecord, threadId: string): boolean;
   current(bot: BotRecord, threadId: string): BotRecord;
   builtInBrowserOn(): boolean;
   /** The bot's own browser can be this conversation's place on its next turn. */
@@ -76,7 +78,8 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
     const threadId = capability.threadId;
     const place = deps.place(bot, threadId);
     const email = typeof rawEmail === "string" && rawEmail.trim() ? rawEmail.trim().slice(0, 320) : undefined;
-    if (place !== "browser") return elsewhere(bot, capability, place, email !== undefined);
+    if (place !== "browser" && !deps.browserInTurn(bot, threadId)) return elsewhere(bot, capability, place, email !== undefined);
+    const beside = place && place !== "browser" ? ` This is about your own browser, the one your browser tools drive, not ${surfaceLabel(place)}.` : "";
     const current = deps.current(bot, threadId);
     if (current.browser === false || current.computer === "off" || !deps.builtInBrowserOn()) {
       return { ok: false, text: "The built-in browser is off for you here, so fill_login has nothing to fill. Call request_sign_in instead." };
@@ -104,7 +107,7 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
       }), deps.stepContext(current, capability));
       if (outcome.ok && outcome.loginId) deps.logins.markUsed(outcome.loginId);
       if (outcome.wantsMailbox && deps.mailCodes) return await connectMailbox(current, capability, outcome);
-      return { ok: outcome.ok, text: outcome.text };
+      return { ok: outcome.ok, text: outcome.ok ? outcome.text : outcome.text + beside };
     } catch (error) {
       if (error instanceof Error && error.message === BROWSER_CONTROL_REFUSAL) {
         return { ok: false, text: "The person is using this browser right now. Wait for them to hand it back, then call fill_login again." };

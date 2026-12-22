@@ -20,6 +20,7 @@ function harness(over: Partial<FillLoginTurnDeps> & { at?: Surface | null } = {}
   const target = vi.fn(over.target ?? (async () => null));
   const deps: FillLoginTurnDeps = {
     place: () => (over.at === undefined ? "local" : over.at),
+    browserInTurn: () => false,
     current: (b) => b,
     builtInBrowserOn: () => true,
     browserSelectable: () => true,
@@ -118,6 +119,22 @@ describe("fill_login in the bot's own browser", () => {
     expect(moveToBrowser).not.toHaveBeenCalled();
     expect(target).toHaveBeenCalledOnce();
     expect(answer).toEqual({ ok: false, text: "The browser is not available on this computer right now. Call request_sign_in instead." });
+  });
+
+  it.each(["local", "vm", "cloud"] as const)("fills there when the turn also has %s, without a move", async (at) => {
+    const url = "https://bank.test/sign-in";
+    const asked: string[] = [];
+    const { fill, moveToBrowser } = harness({
+      at, browserInTurn: () => true,
+      target: async () => ({ session: "bot-b1", spec: { command: "agent-browser", env: {} }, env: {} }),
+      logins: { sitesFor: () => [BANK], candidates: async (_bot, host) => { asked.push(host); return []; }, markUsed: () => {} },
+      loginInput: () => ({ engine: async () => ({ url }), insertText: async () => {}, typeKeys: async () => {}, press: async () => {}, click: async () => {} }),
+    });
+    const answer = await fill(bot, turn, undefined, undefined);
+    expect(moveToBrowser).not.toHaveBeenCalled();
+    expect(asked).toEqual(["bank.test"]);
+    expect(answer.text).toContain("No saved login for bank.test.");
+    expect(answer.text).toMatch(/This is about your own browser, the one your browser tools drive, not (this computer|the Local VM|the cloud computer)\.$/);
   });
 
   it("says 1Password could not be read when no login matches the page", async () => {
