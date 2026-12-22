@@ -257,7 +257,7 @@ export interface ThreadOpener {
   botId: string;
   name: string;
   delegationId?: string;
-  at: number; burstId?: string;
+  at: number; burstId?: string; serverName?: string;
 }
 
 export interface ThreadCloser {

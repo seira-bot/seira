@@ -166,8 +166,8 @@ describe("a guest link", () => {
     expect(here.begun).toEqual([]);
     expect(here.admitted).toEqual([]);
     expect(here.events.filter((event) => event.kind === "refused")).toEqual([
-      { kind: "refused", reason: "bot", peer, bot: "writer", far: "far-bot", id: "h1" },
-      { kind: "refused", reason: "bot", peer, bot: "analyst", far: "far-bot", id: "h2" },
+      { kind: "refused", reason: "bot", peer, bot: "writer", far: "far-bot", farName: "Far", id: "h1" },
+      { kind: "refused", reason: "bot", peer, bot: "analyst", far: "far-bot", farName: "Far", id: "h2" },
     ]);
   });
 
@@ -263,12 +263,12 @@ describe("a guest link", () => {
 
     const id = receipts[0]!.requestId!;
     expect(joiner.events).toEqual([
-      { kind: "sent", peer: KEY_2, bot: "scout", far: "writer", id },
-      { kind: "result-received", peer: KEY_2, bot: "scout", far: "writer", id, ok: true, outcome: "done" },
+      { kind: "sent", peer: KEY_2, bot: "scout", far: "writer", farName: "Writer", id },
+      { kind: "result-received", peer: KEY_2, bot: "scout", far: "writer", farName: "Writer", id, ok: true, outcome: "done" },
     ]);
     expect(inviter.events).toEqual([
-      { kind: "received", peer: KEY_1, bot: "writer", far: "scout", id },
-      { kind: "result-sent", peer: KEY_1, bot: "writer", far: "scout", id, ok: true, outcome: "done" },
+      { kind: "received", peer: KEY_1, bot: "writer", far: "scout", farName: "Scout", id },
+      { kind: "result-sent", peer: KEY_1, bot: "writer", far: "scout", farName: "Scout", id, ok: true, outcome: "done" },
     ]);
     expect(JSON.stringify([...joiner.events, ...inviter.events])).not.toMatch(/Draft|launch|did:/u);
   });
@@ -299,7 +299,7 @@ describe("a guest link", () => {
     here.knobs.limit = "This server takes three hand-offs at a time from you.";
     here.link.receive(peer, [handoff("h4")]);
     expect(here.result(peer, "h4")).toEqual({ t: "result", id: "h4", ok: false, text: "This server takes three hand-offs at a time from you.", outcome: "refused" });
-    expect(here.events.filter((event) => event.kind === "refused")).toEqual([{ kind: "refused", reason: "limit", peer, bot: "writer", far: "far-bot", id: "h4" }]);
+    expect(here.events.filter((event) => event.kind === "refused")).toEqual([{ kind: "refused", reason: "limit", peer, bot: "writer", far: "far-bot", farName: "Far", id: "h4" }]);
 
     here.knobs.limit = null;
     release();
@@ -315,7 +315,7 @@ describe("a guest link", () => {
     here.coordinator.beginTurn({ id: "link-taken", address: { botId: "writer", threadId: "writer-chat" }, brief: "Mine", level: "full", origin: { kind: "user", request: "Mine" } });
     here.link.receive(peer, [handoff("taken")]);
     expect(here.result(peer, "taken")).toEqual({ t: "result", id: "taken", ok: false, text: NOT_HERE, outcome: "refused" });
-    expect(here.events.filter((event) => event.kind === "refused")).toEqual([{ kind: "refused", reason: "root", peer, bot: "writer", far: "far-bot", id: "taken" }]);
+    expect(here.events.filter((event) => event.kind === "refused")).toEqual([{ kind: "refused", reason: "root", peer, bot: "writer", far: "far-bot", farName: "Far", id: "taken" }]);
     expect(here.begun).toEqual([]);
     expect(here.enqueued).toEqual([]);
     expect(here.coordinator.children("link-taken")).toEqual([]);
@@ -432,7 +432,7 @@ describe("a guest link", () => {
     here.knobs.refusal = "Paused until the invoice of $12.40 is paid.";
     here.link.receive(peer, [handoff("h2")]);
     expect(here.result(peer, "h2")).toEqual({ t: "result", id: "h2", ok: false, text: FAIL, outcome: "refused" });
-    expect(here.events.filter((event) => event.kind === "refused")).toEqual([{ kind: "refused", reason: "unavailable", peer, bot: "writer", far: "far-bot", id: "h2" }]);
+    expect(here.events.filter((event) => event.kind === "refused")).toEqual([{ kind: "refused", reason: "unavailable", peer, bot: "writer", far: "far-bot", farName: "Far", id: "h2" }]);
     expect(JSON.stringify(here.frames(peer))).not.toContain("12.40");
     expect(here.failed.filter((text) => text.includes("$12.40"))).toHaveLength(2);
   });

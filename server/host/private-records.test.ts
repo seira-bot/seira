@@ -93,4 +93,17 @@ describe("what an admin reads of other people's records on a Team Cloud", () => 
     expect(records().adminActionShown(admin(RUI))(action("ruis-seira"))).toBe(true);
     expect(records(false).adminActionShown(admin(ANA))(action("ruis-seira"))).toBe(true);
   });
+
+  it("a hand-off across a server link names no bot that is someone else's alone, or that is gone", () => {
+    const crossing = (bot: string): AdminActionRow => ({ at: "2026-11-10T10:00:00.000Z", category: "linked-server", action: "linked-server.handoff", target: { kind: "linked-server", id: "0123456789abcdef", name: "Branch office" },
+      after: { direction: "sent", bot, botName: "Confidant", farBot: "scout", farBotName: "Scout", state: "started" }, actor: { kind: "worker" } });
+    const read = records().adminActionRow(admin(ANA));
+    expect(read(crossing("ruis-seira"))).toMatchObject({ target: { name: "Branch office" }, after: { bot: "private", botName: "Private bot", farBotName: "Scout", state: "started" } });
+    expect(JSON.stringify(read(crossing("ruis-seira")))).not.toMatch(/Confidant|ruis-seira/u);
+    expect(read(crossing("deleted-seira")).after).not.toHaveProperty("botName");
+    for (const [reader, bot] of [[records().adminActionRow(admin(RUI)), "ruis-seira"], [read, "quotes"], [records(false).adminActionRow(admin(ANA)), "ruis-seira"]] as const) {
+      const whole = crossing(bot);
+      expect(reader(whole)).toBe(whole);
+    }
+  });
 });

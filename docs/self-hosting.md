@@ -2034,8 +2034,8 @@ each credited with their own change. The desktop app, and a server one person
 uses, keep no such log.
 
 **Settings → Data → Activity** (admins, in the browser) shows these rows together
-with the cards people answered, filtered by who, what and when, and exports
-them as CSV. The same over the API:
+with the cards people answered, filtered by who, what, when and
+[linked server](linked-servers.md#the-record), and exports them as CSV. The same over the API:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" \
@@ -2047,7 +2047,8 @@ curl -H "Authorization: Bearer $TOKEN" -o activity.csv \
 `what` is `all` (admin changes and answered cards, the default), `approvals`,
 `decisions` (every decision, automatic ones too), or one of `config`,
 `people`, `session`, `webhook`, `mcp`, `engine`, `bot`, `budget`,
-`visibility`; `who` matches part of a name or email; without `from` the list
+`visibility`, `linked-server`; `who` matches part of a name or email; `peer` is
+the id of a linked server or A2A agent; without `from` the list
 starts 30 days ago. Nothing here is sent to your organization's cloud Admin,
 which keeps its own activity log.
 

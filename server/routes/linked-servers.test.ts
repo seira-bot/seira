@@ -12,8 +12,10 @@ import { createCoordinator, type Coordinator, type CoordinatorHost, type Handoff
 import { json, readBody } from "../harness/http.ts";
 import type { PassedFile } from "../host/handoff-files.ts";
 import { createLinkedServers, type LinkedServerView, type LinkedServers } from "../host/linked-servers.ts";
+import { botLinkDeps, type BotLinkStoreDeps } from "../host/bot-link-deps.ts";
 import { INVITE_TTL_MS, decodeInvite, encodeInvite, hashSecret } from "../host/linked-servers-store.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { Store, toWireTask } from "../store.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createLinkedServerRoutes } from "./linked-servers.ts";
 import { PASS } from "./table.ts";
@@ -184,11 +186,33 @@ describe("two linked servers", () => {
 
     const rows = [...a.rows, ...b.rows];
     expect(new Set(rows.map((row) => row.action))).toEqual(new Set(["linked-server.invite", "linked-server.accept", "linked-server.join", "linked-server.update", "linked-server.handoff", "linked-server.refused"]));
-    expect(b.rows.filter((row) => row.action === "linked-server.handoff").map((row) => row.after)).toContainEqual(expect.objectContaining({ direction: "result-received", farBot: "writer", state: "done", outcome: "done" }));
+    expect(b.rows.filter((row) => row.action === "linked-server.handoff").map((row) => row.after)).toContainEqual(expect.objectContaining({ direction: "result-received", bot: "scout", botName: "Scout", farBot: "writer", farBotName: "Writer", state: "done", outcome: "done" }));
     expect(a.rows.filter((row) => row.action === "linked-server.handoff").map((row) => row.actor)).toContainEqual({ kind: "linked-server", linkId: a.view()!.id, name: "branch" });
     const recorded = JSON.stringify(rows);
     for (const secret of [invite, code, hashSecret(code), token, hashSecret(token), "lsk_", "seira-link:"]) expect(recorded).not.toContain(secret);
     expect(recorded).not.toMatch(/Draft|launch|numbers|did:/u);
+  }, 30_000);
+
+  it("keep the server name saved on a work thread after the peer is renamed and after the link is removed", async () => {
+    const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
+    const store = new Store(selection), writer = store.createBot({ name: "Writer" });
+    const { openThread, hasThread } = botLinkDeps({ store, files: {} } as unknown as BotLinkStoreDeps);
+    const a = await side("head", [writer], undefined, { openThread, hasThread }), b = await side("branch", [SCOUT]);
+    await link(a, b);
+    await expose(a, b, [writer.id]);
+    await b.handOff(SCOUT, b.view()!.bots[0]!.id, "Draft the launch post");
+    await until(() => b.results.length === 1, "the result is back");
+    const saved = () => new Store(selection).bot(writer.id)!.tasks!.map((task) => toWireTask(task, selection()).openedBy?.serverName).filter(Boolean);
+    expect(saved()).toEqual(["branch"]);
+
+    const { id } = a.view()!;
+    a.manager.instances()[0]!.link.receive(peerKey(`guest:${id}`), [{ t: "hello", place: { id: "branch-environment", name: "Renamed branch" }, bots: [] }]);
+    expect(a.view()!.name).toBe("Renamed branch");
+    expect(saved()).toEqual(["branch"]);
+
+    expect((await a.api("DELETE", `/api/linked-servers/${id}`)).status).toBe(200);
+    expect(a.manager.list()).toEqual([]);
+    expect(saved()).toEqual(["branch"]);
   }, 30_000);
 
   it("take in a far bot's name, a hand-off's words and a result's words without an invisible or control character", async () => {
@@ -236,7 +260,7 @@ describe("two linked servers", () => {
     expect(b.results.slice(0, 30).every((one) => one.status === "completed")).toBe(true);
     expect(b.results.slice(30).map((one) => one.status)).not.toContain("completed");
     expect(a.runs).toHaveLength(30);
-    expect(a.rows.filter((row) => row.action === "linked-server.refused").map((row) => row.after)).toEqual([{ reason: "limit", bot: "writer", farBot: "scout", handoff: expect.any(String), count: 1 }]);
+    expect(a.rows.filter((row) => row.action === "linked-server.refused").map((row) => row.after)).toEqual([{ reason: "limit", bot: "writer", botName: "Writer", farBot: "scout", farBotName: "Scout", handoff: expect.any(String), count: 1 }]);
   }, 60_000);
 
   it("remove on the inviter: the joiner's credential stops working, the joiner shows the link as ended, and its waiting work fails", async () => {

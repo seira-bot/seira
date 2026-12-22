@@ -187,6 +187,7 @@ export function GuidedTour() {
   const included = TOUR_STEPS.filter(item => !nativeSteps.includes(item.id) && item.id !== "tour.done");
   const { current, total } = store ? { current: included.findIndex(item => item.id === step.id) + 1, total: included.length } : stepNumber(step);
   const closing = step.id === "tour.done";
+  const linkedWork = state.bots.some((bot) => bot.tasks?.some((task) => task.openedBy?.serverName));
   const anchor = fallback === step.id && step.fallbackAnchor ? step.fallbackAnchor : step.anchor;
   return (
     <Spotlight
@@ -198,7 +199,7 @@ export function GuidedTour() {
       secondary={closing ? undefined : { label: t("onboarding.tour.skip"), onClick: finish }}
       onDone={finish}
     >
-      {copy(step, sendKeyLabel(sendKey))}
+      {copy(step, sendKeyLabel(sendKey))}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}
       {failed && <p role="alert" className="mt-2 text-danger">{t("onboarding.tour.error")}</p>}
     </Spotlight>
   );

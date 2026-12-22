@@ -26,7 +26,7 @@ const store = vi.hoisted(() => ({ state: {} as Record<string, unknown>, api: vi.
 vi.mock("@/state/store", () => ({ api: store.api, useStore: () => ({ state: store.state, dispatch: vi.fn() }) }));
 vi.mock("./Spotlight", () => ({ Spotlight: () => null }));
 vi.mock("@/lib/panel-layout", () => ({ usePanelLayout: () => false }));
-import { GuidedTour } from "./GuidedTour";
+import { GuidedTour, TOUR_STEPS } from "./GuidedTour";
 import { Spotlight } from "./Spotlight";
 
 function render() {
@@ -45,7 +45,7 @@ beforeEach(() => {
   fixture.values = [];
   vi.stubGlobal("window", {});
   const welcomed = { ...EMPTY_ONBOARDING, completedAt: "2026-10-23T00:00:00.000Z", version: WELCOME_VERSION };
-  store.state = { config: { onboarding: welcomed }, welcomeOpen: false, tourOpen: false, computerOpen: false, pluginsOpen: false };
+  store.state = { bots: [], config: { onboarding: welcomed }, welcomeOpen: false, tourOpen: false, computerOpen: false, pluginsOpen: false };
 });
 
 describe("the app tour", () => {
@@ -60,5 +60,18 @@ describe("the app tour", () => {
     expect(render()?.type).toBe(Spotlight);
     store.state = { ...store.state, welcomeOpen: true };
     expect(render()).toBeNull();
+  });
+
+  it("ends with a word on the other Seira only when a thread here holds work from one", () => {
+    const welcomed = (store.state.config as { onboarding: typeof EMPTY_ONBOARDING }).onboarding;
+    const seen = TOUR_STEPS.filter((step) => step.id !== "tour.done").map((step) => step.id);
+    const last = (openedBy: Record<string, unknown>) => {
+      fixture.values = [];
+      store.state = { ...store.state, tourOpen: true, config: { onboarding: { ...welcomed, hintsSeen: seen } }, bots: [{ id: "atlas", tasks: [{ threadId: "t1", openedBy }] }] };
+      return JSON.stringify(render());
+    };
+    const scout = { botId: "scout", name: "Scout", at: 1 };
+    expect(last({ ...scout, serverName: "Branch office" })).toContain("Admins see each hand-off in Settings → Data → Activity.");
+    expect(last(scout)).not.toContain("other Seira");
   });
 });

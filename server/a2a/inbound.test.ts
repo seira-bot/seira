@@ -421,7 +421,7 @@ describe("SendMessage (AC-14 to AC-20, AC-25 to AC-27)", () => {
     const res = await rpc(w, peer, sendMessage("m1", { blocking: true }));
     const id = frameId(peer.key, "m1");
     expect(res.body.result.task).toMatchObject({ id, status: { state: "TASK_STATE_REJECTED", message: { role: "ROLE_AGENT", parts: [{ text: BUSY_TEXT }] } } });
-    expect(peer.events.filter((event) => event.kind === "refused")).toEqual([{ kind: "refused", reason: "limit", peer: peer.key, bot: "writer", far: CALLER_ID, id }]);
+    expect(peer.events.filter((event) => event.kind === "refused")).toEqual([{ kind: "refused", reason: "limit", peer: peer.key, bot: "writer", far: CALLER_ID, farName: "Partner agent", id }]);
     expect([w.begun, w.runs]).toEqual([[], []]);
     expect(await stateOf(w, peer, id)).toBe("TASK_STATE_REJECTED");
   });

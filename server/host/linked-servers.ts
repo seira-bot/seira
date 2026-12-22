@@ -238,13 +238,15 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     throw new LinkedServerError("The link could not be made. Try again.", 500);
   }
 
-  /** One crossing for the activity record: who and which hand-off, never its words. */
+  /** One crossing for the activity record: who, which bots and which hand-off, never its words. */
   function recordEvent(id: string, who: { target: NonNullable<AdminActionRow["target"]>; actor: LinkedServerActor }, event: LinkEvent): void {
     const base = { category: "linked-server" as const, target: who.target };
+    const botName = deps.bot(event.bot)?.name;
+    const bots = { bot: event.bot, ...(botName ? { botName } : {}), farBot: event.far, ...(event.farName ? { farBotName: event.farName } : {}) };
     if (event.kind === "refused") {
       const count = refusals.count(id);
       if (count === null) return;
-      deps.audit({ ...base, action: "linked-server.refused", actor: who.actor, after: { reason: event.reason, bot: event.bot, farBot: event.far, handoff: event.id, count } });
+      deps.audit({ ...base, action: "linked-server.refused", actor: who.actor, after: { reason: event.reason, ...bots, handoff: event.id, count } });
       return;
     }
     if (event.kind === "result-sent" && event.outcome === "refused") return;
@@ -252,7 +254,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     const state = event.kind === "result-sent" || event.kind === "result-received" ? (event.ok ? "done" : "failed") : "started";
     const outcome = "outcome" in event && event.outcome && OUTCOMES.has(event.outcome) ? event.outcome : undefined;
     deps.audit({ ...base, action: "linked-server.handoff", actor: fromPeer ? who.actor : { kind: "worker" },
-      after: { direction: event.kind, bot: event.bot, farBot: event.far, handoff: event.id, state, ...(outcome ? { outcome } : {}) } });
+      after: { direction: event.kind, ...bots, handoff: event.id, state, ...(outcome ? { outcome } : {}) } });
   }
 
   /** The key of the link whose peer started the work under this root: the root's turn is asked by that peer's bot. */

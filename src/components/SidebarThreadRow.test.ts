@@ -150,6 +150,16 @@ describe("threads a bot opened", () => {
     expect(markup.indexOf("QA PR 245")).toBeLessThan(markup.indexOf("opened by Scout"));
     expect(render({ threadId: "own", title: "Quick question" })).not.toContain("opened by");
   });
+  it("says which linked server the work came from, also once the thread is closed or archived", () => {
+    const linked = { ...openedBy, serverName: "Branch office" };
+    expect(threadByline({ openedBy: linked })).toBe("from Branch office");
+    expect(threadByline({ openedBy: linked, closedBy: { botId: "pm", name: "Parker", at: 6 } })).toBe("from Branch office · closed by Parker");
+    expect(threadByline({ openedBy: linked, archivedAt: 7 })).toBe("from Branch office · Archived");
+    expect(threadByline({ openedBy: { ...openedBy, serverName: " " } })).toBe("opened by Scout");
+    const markup = render({ threadId: "far", title: "@Scout · work", openedBy: linked });
+    expect(markup).toContain(">from Branch office</span>");
+    expect(markup).toContain('title="@Scout · work · from Branch office"');
+  });
   it("gives a bot-opened thread the same waiting and unread signals as any other", () => {
     const waiting = render({ threadId: "qa", title: "QA PR 245", openedBy, activity: "waiting-on-you", unread: true });
     expect(waiting).toContain('title="QA PR 245 · Waiting · Unread"');

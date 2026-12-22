@@ -59,6 +59,19 @@ export function createPrivateRecords(deps: PrivateRecordsDeps) {
       const visible = deps.visibleFor(auth);
       return (row: AdminActionRow): boolean => !visible.filtersThreads || row.target?.kind !== "bot" || !row.target.id || !hidesBot(visible, row.target.id, false);
     },
+    /** Security invariant: a hand-off across a server link keeps its peer, time and result; a bot here that is someone
+     * else's alone is not named, and one since deleted is not named either, for it may have been. */
+    adminActionRow(auth: RequestAuth) {
+      const visible = deps.visibleFor(auth);
+      return (row: AdminActionRow): AdminActionRow => {
+        const bot = row.category === "linked-server" ? row.after?.bot : undefined;
+        if (!visible.filtersThreads || typeof bot !== "string") return row;
+        if (hidesBot(visible, bot, false)) return { ...row, after: { ...row.after, bot: PRIVATE_BOT.botId, botName: PRIVATE_BOT.botName } };
+        if (deps.botExists(bot)) return row;
+        const { botName: _botName, ...after } = row.after!;
+        return { ...row, after };
+      };
+    },
   };
 }
 

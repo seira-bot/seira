@@ -104,6 +104,8 @@ applies. An approval card for that work shows on the server where the work runs,
   thread id of this server.
 - Work that a linked server started cannot go on to a third server: "Work from another Seira cannot go on to a third
   one."
+- A work thread that the other server started says "from" and that server's name in the thread list. The name is saved when
+  the thread opens, so it stays after the other server changes its name or the link ends.
 - Names and text from the other server lose their invisible and control characters before this server takes them.
 
 ## Limits
@@ -126,10 +128,18 @@ with the category `linked-server`: an invite made (`linked-server.invite`), an i
 or accepted by the other side (`linked-server.accept`), a change of `exposed` or `cap` with the values before and after
 (`linked-server.update`), a removal (`linked-server.remove`), and each hand-off that crosses (`linked-server.handoff`)
 or is refused (`linked-server.refused`). A row names who acted (an admin, or the other server by its name) and which
-hand-off, never its words. Read them in **Settings → Data → Activity**, or over the API:
+hand-off, never its words. A hand-off row holds the two bots by id and by name.
+
+Read them in **Settings → Data → Activity**. Each hand-off row shows the other server or A2A agent, the bot that asked,
+the bot that was asked, the time, and the result: Started, Done, Failed or Refused. A hand-off has one row when it
+starts and one when its result comes. To see the rows of one link, choose it under **Linked server or agent**. A removed
+link stays in that list while its rows are in the chosen dates. Only an admin can read these rows. On a Team Cloud, a bot
+that belongs to another person shows as "Private bot".
+
+Over the API, `peer` takes the link's id, and the answer's `peers` lists each link that has rows in the dates:
 
 ```sh
-curl -H "Authorization: Bearer $TOKEN" "https://seira.example.com/api/admin-activity?what=linked-server"
+curl -H "Authorization: Bearer $TOKEN" "https://seira.example.com/api/admin-activity?what=linked-server&peer=<link id>"
 ```
 
 ## Remove a link
