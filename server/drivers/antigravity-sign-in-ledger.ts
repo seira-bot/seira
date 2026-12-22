@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync, type Stats } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, type Stats } from "node:fs";
 import { dirname } from "node:path";
 
 import { PublicError } from "../public-error.ts";
@@ -11,9 +11,9 @@ const refusedTokens = new Map<string, Set<string>>();
 /** Security: token identities written by a sign-in the browser session that started it never took. Accepting another
  * sign-in does not clear one: only a token of its own, or none, replaces it. */
 const unacceptedTokens = new Map<string, Set<string>>();
-/** Security: token identities found when a model lookup exited without having shown that the account is signed in. No
- * runtime's exit accepts one. A new sign-in removes it, since a person who reads signed out is offered no sign-out. In
- * memory only: after a restart a token that is not the accepted one is unusable anyway. */
+/** Security: tokens of another Google sign-in, found when a model lookup exited without having shown that the account is
+ * signed in. No runtime's exit accepts one. The next sign-in removes it, since an account that reads signed out is offered
+ * no sign-out. In memory only: a restart accepts no token but the stored state's own. */
 const unprovenTokens = new Map<string, Set<string>>();
 /** Accounts the owner signed out since their last accepted sign-in. A token a runtime rewrites after that sign-out is a
  * leftover, not a new credential: a new sign-in may remove it. A token for an account that is not in this set stays set
@@ -43,7 +43,17 @@ const refuseToken = (tokenPath: string, stamp: string) => addStamp(refusedTokens
 const usableTokenEntry = (info: Stats) => info.isFile() && info.size > 0 && info.size <= 1024 * 1024;
 const tokenStamp = (info: Stats) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
 
-type TokenSnapshot = { stamp: string; usable: boolean };
+/** `grant` names the Google sign-in a usable token belongs to: a refresh keeps it, another sign-in does not. */
+type TokenSnapshot = { stamp: string; usable: boolean; grant: string | null };
+
+function tokenGrant(contents: string): string | null {
+  try {
+    const { client_id: client, refresh_token: refresh } = JSON.parse(contents) as { client_id?: unknown; refresh_token?: unknown };
+    return typeof refresh === "string" && refresh ? createHash("sha256").update(JSON.stringify([client, refresh])).digest("hex") : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The stored token as one open sees it: the identity comes from the descriptor its contents are read through, and a
  * token that changes while it is read is not usable. O_NONBLOCK keeps a planted FIFO from hanging it. Null when nothing
@@ -54,7 +64,7 @@ function tokenSnapshot(tokenPath: string): TokenSnapshot | null {
     fd = openSync(tokenPath, process.platform === "win32" ? "r" : constants.O_RDONLY | constants.O_NONBLOCK);
     const info = fstatSync(fd);
     const stamp = tokenStamp(info);
-    if (!usableTokenEntry(info)) return { stamp, usable: false };
+    if (!usableTokenEntry(info)) return { stamp, usable: false, grant: null };
     const contents = Buffer.alloc(info.size);
     let read = 0;
     while (read < contents.length) {
@@ -62,7 +72,8 @@ function tokenSnapshot(tokenPath: string): TokenSnapshot | null {
       if (bytes === 0) break;
       read += bytes;
     }
-    return { stamp, usable: read === contents.length && tokenStamp(fstatSync(fd)) === stamp };
+    const usable = read === contents.length && tokenStamp(fstatSync(fd)) === stamp;
+    return { stamp, usable, grant: usable ? tokenGrant(contents.toString("utf8")) : null };
   } catch {
     return null;
   } finally {
@@ -161,8 +172,8 @@ export function dropAntigravitySignInMemory(): void {
 
 /** Runtime processes of an account that started on its accepted token, by token path: each holds that token's stamp. A
  * watcher vouches for a token its runtime rewrites only once `vouching` is set. A refused watcher stays until its runtime
- * exits, so a token it may still write is set aside then; one that never vouched leaves its token unproven. */
-type TokenWatcher = { stamp: string; vouching: boolean; refused: boolean };
+ * exits, so a token it may still write is set aside then. `grant` is the sign-in it started on. */
+type TokenWatcher = { stamp: string; grant: string | null; vouching: boolean; refused: boolean };
 const tokenWatchers = new Map<string, Set<TokenWatcher>>();
 
 /** What a caller does with its runtime's watcher: `vouch` once the runtime has shown the account is signed in, `refuse`
@@ -180,8 +191,9 @@ export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promis
   loadSignInState(tokenPath);
   if (accountHeld(tokenPath)) return none;
   const stamp = acceptedTokens.get(tokenPath) ?? null;
-  if (stamp === null || currentTokenStamp(tokenPath) !== stamp) return none;
-  const watcher: TokenWatcher = { stamp, vouching, refused: false };
+  const started = stamp === null ? null : tokenSnapshot(tokenPath);
+  if (stamp === null || started?.stamp !== stamp) return none;
+  const watcher: TokenWatcher = { stamp, grant: started.grant, vouching, refused: false };
   const watchers = tokenWatchers.get(tokenPath) ?? new Set<TokenWatcher>();
   watchers.add(watcher);
   tokenWatchers.set(tokenPath, watchers);
@@ -190,7 +202,7 @@ export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promis
     // set aside for all of them, not only for its own watcher.
     if (watcher.refused) setAsideUnaccepted(tokenPath);
     else if (watcher.vouching) acceptRefreshedToken(tokenPath);
-    else noteUnproven(tokenPath);
+    else noteUnproven(tokenPath, watcher.grant);
     watchers.delete(watcher);
     if (!watchers.size && tokenWatchers.get(tokenPath) === watchers) tokenWatchers.delete(tokenPath);
   });
@@ -207,13 +219,15 @@ function setAsideUnaccepted(tokenPath: string): void {
   persistSignInState(tokenPath);
 }
 
-/** While a sign-in is under way, only the token stored before it began can be the lookup's: any other is for that sign-in
- * to accept or set aside. */
-function noteUnproven(tokenPath: string): void {
-  const stamp = currentTokenStamp(tokenPath);
+/** A lookup that started on `grant` ended without an answer about the account. A token of that same sign-in is a refresh,
+ * its own or a turn's, and stays for a runtime that vouches to accept. While a sign-in is under way, only the token stored
+ * before it began can be the lookup's: any other is for that sign-in to accept or set aside. */
+function noteUnproven(tokenPath: string, grant: string | null): void {
+  const token = tokenSnapshot(tokenPath);
   const held = signInsUnderWay.get(tokenPath);
-  if (stamp === null || stamp === acceptedTokens.get(tokenPath) || (held && held.before !== stamp)) return;
-  addStamp(unprovenTokens, tokenPath, stamp);
+  if (token === null || token.stamp === acceptedTokens.get(tokenPath) || (held && held.before !== token.stamp)) return;
+  if (grant !== null && token.grant === grant) return;
+  addStamp(unprovenTokens, tokenPath, token.stamp);
 }
 
 /** Security: while any runtime of the account has not vouched (a lookup still running, or one refused and not yet
@@ -390,6 +404,11 @@ export async function antigravitySignInsStopped(tokenPath: string, timeoutMs: nu
   }
 }
 
+/** Security: through a linked folder a removal would reach another folder's token. */
+function folderIsLink(tokenPath: string): boolean {
+  try { return lstatSync(dirname(tokenPath)).isSymbolicLink(); } catch { return false; }
+}
+
 /** A sign-in named by `key` begins, with the token stored now as the one that may count until it is accepted. Security:
  * not while another sign-in or a sign-in runtime that has not exited holds the profile, nor over a token set aside from
  * a sign-in nobody took, which the new runtime would read. Nothing is removed: a stored token can be the account's own. */
@@ -407,8 +426,7 @@ export function holdAntigravitySignIn(tokenPath: string, key: object): void {
     unacceptedTokens.delete(tokenPath);
     before = null;
   } else if (before !== null && unprovenTokens.get(tokenPath)?.has(before)) {
-    // A runtime that still runs could write it again.
-    if (tokenWatchers.get(tokenPath)?.size || !removeStoredToken(tokenPath)) throw new PublicError(SIGN_IN_UNAVAILABLE, 503);
+    if (folderIsLink(tokenPath) || !removeStoredToken(tokenPath)) throw new PublicError(SIGN_IN_UNAVAILABLE, 503);
     unprovenTokens.delete(tokenPath);
     before = null;
   }
