@@ -83,9 +83,10 @@ interface RowHandlers {
 const HOVER_ONLY = "hidden group-hover/row:flex group-focus-within/row:flex";
 const ROW_ACTION = "size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-secondary hover:bg-panel hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
 
-function rowName(row: Row, now: number): string {
+export function panelRowName(row: PanelThread, now: number, ownerName = ""): string {
   return [
     row.title,
+    ownerName,
     t(STATUS_LABEL[row.status]),
     row.at > 0 ? localizedRelativeTime(row.at, activeLocale(), now) : "",
     row.unread ? t("panel.row.unread") : "",
@@ -110,7 +111,7 @@ function ThreadRow({ row, now, handlers, tabStop }: { row: Row; now: number; han
   return (
     <div role="none" className="group/row relative">
       <button type="button" role="option" tabIndex={tabStop ? 0 : -1} aria-selected={selecting ? checked : Boolean(row.current)} aria-disabled={(selecting && running) || undefined}
-        aria-label={rowName(row, now)} aria-describedby={row.preview ? previewId : undefined} aria-current={row.current && !selecting ? "true" : undefined}
+        aria-label={panelRowName(row, now)} aria-describedby={row.preview ? previewId : undefined} aria-current={row.current && !selecting ? "true" : undefined}
         data-panel-thread={row.threadId} data-status={row.status} data-unread={row.unread ? "" : undefined}
         onFocus={() => onFocusRow(row.threadId)}
         onClick={(event) => { if (!selecting) onOpen(row.threadId); else if (!running) onPick(row.threadId, event.shiftKey); }} onKeyDown={onKeyDown} onContextMenu={onContextMenu}
@@ -144,7 +145,7 @@ function ThreadRow({ row, now, handlers, tabStop }: { row: Row; now: number; han
 }
 
 /** One Tab stop per list: ↑/↓/Home/End move between its options, Enter or Space opens one. */
-function RowListbox({ label, labelledBy, id, multiselectable, children }: { label?: string; labelledBy?: string; id?: string; multiselectable: boolean; children: ReactNode }) {
+export function RowListbox({ label, labelledBy, id, multiselectable, children }: { label?: string; labelledBy?: string; id?: string; multiselectable?: boolean; children: ReactNode }) {
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(event.target instanceof HTMLElement)) return;
     const next = listboxStep(event.currentTarget, event.target, event.key);
@@ -158,6 +159,21 @@ function RowListbox({ label, labelledBy, id, multiselectable, children }: { labe
       {children}
     </div>
   );
+}
+
+export function RowGroup({ label, children, ...attributes }: { label: string; children: ReactNode } & Record<`data-${string}`, string>) {
+  const id = useId();
+  return (
+    <div role="group" aria-labelledby={id} {...attributes} className="flex flex-col gap-0.5">
+      <div role="presentation" id={id} data-panel-section-label="" className="px-2.5 pb-1 pt-1 text-[0.75rem] font-medium text-ink-secondary">{label}</div>
+      {children}
+    </div>
+  );
+}
+
+/** Waits a frame, so the row can be one that this change draws. */
+export function focusPanelRow(threadId: string): void {
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-panel-pane="threads"] [data-panel-thread="${CSS.escape(threadId)}"]`)?.focus());
 }
 
 function FoldedSection({ section, rows, now, handlers, stopOf }: { section: PanelSection; rows: Row[]; now: number; handlers: RowHandlers; stopOf: (rows: Row[]) => string | undefined }) {
@@ -188,7 +204,6 @@ export function ThreadListPane({ owner, onBack, onOpen }: { owner: Bot | Group; 
   const pendingQueued = useStoreSelector((state) => state.pendingQueued);
   const dispatch = useStoreDispatch();
   const now = useRelativeNow();
-  const headingId = useId();
   const isRoom = "memberIds" in owner;
   const [search, setSearch] = useState("");
   const tasks = ownerTasks(owner);
@@ -214,7 +229,6 @@ export function ThreadListPane({ owner, onBack, onOpen }: { owner: Bot | Group; 
   const selectable = shownOrder.map(selectableRow);
   const picked = bulk.forRows(selectable);
   const stopOf = (list: Row[]) => (list.find((row) => row.threadId === focused) ?? list.find((row) => row.current) ?? list[0])?.threadId;
-  const focusRow = (threadId: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-panel-pane="threads"] [data-panel-thread="${CSS.escape(threadId)}"]`)?.focus());
   const newThread = () => dispatch(isRoom ? { type: "newGroupTask", groupId: owner.id } : { type: "newTask", botId: owner.id });
   const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (busy || event.shiftKey || shortcutLetter(event) !== "n" || !singleKeyAllowed(event.nativeEvent)) return;
@@ -253,12 +267,12 @@ export function ThreadListPane({ owner, onBack, onOpen }: { owner: Bot | Group; 
   const archive = (row: Row) => {
     leaveRow(row);
     ops.archive(row.threadId, true);
-    offerPanelUndo(t("panel.undo.archived", { title: row.title }), () => { ops.archive(row.threadId, false); focusRow(row.threadId); });
+    offerPanelUndo(t("panel.undo.archived", { title: row.title }), () => { ops.archive(row.threadId, false); focusPanelRow(row.threadId); });
   };
   const snooze = (row: Row) => {
     leaveRow(row);
     ops.snooze?.(row.threadId, true);
-    offerPanelUndo(t("panel.undo.snoozed", { title: row.title }), () => { ops.snooze?.(row.threadId, false); focusRow(row.threadId); });
+    offerPanelUndo(t("panel.undo.snoozed", { title: row.title }), () => { ops.snooze?.(row.threadId, false); focusPanelRow(row.threadId); });
   };
   const archiveMany = (threadIds: string[]) => {
     for (const threadId of threadIds) ops.archive(threadId, true);
@@ -301,12 +315,10 @@ export function ThreadListPane({ owner, onBack, onOpen }: { owner: Bot | Group; 
           {PANEL_SECTIONS.map((section) => {
             const shown = inSection(section);
             if (shown.length === 0) return null;
-            const id = `${headingId}-${section}`;
             return (
-              <div key={section} role="group" aria-labelledby={id} data-panel-section={section} className="flex flex-col gap-0.5">
-                <div role="presentation" id={id} data-panel-section-label="" className="px-2.5 pb-1 pt-1 text-[0.75rem] font-medium text-ink-secondary">{t(SECTION_LABEL[section])}</div>
+              <RowGroup key={section} label={t(SECTION_LABEL[section])} data-panel-section={section}>
                 {shown.map((row) => <ThreadRow key={row.threadId} row={row} now={now} handlers={handlers} tabStop={row.threadId === stop} />)}
-              </div>
+              </RowGroup>
             );
           })}
         </RowListbox>}

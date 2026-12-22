@@ -31,7 +31,7 @@ In Panel view, the thread list next to the sidebar manages the threads of the bo
 
 Under **Search threads**, **Sort** orders each section by **Recent activity**, **Unread first** or **Title A–Z**. **Select** lets you pick several threads, then **Select all**, **Mark read**, **Archive** or move them to the Trash. Press Esc or **Done** to leave.
 
-The thread list is one Tab stop. Inside it, ↑ and ↓ move between threads, Home and End jump to the first and last, and Enter opens the thread. While the list has focus, N starts a new thread, and / jumps to **Search threads** from anywhere outside a text box. Screen readers hear each thread as its title, state, time, and unread or pinned. To turn off N, / and ?, press Ctrl+/ (⌘/ on macOS) and switch off **Single-key shortcuts**.
+The thread list is one Tab stop. Inside it, ↑ and ↓ move between threads, Home and End jump to the first and last, and Enter opens the thread. While the list has focus, N starts a new thread, and / jumps to **Search threads** from anywhere outside a text box. Screen readers hear each thread as its title, state, time, and unread or pinned. **Activity** is one Tab stop too, with the same arrow, Home, End and Enter keys across **Waiting on you or failed** and **Recently opened**, and screen readers also hear the bot or group chat of each thread. N and / do nothing there, because Activity has no **New thread** button or search box. To turn off N, / and ?, press Ctrl+/ (⌘/ on macOS) and switch off **Single-key shortcuts**.
 
 ## Threads use their bot's model
 
@@ -64,6 +64,8 @@ Groups are the conversations previously called channels or rooms. They let multi
 To reach every bot in a group at once, write **@room** (or **@everyone** or **@all**); the @ list offers it first, with the number of bots it reaches. An archived bot is left out, and a bot whose name starts with the tag (such as "All Hands") is tagged instead. To reach one department, write its name, such as **@Operations**: it reaches the bots of that department who are in the group, and the @ list shows how many. A department named like a bot in the group, or like @room, @all, @everyone, @you or @devs, is not a tag.
 
 When a group mention skips a bot, a short notice in the group names the bot and says why: it is archived, it is paused, or you stopped it in this group. The bots do not read the notice.
+
+When these tags would wake more than five bots, Seira asks before it sends your message. **Cancel** keeps your draft as it was. Bots that are archived, stopped or paused do not count. A goal, a voice call, the Inbox and the phone app do not ask. When a bot's reply contains such a tag, it wakes at most five more bots for each message of yours, in the order of the group's members, and a line in the chat names the bots it left out. A bot that a reply mentions by its own name always gets the message.
 
 To pause one bot without stopping the group, write **stop @Bot** (or *halt* / *pause* next to its name), or press **Stop Bot** under the bot that is working. A held bot's running turn ends, and it is skipped by @mentions, the lead, Everyone and Auto until you address it again (**@Bot …**), say **resume**, or press **Resume**. **@everyone stop** and **@everyone resume** act on the whole group. Messages addressed to a held bot are shown to it when it comes back. Holds are kept across restarts.
 

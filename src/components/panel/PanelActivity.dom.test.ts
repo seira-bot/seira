@@ -17,6 +17,7 @@ const { setInterfaceMode } = await import("@/lib/interface-mode");
 const { closePanelActivity } = await import("@/lib/panel-activity");
 const { setPanelThreadListHidden } = await import("@/lib/panel-thread-list");
 const { openCommandPalette } = await import("@/components/CommandPalette");
+const { setSingleKeyShortcuts } = await import("@/lib/single-key-shortcuts");
 const { BotEditorStore, reducer } = await import("@/state/store");
 
 const RECENT_KEY = "seira-inbox-recent-threads";
@@ -66,6 +67,26 @@ const entry = () => document.querySelector<HTMLElement>("[data-panel-activity-en
 const activityPane = () => document.querySelector<HTMLElement>("[data-panel-activity]");
 const threadsPane = () => document.querySelector<HTMLElement>('[data-panel-pane="threads"]');
 const rowsOf = (section: string) => [...document.querySelectorAll<HTMLElement>(`[data-panel-activity-section="${section}"] [data-panel-thread]`)];
+const listbox = () => activityPane()!.querySelector<HTMLElement>('[role="listbox"]')!;
+const options = () => [...activityPane()!.querySelectorAll<HTMLElement>('[role="option"]')];
+const names = () => options().map((option) => option.dataset.panelThread);
+const stops = () => options().filter((option) => option.tabIndex === 0);
+const focus = (element: HTMLElement) => act(() => element.focus());
+const key = (element: Element, init: KeyboardEventInit) => {
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  act(() => { element.dispatchEvent(event); });
+  return event;
+};
+const setTasks = (botId: string, change: (tasks: Task[]) => Task[]) => act(() => {
+  state = { ...state, bots: state.bots.map((candidate) => candidate.id === botId ? { ...candidate, tasks: change(candidate.tasks!) } : candidate) };
+  render();
+});
+const openActivity = async () => {
+  mount();
+  await settle();
+  click(entry());
+  await settle();
+};
 const shownChat = () => {
   const owner = [...state.bots, ...state.groups].find((candidate) => candidate.id === state.selectedId)!;
   return { owner: owner.id, thread: ("switchingTo" in owner && owner.switchingTo) || owner.threadId };
@@ -79,6 +100,7 @@ beforeEach(() => {
   dispatched.length = 0;
   closePanelActivity();
   setPanelThreadListHidden(false);
+  setSingleKeyShortcuts(true);
   setInterfaceMode("panel");
 });
 afterEach(() => {
@@ -204,5 +226,136 @@ describe("Panel Activity", () => {
     mount();
     await settle();
     expect(entry()).toBeNull();
+  });
+});
+
+describe("Panel Activity as a listbox", () => {
+  beforeEach(() => sessionStorage.setItem(RECENT_KEY, JSON.stringify([{ botId: "nova", threadId: "n-ask" }, { botId: "nova", threadId: "n-roadmap" }])));
+
+  it("is one listbox named Activity, with a labelled group per section and only options inside", async () => {
+    await openActivity();
+    expect(activityPane()!.querySelectorAll('[role="listbox"]')).toHaveLength(1);
+    expect(document.getElementById(listbox().getAttribute("aria-labelledby")!)!.textContent).toBe("Activity");
+    const groups = [...listbox().querySelectorAll<HTMLElement>('[role="group"]')];
+    expect(groups.map((group) => document.getElementById(group.getAttribute("aria-labelledby")!)!.textContent)).toEqual(["Waiting on you or failed", "Recently opened"]);
+    expect(listbox().querySelectorAll("ul, li, h3, p")).toHaveLength(0);
+    expect(names()).toEqual(["l-main", "n-ask", "a-main", "n-ask", "n-roadmap"]);
+  });
+
+  it("names each option with its title, bot or room, status, time and unread", async () => {
+    await openActivity();
+    setTasks("nova", (tasks) => tasks.map((item) => item.threadId === "n-ask" ? { ...item, unread: true } : item));
+    expect(rowsOf("needsYou").map((row) => row.getAttribute("aria-label"))).toEqual([
+      "Kickoff, Launch, Failed, 5 minutes ago",
+      "Pick a vendor, Nova, Waiting on you, 10 minutes ago, unread",
+    ]);
+  });
+
+  it("has one Tab stop, on the first row, and ↑/↓/Home/End move it across the groups, also for a thread in both", async () => {
+    await openActivity();
+    expect(stops()).toEqual([options()[0]]);
+    focus(options()[0]!);
+    const walk = (name: string, at: number) => {
+      expect(key(document.activeElement!, { key: name }).defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(options()[at]);
+      expect(stops()).toEqual([options()[at]]);
+    };
+    walk("ArrowUp", 0);
+    walk("ArrowDown", 1);
+    walk("ArrowDown", 2);
+    walk("ArrowDown", 3);
+    walk("End", 4);
+    walk("ArrowDown", 4);
+    walk("Home", 0);
+  });
+
+  it("moves focus to the row now in its place when the row leaves the list", async () => {
+    await openActivity();
+    focus(rowsOf("needsYou")[1]!);
+    setTasks("nova", (tasks) => tasks.filter((item) => item.threadId !== "n-ask"));
+    expect(names()).toEqual(["l-main", "a-main", "n-roadmap"]);
+    expect(document.activeElement).toBe(options()[1]);
+    expect(stops()).toEqual([options()[1]]);
+  });
+
+  it("moves focus to the last row when the last row leaves the list", async () => {
+    await openActivity();
+    focus(options()[4]!);
+    setTasks("nova", (tasks) => tasks.filter((item) => item.threadId !== "n-roadmap"));
+    expect(names()).toEqual(["l-main", "n-ask", "a-main", "n-ask"]);
+    expect(document.activeElement).toBe(options()[3]);
+  });
+
+  it("follows the same thread to Recently opened once it no longer waits on you", async () => {
+    await openActivity();
+    focus(rowsOf("needsYou")[1]!);
+    setTasks("nova", (tasks) => tasks.map((item) => item.threadId === "n-ask" ? { ...item, activity: undefined } : item));
+    expect(names()).toEqual(["l-main", "a-main", "n-ask", "n-roadmap"]);
+    expect(document.activeElement).toBe(rowsOf("recent")[1]);
+  });
+
+  it("keeps focus on its row when the rows change order", async () => {
+    await openActivity();
+    const row = rowsOf("needsYou")[1]!;
+    focus(row);
+    setTasks("nova", (tasks) => tasks.map((item) => item.threadId === "n-ask" ? { ...item, updatedAt: NOW } : item));
+    expect(rowsOf("needsYou")[0]).toBe(row);
+    expect(document.activeElement).toBe(row);
+    expect(stops()).toEqual([row]);
+  });
+
+  it("does not take focus from elsewhere when a row leaves the list", async () => {
+    await openActivity();
+    focus(rowsOf("needsYou")[1]!);
+    focus(entry()!);
+    setTasks("nova", (tasks) => tasks.filter((item) => item.threadId !== "n-ask"));
+    expect(document.activeElement).toBe(entry());
+  });
+
+  it("reads an empty section as a heading and a sentence outside the listbox", async () => {
+    await openActivity();
+    act(() => { state = { ...state, groups: [] }; render(); });
+    focus(rowsOf("needsYou")[0]!);
+    setTasks("nova", (tasks) => tasks.filter((item) => item.threadId !== "n-ask"));
+    const section = document.querySelector<HTMLElement>('[data-panel-activity-section="needsYou"]')!;
+    expect(section.querySelector("h3")!.textContent).toBe("Waiting on you or failed");
+    expect(section.querySelector("p")!.textContent).toBe("Nothing waits on you.");
+    expect(section.closest('[role="listbox"]')).toBeNull();
+    expect(section.compareDocumentPosition(listbox()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(names()).toEqual(["a-main", "n-roadmap"]);
+    expect(document.activeElement).toBe(options()[0]);
+  });
+
+  it("puts focus on the thread's row in the thread list when its Activity row is the thread already open", async () => {
+    await openActivity();
+    const row = rowsOf("recent")[0]!;
+    focus(row);
+    click(row);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(activityPane()).toBeNull();
+    expect(document.activeElement).toBe(threadsPane()!.querySelector('[data-panel-thread="a-main"]'));
+  });
+
+  it("is a stop of F6 and Shift+F6", async () => {
+    await openActivity();
+    const sidebar = document.querySelector<HTMLElement>("[data-sidebar-root]")!;
+    focus(entry()!);
+    key(entry()!, { key: "F6" });
+    expect(document.activeElement).toBe(activityPane());
+    focus(options()[0]!);
+    key(options()[0]!, { key: "F6", shiftKey: true });
+    expect(document.activeElement).toBe(sidebar);
+  });
+
+  it.each([true, false])("leaves N and / alone, with single-key shortcuts on: %s", async (on) => {
+    setSingleKeyShortcuts(on);
+    await openActivity();
+    focus(options()[0]!);
+    dispatched.length = 0;
+    expect(key(options()[0]!, { key: "n", code: "KeyN" }).defaultPrevented).toBe(false);
+    expect(key(options()[0]!, { key: "/" }).defaultPrevented).toBe(false);
+    expect(dispatched).toEqual([]);
+    expect(document.activeElement).toBe(options()[0]);
+    expect(activityPane()!.querySelector("[aria-keyshortcuts]")).toBeNull();
   });
 });

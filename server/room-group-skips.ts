@@ -1,6 +1,6 @@
 import { groupTagMembers } from "../shared/room-mentions.ts";
 import { serverLine, type ServerLineKey } from "./server-lines.ts";
-import { stopWordPlacement } from "./room-holds.ts";
+import { stopWordPlacement } from "../shared/room-holds.ts";
 
 export type SkipReason = "archived" | "paused" | "held";
 export interface GroupSkip {
