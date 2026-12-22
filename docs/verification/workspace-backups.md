@@ -69,6 +69,7 @@ The same steps over HTTP:
    be public and use https.
 3. `GET /api/workspace-backup/move-in/<id>` gives `state` (`pulling`, `ready` or
    `failed`), `received`, `total` and, after a failure, `error`. `DELETE` stops it.
+   With the id that `preview` gave, `DELETE` removes the unpacked copy.
    The backup status reply gives the id of the last pull as `moveInId` until the
    file is validated or the pull is deleted, so a reloaded page finds it again.
 4. A `ready` file goes to `preview` and `restore` by that `id`, as an upload does.

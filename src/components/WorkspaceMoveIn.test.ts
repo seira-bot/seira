@@ -165,6 +165,14 @@ describe("Move in from another server", () => {
     await press("Cancel");
     await click("[data-backup-import]");
     expect(text()).not.toContain("Replace installation");
+    await press("Cancel");
+    await click("[data-backup-move-in]");
+    expect(text()).toContain("Replace installation");
+    replies[`DELETE ${MOVE}/stage-1`] = { ended: true };
+    await click("[data-move-in-discard]");
+    expect(calls(`DELETE ${MOVE}/stage-1`)).toHaveLength(1);
+    await click("[data-backup-move-in]");
+    expect(document.querySelector("[data-move-in-form]")).not.toBeNull();
   });
 
   it("shows on the row why a start was refused after the dialog closed", async () => {

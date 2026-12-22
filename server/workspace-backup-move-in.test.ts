@@ -364,8 +364,13 @@ describe("the route", () => {
     const { id } = (await fresh.call("POST", "move-in", { address: old.url, id: exported.id, token, sha256: exported.sha256 })).body;
     expect((await fresh.settled(id)).state).toBe("ready");
     expect(await named()).toBe(id);
-    expect((await fresh.call("POST", "preview", { id, password: PASSWORD })).status).toBe(200);
+    const staged = (await fresh.call("POST", "preview", { id, password: PASSWORD })).body.id;
     expect(await named()).toBeUndefined();
+    expect(existsSync(join(fresh.dataDir, ".backups", staged))).toBe(true);
+    const other = fresh.sessions.issue({ label: "Fixture other admin", scopes: ["admin", "client"] }).token;
+    expect((await fresh.call("DELETE", `move-in/${staged}`, undefined, other)).status).toBe(404);
+    expect((await fresh.call("DELETE", `move-in/${staged}`)).status).toBe(200);
+    expect(existsSync(join(fresh.dataDir, ".backups", staged))).toBe(false);
   }, 20_000);
 
   it("does not let failed pulls fill the places for backup files", async () => {

@@ -263,8 +263,8 @@ export function createWorkspaceBackupRoutes(options: {
     artifact.pull.done = run();
     return id;
   }
-  const moveIn = (id: string, auth: RequestAuth): Artifact => {
-    const artifact = get(id, auth, artifacts.get(id)?.kind === "upload" ? "upload" : "pulling");
+  const moveIn = (id: string, auth: RequestAuth, kind: Artifact["kind"] = artifacts.get(id)?.kind === "upload" ? "upload" : "pulling"): Artifact => {
+    const artifact = get(id, auth, kind);
     if (!artifact.pull) throw failure("This backup has expired or belongs to another session. Start the move again.", 404);
     return artifact;
   };
@@ -276,7 +276,7 @@ export function createWorkspaceBackupRoutes(options: {
     try {
       check(req, auth);
       if (method === "GET" && path === `${PREFIX}/status`) {
-        const moveInId = [...artifacts].find(([, artifact]) => artifact.owner === owner(auth) && artifact.pull)?.[0];
+        const moveInId = [...artifacts].find(([, artifact]) => artifact.owner === owner(auth) && artifact.pull && artifact.kind !== "staged")?.[0];
         json(res, 200, {
           ...options.status(),
           ...(moveInId ? { moveInId } : {}),
@@ -364,7 +364,7 @@ export function createWorkspaceBackupRoutes(options: {
           return true;
         }
         if (method === "DELETE" && incoming[1]) {
-          const artifact = moveIn(incoming[1], auth);
+          const artifact = artifacts.get(incoming[1])?.kind === "staged" ? moveIn(incoming[1], auth, "staged") : moveIn(incoming[1], auth);
           artifact.pull!.stop.abort();
           await artifact.pull!.done;
           if (artifact.inUse) throw failure("This backup is being checked. Try again in a moment.", 409);
@@ -519,7 +519,7 @@ export function createWorkspaceBackupRoutes(options: {
         try { check(req, auth); } catch (error) { removeWorkspaceBackupJob(options.dataDir, result.id); throw error; }
         removeUpload(artifact.path!);
         artifacts.delete(body.id);
-        artifacts.set(result.id, { owner: owner(auth), kind: "staged", summary: result.summary, expires: Date.now() + EXPIRES_MS });
+        artifacts.set(result.id, { owner: owner(auth), kind: "staged", summary: result.summary, expires: Date.now() + EXPIRES_MS, pull: artifact.pull });
         json(res, 200, { id: result.id, summary: result.summary });
         return true;
       }

@@ -172,9 +172,11 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
   const [movingIn, setMovingIn] = useState(false);
   /** A pulled backup that waits for its password. */
   const [movedId, setMovedId] = useState<string | null>(null);
+  /** The checked moved backup while its dialog is closed: the person may be far from the old server. */
+  const [movedPreview, setMovedPreview] = useState<typeof preview>(null);
   const openImport = useRef(importing);
   openImport.current = importing;
-  const showMoved = () => { setMovingIn(false); setConfirmation(""); setImportPassword(""); setError(null); setImporting("moved"); };
+  const showMoved = () => { setMovingIn(false); setPreview(movedPreview); setMovedPreview(null); setConfirmation(""); setImportPassword(""); setError(null); setImporting("moved"); };
   const { dispatch } = useStore();
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -191,7 +193,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     void refresh();
     return () => { alive.current = false; };
   }, []);
-  const move = useWorkspaceMoveIn((id) => { setMovedId(id); if (openImport.current === null) setPreview(null); if (movingIn) showMoved(); });
+  const move = useWorkspaceMoveIn((id) => { setMovedId(id); setMovedPreview(null); if (movingIn) showMoved(); });
 
   const perform = async (operation: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (lock.current || !status || status.busy || status.pendingRestore) return;
@@ -249,7 +251,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
       try {
         id = await uploadBackupInChunks(file, {
           api, resumeId: unfinishedUpload,
-          onStarted: (started) => { if (alive.current) { setUnfinishedUpload(started); setMovedId(null); } },
+          onStarted: (started) => { if (alive.current) { setUnfinishedUpload(started); setMovedId(null); setMovedPreview(null); } },
           onProgress: (percent) => { if (alive.current) setUploadPercent(percent); },
         });
       } catch (cause) {
@@ -336,14 +338,13 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     <p className="text-[12px] leading-4 text-ink-secondary">{t("backup.sizes.upperBound")} {t("backup.sizes.space")}</p>
   </section>;
   const source = importing === "moved" ? movedId : file;
-  /** A moved backup stays after its dialog closes, checked or not: the person may be far from the old server. */
-  const movedWaits = movedId !== null || (importing === null && preview !== null);
+  const movedWaits = movedId !== null || movedPreview !== null;
   const discardMoved = () => {
-    const id = movedId;
-    closeImport(); setPreview(null); setMovedId(null);
+    const id = movedId ?? preview?.id;
+    closeImport(); setMovedPreview(null); setMovedId(null);
     if (id) void removeMovedBackup(id).catch((cause: unknown) => { if (alive.current) setError(cause instanceof Error ? cause.message : String(cause)); });
   };
-  const closeImport = () => { setImporting(null); setFile(null); setUploadedId(null); setUnfinishedUpload(null); setUploadFailed(false); setUploadPercent(null); if (importing !== "moved") setPreview(null); setConfirmation(""); setImportPassword(""); };
+  const closeImport = () => { setImporting(null); setFile(null); setUploadedId(null); setUnfinishedUpload(null); setUploadFailed(false); setUploadPercent(null); if (importing === "moved") setMovedPreview(preview); setPreview(null); setConfirmation(""); setImportPassword(""); };
   const discard = importing === "moved" && <button type="button" className="ui-button mr-auto" data-move-in-discard="" disabled={disabled} onClick={discardMoved}>{t("backup.moveIn.discard")}</button>;
   if (status?.pendingRestore) {
     return layout({ exportRow: null, importRow: <div className="px-4 py-3"><WorkspaceBackupRestartNotice serverRestarts={status.restarts === true} /></div> });
@@ -360,7 +361,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
         <button type="button" className="ui-button" disabled={disabled} data-backup-export="" onClick={openExport}>{t("backup.exportAction")}</button>
       </SettingRow>,
       importRow: <><SettingRow title={t("backup.import")} subtitle={t("backup.importShort")}>
-        <button type="button" className="ui-button" disabled={disabled} data-backup-import="" onClick={() => { setPreview(null); setImporting("file"); }}>{t("backup.chooseFile")}</button>
+        <button type="button" className="ui-button" disabled={disabled} data-backup-import="" onClick={() => setImporting("file")}>{t("backup.chooseFile")}</button>
       </SettingRow>
       <SettingRow title={t("backup.moveIn.title")} subtitle={t("backup.moveIn.short")}
         message={<>
