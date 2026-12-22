@@ -26,7 +26,7 @@ import { serverVersion } from "../environment.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { chatgptPlanCodexArgs, PLAN_TOKEN_BRIDGE_ENV, planTokenRenewal, startPlanTokenBridge, type PlanTokenBridge } from "./codex-plan-token.ts";
 export { chatgptPlanCodexArgs } from "./codex-plan-token.ts";
-import { captureCliTree, describeSpawnFailure, killCliTree, spawnCli, waitForExit } from "../procs.ts";
+import { type BoxSpawnOptions, captureCliTree, describeSpawnFailure, killCliTree, spawnCli, waitForExit } from "../procs.ts";
 import { cliVersionProbe } from "../cli-version-probe.ts";
 import { codexLiveVoice } from "./codex-live.ts";
 import { codexLaunch, codexLaunchesStarting, codexLaunchSlot, codexRpcTimeoutMs, keepStopping, RELAUNCH_EXIT_WAIT_MS, spawnHoldingSlot, tryCodexLaunchSlot } from "./codex-process.ts";
@@ -58,7 +58,7 @@ import { volatilePartsOf, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
 import { codexAccountEmail, codexHome } from "./codex-identity.ts";
-import { keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
+import { codexOwnHome, keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
 import { mcpAppApprovalForm, mcpAppApprovalText, mcpElicitationDeclined, plainRecord } from "./codex-app-approval.ts";
 import { archivedNativeCodexThread, CODEX_MISSING_CREDENTIALS, codexProviderMismatch, CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexOutputLost, CODEX_OUTPUT_LOST_MESSAGE, CodexRpcError, codexSignInExpired, codexPlanModelRefused, codexSignInRefused, codexUserError, codexUserFailure, missingNativeCodexThread, type CodexRoute } from "./codex-errors.ts";
 import { codexLoginCheck, readCodexLogin, storedCodexLogin } from "./codex-login.ts";
@@ -291,6 +291,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     // OpenAI can refuse Codex's own ChatGPT login while `codex login status` still reports it. Only a
     // stored ChatGPT login is marked: an API-key login cannot be fixed by a ChatGPT sign-in.
     const ownLogin = !plan && !routed;
+    /** A launch's bot box options, with the Codex home Seira gave it; without one when it runs in the person's own. */
+    const boxOptions = (env: Record<string, string | undefined>, custom: { box?: { allowEnv: string[] } } = {}): Pick<BoxSpawnOptions, "box"> => {
+      const home = env.CODEX_HOME;
+      return home && (!ownLogin || home === codexOwnHome(instanceId)) ? { box: { ...custom.box, codexHome: home } } : custom;
+    };
     const loginCheck = codexLoginCheck(config.cli);
     const loginMark = (): [string, string] | null => {
       const env = childEnv();
@@ -544,7 +549,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const child = spawnHoldingSlot(releaseSlot, () => spawnCli(...codexLaunch(config.cli, appServerArgs), {
           cwd: turn.cwd ?? homedir(),
           env,
-          stdio: ["pipe", "pipe", "pipe"], ...customBox,
+          stdio: ["pipe", "pipe", "pipe"], ...boxOptions(env, customBox),
         }, "bot"));
 
       let abandoned = false;
@@ -1440,7 +1445,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     approvalParams: (mode, effectiveConfig) => mode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(mode),
     permissionProfileUnsupported,
     withResolvedSandbox,
-    spawn: (args, options) => spawnCli(...codexLaunch(config.cli, args), { ...options, stdio: ["pipe", "pipe", "pipe"] }, "bot"),
+    spawn: (args, options) => spawnCli(...codexLaunch(config.cli, args), { ...options, stdio: ["pipe", "pipe", "pipe"], ...boxOptions(options.env) }, "bot"),
     terminate: (child, signal) => { if (signal === "SIGTERM") void killCliTree(child, 2_000); else child.kill(signal); },
     clientVersion: serverVersion(),
     log: (line) => console.info(`[codex] ${line}`),

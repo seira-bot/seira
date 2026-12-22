@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { keepChatsOutOfCodexHistory } from "../drivers/codex-shared-home.ts";
 import type { TurnFolders } from "../folder-access.ts";
 import { BotBox } from "./box.ts";
 import { detectBox } from "./detect.ts";
@@ -130,6 +131,35 @@ describe.skipIf(desktop.box !== "bwrap")(`only the bots limited to chosen folder
     expect(existsSync(join(bin, "other"))).toBe(false);
     expect(serverMayRunFrom(join(bin, "grok")), "the box has it read-only, so the server still runs it").toBe(true);
     expect(serverMayRunFrom(join(grok, "sessions")), "the box writes the rest of the sign-in folder").toBe(false);
+  }, 60_000);
+
+  it("runs Codex in the home Seira chose for the instance, signed in through its link, with the rest of the data folder hidden", async () => {
+    const login = join(home, ".codex", "auth.json"), sibling = join(dataDir, "providers", "chatgpt-plan", "other", "codex", "auth.json");
+    mkdirSync(join(home, ".codex"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(sibling, ".."), { recursive: true, mode: 0o700 });
+    writeFileSync(login, "signed-in");
+    writeFileSync(sibling, "sibling-login");
+    writeFileSync(join(dataDir, "config.json"), "server-config");
+    const env: Record<string, string | undefined> = { ...DESKTOP_ENV, HOME: home };
+    keepChatsOutOfCodexHistory(env, "codex", dataDir, false, []);
+    const codexHome = env.CODEX_HOME!;
+    const script = `cat "$CODEX_HOME/auth.json"; echo refreshed > "$CODEX_HOME/auth.json"; mkdir -p "$CODEX_HOME/sessions"; ${write(join(codexHome, "sessions", "s.jsonl"))}; cat "${sibling}" "${join(dataDir, "config.json")}" 2>&1`;
+    const wrapped = box.wrap({ command: "/bin/sh", args: ["-c", script], cwd: project, conversationBot: "bot-1", threadId: "thread-1", env, codexHome })!;
+    const out = await new Promise<string>((resolve) => {
+      const child = spawn(wrapped.command, wrapped.args, { env: wrapped.env, stdio: ["ignore", "pipe", "pipe", ...wrapped.extraFds] });
+      for (const fd of wrapped.extraFds) try { closeSync(fd); } catch {}
+      let text = "";
+      child.stdout?.on("data", (chunk) => { text += chunk; });
+      child.stderr?.on("data", (chunk) => { text += chunk; });
+      child.once("exit", () => { wrapped.release(); resolve(text); });
+    });
+    expect(out).toContain("signed-in");
+    expect(out).toContain(`WROTE ${join(codexHome, "sessions", "s.jsonl")}`);
+    expect(out).not.toContain("sibling-login");
+    expect(out).not.toContain("server-config");
+    expect(readFileSync(login, "utf8"), "a refreshed login reaches the person's own file").toBe("refreshed\n");
+    expect(existsSync(join(codexHome, "sessions", "s.jsonl")), "the chat is kept for the next turn").toBe(true);
+    expect(readlinkSync(join(codexHome, "auth.json"))).toBe(login);
   }, 60_000);
 
   it("leaves a bot that is not limited, and a spawn of no bot, unboxed (AC-03)", () => {

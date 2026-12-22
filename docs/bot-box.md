@@ -42,7 +42,10 @@ With **Only chosen folders** on, `HOME` is an empty private folder (`tmpfs`). Th
 - of Seira's own code folder, when it is in `HOME` (a checkout or a packaged install), only the parts the server runs,
   read-only (`LIMITED_CODE_PARTS`). This includes `dist-server`, the bundled bridge script and proxies the engine runs in
   the box. It is build output of the public sources, with no data or keys;
-- the working folder, the bot's own folder and the chosen folders.
+- the working folder, the bot's own folder and the chosen folders;
+- for a Codex turn, the one Codex home in the data folder that Seira chose for that instance, read-write
+  (`BoxRequest.codexHome`). Its links lead to `~/.codex`. Seira names this folder itself: a `CODEX_HOME` value in the
+  environment does not bring a folder of the data folder back. Other instances' homes stay hidden.
 
 Each entry is checked with `lstat` and its real path. A symbolic link that leaves `HOME` is not put back. An environment
 path inside `HOME`, or one that holds `HOME`, is dropped. The command line of an MCP server that someone configured

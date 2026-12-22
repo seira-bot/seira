@@ -135,6 +135,11 @@ function keyringLogin(home: string, managedConfigs: readonly string[]): boolean 
   return /^\s*cli_auth_credentials_store\s*=\s*["'](?:keyring|auto)["']/m.test(topLevel);
 }
 
+/** Seira's Codex home for turns of one instance on the person's own sign-in. */
+export function codexOwnHome(instanceId: string, dataDir = DATA_DIR): string {
+  return join(resolve(dataDir), "providers", "codex-own", createHash("sha256").update(instanceId).digest("hex"), "codex");
+}
+
 /** A turn on the person's own Codex sign-in runs in Seira's Codex home for this instance, so its chats stay out of their
  * Codex and ChatGPT apps. It keeps their home when that is Seira's already (a Team Cloud's engine homes, anything in
  * the data folder), when their home has no login file or their login may be in the keyring, or when their login cannot
@@ -143,7 +148,7 @@ export function keepChatsOutOfCodexHistory(env: Record<string, string | undefine
   teamCloud = engineHomes.active(), managedConfigs: readonly string[] = MANAGED_CODEX_CONFIGS): void {
   const person = codexHome(env);
   if (!person || teamCloud || inside(resolve(dataDir), person) || !existsSync(join(person, "auth.json")) || keyringLogin(person, managedConfigs)) return;
-  const home = join(resolve(dataDir), "providers", "codex-own", createHash("sha256").update(instanceId).digest("hex"), "codex");
+  const home = codexOwnHome(instanceId, dataDir);
   try {
     if (!linkSharedCodexHome(person, home, "person")) return;
   } catch (error) {

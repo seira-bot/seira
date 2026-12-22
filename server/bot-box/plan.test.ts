@@ -527,6 +527,52 @@ linuxBox("a bot's folder list", () => {
       expect(locked.writable.filter((path) => under(path, missing) && !under(path, join(missing, ".seira")))).toEqual([]);
     });
 
+    describe("the Codex home Seira chose", () => {
+      const others = ["config.json", "messages.db", "box/harness.sock", "workspaces/other/MEMORY.md", "task-workspaces/other/t/a.md", "providers/codex-own/bbb/codex/auth.json", "providers/chatgpt-plan/aaa/auth.json", "providers/engine-status.json"];
+      const place = (name: string, dataInHome: boolean) => {
+        const home = join(root, name, "home"), data = dataInHome ? join(home, ".seira") : join(root, name, "data");
+        const own = join(data, "providers", "codex-own", "aaa", "codex");
+        for (const dir of [own, join(data, "providers", "codex-own", "bbb", "codex"), join(home, ".codex")]) mkdirSync(dir, { recursive: true });
+        const ask = (more: Partial<BoxRequest>) => planBox({ ...setup(), dataDir: data, home, engineRoots: engineInstallRoots(data) }, {
+          command: "codex", args: [], cwd: join(data, "task-workspaces", "bot-a", "t"), env: { HOME: home, CODEX_HOME: own }, folders: folders(true), ...more,
+        });
+        return { home, data, own, ask };
+      };
+
+      it.each([["inside", true], ["outside", false]])("is the only engine home of the data folder in the box, with the data folder %s HOME", (name, dataInHome) => {
+        const { home, data, own, ask } = place(`codex-${name}`, dataInHome);
+        const plan = ask({ codexHome: own });
+        expect(visibleInBox(plan, join(own, "auth.json"))).toBe("rw");
+        expect(visibleInBox(plan, join(home, ".codex", "auth.json")), "where its links lead").toBe("rw");
+        expect(plan.writable).toContain(own);
+        expect(plan.mounts.filter((mount) => "source" in mount && mount.source === own)).toHaveLength(1);
+        for (const other of others) expect(visibleInBox(plan, join(data, other)), other).toBe("none");
+      });
+
+      it("does not come back from the environment alone, nor for a configured server", () => {
+        const inHome = place("codex-env", true), apart = place("codex-env-apart", false);
+        expect(visibleInBox(inHome.ask({}), join(inHome.own, "auth.json"))).toBe("none");
+        for (const { own, ask } of [inHome, apart]) expect(visibleInBox(ask({ codexHome: own, configured: true }), join(own, "auth.json"))).toBe("none");
+      });
+
+      it.skipIf(process.platform === "win32")("is never another part of the data folder, or a folder behind a link", () => {
+        const { data, ask } = place("codex-wrong", true);
+        const linked = join(data, "providers", "codex-own", "ccc");
+        symlinkSync(join(data, "workspaces"), linked);
+        mkdirSync(join(data, "workspaces", "codex"), { recursive: true });
+        for (const codexHome of [data, join(data, "providers"), join(data, "workspaces"), join(data, "providers", "..", "workspaces"), join(data, "providers", "missing"), linked, join(linked, "codex"), join(root, "codex-wrong")]) {
+          const plan = ask({ codexHome });
+          expect(plan.writable, codexHome).not.toContain(codexHome);
+          for (const other of [...others, "workspaces/codex/x"]) expect(visibleInBox(plan, join(data, other)), `${codexHome}: ${other}`).toBe("none");
+        }
+      });
+
+      it("changes nothing for a box that is not limited", () => {
+        const { own, ask } = place("codex-open", true);
+        expect(ask({ codexHome: own, folders: undefined }).mounts).toEqual(ask({ folders: undefined }).mounts);
+      });
+    });
+
     it("does not give HOME back through an environment path, and non-limited mode is unchanged", () => {
       const env = { HOME: fakeHome, XDG_CONFIG_HOME: join(fakeHome, ".config"), XDG_CACHE_HOME: join(fakeHome, ".cache"), CLAUDE_CONFIG_DIR: join(fakeHome, ".claude", "work"), CODEX_HOME: join(fakeHome, "Documents", "codex") };
       const ask = (given: BoxRequest["folders"]) => planBox({ ...setup(), dataDir: fakeData, home: fakeHome, engineRoots: engineInstallRoots(fakeData) }, { command: "claude", args: [], cwd: fakeCwd, env, ...(given ? { folders: given } : {}) });

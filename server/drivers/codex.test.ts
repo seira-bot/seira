@@ -2487,6 +2487,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     const dump = join(scratch, "model-provider-resume.json");
     process.env.FAKE_CODEX_DUMP = dump;
     const pids = new Set<number>();
+    const launches = vi.spyOn(procs, "spawnCli");
     for (const [index, [model, expectedModel, modelProvider]] of selections.entries()) {
       const { turnId } = await instance.adapter.sendTurn({
         threadId: "t-model-provider-resume", text: "Continue", model,
@@ -2498,6 +2499,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
         .toMatchObject({ sessionId: "codex-thread-1" });
       const seen = JSON.parse(readFileSync(dump, "utf8"));
       pids.add(seen.pid);
+      expect(launches.mock.calls.findLast(([, , , owner]) => owner === "bot")![2].box, "a limited bot's box has the home the turn runs in").toMatchObject({ codexHome: seen.env.CODEX_HOME });
       const plan = "authMode" in opts;
       if ("endpoint" in opts) {
         expect(instance.startAuthentication).toBeUndefined();
