@@ -12615,6 +12615,8 @@
   "linkedAgents.callsOffHint": "Its token and the work it started here stop when you save. To let it call again, make a new token.",
   "linkedAgents.saveChanges": "Save changes",
   "linkedAgents.savingChanges": "Saving…",
+  "linkedAgents.dropTokenHint": "Without an address, the saved token is removed when you save.",
+  "linkedAgents.tokenNotSaved": "The token was not saved. Type it again.",
   "linkedAgents.changesSaved": "Changes saved.",
   "settings.place.alwaysOn": "Always on",
   "settings.place.botsMany": "{count} bots",

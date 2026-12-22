@@ -12528,6 +12528,8 @@
   "linkedAgents.callsOffHint": "O token dele e o trabalho que ele iniciou aqui param quando você salvar. Para que ele volte a chamar, gere um novo token.",
   "linkedAgents.saveChanges": "Salvar alterações",
   "linkedAgents.savingChanges": "Salvando…",
+  "linkedAgents.dropTokenHint": "Sem um endereço, o token salvo é removido quando você salvar.",
+  "linkedAgents.tokenNotSaved": "O token não foi salvo. Digite-o de novo.",
   "linkedAgents.changesSaved": "Alterações salvas.",
   "settings.place.alwaysOn": "Sempre ligado",
   "settings.place.botsMany": "{count} bots",

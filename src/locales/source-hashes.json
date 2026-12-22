@@ -41232,6 +41232,8 @@
       "linkedAgents.callsOffHint": "00f37ee640fb98b087456bd5025df53f80a5466432856047bbef42f48ba8ba04",
       "linkedAgents.saveChanges": "dd0ae7a5cbcf233968657563dce34639e681861e2df6d3f845c08d49981c0999",
       "linkedAgents.savingChanges": "23e39291d6135814ed7c936e278974544b0df5fbf0eb0427b6700979b7472a93",
+      "linkedAgents.dropTokenHint": "e7539c8e39fad6b0eb0d92c70feacd26513a2ef3291310a6c882f6f84f4853c1",
+      "linkedAgents.tokenNotSaved": "69c21825ed24e7666925dd68b8d3e9c8d80e589b696776d41df4437b893b8746",
       "linkedAgents.changesSaved": "12b3f1a3e924fd1367a937621d709aaab9a4ca4ec65b17b7045dcc8f2150413e"
     },
     "zh": {

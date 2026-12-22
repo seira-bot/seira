@@ -10,7 +10,8 @@ import { SettingsSkeletonRows } from "./settings/SettingsStates";
 
 const CAPS = ["ask", "edits", "auto"] as const;
 type Cap = typeof CAPS[number];
-/** What a change sends: only the fields that differ, so a field left alone keeps its value on the server. */
+/** What a change sends: only the fields that differ, so a field left alone keeps its value on the server.
+ * Security invariant: a token goes with the address on screen, so it never reaches an address the admin did not see. */
 interface AgentPatch { name?: string; url?: string | null; token?: string; cap?: Cap; inbound?: false }
 
 interface CardUrl { bot: string; url: string }
@@ -109,11 +110,13 @@ function EditForm({ agent, busy, error, onSave, onClose }: { agent: LinkedAgent;
   const [token, setToken] = useState("");
   const [cap, setCap] = useState<Cap>(agent.cap);
   const [inbound, setInbound] = useState(agent.inbound !== null);
+  const [sentToken, setSentToken] = useState(false);
   const address = url.trim();
+  const sendsToken = address !== "" && token !== "";
   const patch: AgentPatch = {
     ...(name.trim() !== agent.name ? { name: name.trim() } : {}),
-    ...(address !== (agent.outbound?.url ?? "") ? { url: address || null } : {}),
-    ...(address && token ? { token } : {}),
+    ...(sendsToken || address !== (agent.outbound?.url ?? "") ? { url: address || null } : {}),
+    ...(sendsToken ? { token } : {}),
     ...(cap !== agent.cap ? { cap } : {}),
     ...(agent.inbound && !inbound ? { inbound: false as const } : {}),
   };
@@ -121,6 +124,7 @@ function EditForm({ agent, busy, error, onSave, onClose }: { agent: LinkedAgent;
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!canSave) return;
+    setSentToken(sendsToken);
     setToken("");
     onSave(patch);
   };
@@ -134,7 +138,7 @@ function EditForm({ agent, busy, error, onSave, onClose }: { agent: LinkedAgent;
         <input type="text" value={url} disabled={busy} onChange={(event) => setUrl(event.target.value)}
           placeholder="https://agent.example.com" autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} className={SETTINGS_INPUT} />
       </SettingsField>
-      <SettingsField label={t("linkedAgents.sendToken")} hint={t(agent.outbound?.hasToken ? "linkedAgents.keepTokenHint" : "linkedAgents.sendTokenHint")}>
+      <SettingsField label={t("linkedAgents.sendToken")} hint={t(!agent.outbound?.hasToken ? "linkedAgents.sendTokenHint" : address ? "linkedAgents.keepTokenHint" : "linkedAgents.dropTokenHint")}>
         <input type="password" value={token} disabled={busy || !address} onChange={(event) => setToken(event.target.value)}
           autoCapitalize="none" autoCorrect="off" autoComplete="new-password" spellCheck={false} className={SETTINGS_INPUT} />
       </SettingsField>
@@ -150,7 +154,7 @@ function EditForm({ agent, busy, error, onSave, onClose }: { agent: LinkedAgent;
         </label>
         {!inbound && <p className="text-[12px] leading-4 text-ink-secondary">{t("linkedAgents.callsOffHint")}</p>}
       </>}
-      {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
+      {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}{sentToken && !token && ` ${t("linkedAgents.tokenNotSaved")}`}</p>}
       <div className="flex items-center justify-end gap-2" data-settings-form-foot="">
         <button type="button" disabled={busy} onClick={onClose} className="ui-button ui-button-sm">{t("linkedAgents.cancel")}</button>
         <button type="submit" disabled={!canSave} className="ui-button ui-button-md ui-button-primary rounded-full">
@@ -228,6 +232,7 @@ export function LinkedAgentsSettings() {
   };
 
   const newToken = async (agent: LinkedAgent) => {
+    setEditing(null);
     setBusy(agent.id);
     setError(null);
     setNotice(null);
@@ -352,9 +357,9 @@ export function LinkedAgentsSettings() {
               <button type="button" disabled={busy !== null} onClick={() => setConfirming(null)} className="ui-button ui-button-sm">{t("linkedAgents.cancel")}</button>
             </> : <>
               {agent.inbound && <button type="button" disabled={busy !== null} data-linked-agent-bots-button="" aria-expanded={choosing === agent.id} aria-label={t("linkedAgents.botsFor", { name: agent.name })} onClick={() => { setChoosing(choosing === agent.id ? null : agent.id); setEditing(null); setError(null); setNotice(null); }} className="ui-button ui-button-sm">{t("linkedAgents.bots")}</button>}
-              <button type="button" disabled={busy !== null} data-linked-agent-edit-button="" aria-expanded={editing === agent.id} aria-label={t("linkedAgents.editFor", { name: agent.name })} onClick={() => { setEditing(editing === agent.id ? null : agent.id); setOpen(false); setChoosing(null); setError(null); setNotice(null); }} className="ui-button ui-button-sm">{t("linkedAgents.edit")}</button>
+              <button type="button" disabled={busy !== null} data-linked-agent-edit-button="" aria-expanded={editing === agent.id} aria-label={t("linkedAgents.editFor", { name: agent.name })} onClick={() => { setEditing(editing === agent.id ? null : agent.id); setOpen(false); setChoosing(null); setConfirming(null); setError(null); setNotice(null); }} className="ui-button ui-button-sm">{t("linkedAgents.edit")}</button>
               <button type="button" disabled={busy !== null} data-linked-agent-token-button="" aria-label={t("linkedAgents.newTokenFor", { name: agent.name })} onClick={() => void newToken(agent)} className="ui-button ui-button-sm">
-                {busy === agent.id && editing !== agent.id && choosing !== agent.id ? t("linkedAgents.making") : t("linkedAgents.newToken")}
+                {busy === agent.id && editing === null && choosing !== agent.id ? t("linkedAgents.making") : t("linkedAgents.newToken")}
               </button>
               <button type="button" disabled={busy !== null} data-linked-agent-remove="" aria-label={t("linkedAgents.removeFor", { name: agent.name })} onClick={() => { setConfirming(agent.id); setEditing(null); }} className="ui-button ui-button-sm">{t("linkedAgents.remove")}</button>
             </>}

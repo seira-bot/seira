@@ -96,7 +96,7 @@ export function createLinkedServerRoutes(deps: LinkedServerRouteDeps): RouteHand
         return (await manager.remove(id, actor)) ? json(res, 200, { ok: true }) : json(res, 404, { error: NOT_HERE });
       }
       const body = updateBody.safeParse(await readBody(req, 64 * 1024));
-      if (!body.success) return json(res, 400, { error: "Choose your own bots and one of the approval levels." });
+      if (!body.success) return json(res, 400, { error: "Check the name, the address, the token, the bots and the approval level." });
       if (body.data.exposed?.some((bot) => !deps.knownBot(bot))) return json(res, 400, { error: NOT_A_BOT });
       const updated = manager.update(id, body.data, actor);
       return updated ? json(res, 200, { server: updated }) : json(res, 404, { error: NOT_HERE });

@@ -269,10 +269,10 @@ The link writes to the same [record](#the-record), with the category `linked-ser
 | Change its name, address, token, exposed bots or cap, or stop its calls in (`"inbound": false`) | `PATCH /api/linked-servers/<link id>` |
 | Remove it | `DELETE /api/linked-servers/<link id>` |
 
-In Settings → People → Linked agents, select **Edit** in the agent's row to change its name, its address, the token this
-server sends, or the approval limit, or to turn its calls in off. Leave the token empty to keep the saved one. The saved
-token goes only to the site it was typed for: when the address moves to another site, type the token again. To turn
-calls in on again, select **New token**.
+In Settings → People → Linked agents, select **Edit** in the agent's row to change its name, its address, the token
+this server sends, or the approval limit, or to turn its calls in off. Leave the token empty to keep the saved one.
+The saved token goes only to the site it was typed for: when the address moves to another site or is removed, the
+saved token is removed too, so type it again. To turn calls in on again, select **New token**.
 
 A change of the exposed bots or the cap applies at once. Stopping its calls in, or removing the link, refuses the
 token at once and stops the work the agent started here.

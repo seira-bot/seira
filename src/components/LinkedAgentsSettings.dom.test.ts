@@ -399,7 +399,7 @@ describe("edit an agent", () => {
     let finish!: (value: unknown) => void;
     fixture.api.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     await submit();
-    expect(sent()).toEqual({ token: SEND_TOKEN });
+    expect(sent()).toEqual({ url: FAR, token: SEND_TOKEN });
     expect(host.querySelector<HTMLInputElement>(tokenField)!.value).toBe("");
     await act(async () => { finish({ server: both() }); });
     expect(host.innerHTML).not.toContain(SEND_TOKEN);
@@ -447,6 +447,26 @@ describe("edit an agent", () => {
     expect(form()!.querySelector('input[type="checkbox"]')).toBeNull();
   });
 
+  it("closes the form for a new token, so a later save does not turn calls in off again", async () => {
+    await openEdit(both({ inbound: null }));
+    fixture.api.mockResolvedValueOnce({ server: both(), token: MADE_TOKEN, urls: [] });
+    await click("Make a new token for Partner agent");
+    expect(form()).toBeNull();
+    await click("Edit Partner agent");
+    await fill(nameField, "Renamed");
+    answer({ name: "Renamed" });
+    await submit();
+    expect(sent()).toEqual({ name: "Renamed" });
+    expect(host.innerHTML).toContain(MADE_TOKEN);
+  });
+
+  it("says that the saved token goes when the address is emptied", async () => {
+    await openEdit();
+    await fill(addressField, "");
+    expect(form()!.textContent).toContain("Without an address, the saved token is removed when you save.");
+    expect(form()!.textContent).not.toContain("keep the saved token");
+  });
+
   it("cannot save an agent without a name, or with no address and no calls in", async () => {
     await openEdit(both({ inbound: null }));
     const send = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -463,7 +483,7 @@ describe("edit an agent", () => {
     await fill(tokenField, SEND_TOKEN);
     fixture.api.mockRejectedValueOnce(refused("That address cannot be used.", 400));
     await submit();
-    expect([...host.querySelectorAll('[role="alert"]')].map((one) => one.textContent)).toEqual(["That address cannot be used."]);
+    expect([...host.querySelectorAll('[role="alert"]')].map((one) => one.textContent)).toEqual(["That address cannot be used. The token was not saved. Type it again."]);
     expect(host.querySelector<HTMLInputElement>(addressField)!.value).toBe("http://agent.example");
     expect(host.querySelector<HTMLInputElement>(tokenField)!.value).toBe("");
     expect(host.innerHTML).not.toContain(SEND_TOKEN);
