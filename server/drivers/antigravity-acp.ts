@@ -52,6 +52,7 @@ export {
   finishAntigravityRun,
   AntigravitySignOutNotSaved,
   antigravityProfileAuthenticated,
+  antigravityStoresUnacceptedToken,
   type AntigravitySignInSeen,
 } from "./antigravity-sign-in-ledger.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";

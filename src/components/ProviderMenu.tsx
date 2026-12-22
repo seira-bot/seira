@@ -283,7 +283,8 @@ function Floating({ anchor, panelRef, children }: { anchor: RefObject<HTMLElemen
   );
 }
 
-const canSignOut = (instance: InstanceInfo) => instance.snapshot.state === "available" && instance.snapshot.authenticated === true
+const canSignOut = (instance: InstanceInfo) => instance.snapshot.state === "available"
+  && (instance.snapshot.authenticated === true || instance.snapshot.unacceptedSignIn === true)
   && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key";
 
 /** Signed in, and the provider's own app is the only place that can sign it out. */
@@ -377,7 +378,7 @@ export function ProviderMenu({ instance, name: shown, compact = false, status = 
         </Floating>
       )}
       <ConfirmDialog open={confirm === "signOut"} title={t("accounts.signOutTitle", { name })}
-        body={<>{t("accounts.signOutBody")}{instance.driverKind !== "claudeAgent" && instance.driverKind !== "antigravityAgent" && <span data-sign-out-cli="" className="mt-2 block">{t("accounts.signOutCliBody", { name })}</span>}</>}
+        body={<>{t(instance.snapshot.unacceptedSignIn ? "accounts.signOutUnacceptedBody" : "accounts.signOutBody")}{instance.driverKind !== "claudeAgent" && instance.driverKind !== "antigravityAgent" && <span data-sign-out-cli="" className="mt-2 block">{t("accounts.signOutCliBody", { name })}</span>}</>}
         confirmLabel={t("accounts.signOut")} tone="neutral" onCancel={() => setConfirm(null)} onConfirm={() => void run("signOut")} />
       <ConfirmDialog open={confirm === "removeKey"} title={t("provider.removeKeyTitle", { name })}
         body={<>{t("provider.removeKeyBody")}{sameKey.length > 0 && <span data-remove-key-shared="" className="mt-2 block">{t("provider.removeKeyShared", { names: sameKey.join(", ") })}</span>}</>}

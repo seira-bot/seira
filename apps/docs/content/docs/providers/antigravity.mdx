@@ -25,6 +25,8 @@ Saved legacy `agy` paths, including Windows `.cmd` shims, now resolve to the off
 
 The Google sign-in belongs to the engine instance, not the runtime version, so ordinary app updates do not require signing in again. Cold starts can be slow, particularly on Windows; setup and model discovery allow up to 90 seconds. If Google expires or revokes the saved session, sign in again when prompted.
 
+If Seira says that the account still stores a token from a Google sign-in nobody accepted, open **Settings → AI → Providers**, choose **Sign out** in the **⋯** menu of **Google Gemini (Antigravity)**, and then select **Sign in with Google** again.
+
 ## Use your installed Antigravity CLI
 
 The [Google CLI](https://antigravity.google/docs/cli/acp/) can use the terminal account and its rules.

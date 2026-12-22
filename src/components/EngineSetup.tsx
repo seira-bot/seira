@@ -281,6 +281,9 @@ function ManagedEngineSetup({ instance, signInOnly }: { instance: InstanceInfo; 
   const [callbackUrl, setCallbackUrl] = useState("");
   const managed = instance.install!.managed!;
 
+  const mustSignOutFirst = instance.snapshot.unacceptedSignIn === true;
+  useEffect(() => { if (!mustSignOutFirst) setError(null); }, [mustSignOutFirst]);
+
   const flowId = flow?.flowId;
   useEffect(() => {
     if (!flowId || instance.snapshot.authenticated) return;
@@ -333,7 +336,10 @@ function ManagedEngineSetup({ instance, signInOnly }: { instance: InstanceInfo; 
 
   const signIn = () => run("signin", async () => {
     if (flow) return openLink(flow.authorizationUrl);
-    const { auth } = await api(`/api/instances/${encodeURIComponent(instance.instanceId)}/auth/start`, { method: "POST" });
+    const { auth } = await api(`/api/instances/${encodeURIComponent(instance.instanceId)}/auth/start`, { method: "POST" }).catch((cause) => {
+      void refreshInstances().catch(() => {});
+      throw cause;
+    });
     if (auth.phase === "succeeded") {
       await refreshInstances();
       await refreshModels(instance.instanceId);

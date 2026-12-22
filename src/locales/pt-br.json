@@ -5392,6 +5392,7 @@
   "accounts.inUse": "Bots que usam esta conta: {count}. Escolha outro modelo para eles primeiro.",
   "accounts.signOutTitle": "Sair de {name}?",
   "accounts.signOutBody": "Os bots que usam esta conta só podem iniciar a próxima tarefa depois que você entrar nela novamente. As tarefas em andamento não são canceladas.",
+  "accounts.signOutUnacceptedBody": "Isto remove um login que não foi concluído. Depois, você pode entrar novamente.",
   "accounts.signOutCliBody": "Isso também faz o app de linha de comando de {name} sair da conta neste computador.",
   "accounts.signOutAria": "Sair de {name}",
   "accounts.removeTitle": "Remover {name}?",
