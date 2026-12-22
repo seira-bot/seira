@@ -2076,8 +2076,8 @@ const phoneHold = createPhoneHold({ onChange: (held) => { phoneGate.holdChanged(
 const phoneGate = createPhoneGate({ enabled: usbPhoneTakeoverOn, hold: phoneHold, resources: turnResources, claim: claimTurnResource }); onConfigSaved((_before, after) => endHoldUnlessOn(phoneHold, after));
 const turnResourceOwners = new Map<string, TurnOwner>();
 const turnComputerResources = new Map<string, { owner: TurnOwner; resource: string }>();
-/** `browser`: the session of the built-in browser the turn has, beside a computer or as its place. `signInAt`: fill_login worked there, so a sign-in card goes there too. */
-const turnPlaces = new Map<string, { botId: string; place: Surface; browser: string | null; signInAt?: "browser" }>();
+/** `browser`: the session of the built-in browser the turn has, beside a computer or as its place. `signInSites`: what fill_login found open there, so a sign-in card for one of them goes there too. */
+const turnPlaces = new Map<string, { botId: string; place: Surface; browser: string | null; signInSites?: ReadonlySet<string> }>();
 const settlingResourceOwners = new Map<string, string>();
 
 function claimTurnResource(owner: TurnOwner, resource: string): boolean {
@@ -8020,7 +8020,7 @@ async function beginTurn(
             onRejected: surfaceLazyClaimRejection("this computer"),
             claim: async (call) => {
               await claimWithYourComputerConsent(() => liveApprovalMode(bot, threadId, commsDepth > 0) !== "full", () => askToUseYourComputer(approvalBus, bot, resourceOwner, call), () => bindTurnComputer(resourceOwner, "computer:host", true));
-              pinAutoSurface("local"); recordTurnPlace(bot.id, threadId, "local", browser?.session ?? null);
+              pinAutoSurface("local"); recordTurnPlace(bot.id, threadId, "local", browser?.session ?? null, turnPlaces.get(threadId)?.signInSites);
             },
           });
           integrations.localComputer = gatedLocalComputer(cua, controlIntegration(bot.id, threadId, dispatchClaimId, "this computer"), savedSteps.journals(directRequestOwners.get(threadId)));
@@ -11314,8 +11314,8 @@ const whiteboards = createWhiteboards({ dataDir: DATA_DIR, store, guestDriven: c
 
 // By design Seira never receives a website password: the person signs in where the bot works, and the bot uses that session.
 
-function recordTurnPlace(botId: string, threadId: string, place: Surface | null, browser: string | null): void {
-  if (place) turnPlaces.set(threadId, { botId, place, browser });
+function recordTurnPlace(botId: string, threadId: string, place: Surface | null, browser: string | null, signInSites?: ReadonlySet<string>): void {
+  if (place) turnPlaces.set(threadId, { botId, place, browser, ...(signInSites ? { signInSites } : {}) });
   else turnPlaces.delete(threadId);
 }
 /** The switch to This computer as this turn can make it: select_computer on a person's own request, else the person's choice. */
@@ -11334,7 +11334,7 @@ function requestSignIn(from: BotRecord, threadId: string, rawSite: unknown, rawR
   if (!owner) return { status: 403, error: "source conversation does not belong to sender" };
   const target = normalizeSignInSite(rawSite);
   if (!target) return { status: 400, error: "site must be a web address or a domain, such as example.com" };
-  const turn = turnPlaces.get(threadId), place = (turn?.botId === from.id && turn.signInAt) || signInPlace(from, threadId);
+  const turn = turnPlaces.get(threadId), place = turn?.botId === from.id && turn.signInSites?.has(loginSite(new URL(target.url).hostname)) ? "browser" : signInPlace(from, threadId);
   if (!place) return { status: 409, error: "this conversation has no browser or computer for the person to sign in on" };
   const reason = typeof rawReason === "string" ? rawReason.trim().slice(0, 240) : "";
   const message = store.appendMessage(threadId, {
@@ -11426,7 +11426,7 @@ const connectorCardRequests = createConnectorCards({ cfg: () => cfg, store, comp
 const loginMailCodes = createLoginMailCodes({ dataDir: DATA_DIR, cfg: () => cfg, composio, personApps: () => teamConnections.personApps(), turnPerson: (threadId, generation) => teamConnections.turnPerson(threadId, generation), appsAccess: (person) => teamConnections.people.appsAccess(person), appAllowed: (slug) => managedPolicy.appAllowed(slug), imapAccounts: (bot) => (emailHost.mounts(bot) && emailAccess(bot, "EMAIL_READ_MESSAGE").ok ? emailService.store.list() : []), imapGuard: emailService.guard, unattended: (threadId) => directRequestOwners.get(threadId)?.automation !== undefined, connectCard: (turn, input) => connectorCardRequests.request(turn, input, () => {}) });
 const { fillLoginForTurn } = createFillLoginTurn({
   mailCodes: loginMailCodes, turnActive: (turn) => internalCapabilityIsActive(turn as InternalCapability),
-  place: signInPlace, browserInTurn: (bot, threadId) => { const turn = turnPlaces.get(threadId); return turn?.botId === bot.id ? turn.browser : null; }, signInHere: (bot, threadId) => { const turn = turnPlaces.get(threadId); if (turn?.botId === bot.id && turn.browser) turn.signInAt = "browser"; }, current: (bot, threadId) => botForThread(bot.id, threadId) ?? bot, builtInBrowserOn: () => builtInBrowserEnabled(cfg),
+  place: signInPlace, browserInTurn: (bot, threadId) => { const turn = turnPlaces.get(threadId); return turn?.botId === bot.id ? turn.browser : null; }, signInHere: (bot, threadId, sites) => { const turn = turnPlaces.get(threadId); if (turn?.botId === bot.id && turn.browser) turn.signInSites = new Set([...turn.signInSites ?? [], ...sites]); }, current: (bot, threadId) => botForThread(bot.id, threadId) ?? bot, builtInBrowserOn: () => builtInBrowserEnabled(cfg),
   browserSelectable, moveToBrowser: (turn) => selectTurnPlace(turn, "browser"), myChrome: (bot) => usesMyChrome(bot.browserProfile),
   target: botBrowserTarget, claim: claimTurnResource, withSecretInput: (session, spec, fill, ctx) => browserRuntime.withSecretInput(session, spec, fill, ctx),
   logins: botLogins, onePasswordTrouble: () => botLogins.onePassword.status().error, loginInput, remember: (value, kind) => heldSecrets.remember(value, kind),

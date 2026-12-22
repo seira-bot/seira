@@ -1,10 +1,11 @@
 // fill_login for one turn: filled by the server as one browser action, answered with a status in words, never a value.
+import { loginSite } from "../../shared/logins.ts";
 import type { Surface } from "../../shared/wire.ts";
 import type { BotLogins } from "../bot-logins.ts";
 import { productName } from "../brand.ts";
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
 import type { StepContext } from "../browser-steps.ts";
-import { CODE_FROM_INBOX, fillLogin, type FillLoginDeps, type FillLoginOutcome } from "../login-fill.ts";
+import { CODE_FROM_INBOX, fillLogin, type FillCandidate, type FillLoginDeps, type FillLoginOutcome } from "../login-fill.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { BotRecord } from "../store.ts";
 import { surfaceLabel } from "../surface.ts";
@@ -18,8 +19,8 @@ export interface FillLoginTurnDeps {
   place(bot: BotRecord, threadId: string): Surface | null;
   /** The session of the built-in browser this turn has, also beside a computer. */
   browserInTurn(bot: BotRecord, threadId: string): string | null;
-  /** A sign-in card the bot asks for next in this turn goes to that browser. */
-  signInHere(bot: BotRecord, threadId: string): void;
+  /** A sign-in card for one of these sites goes to that browser for the rest of the turn. */
+  signInHere(bot: BotRecord, threadId: string, sites: string[]): void;
   current(bot: BotRecord, threadId: string): BotRecord;
   builtInBrowserOn(): boolean;
   /** The bot's own browser can be this conversation's place on its next turn. */
@@ -96,14 +97,14 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
     if (!deps.claim(capability, `browser:${session}`)) {
       return { ok: false, text: "Another conversation is using this browser. Wait until it finishes, then call fill_login again." };
     }
-    deps.signInHere(bot, threadId);
     const username = typeof rawUsername === "string" ? rawUsername.slice(0, 512) : undefined;
+    let usable: FillCandidate[] = [];
     try {
       const outcome = await deps.withSecretInput(session, spec, () => fillLogin({
         username,
         ...(email ? { email } : {}),
         submit: rawSubmit !== false,
-        candidates: (host) => deps.logins.candidates(bot.id, host),
+        candidates: async (host) => (usable = await deps.logins.candidates(bot.id, host)),
         available: async () => deps.logins.sitesFor(bot.id),
         trouble: deps.onePasswordTrouble,
       }, {
@@ -112,6 +113,11 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
         turnActive: () => deps.turnActive?.(capability) !== false,
         ...(deps.mailCodes ? { emailCode: (ask) => deps.mailCodes!.find(current, capability, ask, () => deps.turnActive?.(capability) !== false) } : {}),
       }), deps.stepContext(current, capability));
+      if (outcome.host) {
+        // A login saved for example.com can fill on another host, its sign-in page: a card for either means this page.
+        const filled = usable.find((login) => login.id === outcome.loginId);
+        deps.signInHere(bot, threadId, [loginSite(outcome.host), ...(filled ? [filled.site, ...filled.hosts.map(loginSite)] : [])]);
+      }
       if (outcome.ok && outcome.loginId) deps.logins.markUsed(outcome.loginId);
       if (outcome.wantsMailbox && deps.mailCodes) return await connectMailbox(current, capability, outcome);
       return { ok: outcome.ok, text: outcome.ok ? outcome.text : outcome.text + beside };

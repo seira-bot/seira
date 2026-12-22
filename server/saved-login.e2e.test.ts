@@ -248,7 +248,8 @@ it.runIf(process.platform === "darwin")("on This computer, fills in the bot's ow
     expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "local", browserProfile: "guest" })).status).toBe(200);
     expect((await api("POST", "/api/logins", { site: "example.com", username: USERNAME, password: PASSWORD, bots: [bot.id] })).status).toBe(201);
     writeFileSync(browser.planPath, JSON.stringify({ [bot.id]: { turns: [{
-      steps: [{ tool: "fill_login", arguments: {} }, { tool: "request_sign_in", arguments: { site: "https://example.com", reason: "One more step is yours." } }],
+      steps: [{ tool: "fill_login", arguments: {} }, { tool: "request_sign_in", arguments: { site: "https://example.com", reason: "One more step is yours." } },
+        { tool: "request_sign_in", arguments: { site: "https://other.test", reason: "An app on the screen needs it." } }],
       reply: "Over to you.",
     }] } }));
 
@@ -260,7 +261,8 @@ it.runIf(process.platform === "darwin")("on This computer, fills in the bot's ow
     expect(page.sent).toEqual([{ email: USERNAME, password: PASSWORD, csrf: "token-not-a-secret" }]);
     // What is left of the sign-in is the person's to do on the page that was filled, not on their own screen.
     const messages = (await api("GET", `/api/threads/${bot.threadId}/messages`)).body.messages as any[];
-    expect(messages.find((message) => message.kind === "signin")?.signIn.place).toBe("browser");
+    expect(messages.filter((message) => message.kind === "signin").map((message) => [message.signIn.site, message.signIn.place]))
+      .toEqual([["example.com", "browser"], ["other.test", "local"]]);
     expect(JSON.stringify(evidence())).not.toContain(PASSWORD);
     expect(JSON.stringify(browser.engineArgs)).not.toContain(PASSWORD);
   } finally {
