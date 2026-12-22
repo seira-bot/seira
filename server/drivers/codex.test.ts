@@ -1113,6 +1113,18 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(await turnStart(false, "full")).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite" } });
     });
 
+    it("sends no prompt when a managed policy replaced the approvals of a turn in the bot box", async () => {
+      vi.spyOn(procs, "runsInBotBox").mockReturnValue(true);
+      vi.stubEnv("FAKE_CODEX_RESOLVED_APPROVAL", "on-request");
+      await create({ mode: "resume" });
+      const dump = join(scratch, "boxed-managed.json");
+      process.env.FAKE_CODEX_DUMP = dump;
+      await instance.adapter.sendTurn({ threadId: "t-boxed-managed", text: "go", approvalMode: "ask" });
+      await recorder.until((event) => event.type === "turn.completed");
+      expect(recorder.events.at(-1)).toMatchObject({ ok: false });
+      expect(JSON.parse(readFileSync(dump, "utf8")).calls.map((call: { method: string }) => call.method)).not.toContain("turn/start");
+    });
+
     it("leaves full access as it was when the turn is not limited", async () => {
       expect(await turnPolicy("full", { folders: { ...folders, limited: false } })).toEqual({ type: "dangerFullAccess" });
       expect(await turnPolicy("full", {})).toEqual({ type: "dangerFullAccess" });

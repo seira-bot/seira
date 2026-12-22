@@ -34,7 +34,7 @@ from the operator's dedicated policy.
 | --- | --- |
 | **Ask for approval** | Requests approval for commands and file changes, the way the provider's supervised mode does. |
 | **Auto-accept edits** | Approves file edits automatically; other actions can still require approval. Offered where the provider has such a mode (Claude, Grok, Antigravity). |
-| **Approve for me** | Uses the provider's automatic review on Codex, Claude, Cursor, and Grok to approve routine actions and ask about others. Providers without an equivalent fall back to asking. |
+| **Approve for me** | Uses the provider's automatic review on Codex, Claude, Cursor, and Grok to approve routine actions and ask about others. Codex in the bot box asks you instead. Providers without an equivalent fall back to asking. |
 | **Full access** | Enables the provider's permissive mode for commands, edits, and selected-computer actions, including potentially destructive or sensitive work. Residual native permission prompts are answered for you. Seira profile changes, routine actions, team setup, bot deletion, and enabled skill authoring apply without a second approval. Peer-review prompts are skipped within the bot's authorized scope. Sends through connected apps (email, messages, posts, payments) follow the bot's Sending on your behalf setting: Ask every time requires consent, and Send without asking, or no setting at all, sends with no daily limit. Apps outside the bot's connected-app scope are still refused. Work handed on with `coordinate_bots` uses the receiving bot's setting, never the sender's — except from a Chief of Staff, whose level flows down (below). Actual questions and missing credentials still need your input. |
 | **Custom (`config.toml`)** | Codex only. Seira reads and reapplies the effective approval and sandbox settings from your Codex configuration. |
 
@@ -356,7 +356,7 @@ multi-question card renders its structured form on current apps instead.
 
 | Provider | Ask | Auto-accept edits | Auto | Full access |
 | --- | --- | --- | --- | --- |
-| Codex | `on-request` approvals, `workspace-write` sandbox, you review | not offered (Ask already writes in the workspace) | same sandbox, native `auto_review` reviewer | `never` approvals, `danger-full-access` sandbox. In the bot box, Ask and Auto use `untrusted` approvals and no sandbox of Codex's own ([bot-box.md](bot-box.md#codex-in-the-box)) |
+| Codex | `on-request` approvals, `workspace-write` sandbox, you review | not offered (Ask already writes in the workspace) | same sandbox, native `auto_review` reviewer | `never` approvals, `danger-full-access` sandbox. In the bot box, Ask and Auto use `untrusted` approvals, no sandbox of Codex's own and no automatic reviewer: you answer ([bot-box.md](bot-box.md#codex-in-the-box)) |
 | Claude | Native `default` | Native `acceptEdits` | Native `auto` | Native `bypassPermissions` |
 | Cursor | Native default | not offered | Native `--auto-review` | Native `--force` |
 | Antigravity | Not run: the turn stops before the prompt | Not run: the turn stops before the prompt | Legacy `auto` behaves as Ask; UI Auto selects Full access | Most permissive session mode (`yolo`, else `auto`) plus automatic approval of remaining tool-permission requests; shown as Auto |

@@ -369,6 +369,7 @@
   "server.lendingLift.notNow": "Nicht jetzt",
   "server.lendingLift.askAgain": "Erlaubt. Frag noch einmal, um weiterzumachen.",
   "server.keepsOwnLevel.backToAsk": "Zurück zu Fragen: Dieser Bot behält seine eigene Stufe",
+  "server.codexBoxAsks": "Für mich freigeben: Die automatische Prüfung von Codex läuft in der Box des Bots nicht, deshalb fragt dieser Bot vor jeder Aktion. Wähle Voller Zugriff, damit er nicht mehr fragt.",
   "server.keepsOwnLevel.backToEdits": "Zurück zu Änderungen automatisch annehmen: Dieser Bot behält seine eigene Stufe",
   "server.keepsOwnLevel.backToAuto": "Zurück zu Für mich freigeben: Dieser Bot behält seine eigene Stufe",
   "server.teammates.answerPassed": "Antwort an die wartende Arbeit weitergegeben",

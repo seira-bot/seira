@@ -853,6 +853,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             !params.threadId || params.threadId === codexThreadId ? commandCwd : undefined
           )),
           choices,
+          ...(isPermission && approvalMode === "auto" && runsInBotBox(child) ? { nativeReview: "inactive" as const } : {}),
           ...(protocolQuestions ? { questions: protocolQuestions.map((pair) => pair.question) } : {}),
           approvalScope: controlsHost ? "local-computer" : undefined,
           requiresExplicitApproval: isAdditionalPermission || (

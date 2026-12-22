@@ -515,6 +515,7 @@
   "server.lendingLift.notNow": "Not now",
   "server.lendingLift.askAgain": "Allowed. Ask again to go on.",
   "server.keepsOwnLevel.backToAsk": "Back to Ask: this bot keeps its own level",
+  "server.codexBoxAsks": "Approve for me: Codex's automatic reviewer does not run in the bot's box, so this bot asks before each action. Choose Full access to stop the prompts.",
   "server.keepsOwnLevel.backToEdits": "Back to Auto-accept edits: this bot keeps its own level",
   "server.keepsOwnLevel.backToAuto": "Back to Approve for me: this bot keeps its own level",
   "server.teammates.answerPassed": "Answer passed to the waiting work",

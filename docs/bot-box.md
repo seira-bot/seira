@@ -60,12 +60,27 @@ sandbox off, and the box is the sandbox:
 
 | Level | Codex settings in the box |
 |---|---|
-| Ask, Approve for me | `untrusted` approvals: Codex asks, or its reviewer checks, before every command, also one that only reads |
+| Ask | `untrusted` approvals: Codex asks before a command or a file change, also for a command that only reads |
+| Approve for me | The same as Ask. Codex's automatic reviewer does not review these requests (codex-cli 0.179.0), so the person answers them, and the chat says so once |
 | Full access | `never` approvals. The box alone limits files and network, also with **Only chosen folders** |
-| Custom | Your own settings, unchanged. Commands fail when they choose `workspace-write` or `read-only`; pick another level |
+| Custom | Your own settings, unchanged. With `workspace-write` or `read-only`, commands fail and a file change asks to run without the sandbox; pick another level |
 
-The decision follows the process Seira started, not the bot's setting. Outside the box nothing changes. With Full
-access in the box, a command can also write the engines' sign-in folders and the bot's own folder.
+The decision follows the process Seira started, not the bot's setting. Outside the box nothing changes. A turn does not
+start when Codex answers with another approval policy than the one Seira asked for, as a managed policy can cause.
+
+These do not ask at Ask:
+
+- a command that an `allow` rule covers, in `~/.codex/rules` or in the `.codex/rules` of a trusted project. The box can
+  write `~/.codex`, so a command that ran can add such a rule for later turns of every bot that shares it;
+- text sent to a process that an approved command started and left running;
+- an MCP tool that its server marks as read-only, or a server that your `config.toml` approves.
+
+Codex's own sandbox is narrower than the box. Without it, a command that runs, by your approval or at Full access:
+
+- has the network through the egress gate, where Codex's sandbox has none at Ask;
+- can write every folder the box has read-write: also the engines' sign-in folders and the bot's own folder;
+- can write `.git` and `.codex` in the working folder and in Can change folders. A git hook or a Codex setting left
+  there runs outside the box when you use that folder yourself.
 
 ## The two gates
 

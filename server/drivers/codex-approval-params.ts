@@ -16,7 +16,8 @@ export interface CodexApprovalParams {
  * `boxed`: the process runs in the bot box, whose seccomp filter refuses the mounts Codex's own Linux sandbox needs, so
  * every command would fail in it (codex-cli 0.179.0). The box then stands in for that sandbox. Security: only for a
  * process that does run in the box. With no sandbox `on-request` runs every command without asking, so Ask and Approve
- * for me use `untrusted`, which asks before each one. */
+ * for me use `untrusted`, which asks the person before a command runs, except one that an allow rule in Codex's own rules
+ * covers. Codex's automatic reviewer never sees an `untrusted` ask. */
 export function namedApprovalParams(mode: Exclude<ApprovalMode, "custom">, folders?: TurnFolders, boxed = false): CodexApprovalParams {
   if (boxed && mode !== "full") {
     const asks = { approvalPolicy: "untrusted", approvalsReviewer: mode === "auto" ? "auto_review" : "user" };
@@ -65,6 +66,11 @@ export function withResolvedSandbox(params: CodexApprovalParams, session: unknow
   }
   if (sandbox.type !== requested.type) {
     throw new Error("Codex did not apply the requested sandbox mode; cannot safely start the turn.");
+  }
+  // Security: a managed requirement can swap the approval policy for one that runs every command unasked with the
+  // sandbox off, and thread/start then still succeeds (codex-cli 0.179.0).
+  if (params.turn.approvalPolicy === "untrusted" && sandbox.type === "dangerFullAccess" && plainRecord(session)?.approvalPolicy !== "untrusted") {
+    throw new Error("Codex did not accept the approval setting this bot needs in its protected box, so the turn was not started. Ask the administrator of this computer to allow the \"untrusted\" approval policy for Codex.");
   }
   return { ...params, turn: { ...params.turn, sandboxPolicy: sandbox } };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { namedApprovalParams, withFolderGrants } from "./codex-approval-params.ts";
+import { namedApprovalParams, withFolderGrants, withResolvedSandbox } from "./codex-approval-params.ts";
 
 const grants = [{ path: "/data/ro", write: false }, { path: "/data/rw", write: true }, { path: "/data/rw2", write: true }];
 
@@ -54,6 +54,16 @@ describe("a turn in the bot box", () => {
       }
     }
     expect(namedApprovalParams("full", { limited: true, grants }, true)).toEqual(namedApprovalParams("full"));
+  });
+
+  it("does not start when Codex resolved another approval policy with its sandbox off", () => {
+    const session = (approvalPolicy?: string) => ({ approvalPolicy, sandbox: { type: "dangerFullAccess" } });
+    for (const mode of ["ask", "auto"] as const) {
+      const params = namedApprovalParams(mode, undefined, true);
+      for (const other of ["on-request", "never", undefined]) expect(() => withResolvedSandbox(params, session(other)), `${mode} ${other}`).toThrow("did not accept the approval setting");
+      expect(withResolvedSandbox(params, session("untrusted")).turn).toMatchObject({ approvalPolicy: "untrusted" });
+    }
+    expect(withResolvedSandbox(namedApprovalParams("full", undefined, true), session("never")).turn).toMatchObject({ approvalPolicy: "never" });
   });
 
   it("changes nothing for a turn outside the box", () => {
