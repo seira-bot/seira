@@ -193,16 +193,17 @@ export function LinkedAgentsSettings() {
     return () => { alive.current = false; controller.abort(); };
   }, []);
 
-  /** A server joins from its own side, so the list is read again after an invite. A failed read keeps the list on screen. */
-  const reloadServers = async (): Promise<void> => {
+  /** A server joins from its own side, so the list is read again after an invite. A failed read keeps the list on screen, and answers false. */
+  const reloadServers = async (): Promise<boolean> => {
     const before = serversChanged.current, read = ++lastRead.current;
     try {
       const links = serverLinks(await api(BASE));
-      if (!alive.current || read !== lastRead.current) return;
+      if (!alive.current || read !== lastRead.current) return true;
       if (before !== serversChanged.current) return await reloadServers();
       setServers(links);
       setServersError(false);
-    } catch { /* the list on screen stays */ }
+      return true;
+    } catch { return false; }
   };
   const changeServers = (change: (now: ServerLink[]) => ServerLink[]) => {
     serversChanged.current += 1;

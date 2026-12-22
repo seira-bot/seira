@@ -136,7 +136,7 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
   servers: ServerLink[] | null;
   loadError: boolean;
   onChange: (change: (now: ServerLink[]) => ServerLink[]) => void;
-  reload: () => Promise<void>;
+  reload: () => Promise<boolean>;
 }) {
   const { state } = useStore();
   const [panel, setPanel] = useState<Panel>(null);
@@ -146,6 +146,7 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
   const [notice, setNotice] = useState<string | null>(null);
   /** The list is read again as Edit opens, and the form waits for it, so it starts from the bots shared now. */
   const [reading, setReading] = useState(false);
+  const lastEdit = useRef(0);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const inviteButton = useRef<HTMLButtonElement>(null);
@@ -163,7 +164,14 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
   const edit = (id: string) => {
     show({ edit: id });
     setReading(true);
-    void reload().finally(() => { if (alive.current) setReading(false); });
+    const mine = ++lastEdit.current;
+    void reload().then((read) => {
+      if (!alive.current || mine !== lastEdit.current) return;
+      setReading(false);
+      if (read) return;
+      setPanel((now) => (typeof now === "object" && now !== null && "edit" in now ? null : now));
+      setError(t("linkedServers.loadFailed"));
+    });
   };
   const run = async (what: string, work: () => Promise<() => void>) => {
     setBusy(what);

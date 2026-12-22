@@ -53,9 +53,8 @@ const reloadStarts = async () => {
 };
 
 /** Edit reads the list again. */
-const openEdit = async (now?: Record<string, unknown>) => {
-  if (now) fixture.api.mockResolvedValueOnce({ servers: [now] });
-  else fixture.api.mockRejectedValueOnce(new Error("offline"));
+const openEdit = async (now: Record<string, unknown>) => {
+  fixture.api.mockResolvedValueOnce({ servers: [now] });
   await click("Edit Other Seira");
 };
 
@@ -143,7 +142,7 @@ describe("use an invite", () => {
 describe("edit a link", () => {
   it("sends the ticked bots and names them in the row", async () => {
     await mount([link()]);
-    await openEdit();
+    await openEdit(link());
     expect(group().textContent).not.toContain("Secret bot");
     expect(button("Save changes")!.disabled).toBe(true);
     await tick("Atlas");
@@ -158,7 +157,7 @@ describe("edit a link", () => {
 
   it("sends a new limit without the list of bots", async () => {
     await mount([link({ exposed: ["scout", "secret"] })]);
-    await openEdit();
+    await openEdit(link({ exposed: ["scout", "secret"] }));
     await setValue(group().querySelector("select")!, "edits");
     fixture.api.mockResolvedValueOnce({ server: link({ exposed: ["scout", "secret"], cap: "edits" }) });
     await click("Save changes");
@@ -167,7 +166,7 @@ describe("edit a link", () => {
 
   it("drops deleted bots from a changed list and keeps a hidden one that is still ticked", async () => {
     await mount([link({ exposed: ["secret", "gone", "scout"] })]);
-    await openEdit();
+    await openEdit(link({ exposed: ["secret", "gone", "scout"] }));
     await tick("Atlas");
     fixture.api.mockRejectedValueOnce(refused("One of those bots is not here.", 400));
     await click("Save changes");
@@ -180,7 +179,7 @@ describe("who the row says it reaches", () => {
   it("tells a hidden bot from one it can reach now, and lets the admin untick it", async () => {
     await mount([link({ exposed: ["secret"] })]);
     expect(group().textContent).toContain("This server cannot reach any bot here. On its list but hidden, so not reachable now: Secret bot");
-    await openEdit();
+    await openEdit(link({ exposed: ["secret"] }));
     await tick("Secret bot (hidden)");
     fixture.api.mockResolvedValueOnce({ server: link() });
     await click("Save changes");
@@ -196,7 +195,7 @@ describe("who the row says it reaches", () => {
 
   it("takes such a bot off the list on a save", async () => {
     await mount([link({ exposed: ["gone"] })]);
-    await openEdit();
+    await openEdit(link({ exposed: ["gone"] }));
     expect(group().textContent).toContain("Saving also takes a bot that this page cannot show off the list.");
     fixture.api.mockResolvedValueOnce({ server: link() });
     await click("Save changes");
@@ -222,6 +221,28 @@ describe("answers that come late or broken", () => {
     fixture.api.mockResolvedValueOnce({ server: link({ exposed: ["atlas"] }) });
     await click("Save changes");
     expect(JSON.parse(callsTo("PATCH")[0]![1].body)).toEqual({ exposed: ["atlas"] });
+  });
+
+  it("opens no form when the list cannot be read again", async () => {
+    await mount([link({ exposed: ["scout"] })]);
+    fixture.api.mockRejectedValueOnce(new Error("offline"));
+    await click("Edit Other Seira");
+    expect(group().querySelector("form")).toBeNull();
+    expect(group().querySelector('[role="alert"]')?.textContent).toBe("Linked servers could not be loaded.");
+    expect(group().textContent).toContain("Can reach: Scout");
+  });
+
+  it("keeps the form of a second link closed for changes until its own read ends", async () => {
+    const other = link({ id: "fedcba9876543210", name: "North Lab" });
+    await mount([link(), other]);
+    const first = later();
+    await click("Edit Other Seira");
+    const second = later();
+    await click("Edit North Lab");
+    await first({ servers: [link(), other] });
+    expect(group().querySelector("select")!.disabled).toBe(true);
+    await second({ servers: [link(), other] });
+    expect(group().querySelector("select")!.disabled).toBe(false);
   });
 
   it("closes the form of a link that ended meanwhile", async () => {
