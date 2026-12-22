@@ -42,11 +42,29 @@ function saveBounds(bounds: ThreadBounds) {
   } catch { /* Storage can be unavailable in private browser sessions. */ }
 }
 
+type Pane = "owners" | "threads" | "chat";
+
+function readPane(): Pane {
+  const pane = window.history.state?.seiraPane;
+  if (pane === "owners" || pane === "threads" || pane === "chat") return pane;
+  return threadLinkFromSearch(window.location.search) ? "chat" : "owners";
+}
+
 function readAddress() {
   return { link: threadLinkFromSearch(window.location.search) };
 }
 
-export function useThreadLocation(state: AppState, dispatch: (action: Action) => void, threadsShown: boolean): ThreadHistoryControls {
+export function useThreadLocation(
+  state: AppState,
+  dispatch: (action: Action) => void,
+  threadsShown: boolean,
+  narrow = false,
+  lists: Pick<AppState, "bots" | "groups"> = state,
+) {
+  const [pane, setPane] = useState(readPane);
+  const paneRef = useRef(pane);
+  paneRef.current = pane;
+  const openChat = useCallback(() => setPane("chat"), []);
   const [address, setAddress] = useState<ReturnType<typeof readAddress> | null>(readAddress);
   const [bounds, setBounds] = useState(readBounds);
   const boundsRef = useRef(bounds);
@@ -59,14 +77,19 @@ export function useThreadLocation(state: AppState, dispatch: (action: Action) =>
   const handled = useRef<typeof address>(null);
   const owner = state.groups.find((group) => group.id === state.selectedId) ?? state.bots.find((bot) => bot.id === state.selectedId);
   const { id, threadId, switchingTo } = owner ?? {};
-  const { activeView, hydrated } = state;
+  const { activeView, hydrated, revealThread } = state;
+  const lastReveal = useRef(revealThread?.nonce);
+  const revealPending = useRef(false);
 
   useEffect(() => {
     const restore = () => {
       traversing.current = false;
       const position = readPosition();
       const previous = boundsRef.current;
+      // Opening or closing Panel's phone sheet moves through an entry of the same step.
+      if (position && previous?.trail === position.trail && previous.index === position.index && readPane() === paneRef.current) return;
       recordBounds(position && previous?.trail === position.trail ? { ...position, last: previous.last } : readBounds(position));
+      setPane(readPane());
       setAddress(readAddress());
     };
     window.addEventListener("popstate", restore);
@@ -83,27 +106,54 @@ export function useThreadLocation(state: AppState, dispatch: (action: Action) =>
   }, [address, state, hydrated, threadsShown, dispatch]);
 
   useEffect(() => {
+    // A reveal made while the thread is still switching is kept until the switch ends.
+    if (revealThread?.nonce !== lastReveal.current) revealPending.current = true;
+    lastReveal.current = revealThread?.nonce;
     if (!hydrated || address || activeView !== "chat" || !id || !threadId || switchingTo) return;
+    const requested = revealPending.current && revealThread?.threadId === threadId;
+    revealPending.current = false;
     const update = replace.current ? "replaceState" : "pushState";
     replace.current = false;
     const url = new URL(window.location.href);
-    const sameThread = url.searchParams.get("bot") === id && url.searchParams.get("thread") === threadId;
+    const sameOwner = url.searchParams.get("bot") === id;
+    const sameThread = sameOwner && url.searchParams.get("thread") === threadId;
     const position = readPosition();
-    if (sameThread && position) return;
-    const previous = boundsRef.current;
-    const push = update === "pushState" && !sameThread && previous !== null;
-    const next: ThreadBounds = previous
-      ? { ...previous, index: previous.index + (push ? 1 : 0), last: push ? previous.index + 1 : previous.last }
-      : { trail: `${Date.now()}-${Math.random()}`, index: 0, last: 0 };
+    const current: Pane | undefined = window.history.state?.seiraPane;
+    const changed = !sameThread && update === "pushState";
+    // History restoration also reveals the row. Keep the pane saved in that entry.
+    const openRequested = requested && update === "pushState";
+    const target = narrow ? (changed || openRequested || (!current && sameThread && position) ? "chat" : pane) : undefined;
+    if (sameThread && position && current === target) return;
+    let previous = boundsRef.current;
     url.searchParams.set("bot", id);
     url.searchParams.set("thread", threadId);
-    window.history[push ? "pushState" : "replaceState"]({
-      ...window.history.state,
-      seiraThreadPosition: { trail: next.trail, index: next.index },
-    }, "", url);
-    saveBounds(next);
-    recordBounds(next);
-  }, [address, hydrated, activeView, id, threadId, switchingTo, recordBounds]);
+    const write = (level: Pane | undefined, push: boolean) => {
+      const index = (previous?.index ?? 0) + Number(push);
+      const next = {
+        trail: previous?.trail ?? `${Date.now()}-${Math.random()}`,
+        index,
+        last: push ? index : previous?.last ?? 0,
+      };
+      window.history[push ? "pushState" : "replaceState"]({
+        ...window.history.state,
+        seiraThreadPosition: { trail: next.trail, index },
+        seiraPane: level,
+      }, "", url);
+      previous = next;
+      saveBounds(next);
+      recordBounds(next);
+    };
+    // A direct link has no parent entries. A tap on an owner skips the list on the way in.
+    if (target === "chat" && (!current || current === "owners" || !sameOwner)) {
+      write("owners", Boolean(current && current !== "owners" && !sameOwner));
+      write("threads", true);
+      write("chat", true);
+    } else {
+      const push = target ? current === "threads" && target === "chat" : changed && previous !== null;
+      write(target, push);
+    }
+    if (target && target !== pane) setPane(target);
+  }, [address, hydrated, activeView, id, threadId, switchingTo, recordBounds, narrow, pane, revealThread]);
 
   const canGoBack = Boolean(bounds && bounds.index > 0);
   const canGoForward = Boolean(bounds && bounds.index < bounds.last);
@@ -113,10 +163,15 @@ export function useThreadLocation(state: AppState, dispatch: (action: Action) =>
     traversing.current = true;
     window.history[direction]();
   }, []);
+  const threadOwner = narrow && pane === "threads"
+    ? lists.groups.find((group) => group.id === id) ?? lists.bots.find((bot) => bot.id === id)
+    : undefined;
+  const visiblePane: Pane = narrow && pane === "threads" && !threadOwner ? "owners" : pane;
   return useMemo(() => ({
+    pane: visiblePane, threadOwner, openChat,
     canGoBack,
     canGoForward,
     back: () => traverse("back"),
     forward: () => traverse("forward"),
-  }), [canGoBack, canGoForward, traverse]);
+  }), [canGoBack, canGoForward, traverse, visiblePane, threadOwner, openChat]);
 }

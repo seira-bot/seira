@@ -86,6 +86,12 @@ You see: {model} is the default model. Choose another default model before remov
 
 Language key: `serverError.instance.defaultModelRemoved`
 
+### SEI-ENG-114
+
+You see: The AI provider refused the history of this thread, so running it again with the same history fails the same way. A new thread starts without that history.
+
+Failure: `engine.history_rejected`
+
 ## 2xx: Setup
 
 The server's owner or admin: a setting, key, sign-in or permission is missing.
@@ -132,6 +138,60 @@ You see: Claude can't use Full access while Seira runs as the administrator acco
 
 Language key: `serverError.engine.rootFullAccess`
 
+### SEI-ENG-208
+
+You see: The AI provider's account is out of credits. Add credits with the provider, then run it again.
+
+Failure: `engine.credits`
+
+### SEI-ENG-209
+
+You see: The AI provider refused the turn because the input schema of one of this bot's tools is too large or in a form it does not accept, so nothing ran. Turn off the MCP server or app that tool comes from for this bot, or switch the bot to another AI.
+
+Failure: `engine.tool_schema`
+
+### SEI-ENG-210
+
+You see: The AI provider refused the turn because this model takes fewer tools than this bot offers, so nothing ran. Turn off some of this bot's apps or MCP servers, or switch the bot to another model.
+
+Failure: `engine.tool_count`
+
+### SEI-ENG-211
+
+You see: The engine can't use this bot's model here, so choose another model for this bot.
+
+Failure: `engine.model_no_route`
+
+### SEI-ENG-212
+
+You see: The engine's program is not installed on the server. Install the engine, then run it again.
+
+Failure: `provider.missing_cli`
+
+### SEI-ENG-213
+
+You see: The engine refused the signed-in account or its key. Sign in to the engine again, or enter a working key.
+
+Failure: `provider.invalid_credentials`
+
+### SEI-ENG-214
+
+You see: The engine's account has no active subscription or plan for this. Check the plan with the provider.
+
+Failure: `provider.inactive_subscription`
+
+### SEI-ENG-215
+
+You see: The engine's account has no credit left for a pay-as-you-go model. Add credits with the provider, or choose a model the plan includes.
+
+Failure: `provider.insufficient_funds`
+
+### SEI-ENG-216
+
+You see: The engine's account reached a quota, or the provider does not serve this region. Check the account's plan and limits with the provider.
+
+Failure: `provider.quota_or_region_restriction`
+
 ## 3xx: Outside service
 
 Wait or check the service: a provider, download site or network did not answer as expected.
@@ -147,3 +207,45 @@ Language key: `serverError.model.accountUpdating`
 You see: {name} didn't answer within {seconds} seconds.
 
 Language key: `serverError.engineCheck.timeout`
+
+### SEI-ENG-303
+
+You see: This AI account has reached its usage limit. Wait for it to reset, or switch this bot to another AI.
+
+Failure: `engine.usage_limit`
+
+### SEI-ENG-304
+
+You see: The AI provider hit a rate limit. Wait a minute, then run it again.
+
+Failure: `engine.rate_limit`
+
+### SEI-ENG-305
+
+You see: The AI provider is overloaded right now. This is usually temporary, so try again in a few minutes.
+
+Failure: `engine.overloaded`
+
+### SEI-ENG-306
+
+You see: The AI provider had a temporary server problem. Try again in a few minutes.
+
+Failure: `engine.server`
+
+### SEI-ENG-307
+
+You see: The AI provider stopped with an error, and the row quotes its reason.
+
+Failure: `engine.refused`
+
+### SEI-ENG-308
+
+You see: The AI provider behind the engine is not answering. Wait, check its status page, and try again.
+
+Failure: `provider.upstream_outage`
+
+### SEI-ENG-309
+
+You see: The engine could not load its list of models from the provider. Wait, then try again.
+
+Failure: `provider.model_catalog_outage`

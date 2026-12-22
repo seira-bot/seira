@@ -307,6 +307,31 @@ export const ERROR_CODE_BY_CHECK = {
 
 export type DoctorCheckKey = keyof typeof ERROR_CODE_BY_CHECK;
 
+/** Engine and provider failures that end a turn: the chat's failed-turn row shows the code after its sentence. Keyed by
+ * `engine.<EngineFailureKind>` (server/drivers/engine-errors.ts) and `provider.<ProviderErrorCode>` (server/contracts.ts),
+ * with the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
+export const ERROR_CODE_BY_FAILURE = {
+  "engine.credits": { code: "SEI-ENG-208", text: "The AI provider's account is out of credits. Add credits with the provider, then run it again." },
+  "engine.usage_limit": { code: "SEI-ENG-303", text: "This AI account has reached its usage limit. Wait for it to reset, or switch this bot to another AI." },
+  "engine.rate_limit": { code: "SEI-ENG-304", text: "The AI provider hit a rate limit. Wait a minute, then run it again." },
+  "engine.overloaded": { code: "SEI-ENG-305", text: "The AI provider is overloaded right now. This is usually temporary, so try again in a few minutes." },
+  "engine.server": { code: "SEI-ENG-306", text: "The AI provider had a temporary server problem. Try again in a few minutes." },
+  "engine.refused": { code: "SEI-ENG-307", text: "The AI provider stopped with an error, and the row quotes its reason." },
+  "engine.tool_schema": { code: "SEI-ENG-209", text: "The AI provider refused the turn because the input schema of one of this bot's tools is too large or in a form it does not accept, so nothing ran. Turn off the MCP server or app that tool comes from for this bot, or switch the bot to another AI." },
+  "engine.tool_count": { code: "SEI-ENG-210", text: "The AI provider refused the turn because this model takes fewer tools than this bot offers, so nothing ran. Turn off some of this bot's apps or MCP servers, or switch the bot to another model." },
+  "engine.model_no_route": { code: "SEI-ENG-211", text: "The engine can't use this bot's model here, so choose another model for this bot." },
+  "engine.history_rejected": { code: "SEI-ENG-114", text: "The AI provider refused the history of this thread, so running it again with the same history fails the same way. A new thread starts without that history." },
+  "provider.missing_cli": { code: "SEI-ENG-212", text: "The engine's program is not installed on the server. Install the engine, then run it again." },
+  "provider.invalid_credentials": { code: "SEI-ENG-213", text: "The engine refused the signed-in account or its key. Sign in to the engine again, or enter a working key." },
+  "provider.inactive_subscription": { code: "SEI-ENG-214", text: "The engine's account has no active subscription or plan for this. Check the plan with the provider." },
+  "provider.insufficient_funds": { code: "SEI-ENG-215", text: "The engine's account has no credit left for a pay-as-you-go model. Add credits with the provider, or choose a model the plan includes." },
+  "provider.quota_or_region_restriction": { code: "SEI-ENG-216", text: "The engine's account reached a quota, or the provider does not serve this region. Check the account's plan and limits with the provider." },
+  "provider.upstream_outage": { code: "SEI-ENG-308", text: "The AI provider behind the engine is not answering. Wait, check its status page, and try again." },
+  "provider.model_catalog_outage": { code: "SEI-ENG-309", text: "The engine could not load its list of models from the provider. Wait, then try again." },
+} as const satisfies Record<`${"engine" | "provider"}.${string}`, { code: ErrorCode; text: string }>;
+
+export type ErrorFailureKey = keyof typeof ERROR_CODE_BY_FAILURE;
+
 /** Codes that Seira no longer sends. They stay documented so that an old report can still be read. */
 export const RETIRED_ERROR_CODES: Readonly<Record<ErrorCode, string>> = {};
 

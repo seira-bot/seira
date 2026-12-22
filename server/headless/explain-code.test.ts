@@ -38,6 +38,12 @@ describe("seira explain", () => {
     expect(JSON.parse(json.out.join(""))).toMatchObject({ code: "SEI-FILE-406", className: "Host", check: { command: "seira doctor --data", id: "registry" } });
   });
 
+  it("explains an engine failure's code, which has no language key", async () => {
+    const { out, io } = capture();
+    expect(await runHeadless(["explain", "SEI-ENG-305", "--json"], { io, env: {} })).toBe(EXIT.done);
+    expect(JSON.parse(out.join(""))).toMatchObject({ code: "SEI-ENG-305", area: "ENG", className: "Outside service", failure: "engine.overloaded" });
+  });
+
   it("refuses a code Seira never had, and a missing one, as usage errors", async () => {
     for (const argv of [["explain", "SEI-AUTH-199"], ["explain", "SEI-NOPE-101"], ["explain", "hello"], ["explain"]]) {
       const { io } = capture();

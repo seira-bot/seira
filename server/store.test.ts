@@ -1475,6 +1475,20 @@ describe("Store", () => {
     expect(reloaded.projectBotForTask(bot.id, second.threadId)!.modelSelection).toEqual(next);
   });
 
+  it("applies a default-model change to a bot that has a thread in the Trash", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const kept = store.createTask(bot.id, "Kept")!;
+    const gone = store.createTask(bot.id, "Gone")!;
+    store.patchTask(bot.id, gone.threadId, { approvalMode: "auto", autoApprove: true });
+    store.trashTasks(bot.id, [gone.threadId]);
+    const next = { ...selection(), model: "another-model" };
+    expect(store.applyModelDefault(bot.id, next)?.modelSelection).toEqual(next);
+    expect(store.projectBotForTask(bot.id, kept.threadId)!.modelSelection).toEqual(next);
+    store.restoreTask(bot.id, gone.threadId);
+    expect(store.projectBotForTask(bot.id, gone.threadId)).toMatchObject({ modelSelection: next, approvalMode: "auto" });
+  });
+
   it("keeps one persisted Chief of Staff per section and supports handoff", () => {
     const store = new Store(selection);
     const first = store.createBot({ section: "Work" });

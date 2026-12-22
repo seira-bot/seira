@@ -9,6 +9,26 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest first. A version with no entry here shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.229", items: [
+    { id: "antigravitySignInAgain", icon: KeyRound },
+    { id: "listFirst", icon: Gauge },
+  ] },
+  { version: "0.1.228", items: [
+    { id: "roomThreadReply", icon: MessagesSquare },
+    { id: "roomThreadSummaries", icon: ListChecks },
+    { id: "panelPhoneSheet", icon: Phone },
+    { id: "panelThreadKeys", icon: Keyboard },
+  ] },
+  { version: "0.1.227", items: [
+    { id: "trustedUsers", icon: ShieldCheck },
+    { id: "linkedServersList", icon: Server },
+    { id: "panelNarrow", icon: LayoutGrid },
+  ] },
+  { version: "0.1.226", items: [
+    { id: "panelThreadActions", icon: ListChecks },
+    { id: "panelActivity", icon: Activity },
+    { id: "roomThreadPanel", icon: MessagesSquare },
+  ] },
   { version: "0.1.225", items: [
     { id: "estatesDrafts", icon: Landmark },
     { id: "panelChat", icon: MessagesSquare },

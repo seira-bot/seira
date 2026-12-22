@@ -352,6 +352,42 @@ desktop routing, cancellation, and computer authority cleanup.
 The [desktop startup timeline](desktop-startup.md) records the time of each
 startup phase and measures the median of each phase on the packaged Linux app.
 
+## Measure the time to submit an issue report
+
+Use a synthetic draft in an isolated fixture. Keep the network offline.
+Use the sender cases in `server/devs-report-send.test.ts` and the draft
+fixture in `server/host/devs-reports.test.ts`. Do not open a generated URL
+or send a report to a live service.
+
+Record the app version, revision, path, and observer (API or UI). Use one
+monotonic clock per observer. Start at the person's Submit action for a UI
+measurement or at the send call for an API measurement. Record elapsed
+milliseconds at each event that the observer can see.
+
+| Path | API event | UI event |
+| --- | --- | --- |
+| GitHub form | With a null endpoint, the sender returns an issue URL. Verify zero requests. | The link to the prefilled form becomes available. |
+| Simulated relay | The fake relay returns success with a valid report ID. Record whether it also returned an issue number. | The draft shows sent or joined. |
+
+For each path, report the time to the API result and the time to the UI
+event separately. Mark an unobserved event as unknown. A saved draft is
+queued for retry. Record that outcome separately from a successful send.
+
+### First visibility on GitHub
+
+Record GitHub visibility as **unknown** for both offline paths. A form
+link prepares a draft. A relay receipt can refer to an existing issue.
+Neither event establishes when a new issue first appeared.
+
+If an independent trace is available, use the actual form submission on
+GitHub as the start for the form path. Exclude the time spent editing the
+form. For a relay that creates a new issue, start at Submit in the app.
+Record the first observation of the matching issue and the elapsed time
+from that start. This is an upper bound on the time to visibility. Compare
+it with confirmation only if both events share a clock and start point.
+If the trace shows only the order of events, report before or after.
+Omit report text, URLs, and identifiers from the timing record.
+
 ## Evidence
 
 The [Gemini speech fixture](gemini-speech.md) checks write-only credentials,

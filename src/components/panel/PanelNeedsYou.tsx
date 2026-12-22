@@ -48,7 +48,7 @@ export function PanelNeedsYou({ kind, active, botId, children }: {
     <div role="group" aria-label={label} data-needs-you={kind}
       className={cn("flex w-full max-w-[44rem] flex-col gap-2 rounded-xl border border-s-4 border-hairline/40 bg-card px-3.5 py-3 forced-colors:border-[CanvasText]",
         failed ? "border-s-danger" : "border-s-warning")}>
-      <div data-needs-you-head="" className={cn("flex items-center gap-1.5 text-[12px] font-semibold", failed ? "text-danger" : "text-warning")}>
+      <div data-needs-you-head="" className={cn("flex items-center gap-1.5 text-[0.75rem] font-semibold", failed ? "text-danger" : "text-warning")}>
         <Icon size={14} aria-hidden="true" className="shrink-0" />
         <span>{label}</span>
       </div>

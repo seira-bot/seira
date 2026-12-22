@@ -2,13 +2,14 @@ import { readdirSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { ERROR_CODE_BY_CHECK, ERROR_CODE_BY_KEY, ERROR_CODE_FORMAT, RETIRED_ERROR_CODES, errorCodeParts } from "../shared/error-codes.ts";
+import { ERROR_CODE_BY_CHECK, ERROR_CODE_BY_FAILURE, ERROR_CODE_BY_KEY, ERROR_CODE_FORMAT, RETIRED_ERROR_CODES, errorCodeParts } from "../shared/error-codes.ts";
 import { errorCodesSitePage, errorDocPages } from "./error-docs.ts";
 import { USER_ERROR, userError, userErrorFields, userErrorThrown } from "./user-errors.ts";
 
 const docsDir = new URL("../docs/errors/", import.meta.url);
 const checkCodes = Object.fromEntries(Object.entries(ERROR_CODE_BY_CHECK).map(([check, { code }]) => [check, code]));
-const allCodes = [...Object.values(ERROR_CODE_BY_KEY), ...Object.values(checkCodes), ...Object.keys(RETIRED_ERROR_CODES)];
+const failureCodes = Object.values(ERROR_CODE_BY_FAILURE).map((entry) => entry.code);
+const allCodes = [...Object.values(ERROR_CODE_BY_KEY), ...Object.values(checkCodes), ...failureCodes, ...Object.keys(RETIRED_ERROR_CODES)];
 
 describe("error codes", () => {
   it("has a well-formed code for every code in use or retired", () => {
@@ -23,6 +24,10 @@ describe("error codes", () => {
     for (const [key, code] of [...Object.entries(ERROR_CODE_BY_KEY), ...Object.entries(checkCodes)]) {
       expect(seen.get(code), `${code} is on ${seen.get(code)} and ${key}`).toBeUndefined();
       seen.set(code, key);
+    }
+    for (const [failure, { code }] of Object.entries(ERROR_CODE_BY_FAILURE)) {
+      expect(seen.get(code), `${code} is on ${seen.get(code)} and ${failure}`).toBeUndefined();
+      seen.set(code, failure);
     }
     for (const code of Object.keys(RETIRED_ERROR_CODES)) expect(seen.has(code), `${code} is retired and in use`).toBe(false);
   });

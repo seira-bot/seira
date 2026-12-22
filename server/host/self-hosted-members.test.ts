@@ -6,6 +6,7 @@ function members(over: Partial<SelfHostedMemberDeps> = {}, starters: Record<stri
     selfHosted: true,
     shared: () => true,
     admins: () => new Set(["owner"]),
+    trusted: () => new Set(),
     starter: (threadId) => starters[threadId],
     writers: (threadId) => writers[threadId] ?? [],
     ...over,
@@ -60,5 +61,19 @@ describe("members on a self-hosted server", () => {
     expect(m.driven("a")).toBe(false);
     admins.delete("old-admin");
     expect(m.driven("a")).toBe(true);
+  });
+
+  it("runs a trusted user's conversations at the bot's own level, and stops the moment the trust is taken away", () => {
+    const trusted = new Set(["ana"]);
+    const m = members({ trusted: () => trusted }, { a: "ana", b: "owner", c: "owner" }, { b: ["owner", "ana"], c: ["ana", "ben"] });
+    expect(m.driven("a")).toBe(false);
+    expect(m.driven("b")).toBe(false);
+    expect(m.sends("ana")).toBe(false);
+    expect(m.memberOf("a")).toBeUndefined();
+    expect(m.driven("c")).toBe(true);
+    expect(m.memberOf("c")).toBe("ben");
+    trusted.delete("ana");
+    expect(m.driven("a")).toBe(true);
+    expect(m.sends("ana")).toBe(true);
   });
 });

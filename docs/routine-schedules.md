@@ -94,7 +94,9 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   The next date advances without replaying every missed minute. Routines found
   late in the same pass start 15 seconds apart (at most 40 steps, then again
   from the first), so a long downtime does not start them all in one second.
-  A "when my limit resets" routine runs however late it is found. When the
+  A "when my limit resets" routine runs however late it is found. If the limit
+  resets before its time, as after a limit reset you used yourself, it runs as
+  soon as a usage check shows that. When the
   scheduler itself got to a routine late because it was waiting on another
   run's start (a pass ended after the run came due), the row says that
   instead ("…because the scheduler was held up starting another run") and the

@@ -18,12 +18,23 @@ export function roomThreadLines(messages: readonly Message[], rootId: string): {
   };
 }
 
-export function RoomThreadPanel({ group, rootId, dispatch }: { group: Group; rootId: string; dispatch: (action: Action) => void }) {
+/** A message a thread can start from or continue: the kinds the server accepts as a thread's first message, with words, and already saved. */
+export function canReplyInThread(message: Pick<Message, "id" | "kind" | "text">): boolean {
+  return THREAD_LINE_KINDS.has(message.kind) && Boolean(message.text?.trim()) && !message.id.startsWith("optimistic-");
+}
+
+/** Opens a message's thread in the panel and puts the cursor in its reply box. A reply line opens the thread it is in. */
+export function replyInThread(dispatch: (action: Action) => void, threadId: string, message: Pick<Message, "id" | "threadRootId">): void {
+  dispatch({ type: "selectRoomThreadRoot", threadId, rootId: message.threadRootId ?? message.id, focusRequest: Date.now() });
+}
+
+export function RoomThreadPanel({ group, rootId, focusRequest, dispatch }: { group: Group; rootId: string; focusRequest?: number; dispatch: (action: Action) => void }) {
   const { root, replies } = useMemo(() => roomThreadLines(group.messages, rootId), [group.messages, rootId]);
   const [draft, setDraft] = useState("");
+  const [alsoInRoom, setAlsoInRoom] = useState(false);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const threadId = group.threadId;
-  useEffect(() => { boxRef.current?.focus({ preventScroll: true }); }, [rootId]);
+  useEffect(() => { boxRef.current?.focus({ preventScroll: true }); }, [rootId, focusRequest]);
 
   const close = () => {
     dispatch({ type: "selectRoomThreadRoot", threadId, rootId: null });
@@ -33,8 +44,9 @@ export function RoomThreadPanel({ group, rootId, dispatch }: { group: Group; roo
     event?.preventDefault();
     const text = draft.trim();
     if (!text || !root) return;
-    dispatch({ type: "sendGroup", groupId: group.id, threadId, text, threadRootId: rootId });
+    dispatch({ type: "sendGroup", groupId: group.id, threadId, text, threadRootId: rootId, ...(alsoInRoom ? { alsoInRoom: true } : {}) });
     setDraft("");
+    setAlsoInRoom(false);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -63,7 +75,7 @@ export function RoomThreadPanel({ group, rootId, dispatch }: { group: Group; roo
           {replies.map((reply) => <li key={reply.id}><ThreadLine group={group} message={reply} /></li>)}
         </ol>
       </div>
-      <form onSubmit={send} className="flex shrink-0 items-end gap-2 border-t border-hairline/40 p-3">
+      <form onSubmit={send} className="flex shrink-0 flex-wrap items-end gap-2 border-t border-hairline/40 p-3">
         <textarea ref={boxRef} data-room-thread-box rows={2} value={draft} disabled={!root}
           onChange={(event) => setDraft(event.target.value)} onKeyDown={onBoxKeyDown}
           aria-label={t("room.thread.replyLabel")} placeholder={t("room.thread.replyPlaceholder")}
@@ -72,6 +84,11 @@ export function RoomThreadPanel({ group, rootId, dispatch }: { group: Group; roo
           aria-label={t("room.thread.send")} title={t("room.thread.send")}>
           <SendHorizontal size={16} aria-hidden="true" className="rtl:-scale-x-100" />
         </button>
+        <label className="flex basis-full cursor-pointer items-center gap-2 text-[12px] text-ink-secondary">
+          <input type="checkbox" data-room-thread-also-room checked={alsoInRoom} disabled={!root}
+            onChange={(event) => setAlsoInRoom(event.target.checked)} className="size-3.5 accent-accent" />
+          {t("room.thread.alsoSendToRoom")}
+        </label>
       </form>
     </aside>
   );

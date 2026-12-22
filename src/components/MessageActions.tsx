@@ -1,5 +1,5 @@
 import { createContext, use, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, Copy, Ellipsis, Reply, X } from "lucide-react";
+import { Check, Copy, Ellipsis, MessagesSquare, Reply, X } from "lucide-react";
 import { popoverClosesOnKey, usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -293,6 +293,14 @@ export function ReplyAction({ onReply }: { onReply: () => void }) {
   return (
     <button type="button" data-ui={ui("message.reply")} onClick={onReply} aria-label={t("chat.replyToMessage")} title={t("chat.reply")} className={messageActionClass}>
       <Reply {...ACTION_ICON} aria-hidden="true" />
+    </button>
+  );
+}
+
+export function ReplyInThreadAction({ onReply }: { onReply: () => void }) {
+  return (
+    <button type="button" data-ui={ui("message.reply-in-thread")} data-reply-in-thread onClick={onReply} aria-label={t("room.thread.replyInThread")} title={t("room.thread.replyInThread")} className={messageActionClass}>
+      <MessagesSquare {...ACTION_ICON} aria-hidden="true" />
     </button>
   );
 }

@@ -2,7 +2,7 @@
   "name": "seira",
   "productName": "Seira",
   "private": true,
-  "version": "0.1.225",
+  "version": "0.1.229",
   "description": "A local-first chat app for running a team of AI agents.",
   "homepage": "https://github.com/seira-bot/seira",
   "repository": {
@@ -159,7 +159,7 @@
     "mdast-util-from-markdown": "^2.0.3",
     "mermaid": "^12.1.0",
     "nodemailer": "10.3.1",
-    "papaparse": "^5.7.0",
+    "papaparse": "^5.7.1",
     "perfect-freehand": "1.2.3",
     "posthog-js": "^1.415.6",
     "qrcode-terminal": "0.12.0",

@@ -66,6 +66,20 @@ export class TurnStops {
   }
 }
 
+/**
+ * True when the failed turn left nothing behind: no tool call, no reply, no file. Its own failure row, the
+ * engine's limit sentence (`stopError`, sometimes sent as reply text) and the hand-off's request card, written
+ * just before the turn (sometimes in the same millisecond), do not count.
+ */
+export function nothingRan(rows: readonly Message[], since: number, turnId: string | undefined, stopError?: string): boolean {
+  const said = stopError?.trim();
+  // The turn's digest is written after it ends and only sums it up.
+  return !rows.some((row) => row.at >= since && row.role === "bot" && row.kind !== "digest" && row.roomRequest?.phase !== "request" && (!turnId || !row.turnId || row.turnId === turnId) && (
+    row.kind === "activity" ? Boolean(row.tool?.itemId)
+      : row.kind === "text" ? Boolean(row.text?.trim()) && row.text!.trim() !== said
+        : true));
+}
+
 /** Cause first (a chip shows only the start), then the last message quoted as data, so a teammate's words never pass for the harness's. */
 export function stoppedTurnOutcome(input: {
   reason: string;

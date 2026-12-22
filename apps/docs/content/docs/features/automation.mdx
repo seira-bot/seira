@@ -42,7 +42,7 @@ A routine runs on its bot's model unless it has its own. Give it one through the
 
 ### When the AI's usage limit stops a run
 
-If a bot's AI reaches its usage limit during a run and the limit resets within 12 hours, Seira starts that run once more a minute after the reset, and tells you so. A repeating routine's scheduled run is the exception when the routine's next scheduled run comes no later than one of its intervals after the reset (an hour for an hourly routine, a day for a daily one): that next run does the same work, so the stopped run fails with the usual usage-limit notice instead. Runs you start with **Run now**, one-time routines and routines that run when a limit resets still start again at the reset, and a bot with a backup AI still switches to it at once.
+If a bot's AI reaches its usage limit during a run and the limit resets within 12 hours, Seira starts that run once more a minute after the reset, and tells you so. A repeating routine's scheduled run is the exception when the routine's next scheduled run comes no later than one of its intervals after the reset (an hour for an hourly routine, a day for a daily one): that next run does the same work, so the stopped run fails with the usual usage-limit notice instead. Runs you start with **Run now**, one-time routines and routines that run when a limit resets still start again at the reset, and a bot with a backup AI still switches to it at once. If a limit resets before its time, for example because you used a limit reset yourself, routines that wait for it run as soon as a usage check shows that.
 
 ### Clear a folder's unread dots
 

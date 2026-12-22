@@ -10,6 +10,7 @@ import { useStoreDispatch } from "@/state/store-select";
 import type { Bot, Group } from "@/state/store";
 import { ComputerFilesPane } from "../ComputerFilesPane";
 import { PANEL_VIEW_LABEL } from "./PanelPaneToolbar";
+import { PanelSheet } from "./PanelSheet";
 import { InPanelSidePane } from "./side-pane-root";
 import { closePanelSlot, isRoom, useOneSlot, usePanelSlots } from "./use-panel-pane";
 
@@ -49,7 +50,7 @@ function useFocusBack(slot: PanelPaneSlot | null) {
     if (slot !== null || was === null) return;
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
-    document.querySelector<HTMLElement>(`[data-panel-pane-button="${was}"]`)?.focus();
+    document.querySelector<HTMLElement>(`[data-panel-pane-button="${was}"], [data-panel-pane-button="sheet"]`)?.focus();
   }, [slot]);
 }
 
@@ -90,6 +91,16 @@ function Pane({ slot, owner, children }: { slot: PanelPaneSlot; owner: Bot | Gro
     close();
   };
   const filesOnly = slot === "files" && !isRoom(owner) && !preview;
+  if (tier === "sheet") return (
+    <PanelSheet owner={owner} label={t("sidePane.aria", { view: name })} onClose={close}>
+      <div data-panel-sheet-body="" className={cn("flex min-h-0 flex-1 flex-col", FILL_CHILD)}>
+        <InPanelSidePane value={true}>
+          {children}
+          {filesOnly && <FilesView bot={owner as Bot} onClose={close} />}
+        </InPanelSidePane>
+      </div>
+    </PanelSheet>
+  );
   return (
     <>
       {tier === "step" && <StepBack label="sidePane.back" onBack={close} />}
@@ -112,7 +123,7 @@ function FilesView({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-        <h2 className="text-[14px] font-semibold text-ink">{t("sidePane.view.files")}</h2>
+        <h2 className="text-[0.875rem] font-semibold text-ink">{t("sidePane.view.files")}</h2>
         <button type="button" onClick={onClose} aria-label={t("sidePane.close")} title={t("sidePane.close")}
           className="flex size-8 cursor-pointer items-center justify-center rounded-full text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
           <X size={16} aria-hidden="true" />

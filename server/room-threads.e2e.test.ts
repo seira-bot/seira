@@ -163,3 +163,23 @@ it("does not show a held thread line's quote of a room line outside the thread",
   expect(inThread).toContain("thread answer that quotes the room.");
   expect(inThread).not.toContain("room words after the parent.");
 }, 180_000);
+
+it("keeps a thread reply also sent to the room in its thread, and lets the room's next turn read it", async () => {
+  const room = (await api("POST", "/api/groups", { name: "Also to room", memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } })).group as Room;
+  const root = await send(room, "the parent line.");
+  const shared = await send(room, "shared thread reply.", { threadRootId: root.id, alsoInRoom: true });
+  expect(shared).toMatchObject({ threadRootId: root.id, alsoInRoom: true });
+  const quiet = await send(room, "quiet thread reply.", { threadRootId: root.id });
+  expect(quiet.alsoInRoom).toBeUndefined();
+  const flat = await send(room, "room line asking for a copy.", { alsoInRoom: true });
+  expect(flat.alsoInRoom).toBeUndefined();
+  expect((await request("POST", `/api/groups/${room.id}/messages`, { text: "@Atlas hi", threadId: room.threadId, threadRootId: root.id, alsoInRoom: "yes" })).status).toBe(400);
+
+  prompts.length = 0;
+  await send(room, "a new room line.");
+  const inRoom = prompts.at(-1) ?? "";
+  expect(inRoom).toContain("shared thread reply.");
+  expect(inRoom).not.toContain(": @Atlas quiet thread reply.");
+  const page = await messages(room);
+  expect(page.find((message) => message.id === root.id)?.replyCount).toBe(4);
+}, 180_000);

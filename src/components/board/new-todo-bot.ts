@@ -1,5 +1,6 @@
 import type { Bot } from "@/state/store";
 import { shortcutLetter } from "@/lib/keyboard-shortcuts";
+import { readSingleKeyShortcuts } from "@/lib/single-key-shortcuts";
 
 const KEY = "seira.board.lastTodoBot";
 
@@ -28,10 +29,10 @@ export function defaultTodoBotId(bots: readonly Pick<Bot, "id" | "chiefOfStaff">
   return (bots.find((bot) => bot.chiefOfStaff) ?? bots.find((bot) => bot.id === lastUsed) ?? bots[0])?.id ?? null;
 }
 
-/** The Board key for a new todo: a plain N, outside a field or a dialog. */
+/** The Board key for a new todo: a plain N, outside a field or a dialog, while single-key shortcuts are on. */
 export function isNewTodoKey(event: KeyboardEvent): boolean {
   if (event.defaultPrevented || event.isComposing || event.repeat || shortcutLetter(event) !== "n") return false;
-  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !readSingleKeyShortcuts()) return false;
   const target = event.target;
   return !(target instanceof HTMLElement && (
     target.isContentEditable || target.closest("input, textarea, select, dialog, [role=dialog], [role=menu]")

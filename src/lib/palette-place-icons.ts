@@ -59,6 +59,7 @@ export const PALETTE_PLACE_ICONS: Readonly<Record<UiPlaceId | typeof TEAM_MAP_ID
   "message.actions": Ellipsis,
   "message.copy": Copy,
   "message.reply": Reply,
+  "message.reply-in-thread": MessagesSquare,
   "message.regenerate": RefreshCw,
   "message.draw-workflow": Workflow,
   "message.todo-selection": ListTodo,

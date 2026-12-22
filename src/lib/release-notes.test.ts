@@ -19,9 +19,21 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.225 and its Estates drafts and Panel chat changes", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.225");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["estatesDrafts", "panelChat"]);
+  it("starts with 0.1.229 and its Antigravity sign-in and first load changes", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.229");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["antigravitySignInAgain", "listFirst"]);
+  });
+  it("keeps the group chat thread and Panel phone and keyboard changes for 0.1.228", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.228")!.items.map(item => item.id)).toEqual(["roomThreadReply", "roomThreadSummaries", "panelPhoneSheet", "panelThreadKeys"]);
+  });
+  it("keeps the trusted users, linked servers and narrow Panel changes for 0.1.227", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.227")!.items.map(item => item.id)).toEqual(["trustedUsers", "linkedServersList", "panelNarrow"]);
+  });
+  it("keeps the Panel thread actions, Activity and group chat thread changes for 0.1.226", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.226")!.items.map(item => item.id)).toEqual(["panelThreadActions", "panelActivity", "roomThreadPanel"]);
+  });
+  it("keeps the Estates drafts and Panel chat changes for 0.1.225", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.225")!.items.map(item => item.id)).toEqual(["estatesDrafts", "panelChat"]);
   });
   it("keeps the suggested next message, one Panel side pane and Estates changes for 0.1.224", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.224")!.items.map(item => item.id)).toEqual(["nextMessage", "panelOnePane", "estates"]);

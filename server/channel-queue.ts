@@ -13,6 +13,7 @@ export interface ChannelQueueItem {
   text: string;
   replyToId?: string;
   threadRootId?: string;
+  alsoInRoom?: boolean;
   sendId?: string;
   mode: "chat" | "goal";
   via?: "api";
@@ -63,6 +64,7 @@ export function queueChannelMessage(
   options: {
     replyToId?: string;
     threadRootId?: string;
+    alsoInRoom?: boolean;
     sendId?: string;
     mode?: "chat" | "goal";
     via?: "api";
@@ -79,7 +81,7 @@ export function queueChannelMessage(
     id: newId(),
     text,
     replyToId: options.replyToId,
-    ...(options.threadRootId ? { threadRootId: options.threadRootId } : {}),
+    ...(options.threadRootId ? { threadRootId: options.threadRootId, ...(options.alsoInRoom ? { alsoInRoom: true } : {}) } : {}),
     sendId: options.sendId,
     mode: options.mode ?? "chat",
     via: options.via,

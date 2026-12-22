@@ -276,4 +276,16 @@ describe("buildApplicationMenu", () => {
     }
     expect(onResetPosition).toHaveBeenCalledTimes(3);
   });
+
+  it("offers to bring the bots back in place of This computer while its copy is stopped", () => {
+    for (const platform of ["darwin", "linux", "win32"]) {
+      const first = (options) => build(platform, options).find((entry) => entry.label === "Server").submenu[0];
+      expect(first({})).toMatchObject({ label: "This computer", type: "radio" });
+      const onSwitch = vi.fn(), back = first({ bringBack: true, onSwitch });
+      expect(back).toMatchObject({ label: "Bring bots back to this computer" });
+      expect(back.type).toBeUndefined();
+      back.click();
+      expect(onSwitch).toHaveBeenCalledWith("local");
+    }
+  });
 });

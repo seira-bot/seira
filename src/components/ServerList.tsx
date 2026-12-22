@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Check, Copy, Laptop, Plus, X } from "lucide-react";
 import { serverTransport } from "../../electron/server-address.mjs";
 import type { ServerInstall, ServerStatus } from "../../electron/server-status.mjs";
+import { useBringBack } from "@/lib/bring-back";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { byHand } from "@/lib/saved-servers";
 import { t } from "@/lib/i18n";
@@ -84,6 +85,7 @@ export function ServerList({ saved, busy, sharingOffered, ownServers = [], appVe
   onRename?: (id: string, name: string) => Promise<RenameOutcome>;
 }) {
   const bridge = window.ogb?.environments;
+  const bringBack = useBringBack();
   const [statuses, setStatuses] = useState<ServerStatus[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -128,7 +130,7 @@ export function ServerList({ saved, busy, sharingOffered, ownServers = [], appVe
               <StatusLine status={status} onTryNow={() => void bridge?.retry?.(entry.id)} onPairAgain={() => pairAgain(entry)} onEdit={() => editAddress(entry)} />
             </div>
             {active ? <span className="shrink-0 text-[13px] leading-5 text-ink-secondary">{t("servers.current")}</span> :
-              <button type="button" disabled={busy} aria-label={t("servers.switchTo", { name: entry.name })} onClick={() => onSwitch(entry.id)} className="ui-button shrink-0">{t("servers.switch")}</button>}
+              <button type="button" disabled={busy} aria-label={bringBack && entry.id === "local" ? undefined : t("servers.switchTo", { name: entry.name })} onClick={() => onSwitch(entry.id)} className="ui-button shrink-0">{t(bringBack && entry.id === "local" ? "native.home.bringBack" : "servers.switch")}</button>}
           </div>
           {(hasActions || renamer || share || showUpdate) && <div className="pl-11">
             {hasActions && <div data-server-actions className="-ml-1.5 mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5">

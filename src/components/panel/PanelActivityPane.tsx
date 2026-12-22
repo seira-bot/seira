@@ -23,10 +23,10 @@ function Row({ row, now, onOpen }: { row: ActivityRow; now: number; onOpen: (row
         onClick={() => onOpen(row)}
         className="flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left hover:bg-raised/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
         <span className="flex items-baseline justify-between gap-2">
-          <span dir="auto" className={cn("min-w-0 truncate text-[13px] leading-5 text-ink", row.unread && "font-semibold")}>{row.title}</span>
-          <span className="shrink-0 text-[12px] leading-4 text-ink-secondary">{row.at > 0 ? threadUpdatedLabel(row.at, now) : ""}</span>
+          <span dir="auto" className={cn("min-w-0 truncate text-[0.8125rem] leading-5 text-ink", row.unread && "font-semibold")}>{row.title}</span>
+          <span className="shrink-0 text-[0.75rem] leading-4 text-ink-secondary">{row.at > 0 ? threadUpdatedLabel(row.at, now) : ""}</span>
         </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-ink-secondary">
+        <span className="flex min-w-0 items-center gap-1.5 text-[0.75rem] leading-4 text-ink-secondary">
           {badge
             ? <span data-panel-status={row.status} className={cn("flex shrink-0 items-center gap-1", badge.tone)}><badge.icon size={12} aria-hidden="true" />{word}</span>
             : <span data-panel-status={row.status} className="sr-only">{word}</span>}
@@ -42,9 +42,9 @@ function Section({ name, label, rows, empty, now, onOpen }: { name: string; labe
   const id = useId();
   return (
     <div data-panel-activity-section={name}>
-      <h3 id={id} className="px-2.5 pb-1 pt-1 text-[12px] font-medium text-ink-secondary">{label}</h3>
+      <h3 id={id} className="px-2.5 pb-1 pt-1 text-[0.75rem] font-medium text-ink-secondary">{label}</h3>
       {rows.length === 0
-        ? <p data-panel-empty="" className="px-2.5 py-1 text-[13px] text-ink-secondary">{empty}</p>
+        ? <p data-panel-empty="" className="px-2.5 py-1 text-[0.8125rem] text-ink-secondary">{empty}</p>
         : <ul aria-labelledby={id} className="flex flex-col gap-0.5">{rows.map((row) => <Row key={`${row.botId}:${row.threadId}`} row={row} now={now} onOpen={onOpen} />)}</ul>}
     </div>
   );
@@ -67,7 +67,7 @@ export function PanelActivityPane({ recent }: { recent: readonly ThreadTarget[] 
     <section data-panel-pane="threads" data-panel-activity="" aria-label={t("panel.activityList.aria")}
       className="flex h-full w-[280px] shrink-0 flex-col border-r border-ink/[0.07] bg-panel">
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
-        <h2 className="min-w-0 truncate text-[14px] font-semibold text-ink">{t("panel.activityList.title")}</h2>
+        <h2 className="min-w-0 truncate text-[0.875rem] font-semibold text-ink">{t("panel.activityList.title")}</h2>
         <button type="button" aria-label={t("panel.hide")} title={t("panel.hide")} onClick={() => setPanelThreadListHidden(true)} className={ICON_BUTTON}>
           <PanelLeftClose size={14} aria-hidden="true" />
         </button>

@@ -1086,9 +1086,11 @@ Try again. Afterwards the server is what the window opens, and this computer
 works for it by itself as it does for My Cloud: no access dialog, only the
 menu bar's item with Pause.
 
-To use this computer again, open the server menu at the top of the sidebar and
-choose **Bring bots back to this computer**. This computer opens with every
-routine and other automation off. Turn on only the ones you want. Your bots also
+While your bots live on the server, this computer's copy is stopped, so there is
+no plain switch to it. To use this computer again, choose **Bring bots back to
+this computer** in the server menu at the top of the sidebar, or next to This
+computer in **Settings → Updates & help → Your computers**. Seira asks first.
+Then this computer opens with every routine and other automation off. Turn on only the ones you want. Your bots also
 stay on the server.
 
 Until then, a bot that asks for a teammate living in your other place says where
@@ -1484,9 +1486,29 @@ A bot on another engine (Grok, or another ACP engine) still answers a user,
 but its engine keeps its own shell, so it can run commands on the
 server for them. Settings → People names such bots to admins; move them to
 one of those engines, or invite only people you trust with them. To give a
-person a shell again, make them an admin. A server one
+person a shell again, make them an admin, or, to keep them a user, choose
+**Always allow** beside them in Settings → People (below). A server one
 person uses, the desktop app (see "Share this computer") and Seira Cloud keep
 their own rules.
+
+#### Always allow a trusted user
+
+A user you trust as much as an admin does not have to work in Ask. In
+Settings → People, choose **Always allow** beside them and confirm. Their
+conversations then run at each bot's own level, as an admin's do, Full
+access and the shell included. They stay a user everywhere else: they still
+can't change settings, people or keys, and a department limit still holds.
+**Ask first again** takes it back at once, for their next turn.
+
+- Only an address on the users list can be trusted, never a whole `@domain`.
+  A person taken off the list loses the trust, and comes back untrusted if
+  you add them again.
+- A conversation another, untrusted user opened or wrote in still runs in
+  Ask, also when a trusted user writes there.
+- The list lives in `config.json` under `signIn.trusted`. An address there
+  that is not also on the users list is ignored, and the server drops it when
+  it starts. So an address you take out of `SEIRA_SIGNIN_MEMBER_EMAILS` and put
+  back later comes back untrusted too.
 
 ### Who may answer a card
 
@@ -1806,6 +1828,30 @@ that moved goes back once the AI is signed in again in the app, or a turn on it
 works. No AI is picked for a sign-out by itself, so with no such backup nothing
 moves. A new turn tries the signed-out AI again an hour after its last refusal,
 unless its status still says signed out.
+
+### When an engine's service has problems
+
+When a turn stops because its AI's provider is overloaded (HTTP 529), failing
+(HTTP 5xx) or drops the connection, and the engine's own retries did not help,
+the person's message is sent again on a backup, by the same rules as a usage
+limit: the bot's own backup AIs, then the AI pool, then the app-wide backups
+while Automatic recovery is on. The conversation says so in one line, and
+nothing is sent as a notification.
+
+- **Only before anything ran.** Once the turn wrote part of an answer or called
+  a tool, nothing is sent again and the turn fails as before.
+- **Not when this computer is offline.** An address that does not resolve, a
+  bare "fetch failed", a time-out or a short rate limit moves nothing.
+- **How long.** New turns of every bot on that AI start on a backup for 5
+  minutes. If the AI fails again after that, the wait doubles, up to an hour; a
+  turn on it that works ends the wait. A conversation that moved goes back at
+  its first turn after the wait. The wait is not saved: a restart tries the AI
+  again at once.
+
+A backup with no effort level of its own runs at the level the conversation
+had, when that AI offers it, here and for a usage limit or a sign-out.
+
+`SEIRA_QUOTA_SWITCH=0` switches this off too.
 
 ### Which engine a new bot uses
 

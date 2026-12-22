@@ -4,6 +4,7 @@
 // automation then would skip the run it waited for. routines.ts leaves such an automation alone until that run exists,
 // and re-times it after.
 import { AFTER_RESET_MS } from "../shared/limit-reset.ts";
+import type { RoutineSchedule } from "./routine-schedules.ts";
 
 interface Timed {
   id: string;
@@ -18,4 +19,14 @@ export function limitResetRunOwed(routine: Timed, runs: ReadonlyArray<{ routineI
   if (routine.nextRunAt - now > AFTER_RESET_MS) return false;
   const due = routine.nextRunAt;
   return !runs.some((run) => run.routineId === routine.id && run.scheduledFor === due);
+}
+
+/** Makes each automation that waits for a later reset of this engine due at `now`, and returns those it moved. */
+export function runLimitResetsNow<R extends Timed & { schedule: RoutineSchedule }>(routines: readonly R[], engine: string, now: number): R[] {
+  return routines.filter((routine) => {
+    if (!routine.enabled || routine.schedule.type !== "limit_reset" || routine.schedule.engine !== engine || routine.nextRunAt === null || routine.nextRunAt <= now) return false;
+    routine.schedule = { ...routine.schedule, at: now };
+    routine.nextRunAt = now;
+    return true;
+  });
 }

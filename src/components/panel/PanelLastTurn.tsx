@@ -30,12 +30,12 @@ export function PanelLastTurn({ bot, trace = false }: { bot: Bot; trace?: boolea
   }
   if (context?.percent !== undefined) parts.push(t("contextMenu.button", { percent: context.percent }));
   return (
-    <section data-panel-last-turn="" aria-label={t("panel.lastTurn.title")} className="shrink-0 border-t border-hairline/40 px-4 py-3 text-[13px]">
-      <h3 className="text-[12px] font-semibold text-ink-secondary">{t("panel.lastTurn.title")}</h3>
+    <section data-panel-last-turn="" aria-label={t("panel.lastTurn.title")} className="shrink-0 border-t border-hairline/40 px-4 py-3 text-[0.8125rem]">
+      <h3 className="text-[0.75rem] font-semibold text-ink-secondary">{t("panel.lastTurn.title")}</h3>
       <p className="mt-1 tabular-nums text-ink">{parts.length > 0 ? parts.join(" · ") : t("panel.lastTurn.none")}</p>
       {trace && digest && (
         <button type="button" data-testid="view-trace" onClick={() => setTracing(true)}
-          className="mt-1.5 text-[12px] text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+          className="mt-1.5 text-[0.75rem] text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
           {t("trace.view")}
         </button>
       )}

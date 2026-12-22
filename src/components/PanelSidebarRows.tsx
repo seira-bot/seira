@@ -68,7 +68,7 @@ function PanelRow({ id, kind, name, avatar, unread, muted, waiting, density, onO
   };
   const pill = waiting > 0 && (
     <span data-panel-waiting-pill="" aria-hidden="true"
-      className={cn("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning px-1 text-[12px] font-semibold leading-none tabular-nums text-panel",
+      className={cn("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning px-1 text-[0.75rem] font-semibold leading-none tabular-nums text-panel",
         icons && "absolute -right-0.5 -top-0.5")}>{waiting}</span>
   );
   return (
@@ -82,9 +82,9 @@ function PanelRow({ id, kind, name, avatar, unread, muted, waiting, density, onO
           icons ? "h-11 justify-center" : "h-9 gap-2 ps-2 pe-9", current ? rowSelectedSurface : "hover:bg-raised/50")}>
         <span className={cn("relative flex shrink-0", muted && "opacity-60")}>{avatar}{icons && pill}</span>
         {!icons && <>
-          <span data-panel-row-name="" className={cn("min-w-0 flex-1 truncate text-[14px] leading-[18px]", unread ? "font-semibold text-ink" : "font-normal text-ink-secondary", muted && "opacity-60")}>
+          <span data-panel-row-name="" className={cn("min-w-0 flex-1 truncate text-[0.875rem] leading-[1.125rem]", unread ? "font-semibold text-ink" : "font-normal text-ink-secondary", muted && "opacity-60")}>
             {rename ? <RenameTitle value={name} editRequest={rename.request} onCommit={rename.onCommit} onEditingChange={setRenaming}
-              inputClassName="w-full rounded bg-inset px-1 py-0.5 text-[14px]" /> : name}
+              inputClassName="w-full rounded bg-inset px-1 py-0.5 text-[0.875rem]" /> : name}
           </span>
           {muted && !renaming && <BellOff data-panel-row-muted="" aria-hidden="true" size={14} className="shrink-0 text-ink-tertiary" />}
           {!renaming && pill}
@@ -140,7 +140,7 @@ export function PanelActivityRow({ icons }: { icons: boolean }) {
   };
   const pill = count > 0 && (
     <span data-panel-activity-count="" aria-hidden="true"
-      className={cn("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning px-1 text-[12px] font-semibold leading-none tabular-nums text-panel",
+      className={cn("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning px-1 text-[0.75rem] font-semibold leading-none tabular-nums text-panel",
         icons && "absolute -right-0.5 -top-0.5")}>{count > 99 ? "99+" : count}</span>
   );
   return (
@@ -150,7 +150,7 @@ export function PanelActivityRow({ icons }: { icons: boolean }) {
           icons ? "size-11 justify-center" : "h-9 w-full gap-2 ps-2 pe-2", shown && onChat ? rowSelectedSurface : "hover:bg-raised/50")}>
         <span className="relative flex size-6 shrink-0 items-center justify-center"><Activity size={icons ? 20 : 16} strokeWidth={1.75} aria-hidden="true" />{icons && pill}</span>
         {!icons && <>
-          <span className="min-w-0 flex-1 truncate text-[14px] leading-[18px]">{t("panel.activityList.title")}</span>
+          <span className="min-w-0 flex-1 truncate text-[0.875rem] leading-[1.125rem]">{t("panel.activityList.title")}</span>
           {pill}
         </>}
       </button>

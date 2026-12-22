@@ -538,6 +538,72 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     }
   });
 
+  describe("a limit that reset before its time", () => {
+    const WEEK_END = NOW + 65 * HOUR;
+    function early(engine: "claude" | "codex", file?: string) {
+      const resets: string[] = [];
+      const instance = new LimitResetClock({ accounts: () => [{ id: engine, name: engine, driver: engine, environment: {} }], now: () => NOW, onEarlyReset: (id) => resets.push(id), ...(file ? { file } : {}) });
+      return { instance, resets };
+    }
+
+    it("ends a Claude hold when the weekly window kept its day but its use fell, also after a restart", () => {
+      const dir = mkdtempSync(join(tmpdir(), "seira-limit-early-"));
+      try {
+        const file = join(dir, "limit-holds.json");
+        const before = early("claude", file);
+        before.instance.noteRefusal("claude", WEEK_END);
+        before.instance.noteUsage(report(claude([40, NOW + HOUR], [100, WEEK_END])));
+        expect(before.instance.blockedUntil("claude")).toBe(WEEK_END);
+        const { instance, resets } = early("claude", file);
+        instance.noteUsage(report(claude([0, null], [0, WEEK_END])));
+        expect(instance.blockedUntil("claude")).toBeNull();
+        expect(resets).toEqual(["claude"]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("keeps a Claude hold whose window shows room without a fall: a limit these windows do not show refused", () => {
+      const { instance, resets } = early("claude");
+      instance.noteRefusal("claude", WEEK_END);
+      for (const used of [60, 61]) instance.noteUsage(report(claude([10, NOW + HOUR], [used, WEEK_END])));
+      expect(instance.blockedUntil("claude")).toBe(WEEK_END);
+      expect(resets).toEqual([]);
+    });
+
+    it("tells of a Codex reset whether a refusal or only a full window held the engine, once", () => {
+      for (const refused of [true, false]) {
+        const { instance, resets } = early("codex");
+        if (refused) instance.noteRefusal("codex", WEEK_END);
+        instance.noteUsage(report(codex([30, NOW + HOUR], [100, WEEK_END])));
+        const room = report(codex([0, NOW + 5 * HOUR], [0, NOW + 168 * HOUR]));
+        instance.noteUsage(room);
+        instance.noteUsage(room);
+        expect(resets, `refused: ${refused}`).toEqual(["codex"]);
+        expect(instance.blockedUntil("codex")).toBeNull();
+      }
+    });
+
+    it("tells of it after Try again now ended the hold, only once usage shows the reset", () => {
+      const { instance, resets } = early("claude");
+      instance.noteRefusal("claude", WEEK_END);
+      instance.noteUsage(report(claude([40, NOW + HOUR], [98, WEEK_END])));
+      instance.release("claude");
+      instance.noteUsage(report(claude([40, NOW + HOUR], [98, WEEK_END])));
+      expect(resets).toEqual([]);
+      instance.noteUsage(report(claude([0, null], [0, WEEK_END])));
+      expect(resets).toEqual(["claude"]);
+    });
+
+    it("says nothing when paid extra usage opens a window that is still full", () => {
+      const { instance, resets } = early("claude");
+      const full = claude([40, NOW + HOUR], [100, WEEK_END]);
+      instance.noteUsage(report(full));
+      instance.noteUsage(report({ ...full, extra: [{ label: "Extra usage", remainingPercent: 50, usedPercent: 50, resetsAt: null, spend: true }] } as unknown as PlanProviderRow));
+      expect(resets).toEqual([]);
+    });
+  });
+
   it("keeps a Codex hold when the usage was read before the refusal, as a cached read can be", () => {
     const { instance } = clock();
     instance.noteRefusal("codex", NOW + 23 * HOUR);

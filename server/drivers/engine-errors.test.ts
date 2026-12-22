@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { contextOverflow, engineFailure, engineFailureKind, engineFailureMessage, errorReplyFailure, httpStatusOf, plainFailureMessage, providerReason, stopCause } from "./engine-errors.ts";
+import { ERROR_CODE_BY_FAILURE, errorCodeParts } from "../../shared/error-codes.ts";
+import type { ProviderErrorCode } from "../contracts.ts";
+import { contextOverflow, engineFailure, engineFailureCode, engineFailureKind, engineFailureMessage, errorReplyFailure, httpStatusOf, plainFailure, plainFailureMessage, providerErrorCode, providerReason, stopCause, type EngineFailureKind } from "./engine-errors.ts";
 import { classifyError } from "./retry.ts";
 
 const reason = (text: string) => classifyError({ text }).reason;
@@ -118,6 +120,7 @@ describe("errorReplyFailure", () => {
         provider: "omp", detail: ' (omp says: "[1308][Usage limit reached for 5 hour")',
         resetsAt: NOW + 4_171_000, timeZone: "UTC", resets: "Oct 27, 7:22 AM (UTC)",
       } },
+      errorCode: "SEI-ENG-303",
       stopReason: "quota",
       limit: "engine",
       limitResetsAt: NOW + 4_171_000,
@@ -129,14 +132,14 @@ describe("errorReplyFailure", () => {
     expect(limit).toMatchObject({ stopReason: "quota", limit: "engine" });
     expect(limit).not.toHaveProperty("limitResetsAt");
     expect(errorReplyFailure("omp", '429 {"error":{"message":"Rate limit reached for requests","type":"requests","code":"rate_limit_exceeded"}}'))
-      .toEqual({ message: 'omp hit a rate limit (HTTP 429; omp says: "Rate limit reached for requests"). Wait a minute, then run it again.', stopReason: "rpc_error" });
+      .toEqual({ message: 'omp hit a rate limit (HTTP 429; omp says: "Rate limit reached for requests"). Wait a minute, then run it again.', errorCode: "SEI-ENG-304", stopReason: "rpc_error" });
     expect(errorReplyFailure("omp", '  529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n'))
-      .toEqual({ message: "omp is overloaded right now (HTTP 529). This is usually temporary, so try again in a few minutes.", stopReason: "rpc_error" });
+      .toEqual({ message: "omp is overloaded right now (HTTP 529). This is usually temporary, so try again in a few minutes.", errorCode: "SEI-ENG-305", stopReason: "rpc_error" });
   });
 
   it("keeps a 429 whose wait an engine retries on its own a rate limit, and reads a longer one as a usage limit", () => {
     const perMinute = anthropic(429, "rate_limit_error", "This request would exceed your organization's rate limit of 30,000 input tokens per minute.");
-    const rateLimit = { message: `omp hit a rate limit (HTTP 429; omp says: "This request would exceed your organization's rate limit of 30,000 input tokens per minute"). Wait a minute, then run it again.`, stopReason: "rpc_error" };
+    const rateLimit = { message: `omp hit a rate limit (HTTP 429; omp says: "This request would exceed your organization's rate limit of 30,000 input tokens per minute"). Wait a minute, then run it again.`, errorCode: "SEI-ENG-304", stopReason: "rpc_error" };
     expect(errorReplyFailure("omp", `${perMinute} retry-after-ms=20000`, NOW)).toEqual(rateLimit);
     expect(errorReplyFailure("omp", `${perMinute} retry-after-ms=120000`, NOW)).toEqual(rateLimit);
     expect(errorReplyFailure("omp", `${perMinute} retry-after-ms=120001`, NOW)).toMatchObject({ stopReason: "quota", limit: "engine", limitResetsAt: NOW + 120_001 });
@@ -144,12 +147,13 @@ describe("errorReplyFailure", () => {
 
   it("never reads another status's wait as a usage limit", () => {
     expect(errorReplyFailure("omp", `${anthropic(529, "overloaded_error", "Overloaded")} retry-after-ms=300000`, NOW))
-      .toEqual({ message: "omp is overloaded right now (HTTP 529). This is usually temporary, so try again in a few minutes.", stopReason: "rpc_error" });
+      .toEqual({ message: "omp is overloaded right now (HTTP 529). This is usually temporary, so try again in a few minutes.", errorCode: "SEI-ENG-305", stopReason: "rpc_error" });
   });
 
   it("asks for the person's setup on an account out of credits, as the same failure thrown does, whatever its wait", () => {
     const outOfCredits = {
       message: 'Your omp account is out of credits (omp says: "Your credit balance is too low to access the Anthropic API"). Add credits with omp, then run it again.',
+      errorCode: "SEI-ENG-208",
       stopReason: "auth_required",
       setup: true,
     };
@@ -240,7 +244,7 @@ describe("engineFailure", () => {
     expect(failure?.text?.key).toBe("chat.notice.usageLimit");
     expect(failure?.message).toBe(engineFailureMessage("Grok", "Internal error: API error (status 429): You have reached your usage limit for this month (session/prompt)", { kind: "usage_limit" }));
     expect(failure?.text?.params).toEqual({ provider: "Grok", detail: expect.stringMatching(/^ \(Grok says: ".+"\)$/) });
-    expect(engineFailure("Grok", "429 Too Many Requests", { kind: "rate_limit" })).toEqual({ message: expect.stringContaining("rate limit") });
+    expect(engineFailure("Grok", "429 Too Many Requests", { kind: "rate_limit" })).toEqual({ message: expect.stringContaining("rate limit"), errorCode: "SEI-ENG-304" });
   });
 });
 
@@ -258,6 +262,7 @@ describe("a model the engine has no route to", () => {
     expect(engineFailure("OpenCode", "Internal error (session/prompt, service: session, provider.no-route)")).toEqual({
       message: "OpenCode can't use this bot's model here, so choose another model for this bot.",
       text: { key: "chat.notice.modelNoRouteUnnamed", params: { provider: "OpenCode" } },
+      errorCode: "SEI-ENG-211",
     });
   });
 
@@ -311,5 +316,36 @@ describe("contextOverflow", () => {
     expect(contextOverflow("API Error: 529 Overloaded")).toBe(false);
     expect(contextOverflow("Your request is too large for this endpoint")).toBe(false);
     expect(contextOverflow("")).toBe(false);
+  });
+});
+
+describe("engine failure codes", () => {
+  const kinds: EngineFailureKind[] = ["credits", "usage_limit", "rate_limit", "overloaded", "server", "tool_schema", "tool_count", "model_no_route", "history_rejected", "refused"];
+  const providerCodes: ProviderErrorCode[] = ["missing_cli", "invalid_credentials", "inactive_subscription", "insufficient_funds", "quota_or_region_restriction", "upstream_outage", "model_catalog_outage"];
+
+  it("gives every kind and provider code its own ENG code, in the class of who can fix it", () => {
+    const codes = [...kinds.map(engineFailureCode), ...providerCodes.map(providerErrorCode)];
+    expect(new Set(codes).size).toBe(codes.length);
+    expect(codes.length).toBe(Object.keys(ERROR_CODE_BY_FAILURE).length);
+    for (const code of codes) expect(errorCodeParts(code)?.area, code).toBe("ENG");
+    const classOf = (code: string) => errorCodeParts(code)?.class;
+    for (const kind of ["credits", "tool_schema", "tool_count", "model_no_route"] as const) expect(classOf(engineFailureCode(kind)), kind).toBe(2);
+    for (const kind of ["usage_limit", "rate_limit", "overloaded", "server", "refused"] as const) expect(classOf(engineFailureCode(kind)), kind).toBe(3);
+    for (const code of ["missing_cli", "invalid_credentials", "inactive_subscription", "insufficient_funds", "quota_or_region_restriction"] as const) expect(classOf(providerErrorCode(code)), code).toBe(2);
+    for (const code of ["upstream_outage", "model_catalog_outage"] as const) expect(classOf(providerErrorCode(code)), code).toBe(3);
+  });
+
+  it("carries the code beside every failure it words, and keeps the sentence without it", () => {
+    expect(engineFailure("Grok", grok("402 Payment Required"))).toMatchObject({ errorCode: "SEI-ENG-208", message: expect.not.stringContaining("SEI-") });
+    expect(engineFailure("Claude", "API Error: 529 Overloaded")).toMatchObject({ errorCode: "SEI-ENG-305" });
+    expect(engineFailure("Grok", grok("429 Too Many Requests"))).toMatchObject({ errorCode: "SEI-ENG-304" });
+    expect(engineFailure("Grok", grok("503 Service Unavailable"))).toMatchObject({ errorCode: "SEI-ENG-306" });
+    expect(engineFailure("Grok", grok("400 Bad Request", "Invalid model."))).toMatchObject({ errorCode: "SEI-ENG-307" });
+    expect(engineFailure("Codex", "x", { kind: "usage_limit", resetsAt: Date.UTC(2026, 0, 1), timeZone: "UTC" })).toMatchObject({ errorCode: "SEI-ENG-303", text: { key: "chat.notice.usageLimitResets" } });
+    for (const kind of kinds) expect(engineFailure("Grok", "boom", { kind })?.errorCode, kind).toBe(engineFailureCode(kind));
+    expect(engineFailure("Grok", "nothing it knows")).toBeNull();
+    expect(plainFailure("MiniMax", "insufficient balance")).toMatchObject({ errorCode: "SEI-ENG-208" });
+    expect(plainFailure("MiniMax", "something else")).toEqual({ message: "something else" });
+    expect(errorReplyFailure("Pi", '529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}')).toMatchObject({ errorCode: "SEI-ENG-305" });
   });
 });

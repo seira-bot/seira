@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, Search, X } from "lucide-react";
 
 import {
@@ -11,6 +11,8 @@ import {
   type ShortcutItem,
 } from "@/lib/keyboard-shortcuts";
 import { useSendKey } from "@/lib/send-key";
+import { setSingleKeyShortcuts, useSingleKeyShortcuts } from "@/lib/single-key-shortcuts";
+import { Switch } from "./SettingsPrimitives";
 import { t } from "@/lib/i18n";
 
 export interface KeyboardShortcutsModalProps {
@@ -45,6 +47,9 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
   const inputRef = useRef<HTMLInputElement>(null);
   const isMac = isMacPlatform();
   const sendKey = useSendKey();
+  const singleKeys = useSingleKeyShortcuts();
+  const singleKeysLabel = useId();
+  const singleKeysHint = useId();
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -110,6 +115,14 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
           </div>
         </div>
 
+        <div data-single-key-shortcuts="" className="flex items-center justify-between gap-4 border-b border-hairline/30 px-5 py-2.5">
+          <div className="min-w-0">
+            <div id={singleKeysLabel} className="text-[13px] text-ink">{t("shortcuts.singleKey")}</div>
+            <div id={singleKeysHint} className="text-[12px] text-ink-secondary">{t("shortcuts.singleKey.hint")}</div>
+          </div>
+          <Switch checked={singleKeys} aria-labelledby={singleKeysLabel} aria-describedby={singleKeysHint} onClick={() => setSingleKeyShortcuts(!singleKeys)} />
+        </div>
+
         <div className="flex-1 overflow-y-auto px-5 py-3 space-y-4">
           {groups.length === 0 ? (
             <div className="py-8 text-center text-[13px] text-ink-secondary">
@@ -132,7 +145,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
         </div>
 
         <div className="flex items-center justify-between border-t border-hairline/40 bg-card/30 px-5 py-2.5 text-[12px] text-ink-secondary">
-          <span>
+          <span className={singleKeys ? undefined : "invisible"}>
             {t("shortcuts.openHintBefore")} <kbd className="rounded bg-control px-1 py-0.5 font-mono text-[11px]">?</kbd> {t("shortcuts.openHintAfter")}
           </span>
           <button

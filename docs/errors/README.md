@@ -6,7 +6,8 @@ When the Seira server refuses or fails a request, its reply carries a code such 
 `errorCode` field, next to the message. The code stays the same in every language and in every release, so you can
 search for it, quote it in a bug report, or look it up here. `seira explain SEI-AUTH-111` prints the same
 explanation without a server. `seira doctor --host` and `seira doctor --data` print the code of each check that fails
-or warns.
+or warns. When a chat's turn fails because of its engine or AI provider, the failed turn shows a code such as
+`SEI-ENG-305` after its sentence.
 
 ## Reading a code
 
@@ -27,7 +28,7 @@ or warns.
 | [AUTH](auth.md) | Sign-in, pairing codes, email codes, passkeys and sessions | 29 |
 | [NET](net.md) | Reaching the server: address, tunnel, proxy, domain, TLS and requests | 3 |
 | [INST](inst.md) | Installing and updating engines and other programs | 25 |
-| [ENG](eng.md) | Engines and AI providers: models, accounts, keys and limits | 22 |
+| [ENG](eng.md) | Engines and AI providers: models, accounts, keys and limits | 39 |
 | [BOT](bot.md) | Bots, departments, bot defaults, presets and setup | 45 |
 | [CHAT](chat.md) | Chats, rooms, turns, questions, approvals, routines and the inbox | 36 |
 | [TOOL](tool.md) | MCP servers, connectors, the browser and computer use | 11 |
@@ -52,3 +53,6 @@ can fix it, then take the next free number in that area and class. A code never 
 given to another key: when a key is removed, move its code to `RETIRED_ERROR_CODES` with the text it had. Then run
 `pnpm gen:error-docs`. A doctor check that can fail or warn has its code in `ERROR_CODE_BY_CHECK`, under the same
 rules.
+
+An engine or provider failure that ends a turn has no `serverError.*` key. Its code is in `ERROR_CODE_BY_FAILURE`,
+keyed by `engine.<kind>` or `provider.<code>`, and the chat shows it after the failed turn's sentence.

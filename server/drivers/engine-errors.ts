@@ -1,7 +1,9 @@
 // Plain words for an engine's failure, shared by every driver: an account out of credits, a usage or rate limit, an
 // overloaded or failing service, or any other HTTP refusal names the provider and keeps its own short reason. Each
 // sentence keeps the words classifyError (retry.ts) reads, so retries, account switching and health codes are unchanged.
+import { ERROR_CODE_BY_FAILURE, type ErrorCode } from "../../shared/error-codes.ts";
 import type { ServerText } from "../../shared/server-text.ts";
+import type { ProviderErrorCode } from "../contracts.ts";
 import { chatNotice, noticeFailure } from "../chat-notices.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { hostTimeZone } from "../turn-clock.ts";
@@ -27,6 +29,10 @@ const CONTEXT_OVERFLOW = /\bprompt is too long\b|\bautomatic compaction failed\b
 export const contextOverflow = (text: string): boolean => CONTEXT_OVERFLOW.test(text);
 
 export type EngineFailureKind = "credits" | "usage_limit" | "rate_limit" | "overloaded" | "server" | "tool_schema" | "tool_count" | "model_no_route" | "history_rejected" | "refused";
+
+/** The code a failed turn shows after its sentence, so a person can look it up (docs/errors/eng.md). */
+export const engineFailureCode = (kind: EngineFailureKind): ErrorCode => ERROR_CODE_BY_FAILURE[`engine.${kind}`].code;
+export const providerErrorCode = (code: ProviderErrorCode): ErrorCode => ERROR_CODE_BY_FAILURE[`provider.${code}`].code;
 
 /** A provider refusing for want of credit or payment, in its own words (402 is read from the status). */
 const OUT_OF_CREDITS = /\bpayment required\b|\binsufficient (?:account )?(?:funds|balance|credits?)\b|\b(?:credit|account) balance is too low\b|\bout of credits?\b|\bno credits? (?:left|remaining)\b|\bused all (?:available |of (?:your|its) )?credits\b/i;
@@ -114,14 +120,23 @@ export function engineFailureMessage(
   return engineFailure(provider, text, options)?.message ?? null;
 }
 
+export interface EngineFailure {
+  message: string;
+  text?: ServerText;
+  errorCode?: ErrorCode;
+}
+
 export function engineFailure(
   provider: string,
   text: string,
   { kind, status, resetsAt, timeZone }: { kind?: EngineFailureKind | null; status?: number | null; resetsAt?: number; timeZone?: string } = {},
-): { message: string; text?: ServerText } | null {
+): EngineFailure | null {
   const http = status === undefined ? httpStatusOf(text) : status;
   const what = kind ?? engineFailureKind(text, http);
-  if (!what) return null;
+  return what ? { ...failureWords(provider, text, what, http, resetsAt, timeZone), errorCode: engineFailureCode(what) } : null;
+}
+
+function failureWords(provider: string, text: string, what: EngineFailureKind, http: number | null, resetsAt?: number, timeZone?: string): EngineFailure {
   const reason = providerReason(text);
   const says = reason ? `${provider} says: "${reason}"` : null;
   const detail = (...parts: Array<string | null>) => parts.some(Boolean) ? ` (${parts.filter(Boolean).join("; ")})` : "";
@@ -185,9 +200,7 @@ function isErrorBody(body: string): boolean {
   }
 }
 
-export interface ErrorReplyFailure {
-  message: string;
-  text?: ServerText;
+export interface ErrorReplyFailure extends EngineFailure {
   stopReason: "quota" | "auth_required" | "rpc_error";
   setup?: true;
   limit?: "engine";
@@ -217,7 +230,7 @@ export function plainFailureMessage(provider: string, text: string): string {
   return plainFailure(provider, text).message;
 }
 
-export function plainFailure(provider: string, text: string): { message: string; text?: ServerText } {
+export function plainFailure(provider: string, text: string): EngineFailure {
   const kind = engineFailureKind(text);
   return kind === "credits" || kind === "tool_schema" || kind === "tool_count" ? engineFailure(provider, text, { kind })! : { message: text };
 }

@@ -97,7 +97,7 @@ function jsonStore(store) {
  *   lend?(projects: string[], place: any): Promise<unknown>,
  *   phone?: { paired(): boolean, start(): Promise<void> },
  *   openHome?(place: any): void,
- *   openLocal?(): void,
+ *   openLocal?(): unknown,
  *   lastInput?(): number,
  *   version?: string,
  *   onChange?(): void,
@@ -295,8 +295,16 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
       journal.write(null);
       choice.write(null);
       onChange();
-      openLocal?.();
+      await openLocal?.();
     },
+    /** This computer was chosen while its copy is stopped: opening it would only send the window back to the server, so the
+     * person is asked to bring the bots back instead. `confirm`: main's own dialog. */
+    async askBringBack(confirm) {
+      const words = { message: t("native.home.bringBackTitle"), detail: t("native.home.bringBackBody", { name: chosen()?.name ?? "" }), buttons: [t("native.home.bringBackConfirm"), t("native.common.cancel")] };
+      if (canBringBack() && await confirm(words)) await this.bringBack();
+    },
+    /** Whether a page may offer that: this computer's own (`origin` null) or the home server's, never another server's. */
+    offersBringBack: (origin) => canBringBack() && (origin === null || origin === chosen()?.origin),
     close() { if (retry) clearTimeout(retry); retry = null; home.close(); },
     journal: () => journal.read(),
     /** The person's choice, as kept. */
