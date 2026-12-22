@@ -27,13 +27,13 @@ describe("a group's models", () => {
     const result = plan([
       task("review", [{ provider: "claude", model: "opus", effort: "high" }], { job: "review", after: ["api", "form"] }),
       writer("api", [{ provider: "codex", model: "gpt" }]),
-      writer("form", [{ provider: "deepseek", model: "ds-chat", variant: "thinking" }], { approvalMode: "ask" }),
+      writer("form", [{ provider: "deepseek", model: "ds-chat", variant: "thinking" }], { approvalMode: "full" }),
       task("notes", [{ provider: "endpoint", model: "llama" }]),
     ]);
     expect(result.ok && result.tasks.map(({ id, access, approvalMode, selection, skipped }) => ({ id, access, approvalMode, selection, skipped }))).toEqual([
       { id: "review", access: "read", approvalMode: "ask", selection: { instanceId: "claude", model: "opus", effort: "high" }, skipped: [] },
       { id: "api", access: "write", approvalMode: "full", selection: { instanceId: "codex", model: "gpt" }, skipped: [] },
-      { id: "form", access: "write", approvalMode: "ask", selection: { instanceId: "deepseek", model: "ds-chat", variant: "thinking" }, skipped: [] },
+      { id: "form", access: "write", approvalMode: "full", selection: { instanceId: "deepseek", model: "ds-chat", variant: "thinking" }, skipped: [] },
       { id: "notes", access: "none", approvalMode: "ask", selection: { instanceId: "endpoint", model: "llama" }, skipped: [] },
     ]);
   });
@@ -95,6 +95,7 @@ describe("what the person allows", () => {
   it("refuses a proposal that names an unapproved provider, whatever else it offers", () => {
     const models = [{ provider: "codex", model: "gpt" }, { provider: "claude", model: "opus" }];
     expect(reasons(plan([writer("a", models)], { models: [{ instanceId: "codex" }] }))).toEqual(["not_approved"]);
+    expect(reasons(plan([writer("a", [{ provider: "claude", model: "unlisted" }, models[0]])], { models: [{ instanceId: "codex" }] }))).toEqual(["not_approved"]);
   });
 
   it("never plans a task on a provider or model that the policy refuses", () => {
@@ -113,6 +114,17 @@ describe("what the person allows", () => {
 });
 
 describe("what a provider can hold a task to", () => {
+  it("lets a writer run below Full access only on an engine that asks at that level", () => {
+    const pi = engine("pi", "piAgent", ["m"]), antigravity = engine("antigravity", "antigravityAgent", ["m"]), unknown = engine("unknown", "newKind", ["m"]);
+    const list = [pi, antigravity, unknown, codex];
+    const authority = { models: list.map(({ instanceId }) => ({ instanceId })) };
+    const asked = [writer("a", [{ provider: "pi", model: "m" }]), writer("b", [{ provider: "antigravity", model: "m" }])];
+    for (const approvalMode of ["ask", "auto"] as const) expect(reasons(plan(asked, { ...authority, approvalMode }, list))).toEqual(["level_unsupported", "level_unsupported"]);
+    expect(plan(asked, authority, list).ok).toBe(true);
+    expect(reasons(plan([writer("a", [{ provider: "unknown", model: "m" }])], authority, list))).toEqual(["access_unsupported"]);
+    expect(plan([writer("a", [{ provider: "codex", model: "gpt" }])], { ...authority, approvalMode: "ask" }, list).ok).toBe(true);
+  });
+
   it("gives a task that must not write only to an engine that runs without a shell", () => {
     expect(reasons(plan([
       task("a", [{ provider: "deepseek", model: "ds-chat" }]), task("b", [{ provider: "codex", model: "gpt" }], { access: "read" }),

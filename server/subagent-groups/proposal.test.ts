@@ -26,7 +26,9 @@ describe("a proposed group", () => {
   });
 
   it("refuses names that would show as something else in the preview", () => {
-    for (const title of ["two\nlines", "a\u202egnp.exe", " "]) expect(problems(task("a", { title }))).toMatchObject([{ code: "invalid", path: "tasks.0.title" }]);
+    for (const title of ["two\nlines", "a\u202egnp.exe", " ", "a\u2028b", "a\u2029b", "\u200b", "\u3164", "\u200d", "\u2800"]) expect(problems(task("a", { title }))).toMatchObject([{ code: "invalid", path: "tasks.0.title" }]);
+    expect(problems(task("a", { title: "Fix it \u{1f469}\u200d\u{1f527} \u2764\ufe0f" }))).toEqual([]);
+    expect(problems(task("a", { models: [{ model: "x", variant: "\u202eabc" }] }))).toMatchObject([{ code: "invalid" }]);
   });
 
   it("gives each job its own file access and refuses more", () => {
@@ -68,13 +70,13 @@ describe("write scopes", () => {
   });
 
   it("compares names as a case-insensitive disk does", () => {
-    for (const [one, other] of [["Src/API", "src/api/x.ts"], ["caf\u00e9", "cafe\u0301"], ["stra\u00dfe", "STRASSE"], ["src/", "src"]]) {
+    for (const [one, other] of [["Src/API", "src/api/x.ts"], ["caf\u00e9", "cafe\u0301"], ["stra\u00dfe", "STRASSE"], ["stra\u00dfe", "STRA\u1e9eE"], ["strasse", "STRA\u1e9eE"], ["src/", "src"]]) {
       expect(problems(writer("a", [one!]), writer("b", [other!]))).toMatchObject([{ code: "overlapping_writes" }]);
     }
   });
 
   it("refuses a path that leaves the workspace, is a pattern, or that an OS reads as another", () => {
-    for (const path of ["/etc", "../x", "a/../b", "a//b", "./a", "~1/x", "C:/x", "a\\b", "src/*", ".git/hooks", "sub/.GIT", "GIT~1", ".git.", ".git ", "a:b", ".g\u200cit", "\uff0e\uff0e/x", "/"]) {
+    for (const path of ["/etc", "../x", "a/../b", "a//b", "./a", "~1/x", "C:/x", "a\\b", "src/*", ".git/hooks", "sub/.GIT", "GIT~1", ".git.", ".git ", "a:b", ".g\u200cit", ".g\u034fit", ".git\ufe0f", "src\u3164", "a\ud800", "x\u2028y", "NUL", "aux/x", "con.txt", "COM\u00b9", "\uff0e\uff0e/x", "/"]) {
       expect(problems(writer("a", [path])), path).toEqual([{ code: "invalid_write_path", taskId: "a", path }]);
     }
   });

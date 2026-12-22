@@ -1,5 +1,6 @@
 import { levelWithin, supportsApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import type { ModelSelection, ProviderAdapter, ProviderInstance } from "../contracts.ts";
+import { ENGINE_KINDS } from "../runtime/capabilities.ts";
 import { signedOut, type SelectableInstance } from "../default-model-selection.ts";
 import type { ThreadModelContext } from "../thread-model.ts";
 import { supportsWorkspaceFiles } from "../workspace.ts";
@@ -60,11 +61,12 @@ function modelsNamed(engine: SubagentEngine, name: string): string[] {
   return [...new Set(options.filter((option) => sameName(option.label, name)).map((option) => option.id))];
 }
 
-function find(choice: ModelChoice, engines: readonly SubagentEngine[]): Match | RefusedChoice {
+function find(choice: ModelChoice, engines: readonly SubagentEngine[], grants: readonly ModelGrant[]): Match | RefusedChoice {
   const named = choice.provider;
   const exact = engines.filter((engine) => engine.instanceId === named);
   const providers = named === undefined ? engines : exact.length ? exact : engines.filter((engine) => sameName(engine.displayName, named));
   if (!providers.length) return { choice, reason: "unknown_provider" };
+  if (named !== undefined && providers.length === 1 && !grants.some(({ instanceId }) => instanceId === providers[0]!.instanceId)) return { choice, reason: "not_approved" };
   const matches = providers.flatMap((engine) => modelsNamed(engine, choice.model).map((model) => ({ engine, model })));
   // Two accounts under one name stay ambiguous even when only one lists the model: which one was meant is not known.
   if (named !== undefined && providers.length > 1) {
@@ -83,11 +85,19 @@ const granted = (selection: ModelSelection, grants: readonly ModelGrant[]) => gr
 /** Engines whose turn without a shell still reads the files in its own folder: Codex refuses every file tool there. */
 const READS_FILES_WITHOUT_SHELL: ReadonlySet<string> = new Set(["claudeAgent"]);
 
-/** Security invariant: only a turn without a shell, held to its own folder, can be kept from changing the person's files. */
+/** Security invariant: only a turn without a shell, held to its own folder, can be kept from changing the person's files.
+ * Claude still asks to write in that folder, so whoever runs the task gives it a disposable one and refuses the request. */
 function canHold(engine: SubagentEngine, access: SubagentAccess): boolean {
-  if (access === "write") return supportsWorkspaceFiles(engine.driverKind);
+  if (access === "write") return ENGINE_KINDS.includes(engine.driverKind) && supportsWorkspaceFiles(engine.driverKind);
   return engine.guestTurns === "confined" && (access === "none" || READS_FILES_WITHOUT_SHELL.has(engine.driverKind));
 }
+
+/** Engines that hold a writer to every level they offer. Others run their own shell, or read outside the folder, without
+ * asking at Ask (Pi, the ACP agents), or run at Full access only (Antigravity). */
+const HOLDS_LEVELS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+
+const canRunAt = (engine: SubagentEngine, access: SubagentAccess, level: ApprovalMode) =>
+  supportsApprovalMode(engine.driverKind, level) && (access !== "write" || level === "full" || HOLDS_LEVELS.has(engine.driverKind));
 
 function choiceProblem(match: Match, selection: ModelSelection, access: SubagentAccess, level: ApprovalMode, authority: GroupAuthority): Pick<RefusedChoice, "reason" | "detail"> | null {
   const { engine } = match;
@@ -104,7 +114,7 @@ function choiceProblem(match: Match, selection: ModelSelection, access: Subagent
   if (selection.variant !== undefined && (!engine.capabilities?.modelVariants ||
     (option?.variants?.length && !option.variants.some((variant) => variant.id === selection.variant)))) return { reason: "variant_unsupported" };
   if (!canHold(engine, access)) return { reason: "access_unsupported" };
-  if (!supportsApprovalMode(engine.driverKind, level)) return { reason: "level_unsupported" };
+  if (!canRunAt(engine, access, level)) return { reason: "level_unsupported" };
   return null;
 }
 
@@ -114,7 +124,7 @@ const NEVER_SKIPPED: ReadonlySet<ChoiceProblem> = new Set(["ambiguous", "not_app
 function chooseModel(task: SubagentTask, level: ApprovalMode, engines: readonly SubagentEngine[], authority: GroupAuthority):
   { selection: ModelSelection; skipped: RefusedChoice[] } | { refused: RefusedChoice[] } {
   const read = task.models.map((choice): { refused: RefusedChoice } | { selection: ModelSelection } => {
-    const match = find(choice, engines);
+    const match = find(choice, engines, authority.models);
     if ("reason" in match) return { refused: match };
     const selection: ModelSelection = {
       instanceId: match.engine.instanceId, model: match.model,

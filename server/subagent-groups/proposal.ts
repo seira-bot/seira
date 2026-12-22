@@ -20,17 +20,19 @@ export type SubagentJob = keyof typeof SUBAGENT_JOBS;
 
 const JOBS = ["research", "review", "write"] as const satisfies readonly SubagentJob[];
 
-const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
-/** Security invariant: a person approves the group by these names, so none may reorder or break the line it is shown on. */
-const shownText = (max: number) => z.string().trim().min(1).max(max)
-  .refine((text) => !/\p{Cc}/u.test(text) && !BIDI_CONTROLS.test(text), "must be one line of plain text");
+/** Line breaks, lone surrogates, and characters that show as nothing or turn the text around. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+/** Security invariant: a person approves the group by these names, so none may reorder, break or leave empty the line it is
+ * shown on. The joiner and the variation selector that emoji use are kept. */
+const isShownText = (text: string) => !UNSEEN.test(text.replace(/\u200d|\ufe0f/g, "")) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(text);
+const shownText = (max: number) => z.string().trim().max(max).refine(isShownText, "must be one line of plain text");
 
 const modelChoiceSchema = z.object({
-  /** An instance id or a provider's shown name. Without it, exactly one provider must offer the model. */
+  /** An instance id, or else a provider's shown name. Without it, exactly one provider must offer the model. */
   provider: shownText(200).optional(),
   model: shownText(500),
   effort: z.enum(EFFORT_LEVELS).optional(),
-  variant: z.string().refine(isModelVariant, "invalid model variant").optional(),
+  variant: z.string().refine((variant) => isModelVariant(variant) && isShownText(variant), "invalid model variant").optional(),
 }).strict().refine((choice) => choice.variant === undefined || choice.effort === undefined,
   "choose either a model variant or an effort level");
 export type ModelChoice = z.infer<typeof modelChoiceSchema>;
@@ -72,15 +74,15 @@ export type ProposalProblem =
 
 /** The path's segments as every file system Seira runs on would compare them, or null for a path that is not a plain
  * name inside the workspace. Security invariant: a name that an OS resolves to another one is refused, never compared:
- * Windows drops a trailing dot or space, reads "a:b" as a stream and "GIT~1" as a short name, and macOS HFS+ ignores
- * format characters. `.git` is refused because Git runs programs named in it. */
+ * Windows drops a trailing dot or space, reads "a:b" as a stream, "GIT~1" as a short name and "NUL.txt" as a device, macOS
+ * HFS+ and ext4 with casefold ignore unseen characters, and Node writes every lone surrogate as U+FFFD. `.git` is refused because Git runs programs named in it. */
 function writeSegments(path: string): string[] | null {
   if (path === ".") return [];
   const segments = path.replace(/\/$/, "").split("/");
-  const plain = segments.every((segment) => segment !== "" && !/[\\:*?"<>|]|~\d|[. ]$|^\s|\p{Cc}|\p{Cf}/u.test(segment));
+  const plain = segments.every((segment) => segment !== "" && !/[\\:*?"<>|]|~\d|[. ]$|^\s/.test(segment) && !UNSEEN.test(segment));
   if (!plain) return null;
-  const folded = segments.map((segment) => segment.normalize("NFKC").toUpperCase().normalize("NFKC"));
-  return folded.includes(".GIT") || folded.some((segment) => /[\\/:]|^\.{1,2}$/.test(segment)) ? null : folded;
+  const folded = segments.map((segment) => segment.normalize("NFKC").toLowerCase().toUpperCase().normalize("NFKC"));
+  return folded.includes(".GIT") || folded.some((segment) => /[\\/:]|^\.{1,2}$|^(CON|PRN|AUX|NUL|COM\d|LPT\d)(\.|$)/.test(segment)) ? null : folded;
 }
 
 const contains = (outer: readonly string[], inner: readonly string[]) => outer.every((segment, index) => inner[index] === segment);
