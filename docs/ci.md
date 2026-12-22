@@ -278,9 +278,10 @@ there is no tag. With the input `save` set, it keeps each image as a workflow
 artifact for 7 days. `server-image.yml` sets `save` on `main` only.
 
 The `publish` job loads the two images and pushes each one to the tag
-`build-amd64` or `build-arm64`. It reads each pushed image back from the
-registry and checks its platform, version label, and commit. Then it joins the
-two digests under the final tags with `docker buildx imagetools create`.
+`build-amd64` or `build-arm64`. A push that `ghcr.io` refuses gets three more
+tries. The job then reads each pushed image back from the registry and checks
+its platform, version label, and commit. Then it joins the two digests under
+the final tags with `docker buildx imagetools create`.
 Approve the run within 7 days, or the artifacts expire and the job fails. Then
 start a new run.
 

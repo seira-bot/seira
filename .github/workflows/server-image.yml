@@ -139,6 +139,15 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # ghcr.io sometimes refuses a push once ("unknown blob"). A second push sends only what is missing.
+          push() {
+            for pause in 10 30 60; do
+              if docker push "$@"; then return 0; fi
+              echo "The push failed. The next try is in $pause seconds." >&2
+              sleep "$pause"
+            done
+            docker push "$@"
+          }
           image="ghcr.io/${REPOSITORY,,}"
           # A multi-platform tag names each platform's image by its digest, and
           # an image has a registry digest only after a push. So each platform
@@ -148,7 +157,7 @@ jobs:
           revisions=()
           for arch in amd64 arm64; do
             docker tag "seira-server:$arch" "$image:build-$arch"
-            docker push -q "$image:build-$arch"
+            push -q "$image:build-$arch"
             ref="$image@$(docker buildx imagetools inspect "$image:build-$arch" --format '{{json .Manifest}}' | jq -r .digest)"
             config=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}' | jq -c --arg p "linux/$arch" 'if has("architecture") then . else .[$p] end')
             [ "$(jq -r .architecture <<<"$config")" = "$arch" ] || { echo "build-$arch is not an $arch image."; exit 1; }
@@ -173,10 +182,19 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # ghcr.io sometimes refuses a push once ("unknown blob"). A second push sends only what is missing.
+          push() {
+            for pause in 10 30 60; do
+              if docker push "$@"; then return 0; fi
+              echo "The push failed. The next try is in $pause seconds." >&2
+              sleep "$pause"
+            done
+            docker push "$@"
+          }
           image="ghcr.io/${REPOSITORY,,}"
           image="$image-cloud-home"
           docker tag seira-cloud-home:amd64 "$image:build-amd64"
-          docker push -q "$image:build-amd64"
+          push -q "$image:build-amd64"
           ref="$image@$(docker buildx imagetools inspect "$image:build-amd64" --format '{{json .Manifest}}' | jq -r .digest)"
           config=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}' | jq -c 'if has("architecture") then . else .["linux/amd64"] end')
           [ "$(jq -r .architecture <<<"$config")" = amd64 ] || { echo "The cloud-home image is not an amd64 image."; exit 1; }
@@ -209,8 +227,17 @@ jobs:
           # The loaded image must come from the commit that the gate checked, before anything goes to the registry.
           loaded=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' seira-connector:amd64)
           [ "$loaded" = "$CHECKED_SHA" ] || { echo "The loaded image was built from $loaded, but the release gate checked $CHECKED_SHA."; exit 1; }
+          # ghcr.io sometimes refuses a push once ("unknown blob"). A second push sends only what is missing.
+          push() {
+            for pause in 10 30 60; do
+              if docker push "$@"; then return 0; fi
+              echo "The push failed. The next try is in $pause seconds." >&2
+              sleep "$pause"
+            done
+            docker push "$@"
+          }
           docker tag seira-connector:amd64 "$build"
-          pushed=$(docker push "$build" 2>&1 | tee /dev/stderr)
+          pushed=$(push "$build" 2>&1 | tee /dev/stderr)
           digest=$(grep -Eo 'digest: sha256:[0-9a-f]{64}' <<<"$pushed" | tail -1 | cut -d' ' -f2)
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "The push gave no digest."; exit 1; }
           ref="$image@$digest"

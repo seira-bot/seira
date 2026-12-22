@@ -1564,6 +1564,23 @@ describe("Server image smoke workflow", () => {
     expect(check).toBeLessThan(run.indexOf("docker push"));
   });
 
+  it.skipIf(process.platform === "win32")("tries each registry push again, and fails the job when no try works", () => {
+    const steps = stepsOf(image.jobs.publish!).filter((step) => step.run?.includes("docker push"));
+    expect(steps.map((step) => step.name)).toEqual(["Publish both platforms under one tag", "Publish the cloud-home image", "Publish the connector image"]);
+    for (const { name, run } of steps) {
+      const push = /^push\(\) \{\n[\s\S]*?^\}\n/m.exec(run!)![0];
+      expect(run!.replace(push, ""), name).not.toContain("docker push");
+      const tries = (failures: number) => spawnSync("bash", ["-c", `set -euo pipefail
+n=0
+sleep() { :; }
+docker() { n=$((n + 1)); [ "$n" -gt ${failures} ] || { echo "unknown blob" >&2; return 1; }; echo "pushed $* at try $n"; }
+${push}push -q image`], { encoding: "utf8" });
+      expect(tries(0).stdout, name).toBe("pushed push -q image at try 1\n");
+      expect(tries(3).stdout, name).toBe("pushed push -q image at try 4\n");
+      expect(tries(4).status, name).not.toBe(0);
+    }
+  });
+
   it("keeps the single connector manifest when it adds the release tags", () => {
     const run = stepsOf(image.jobs.publish!).find((each) => each.name === "Publish the connector image")!.run;
     expect(run).toContain('docker buildx imagetools create --prefer-index=false "${targets[@]}" "$ref"');
