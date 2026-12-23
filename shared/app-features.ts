@@ -691,7 +691,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "board",
     name: "Board",
-    place: "Board in the sidebar, above Automations",
+    place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
     does: "Bot work in To do, Working, Needs you and Done, by column or bot. Coming up lists routines running now or in the next 24 hours. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop, finish or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
     releaseNotes: ["board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],

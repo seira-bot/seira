@@ -115,6 +115,13 @@ afterEach(() => {
 });
 
 describe("the Board page", () => {
+  it("leaves one way back on a phone, the app's round button to the home", async () => {
+    await mount();
+    const back = $("main > header button")!;
+    expect(back.getAttribute("aria-label")).toBe("Back");
+    expect(back.className).toContain("max-md:hidden");
+  });
+
   it("shows four columns with a heading and no count", async () => {
     await mount(); await settle();
     expect([...document.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["To do", "Working", "Needs you", "Done"]);
