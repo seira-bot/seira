@@ -18,7 +18,8 @@ import type { Refusal } from "../documents/ops.ts";
 export type { Refusal };
 
 export type SheetApplyResult =
-  | { ok: true; tabs: SheetTab[]; cells: number; shape: number; addedTabs: string[] }
+  /** `pruned`: the newest seq of a cleared cell dropped by this write, else 0. */
+  | { ok: true; tabs: SheetTab[]; cells: number; shape: number; addedTabs: string[]; pruned: number }
   | { ok: false; refused: Refusal[] };
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -295,10 +296,18 @@ export function applySheetOps(
   });
 
   if (refused.length) return { ok: false, refused };
+  let pruned = 0;
+  const markers: Array<[SheetTab, string, number]> = [];
   for (const tab of tabs) {
-    for (const [address, cell] of Object.entries(tab.cells)) if (cell.v === "" && cell.seq < (context.keepClearedSince ?? 0)) delete tab.cells[address];
+    for (const [address, cell] of Object.entries(tab.cells)) if (cell.v === "") markers.push([tab, address, cell.seq]);
   }
+  markers.sort((a, b) => b[2] - a[2]);
+  markers.forEach(([tab, address, at], index) => {
+    if (index < L.cleared && at >= (context.keepClearedSince ?? 0)) return;
+    delete tab.cells[address];
+    pruned = Math.max(pruned, at);
+  });
   const filled = tabs.reduce((total, tab) => total + filledCount(tab), 0);
   if (filled > L.cells) return { ok: false, refused: [{ index: -1, code: "too_big", message: `A sheet holds at most ${L.cells} filled cells.` }] };
-  return { ok: true, tabs, cells, shape, addedTabs };
+  return { ok: true, tabs, cells, shape, addedTabs, pruned };
 }

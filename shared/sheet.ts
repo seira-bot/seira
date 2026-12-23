@@ -23,6 +23,8 @@ export const SHEET_LIMITS = {
   opsPerWrite: 200,
   /** Cells one write may fill or clear. */
   cellsPerWrite: 20_000,
+  /** Cleared cells one sheet keeps, newest first, so a write from before the clear is refused. */
+  cleared: 20_000,
   /** Filled cells one read shows. */
   readCells: 1_500,
   /** Sheets in one conversation. */

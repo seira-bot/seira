@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS sheets (
   updated_at INTEGER NOT NULL,
   title_seq INTEGER NOT NULL DEFAULT 0,
   title_by TEXT NOT NULL DEFAULT 'null',
-  writers TEXT NOT NULL DEFAULT '[]'
+  writers TEXT NOT NULL DEFAULT '[]',
+  cleared_floor INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS sheets_thread ON sheets(thread_id, created_at);
 CREATE INDEX IF NOT EXISTS sheets_updated ON sheets(updated_at);
@@ -50,6 +51,8 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
   db.exec("PRAGMA synchronous = NORMAL");
   db.exec("PRAGMA busy_timeout = 5000");
   db.exec(SCHEMA);
+  const sheetColumns = db.prepare("PRAGMA table_info(sheets)").all() as Array<{ name: string }>;
+  if (!sheetColumns.some((column) => column.name === "cleared_floor")) db.exec("ALTER TABLE sheets ADD COLUMN cleared_floor INTEGER NOT NULL DEFAULT 0");
   const columns = "id, thread_id, title, seq, tab_count, creator, created_at, updated_at";
   const q = {
     get: db.prepare("SELECT * FROM sheets WHERE id = ?"),
@@ -57,7 +60,7 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
     count: db.prepare("SELECT COUNT(*) AS n FROM sheets WHERE thread_id = ?"),
     recent: db.prepare(`SELECT ${columns} FROM sheets ORDER BY updated_at DESC, id LIMIT ?`),
     insert: db.prepare("INSERT INTO sheets (id, thread_id, title, seq, next_t, tab_count, tabs, creator, created_at, updated_at) VALUES (?, ?, ?, 0, 2, 1, ?, ?, ?, ?)"),
-    update: db.prepare("UPDATE sheets SET title = ?, title_seq = ?, title_by = ?, seq = ?, next_t = ?, tab_count = ?, tabs = ?, writers = ?, updated_at = ? WHERE id = ? AND seq = ?"),
+    update: db.prepare("UPDATE sheets SET title = ?, title_seq = ?, title_by = ?, seq = ?, next_t = ?, tab_count = ?, tabs = ?, writers = ?, cleared_floor = ?, updated_at = ? WHERE id = ? AND seq = ?"),
     remove: db.prepare("DELETE FROM sheets WHERE id = ?"),
     dropThread: db.prepare("DELETE FROM sheets WHERE thread_id = ?"),
   };
@@ -114,6 +117,11 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
         // Security: a base above the sheet's own change would make every cell look already read.
         const base = input.base ?? -1;
         if (base > current) return refuse({ index: -1, code: "bad_seq", message: `seq ${base} is newer than the sheet (${current}). Read it again.` });
+        // Security: a cleared cell newer than this base may have been dropped, so nothing would show the write missed it.
+        const floor = row.cleared_floor as number;
+        if (input.base !== null && input.base < floor) {
+          return refuse({ index: -1, code: "bad_seq", message: `seq ${input.base} is older than this sheet still tracks (${floor}). Read it again.` });
+        }
         const author = input.author;
         const writers = JSON.parse(row.writers as string) as Writer[];
         const renamed = input.title === undefined ? null : title(input.title);
@@ -122,7 +130,7 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
           return refuse({ index: -1, code: "sheet_changed", message: "Someone else renamed this sheet after your last read. Read it again." });
         }
         let nextT = row.next_t as number;
-        // A cleared cell is kept as long as the writers log reaches back to it; past that a write's base is too old to check.
+        // A cleared cell is kept while the writers log reaches back to it, and while it is among the newest L.cleared.
         const keepClearedSince = writers.length >= WRITERS_KEPT ? writers[0]![0] : 0;
         const applied = applySheetOps(JSON.parse(row.tabs as string) as SheetTab[], input.ops, { author, seq, base, current, newTabId: () => `t${(nextT++).toString(36)}`, keepClearedSince });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
@@ -131,7 +139,7 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
         const titleChanged = renamed !== null && renamed !== row.title;
         q.update.run(
           titleChanged ? renamed : (row.title as string), titleChanged ? seq : (row.title_seq as number), titleChanged ? JSON.stringify(author) : (row.title_by as string),
-          seq, nextT, applied.tabs.length, tabs, JSON.stringify([...writers, [seq, author.kind, author.id]].slice(-WRITERS_KEPT)), now(), id, current,
+          seq, nextT, applied.tabs.length, tabs, JSON.stringify([...writers, [seq, author.kind, author.id]].slice(-WRITERS_KEPT)), Math.max(floor, applied.pruned), now(), id, current,
         );
         // What the writer has now seen: everything, unless someone else wrote after its base. Then it keeps its base, so
         // its next write is still checked against the change it never read.
