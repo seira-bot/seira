@@ -6,7 +6,7 @@ import { OPEN_GATE, withStartGate } from "./engine-starts.ts";
 function engine() {
   const ran: string[] = [];
   const listeners = new Set<(event: RuntimeEvent) => void>();
-  const running = { count: 0, held: false, stuck: false, ended: 0, go: () => {}, closing: Promise.resolve(), turnId: "u", late: false, disposals: 0, stops: 0 };
+  const running = { count: 0, held: false, stuck: false, ended: 0, go: () => {}, fail: () => {}, closing: Promise.resolve(), turnId: "u", late: false, disposals: 0, stops: 0 };
   const counted = () => {
     running.count += 1;
     let open = true;
@@ -15,7 +15,7 @@ function engine() {
   let voiceEvent: (event: EngineLiveVoiceEvent) => void = () => {};
   const instance = withStartGate({
     adapter: {
-      sendTurn: async ({ text }: { text: string }) => { if (text === "fails") throw new Error("no engine"); if (text === "waits") await new Promise<void>((go) => { running.go = go; }); ran.push(`turn ${text}`); return { turnId: running.turnId }; },
+      sendTurn: async ({ text }: { text: string }) => { if (text === "fails") throw new Error("no engine"); if (text === "waits") await new Promise<void>((go, fail) => { running.go = go; running.fail = () => fail(new Error("no engine")); }); ran.push(`turn ${text}`); return { turnId: running.turnId }; },
       hasSession: () => running.late,
       stopAll: async () => { running.stops += 1; },
       onEvent: (listener: (event: RuntimeEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
@@ -28,8 +28,8 @@ function engine() {
     startLiveVoice: async (input: EngineLiveVoiceStart) => { voiceEvent = input.onEvent; ran.push("voice"); return { sdp: "answer", appendText() {}, appendSpeech() {}, stop: async () => {} }; },
   } as unknown as ProviderInstance, { enter: () => { if (running.held) throw new Error("held"); return counted(); }, already: () => counted(), held: () => running.held });
   const started = (threadId: string, turnId: string) => { for (const listener of listeners) listener({ type: "turn.started", threadId, turnId } as RuntimeEvent); };
-  const completed = async (threadId: string, turnId = "u") => {
-    for (const listener of listeners) listener({ type: "turn.completed", threadId, turnId, ok: true } as RuntimeEvent);
+  const completed = async (threadId: string, turnId: string | null = "u") => {
+    for (const listener of listeners) listener({ type: "turn.completed", threadId, ...(turnId === null ? {} : { turnId }), ok: true } as RuntimeEvent);
     await Promise.resolve();
   };
   const turn = (threadId: string, text = "hi") => instance.adapter.sendTurn({ threadId, text } as never);
@@ -158,6 +158,67 @@ describe("the check at an engine's start", () => {
     expect(running.count).toBe(1);
     await completed("t", "own");
     expect(running.count).toBe(0);
+  });
+
+  it("keeps counting a session's own turn when the start beside it fails, but not one that ended meanwhile", async () => {
+    const { running, started, completed, turn } = engine();
+    const starting = turn("t", "waits");
+    started("t", "own");
+    started("t", "short");
+    await completed("t", "short");
+    running.fail();
+    await expect(starting).rejects.toThrow("no engine");
+    expect(running.count).toBe(1);
+    await completed("t", "own");
+    expect(running.count).toBe(0);
+  });
+
+  it("ends that count once the engine is gone, when the engine was disposed before the start failed", async () => {
+    vi.useFakeTimers();
+    const { instance, running, started, turn } = engine();
+    const starting = turn("t", "waits");
+    started("t", "own");
+    await instance.dispose();
+    running.late = true;
+    running.fail();
+    await expect(starting).rejects.toThrow("no engine");
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(running.count).toBe(1);
+    running.late = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(running.count).toBe(0);
+  });
+
+  it("counts no session's own turn that ended before the start beside it returned", async () => {
+    const { running, started, completed, turn } = engine();
+    const starting = turn("t", "waits");
+    started("t", "own");
+    await completed("t", "own");
+    running.go();
+    await starting;
+    expect(running.count).toBe(1);
+    await completed("t");
+    expect(running.count).toBe(0);
+  });
+
+  it("ends every count of a thread whose engine reports an end without a turn", async () => {
+    const { running, started, completed, turn } = engine();
+    await turn("t");
+    started("t", "own");
+    await turn("other");
+    await completed("t", null);
+    expect(running.count).toBe(1);
+  });
+
+  it("does not stop a turn's engine because disposing failed before that turn began", async () => {
+    vi.useFakeTimers();
+    const { instance, running, turn } = engine();
+    running.stuck = true;
+    await expect(instance.dispose()).rejects.toThrow("still open");
+    running.stuck = false;
+    await turn("t");
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect([running.count, running.disposals]).toEqual([1, 1]);
   });
 
   it("stops a session that begins a turn by itself while this copy is held, and counts it until it ends", async () => {

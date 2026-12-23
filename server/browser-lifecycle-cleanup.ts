@@ -479,11 +479,20 @@ export class BrowserSweep {
   async closeAll(timeoutMs = 4_000): Promise<void> {
     clearInterval(this.#timer);
     this.#timer = undefined;
+    await this.#close(timeoutMs, () => true);
+  }
+
+  /** Closes every browser of this data dir that no turn holds, used or not. The passes go on. */
+  closeUnheld(timeoutMs = 4_000): Promise<void> {
+    return this.#close(timeoutMs, (session) => !this.#held(session));
+  }
+
+  async #close(timeoutMs: number, may: (session: string) => boolean): Promise<void> {
     const binaryPath = this.#engine();
     const owned = binaryPath ? await this.#owned(binaryPath, timeoutMs).catch(() => null) : null;
-    await Promise.all((owned ?? []).map(async (session) => {
+    await Promise.all((owned ?? []).filter(may).map(async (session) => {
       if (!await closeBrowserSession(binaryPath!, browserRuntimeEnv({ AGENT_BROWSER_SESSION: session }), timeoutMs)) {
-        console.warn(`browser ${session}: could not close its browser at shutdown`);
+        console.warn(`browser ${session}: could not close its browser`);
       }
     }));
   }

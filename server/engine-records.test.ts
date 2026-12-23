@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ENGINE_RUNS_DIR, ENGINE_TAG_ENV, earlierEnginesGone, engineProcesses, engineRunTag, leftBehind, markEngineRunClean, resetEngineRecordsForTest, startEngineRecords, stopEarlierEngines, type Listed } from "./engine-records.ts";
+import { ENGINE_RUNS_DIR, ENGINE_TAG_ENV, earlierEnginesGone, engineProcesses, engineRunTag, leftBehind, markEngineRunClean, mayStillRun, resetEngineRecordsForTest, startEngineRecords, stopEarlierEngines, type Listed } from "./engine-records.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -138,6 +138,54 @@ describe.skipIf(!posix)("engines an earlier server of this data folder left", ()
     expect(earlierEnginesGone()).toBe(false);
   });
 
+  /** A run folder of an earlier server, with the records given. */
+  function runFolder(dir: string, tag: string, server: object, records: Record<string, unknown> = {}): string {
+    const run = join(dir, ENGINE_RUNS_DIR, tag);
+    mkdirSync(run, { recursive: true });
+    writeFileSync(join(run, "server.json"), JSON.stringify(server));
+    for (const [name, record] of Object.entries(records)) writeFileSync(join(run, name), JSON.stringify(record));
+    return run;
+  }
+
+  it("isn't sure while the server of an earlier run still runs, or may", async () => {
+    for (const known of [true, false]) {
+      const dir = dataDir(), server = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+      started.push(server);
+      const run = runFolder(dir, "a".repeat(32), { pid: server.pid, start: known ? startOf(server.pid!) : null });
+      await sweep(dir);
+      expect([earlierEnginesGone(), existsSync(run)], known ? "alive" : "unknown").toEqual([false, true]);
+      resetEngineRecordsForTest();
+    }
+  });
+
+  it("isn't sure while one of several runs isn't proven gone, wherever it stands in the list", async () => {
+    const tags = ["a", "b", "c"].map((letter) => letter.repeat(32));
+    for (const unsure of tags) {
+      const dir = dataDir();
+      for (const tag of tags) runFolder(dir, tag, DEAD_SERVER, tag === unsure ? { "123.json": {} } : {});
+      await sweep(dir);
+      expect([earlierEnginesGone(), readdirSync(join(dir, ENGINE_RUNS_DIR)).filter((name) => tags.includes(name))], unsure[0]).toEqual([false, [unsure]]);
+      resetEngineRecordsForTest();
+    }
+  });
+
+  it.each([["names no process", { start: "1" }], ["has no start", { pid: 999_999_998 }]])("isn't sure about a record that %s", async (_what, record) => {
+    const dir = dataDir();
+    const run = runFolder(dir, "a".repeat(32), DEAD_SERVER, { "123.json": record });
+    await sweep(dir);
+    expect([earlierEnginesGone(), existsSync(run)]).toEqual([false, true]);
+  });
+
+  it("says so when an earlier engine does not stop, and keeps its record", async () => {
+    const dir = dataDir(), log: string[] = [];
+    const left = await leftover(dir, "a".repeat(32), DEAD_SERVER);
+    const kill = process.kill.bind(process);
+    const spy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => signal === 0 ? kill(pid, signal) : true);
+    try { await startEngineRecords(dir, (line) => log.push(line), null); } finally { spy.mockRestore(); }
+    expect([running(left.engine), earlierEnginesGone(), existsSync(left.run)]).toEqual([true, false, true]);
+    expect(log.join("\n")).toContain("did not stop");
+  });
+
   it("counts what this server started, a child that outlived its engine included", async () => {
     await sweep(dataDir());
     expect(engineProcesses()).toBe(0);
@@ -212,17 +260,35 @@ describe.skipIf(!posix)("a daemon an engine started in a session of its own", ()
     resetEngineRecordsForTest();
   };
 
+  it("counts as running, on this server and after a crash or a clean stop, until it ends", async () => {
+    const dir = dataDir();
+    const first = await serverWithEngine(dir);
+    expect(await killCliTree(first.engine, 1_000)).toBe(true);
+    expect(running(first.daemon)).toBe(true);
+    expect(engineProcesses(), "on this server").toBe(1);
+    serverDied(first.run);
+    await sweep(dir);
+    expect(earlierEnginesGone(), "after a crash").toBe(false);
+    expect(running(first.daemon)).toBe(true);
+    expect(existsSync(first.run)).toBe(true);
+    process.kill(first.daemon, "SIGKILL");
+    await vi.waitFor(() => expect(running(first.daemon)).toBe(false));
+    expect(await stopEarlierEngines()).toBe(true);
+    expect(existsSync(first.run)).toBe(false);
+  });
+
   it("survives a clean restart: the server stopped its engine itself and the next start sweeps nothing", async () => {
     const dir = dataDir();
     const first = await serverWithEngine(dir);
     // As dispose does at shutdown: the engine's whole group, not what left it.
     expect(await killCliTree(first.engine, 1_000)).toBe(true);
     expect(running(first.child)).toBe(false);
-    expect(markEngineRunClean()).toBe(true);
+    expect(markEngineRunClean(), "the daemon still runs").toBe(false);
     serverDied(first.run);
     await sweep(dir);
     expect(running(first.daemon)).toBe(true);
-    expect(existsSync(first.run)).toBe(false);
+    expect(earlierEnginesGone()).toBe(false);
+    expect(existsSync(first.run)).toBe(true);
   });
 
   it("is not marked clean while an engine of the run still runs", async () => {
@@ -240,7 +306,56 @@ describe.skipIf(!posix)("a daemon an engine started in a session of its own", ()
     expect(running(first.engine.pid!)).toBe(false);
     expect(running(first.child)).toBe(false);
     expect(running(first.daemon)).toBe(true);
-    expect(existsSync(first.run)).toBe(false);
+    expect(earlierEnginesGone()).toBe(false);
+    expect(existsSync(first.run)).toBe(true);
+  });
+});
+
+describe.skipIf(!posix)("a job in a process group of its own that outlives its engine", () => {
+  async function outlived(dir: string, prefix = "") {
+    await sweep(dir);
+    const engine = spawnCli("/bin/bash", ["-c", `set -m; ${prefix} "${process.execPath}" -e "setTimeout(() => {}, 60000)" & echo $!`], { stdio: ["pipe", "pipe", "pipe"] });
+    started.push(engine);
+    let said = "";
+    engine.stdout.on("data", (chunk) => { said += chunk; });
+    await vi.waitFor(() => { expect(said.trim()).toMatch(/^\d+$/); expect(engine.exitCode).toBe(0); });
+    const job = Number(said.trim()), run = join(dir, ENGINE_RUNS_DIR, engineRunTag()!);
+    strays.push(job);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    return { engine, job, run };
+  }
+  const crash = (run: string) => {
+    const server = JSON.parse(readFileSync(join(run, "server.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(run, "server.json"), JSON.stringify({ ...server, pid: 999_999_999 }));
+    resetEngineRecordsForTest();
+  };
+
+  it("keeps the engine's record, so the next start stops the job before it says that nothing runs", async () => {
+    const dir = dataDir();
+    const { engine, job, run } = await outlived(dir);
+    if (process.platform === "linux") expect(readdirSync(run)).toContain(`${engine.pid}.json`);
+    crash(run);
+    await sweep(dir);
+    expect(earlierEnginesGone()).toBe(!running(job));
+    if (process.platform === "linux") expect(running(job)).toBe(false);
+  });
+
+  it.skipIf(process.platform !== "linux")("is found by its session even without the tag, and left alone", async () => {
+    const dir = dataDir();
+    const { job, run } = await outlived(dir, "env -i");
+    crash(run);
+    await sweep(dir);
+    expect([running(job), earlierEnginesGone(), existsSync(run)]).toEqual([true, false, true]);
+  });
+
+  it("isn't stopped after a clean stop either, and the run isn't marked clean while it runs", async () => {
+    const dir = dataDir();
+    const { job, run } = await outlived(dir);
+    expect(markEngineRunClean()).toBe(false);
+    expect(existsSync(join(run, "clean"))).toBe(false);
+    crash(run);
+    await sweep(dir);
+    expect([running(job), earlierEnginesGone()]).toEqual([true, false]);
   });
 });
 
@@ -273,5 +388,19 @@ describe("what of an earlier run is still running", () => {
   it("never takes what started after this server, nor what carries this server's own tag", () => {
     expect(leftBehind([row(10, { start: at(40) }), row(11, { pgid: 10, sid: 10, start: at(41) })], tag, new Map([[10, { start: at(40), at: null }]]), self)).toEqual([]);
     expect(leftBehind([row(11, { pgid: 10, sid: 10, env: env(self.tag) })], tag, leaders, self)).toEqual([]);
+  });
+
+  it("may still run: what carries the tag anywhere, and anything in a leader's group or session, but no ended process", () => {
+    const other = { pgid: 99, sid: 99, env: null };
+    const left = (...table: Listed[]) => mayStillRun(table, tag, leaders, { pid: 1_000 });
+    expect(left(row(10, { ...other })), "the leader").toEqual([10]);
+    expect(left(row(11, { ...other, pgid: 10 })), "its group").toEqual([11]);
+    expect(left(row(12, { ...other, sid: 10 })), "its session").toEqual([12]);
+    expect(left(row(13, { ...other, env: env() })), "the tag").toEqual([13]);
+    expect(left(row(14, { ...other, env: new Map([[ENGINE_TAG_ENV, tag], ["AGENT_BROWSER_DAEMON", "1"]]) })), "a daemon").toEqual([14]);
+    expect(left(row(15, other), row(16, { ...other, env: env("c".repeat(32)) }), row(17, { zombie: true }), row(1_000), row(1))).toEqual([]);
+    expect(left(row(10, { ...other, start: at(3) }), row(11, { ...other, pgid: 10, sid: 10 })), "another process has the leader's number").toEqual([]);
+    if (process.platform === "linux") expect(mayStillRun([row(10, other)], tag, new Map([[10, { start: null, at: 1 }]]), { pid: 1_000 }), "a leader whose start isn't known").toEqual([10]);
+    expect(mayStillRun([row(13)], null, leaders, { pid: 1_000 }), "no tag to look for").toEqual([]);
   });
 });

@@ -338,6 +338,19 @@ describe("closing this data dir's browsers nothing uses", () => {
     expect(closeIdle).toHaveBeenCalledTimes(4);
   });
 
+  it("closes every browser that no turn holds between two passes, and the passes go on", async () => {
+    vi.useFakeTimers();
+    home(["bot-a", "bot-b", "someone-elses"]);
+    const { value, closeIdle, closed } = sweep({ live: ["bot-a", "bot-b"], held: ["bot-b"] });
+    value.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await value.closeUnheld(1_000);
+    expect(closed()).toEqual(["/engine/agent-browser bot-a"]);
+    const before = closeIdle.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(closeIdle.mock.calls.length).toBeGreaterThan(before);
+  });
+
   it("stops a browser of this data dir whose engine was killed, at boot and while daemons run, and no one else's", async () => {
     const orphan = (session: string): { session: string; tree: BrowserProcessTree } => ({ session, tree: { daemon: 42, members: new Map([[42, "t"]]), groups: [42] } });
     home([]);

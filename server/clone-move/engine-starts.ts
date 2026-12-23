@@ -39,7 +39,8 @@ export function withStartGate(instance: ProviderInstance, gate: StartGate): Prov
     try { return await work(); } finally { end(); }
   };
   const startedByItself = (threadId: string, id: string) => {
-    track(threadId, gate.already(), id);
+    const turn = track(threadId, gate.already(), id);
+    if (disposal) void endLate(threadId, turn);
     if (gate.held()) void Promise.resolve().then(() => adapter.stopAll()).catch((error: unknown) => console.warn(`clone move: could not stop an engine's own turn (${(error as Error).message})`));
   };
   const sawStart = (threadId: string, id: string) => {
@@ -91,7 +92,11 @@ export function withStartGate(instance: ProviderInstance, gate: StartGate): Prov
       let end: () => void;
       try { end = gate.enter(); } catch (error) { return Promise.reject(error); }
       const turn = track(input.threadId, end);
-      const cancel = () => drop(input.threadId, turn);
+      // Which of the turns seen meanwhile were this start's own is not known, so each without an end stays counted.
+      const cancel = () => {
+        drop(input.threadId, turn);
+        for (const id of turn.startedEarly) if (!turn.endedEarly.has(id)) sawStart(input.threadId, id);
+      };
       try {
         const sent = adapter.sendTurn(input);
         void sent.then(({ turnId }) => began(input.threadId, turn, turnId), cancel);

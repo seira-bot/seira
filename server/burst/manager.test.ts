@@ -15,7 +15,7 @@ function harness(input: { limits?: BurstLimits; hasRoom?: () => boolean; held?: 
   const delivered: string[] = [];
   const posted: BurstChild[][] = [];
   const drawn: BurstCardData[] = [];
-  let thread = 0, limits = input.limits ?? { parallel: 3, maxTasks: 50, smallPlan: false }, mergeBusy = false, room = input.hasRoom ?? (() => true);
+  let thread = 0, limits = input.limits ?? { parallel: 3, maxTasks: 50, smallPlan: false }, mergeBusy = false, mergeError: Error | null = null, room = input.hasRoom ?? (() => true);
   let postParts = (parts: BurstChild[]) => { posted.push(parts); return "parts as they came"; };
   const deps: BurstManagerDeps = {
     store,
@@ -25,7 +25,7 @@ function harness(input: { limits?: BurstLimits; hasRoom?: () => boolean; held?: 
     openThread: () => `thread-${++thread}`,
     startChild: async (burst, child, text, done) => { started.push({ burst, child, text, done }); },
     stopChild: (_burst, child) => { stopped.push(child.threadId!); },
-    startMerge: async (burst, text, done) => { if (mergeBusy) return false; merges.push({ burst, text: text(), done }); return true; },
+    startMerge: async (burst, text, done) => { if (mergeError) throw mergeError; if (mergeBusy) return false; merges.push({ burst, text: text(), done }); return true; },
     draw: (burst, card) => { drawn.push(card); return burst.cardMessageId ?? "card-1"; },
     postParts: (_burst, parts) => postParts(parts),
     deliver: (_burst, text) => { delivered.push(text); },
@@ -35,7 +35,7 @@ function harness(input: { limits?: BurstLimits; hasRoom?: () => boolean; held?: 
   const manager = createBurstManager(deps);
   return {
     store, manager, started, stopped, merges, delivered, posted, drawn,
-    setLimits(next: BurstLimits) { limits = next; }, setRoom(next: () => boolean) { room = next; }, setMergeBusy(next: boolean) { mergeBusy = next; }, setPostParts(next: typeof postParts) { postParts = next; },
+    setLimits(next: BurstLimits) { limits = next; }, setRoom(next: () => boolean) { room = next; }, setMergeBusy(next: boolean) { mergeBusy = next; }, setMergeError(next: Error | null) { mergeError = next; }, setPostParts(next: typeof postParts) { postParts = next; },
     propose(items: readonly string[]) {
       const proposal = manager.propose({ botId: "bot", threadId: "parent", task: "Research companies", instructions: "Find founders and funding.", items, model: { instanceId: "i", model: "fast-1" }, modelName: "fast-1" });
       if ("refused" in proposal) throw new Error(proposal.refused);
@@ -130,6 +130,22 @@ describe("a burst on a server that may run no work", () => {
     held = false;
     manager.recover();
     await vi.waitFor(() => expect(merges).toHaveLength(2));
+  });
+
+  it("keeps a merge that this server refused to start, and posts no parts instead", async () => {
+    let held = false;
+    const { manager, started, merges, posted, store, propose, setMergeError } = fresh({ held: () => held });
+    const { burstId } = propose(items(2));
+    manager.run(burstId);
+    setMergeError(new Error("This copy isn't in use."));
+    for (const part of started) part.done(ok("done"));
+    held = true;
+    await vi.waitFor(() => expect(manager.working()).toBe(false));
+    expect([store.get(burstId)?.phase, posted.length]).toEqual(["merging", 0]);
+    held = false;
+    setMergeError(null);
+    manager.recover();
+    await vi.waitFor(() => expect(merges).toHaveLength(1));
   });
 });
 

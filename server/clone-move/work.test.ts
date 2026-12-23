@@ -10,7 +10,7 @@ import { createFinisher } from "./finish.ts";
 import { createServerWork, type WorkKind } from "./work.ts";
 
 const folders: string[] = [];
-afterEach(() => { for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); });
 const quiet: WorkKind = { name: "quiet", running: () => false };
 
 describe("what runs on this server", () => {
@@ -60,6 +60,38 @@ describe("what runs on this server", () => {
     expect(await work.rest()).toBe(true);
     expect([work.busy(), cut]).toEqual([false, 0]);
   });
+
+  it("cuts off no turn that begins while it closes idle sessions", async () => {
+    vi.useFakeTimers();
+    let working = false, stops = 0;
+    const work = createServerWork({ kinds: [
+      { name: "turns", running: () => working },
+      { name: "sessions", running: () => true, stop: () => { stops += 1; }, rests: true },
+    ] });
+    let said: boolean | undefined;
+    void work.rest().then((rested) => { said = rested; });
+    await vi.advanceTimersByTimeAsync(500);
+    expect([said, stops]).toEqual([undefined, 1]);
+    working = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([said, stops]).toEqual([false, 1]);
+  });
+
+  it("closes sessions again that stay open, while there is no work", async () => {
+    vi.useFakeTimers();
+    let stops = 0;
+    const work = createServerWork({ kinds: [{ name: "sessions", running: () => stops < 2, stop: () => { stops += 1; }, rests: true }] });
+    const rested = work.rest();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect([await rested, stops]).toEqual([true, 2]);
+  });
+
+  it("closes sessions in a drain even when none is seen to run", async () => {
+    let stops = 0;
+    const { drain } = createServerWork({ kinds: [{ name: "sessions", running: () => false, stop: () => { stops += 1; }, rests: true }] });
+    await drain.stop();
+    expect(stops).toBe(1);
+  });
 });
 
 function automations(on: Record<string, boolean>, { stuck = false } = {}) {
@@ -79,7 +111,7 @@ describe("the automations of a source", () => {
   it("lists what is on, of every kind, and fails when one kind can't be told", () => {
     const { from } = automations({ "routine:a": true, "routine:b": false, "call:c": true, "webhook:d": true, "app-event:e": true, "app-event:f": false, "wait:g": true });
     expect(enabledAutomations(from)).toEqual(["routine:a", "call:c", "webhook:d", "app-event:e", "wait:g"]);
-    expect(() => enabledAutomations({ ...from, calls: () => null })).toThrow("not read yet");
+    for (const list of ["routines", "calls", "webhooks", "appEvents", "waits"]) expect(() => enabledAutomations({ ...from, [list]: () => null }), list).toThrow("not read yet");
   });
 
   it("leaves on only what was on at the freeze", async () => {

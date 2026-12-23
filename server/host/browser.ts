@@ -316,6 +316,8 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       chromeEngine.start({ inUse: browserEngine() === "chrome", prepare: builtInBrowserEnabled(cfg) });
       return browserSweep;
     },
+    /** Closes the browsers that stay open between turns. A later turn opens its own again, and the timers go on. */
+    closeOpen: () => Promise.all([agentBrowserRuntime.closeAll(), chromeEngine.service.closeAll(), agentBrowserSweep.closeUnheld()]),
     closeAll: () => {
       clearInterval(gateTimer);
       doors?.close();

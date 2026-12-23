@@ -39,16 +39,16 @@ export function createServerWork({ kinds, settleMs = SETTLE_MAX_MS, log = consol
   };
   const stopAll = (of: readonly WorkKind[]) => Promise.all(of.map(stopKind));
 
-  /** Stops `of` until `left` finds nothing or the time is over. A start that was on its way can come up after the first stop. */
-  async function settle(of: readonly WorkKind[], left: () => WorkKind[], mayStop: (kind: WorkKind) => boolean = () => true): Promise<WorkKind[]> {
+  /** Stops `of` until `left` finds nothing, the time is over or `leave` says so. A start that was on its way can come up
+   * after the first stop. */
+  async function settle(of: readonly WorkKind[], left: () => WorkKind[], leave: (still: WorkKind[]) => boolean = () => false): Promise<WorkKind[]> {
     const until = Date.now() + settleMs;
     await stopAll(of);
     let stoppedAt = Date.now();
     for (let still = left(); ; still = left()) {
-      if (!still.length || Date.now() >= until) return still;
-      await look();
-      if (Date.now() - stoppedAt < STOP_AGAIN_MS) continue;
-      await stopAll(still.filter(mayStop));
+      if (!still.length || Date.now() >= until || leave(still)) return still;
+      if (Date.now() - stoppedAt < STOP_AGAIN_MS) { await look(); continue; }
+      await stopAll(still);
       stoppedAt = Date.now();
     }
   }
@@ -56,12 +56,12 @@ export function createServerWork({ kinds, settleMs = SETTLE_MAX_MS, log = consol
   return {
     /** Whether anything runs or waits to start, for a freeze or a stage: it answers at once, and yes when it can't tell. */
     busy: () => underWay().length > 0,
-    /** Closes what stays open between two pieces of work (an idle engine session), so that `busy` can answer no. False,
-     * with nothing closed, while there is work. */
+    /** Closes what stays open between two pieces of work (an idle engine session), so that `busy` can answer no. False
+     * while there is work, or once some begins: nothing is closed after that. */
     async rest(): Promise<boolean> {
       const resting = kinds.filter((kind) => kind.rests);
       if (underWay(kinds.filter((kind) => !kind.rests)).length) return false;
-      return (await settle(resting, () => underWay(), (kind) => kind.rests === true)).length === 0;
+      return (await settle(resting, () => underWay(), (still) => still.some((kind) => !kind.rests))).length === 0;
     },
     drain: {
       async stop() {
