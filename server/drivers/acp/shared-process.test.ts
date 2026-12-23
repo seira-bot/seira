@@ -106,6 +106,14 @@ describe("ACP threads sharing one agent process", () => {
     expect(f.methods().filter((method) => method === "initialize")).toHaveLength(1);
   });
 
+  it("shares no process with a turn that its box holds to its folders", async () => {
+    const f = await fixture();
+    await f.run("thread-a");
+    await f.run("thread-b", { heldBox: { holds: () => true } });
+    await f.run("thread-c");
+    expect(f.spawned).toHaveLength(2);
+  });
+
   it("gives a thread with another spawn contract, and every thread of a driver that does not share, its own process", async () => {
     const f = await fixture();
     await f.run("thread-a");

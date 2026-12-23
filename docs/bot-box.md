@@ -35,7 +35,8 @@ read-write again. A chosen folder inside the data folder, or one that holds it, 
 
 With **Only chosen folders** on, `HOME` is an empty private folder (`tmpfs`). The box puts back from the real `HOME`:
 
-- the engines' sign-in folders, read-write (`LIMITED_HOME_SIGN_INS` in `server/bot-box/plan.ts`);
+- the engines' sign-in folders, read-write (`LIMITED_HOME_SIGN_INS` in `server/bot-box/plan.ts`); for a subagent group's
+  task that changes files, only those of its own engine (`ENGINE_SIGN_INS`);
 - program installs such as `.npm-global`, `.nvm`, `.bun` and `.cargo`, and the version folders of the Claude Code and
   Cursor installers, read-only (`LIMITED_HOME_PROGRAMS`);
 - the git settings, read-only (`LIMITED_HOME_GIT`);

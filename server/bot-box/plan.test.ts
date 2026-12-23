@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { engineInstallRoots } from "../engine-roots.ts";
-import { BOX_MUTATIONS, CPU_LIST_FILES, argvPaths, bwrapArgs, planBox, runnableInBox, signInPrograms, taskWorkspaceIds, under, visibleInBox, type BoxAudience, type BoxPlan, type BoxMutation, type BoxRequest, type BoxSetup } from "./plan.ts";
+import { BOX_MUTATIONS, CPU_LIST_FILES, argvPaths, bwrapArgs, makeSignInProgramFolders, planBox, runnableInBox, signInPrograms, taskWorkspaceIds, under, visibleInBox, type BoxAudience, type BoxPlan, type BoxMutation, type BoxRequest, type BoxSetup } from "./plan.ts";
 
 const home = "/data";
 const dataDir = "/data/.seira";
@@ -38,6 +38,26 @@ describe("explicit read-only grants", () => {
     const args = bwrapArgs(plan);
     expect(args).toContain("--ro-bind-try");
     expect(args.slice(args.indexOf(skills) - 1, args.indexOf(skills) + 2)).toEqual(["--ro-bind-try", skills, skills]);
+  });
+});
+
+linuxBox("a box for one engine only", () => {
+  it("has that engine's sign-in, in HOME or where the environment names it, and no other's", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "seira-one-engine-")));
+    try {
+      const home = join(root, "home"), work = join(root, "work");
+      for (const dir of [work, ...[".claude", ".codex", ".grok", ".config/opencode", ".local/share/opencode"].map((name) => join(home, name))]) mkdirSync(dir, { recursive: true });
+      makeSignInProgramFolders(home, join(home, ".seira"));
+      const env = { HOME: home, CODEX_HOME: "/srv/codex", GROK_HOME: "/srv/grok", XDG_CONFIG_HOME: "/srv/config", XDG_DATA_HOME: "/srv/share", XDG_CACHE_HOME: "/srv/cache" };
+      const writable = (onlyEngine?: string) => planBox({ dataDir: join(home, ".seira"), home, codeRoots: [], engineRoots: [], bridges: [] },
+        { command: "engine", args: [], cwd: work, env, folders: { limited: true, grants: [] }, ...(onlyEngine === undefined ? {} : { onlyEngine }) }).writable.filter((path) => path !== work).sort();
+      const inHome = (...names: string[]) => names.map((name) => join(home, name));
+      expect(writable("claudeAgent")).toEqual(inHome(".claude"));
+      expect(writable("codex")).toEqual([...inHome(".codex"), "/srv/codex"].sort());
+      expect(writable("opencodeGo")).toEqual([...inHome(".config/opencode", ".local/share/opencode"), "/srv/config", "/srv/share"].sort());
+      for (const other of ["customAcp", "", "constructor"]) expect(writable(other)).toEqual([]);
+      expect(writable()).toEqual([...inHome(".claude", ".codex", ".config/opencode", ".grok", ".local/share/opencode"), "/srv/cache", "/srv/codex", "/srv/config", "/srv/grok", "/srv/share"].sort());
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
 

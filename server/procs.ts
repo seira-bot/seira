@@ -283,12 +283,12 @@ function dropBox(boxed: WrappedSpawn): void {
 
 /** The box for this spawn, or null when it runs as is. A spawn in an engine home has that home in place of HOME. */
 export function boxedSpawn(resolved: ResolvedSpawn, opts: CliSpawnOptions, owner: CliOwner, homed: HomedSpawn | null = null): WrappedSpawn | null {
-  if (opts.box === false || (owner !== "bot" && !opts.box)) return null;
+  const held = currentTurn()?.held;
+  if (!held && (opts.box === false || (owner !== "bot" && !opts.box))) return null;
   const request = typeof opts.box === "object" ? opts.box : {};
   const home = homed ? { home: homed.home, shared: homed.shared } : {};
-  const held = currentTurn()?.held;
   const boxed = botBox.wrap({ command: resolved.command, args: resolved.args, cwd: typeof opts.cwd === "string" ? opts.cwd : undefined, env: opts.env ?? process.env,
-    ...(held ? {} : spawnConversation()), ...request, ...home, ...(held ? { folders: held.folders } : {}) });
+    ...(held ? {} : spawnConversation()), ...request, ...home, ...(held ? { folders: held.folders, onlyEngine: currentTurn()?.engine ?? "" } : {}) });
   if (!boxed && request.required) throw Object.assign(new Error("This account runs only in the bots' protected box, which is off here."), { code: "EACCES" });
   if (held && !(boxed && opts.cwd === held.cwd && held.holds(boxed.plan))) {
     if (boxed) dropBox(boxed);

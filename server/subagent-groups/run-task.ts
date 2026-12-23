@@ -5,7 +5,7 @@ import { autoVerdict } from "../auto-approve.ts";
 import type { ProviderAdapter, ProviderInstance, RuntimeEvent, SendTurnInput } from "../contracts.ts";
 import { startProblem, type GroupAuthority, type PlannedTask, type StartProblem, type SubagentEngine } from "./plan.ts";
 import { removeNativeLogs } from "../drivers/native.ts";
-import { safetyFloorClears } from "../safety-floor-gate.ts";
+import { safetyFloorClears, safetyFloorOn } from "../safety-floor-gate.ts";
 import type { GroupRunner, TaskRun, TaskRunResult } from "./scheduler.ts";
 import { WorkspaceRefusal, type GroupWorkspaces, type OpenWorkspace } from "./workspaces.ts";
 
@@ -67,8 +67,14 @@ function promptFor({ task, prerequisites }: TaskRun): string {
 
 /** Security invariant: a request is allowed only when the level that the person approved for the task allows it without them.
  * A saved "always allow" is for the person's own chats. */
-const allows = (event: Extract<RuntimeEvent, { type: "request.opened" }>, level: ApprovalMode) => event.requestType === "permission" && !event.approvalScope
-  && autoVerdict(level, event.tool, { requiresExplicitApproval: event.requiresExplicitApproval }).approve !== null && safetyFloorClears(event.commandLine ?? event.command?.command);
+function allows(event: Extract<RuntimeEvent, { type: "request.opened" }>, level: ApprovalMode): boolean {
+  if (event.requestType !== "permission" || event.approvalScope) return false;
+  if (autoVerdict(level, event.tool, { requiresExplicitApproval: event.requiresExplicitApproval }).approve === null) return false;
+  const line = event.commandLine ?? event.command?.command;
+  // The floor calls a request without a command clear, which a shell's is not.
+  if (!line?.trim() && safetyFloorOn() && /^(?:shell|bash|exec|execute)$/i.test(event.tool)) return false;
+  return safetyFloorClears(line);
+}
 
 /** Follows one thread's turn to its end. */
 function follow(adapter: ProviderAdapter, threadId: string, level: ApprovalMode): { ended: Promise<TaskRunResult>; close(): void } {

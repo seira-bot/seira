@@ -240,8 +240,9 @@ export interface SendTurnInput {
   cwd?: string;
   /** Folders this bot may use beyond its working folder; `limited` means the bot may use nothing else. Absent means no folder setting. */
   folders?: TurnFolders;
-  /** Security invariant: every engine process of this turn runs in a bot box that has `folders` and nothing else of the bot,
-   * its conversation or its team, and it starts only when `holds` accepts that box. Where no box runs, it does not start. */
+  /** Security invariant: every process that `spawnCli` starts for this turn runs in a bot box that has `folders`, the sign-in
+   * of its own engine and nothing else of the bot, its conversation or its team, and it starts only when `holds` accepts
+   * that box. Where no box runs, it does not start. A short read through `execCli`, such as a version, is no such process. */
   heldBox?: { holds(plan: BoxPlan): boolean };
   /** Engines with no working folder (the chat drivers): where an MCP result too big for the model is saved whole; a folder attach_file can deliver from. */
   toolResultFolder?: string;

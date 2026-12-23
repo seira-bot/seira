@@ -14,7 +14,7 @@ import { boxAudienceKey, brokerSocketPath, describeSpawnFailure, execCli, killCl
 import { cliToLaunch, cliVersionProbe } from "../cli-version-probe.ts";
 import { claudeAuthStatus } from "./claude-auth-status.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
-import { FOLDERS_HELD_BY_BOX, claudeFolderArgs, claudeFolderKey, claudeFolderLimitRefusal, claudeFolderPermissions } from "./claude-folder-access.ts";
+import { FOLDERS_HELD_BY_BOX } from "../folder-access.ts"; import { claudeFolderArgs, claudeFolderKey, claudeFolderLimitRefusal, claudeFolderPermissions } from "./claude-folder-access.ts";
 import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { claudeHookSettings } from "./claude-hooks.ts";
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired } from "./claude-auth-recovery.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
@@ -1334,7 +1334,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         cleanupUnownedLaunch();
         throw error;
       }
-      if (turn.guestConfined) warmContracts.delete(threadId);
+      if (turn.guestConfined || turn.heldBox) warmContracts.delete(threadId);
       else {
         warmContracts.set(threadId, {
           args: [...args], env: { ...env }, cwd, ...(accountHome ? { instanceHome: accountHome } : {}), system: launchSystem ?? null,

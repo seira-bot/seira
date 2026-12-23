@@ -14,11 +14,13 @@ import { detectBox } from "../bot-box/detect.ts";
 import type { BoxPlan } from "../bot-box/plan.ts";
 import { ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
-import { withTurnScope } from "../crash-guard.ts";
+import { runInTurn, withTurnScope } from "../crash-guard.ts";
 import { CustomAcpDriver } from "../drivers/acp/custom.ts";
+import { createOpenCodeDriver } from "../drivers/acp/opencode-go.ts";
 import { ClaudeDriver } from "../drivers/claude.ts";
 import { CodexDriver } from "../drivers/codex.ts";
 import { OpenAICompatDriver } from "../drivers/openai-compat.ts";
+import { boxedSpawn, type CliOwner, type CliSpawnOptions } from "../procs.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import type { PlannedTask } from "./plan.ts";
 import { subagentEngines } from "./plan.ts";
@@ -72,6 +74,12 @@ const engines: Array<[string, Engine]> = [
   }],
 ];
 
+const OPENCODE: [string, Engine] = ["OpenCode (ACP, with rules of its own)", {
+  driverKind: "opencodeGo", model: "opencode/big-pickle", level: "full", fake: "fake-acp-cli.ts", env: { FAKE_ACP_MODELS: "opencode/big-pickle" }, hang: {}, asks: {},
+  create: async (cli) => createOpenCodeDriver(async () => ({ default: "opencode/big-pickle", options: [{ id: "opencode/big-pickle", label: "Pickle" }] }))
+    .create({ instanceId: "one", displayName: "OpenCode", environment: { HOME: join(root, "home") }, enabled: true, config: { cli, fullAuto: false } }),
+}];
+
 const task = (engine: Engine, more: Partial<PlannedTask> = {}): PlannedTask => ({
   id: "write", title: "Write", instructions: "Change the API.", job: "write", access: "write", writes: ["api"], after: [],
   selection: { instanceId: "one", model: engine.model }, approvalMode: engine.level, skipped: [], ...more,
@@ -124,7 +132,7 @@ for (const [boxName, isReal] of Object.entries(boxes)) {
       expect(box).toBe("bwrap");
     });
 
-    it.each(engines)("keeps what %s wrote in its paths, once its process has stopped", async (_name, engine) => {
+    it.each([...engines, OPENCODE])("keeps what %s wrote in its paths, once its process has stopped", async (_name, engine) => {
       const instance = await start(engine, `echo $$ > api/pid; echo new > api/new.txt; echo "$0" > api/a.txt`);
       const { run, plans } = runner(engine, instance);
       expect(await run(task(engine))).toEqual({ ok: true, text: expect.any(String) });
@@ -194,15 +202,68 @@ for (const [boxName, isReal] of Object.entries(boxes)) {
       } finally { vi.unstubAllEnvs(); }
     }, 60_000);
 
-    it("starts no process that the box does not hold to the task's paths", async () => {
-      const [, engine] = engines[2]!;
-      const ran = join(root, "ran");
-      const instance = await start(engine, `echo x > api/x.txt; echo x > ${quoted(ran)}`);
+    it.each(engines)("starts no process of %s that the box does not hold to the task's paths", async (_name, engine) => {
+      const instance = await start(engine, `echo x >> ${quoted(join(folder, "ran"))}`);
       const { run } = runner(engine, instance, { workspaces: { ...workspaces, holds: () => false } });
       expect(await run(task(engine))).toMatchObject({ ok: false, outcome: "provider_error", text: expect.stringContaining("could not keep the task to the files") });
-      expect(existsSync(ran)).toBe(false);
+      expect(existsSync(join(folder, "ran"))).toBe(false);
+      expect(left()).toEqual([]);
       await nothingStored();
     }, 60_000);
+
+    it.each([
+      [engines[0]![1], { FAKE_CLAUDE_TRANSIENTS: "1" }, "FAKE_CLAUDE_STATE", "FAKE_CLAUDE_RETRY_SCALE"],
+      [engines[1]![1], { FAKE_CODEX_LAUNCH_CRASHES: "1" }, "FAKE_CODEX_STATE", "FAKE_CODEX_RETRY_SCALE"],
+    ] as const)("asks about the box again when an engine starts again ($driverKind)", async (engine, crash, state, scale) => {
+      vi.stubEnv(scale, "0.001");
+      try {
+        for (const second of [true, false]) {
+          const asked: boolean[] = [];
+          const instance = await start(engine, "echo x >> api/starts", { ...crash, [state]: "api/state" });
+          const holds: GroupWorkspaces["holds"] = (...args) => { asked.push(workspaces.holds(...args) && (second || asked.length === 0)); return asked.at(-1)!; };
+          const result = await runner(engine, instance, { workspaces: { ...workspaces, holds } }).run(task(engine));
+          expect(asked).toEqual([true, second]);
+          if (second) {
+            expect(result).toMatchObject({ ok: true });
+            expect(await stored("api/starts")).toBe("x\nx\n");
+          } else {
+            expect(result).toMatchObject({ ok: false, text: expect.stringContaining("could not keep the task to the files") });
+            await nothingStored();
+          }
+        }
+      } finally { vi.unstubAllEnvs(); }
+    }, 60_000);
+
+    it.skipIf(!isReal)("gives a writer the sign-in of its own engine only", async () => {
+      const home = join(root, "home"), claudeDir = join(home, ".claude");
+      const probe = `cat ${claudeDir}/login > api/seen || echo none > api/seen; echo x > ${claudeDir}/made`;
+      for (const [index, sees] of [[2, false], [0, true]] as const) {
+        const [, engine] = engines[index]!;
+        mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
+        writeFileSync(join(claudeDir, "login"), "synthetic-login");
+        vi.stubEnv("HOME", home);
+        try {
+          expect(await runner(engine, await start(engine, probe)).run(task(engine))).toMatchObject({ ok: true });
+        } finally { vi.unstubAllEnvs(); }
+        expect((await stored("api/seen")).trim()).toBe(sees ? "synthetic-login" : "none");
+        expect(existsSync(join(claudeDir, "made"))).toBe(sees);
+      }
+    }, 60_000);
+
+    it.skipIf(isReal)("starts nothing for a writer's turn outside the box, or in another folder", async () => {
+      const cwd = join(root, "held");
+      mkdirSync(cwd);
+      const folders = { limited: true, grants: [{ path: cwd, write: true }] };
+      const asked: BoxPlan[] = [];
+      const spawned = (options: CliSpawnOptions, owner: CliOwner) => runInTurn({ botId: "chief", threadId: "t", engine: "customAcp", held: { cwd, folders, holds: (plan) => { asked.push(plan); return true; } } },
+        () => boxedSpawn({ command: "/bin/true", args: [] }, { env: { PATH }, ...options }, owner));
+      for (const [options, owner] of [[{ cwd }, "bot"], [{ cwd, box: false }, "bot"], [{ cwd }, "seira"]] as const) spawned(options, owner)!.release();
+      expect(asked).toHaveLength(3);
+      for (const plan of asked) expect(plan.writable).toContain(cwd);
+      for (const other of [folder, undefined]) expect(() => spawned({ cwd: other }, "bot")).toThrow("could not keep the task to the files");
+      await botBox.stop();
+      for (const [options, owner] of [[{ cwd, box: false }, "bot"], [{ cwd }, "seira"]] as const) expect(() => spawned(options, owner)).toThrow("could not keep the task to the files");
+    });
 
     it("does not give a writer the bot's own folder, where its chat works", async () => {
       const [, engine] = engines[2]!;

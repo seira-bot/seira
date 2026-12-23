@@ -435,6 +435,20 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
         return null;
       };
+      let completed = false;
+      /** A launch that threw started no process of its own; `active` may still hold the one it was to replace. */
+      const launchFailed = async (error: unknown) => {
+        authBridge?.close();
+        if (completed) return;
+        completed = true;
+        const left = active.get(threadId);
+        if (left?.turnId === turnId) {
+          if (!(await left.stop())) unstopped.set(threadId, left.stop);
+          if (active.get(threadId) === left) active.delete(threadId);
+        } else if (!announced) emit({ ...base(threadId, turnId), type: "turn.started" });
+        emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) });
+        emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "spawn_error", cost: null });
+      };
       const launchAttempt = async (attempt: number): Promise<void> => {
         const env = childEnv();
         const launchedLogin = chatgptTurn ? storedCodexLogin(env) : null; if (ownLogin) keepChatsOutOfCodexHistory(env, instanceId);
@@ -684,7 +698,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         rpcPending.clear();
         const complete = () => {
           if (active.get(threadId)?.stop !== stop) return;
-          active.delete(threadId);
+          active.delete(threadId); completed = true;
           emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}) });
         };
         completeStoppedTurn = complete;
@@ -708,7 +722,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           return settle(false, failedStop);
         }
         await interruptibleDelay(Math.max(1, Math.round(delayMs * retryScale)), stopSignal.signal).promise;
-        if (!stopRequested) { try { turnConfigArgs = codexTurnConfigArgs(turn, childEnv()); } catch (error) { emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) }); return settle(false, "rpc_error"); } void launchAttempt(attempt).catch(() => authBridge?.close()); }
+        if (!stopRequested) { try { turnConfigArgs = codexTurnConfigArgs(turn, childEnv()); } catch (error) { emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) }); return settle(false, "rpc_error"); } void launchAttempt(attempt).catch(launchFailed); }
         else await settle(false, "interrupted");
       };
 
@@ -1437,7 +1451,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       }
     };
 
-    void launchAttempt(0).catch(() => authBridge?.close());
+    void launchAttempt(0).catch(launchFailed);
     return { turnId };
   };
 

@@ -141,3 +141,7 @@ export function resolveGrantsForTurn(access: EffectiveFolderAccess, opts: { data
   }
   return access.limited || grants.length > 0 ? { limited: access.limited, grants } : null;
 }
+
+/** What an engine is told of a turn that its box holds to its folders, all of which are in the working folder. Its deny
+ * rule for a read-only folder would also cover the folders in it that the turn may change. */
+export const FOLDERS_HELD_BY_BOX: TurnFolders = { limited: true, grants: [] };

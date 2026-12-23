@@ -12,6 +12,8 @@ import { engineInstallRoots } from "../../engine-roots.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { forgetToolCountLimits } from "../../tool-count-limit.ts";
+import * as procs from "../../procs.ts";
+import { createAcpDriver } from "./core.ts";
 import { GrokAgentDriver } from "./grok.ts";
 import { createOpenCodeDriver, resetOpenCodeModelCache } from "./opencode-go.ts";
 
@@ -121,6 +123,31 @@ describe("a model that takes a limited number of tools", () => {
     const next = await f.run("t-limit-2", { model: "opencode/beam-free", integrations: { custom } });
     expect(next.done).toMatchObject({ ok: true });
     expect(prompts(f.scratch)).toHaveLength(4);
+  });
+
+  it.each(["endSession", "interruptTurn"] as const)("starts no process when %s comes before the retry's launch", async (way) => {
+    let commands = 0, goOn!: () => void;
+    const held = new Promise<void>((resolve) => { goOn = resolve; });
+    const driver = createAcpDriver({
+      driverKind: "retryStopTest", displayName: "Retry Stop", models: { default: "m", options: [{ id: "m", label: "M" }] }, defaultCli: FAKE_CLI, nativeSource: "retry-stop.acp", loginNote: "never reached",
+      spawnArgs: () => [], pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true,
+      resolveCommand: async (_env, config) => { if (++commands === 2) await held; return { command: config.cli }; },
+    });
+    const f = await open(driver as unknown as ReturnType<typeof createOpenCodeDriver>, "retry-stop", (scratch) => ({ FAKE_ACP_TOOL_LIMIT: "30", FAKE_ACP_RPC_APPEND_FILE: join(scratch, "rpc.jsonl") }));
+    const { adapter } = fixtures.at(-1)!.instance;
+    const spawned = vi.spyOn(procs, "spawnCli");
+    const run = f.run("t-stop", { integrations: { custom: { big: toolsFile(f.scratch, "big", 40) } } });
+    await vi.waitFor(() => expect(commands).toBe(2), { timeout: 10_000 });
+    expect(adapter.hasSession("t-stop")).toBe(true);
+    if (way === "endSession") expect(await adapter.endSession!("t-stop")).toBe(false);
+    else await adapter.interruptTurn("t-stop");
+    goOn();
+    const { done, events } = await run;
+    expect(done).toMatchObject({ ok: true, stopReason: "cancelled" });
+    expect(events.filter((event) => event.type === "turn.completed" || event.type === "runtime.error")).toHaveLength(1);
+    expect(await adapter.endSession!("t-stop")).toBe(true);
+    expect(spawned).toHaveBeenCalledTimes(1);
+    expect(prompts(f.scratch).filter((method) => method === "session/prompt")).toHaveLength(1);
   });
 
   it("retries only once, then says in plain words what to turn off", async () => {

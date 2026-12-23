@@ -191,6 +191,38 @@ describe("running a task that changes files", () => {
     expect(order).toEqual(["freeze", "open", "discard"]);
   });
 
+  it("goes by the last answer about its box", async () => {
+    let first = true;
+    const { order, workspaces: spaces } = kept({ holds: () => { const holds = first; first = false; return holds; } });
+    const one = played((turn, say) => { turn.heldBox!.holds({} as never); inBox(answers("Written."))(turn, say); }, { endSession: async () => true });
+    expect(await runnerFor(one.adapter, { workspaces: spaces }, [writer]).run(taskRun(plan))).toMatchObject({ ok: false, text: expect.stringContaining("protected box") });
+    expect(order).not.toContain("collect");
+  });
+
+  it("answers requests at Full access, but never for control of the computer or for a command that the safety floor did not clear", async () => {
+    const asks: Array<[string, Partial<Extract<RuntimeEvent, { type: "request.opened" }>>, string]> = [
+      ["edit", { tool: "edit" }, "allow"],
+      ["read", { tool: "shell", commandLine: "ls" }, "allow"],
+      ["computer", { tool: "edit", approvalScope: "local-computer" }, "deny"],
+      ["line", { tool: "shell", commandLine: "rm -rf /" }, "deny"],
+      ["command", { tool: "terminal", command: { command: "rm -rf /", cwd: "/copy" } }, "deny"],
+      ["line-first", { tool: "shell", commandLine: "rm -rf /", command: { command: "ls", cwd: "/copy" } }, "deny"],
+      ["no-line", { tool: "shell" }, "deny"], ["blank", { tool: "Bash", commandLine: " " }, "deny"],
+    ];
+    const run = async () => {
+      const one = played(inBox((turn, say) => {
+        for (const [requestId, more] of asks) say({ type: "request.opened", requestId, requestType: "permission", summary: "", tool: "", ...more } as Said);
+        answers("Written.")(turn, say);
+      }), { endSession: async () => true });
+      expect(await runnerFor(one.adapter, { workspaces: kept().workspaces }, [writer]).run(taskRun(plan))).toMatchObject({ ok: true });
+      return one.answers;
+    };
+    vi.stubEnv("SEIRA_SAFETY_FLOOR", "1");
+    expect(await run()).toEqual(asks.map(([id, , answer]) => [id, answer]));
+    vi.stubEnv("SEIRA_SAFETY_FLOOR", "0");
+    expect(await run()).toEqual(asks.map(([id]) => [id, id === "computer" ? "deny" : "allow"]));
+  });
+
   it.each(["while its processes stop", "while it is collected"])("does not succeed when it is cancelled %s", async (when) => {
     const abort = new AbortController();
     const collect = vi.fn(async () => { abort.abort(); return { revision: "", changed: [] }; });

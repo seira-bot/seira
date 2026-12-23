@@ -88,6 +88,8 @@ export interface BoxRequest {
   /** The engine folder in the data folder that Seira chose for this process's provider instance. Security: a limited box has only this
    * one of the engines' homes there, so it must never be a value read from the environment alone. */
   instanceHome?: string;
+  /** Security: a limited box has the sign-in of this driver kind only, and none for a kind that ENGINE_SIGN_INS does not name. */
+  onlyEngine?: string;
   /** This process never starts outside a box, and `instanceHome` is its HOME, so every box has that folder (not with `home`). */
   required?: boolean;
   /** Files and folders of the server's HOME this box must not show: the sign-in of another account. */
@@ -188,6 +190,22 @@ const PRIVATE_INSIDE = ["/tmp", "/var/tmp", "/run", "/dev", "/proc"];
  * server/engine-homes/layout.ts). */
 export const LIMITED_HOME_SIGN_INS = [".claude", ".claude.json", ".codex", ".grok", ".kimi-code", ".dsh", ".factory",
   ".config/muse", ".config/opencode", ".local/share/opencode", ".gemini", ".pi/agent"] as const;
+
+/** Of LIMITED_HOME_SIGN_INS, and of the PATH_ENV_NAMES that can hold a sign-in, what each driver kind signs in with. */
+const ENGINE_SIGN_INS: Readonly<Record<string, { home: readonly string[]; env?: readonly string[] }>> = {
+  claudeAgent: { home: [".claude", ".claude.json"], env: ["CLAUDE_CONFIG_DIR"] },
+  codex: { home: [".codex"], env: ["CODEX_HOME"] },
+  grokAgent: { home: [".grok"], env: ["GROK_HOME"] },
+  kimiAgent: { home: [".kimi-code"] },
+  deepseekAgent: { home: [".dsh"] },
+  droidAgent: { home: [".factory"] },
+  museCode: { home: [".config/muse"], env: ["XDG_CONFIG_HOME"] },
+  opencodeGo: { home: [".config/opencode", ".local/share/opencode"], env: ["OPENCODE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] },
+  geminiAgent: { home: [".gemini"], env: ["GEMINI_HOME"] },
+  antigravityAgent: { home: [".gemini"], env: ["GEMINI_HOME"] },
+  piAgent: { home: [".pi/agent"] },
+  hermesAgent: { home: [], env: ["HERMES_HOME"] },
+};
 
 /** Program installs in HOME that a limited box has read-only. Whole roots, not their bin folders: npm's and nvm's bin
  * links point into the install by relative paths. */
@@ -383,6 +401,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
       return real;
     } catch { return null; }
   };
+  const own = request.onlyEngine === undefined ? null : Object.hasOwn(ENGINE_SIGN_INS, request.onlyEngine) ? ENGINE_SIGN_INS[request.onlyEngine]! : { home: [] };
   if (limited) {
     // A private empty HOME, with back only what an engine needs to run and sign in.
     mounts.push({ kind: "tmpfs", target: home });
@@ -394,6 +413,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
     }
     programs = signInPrograms(home, dataDir);
     for (const name of LIMITED_HOME_SIGN_INS) {
+      if (own && !own.home.includes(name)) continue;
       const real = entry(name);
       if (!real) continue;
       boundSignIns.push(join(home, name));
@@ -463,6 +483,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
   const grants = (request.folders?.grants ?? []).map((grant) => ({ path: resolve(grant.path), write: grant.write }))
     .filter((grant) => !under(grant.path, dataDir) && !under(dataDir, grant.path));
   for (const name of PATH_ENV_NAMES) {
+    if (own && name !== "TMPDIR" && !own.env?.includes(name)) continue;
     const value = request.env[name];
     // A temp folder stays the box's own private one; anything else the engine writes is put back.
     if (!value || !isAbsolute(value) || covered(resolve(value)) || PRIVATE_INSIDE.some((base) => under(resolve(value), base))) continue;
