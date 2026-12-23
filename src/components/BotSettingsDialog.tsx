@@ -158,7 +158,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
           />
         );
       case "usage":
-        return <><UsageSection bot={bot} /><BotStorageCard botId={bot.id} /></>;
+        return <><UsageSection bot={bot} /><BotStorageCard botId={bot.id} name={bot.name} /></>;
       default:
         return null;
     }

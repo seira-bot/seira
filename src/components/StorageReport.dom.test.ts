@@ -16,7 +16,8 @@ vi.mock("@/state/store", async (importOriginal) => ({
   },
 }));
 
-const { BotStorageCard, StorageReportSettings, storageSize } = await import("./StorageReport");
+const { BotStorageCard, StorageReportSettings } = await import("./StorageReport");
+const { storageSize } = await import("./storage-size");
 
 const MB = 1024 * 1024;
 const alpha = { botId: "alpha", name: "Alpha", botFolderBytes: 314 * MB, threadFilesBytes: 1586 * MB, engineSessionsBytes: 2 * MB, totalBytes: 1902 * MB };
@@ -59,14 +60,14 @@ describe("StorageReportSettings", () => {
 describe("BotStorageCard", () => {
   it("shows one bot's total and split", async () => {
     fixture.answers.set("/api/bots/beta/storage", { bot: beta });
-    await mount(createElement(BotStorageCard, { botId: "beta" }));
+    await mount(createElement(BotStorageCard, { botId: "beta", name: "Beta" }));
     expect(fixture.read).toEqual(["/api/bots/beta/storage"]);
     expect(host.querySelector("[data-bot-storage]")!.textContent).toContain("Storage2 KB");
   });
 
   it("shows nothing to someone who may not manage the bot", async () => {
     fixture.answers.set("/api/bots/beta/storage", new Error("forbidden"));
-    await mount(createElement(BotStorageCard, { botId: "beta" }));
+    await mount(createElement(BotStorageCard, { botId: "beta", name: "Beta" }));
     expect(host.innerHTML).toBe("");
   });
 });

@@ -102,8 +102,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "storage-report",
     name: "Space used by bots",
     place: "Settings → Data → Space used by bots; one bot's size is also under Usage in its advanced settings",
-    does: "Disk space per bot, biggest first: its folder (memory, skills), its thread files and its engine sessions, plus old update downloads and temporary files. Only the owner or an admin sees it. It removes nothing.",
+    does: "Disk space per bot, biggest first: its folder (memory, skills), its thread files and its engine sessions, plus old update downloads and temporary files. Only the owner or an admin sees it.",
     releaseNotes: ["botStorage"],
+  },
+  {
+    id: "clear-chat-history",
+    name: "Clear chat history",
+    place: "Settings → Data → Space used by bots, or Usage in a bot's advanced settings",
+    does: "Removes conversations for good, of one bot or all, any age or not used in 7, 30 or 90 days, with messages, work folders and attachments. Running ones and the bot's memory, routines and settings stay. Shows the space first.",
   },
   {
     id: "create-server-at-hetzner",

@@ -185,20 +185,35 @@ export class ThreadTrashStore {
     return group;
   }
 
+  private removalMark(threadId: string, at: number): Pick<TaskRecord, "purgingAt" | "purgeUploads" | "purgeSessions"> {
+    const uploads = uploadNamesIn(mdb.prepared("SELECT json FROM messages WHERE thread_id = ?").all(threadId).map((row) => String((row as { json: string }).json)).join("\n"));
+    const sessions = this.host.threadSessions(threadId);
+    return { purgingAt: at, ...(uploads.length ? { purgeUploads: uploads } : {}), ...(sessions.length ? { purgeSessions: sessions } : {}) };
+  }
+
+  /** Marks trashed threads so that their own files go too. From here Restore refuses them, and only a `purge` told that the files are gone removes the record. */
+  beginClear(botId: string, threadIds: readonly string[], at: number): string[] {
+    const bot = this.host.bot(botId);
+    const tasks = (bot?.tasks ?? []).filter((task) => threadIds.includes(task.threadId) && isTrashed(task) && task.purgingAt === undefined);
+    if (!bot || !tasks.length) return [];
+    const marks = tasks.map((task) => this.removalMark(task.threadId, at));
+    this.host.commitBot(bot, "the history clear", () => tasks.forEach((task, index) => Object.assign(task, marks[index], { purgeFiles: true })));
+    return tasks.map((task) => task.threadId);
+  }
+
   /** The removal of a trashed thread, in steps that each repeat safely: the record keeps `purgingAt` and the names of its uploads and engine sessions until those and its box uploads are gone, so a stop or a failed clean-up leaves a removal the next sweep finishes. False when the thread is not in the Trash or a file stays. */
-  purge(owner: { kind: "bot" | "group"; id: string }, threadId: string, at: number): boolean {
+  purge(owner: { kind: "bot" | "group"; id: string }, threadId: string, at: number, filesGone = false): boolean {
     const { host } = this;
     const bot = owner.kind === "bot" ? host.bot(owner.id) : undefined;
     const group = owner.kind === "group" ? host.group(owner.id) : undefined;
     const task = (bot ?? group)?.tasks?.find((t) => t.threadId === threadId && isTrashed(t));
-    if (!task) return false;
+    if (!task || ("purgeFiles" in task && !filesGone)) return false;
     const commit = (action: string, change: () => void) => bot ? host.commitBot(bot, action, change) : host.commitGroup(group!, action, change);
     this.removing.add(threadId);
     try {
       if (task.purgingAt === undefined) {
-        const uploads = uploadNamesIn(mdb.prepared("SELECT json FROM messages WHERE thread_id = ?").all(threadId).map((row) => String((row as { json: string }).json)).join("\n"));
-        const sessions = host.threadSessions(threadId);
-        commit("the thread removal", () => { task.purgingAt = at; if (uploads.length) task.purgeUploads = uploads; if (sessions.length) task.purgeSessions = sessions; });
+        const mark = this.removalMark(threadId, at);
+        commit("the thread removal", () => { Object.assign(task, mark); });
       }
       host.threadsGoing([threadId]);
       mdb.deleteThreads([threadId]);

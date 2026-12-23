@@ -95,9 +95,11 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   purgeUploads?: string[];
   /** The engine sessions of a thread under removal, kept until its leftovers are cleaned. */
   purgeSessions?: string[];
+  /** Its history is being cleared: its own work folder, tool results and checkpoints go before the record does (server/clear-history.ts). */
+  purgeFiles?: true;
 }
 
-export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "imported" | "purgingAt" | "purgeUploads" | "purgeSessions";
+export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "imported" | "purgingAt" | "purgeUploads" | "purgeSessions" | "purgeFiles";
 export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
 export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
@@ -109,7 +111,7 @@ export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
 export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
-    surfaceSource, askedAt: _askedAt, imported: _imported, purgingAt: _purgingAt, purgeUploads: _purgeUploads, purgeSessions: _purgeSessions, ...stored } = task;
+    surfaceSource, askedAt: _askedAt, imported: _imported, purgingAt: _purgingAt, purgeUploads: _purgeUploads, purgeSessions: _purgeSessions, purgeFiles: _purgeFiles, ...stored } = task;
   const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
   return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
 }
@@ -1258,7 +1260,8 @@ export class Store {
   restoreTask(botId: string, threadId: string) { return this.trash.restoreTask(botId, threadId); }
   trashGroupTasks(groupId: string, threadIds: string[], at = Date.now()) { return this.trash.trashGroupTasks(groupId, threadIds, at); }
   restoreGroupTask(groupId: string, threadId: string) { return this.trash.restoreGroupTask(groupId, threadId); }
-  purgeTrashedThread(owner: { kind: "bot" | "group"; id: string }, threadId: string, at = Date.now()) { return this.trash.purge(owner, threadId, at); }
+  purgeTrashedThread(owner: { kind: "bot" | "group"; id: string }, threadId: string, at = Date.now(), filesGone = false) { return this.trash.purge(owner, threadId, at, filesGone); }
+  beginHistoryClear(botId: string, threadIds: readonly string[], at = Date.now()) { return this.trash.beginClear(botId, threadIds, at); }
 
   private newBotSelection(requested?: ModelSelection): ModelSelection {
     return this.completeNewBotSelection(requested ?? this.defaultSelection());

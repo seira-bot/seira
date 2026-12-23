@@ -81,8 +81,13 @@ export interface TaskRouteDeps {
   threadRead?(auth: RequestAuth, threadId: string): void;
 }
 
-/** `deleteTasks`: the same deletion for the server's own use (a person leaving a Team Cloud, host/team-member-left.ts). */
-export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTasks(botId: string, threadIds: string[]): ReturnType<TaskRouteDeps["store"]["deleteTasks"]> } {
+/** `deleteTasks`: the same deletion for the server's own use (a person leaving a Team Cloud, host/team-member-left.ts).
+ * `trashTasks` and `deleteRefusal`: for a history clear (clear-history.ts), under the rules of a delete. */
+export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & {
+  deleteTasks(botId: string, threadIds: string[]): ReturnType<TaskRouteDeps["store"]["deleteTasks"]>;
+  trashTasks(botId: string, threadIds: string[]): ReturnType<TaskRouteDeps["store"]["trashTasks"]>;
+  deleteRefusal(auth: RequestAuth, botId: string, threadId: string): { status: 403 | 404 | 409; error: string } | null;
+} {
   const {
     store, hostedModels, coordinator, handoffs, skillReview, threadStarters, phoneSecretSubmissions, titleRegenerations,
     directTurnGenerationByThread, actorKey, cloudOwnerSession, cloudThreadRefusal, sharedWorkspaceFullAccessEnabled,
@@ -480,5 +485,5 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
     }
     return PASS;
-  }, { deleteTasks });
+  }, { deleteTasks, trashTasks, deleteRefusal });
 }

@@ -1632,6 +1632,37 @@ tunnel carries it too. A video or audio file over 25 MB does not play inside
 the chat, but it still downloads, and so does a file a bot links to, up to
 500 MB.
 
+## Clear chat history
+
+**Settings → Data → Space used by bots → Clear chat history…** removes the
+conversations of every bot; the same button under **Usage** in a bot's advanced
+settings removes that bot's. Choose all conversations, or only those not used
+in the last 7, 30 or 90 days. Seira shows how many conversations go and how
+much space that frees before you confirm, and what was freed after. It cannot
+be undone.
+
+Each conversation goes with its messages, its work folder
+(`task-workspaces/<bot>/<conversation>`), tool results, checkpoints, engine
+session files, and the attachments only it used. Conversations in the Trash go
+too. These stay:
+
+- Bots, with their folders (memory and skills), routines, workflows, keys and
+  settings.
+- A conversation that is running, and one in a channel.
+- A folder of your own that a conversation worked in. Only Seira's checkpoints
+  of it go, once no other conversation of the bot works there.
+- A work folder that another conversation still works in, and an attachment or
+  engine session that something else still uses.
+- An app that a conversation published stays online, but if its site record was
+  in the work folder, Seira may no longer list it under its bot. Unpublish it first if you do not
+  want it.
+
+Only the owner or an admin can clear. On a Team Cloud that covers the
+conversations they may delete, never another member's private ones. A bot cannot
+clear history. A stop or a restart in the middle loses nothing: Seira finishes
+the removal at its next start. A file that Seira may not delete, such as one a
+container wrote as another user, stays on disk, and the result says so.
+
 ## Putting a proxy in front
 
 Any reverse proxy works, given three things:
