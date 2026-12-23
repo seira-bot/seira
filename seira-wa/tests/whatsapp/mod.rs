@@ -161,6 +161,23 @@ impl WhatsApp {
         id: &str,
         message: &wa::Message,
     ) {
+        let stanza = self.stanza(from, lid, id, message).await;
+        self.deliver(stanza.build());
+    }
+
+    /// Like [`WhatsApp::write`], for a client that is not connected.
+    pub async fn write_offline(&self, from: &Person, id: &str, message: &wa::Message) {
+        let stanza = self.stanza(from, None, id, message).await;
+        self.leave_waiting(stanza.attr("offline", "1").build());
+    }
+
+    async fn stanza(
+        &self,
+        from: &Person,
+        lid: Option<&str>,
+        id: &str,
+        message: &wa::Message,
+    ) -> NodeBuilder {
         let registration = self.state().registration.clone().unwrap();
         let device = DEVICE.parse().unwrap();
         let encrypted = from.encrypt(&device, &registration, message).await;
@@ -172,7 +189,7 @@ impl WhatsApp {
         if let Some(lid) = lid {
             stanza = stanza.attr("sender_lid", lid);
         }
-        self.deliver(stanza.children([encrypted]).build());
+        stanza.children([encrypted])
     }
 
     /// Gives up on every stanza that the client did not confirm.

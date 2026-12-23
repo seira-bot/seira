@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep_until};
 use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, LazyHistorySync};
 use whatsapp_rust::wacore::history_sync::MAX_DECOMPRESSED;
@@ -28,7 +28,8 @@ use crate::event::{Event, Message, Newsletter, PollVote, Source, State};
 use crate::normalize::{self, Account, Arrived, History, SealedVote};
 use crate::session::Sessions;
 
-/// The client writes the secret of a poll a moment after the poll arrived.
+/// The client writes the secret of a poll a moment after the poll arrived. A batch waits for that once, not
+/// for each vote, because every chat of the number waits with it.
 const SECRET_WAIT: Duration = Duration::from_secs(1);
 
 pub struct Feed {
@@ -101,8 +102,9 @@ impl Feed {
         match event {
             ClientEvent::Messages(batch) => {
                 // The hook has the others.
+                let secrets = Instant::now() + SECRET_WAIT;
                 for arrived in batch.iter().filter(|arrived| passes_the_hook(arrived)) {
-                    let _ = self.store(client, arrived, &account).await;
+                    let _ = self.store(client, arrived, &account, secrets).await;
                 }
             }
             ClientEvent::UndecryptableMessage(notice) => {
@@ -142,11 +144,13 @@ impl Feed {
         self.deliver(eid, &event).await
     }
 
+    /// The secrets of the polls that came before `arrived` are written at the time `secrets`.
     async fn store(
         &self,
         client: &Client,
         arrived: &InboundMessage,
         account: &Account,
+        secrets: Instant,
     ) -> HookResult {
         match normalize::message(arrived, account) {
             Some(Arrived::Message(message)) => self.message(client, message).await?,
@@ -166,7 +170,7 @@ impl Feed {
             Some(Arrived::Vote(sealed)) => {
                 let chat = &arrived.info.source.chat;
                 // Without the secret of its poll nobody can ever read the vote.
-                let Some(mut vote) = self.open_vote(client, chat, &sealed).await? else {
+                let Some(mut vote) = self.open_vote(client, chat, &sealed, secrets).await? else {
                     return Ok(());
                 };
                 if vote.voter_alt.is_none() {
@@ -191,6 +195,7 @@ impl Feed {
         client: &Client,
         chat: &ClientJid,
         sealed: &SealedVote,
+        secrets: Instant,
     ) -> Result<Option<PollVote>, StoreError> {
         let poll = sealed.poll().as_str();
         let mut creators = Vec::new();
@@ -198,8 +203,8 @@ impl Feed {
             let alias = alias(client, creator).await;
             creators.push((creator, alias));
         }
-        for wait in [Duration::ZERO, SECRET_WAIT] {
-            sleep(wait).await;
+        for time in [Instant::now(), secrets] {
+            sleep_until(time).await;
             for (creator, alias) in &creators {
                 for address in std::iter::once(*creator).chain(alias) {
                     let secret = self
@@ -248,8 +253,9 @@ impl Feed {
 
     async fn store_messages(&self, client: &Client, batch: &[InboundMessage]) -> HookResult {
         let account = account(client).ok_or(Unconfirmed::Stopped)?;
+        let secrets = Instant::now() + SECRET_WAIT;
         for arrived in batch {
-            self.store(client, arrived, &account).await?;
+            self.store(client, arrived, &account, secrets).await?;
         }
         Ok(())
     }

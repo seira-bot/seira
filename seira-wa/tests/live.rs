@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use whatsapp::person::Person;
 use whatsapp::{DEVICE, Dial, Uploads, WhatsApp, attribute};
@@ -302,6 +302,15 @@ fn poll(secret: [u8; 32]) -> wa::Message {
     message
 }
 
+fn reaction(to: &str) -> wa::Message {
+    let mut reaction = wa::message::ReactionMessage::default();
+    reaction.key = Some(key(to)).into();
+    reaction.text = Some("x".into());
+    let mut message = wa::Message::default();
+    message.reaction_message = Some(reaction).into();
+    message
+}
+
 /// A vote of Ann in a poll of Ann.
 fn vote(poll: &str, secret: [u8; 32]) -> wa::Message {
     let rice = [compute_option_hash("Rice").to_vec()];
@@ -330,12 +339,7 @@ async fn a_reaction_and_a_vote_are_confirmed_only_after_the_server_stored_them()
     assert_eq!(message["message"]["id"], "P1");
     helper.answer(&message, "stored");
 
-    let mut reaction = wa::message::ReactionMessage::default();
-    reaction.key = Some(key("P1")).into();
-    reaction.text = Some("x".into());
-    let mut content = wa::Message::default();
-    content.reaction_message = Some(reaction).into();
-    rig.server.write(&ann, "R1", &content).await;
+    rig.server.write(&ann, "R1", &reaction("P1")).await;
     let reaction = helper.event("reaction").await;
     assert_eq!(reaction["message"], "P1");
     assert_eq!(reaction["sender"], ANN);
@@ -370,6 +374,52 @@ async fn a_vote_in_an_unknown_poll_does_not_stay_unconfirmed() {
     let next = helper.wait(|event| event.get("eid").is_some()).await;
     assert_eq!(next["message"]["id"], "A1");
     helper.answer(&next, "stored");
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn many_votes_in_unknown_polls_hold_up_the_others_only_once() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let ben = rig.server.person("10000000003@s.whatsapp.net").await;
+    for id in 0..20 {
+        let vote = vote("P1", [7; 32]);
+        rig.server
+            .write_offline(&ann, &format!("V{id}"), &vote)
+            .await;
+    }
+    rig.server.write_offline(&ben, "B1", &words("hi")).await;
+    let started = Instant::now();
+    let mut helper = Helper::start(&rig).await;
+    let message = helper.event("msg").await;
+    assert_eq!(message["message"]["id"], "B1");
+    assert!(started.elapsed() < Duration::from_secs(8));
+    helper.answer(&message, "stored");
+    // One receipt confirms all of them, and it has the first id.
+    rig.confirmed("V0").await;
+    rig.confirmed("B1").await;
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reaction_or_a_vote_that_was_not_stored_stays_unconfirmed() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    rig.server.write(&ann, "P1", &poll([7; 32])).await;
+    let message = helper.event("msg").await;
+    helper.answer(&message, "stored");
+    for (id, kind, content) in [
+        ("R1", "reaction", reaction("P1")),
+        ("V1", "poll_vote", vote("P1", [7; 32])),
+    ] {
+        rig.server.write(&ann, id, &content).await;
+        let event = helper.event(kind).await;
+        helper.answer(&event, "failed");
+        sleep(SOON).await;
+        assert!(!rig.server.is_confirmed(id), "{kind}");
+    }
     helper.shutdown().await;
 }
 
