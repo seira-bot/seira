@@ -453,6 +453,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/org-library/add
 /api/org-library/packages/:id
 /api/org-library/skills
+/api/owner-handoff
 /api/page-files
 /api/pair
 /api/pairing

@@ -25,6 +25,7 @@ interface PutOptions {
   config?: Record<string, unknown>;
   /** Answers the per-bot Local VM count, an await between the first check and the save. */
   perBotVms?: (people: PeopleLimit) => Promise<number>;
+  live?: () => boolean;
   /** The `signIn` section as the request sends it, in place of the lists. */
   signInBody?: Record<string, unknown>;
 }
@@ -52,7 +53,7 @@ async function putSignIn(signIn: SignInAllowList, current: SignInAllowList, sess
   });
   const revalidate = vi.fn();
   const route = createConfigRoutes({
-    sessions: { revalidateEmailSessions: revalidate }, people, cfg: { ...options.config, signIn: current },
+    sessions: { isLive: options.live ?? (() => true), revalidateEmailSessions: revalidate }, people, cfg: { ...options.config, signIn: current },
     store: { bots: [], clearVoiceSelections() {} }, registry: { get: () => undefined, forgetSnapshots() {} },
     sharedComputers: { close() {} }, sharedComputerControl: { close() {} }, lendingEnabled: () => true,
     localVmIdles: new Map(), localVmIdleMs: () => 0, localVmActiveThreads: new Set(), localVmLifecycleBusy: new Set(),
@@ -106,6 +107,16 @@ describe("the people limit in /api/config", () => {
     expect(result.replies[0]).toMatchObject({ status: 409, body: { code: "people_full" } });
     expect(result.unchanged).toBe(true);
     expect(result.people.status()).toMatchObject({ people: 5 });
+  });
+
+  it("saves no list for a session that ended while the save waited", async () => {
+    let live = true;
+    const result = await putSignIn({ admins: names(3), members: [] }, { admins: names(1), members: [] }, [], {
+      config: { localVm: { mode: "per-bot" } }, patch: { localVm: { mode: "shared" } }, live: () => live,
+      async perBotVms() { live = false; return 0; },
+    });
+    expect(result.replies).toMatchObject([{ status: 401 }]);
+    expect(result.unchanged).toBe(true);
   });
 
   it("AC-06 ends the sessions of an address taken off the list through the config route", async () => {

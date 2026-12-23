@@ -165,7 +165,7 @@ export async function pairWithCode(
   return { ok: false, error: refusalText(body, res) };
 }
 
-export async function previewBrowserSignIn(credential: string, fetchImpl: typeof fetch = fetch): Promise<{ owner: string; team?: string } | null> {
+export async function previewBrowserSignIn(credential: string, fetchImpl: typeof fetch = fetch): Promise<{ owner: string; team?: string; selfHosted?: true } | null> {
   try {
     const res = await fetchImpl("/api/auth/pair", {
       method: "POST",
@@ -175,7 +175,7 @@ export async function previewBrowserSignIn(credential: string, fetchImpl: typeof
     });
     const body = Object(await res.json().catch(() => ({})));
     const owner: unknown = Reflect.get(body, "owner"), team: unknown = Reflect.get(body, "team");
-    return res.ok && typeof owner === "string" && owner ? { owner, ...(typeof team === "string" && team.trim() ? { team: team.trim() } : {}) } : null;
+    return res.ok && typeof owner === "string" && owner ? { owner, ...(typeof team === "string" && team.trim() ? { team: team.trim() } : {}), ...(Reflect.get(body, "selfHosted") === true ? { selfHosted: true as const } : {}) } : null;
   } catch {
     return null;
   }

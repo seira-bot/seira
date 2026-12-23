@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { ModelCatalog } from "../contracts.ts";
 import { userHome } from "../env-path.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
+import { standInDefault } from "../model-manifest/manifest.ts";
 import { topLevelJsonMember } from "../setup-import.ts";
 
 /** The account config of a very long project history: too large to scan on the server's thread for this list. */
@@ -54,8 +55,7 @@ export function withOrgBlocks(catalog: ModelCatalog, blocked: ReadonlySet<string
   const options: ModelCatalog["options"] = catalog.options.map(({ orgBlocked: _stale, ...option }) =>
     !option.custom && blocked.has(claudeModelKey(option.id)) ? { ...option, orgBlocked: true as const } : option);
   const usable = (id: string) => options.some((option) => option.id === id && !option.orgBlocked && !option.needsCliUpdate);
-  const fallback = options.find((option) => !option.orgBlocked && !option.needsCliUpdate && !option.custom)?.id;
-  return { ...catalog, default: usable(catalog.default) ? catalog.default : fallback ?? catalog.default, options };
+  return { ...catalog, default: usable(catalog.default) ? catalog.default : standInDefault(catalog.default, options) ?? catalog.default, options };
 }
 
 type AccountEnv = Record<string, string | undefined>;

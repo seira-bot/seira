@@ -59,6 +59,7 @@ describe("the Seira Cloud page's \"Use in your browser\" link", () => {
     }) as unknown as typeof fetch;
     expect(await previewBrowserSignIn(credential, server(200, { owner: "ada@example.test", expiresAt: 1 }))).toEqual({ owner: "ada@example.test" });
     expect(requests).toEqual([{ path: "/api/auth/pair", body: { code: credential, browser: true, preview: true } }]);
+    expect(await previewBrowserSignIn(credential, server(200, { owner: "ada@example.test", selfHosted: true }))).toEqual({ owner: "ada@example.test", selfHosted: true });
     expect(await previewBrowserSignIn(credential, server(401, { error: "expired" }))).toBeNull();
     expect(await previewBrowserSignIn(credential, server(200, { owner: "" }))).toBeNull();
     expect(await previewBrowserSignIn(credential, server(200, { owner: 7 }))).toBeNull();

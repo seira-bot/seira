@@ -337,6 +337,8 @@ helper() { # image, then `-v` mounts as source:target[:ro], then `--` and the sh
   docker run --rm --network none --user 0:0 --label com.seira.role=update-helper "${mounts[@]}" --entrypoint bash "$image" -o pipefail -c "$1"
 }
 # GNU tar cannot store Unix sockets. The server creates them again at startup.
+# SECURITY: the key of the owner hand-off and the choices about it (server/owner-handoff.ts) stay out of the copy, and
+# put_back keeps the ones in the data: an old key, or a hand-off that was turned off since, must not come back.
 BACKUP_FILES=$(cat <<'WALK'
 backup_files() {
   find . -type d \( \
@@ -350,7 +352,7 @@ backup_files() {
         \( -path "*/.next/cache" -o -path "*/.npm/_cacache" \) -o \
       \( -name .venv -o -name venv \) -exec test ! -L "{}/pyvenv.cfg" \; -exec test -f "{}/pyvenv.cfg" \; \
     \) \
-  \) -prune -o ! -type s "$@"
+  \) -prune -o ! -type s ! -path ./.seira/owner-handoff-key.json ! -path ./.seira/owner-handoff.json "$@"
 }
 backup_kb() {
   backup_files -printf "%n %D:%i %b\n" |
@@ -460,6 +462,12 @@ old=/to/.seira-replaced
 rm -rf "$stage" "$old" /to/.omb-restore /to/.omb-replaced
 mkdir "$stage" || exit 1
 if ! cp -a /from/. "$stage"/ || ! same /from "$stage"; then rm -rf "$stage"; exit 1; fi
+if [ -d "$stage/.seira" ] && [ ! -L "$stage/.seira" ]; then
+  for name in owner-handoff-key.json owner-handoff.json; do
+    rm -f "$stage/.seira/$name" || exit 1
+    if [ -d /to/.seira ] && [ ! -L /to/.seira ] && { [ -e "/to/.seira/$name" ] || [ -L "/to/.seira/$name" ]; }; then cp -a "/to/.seira/$name" "$stage/.seira/$name" || exit 1; fi
+  done
+fi
 mkdir "$old" || exit 1
 find /to -mindepth 1 -maxdepth 1 ! -name .seira-restore ! -name .seira-replaced -exec mv {} "$old"/ \; || exit 1
 find "$stage" -mindepth 1 -maxdepth 1 -exec mv {} /to/ \; || exit 1
