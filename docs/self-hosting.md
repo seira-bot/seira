@@ -1362,6 +1362,8 @@ command first signs out of the tunnel account, unless it is already the new owne
 - signs out every browser and paired device, and ends every access token and open pairing code;
 - forgets the previous owner's choices about the hand-off.
 
+Remove `SEIRA_SETUP_CODE` from the server's environment too: a code that nobody has used still opens an admin sign-in.
+
 If the server is not running, it does this when it next starts. Without `--new-owner` a key for another account is
 refused. A changed email with the same account id is no new owner.
 

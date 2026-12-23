@@ -137,9 +137,9 @@ it("goes to a new owner with `seira handoff`: every sign-in of the previous one 
   expect(cli(["place"], next)).toMatchObject({ status: 1 });
   expect((await send("GET", HANDOFF, { headers: as("other") })).status).toBe(200);
 
-  const lists = JSON.stringify({ signIn: { admins: ["ada@example.test"], members: [] } }), late = { headers: as("other"), body: lists, pause: async () => { placed = cli(["place", "--new-owner"], next); } };
+  const late = { headers: as("other"), body: JSON.stringify({ role: "admin", entries: ["late@example.test"] }), pause: async () => { placed = cli(["place", "--new-owner"], next); } };
   let placed!: ReturnType<typeof cli>;
-  expect((await send("PATCH", "/api/config", late)).status).toBe(401);
+  expect((await send("POST", "/api/people/invite", late)).status).toBe(401);
   expect(placed.stderr + placed.stdout).toContain("every sign-in of the previous owner has ended");
   expect(placed.status).toBe(0);
   for (const who of ["owner", "other"] as const) expect((await send("GET", HANDOFF, { headers: as(who) })).status).toBe(401);

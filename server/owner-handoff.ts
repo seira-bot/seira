@@ -229,8 +229,8 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
     const verify = verifierFor(held.print, held.record.key);
     const settled = settleOwner(held), { choice } = settled, boxed = deps.boxed();
     let blocked: OwnerHandoffBlock | null = null;
-    if (settled.blocked !== waiting && settled.blocked) log(`owner hand-off: the key for the new owner opens nothing yet: ${settled.blocked}`);
-    waiting = settled.blocked;
+    if (serving && settled.blocked && settled.blocked !== waiting) log(`owner hand-off: the key for the new owner opens nothing yet: ${settled.blocked}`);
+    if (serving) waiting = settled.blocked;
     if (settled.blocked) blocked = settled.blocked;
     else if (choice.off) blocked = "off";
     else if (boxed === "unproven") blocked = "box_not_checked";
