@@ -217,11 +217,25 @@ fn a_failed_write_ends_the_stream() {
     };
     assert!(matches!(FrameWriter::start(closed), Err(FrameError::Write)));
 
+    /// Breaks inside the second frame, then takes bytes again.
+    struct Recovers(Pipe);
+    impl Write for Recovers {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            let result = self.0.write(buffer);
+            if result.is_err() {
+                self.0.room = None;
+            }
+            result
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
     let pipe = Pipe {
         room: Some(HELLO.len() + 3),
         ..Pipe::default()
     };
-    let writer = FrameWriter::start(pipe.clone()).unwrap();
+    let writer = FrameWriter::start(Recovers(pipe.clone())).unwrap();
     for _ in 0..2 {
         assert_eq!(
             writer.write_frame(&json!({ "type": "outdated" })),
