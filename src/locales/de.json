@@ -4015,6 +4015,7 @@
   "settings.openAtLogin.title": "Beim Anmelden öffnen",
   "settings.pinnedCircles.title": "Angeheftete Bots als Kreise",
   "settings.botDock.title": "Angeheftete Bots rechts",
+  "settings.deskStrip.title": "Angeheftete Bots über anderen Apps",
   "settings.botDock.short": "Zeigt die Bots, die du in der Seitenleiste angeheftet hast, am rechten Rand. Hefte einen Bot an, damit er hier erscheint. Braucht ein breites Fenster.",
   "botDock.aria": "Angeheftete Bots",
   "settings.profile.awayEmails": "Mail an mich, wenn ich weg bin",

@@ -40,6 +40,7 @@ export interface SettingsContext {
   updatesConsent: boolean;
   weeklyUsage: boolean;
   glance: boolean;
+  deskStrip: boolean;
   together?: boolean;
   approvalHistory?: boolean;
   advanced: boolean;
@@ -157,7 +158,7 @@ export function resolveSettingsTarget(requested: AppSettingsSection, ctx: Settin
 export const fullContext = (over: Partial<SettingsContext> = {}): SettingsContext => ({
   desktop: true, here: true, home: true, cloud: false, team: false, client: false, admin: true, places: false, plan: true,
   organization: false, environments: true, installations: false, skills: false, advanced: true,
-  glance: true, talkShortcut: true, sharing: true, phonePush: true, updatesConsent: true, weeklyUsage: true, together: true, approvalHistory: true, ...over,
+  glance: true, deskStrip: true, talkShortcut: true, sharing: true, phonePush: true, updatesConsent: true, weeklyUsage: true, together: true, approvalHistory: true, ...over,
 });
 
 /** One row, section or page search can open. `label` beats `labelKey` where the name is not a string of the app's. */
@@ -272,6 +273,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "analytics", page: "general", anchor: "privacy", labelKey: "settings.general.privacy", synonyms: ["analytics", "usage analytics", "privacy", "telemetry"] },
   { id: "advanced-mode", page: "appearance", anchor: "view", labelKey: "settings.interfaceMode.title", topFor: ["view", "simple", "advanced", "panel", "simple mode", "advanced mode", "panel mode", "tampilan"], synonyms: ["compare views", "more settings", "chat preview", "interface mode"] },
   { id: "glance", page: "appearance", anchor: "glance", labelKey: "settings.glanceSwitch.title", sectionKey: "settings.appearance.look", when: (ctx) => desk(ctx) && ctx.glance, synonyms: ["glance", "tray", "bot activity"] },
+  { id: "desk-strip", page: "appearance", anchor: "desk-strip", labelKey: "settings.deskStrip.title", sectionKey: "settings.appearance.look", when: (ctx) => desk(ctx) && ctx.deskStrip, synonyms: ["always on top", "agent dock", "strip", "floating bots"] },
   { id: "light-dark", page: "appearance", anchor: "look", labelKey: "settings.theme.lightOrDark", topFor: ["dark mode", "night mode", "light mode"], synonyms: ["dark", "light", "system"] },
   { id: "theme", page: "appearance", anchor: "look", labelKey: "settings.theme.title", synonyms: ["skin", "looks", "themes"] },
   { id: "bubbles", page: "appearance", anchor: "bubbles", labelKey: "settings.userBubbles.simpleTitle", synonyms: ["message color", "my messages", "bubbles"] },

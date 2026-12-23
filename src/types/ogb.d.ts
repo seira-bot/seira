@@ -166,6 +166,14 @@ const __APP_VERSION__: string;
         set?(on: boolean): Promise<{ on: boolean }>;
         onChange?(cb: (state: { on: boolean }) => void): () => void;
       };
+      /** Desktop app only: the strip of pinned bots above other apps, this desktop's choice. `set` from a server's page works
+       * only just after a click or key press on it. Absent on an older app. */
+      deskStrip?: {
+        feed(feed: import("../../shared/desk-strip").DeskStripFeed): void;
+        state(): Promise<import("../../shared/desk-strip").DeskStripState>;
+        set(on: boolean): Promise<import("../../shared/desk-strip").DeskStripState>;
+        onChange(cb: (state: import("../../shared/desk-strip").DeskStripState) => void): () => void;
+      };
       /** This computer's own page only: the account's full name, for a first run's profile (system-name.mjs). */
       desktopProfile?: { systemName(): Promise<string | null> };
       desktopAnalytics?: import("../../electron/desktop-prefs.mjs").DesktopAnalyticsBridge;

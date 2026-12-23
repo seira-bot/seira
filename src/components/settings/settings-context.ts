@@ -67,6 +67,7 @@ export function useSettingsContext(): LiveSettingsContext {
     textSize: Boolean(ogb?.textSize),
     talkShortcut: Boolean(talk && talk === availableTalk),
     glance: Boolean(ogb?.glance?.state && ogb.glance.set),
+    deskStrip: Boolean(ogb?.deskStrip),
     weeklyUsage: Boolean(cloudUsage.usage?.meters.length),
     together: together ? canSwitchPlacesTogether(together) : undefined,
     phonePush: state.config ? state.config.features?.phonePush !== undefined : undefined,

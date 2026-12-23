@@ -975,6 +975,7 @@
   "settings.runCard.show": "Çalıştırma kartını göster",
   "settings.pinnedCircles.title": "Sabitlenen botlar daire olarak",
   "settings.botDock.title": "Sabitlenen botlar sağda",
+  "settings.deskStrip.title": "Sabitlenen botlar diğer uygulamaların üstünde",
   "settings.botDock.short": "Kenar çubuğunda sabitlediğin botları sağ kenarda gösterir. Burada görmek için bir bot sabitle. Geniş bir pencere gerekir.",
   "botDock.aria": "Sabitlenen botlar",
   "settings.pinnedCircles.subtitle": "Sabitlenmiş botları Grok Bot gibi büyük avatarlar olarak gösterin. Kenar çubuğunu genişletmek her satıra daha fazla sığdırır.",

@@ -3646,6 +3646,7 @@
   "settings.openAtLogin.title": "लॉगिन पर खोलें",
   "settings.pinnedCircles.title": "पिन किए बॉट्स गोलों के रूप में",
   "settings.botDock.title": "पिन किए बॉट्स दाईं ओर",
+  "settings.deskStrip.title": "दूसरे ऐप्स के ऊपर पिन किए बॉट्स",
   "settings.botDock.short": "साइडबार में पिन किए बॉट को दाएं किनारे पर दिखाता है। यहां दिखाने के लिए किसी बॉट को पिन करें। चौड़ी विंडो चाहिए।",
   "botDock.aria": "पिन किए गए बॉट",
   "settings.profile.awayEmails": "जब मैं दूर रहूँ तो मुझे ईमेल करें",

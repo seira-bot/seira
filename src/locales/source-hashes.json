@@ -2,6 +2,7 @@
   "version": 1,
   "locales": {
     "de": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "server.codexBoxAsks": "14d742c5e4eef8d81cd627cb63fc478d7ad5af3d3c9286b18e71fd7ce21c217e",
       "server.keepsOwnLevel.backToAsk": "91606335aac981d917aae894ab5cec1e62b0d26bf6334e0540c759a189cb3a9f",
       "server.keepsOwnLevel.backToEdits": "057698ed1fc43b45120de8e7a3ef84652636a371872206872e723f49f146674a",
@@ -4348,6 +4349,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "es": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
       "hostedMcp.disconnect": "d2ac39b755863cc4d98303430df47f8b030d817595d2f72cbd586d06a86d54ab",
@@ -11024,6 +11026,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "fr": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "pro.fromPrice": "d8188d4e671cf89854e625efbc479c60eb5db3af842a34fea84bb9b67ea39bc5",
       "pro.seePlans": "30d9abfd7c7af513814bdfadcafe7ec4a90bc6bcee519086dc513f63f2cd7384",
@@ -15106,6 +15109,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "hi": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "pro.fromPrice": "d8188d4e671cf89854e625efbc479c60eb5db3af842a34fea84bb9b67ea39bc5",
       "pro.seePlans": "30d9abfd7c7af513814bdfadcafe7ec4a90bc6bcee519086dc513f63f2cd7384",
@@ -19068,6 +19072,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "ja": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
@@ -28261,6 +28266,9 @@
       "settings.windowFrame.restartNow": "09af1002abafb2dadfd2a9e61d7b0493c2a1da0e4859645116db0d462d175b08",
       "settings.glanceSwitch.title": "2327684d934b562d543f42915328d63192a08557dafedeb0c94f2ec112d31a69",
       "settings.glanceSwitch.subtitle": "849a1f2df0ced143f93470168a3a117cc9d46d3c7fd38dc7c16fe637e994ee1f",
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
+      "settings.deskStrip.subtitle": "2904bcab9773085596a70eea6886108975dca2778111b0fd2a754fce070624eb",
+      "settings.deskStrip.unsupported": "1eb7c43c627aa74c51337d2051f2dbfad6dbce08ec21ae10d630677108ff29d7",
       "rail.ended": "233567e5dc7971d3f01d3faebccf5fb505d81d3a564badb37b76cf4eb58bde99",
       "rail.remove": "82963c76530673a2f4ad235095eaff3c61295fec8326cd4c298b53f39a734c5c",
       "rail.makeHome": "e059becde3940d6acf50b563ba841e2c253877f35df45794a0b399c86515a934",
@@ -37977,6 +37985,8 @@
       "native.glance.offTitle": "79e1614ab48807bfe79237194017b6800c0d5b42bd1831e179e1b2536c7a61e8",
       "native.glance.offBody": "3fb696f3e33b75a19ffb04610d7df0922706229d9d2ca9728bc24fca2754ab0e",
       "native.glance.offBodyTray": "62a205db0b9a607245aa07f7eb6ddd2e293384f7754c73962f11f39ba4a98f1e",
+      "native.deskStrip.offTitle": "3256c0e93f62081c3ca6cbb892c6c37535702a8899efd9c33112082907728376",
+      "native.deskStrip.offBody": "386be34fc3c31857052b94f0e97ce825407ecf0f22c3f24408f2cbcbb5adb225",
       "native.lendTray.computer": "aa97302150fce811425cd84537028a5afbe37e3f1362ad45a51d467e17afdc9c",
       "native.lend.server": "82cdfdd33f799b789379af06549786e394ff5a5dd56ba3164668ed23017d7def",
       "native.lend.readWrite": "900006bb2f5416a83d1b002330f6f640e5bbde93a551103266e18109c0830486",
@@ -41461,6 +41471,7 @@
       "activity.action.estates.target": "3695a5edc082e60d59212d9b83968667bb4db550eb8fe9d29b08be54aecd84b2"
     },
     "zh": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "pro.fromPrice": "d8188d4e671cf89854e625efbc479c60eb5db3af842a34fea84bb9b67ea39bc5",
@@ -51709,6 +51720,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "zh-tw": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "server.privateDesktop.downloadCard": "343222ee746bf4ce6ca3d58a60e4b7da390a42b0d0c9b9b695b36a9960fb6df5",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
@@ -62046,6 +62058,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "uk": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "pro.fromPrice": "d8188d4e671cf89854e625efbc479c60eb5db3af842a34fea84bb9b67ea39bc5",
       "pro.seePlans": "30d9abfd7c7af513814bdfadcafe7ec4a90bc6bcee519086dc513f63f2cd7384",
@@ -66422,6 +66435,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "vi": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
       "hostedMcp.disconnect": "d2ac39b755863cc4d98303430df47f8b030d817595d2f72cbd586d06a86d54ab",
@@ -72602,6 +72616,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "tr": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
       "hostedMcp.disconnect": "d2ac39b755863cc4d98303430df47f8b030d817595d2f72cbd586d06a86d54ab",
@@ -78782,6 +78797,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "pl": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
       "hostedMcp.disconnect": "d2ac39b755863cc4d98303430df47f8b030d817595d2f72cbd586d06a86d54ab",
@@ -86095,6 +86111,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "ru": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
       "hostedMcp.disconnect": "d2ac39b755863cc4d98303430df47f8b030d817595d2f72cbd586d06a86d54ab",
@@ -93457,6 +93474,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "it": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "hostedMcp.connect": "90af8c699b876e65cb575aecfa9b4001ab9476dccd259b0b40d0512bf18747d7",
       "hostedMcp.disconnect": "d2ac39b755863cc4d98303430df47f8b030d817595d2f72cbd586d06a86d54ab",
@@ -100639,6 +100657,7 @@
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "ko": {
+      "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
       "settings.pool.title": "195d8d42ad3fd3c1123677dc2b3b825415b371f0838b99f357cea311f2c39ff2",
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
       "connectedWorkspaces.missing": "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d",

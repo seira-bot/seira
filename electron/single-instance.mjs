@@ -1,10 +1,11 @@
+import { isDeskStripWindow } from "./desk-strip-window.mjs";
 import { isGlanceWindow } from "./glance-window.mjs";
 import { isTalkPanel } from "./talk-panel.mjs";
 
 /** The windows a person opens and closes. The Glance visor and the Talk panel stay alive, hidden, after the main window
  * closes, so a Dock click, a second launch or a link that counted them would open nothing. */
 export function personWindows(windows) {
-  return windows.filter((win) => !isTalkPanel(win) && !isGlanceWindow(win));
+  return windows.filter((win) => !isTalkPanel(win) && !isGlanceWindow(win) && !isDeskStripWindow(win));
 }
 
 export function activateExistingWindow(windows) {
