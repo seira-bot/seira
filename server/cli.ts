@@ -949,7 +949,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (argv[0] === "sentinel") return runSentinelCli(argv.slice(1));
   if (argv[0] === "config") return runConfigCli(argv.slice(1));
   if (argv[0] === "handoff") return runHandoffCli(argv.slice(1), {
-    api, tunnelEmail: (dataDir) => describeTunnelAccount(openTunnelCredentials(dataDir).read()).email,
+    api, running: (port, dataDir) => isWorkspaceRunning({ command: "status", port, dataDir, tailscale: false, tunnel: false, client: false, pair: false, json: false }),
+    tunnelAccount: (dataDir) => { const held = openTunnelCredentials(dataDir); return held.status === "unavailable" ? { unreadable: held.file } : { email: describeTunnelAccount(held.read()).email }; },
     logout: (dataDir) => runLogout({ command: "logout", port: 8799, dataDir, tailscale: false, tunnel: false, client: false, pair: false, json: false }),
   });
   if (HEADLESS_VERB_NAMES.has(argv[0] ?? "") || (argv[0] === "help" && HEADLESS_VERB_NAMES.has(argv[1] ?? ""))) return (await import("./headless/main.ts")).runHeadless(argv);

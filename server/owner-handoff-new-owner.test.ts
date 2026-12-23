@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ import { removeTempDir } from "./testing/cleanup.ts";
 const undo: Array<() => unknown> = [];
 afterEach(async () => { for (const step of undo.splice(0).reverse()) await step(); });
 
-function world({ fixed = false, forgets = true, clears = true } = {}) {
+function world({ fixed = false, forgets = true, clears = true, empty = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seira-new-owner-"));
   const sessions = new SessionRegistry({ file: join(dir, "sessions.json"), emailScopes: () => ["admin", "client"] });
   undo.push(() => removeTempDir(dir), () => sessions.close());
@@ -22,9 +22,9 @@ function world({ fixed = false, forgets = true, clears = true } = {}) {
   const cleared = vi.fn(), log = vi.fn();
   const run = () => clearPreviousOwner({
     sessions, passkeys: { owners: () => passkeys, forget: () => { if (forgets) passkeys = []; } }, cleared, log,
-    signInList: { fixed: () => fixed, empty: () => list.length === 0, clear: () => { if (!clears) throw new Error("disk full"); list = []; } },
+    signInList: { fixed: () => fixed, empty: () => empty || list.length === 0, clear: () => { if (!clears) throw new Error("disk full"); list = []; } },
   });
-  return { sessions, paired, token, open, run, cleared, log };
+  return { file: join(dir, "sessions.json"), sessions, paired, token, open, run, cleared, log };
 }
 
 it("ends every sign-in, paired device, access token, open code and passkey of the previous owner", () => {
@@ -46,9 +46,19 @@ it("changes nothing when the environment decides who can sign in", () => {
 });
 
 it("does not say that it is done when something stayed", () => {
-  for (const broken of [{ forgets: false }, { clears: false }]) {
+  for (const broken of [{ forgets: false }, { clears: false }, { clears: false, empty: true }]) {
     const { run, cleared } = world(broken);
     expect(run()).toBe("failed");
     expect(cleared).not.toHaveBeenCalled();
   }
+});
+
+it("writes the ended sessions again after a write that failed", () => {
+  const { sessions, run, file } = world(), kept = `${file}.kept`;
+  renameSync(file, kept); mkdirSync(file);
+  expect(run()).toBe("failed");
+  rmdirSync(file); renameSync(kept, file);
+  expect(sessions.list()).toEqual([]);
+  expect(run()).toBe("cleared");
+  expect(JSON.parse(readFileSync(file, "utf8")).sessions).toEqual([]);
 });

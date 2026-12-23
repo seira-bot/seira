@@ -2,13 +2,14 @@ import type { PasskeyStore } from "./passkeys.ts";
 import type { SessionRegistry } from "./sessions.ts";
 
 export interface PreviousOwner {
-  sessions: Pick<SessionRegistry, "list" | "revoke" | "openPairings" | "cancelPairing">;
+  sessions: Pick<SessionRegistry, "list" | "revokeAll">;
   passkeys: Pick<PasskeyStore, "owners" | "forget">;
   signInList: {
     /** Set in the environment, so config.json does not decide. */
     fixed(): boolean;
-    empty(): boolean;
+    /** Throws when config.json cannot be read or written. */
     clear(): void;
+    empty(): boolean;
   };
   cleared(): void;
   log(line: string): void;
@@ -19,10 +20,10 @@ export interface PreviousOwner {
 export function clearPreviousOwner({ sessions, passkeys, signInList, cleared, log }: PreviousOwner): "cleared" | "failed" | "fixed-list" {
   if (signInList.fixed()) return "fixed-list";
   try {
-    if (!signInList.empty()) signInList.clear();
+    // Not only when it looks empty: a config.json with a mistake in it reads as empty and can still name people.
+    signInList.clear();
     passkeys.forget(passkeys.owners());
-    for (const { id } of sessions.openPairings()) sessions.cancelPairing(id);
-    for (const { id } of sessions.list()) sessions.revoke(id);
+    sessions.revokeAll();
   } catch (error) {
     log(`owner hand-off: the previous owner's sign-ins could not be ended: ${error instanceof Error ? error.message : String(error)}`);
     return "failed";

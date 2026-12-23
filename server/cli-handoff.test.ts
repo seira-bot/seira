@@ -15,13 +15,13 @@ const newKey = () => randomBytes(32).toString("base64url");
 const ada = { id: "acct_1234", email: "ada@example.test" }, bob = { id: "acct_5678", email: "bob@example.test" };
 const record = (owner = ada, key = newKey()) => ({ version: 1, key, owner, address: "https://studio.example.test" });
 
-function world({ running = true, tunnel = null as string | null, env = {} as NodeJS.ProcessEnv, sessions = [] as Array<{ id: string; owner?: string }>, trusted = true } = {}) {
+function world({ running = true, tunnel = null as string | null, env = {} as NodeJS.ProcessEnv, sessions = [] as Array<{ id: string; owner?: string }>, trusted = true, other = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seira-handoff-cli-"));
   undo.push(() => removeTempDir(dir));
   const lines: string[] = [], keyFile = join(dir, OWNER_HANDOFF_KEY_FILE), choiceFile = join(dir, OWNER_HANDOFF_FILE);
   const onLook = vi.fn(), logout = vi.fn(async () => 0), ended: string[] = [];
   const run = (argv: string[], input: unknown = null) => runHandoffCli([...argv, "--data-dir", dir], {
-    io: { log: (line) => lines.push(line), error: (line) => lines.push(line) }, env, stdin: async () => (typeof input === "string" ? input : JSON.stringify(input)), logout, tunnelEmail: () => tunnel,
+    io: { log: (line) => lines.push(line), error: (line) => lines.push(line) }, env, stdin: async () => (typeof input === "string" ? input : JSON.stringify(input)), logout, running: async () => running && !other, tunnelAccount: () => (tunnel === "?" ? { unreadable: "tunnel.json" } : { email: tunnel }),
     api: async (_port, path, init) => {
       if (!running) throw new Error("nobody answers");
       if (path === "/api/cloud/pairing") { onLook(); return { status: 405, body: {} }; }
@@ -68,6 +68,13 @@ describe("placing a key", () => {
     expect(await run(["place", "--end-sessions"], record())).toBe(0);
     expect(ended).toEqual(["one"]);
   });
+
+  it("ends the sign-ins also when the key is already here", async () => {
+    const { run, ended } = world({ sessions: [{ id: "one", owner: "ada@example.test" }] }), same = record();
+    await run(["place"], same);
+    expect(await run(["place", "--end-sessions"], same)).toBe(0);
+    expect(ended).toEqual(["one"]);
+  });
 });
 
 describe("removing the key", () => {
@@ -81,11 +88,13 @@ describe("removing the key", () => {
   });
 
   it("fails when the sign-ins cannot be ended as asked, with the key gone", async () => {
-    for (const how of [{ running: false }, { trusted: false }]) {
-      const { run, keyFile } = world(how);
+    for (const how of [{ running: false }, { trusted: false }, { other: true }]) {
+      const { run, keyFile, ended, onLook } = world({ ...how, sessions: [{ id: "one", owner: "ada@example.test" }] });
       await run(["place"], record());
       expect(await run(["remove", "--end-sessions"])).toBe(1);
       expect(existsSync(keyFile)).toBe(false);
+      expect(ended).toEqual([]);
+      if ("other" in how) expect(onLook).not.toHaveBeenCalled();
     }
   });
 });
@@ -103,11 +112,12 @@ describe("a new owner", () => {
   });
 
   it("names the owner before it, also when that key is gone, and ignores one in the input", async () => {
-    const { run, read, owned, onLook, said } = world();
+    const { run, read, owned, onLook, said } = world(), seen: unknown[] = [];
     owned(ada.id);
-    onLook.mockImplementation(() => owned(bob.id));
+    onLook.mockImplementation(() => { seen.push(read()); owned(bob.id); });
     expect(await run(["place", "--new-owner"], { ...record(bob), replacesOwner: "acct_9999" })).toBe(0);
-    expect(read()).toMatchObject({ owner: bob, replacesOwner: ada.id });
+    expect(seen).toEqual([expect.objectContaining({ owner: bob, replacesOwner: ada.id })]);
+    expect(read()).not.toHaveProperty("replacesOwner");
     expect(said()).toContain("every sign-in of the previous owner has ended");
   });
 
@@ -132,6 +142,10 @@ describe("a new owner", () => {
     expect(existsSync(old.keyFile)).toBe(false);
     await old.run(["place", "--new-owner"], record(bob));
     expect(old.logout).toHaveBeenCalledTimes(2);
+    const unread = world({ tunnel: "?" });
+    unread.owned(ada.id);
+    expect(await unread.run(["place", "--new-owner"], record(bob))).toBe(1);
+    expect(existsSync(unread.keyFile)).toBe(false);
     const own = world({ tunnel: "Bob@example.test" });
     own.owned(ada.id);
     await own.run(["place", "--new-owner"], record(bob));

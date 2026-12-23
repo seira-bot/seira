@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -304,12 +304,16 @@ describe("a key for another owner", () => {
   });
 
   it("stays closed while the previous owner's sign-ins are there, and tries again", () => {
-    const { make, state, write, record, clearOwner } = world(), handoff = make();
+    const { make, state, write, record, clearOwner, dataDir, lines } = world(), handoff = make();
     state.key = newKey(); write(record({ owner: bob, replacesOwner: "acct_1234" }));
     clearOwner.mockReturnValueOnce("failed").mockReturnValueOnce("fixed-list");
     expect(handoff.status()).toMatchObject({ blocked: "clearing_previous_owner" });
     expect(handoff.status()).toMatchObject({ blocked: "sign_in_list_fixed" });
+    rmSync(join(dataDir, OWNER_HANDOFF_FILE)); mkdirSync(join(dataDir, OWNER_HANDOFF_FILE));
+    expect(handoff.status()).toMatchObject({ blocked: "clearing_previous_owner" });
+    rmdirSync(join(dataDir, OWNER_HANDOFF_FILE));
     expect(handoff.status()).toMatchObject({ ready: true });
+    expect(lines.filter((line) => line.includes("sign_in_list_fixed"))).toHaveLength(1);
   });
 
   it("waits until the server is ready, also when it never saw the first owner's key", () => {

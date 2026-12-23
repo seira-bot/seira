@@ -181,6 +181,7 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
   let verifier: { print: string; verify: ReturnType<typeof createCloudRequestVerifier>["verify"] } | null = null;
   let windows: Array<{ id: string; expiresAt: number }> = [];
   let serving = false;
+  let waiting: OwnerHandoffBlock | null = null;
 
   const closeWindows = () => {
     for (const { id } of windows) deps.sessions.cancelPairing(id);
@@ -228,6 +229,8 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
     const verify = verifierFor(held.print, held.record.key);
     const settled = settleOwner(held), { choice } = settled, boxed = deps.boxed();
     let blocked: OwnerHandoffBlock | null = null;
+    if (settled.blocked !== waiting && settled.blocked) log(`owner hand-off: the key for the new owner opens nothing yet: ${settled.blocked}`);
+    waiting = settled.blocked;
     if (settled.blocked) blocked = settled.blocked;
     else if (choice.off) blocked = "off";
     else if (boxed === "unproven") blocked = "box_not_checked";
@@ -280,7 +283,7 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
       const opened = deps.sessions.openPairing({
         scopes: ["admin", "client"], label: fields.label ?? "Dashboard", browser: true, owner: now.record.owner.email, device: "computer",
         // Security: the key or the choice can change in the two minutes before the browser comes.
-        consumed: () => { const then = current(); if (then?.print !== now.print || then.blocked) throw Object.assign(new PublicError("This sign-in has ended. Open Seira from your dashboard again.", 401), { code: "pairing_link_expired" }); },
+        consumed: () => { const then = current(); if (then?.print !== now.print || then.blocked) throw new PublicError("This sign-in has ended. Open Seira from your dashboard again.", 401); },
         ttlMs: Math.min(fields.ttlSeconds ?? CLOUD_BROWSER_SIGN_IN_MAX_TTL_S, CLOUD_BROWSER_SIGN_IN_MAX_TTL_S) * 1000,
       });
       const wall = (deps.now ?? Date.now)();

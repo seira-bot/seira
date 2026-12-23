@@ -31,9 +31,11 @@ export interface HandoffCliDeps {
   io?: { log(line: string): void; error(line: string): void };
   env?: NodeJS.ProcessEnv;
   stdin?: () => Promise<string>;
+  /** Whether the server on this port uses this data folder. */
+  running(port: number, dataDir: string): Promise<boolean>;
   /** A request to the server on this machine; rejects when none answers. */
   api(port: number, path: string, init?: { method?: string }): Promise<{ status: number; body: any }>;
-  tunnelEmail(dataDir: string): string | null;
+  tunnelAccount(dataDir: string): { email: string | null } | { unreadable: string };
   /** 0 once this machine has left its tunnel account. */
   logout(dataDir: string): Promise<number>;
 }
@@ -88,17 +90,19 @@ export async function runHandoffCli(argv: string[], deps: HandoffCliDeps): Promi
     else if (!before.record) io.log(`${files.keyFile} is ignored: it is not a key record that only its owner can read`);
     else {
       io.log(`a key is here for ${before.record.owner.email}, at ${before.record.address}`);
-      if (before.ownerId !== before.record.owner.id) io.log("the server has not taken over the new owner yet");
+      if (before.ownerId !== before.record.owner.id) io.log("the server has not taken over the new owner yet; if it runs, its log says why");
       if (before.off) io.log("an admin turned it off");
     }
     return 0;
   }
   if (anotherUsersFolder(args.dataDir)) { io.error(`${args.dataDir} belongs to another user; run this as the user that runs the server`); return 1; }
 
+  /** False when no server with this data folder answers: another one on the port must not be asked to end sign-ins. */
+  const running = () => deps.running(args.port, args.dataDir).catch(() => false);
   /** Any request to the signed route makes a running server look at the key again at once. */
-  const tell = () => deps.api(args.port, CLOUD_PAIRING_PATH).then(() => true, () => false);
+  const tell = async () => (await running()) && deps.api(args.port, CLOUD_PAIRING_PATH).then(() => true, () => false);
   const endSessions = async (): Promise<number> => {
-    const listed = await deps.api(args.port, "/api/auth/sessions").catch(() => null);
+    const listed = (await running()) ? await deps.api(args.port, "/api/auth/sessions").catch(() => null) : null;
     const later = `sign them out in Settings → Phone & devices, or with ${cliCommand("devices revoke ID")}`;
     if (listed?.status !== 200 || !Array.isArray(listed.body?.sessions)) {
       if (args.endSessions) io.error(`could not reach the sign-ins of the running server; ${later}`);
@@ -106,7 +110,10 @@ export async function runHandoffCli(argv: string[], deps: HandoffCliDeps): Promi
       return args.endSessions ? 1 : 0;
     }
     const opened = (listed.body.sessions as Array<{ id: string; owner?: string }>).filter((session) => session.owner);
-    if (!opened.length) return 0;
+    if (!opened.length) {
+      if (args.endSessions) io.log("the dashboard has no browser sign-in open here");
+      return 0;
+    }
     if (!args.endSessions) {
       io.log(`${opened.length} browser sign-in${opened.length === 1 ? "" : "s"} that the dashboard opened stay${opened.length === 1 ? "s" : ""} open; to end them, run this again with --end-sessions, or ${later}`);
       return 0;
@@ -132,7 +139,9 @@ export async function runHandoffCli(argv: string[], deps: HandoffCliDeps): Promi
   if (args.newOwner && !changing) { io.error(before.ownerId === null ? "this server has no owner on record, so nothing would be ended. Leave out --new-owner, and check who can sign in under Settings → People and Settings → Phone & devices" : "this key is for the same owner; leave out --new-owner"); return 1; }
   if (changing && before.record?.owner.id === before.ownerId && before.record?.key === record.key) { io.error("a new owner needs a new key"); return 1; }
   if (changing) {
-    const account = deps.tunnelEmail(args.dataDir);
+    const held = deps.tunnelAccount(args.dataDir);
+    if ("unreadable" in held) { io.error(`${held.unreadable} exists but could not be read, so nothing was changed. Fix or remove it, then try again`); return 1; }
+    const account = held.email;
     if (account && account.toLowerCase() !== record.owner.email.toLowerCase() && await deps.logout(args.dataDir) !== 0) {
       io.error("the previous owner's tunnel account is still signed in here, so nothing was changed; try again");
       return 1;
@@ -142,8 +151,12 @@ export async function runHandoffCli(argv: string[], deps: HandoffCliDeps): Promi
   files.place({ ...record, ...(changing ? { replacesOwner: before.ownerId! } : {}) });
   const told = await tell();
   io.log(`the key is here for ${record.owner.email}, at ${record.address}`);
-  if (!changing) return before.file === "read" && before.record?.key !== record.key ? endSessions() : 0;
-  if (files.read().ownerId === record.owner.id) { io.log("every sign-in of the previous owner has ended"); return 0; }
+  if (!changing) return args.endSessions || (before.file === "read" && before.record?.key !== record.key) ? endSessions() : 0;
+  if (files.read().ownerId === record.owner.id) {
+    files.place(record); // The change of owner is done; without its mark a lost choice file starts no second one.
+    io.log("every sign-in of the previous owner has ended");
+    return 0;
+  }
   io.log(told
     ? "the sign-ins of the previous owner are NOT ended yet: see the server's log. A sign-in list in SEIRA_SIGNIN_EMAILS or SEIRA_SIGNIN_MEMBER_EMAILS must be removed first"
     : "the server ends the sign-ins of the previous owner when it next starts, or within a minute if it runs on another port");

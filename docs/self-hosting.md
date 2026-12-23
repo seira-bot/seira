@@ -1355,18 +1355,19 @@ works. Browsers that are already signed in stay signed in. The command says so, 
 For that the server must be running, and with `SEIRA_LOOPBACK_TRUST=service` you do it in **Settings → Phone & devices**.
 
 **A new owner.** When the server goes to somebody else, place a key for the new account with
-`seira handoff place --new-owner < key.json`. It needs a new key. The server then:
+`seira handoff place --new-owner < key.json`. It needs a new key: never place one again that the previous owner had. The
+command first signs out of the tunnel account, unless it is already the new owner's. The server then:
 
 - empties the sign-in list, and removes all passkeys;
 - signs out every browser and paired device, and ends every access token and open pairing code;
-- signs out of the tunnel account, unless it is already the new owner's;
 - forgets the previous owner's choices about the hand-off.
 
 If the server is not running, it does this when it next starts. Without `--new-owner` a key for another account is
 refused. A changed email with the same account id is no new owner.
 
-Everything else stays: bots, chats, AI accounts, connected apps, Bot API keys, linked servers and SSH logins. Check these
-yourself before you hand a server over.
+Everything else stays: bots, chats, AI accounts, connected apps, Bot API keys, webhooks, a linked WhatsApp, the account
+for published pages, linked servers and SSH logins. Some of these are ways in too, so check them yourself before you hand
+a server over.
 
 A Seira backup and the copy that an update makes hold neither file, and a restore or a rollback leaves the ones on the
 server as they are. A disk snapshot, or a copy of the data folder that you made yourself, can bring an old key back: after
