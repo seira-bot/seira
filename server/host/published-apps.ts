@@ -29,7 +29,9 @@ export interface PublishedAppsDeps {
   /** The folder that is one conversation's alone: only its own turns work there. */
   ownFolder(botId: string, threadId: string): string;
   pages(): readonly PublishedPageRecord[];
-  unpublishPage(pageId: string): Promise<{ status: number; text: string }>;
+  /** Whether a page opens at its link now; absent, every page does. */
+  pageOnline?(page: PublishedPageRecord): boolean;
+  unpublishPage(pageId: string): Promise<{ status: number; text: string; reason?: string }>;
   /** Security: the Netlify token this person's own action may use for this bot's app from this conversation, or null.
    * Never another person's. */
   netlifyToken(botId: string, auth: RequestAuth, threadId: string | undefined): string | null;
@@ -70,6 +72,7 @@ const REFUSALS: Record<PublishedAppDeleteRefusal, { status: 403 | 404 | 409 | 50
   forbidden: { status: 403, error: "This app isn't yours to delete." },
   no_token: { status: 409, error: "No saved Netlify token can be used for this, so the app can't be deleted from here. Delete it on Netlify." },
   token_refused: { status: 409, error: "Netlify refused the saved token, so the app can't be deleted from here. Delete it on Netlify." },
+  elsewhere: { status: 409, error: "This server can't take down a page at a Seira link. Delete it where it was published: in the Seira app or the Cloud you moved from." },
   failed: { status: 502, error: "The app could not be deleted. Try again." },
 };
 
@@ -132,10 +135,13 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     const names = new Map(deps.bots().map((bot) => [bot.id, bot.name]));
     return deps.pages().map((page) => ({
       app: { id: `page-${page.pageId}`, source: "page" as const, title: page.title || page.pageId, url: page.url, bot: { id: page.botId, name: names.get(page.botId) ?? "" },
-        publishedAt: page.updatedAt, access: "link" as const },
+        publishedAt: page.updatedAt, access: page.audience ?? "link", ...(deps.pageOnline?.(page) === false ? { status: "not_live" as const } : {}) },
       threads: () => page.cards.map((card) => card.threadId).reverse(),
       needsThread: true,
-      remove: async () => ((await deps.unpublishPage(page.pageId)).status === 200 ? null : "failed"),
+      remove: async () => {
+        const { status, reason } = await deps.unpublishPage(page.pageId);
+        return status === 200 ? null : reason === "elsewhere" ? "elsewhere" : "failed";
+      },
     }));
   }
 

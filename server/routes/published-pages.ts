@@ -22,6 +22,8 @@ export interface PagesInternalContext {
   json: typeof sendJson;
   botId: string;
   threadId: string;
+  /** Why this turn may not publish or take down, for the bot to tell the person; null when it may. */
+  refusal?: () => string | null;
   /** index.ts's readInternalBody: re-checks the capability after the read. */
   readBody: () => Promise<unknown>;
   /** Throws once the turn that owns the capability has ended (Stop, or the turn settled). */
@@ -50,6 +52,8 @@ export function createPagesInternalRoutes(publisher: PagePublisher) {
   return async (ctx: PagesInternalContext): Promise<typeof PASS | void> => {
     if (ctx.method !== "POST" || (ctx.path !== PUBLISH && ctx.path !== UNPUBLISH)) return PASS;
     const raw = await ctx.readBody();
+    const refusal = ctx.refusal?.();
+    if (refusal) return void ctx.json(ctx.res, 403, { error: refusal });
     const { roots, vmWorkspace } = await ctx.folders();
     const folders = vmWorkspace ? [vmWorkspace, ...roots] : roots;
     ctx.requireActive();
