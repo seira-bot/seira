@@ -1,4 +1,4 @@
-import { Search, Keyboard, Fingerprint, LifeBuoy, Landmark, LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Trash2, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
+import { BookOpen, Table2, Search, Keyboard, Fingerprint, LifeBuoy, Landmark, LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Trash2, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
 import type { LocaleKey } from "@/locales";
 import { RELEASES_URL } from "@/lib/app-links";
 
@@ -11,6 +11,14 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.236", items: [
+    { id: "sheets", icon: Table2, kind: "new" },
+    { id: "documentsEverywhere", icon: FileText, kind: "improved" },
+    { id: "pdfPreview", icon: BookOpen, kind: "new" },
+    { id: "backupCompressed", icon: Archive, kind: "improved" },
+    { id: "teamFilesCap", icon: HardDrive, kind: "fixed" },
+    { id: "pairPlainHttp", icon: ShieldCheck, kind: "security" },
+  ] },
   { version: "0.1.235", items: [
     { id: "documents", icon: FileText, kind: "new" },
     { id: "commandCodeAccounts", icon: KeyRound, kind: "new" },

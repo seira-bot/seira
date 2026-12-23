@@ -211,7 +211,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document (Advanced mode: the document button next to the + button); New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A document of one chat in blocks (headings, text, lists, to-dos, code, tables) that the person and the bot edit together beside the chat. Downloads as .docx or Markdown. Bot changes show as cards; a person's newer edit is never overwritten.",
     tools: ["document"],
-    releaseNotes: ["documents"],
+    releaseNotes: ["documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
@@ -219,6 +219,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Sheet (Advanced mode: the sheet button next to the + button); New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
     does: "A spreadsheet of one chat: tabs of cells with formulas (SUM, IF, VLOOKUP and more) and column formats, edited by the person and the bot together beside the chat. Downloads as .xlsx or .csv. A person's newer edit is never overwritten.",
     tools: ["sheet"],
+    releaseNotes: ["sheets"],
   },
   {
     id: "waits",
@@ -642,7 +643,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Files in the sidebar",
     does: "A bot attaches a finished file to the chat so the person can preview and download it. Its name opens text, Markdown, HTML and PDF files.",
     tools: ["attach_file"],
-    releaseNotes: ["textPreview", "htmlPreviewErrors"],
+    releaseNotes: ["pdfPreview", "textPreview", "htmlPreviewErrors"],
   },
   {
     id: "secrets",
@@ -743,7 +744,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Backups",
     place: "Settings → Import & export → Take things out → Export full backup",
     does: "A full backup of chats, bots and settings, saved as a .seirabackup file. Older backup files still open. On a server with an https address, the export can make a move code instead, and a new server pulls the backup with it.",
-    releaseNotes: ["backupPasskeys", "moveInServer", "backupName", "backupParts", "backupCheck", "backupSizes", "restoreChecklist"],
+    releaseNotes: ["backupCompressed", "backupPasskeys", "moveInServer", "backupName", "backupParts", "backupCheck", "backupSizes", "restoreChecklist"],
   },
   {
     id: "whats-new",

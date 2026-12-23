@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.235 and its documents and Command Code accounts", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.235");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["documents", "commandCodeAccounts", "inboxNeedsYou", "boardComingUp", "panelPhoneActions", "cloneServer", "chatCleanup", "roomThreadFiles", "backupPasskeys", "formatToolbar", "deskStrip", "annoyedMessages"]);
+  it("starts with 0.1.236 and its sheets and documents", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.236");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["sheets", "documentsEverywhere", "pdfPreview", "backupCompressed", "teamFilesCap", "pairPlainHttp"]);
+  });
+  it("keeps the documents and Command Code accounts for 0.1.235", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.235")!.items.map(item => item.id)).toEqual(["documents", "commandCodeAccounts", "inboxNeedsYou", "boardComingUp", "panelPhoneActions", "cloneServer", "chatCleanup", "roomThreadFiles", "backupPasskeys", "formatToolbar", "deskStrip", "annoyedMessages"]);
   });
   it("keeps the Antigravity sign-in fix for 0.1.234", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.234")!.items.map(item => item.id)).toEqual(["antigravityBackground", "roomThreadSteps", "clearHistory", "linkedServersManage", "ownEstates", "codexLateRefusal", "browserSteadyView", "usageCapDeleted", "chromeCopyEnds"]);
