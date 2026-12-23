@@ -13,7 +13,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
   const { view, replace, reload } = useDocument(documentId);
   const doc = view.status === "ready" ? view.doc : null;
   const editor = useDocumentEditor(doc, replace);
-  const [title, setTitle] = useState<string | null>(null);
+  const [title, setTitle] = useState<{ text: string; base: number } | null>(null);
 
   useEffect(() => {
     if (doc) openPage(threadId, { document: { documentId, seq: doc.seq } });
@@ -23,12 +23,12 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
     if (openPageFor(threadId)?.document?.documentId !== documentId) onClose();
   }), [threadId, documentId, onClose]);
 
-  const shownTitle = title ?? doc?.title ?? t("document.title");
+  const shownTitle = title?.text ?? doc?.title ?? t("document.title");
   const rename = () => {
     if (title === null) return;
-    const next = title.trim();
+    const next = title.text.trim();
     setTitle(null);
-    if (next && next !== doc?.title) void editor.rename(next);
+    if (next && next !== doc?.title) void editor.rename(next, title.base);
   };
 
   return (
@@ -37,7 +37,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
       <div className="flex items-center gap-2 border-b border-hairline/40 px-4 py-2.5">
         {canWrite && doc
           ? <input value={shownTitle} dir="auto" maxLength={DOCUMENT_LIMITS.title} aria-label={t("document.rename")}
-              onChange={(event) => setTitle(event.target.value)} onBlur={rename}
+              onChange={(event) => { const text = event.target.value; setTitle((was) => ({ text, base: was?.base ?? doc.seq })); }} onBlur={rename}
               onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { setTitle(null); event.currentTarget.blur(); } }}
               className="min-w-0 flex-1 truncate rounded bg-transparent px-1 text-[15px] font-semibold text-ink outline-none focus:bg-ink/[0.04]" />
           : <div className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink" title={shownTitle}><bdi dir="auto">{shownTitle}</bdi></div>}

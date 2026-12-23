@@ -44,9 +44,10 @@ function documentBlock(documents: OpenDocuments | null | undefined, threadId: st
   const { documentId, seq } = parsed.data.document;
   const doc = documents?.summary(documentId);
   if (!doc || doc.threadId !== threadId) return null;
-  const stale = doc.seq === seq ? "" : ` (the person saw ${seq}; read it before you change what a person changed)`;
+  // Security: no seq here. The bot gets one only with the content it reads, so its first write can't pass over an edit.
+  const stale = doc.seq === seq ? "" : " It changed after the person last looked.";
   return [
-    `The person had your document open beside the chat while writing this message, so "this", "here" or "the document" most likely means it. Document id "${doc.id}", seq ${doc.seq}${stale}. To read or change it, call the document tool with this document_id.`,
+    `The person had your document open beside the chat while writing this message, so "this", "here" or "the document" most likely means it. Document id "${doc.id}".${stale} Read it with the document tool before you change it.`,
     recordsBlock("the open document's title", [clean(doc.title, 120)]),
   ].join("\n") + "\n\n";
 }

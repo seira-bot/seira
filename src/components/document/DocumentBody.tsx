@@ -65,7 +65,6 @@ export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; ed
     if (event.key === "Enter" && !event.shiftKey && block.type !== "code") {
       event.preventDefault();
       const split = splitOps(block, text, at);
-      if (split.caretInNew) editor.type(block.id, split.before);
       void editor.change(split.ops).then((added) => { if (added?.[0]) setFocus({ id: added[0], caret: 0 }); });
       return;
     }
@@ -80,8 +79,9 @@ export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; ed
       event.preventDefault();
       if (isText(previous.type)) {
         const joined = editor.text(previous);
-        editor.type(previous.id, joined + text);
-        void editor.change([{ op: "delete", id: block.id }]).then(() => setFocus({ id: previous.id, caret: joined.length }));
+        void editor.change([{ op: "update", id: previous.id, set: { text: joined + text } }, { op: "delete", id: block.id }]).then((added) => {
+          if (added) setFocus({ id: previous.id, caret: joined.length });
+        });
       } else if (text === "") {
         void editor.change([{ op: "delete", id: block.id }]).then(() => goTo(neighbour(block.id, -1), "end"));
       }
@@ -107,9 +107,7 @@ export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; ed
   const onType = (block: DocumentBlock, value: string) => {
     const turned = block.type === "paragraph" ? shortcut(value) : null;
     if (!turned) return editor.type(block.id, value.slice(0, DOCUMENT_LIMITS.text));
-    editor.type(block.id, turned.rest);
-    setFocus({ id: block.id, caret: 0 });
-    void editor.change([{ op: "update", id: block.id, set: turned.set }]);
+    void editor.change([{ op: "update", id: block.id, set: { ...turned.set, text: turned.rest } }]).then(() => setFocus({ id: block.id, caret: 0 }));
   };
 
   const menu = (block: DocumentBlock, index: number): InlineMenuItem[] => [
@@ -215,9 +213,14 @@ function BlockField({ block, value, caret, onChange, onKey, onBlur }: {
 
 function TableBlock({ block, canWrite, editor }: { block: DocumentBlock; canWrite: boolean; editor: DocumentEditor }) {
   const [rows, setRows] = useState(block.rows ?? []);
-  const [dirty, setDirty] = useState(false);
-  useEffect(() => { if (!dirty) setRows(block.rows ?? []); }, [block.rows, dirty]);
-  const save = (next: string[][]) => { setDirty(false); void editor.change([{ op: "update", id: block.id, set: { rows: next } }]); };
+  // The table's seq when the person began to change it: a save says it saw that, so a newer change is not written over.
+  const [from, setFrom] = useState<number | null>(null);
+  useEffect(() => { if (from === null) setRows(block.rows ?? []); }, [block.rows, from]);
+  const save = (next: string[][]) => {
+    const seen = from ?? block.seq;
+    setFrom(null);
+    void editor.change([{ op: "update", id: block.id, seen, set: { rows: next } }]);
+  };
   const columns = rows[0]?.length ?? 0;
   const L = DOCUMENT_LIMITS;
   return (
@@ -231,8 +234,8 @@ function TableBlock({ block, canWrite, editor }: { block: DocumentBlock; canWrit
                   <td key={c} className="min-w-[96px] border-s border-hairline/40 p-0 first:border-s-0">
                     {canWrite
                       ? <input value={cell} dir="auto" maxLength={L.cell} aria-label={t("document.table.cell", { row: r + 1, column: c + 1 })}
-                          onChange={(event) => { setDirty(true); setRows(rows.map((one, i) => (i === r ? one.map((value, j) => (j === c ? event.target.value : value)) : one))); }}
-                          onBlur={() => { if (dirty) save(rows); }}
+                          onChange={(event) => { setFrom((was) => was ?? block.seq); setRows(rows.map((one, i) => (i === r ? one.map((value, j) => (j === c ? event.target.value : value)) : one))); }}
+                          onBlur={() => { if (from !== null) save(rows); }}
                           className="w-full bg-transparent px-2.5 py-1.5 text-ink outline-none focus:bg-ink/[0.04]" />
                       : <div dir="auto" className="px-2.5 py-1.5 text-ink">{cell}</div>}
                   </td>

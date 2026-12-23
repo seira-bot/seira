@@ -96,6 +96,18 @@ describe("a document", () => {
       .toBe("# T\n\n| a&#124;b | c\\ |\n| --- | --- |\n| 1 | 2 |\n");
   });
 
+  it("checks seen against the block's own seq, and refuses a seen above it", () => {
+    const { store, doc } = fresh();
+    const made = store.write(doc.id, { author: BOT, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }] });
+    if (!made.ok) throw new Error("not written");
+    const id = made.state.blocks[0]!.id;
+    expect(store.write(doc.id, { author: ADA, base: 1, ops: [{ op: "update", id, set: { text: "Ada's" } }] }).ok).toBe(true);
+    expect(store.write(doc.id, { author: BOT, base: null, ops: [{ op: "update", id, seen: 999, set: { text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "bad_seq" }] });
+    expect(store.write(doc.id, { author: BOT, base: null, ops: [{ op: "update", id, seen: 1, set: { text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "document_changed" }] });
+    expect(store.write(doc.id, { author: BOT, base: null, ops: [{ op: "update", id, seen: 2, set: { text: "after Ada" } }] })).toMatchObject({ ok: true, seen: null });
+    expect(store.get(doc.id)?.blocks[0]?.text).toBe("after Ada");
+  });
+
   it("fences code so backticks inside can't close it", () => {
     expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "code", text: "a\n```\nb", language: "md" }] })).toBe("# T\n\n````md\na\n```\nb\n````\n");
   });

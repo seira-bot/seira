@@ -70,12 +70,13 @@ export interface DocumentState extends DocumentSummary {
   blocks: DocumentBlock[];
 }
 
-/** One change. `after` names the block a new or moved block follows; null puts it first, absent puts it last. */
+/** One change. `after` names the block a new or moved block follows; null puts it first, absent puts it last. `seen` is
+ * the block's own seq as the writer read it, checked in place of the write's base. */
 export type DocumentOp =
   | { op: "insert"; after?: string | null; block: DocumentBlockContent }
-  | { op: "update"; id: string; set: Partial<Omit<DocumentBlockContent, "type">> & { type?: DocumentBlockType } }
-  | { op: "delete"; id: string }
-  | { op: "move"; id: string; after?: string | null };
+  | { op: "update"; id: string; seen?: number; set: Partial<Omit<DocumentBlockContent, "type">> & { type?: DocumentBlockType } }
+  | { op: "delete"; id: string; seen?: number }
+  | { op: "move"; id: string; seen?: number; after?: string | null };
 
 // A pipe in a cell is written as its character reference, so it can't split the cell and no escape needs escaping.
 const TABLE_LINE = (row: readonly string[]) => `| ${row.map((cell) => cell.replace(/\|/g, "&#124;").replace(/\n/g, " ")).join(" | ")} |`;

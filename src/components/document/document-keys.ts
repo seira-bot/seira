@@ -24,13 +24,14 @@ export function nextBlock(block: DocumentBlockContent, text: string): DocumentBl
   return { type: "paragraph", text };
 }
 
-/** Enter in a text block, the caret at `at`: splits it in two, or ends an empty list item as a paragraph. */
-export function splitOps(block: DocumentBlock, text: string, at: number): { ops: DocumentOp[]; before: string; caretInNew: boolean } {
+/** Enter in a text block, the caret at `at`: splits it in two, or ends an empty list item as a paragraph. Both halves
+ * go in the ops, so a refused split leaves the block whole. */
+export function splitOps(block: DocumentBlock, text: string, at: number): { ops: DocumentOp[]; caretInNew: boolean } {
   if (isList(block.type) && text === "") {
-    return { ops: [{ op: "update", id: block.id, set: { type: "paragraph" } }], before: "", caretInNew: false };
+    return { ops: [{ op: "update", id: block.id, set: { type: "paragraph" } }], caretInNew: false };
   }
   const before = text.slice(0, at), after = text.slice(at);
-  return { ops: [{ op: "insert", after: block.id, block: nextBlock(block, after) }], before, caretInNew: true };
+  return { ops: [{ op: "update", id: block.id, set: { text: before } }, { op: "insert", after: block.id, block: nextBlock(block, after) }], caretInNew: true };
 }
 
 /** Numbers of numbered items, counting again after anything that is not one at the same depth or deeper. */

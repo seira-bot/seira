@@ -21,9 +21,9 @@ describe("typing in a document", () => {
 
   it("splits a block at the caret, goes on with the same list, and ends an empty list item", () => {
     const item = block("b1", { type: "todo", text: "call Ada", checked: true, indent: 1 });
-    expect(splitOps(item, "call Ada", 4)).toEqual({ before: "call", caretInNew: true, ops: [{ op: "insert", after: "b1", block: { type: "todo", text: " Ada", indent: 1, checked: false } }] });
-    expect(splitOps(block("b2", { type: "heading", level: 1 }), "Title", 5).ops[0]).toMatchObject({ block: { type: "paragraph", text: "" } });
-    expect(splitOps(block("b3", { type: "bullet" }), "", 0)).toEqual({ before: "", caretInNew: false, ops: [{ op: "update", id: "b3", set: { type: "paragraph" } }] });
+    expect(splitOps(item, "call Ada", 4)).toEqual({ caretInNew: true, ops: [{ op: "update", id: "b1", set: { text: "call" } }, { op: "insert", after: "b1", block: { type: "todo", text: " Ada", indent: 1, checked: false } }] });
+    expect(splitOps(block("b2", { type: "heading", level: 1 }), "Title", 5).ops[1]).toMatchObject({ block: { type: "paragraph", text: "" } });
+    expect(splitOps(block("b3", { type: "bullet" }), "", 0)).toEqual({ caretInNew: false, ops: [{ op: "update", id: "b3", set: { type: "paragraph" } }] });
   });
 
   it("numbers a numbered list per depth and starts again after other blocks", () => {

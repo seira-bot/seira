@@ -33,7 +33,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
     }
   }, [doc]);
 
-  const send = useCallback((extra: readonly DocumentOp[], title?: string): Promise<string[] | null> => {
+  const send = useCallback((extra: readonly DocumentOp[], title?: string, titleBase?: number): Promise<string[] | null> => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     const job = chain.current.then(async (): Promise<string[] | null> => {
       const current = latest.current;
@@ -42,7 +42,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
       const typed = [...drafts.current].filter(([id]) => present.has(id)).map(([id, draft]): [string, Draft] => [id, { ...draft }]);
       const ops: DocumentOp[] = [...typed.map(([id, draft]): DocumentOp => ({ op: "update", id, set: { text: draft.text } })), ...extra];
       if (!ops.length && title === undefined) return null;
-      const base = Math.min(current.seq, ...typed.map(([, draft]) => draft.base));
+      const base = Math.min(current.seq, titleBase ?? current.seq, ...typed.map(([, draft]) => draft.base));
       setSaving((count) => count + 1);
       try {
         const saved = await writeDocument(current.id, base, ops, title);
@@ -57,6 +57,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
         }
         if (saved.refused) {
           setNote(saved.refused.some((one) => one.code === "document_changed") ? "conflict" : "refused");
+          if (drafts.current.size) schedule();
           redraw((n) => n + 1);
           return null;
         }
@@ -104,9 +105,11 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
       redraw((n) => n + 1);
       schedule();
     },
-    /** Sends a change of shape together with the typing waiting before it. Answers the new block ids, or null. */
+    /** Sends a change of shape together with the typing waiting before it. Answers the new block ids, or null. Ops
+     * carry the text they change themselves, so a refused change leaves the person's typing as it was. */
     change: (ops: readonly DocumentOp[]) => send(ops),
-    rename: (title: string) => send([], title),
+    /** `base`: the document's seq when the person began to type the title, so a newer title is not written over. */
+    rename: (title: string, base: number) => send([], title, base),
     flush: () => send([]),
   };
 }

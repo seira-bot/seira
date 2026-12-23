@@ -114,6 +114,10 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
     if (seen !== undefined && (typeof seen !== "number" || !Number.isInteger(seen) || seen < 0)) {
       return void refused.push({ index, id, code: "bad_op", message: "seen is the block's seq from your read." });
     }
+    // Security: a seen above the block's own seq would make any later change look already read.
+    if (seen !== undefined && !added.has(id) && seen > block.seq) {
+      return void refused.push({ index, id, code: "bad_seq", message: `seen ${seen} is newer than the block (${block.seq}). Read it again.` });
+    }
     if (!added.has(id) && theirs(block, seen)) {
       return void refused.push({ index, id, code: "document_changed", message: "Someone else changed this block after your last read. Read it again." });
     }
