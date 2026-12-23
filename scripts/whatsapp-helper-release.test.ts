@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { WHATSAPP_TARGETS, whatsappReleaseSchema } from "../server/whatsapp/release.ts";
-import { buildEnv } from "./build-whatsapp-helper.mjs";
+import { buildEnv, namesLoader } from "./build-whatsapp-helper.mjs";
 import { assetProblem, buildsIn, crateVersion, fileFor, LICENSES, MANIFEST, nextManifest, pin, publish, TARGETS, urlFor } from "./whatsapp-helper-release.mjs";
 
 const COMMIT = "a".repeat(40);
@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
 /** A GitHub that holds one release, with the few answers that the script reads. */
-function github(options: { published?: boolean; draft?: boolean; tag?: string; corrupt?: string; lose?: string; late?: number; target?: string; badTag?: string; tagError?: boolean } = {}) {
+function github(options: { published?: boolean; draft?: boolean; tag?: string; corrupt?: string; lose?: string; late?: number; target?: string; badTag?: string; tagError?: boolean; early?: boolean } = {}) {
   const calls: string[][] = [];
   let tag = options.tag;
   let release: { id: number; tag_name: string; draft: boolean; target_commitish: string } | null =
@@ -39,6 +39,7 @@ function github(options: { published?: boolean; draft?: boolean; tag?: string; c
     run: async (args: string[]) => {
       calls.push(args);
       if (args[1] === "upload") for (const file of args.slice(args.indexOf("--clobber") + 1)) if (basename(file) !== options.lose) assets.set(basename(file), readFileSync(file));
+      if (args[1] === "upload" && options.early) release!.draft = false;
       if (args.includes("--target")) release = { id: 1, tag_name: args[2]!, draft: true, target_commitish: options.target ?? args[args.indexOf("--target") + 1]! };
       if (args.includes("--draft=false")) {
         release!.draft = false;
@@ -120,6 +121,12 @@ describe("the checks before and after the release is public", () => {
     await expect(publish({ ...github(), folder, version: "0.1.0", commit: "main" })).rejects.toThrow(/40-character/);
   });
 
+  it("stops when the release became public before its files were checked", async () => {
+    const hub = github({ early: true });
+    await expect(publishWith(hub)).rejects.toThrow(/is not on/);
+    expect(published(hub)).toBe(false);
+  });
+
   it("reports a tag that is not on the build commit after the release", async () => {
     await expect(publishWith(github({ badTag: "e".repeat(40) }))).rejects.toThrow(/points at e+, not at a+/);
   });
@@ -177,7 +184,20 @@ describe("the build environment of the WhatsApp program", () => {
     expect(env.CARGO_ENCODED_RUSTFLAGS).toBe(`--remap-path-prefix=${join(folder, "cargo")}=/cargo\x1f--remap-path-prefix=${join(folder, "seira-wa")}=/seira-wa`);
     expect(env.CFLAGS_x86_64_unknown_linux_musl).toContain(`-ffile-prefix-map=${join(folder, "cargo")}=/cargo`);
     expect(env.CC_x86_64_unknown_linux_musl).toBe("musl-gcc");
-    expect(env.CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER).toBe("musl-gcc");
+    expect(env.CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER).toBe("cc");
+  });
+
+  it("tells a static program from one that needs a loader", () => {
+    const elf = (...types: number[]) => {
+      const bytes = Buffer.alloc(64 + types.length * 56);
+      bytes.writeBigUInt64LE(64n, 32);
+      bytes.writeUInt16LE(56, 54);
+      bytes.writeUInt16LE(types.length, 56);
+      types.forEach((type, index) => bytes.writeUInt32LE(type, 64 + index * 56));
+      return bytes;
+    };
+    expect(namesLoader(elf(1, 2, 7))).toBe(false);
+    expect(namesLoader(elf(6, 3, 1))).toBe(true);
   });
 
   it("links the C runtime into the Windows program, and names the oldest macOS", () => {

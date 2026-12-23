@@ -976,14 +976,15 @@ To publish a new version:
 
    ```sh
    gh release download seira-wa-v<version> --repo seira-bot/seira --pattern 'seira-wa-*' --dir <folder>
-   for file in <folder>/*; do gh attestation verify "$file" --repo seira-bot/seira --signer-workflow seira-bot/seira/.github/workflows/whatsapp-helper-release.yml; done
-   node scripts/whatsapp-helper-release.mjs pin <version>
+   verify() { gh attestation verify "$1" --repo seira-bot/seira --source-ref refs/heads/main --signer-workflow seira-bot/seira/.github/workflows/whatsapp-helper-release.yml; }
+   (for file in <folder>/*; do verify "$file" || exit 1; done) && node scripts/whatsapp-helper-release.mjs pin <version>
    ```
 
-   The command downloads each public file and hashes it again. The hashes of the
-   earlier version move to `previous`, so an installed copy can run until its
-   update. The `WhatsApp helper install` workflow then installs every target from
-   the pinned address.
+   The pins are written only when every file passes. The command downloads each
+   public file and hashes it again. The hashes of the earlier version move to
+   `previous`, so an installed copy can run until its update. The
+   `WhatsApp helper install` workflow then installs every target from the pinned
+   address.
 
 A person gets the new version with the next app release.
 

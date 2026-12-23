@@ -2249,12 +2249,13 @@ describe("WhatsApp helper workflows", () => {
     expect(checks.map((step) => step.if)).toEqual(["${{ !endsWith(matrix.target, '-musl') }}", "${{ endsWith(matrix.target, '-musl') }}"]);
     const folder = mkdtempSync(join(tmpdir(), "helper-install-"));
     try {
-      for (const name of ["node", "docker"]) writeFileSync(join(folder, name), '#!/bin/sh\necho "$@"\n', { mode: 0o755 });
+      for (const name of ["node", "docker"]) writeFileSync(join(folder, name), '#!/bin/sh\necho "$@"\nexit 3\n', { mode: 0o755 });
       for (const step of checks) {
         expect(step.env).toEqual({ FILE: "whatsapp-build/${{ matrix.file }}", BUILT: "${{ inputs.built }}" });
         for (const [built, wanted] of [["true", "--built build/file"], ["false", "--pinned"], ["", "--pinned"]]) {
           const result = spawnSync("bash", ["-eo", "pipefail", "-c", step.run!], { encoding: "utf8", env: { PATH: `${folder}:${process.env.PATH}`, GITHUB_WORKSPACE: folder, FILE: "build/file", BUILT: built } });
           expect(result.stdout.trim().endsWith(`check-whatsapp-install.ts ${wanted}`), `${step.name} ${built}`).toBe(true);
+          expect(result.status, `${step.name} ${built} passes the failure on`).toBe(3);
         }
       }
     } finally {
