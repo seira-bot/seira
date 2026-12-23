@@ -14735,5 +14735,7 @@
   "attach.zoomIn": "Aumentar zoom",
   "attach.zoomOut": "Diminuir zoom",
   "attach.zoomFit": "Ajustar imagem à janela",
-  "attach.zoomFitShort": "Ajustar"
+  "attach.zoomFitShort": "Ajustar",
+  "server.document.started": "Comecei o documento “{title}”.",
+  "server.document.updated": "Atualizei o documento “{title}”: {added} adicionados, {changed} alterados, {removed} removidos."
 }

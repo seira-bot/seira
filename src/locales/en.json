@@ -14735,5 +14735,7 @@
   "attach.zoomIn": "Zoom in",
   "attach.zoomOut": "Zoom out",
   "attach.zoomFit": "Fit image to window",
-  "attach.zoomFitShort": "Fit"
+  "attach.zoomFitShort": "Fit",
+  "server.document.started": "Started the document “{title}”.",
+  "server.document.updated": "Updated the document “{title}”: {added} added, {changed} changed, {removed} removed."
 }
