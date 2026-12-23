@@ -84,6 +84,17 @@ A requester waiting on a cut turn hears what the restart did in its next turn (`
 
 What a cut turn did outward is the host's knowledge, read through the optional port `outward(a)` (§8): the labels of the outward actions the turn completed since it began (`"GMAIL_SEND_EMAIL"`, `"git push"`), from the thread's own activity rows, never from model text. The runtime asks once, at open, only for a running node with no children since its turn began. Absent, empty, or throwing ("not now") means nothing known, and the turn reruns once.
 
+### Subagent groups
+
+A subagent group (`server/subagent-groups/`) is one row of `subagent_groups` in the same `runtime.db`, and not a tree of assignments: the runtime dispatches every live assignment as a hand-off, runs a cut turn once more whoever wrote, and restarts its windows at boot. Hand-offs are not affected by groups. Nothing in the app starts a group yet.
+
+- **Approval** names the digest of the plan that was shown. It admits the group once; another plan under the same id is refused.
+- **Order**: a task starts once every task it waits for completed, within the limits of its group and of the server. A task that did not complete skips only what depends on it. A stopped run keeps its slot until its engine has stopped.
+- **Stop and deadlines** are written before a run is aborted, and an ended task never reopens. Deadlines are on the wall clock from the approval and from the first start: downtime counts, and a rerun gets no new one.
+- **Restart**: a cut task that may write ends `failed(interrupted)` and is never run again. A cut reader runs once more, then ends the same way. A group in a restored workspace does not go on.
+- **Result**: stored first, then delivered in the plan's order under a stable `deliveryId`. A crash between the two delivers it again under the same id, so the receiver drops one it already has.
+- A row that is damaged or from another version never runs, and stays as it is.
+
 ## 6. Budgets and clocks
 
 Three budgets per root, counted since the root's last durable progress (a settlement, a completed turn): `requests`, `executions`, `wakes`. Progress renews them; nothing else does. One call that reaches several teammates (`fanOut`) counts as one request. The owed follow-up turn of a node whose children all settled is never refused for budget.

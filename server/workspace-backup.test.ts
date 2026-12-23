@@ -9,6 +9,8 @@ import { Header } from "tar";
 import { browserProfilesRoot } from "./browser-engine.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
 import type { Assignment } from "./runtime/types.ts";
+import type { PlannedTask } from "./subagent-groups/plan.ts";
+import { planDigest } from "./subagent-groups/store.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -27,6 +29,8 @@ const RUNTIME_ROW: Assignment = {
   mode: "work", reply: "resume", brief: "Ship it", status: "completed", outcome: "done", level: "ask", levelSource: "own",
   executions: 1, restarts: 0, createdAt: 1_000, lastActivityAt: 2_000, finishedAt: 2_000, result: "Built", rework: false, version: 1,
 };
+const GROUP_TASK: PlannedTask = { id: "a", title: "A", instructions: "Look.", job: "research", access: "read", writes: [], after: [],
+  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [] };
 const RUNTIME_LIVE_ROW: Assignment = {
   ...RUNTIME_ROW, id: "live", rootId: "live", status: "running", executions: 1, restarts: 0, restart: "rerun", result: "",
   question: undefined, createdAt: 3_000, lastActivityAt: 3_000, startedAt: 3_000,
@@ -61,6 +65,8 @@ function fixture(root: string): DatabaseSync {
   try {
     runtime.insert(RUNTIME_ROW, { kind: "enqueued", at: RUNTIME_ROW.createdAt });
     runtime.insert(RUNTIME_LIVE_ROW, { kind: "started", at: RUNTIME_LIVE_ROW.createdAt });
+    runtime.groups.insert({ version: 1, id: "group", chat: { botId: "bot", threadId: "thread" }, phase: "running", digest: planDigest([GROUP_TASK]), createdAt: 1, deadlineAt: 9e15,
+      tasks: [{ plan: GROUP_TASK, status: "running", starts: 1 }] });
   } finally { runtime.close(); }
   json(join(root, "delegation-receipts.json"), [{ id: "receipt" }]);
   json(join(root, "sessions.json"), { identity: "source-session" });
@@ -289,6 +295,8 @@ describe("encrypted full workspace backups", () => {
         expect(rows[1]).toMatchObject({ id: "live", status: "failed", outcome: "interrupted", result: "Not resumed after workspace restore." });
         expect(rows[1]).not.toHaveProperty("restart");
         expect(restoredRuntime.prepare("SELECT status FROM assignments WHERE id = 'live'").get()).toEqual({ status: "failed" });
+        expect(JSON.parse(String(restoredRuntime.prepare("SELECT json FROM subagent_groups WHERE phase = 'done'").get()!.json)).tasks[0])
+          .toMatchObject({ status: "failed", outcome: "interrupted", text: "Not resumed after workspace restore." });
         expect(restoredRuntime.prepare("SELECT kind FROM assignment_events ORDER BY id").all().map((row) => row.kind)).toEqual(["enqueued", "started", "settled"]);
       } finally { restoredRuntime.close(); }
       expect(readJson(join(target, "delegation-receipts.json"))).toEqual([{ id: "receipt" }]);

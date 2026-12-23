@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
 import { timeBlocking } from "../perf/loop-stalls.ts";
+import { GROUP_SCHEMA, groupStore, type GroupStore } from "../subagent-groups/store.ts";
 import { TERMINAL, type Assignment, type AssignmentEvent, type EventKind, type InboxItem, type Owner } from "./types.ts";
 
 const evidenceSchema = z.object({
@@ -89,6 +90,7 @@ const assignmentSchema = z.object({
 
 export interface RuntimeStore {
   readonly path: string;
+  readonly groups: GroupStore;
   get(id: string): Assignment | undefined;
   /** Direct children, createdAt order. */
   children(id: string): Assignment[];
@@ -238,6 +240,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
     db.exec("PRAGMA synchronous = NORMAL");
   }
   db.exec(SCHEMA);
+  db.exec(GROUP_SCHEMA);
 
   const statements = {
     get: db.prepare("SELECT id, json FROM assignments WHERE id = ?"),
@@ -297,6 +300,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
 
   return {
     path,
+    groups: groupStore(db, transaction),
     get(id) {
       const row = statements.get.get(id) as Row | undefined;
       return row ? readAssignment(row) : undefined;

@@ -1,0 +1,161 @@
+import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+
+import { canonicalJson } from "../../shared/package-format.ts";
+import type { Outcome, Status } from "../runtime/types.ts";
+import type { PlannedTask } from "./plan.ts";
+
+/** `skipped`: a task it waited for did not complete, so it never started. */
+export type GroupTaskStatus = Extract<Status, "queued" | "running" | "completed" | "failed" | "cancelled"> | "skipped";
+
+const TASK_STATUSES = ["queued", "running", "completed", "failed", "cancelled", "skipped"] as const satisfies readonly GroupTaskStatus[];
+const TASK_OUTCOMES = ["done", "provider_error", "stalled", "denied", "refused", "interrupted", "expired", "stopped"] as const satisfies readonly Outcome[];
+
+export interface GroupTask {
+  plan: PlannedTask;
+  status: GroupTaskStatus;
+  outcome?: (typeof TASK_OUTCOMES)[number];
+  /** The prerequisite that did not complete. */
+  skippedFor?: string;
+  /** What the run said, or why it failed. */
+  text?: string;
+  /** Times it was started. A restart runs a cut reader once more. */
+  starts: number;
+  startedAt?: number;
+  /** Set at its first start, on the wall clock: neither downtime nor a rerun moves it. */
+  deadlineAt?: number;
+  finishedAt?: number;
+}
+
+/** proposed: waits for the person. withdrawn: never approved. done: every task ended, its result is not delivered yet. */
+const GROUP_PHASES = ["proposed", "withdrawn", "running", "done", "delivered"] as const;
+
+export interface SubagentGroup {
+  version: 1;
+  id: string;
+  /** The chat it was proposed in, where its result returns. */
+  chat: { botId: string; threadId: string };
+  phase: (typeof GROUP_PHASES)[number];
+  /** Of the tasks' plans: an approval names it, so it covers exactly what was shown. */
+  digest: string;
+  createdAt: number;
+  approvedAt?: number;
+  deadlineAt?: number;
+  finishedAt?: number;
+  /** In the proposal's order. */
+  tasks: GroupTask[];
+}
+
+export const planDigest = (tasks: readonly PlannedTask[]): string => createHash("sha256").update(canonicalJson(tasks)).digest("hex");
+
+const at = z.number().finite();
+const groupSchema = z.object({
+  version: z.literal(1),
+  id: z.string().min(1),
+  chat: z.object({ botId: z.string().min(1), threadId: z.string().min(1) }).strict(),
+  phase: z.enum(GROUP_PHASES),
+  digest: z.string(),
+  createdAt: at,
+  approvedAt: at.optional(),
+  deadlineAt: at.optional(),
+  finishedAt: at.optional(),
+  tasks: z.array(z.object({
+    plan: z.custom<PlannedTask>((plan) => typeof plan === "object" && plan !== null),
+    status: z.enum(TASK_STATUSES),
+    outcome: z.enum(TASK_OUTCOMES).optional(),
+    skippedFor: z.string().optional(),
+    text: z.string().optional(),
+    starts: z.number().int().nonnegative(),
+    startedAt: at.optional(),
+    deadlineAt: at.optional(),
+    finishedAt: at.optional(),
+  }).strict()).min(1),
+}).strict()
+  .refine((group) => planDigest(group.tasks.map(({ plan }) => plan)) === group.digest, "the plan is not the one its digest names")
+  .refine((group) => group.phase !== "running" || group.deadlineAt !== undefined, "a running group has a deadline");
+
+export const GROUP_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS subagent_groups (
+    id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    json TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS subagent_groups_phase ON subagent_groups(phase, created_at);
+  CREATE INDEX IF NOT EXISTS subagent_groups_thread ON subagent_groups(thread_id);
+`;
+
+export interface GroupStore {
+  /** "unreadable": damaged, or written by another version. Nothing of it may run, and its row is left as it is. */
+  get(id: string): SubagentGroup | "unreadable" | undefined;
+  /** Groups that run or whose result is not delivered, oldest first. */
+  openIds(): string[];
+  insert(group: SubagentGroup): void;
+  /** One read and one write in a transaction. `edit` returns false to leave the group as it was. */
+  change(id: string, edit: (group: SubagentGroup) => boolean): SubagentGroup | undefined;
+  prune(before: number): number;
+}
+
+export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T): GroupStore {
+  const rows = {
+    get: db.prepare("SELECT phase, json FROM subagent_groups WHERE id = ?"),
+    open: db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('running', 'done') ORDER BY created_at, rowid"),
+    insert: db.prepare("INSERT INTO subagent_groups (id, thread_id, phase, created_at, json) VALUES (?, ?, ?, ?, ?)"),
+    update: db.prepare("UPDATE subagent_groups SET phase = ?, json = ? WHERE id = ?"),
+    prune: db.prepare("DELETE FROM subagent_groups WHERE phase NOT IN ('running', 'done') AND created_at < ?"),
+  };
+  const get = (id: string): SubagentGroup | "unreadable" | undefined => {
+    const row = rows.get.get(id) as { phase: string; json: string } | undefined;
+    if (!row) return undefined;
+    try {
+      const group = groupSchema.parse(JSON.parse(row.json));
+      return group.id === id && group.phase === row.phase ? group : "unreadable";
+    } catch {
+      return "unreadable";
+    }
+  };
+  return {
+    get,
+    openIds: () => rows.open.all().map((row) => String(row.id)),
+    insert(group) { rows.insert.run(group.id, group.chat.threadId, group.phase, group.createdAt, JSON.stringify(group)); },
+    change: (id, edit) => transaction(() => {
+      const group = get(id);
+      if (!group || group === "unreadable" || !edit(group)) return undefined;
+      rows.update.run(group.phase, JSON.stringify(group), id);
+      return group;
+    }),
+    prune: (before) => Number(rows.prune.run(before).changes),
+  };
+}
+
+export const ended = (task: GroupTask): boolean => task.status !== "queued" && task.status !== "running";
+
+export function endTask(task: GroupTask, now: number, status: Exclude<GroupTaskStatus, "queued" | "running">, more: Pick<GroupTask, "outcome" | "text" | "skippedFor">): void {
+  Object.assign(task, { status, finishedAt: now }, more);
+}
+
+/** Skips every task that can no longer start, and closes the group once all have ended. */
+export function settleGroup(group: SubagentGroup, now: number): void {
+  const blockedBy = (task: GroupTask) => task.status === "queued"
+    ? group.tasks.find((other) => task.plan.after.includes(other.plan.id) && ended(other) && other.status !== "completed") : undefined;
+  for (let task = group.tasks.find(blockedBy); task; task = group.tasks.find(blockedBy)) {
+    endTask(task, now, "skipped", { skippedFor: blockedBy(task)!.plan.id });
+  }
+  if (group.tasks.every(ended)) { group.phase = "done"; group.finishedAt = now; }
+}
+
+/** A restored workspace is a copy: its groups may still run where it came from, so none of them goes on here. */
+export function stopRestoredGroups(db: DatabaseSync, now: number): void {
+  db.exec(GROUP_SCHEMA);
+  const store = groupStore(db, (run) => run());
+  for (const { id } of db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('proposed', 'running')").all()) {
+    store.change(String(id), (group) => {
+      if (group.phase === "proposed") { group.phase = "withdrawn"; return true; }
+      for (const task of group.tasks) if (!ended(task)) endTask(task, now, "failed", { outcome: "interrupted", text: "Not resumed after workspace restore." });
+      settleGroup(group, now);
+      return true;
+    });
+  }
+}

@@ -1,0 +1,475 @@
+import { mkdtempSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { openRuntimeStore, type RuntimeStore } from "../runtime/store.ts";
+import { FakeClock } from "../runtime/testing/fake-clock.ts";
+import { removeTempDir } from "../testing/cleanup.ts";
+import type { PlannedTask } from "./plan.ts";
+import { createGroupScheduler, type GroupLimits, type GroupResult, type GroupScheduler, type TaskRun, type TaskRunResult } from "./scheduler.ts";
+import { stopRestoredGroups, type SubagentGroup } from "./store.ts";
+
+const CHAT = { botId: "chief", threadId: "chat" };
+const MINUTE = 60_000;
+
+const reader = (id: string, after: string[] = []): PlannedTask => ({
+  id, title: `Task ${id}`, instructions: "Look.", job: "research", access: "read", writes: [], after,
+  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [],
+});
+const writer = (id: string, after: string[] = []): PlannedTask => ({ ...reader(id, after), job: "write", access: "write", writes: [id] });
+
+const settled = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve(); };
+
+type LiveRun = TaskRun & { end(result: TaskRunResult): Promise<void> };
+
+/** One server process: its scheduler, the runs it started and the results it delivered. */
+class Process {
+  readonly started: string[] = [];
+  readonly live = new Map<string, LiveRun>();
+  readonly delivered: GroupResult[] = [];
+  readonly log: string[] = [];
+  deliverError: Error | null = null;
+  readonly store: RuntimeStore;
+  readonly scheduler: GroupScheduler;
+
+  constructor(path: string, clock: FakeClock, limits: Partial<GroupLimits> = {}) {
+    this.store = openRuntimeStore(path);
+    this.scheduler = createGroupScheduler({
+      store: this.store.groups, limits, now: () => clock.now(), log: (line) => this.log.push(line),
+      runner: {
+        run: (run) => new Promise((resolve) => {
+          this.started.push(run.task.id);
+          this.live.set(run.task.id, { ...run, end: (result) => { this.live.delete(run.task.id); resolve(result); return settled(); } });
+        }),
+        deliver: async (result) => {
+          this.delivered.push(result);
+          if (this.deliverError) throw this.deliverError;
+        },
+      },
+    });
+  }
+
+  approved(...tasks: PlannedTask[]): string {
+    const { id, digest } = this.scheduler.propose(CHAT, tasks);
+    expect(this.scheduler.approve(id, digest)).toEqual({ ok: true, duplicate: false });
+    return id;
+  }
+  finish(id: string, text = `${id} says`) { return this.live.get(id)!.end({ ok: true, text }); }
+  fail(id: string, text = "it broke") { return this.live.get(id)!.end({ ok: false, outcome: "provider_error", text }); }
+  group(id: string): SubagentGroup {
+    const group = this.scheduler.get(id);
+    if (!group || group === "unreadable") throw new Error(`group ${id}: ${group}`);
+    return group;
+  }
+  statuses(id: string) { return Object.fromEntries(this.group(id).tasks.map((task) => [task.plan.id, task.outcome ? `${task.status}/${task.outcome}` : task.status])); }
+}
+
+const directories: string[] = [];
+const processes: Process[] = [];
+afterEach(() => {
+  for (const one of processes.splice(0)) one.store.close();
+  for (const directory of directories.splice(0)) removeTempDir(directory);
+});
+
+function world(limits: Partial<GroupLimits> = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "seira-groups-"));
+  directories.push(directory);
+  const path = join(directory, "runtime.db"), clock = new FakeClock();
+  const boot = () => { const one = new Process(path, clock, limits); processes.push(one); return one; };
+  /** The process is gone without a word: what it stored is all that is left. */
+  const crash = () => { processes.pop()!.store.close(); const next = boot(); next.scheduler.tick(); return next; };
+  const edit = (sql: string) => { const db = new DatabaseSync(path); try { db.exec(sql); } finally { db.close(); } };
+  return { path, clock, boot, crash, edit };
+}
+
+describe("approving a group", () => {
+  it("starts nothing for a proposal, and admits it once however often it is approved", async () => {
+    const { boot, crash } = world();
+    let server = boot();
+    const { id, digest } = server.scheduler.propose(CHAT, [reader("a")]);
+    server.scheduler.tick();
+    expect(server.started).toEqual([]);
+    const answers = await Promise.all([1, 2, 3].map(async () => server.scheduler.approve(id, digest)));
+    expect(answers.map((answer) => answer.ok && answer.duplicate)).toEqual([false, true, true]);
+    expect(server.started).toEqual(["a"]);
+    await server.finish("a");
+    expect(server.scheduler.approve(id, digest)).toEqual({ ok: true, duplicate: true });
+    server = crash();
+    expect(server.scheduler.approve(id, digest)).toEqual({ ok: true, duplicate: true });
+    expect(server.started).toEqual([]);
+    expect(server.delivered).toEqual([]);
+  });
+
+  it("keeps a proposal over a restart without starting it", () => {
+    const { boot, crash } = world();
+    const { id, digest } = boot().scheduler.propose(CHAT, [reader("a")]);
+    const server = crash();
+    expect(server.started).toEqual([]);
+    expect(server.scheduler.approve(id, digest)).toEqual({ ok: true, duplicate: false });
+    expect(server.started).toEqual(["a"]);
+  });
+
+  it("covers only the plan that was shown", () => {
+    const server = world().boot();
+    const shown = server.scheduler.propose(CHAT, [writer("a")]);
+    const other = server.scheduler.propose(CHAT, [{ ...writer("a"), approvalMode: "full" }]);
+    expect(server.scheduler.approve(other.id, shown.digest)).toEqual({ ok: false, reason: "plan_changed" });
+    expect(server.scheduler.approve("nothing", shown.digest)).toEqual({ ok: false, reason: "unknown" });
+    expect(server.started).toEqual([]);
+  });
+
+  it("refuses a withdrawn proposal and delivers nothing for it", async () => {
+    const { boot, crash } = world();
+    const first = boot();
+    const { id, digest } = first.scheduler.propose(CHAT, [reader("a")]);
+    expect(first.scheduler.cancel(id, "a")).toBe(false);
+    expect(first.scheduler.cancel(id)).toBe(true);
+    const server = crash();
+    expect(server.scheduler.approve(id, digest)).toEqual({ ok: false, reason: "withdrawn" });
+    await settled();
+    expect([server.started, server.delivered]).toEqual([[], []]);
+  });
+});
+
+describe("order and capacity", () => {
+  it("starts a dependent only once all it waits for completed, with their results in plan order", async () => {
+    const server = world().boot();
+    server.approved(reader("review", ["api", "form"]), writer("api"), writer("form"));
+    expect(server.started).toEqual(["api", "form"]);
+    await server.finish("form");
+    expect(server.started).toEqual(["api", "form"]);
+    await server.finish("api");
+    expect(server.started).toEqual(["api", "form", "review"]);
+    expect(server.live.get("review")!.prerequisites).toEqual([
+      { id: "api", title: "Task api", status: "completed", outcome: "done", text: "api says" },
+      { id: "form", title: "Task form", status: "completed", outcome: "done", text: "form says" },
+    ]);
+  });
+
+  it("holds each group and the whole server to their limits", async () => {
+    const server = world({ group: 2, server: 3 }).boot();
+    server.approved(reader("a1"), reader("a2"), reader("a3"));
+    server.approved(reader("b1"), reader("b2"));
+    expect(server.started).toEqual(["a1", "a2", "b1"]);
+    await server.finish("b1");
+    expect(server.started).toEqual(["a1", "a2", "b1", "b2"]);
+    await server.finish("a1");
+    expect(server.started).toEqual(["a1", "a2", "b1", "b2", "a3"]);
+  });
+
+  it("keeps the slot of a cancelled run until its engine stopped", async () => {
+    const server = world({ server: 1 }).boot();
+    const first = server.approved(writer("a"));
+    server.approved(reader("b"));
+    const run = server.live.get("a")!;
+    expect(server.scheduler.cancel(first)).toBe(true);
+    expect(run.signal.aborted).toBe(true);
+    expect(server.started).toEqual(["a"]);
+    await server.fail("a", "aborted");
+    expect(server.started).toEqual(["a", "b"]);
+  });
+
+  it("does not lose work to a runner that throws or calls back while it starts", async () => {
+    const clock = new FakeClock(), store = openRuntimeStore(":memory:");
+    const delivered: GroupResult[] = [];
+    let id = "";
+    const scheduler: GroupScheduler = createGroupScheduler({ store: store.groups, now: () => clock.now(), runner: {
+      run: ({ task }) => {
+        if (task.id === "a") throw new Error("no engine");
+        scheduler.cancel(id, "c");
+        return Promise.resolve({ ok: true, text: "fine" });
+      },
+      deliver: async (result) => { delivered.push(result); },
+    } });
+    const group = scheduler.propose(CHAT, [reader("a"), reader("b"), reader("c")]);
+    id = group.id;
+    scheduler.approve(id, group.digest);
+    await settled();
+    expect(delivered[0]!.tasks.map(({ status, text }) => [status, text])).toEqual([["failed", "Error: no engine"], ["completed", "fine"], ["cancelled", undefined]]);
+    store.close();
+  });
+});
+
+describe("a failure", () => {
+  it("skips only what depended on it, however far down, and the rest goes on", async () => {
+    const server = world().boot();
+    const id = server.approved(reader("last", ["review"]), writer("form"), reader("review", ["api", "form"]), writer("api"), reader("notes", ["api"]));
+    await server.fail("form");
+    expect(server.statuses(id)).toEqual({ last: "skipped", form: "failed/provider_error", review: "skipped", api: "running", notes: "queued" });
+    expect(server.live.get("api")!.signal.aborted).toBe(false);
+    expect(server.delivered).toEqual([]);
+    await server.finish("api");
+    await server.finish("notes");
+    expect(server.delivered[0]!.tasks).toEqual([
+      { id: "last", title: "Task last", status: "skipped", skippedFor: "review" },
+      { id: "form", title: "Task form", status: "failed", outcome: "provider_error", text: "it broke" },
+      { id: "review", title: "Task review", status: "skipped", skippedFor: "form" },
+      { id: "api", title: "Task api", status: "completed", outcome: "done", text: "api says" },
+      { id: "notes", title: "Task notes", status: "completed", outcome: "done", text: "notes says" },
+    ]);
+  });
+});
+
+describe("stopping", () => {
+  it("ends running and waiting tasks for good: neither a late answer nor a restart brings one back", async () => {
+    const { boot, crash } = world({ group: 1 });
+    let server = boot();
+    const id = server.approved(writer("a"), reader("b"), reader("c", ["a"]));
+    server.scheduler.cancel(id);
+    const ended = { a: "cancelled/stopped", b: "cancelled/stopped", c: "cancelled/stopped" };
+    expect(server.statuses(id)).toEqual(ended);
+    await server.finish("a", "too late");
+    expect(server.statuses(id)).toEqual(ended);
+    expect(server.group(id).tasks[0]!.text).toBeUndefined();
+    expect(server.scheduler.cancel(id)).toBe(false);
+    server = crash();
+    expect(server.statuses(id)).toEqual(ended);
+    expect(server.started).toEqual([]);
+  });
+
+  it("holds when the process ends right after the stop", () => {
+    const { boot, crash } = world();
+    const first = boot();
+    const id = first.approved(reader("a"));
+    first.scheduler.cancel(id);
+    const server = crash();
+    expect(server.statuses(id)).toEqual({ a: "cancelled/stopped" });
+    expect(server.started).toEqual([]);
+  });
+
+  it("of one task skips its dependents and leaves the others alone", () => {
+    const server = world().boot();
+    const id = server.approved(writer("a"), reader("b", ["a"]), reader("c"));
+    const run = server.live.get("a")!;
+    expect(server.scheduler.cancel(id, "a")).toBe(true);
+    expect(server.scheduler.cancel(id, "zzz")).toBe(false);
+    expect(run.signal.aborted).toBe(true);
+    expect(server.live.get("c")!.signal.aborted).toBe(false);
+    expect(server.statuses(id)).toEqual({ a: "cancelled/stopped", b: "skipped", c: "running" });
+  });
+});
+
+describe("deadlines", () => {
+  it("ends a task that runs too long, and a result that comes before the next look is late too", async () => {
+    const { boot, clock } = world({ taskMs: 10 * MINUTE });
+    const server = boot();
+    const id = server.approved(writer("a"), reader("b", ["a"]), reader("c"));
+    const run = server.live.get("a")!;
+    clock.advance(10 * MINUTE);
+    await server.finish("c");
+    expect(run.signal.aborted).toBe(true);
+    expect(server.statuses(id)).toEqual({ a: "failed/expired", b: "skipped", c: "failed/expired" });
+    await server.finish("a");
+    expect(server.statuses(id).a).toBe("failed/expired");
+  });
+
+  it("ends the whole group, tasks that never started included", async () => {
+    const { boot, clock } = world({ group: 1, taskMs: 60 * MINUTE, groupMs: 30 * MINUTE });
+    const server = boot();
+    const id = server.approved(reader("a"), reader("b"));
+    clock.advance(30 * MINUTE - 1);
+    server.scheduler.tick();
+    expect(server.statuses(id)).toEqual({ a: "running", b: "queued" });
+    clock.advance(1);
+    server.scheduler.tick();
+    await settled();
+    expect(server.statuses(id)).toEqual({ a: "failed/expired", b: "failed/expired" });
+    expect(server.delivered).toHaveLength(1);
+  });
+
+  it("counts downtime, and a rerun gets no new deadline", () => {
+    const { boot, crash, clock } = world({ taskMs: 10 * MINUTE });
+    const id = boot().approved(reader("a"));
+    clock.advance(6 * MINUTE);
+    let server = crash();
+    expect(server.live.get("a")!.start).toBe(2);
+    clock.advance(4 * MINUTE);
+    server.scheduler.tick();
+    expect(server.statuses(id)).toEqual({ a: "failed/expired" });
+
+    const other = server.approved(reader("b"));
+    clock.advance(10 * MINUTE);
+    server = crash();
+    expect(server.started).toEqual([]);
+    expect(server.statuses(other)).toEqual({ b: "failed/expired" });
+  });
+});
+
+describe("a restart", () => {
+  it("runs a cut reader once more, never a cut writer, and keeps what was done", async () => {
+    const { boot, crash } = world();
+    const first = boot();
+    const id = first.approved(writer("done"), reader("read", ["done"]), writer("write", ["done"]), reader("check", ["write"]), reader("sum", ["read"]));
+    await first.finish("done");
+    expect(first.started).toEqual(["done", "read", "write"]);
+    let server = crash();
+    expect(server.started).toEqual(["read"]);
+    expect(server.live.get("read")!.prerequisites.map(({ text }) => text)).toEqual(["done says"]);
+    expect(server.statuses(id)).toEqual({ done: "completed/done", read: "running", write: "failed/interrupted", check: "skipped", sum: "queued" });
+    server = crash();
+    expect(server.started).toEqual([]);
+    expect(server.statuses(id)).toEqual({ done: "completed/done", read: "failed/interrupted", write: "failed/interrupted", check: "skipped", sum: "skipped" });
+  });
+
+  it("starts cut readers again within the limits", () => {
+    const { boot, crash } = world({ server: 2 });
+    const first = boot();
+    first.approved(reader("a"), reader("b"), reader("c"));
+    expect(crash().started).toEqual(["a", "b"]);
+  });
+
+  it("after a shutdown treats a run that the shutdown stopped as cut, and keeps one that completed", async () => {
+    const { boot, crash } = world();
+    const first = boot();
+    const id = first.approved(reader("a"), reader("b"), reader("c", ["b"]));
+    first.scheduler.close();
+    await first.fail("a", "engine stopped");
+    await first.finish("b");
+    expect(first.started).toEqual(["a", "b"]);
+    expect(first.statuses(id)).toEqual({ a: "running", b: "completed/done", c: "queued" });
+    expect(crash().started).toEqual(["a", "c"]);
+  });
+
+  it("does not count a result it could not store as done", async () => {
+    const { boot, edit } = world();
+    const server = boot();
+    const id = server.approved(writer("a"));
+    edit("CREATE TRIGGER full BEFORE UPDATE ON subagent_groups BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    await server.finish("a");
+    expect(server.log.join()).toContain("disk full");
+    edit("DROP TRIGGER full");
+    server.scheduler.tick();
+    expect(server.statuses(id)).toEqual({ a: "failed/interrupted" });
+  });
+
+  it("starts nothing it could not record first", () => {
+    const { boot, edit } = world();
+    const server = boot();
+    const id = server.approved(reader("a"), reader("b", ["a"]));
+    edit("CREATE TRIGGER full BEFORE UPDATE ON subagent_groups BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect(() => server.scheduler.cancel(id)).toThrow("disk full");
+    expect(server.live.get("a")!.signal.aborted).toBe(false);
+    const { id: other, digest } = server.scheduler.propose(CHAT, [reader("c")]);
+    expect(() => server.scheduler.approve(other, digest)).toThrow("disk full");
+    expect(server.started).toEqual(["a"]);
+    edit("DROP TRIGGER full");
+    expect(server.scheduler.approve(other, digest)).toEqual({ ok: true, duplicate: false });
+    expect(server.started).toEqual(["a", "c"]);
+  });
+});
+
+describe("the result", () => {
+  it("comes once, in the proposal's order, whatever order the tasks ended in", async () => {
+    const { boot, crash } = world();
+    let server = boot();
+    const id = server.approved(reader("a"), reader("b"), reader("c"));
+    for (const task of ["c", "a", "b"]) await server.finish(task);
+    server.scheduler.tick();
+    await settled();
+    expect(server.delivered.map(({ deliveryId, chat, tasks }) => ({ deliveryId, chat, order: tasks.map((task) => task.id) })))
+      .toEqual([{ deliveryId: `subagent-group:${id}`, chat: CHAT, order: ["a", "b", "c"] }]);
+    server = crash();
+    await settled();
+    expect(server.delivered).toEqual([]);
+    expect(server.scheduler.pace()).toBe("idle");
+  });
+
+  it("is stored before it goes out, and comes again under the same id when a delivery failed or was cut", async () => {
+    const { boot, crash } = world();
+    let server = boot();
+    server.deliverError = new Error("chat is locked");
+    const id = server.approved(reader("a"));
+    await server.finish("a");
+    expect(server.group(id).phase).toBe("done");
+    expect(server.scheduler.pace()).toBe("parked");
+    server.scheduler.tick();
+    await settled();
+    expect(server.delivered).toHaveLength(2);
+    expect(server.delivered[1]).toEqual(server.delivered[0]);
+    const sent = server.delivered[0];
+    server = crash();
+    await settled();
+    expect(server.delivered).toEqual([sent]);
+    expect(server.group(id).phase).toBe("delivered");
+  });
+
+  it("is not sent twice while one delivery is still under way", async () => {
+    const clock = new FakeClock(), store = openRuntimeStore(":memory:");
+    let sent = 0, stored = () => {};
+    const scheduler = createGroupScheduler({ store: store.groups, now: () => clock.now(), runner: {
+      run: async () => ({ ok: true, text: "x".repeat(20_000) }),
+      deliver: () => { sent += 1; return new Promise<void>((resolve) => { stored = resolve; }); },
+    } });
+    const { id, digest } = scheduler.propose(CHAT, [reader("a")]);
+    scheduler.approve(id, digest);
+    await settled();
+    scheduler.tick();
+    expect(sent).toBe(1);
+    stored();
+    await settled();
+    expect(scheduler.get(id)).toMatchObject({ phase: "delivered", tasks: [{ text: "x".repeat(12_000) }] });
+    store.close();
+  });
+});
+
+describe("stored groups", () => {
+  it("never runs a damaged, changed or unknown row, leaves it in place, and goes on with the others", async () => {
+    const { path, boot, crash, edit } = world();
+    const first = boot();
+    const ids = [first.approved(reader("a")), first.approved(reader("b")), first.approved(reader("c")), first.approved(reader("d"))];
+    const proposal = first.scheduler.propose(CHAT, [reader("e")]);
+    edit(`UPDATE subagent_groups SET json = '{"version":' WHERE id = '${ids[0]}';
+      UPDATE subagent_groups SET json = json_set(json, '$.version', 2) WHERE id IN ('${ids[1]}', '${proposal.id}');
+      UPDATE subagent_groups SET json = json_set(json, '$.tasks[0].plan.access', 'write') WHERE id = '${ids[2]}'`);
+    const server = crash();
+    expect(server.started).toEqual(["d"]);
+    expect(ids.slice(0, 3).map((id) => server.scheduler.get(id))).toEqual(["unreadable", "unreadable", "unreadable"]);
+    expect(server.scheduler.approve(proposal.id, proposal.digest)).toEqual({ ok: false, reason: "unreadable" });
+    expect(server.scheduler.cancel(ids[0]!)).toBe(false);
+    server.scheduler.tick();
+    expect(server.log).toHaveLength(3);
+    await server.finish("d");
+    expect(server.delivered.map(({ groupId }) => groupId)).toEqual([ids[3]]);
+    const db = new DatabaseSync(path, { readOnly: true });
+    expect(db.prepare("SELECT count(*) AS n FROM subagent_groups").get()).toEqual({ n: 5 });
+    db.close();
+  });
+
+  it("live in the owner-only runtime database, apart from hand-offs", () => {
+    const { path, boot } = world();
+    const server = boot();
+    server.approved(reader("a"));
+    expect(server.store.all()).toEqual([]);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it("are removed after a month, except those still open", async () => {
+    const { boot, clock } = world({ groupMs: 90 * 24 * 60 * MINUTE, taskMs: 90 * 24 * 60 * MINUTE });
+    const server = boot();
+    const old = server.scheduler.propose(CHAT, [reader("p")]);
+    const done = server.approved(reader("a"));
+    await server.finish("a");
+    const running = server.approved(reader("b"));
+    clock.advance(31 * 24 * 60 * MINUTE);
+    server.scheduler.tick();
+    expect([old.id, done, running].map((id) => server.scheduler.get(id) !== undefined)).toEqual([false, false, true]);
+  });
+
+  it("do not go on in a restored copy of the workspace", async () => {
+    const { path, boot, crash, clock } = world({ group: 1 });
+    const first = boot();
+    const running = first.approved(reader("a"), reader("b", ["a"]), reader("c"));
+    const { id: proposed, digest } = first.scheduler.propose(CHAT, [reader("p")]);
+    const db = new DatabaseSync(path);
+    stopRestoredGroups(db, clock.now());
+    db.close();
+    const server = crash();
+    await settled();
+    expect(server.started).toEqual([]);
+    expect(server.statuses(running)).toEqual({ a: "failed/interrupted", b: "failed/interrupted", c: "failed/interrupted" });
+    expect(server.delivered).toHaveLength(1);
+    expect(server.scheduler.approve(proposed, digest)).toEqual({ ok: false, reason: "withdrawn" });
+  });
+});

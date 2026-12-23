@@ -25,7 +25,7 @@ import { backupPartOf, LEAVE_OUT_PARTS, parseLeaveOut, type LeaveOutPart } from 
 import { databaseCounts } from "./workspace-backup-counts.ts";
 import { archiveBlocks, copyRegular, hashRegular, type HashScope, type StreamSource } from "./workspace-backup-stream.ts";
 import { assertBackupSpace, settleBackupProblems, skippedNote, validSkippedList, type BackupProblem, type FreeSpace } from "./workspace-backup-space.ts";
-import { userHome } from "./env-path.ts"; import { restoreBeat, withRestoreBeat } from "./restore-progress.ts"; import { cleanNeedsAction, readNeedsAction, recordNeedsAction } from "./workspace-backup-needs-action.ts"; import { cleanOldServerRoutines, readRecordedOldServerRoutines, recordOldServerRoutines } from "./workspace-backup-old-routines.ts";
+import { userHome } from "./env-path.ts"; import { restoreBeat, withRestoreBeat } from "./restore-progress.ts"; import { cleanNeedsAction, readNeedsAction, recordNeedsAction } from "./workspace-backup-needs-action.ts"; import { cleanOldServerRoutines, readRecordedOldServerRoutines, recordOldServerRoutines } from "./workspace-backup-old-routines.ts"; import { stopRestoredGroups } from "./subagent-groups/store.ts";
 
 export { omittedFromWorkspaceBackup };
 export type { WorkspaceBackupSummary, WorkspaceBackupPrivateMetadata } from "../shared/workspace-backup.ts";
@@ -856,6 +856,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
         update.run(now, JSON.stringify(assignment), row.id);
         event.run(row.id, now, "failed: interrupted — Not resumed after workspace restore.");
       }
+      stopRestoredGroups(db, now);
       db.exec("COMMIT");
       db.exec("PRAGMA journal_mode = DELETE");
     } finally { db.close(); }

@@ -71,6 +71,9 @@ function teamData(root: string): void {
   try {
     runtime.insert(assignment("as-team", "main"), { kind: "enqueued", at: 1_000 });
     runtime.insert(assignment("as-bob", "bob-chat"), { kind: "enqueued", at: 1_000 });
+    for (const [id, threadId] of [["group-team", "main"], ["group-bob", "bob-chat"]] as const) {
+      runtime.groups.insert({ version: 1, id, chat: { botId: "bot", threadId }, phase: "delivered", digest: "", createdAt: 1_000, tasks: [] });
+    }
   } finally { runtime.close(); }
   const flow = (id: string, botId: string): Workflow => ({ id, name: `Flow ${id}`, createdAt: 1, updatedAt: 1, steps: [{ id: "a", kind: "bot", botId, instruction: "Collect", position: { x: 0, y: 0 } }], connections: [] });
   const flowRun = (runId: string, botId: string, threadId: string): WorkflowRun => ({ runId, workflowId: `wf-${botId}`, routineId: "r", workflowName: "Flow", status: "completed", graph: flow(`wf-${botId}`, botId), botIds: [botId], startStepId: "a", threads: { [botId]: threadId }, createdAt: 1, updatedAt: 1, stepRuns: [{ stepId: "a", status: "done", output: botId === "bot" ? "team output" : "Bob's workflow secret", botId }] });
@@ -188,6 +191,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     }
     expect(table(runtime, "SELECT id FROM assignments").map((row) => row.id)).toEqual(["as-team"]);
     expect(table(runtime, "SELECT assignment_id AS id FROM assignment_events").map((row) => row.id)).toEqual(["as-team"]);
+    expect(table(runtime, "SELECT id FROM subagent_groups").map((row) => row.id)).toEqual(["group-team"]);
     expect(table(messages, "SELECT bot_id AS id FROM memory_files").map((row) => row.id)).toEqual(["bot"]);
     expect(textOf(messages).toLowerCase()).not.toContain("secret");
     expect(textOf(messages)).toContain("team question");

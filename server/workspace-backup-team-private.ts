@@ -200,6 +200,7 @@ export function stripTeamPrivate(snapshot: { messages: string; runtime: string; 
     deleteWhereIn(db, "inbox", "assignment_id", assignments);
     deleteWhereIn(db, "inbox", "owner_thread_id", threads);
     deleteWhereIn(db, "assignments", "id", assignments);
+    deleteWhereIn(db, "subagent_groups", "thread_id", threads);
   });
   if (snapshot.whiteboards) strip(snapshot.whiteboards, (db) => {
     const boards = selectWhereIn(db, "boards", "id", "thread_id", threads);
