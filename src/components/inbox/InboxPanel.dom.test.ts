@@ -168,7 +168,7 @@ describe("grouped news in the panel", () => {
     grouped();
     openInbox();
     await mount(createElement(InboxPanel));
-    expect([...document.querySelectorAll<HTMLElement>("[data-inbox-section]")].map((label) => label.textContent)).toEqual(["Needs your decision", "News"]);
+    expect([...document.querySelectorAll<HTMLElement>("[data-inbox-section]")].map((label) => label.textContent)).toEqual(["Needs your decision", "For your info"]);
   });
 
   it("labels a message that looks like a decision, and Not a decision sends it down to the news", async () => {
@@ -189,7 +189,7 @@ describe("grouped news in the panel", () => {
     await settle();
     expect(server.calls).toContainEqual({ path: `/api/inbox/${messageRow.id}/not-decision`, method: "POST" });
     expect(row().querySelector("[data-inbox-decision-label], [data-inbox-not-decision]")).toBeNull();
-    expect(sectionOf()).toBe("News");
+    expect(sectionOf()).toBe("For your info");
   });
 
   it("marks every line of a group done from one Done", async () => {

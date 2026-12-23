@@ -164,11 +164,27 @@ describe("other events", () => {
     expect(answered).toEqual([]);
   });
 
-  it("gives no answer yet to an event that a later slice stores", () => {
-    const { answered, emit } = setup();
-    emit({ type: "history", number: "n1", eid: "e2", messages: [message], last: true, ackToken: token("t2") });
-    emit({ type: "call", number: "n1", eid: "e3", chat: person, id: "C1", at: 1, video: false, event: "missed", ackToken: token("t3") });
-    expect(answered).toEqual([]);
+  it("stores a call as one message, also when it was missed", () => {
+    const { answered, emit, store } = setup();
+    const call = { type: "call" as const, number: "n1", chat: person, id: "C1", at: 1, video: false };
+    emit({ ...call, eid: "e3", event: "offer", ackToken: token("t3") });
+    emit({ ...call, eid: "e4", event: "missed", ackToken: token("t4") });
+    expect(answered).toEqual([
+      { token: "t3", outcome: "stored", rowsThen: 1 },
+      { token: "t4", outcome: "duplicate", rowsThen: 1 },
+    ]);
+    expect(store.messages("n1", person)).toMatchObject([{ id: "C1", kind: "call", text: null }]);
+  });
+
+  it("stores a channel and its post before the answer", () => {
+    const { answered, emit, store } = setup();
+    const chat = "120363000000000003@newsletter";
+    const event = { type: "newsletter" as const, number: "n1", chat };
+    emit({ ...event, eid: "e5", title: "News", role: "admin", ackToken: token("t5") });
+    emit({ ...event, eid: "e6", post: { ...message, chat, sender: chat }, reactions: [{ emoji: "x", count: 1 }], ackToken: token("t6") });
+    expect(answered.map((a) => a.outcome)).toEqual(["stored", "stored"]);
+    expect(store.chat("n1", chat)).toMatchObject({ title: "News" });
+    expect(store.messages("n1", chat)).toMatchObject([{ id: "M1", reactions: [{ emoji: "x", count: 1 }] }]);
   });
 });
 

@@ -16,17 +16,16 @@ use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::{Jid as ClientJid, Timestamp};
 
 pub use addon::SealedVote;
-pub use chat::{group, incoming_call, missed_call, newsletter, receipts};
+pub use chat::{group, incoming_call, missed_call, newsletter, post, receipts};
 pub use history::{History, Unreadable};
 
 use crate::client::device_gone;
-use crate::command::{Jid, MessageId};
+use crate::command::{Jid, MessageId, Time};
 use crate::event::{Event, Kind, Message, Newsletter, Reaction, State};
 use addon::{Addon, distinct};
 use message::{Envelope, open};
 
-/// The latest moment that the wire contract allows: the last one that a JavaScript date can hold.
-const LAST_MOMENT: i64 = 8_640_000_000_000_000;
+const LAST_MOMENT: i64 = Time::LAST;
 
 /// The addresses of the linked account. WhatsApp uses either one, depending on the chat.
 #[derive(Clone)]
@@ -43,6 +42,23 @@ impl Account {
                 .lid
                 .as_ref()
                 .is_some_and(|lid| person == lid.to_user_jid())
+    }
+
+    /// The other address of the account, when `person` is one of its two.
+    fn other(&self, person: &ClientJid) -> Option<&ClientJid> {
+        let person = person.to_user_jid();
+        let lid = self.lid.as_ref()?;
+        if person == self.phone.to_user_jid() {
+            Some(lid)
+        } else {
+            (person == lid.to_user_jid()).then_some(&self.phone)
+        }
+    }
+
+    /// The other address of a sender, when WhatsApp or the account tells it.
+    fn alias<'a>(&'a self, source: &'a MessageSource) -> Option<&'a ClientJid> {
+        let told = source.sender_alt.as_ref();
+        told.or_else(|| self.other(&source.sender))
     }
 
     /// Every address of the account, `first` before the others.
@@ -97,6 +113,7 @@ pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
         },
         // A channel does not say who wrote a post.
         sender: if post { chat } else { &source.sender },
+        sender_alt: account.alias(source).filter(|_| !post),
         from_me: source.is_from_me,
         at,
         by_admin: chat.is_group() && info.edit == EditAttribute::AdminRevoke,
@@ -121,6 +138,7 @@ pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
             title: None,
             role: None,
             post: Some(message),
+            reactions: None,
         })
     } else {
         Arrived::Message(message)
@@ -145,7 +163,7 @@ fn addon(
         at,
     };
     let result = if let Some(reaction) = opened.content.reaction_message.as_option() {
-        addon.reaction(reaction).map(Arrived::Reaction)
+        addon.reaction(reaction, account).map(Arrived::Reaction)
     } else {
         let update = opened.content.poll_update_message.as_option()?;
         addon.vote(update, account).map(Arrived::Vote)
@@ -172,6 +190,7 @@ pub fn unavailable_notice(notice: &UndecryptableMessage) -> Option<Message> {
         chat: address(chat_of(source)?)?,
         id: message_id(&info.id)?,
         sender: address(&source.sender)?,
+        sender_alt: source.sender_alt.as_ref().and_then(address),
         from_me: source.is_from_me,
         at: moment(info.timestamp)?,
         kind: Kind::Unsupported,

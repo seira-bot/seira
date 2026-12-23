@@ -17,6 +17,9 @@ pub enum Event<'a> {
         ok: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<ResultError>,
+        /// The message that `send` made.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<&'a MessageId>,
     },
     /// `code` is pairing material: never log it.
     Qr {
@@ -127,6 +130,9 @@ pub struct Message {
     /// The author. For a delete this is the author of the deleted message, who is not always the person
     /// that deleted it.
     pub sender: Jid,
+    /// The other address of the author: a person has a phone-number address and a LID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_alt: Option<Jid>,
     pub from_me: bool,
     pub at: i64,
     pub kind: Kind,
@@ -257,6 +263,15 @@ pub struct Newsletter {
     pub role: Option<ChannelRole>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post: Option<Message>,
+    /// Absent when they are not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reactions: Option<Vec<ReactionCount>>,
+}
+
+#[derive(Serialize)]
+pub struct ReactionCount {
+    pub emoji: String,
+    pub count: u64,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -290,6 +305,9 @@ pub struct Reaction {
     pub chat: Jid,
     pub message: MessageId,
     pub sender: Jid,
+    /// The other address of that person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_alt: Option<Jid>,
     /// `None` when the person took the reaction back.
     pub emoji: Option<String>,
     pub at: i64,
@@ -301,6 +319,9 @@ pub struct PollVote {
     pub chat: Jid,
     pub poll: MessageId,
     pub voter: Jid,
+    /// The other address of that person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voter_alt: Option<Jid>,
     /// The SHA-256 of the name of each option, in order and without copies. Empty when the person took the
     /// vote back.
     pub options: Vec<String>,

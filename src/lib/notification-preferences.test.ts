@@ -149,28 +149,50 @@ describe("notification sounds preference", () => {
   });
 });
 
-describe("notification feed preference", () => {
-  it("defaults off, persists a choice, and leaves the sounds choice alone", async () => {
-    let preference = await import("./notification-preferences");
-    expect(preference.useNotificationFeed()).toBe(false);
+describe("every event in the Inbox", () => {
+  const load = async () => { vi.resetModules(); return import("./notification-preferences"); };
+
+  it("is on for a person who had the notification feed on, and stays on across reloads", async () => {
+    local.setItem("seira-notification-feed", "1");
+    expect((await load()).useInboxEveryEvent()).toBe(true);
+    expect((await load()).inboxEveryEvent()).toBe(true);
+  });
+
+  it.each([null, "0"])("is off for a person whose feed was off or never set (%s)", async (stored) => {
+    if (stored !== null) local.setItem("seira-notification-feed", stored);
+    const preference = await load();
+    expect(preference.useInboxEveryEvent()).toBe(false);
     expect(hook.serverSnapshot?.()).toBe(false);
-    preference.setNotificationFeed(true);
-    expect(local.setItem).toHaveBeenCalledWith("seira-notification-feed", "1");
+  });
+
+  it.each([["1", false], ["0", true]] as const)("lets the person's new choice win over a stored feed of %s", async (stored, choice) => {
+    local.setItem("seira-notification-feed", stored);
+    (await load()).setInboxEveryEvent(choice);
+    expect(local.getItem("seira-inbox-every-event")).toBe(choice ? "1" : "0");
+    expect(local.getItem("seira-notification-feed")).toBeNull();
+    const preference = await load();
+    expect(preference.inboxEveryEvent()).toBe(choice);
     expect(preference.notificationSoundsEnabled()).toBe(true);
-    vi.resetModules();
-    preference = await import("./notification-preferences");
-    expect(preference.notificationFeedEnabled()).toBe(true);
+  });
+
+  it("holds the choice for the session when storage refuses it", async () => {
+    local.setItem("seira-notification-feed", "1");
+    local.setItem.mockImplementation(() => { throw new Error("full"); });
+    const preference = await load();
+    preference.setInboxEveryEvent(false);
+    expect(preference.inboxEveryEvent()).toBe(false);
+    expect(local.getItem("seira-notification-feed"), "nothing is dropped before the new choice is saved").toBe("1");
   });
 
   it("follows another window's choice", async () => {
-    const preference = await import("./notification-preferences");
+    const preference = await load();
     const listener = vi.fn();
-    expect(preference.useNotificationFeed()).toBe(false);
+    expect(preference.useInboxEveryEvent()).toBe(false);
     const unsubscribe = hook.subscribe!(listener);
-    local.setItem("seira-notification-feed", "1");
-    storageEvent("seira-notification-feed");
+    local.setItem("seira-inbox-every-event", "1");
+    storageEvent("seira-inbox-every-event");
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(preference.notificationFeedEnabled()).toBe(true);
+    expect(preference.inboxEveryEvent()).toBe(true);
     unsubscribe();
   });
 });
@@ -188,20 +210,5 @@ describe("finished-work notifications preference", () => {
     preference.setFinishedNotifications(true);
     expect(local.getItem(preference.FINISHED_NOTIFICATIONS_KEY)).toBe("1");
     expect(preference.finishedNotificationsEnabled()).toBe(true);
-  });
-});
-
-describe("notification tray pin (email 1a1a4fb0)", () => {
-  it("defaults off and survives a renderer reload", async () => {
-    let preference = await import("./notification-preferences");
-    expect(preference.notificationTrayPinned()).toBe(false);
-    preference.setNotificationTrayPinned(true);
-    expect(local.getItem(preference.NOTIFICATION_TRAY_PINNED_KEY)).toBe("1");
-    vi.resetModules();
-    preference = await import("./notification-preferences");
-    expect(preference.notificationTrayPinned()).toBe(true);
-    preference.setNotificationTrayPinned(false);
-    expect(local.getItem(preference.NOTIFICATION_TRAY_PINNED_KEY)).toBeNull();
-    expect(preference.notificationTrayPinned()).toBe(false);
   });
 });

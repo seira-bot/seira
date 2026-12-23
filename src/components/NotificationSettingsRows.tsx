@@ -2,10 +2,8 @@ import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import {
   setFinishedNotifications,
-  setNotificationFeed,
   setNotificationSounds,
   useFinishedNotifications,
-  useNotificationFeed,
   useNotificationSounds,
 } from "@/lib/notification-preferences";
 import { requestNotificationPermission } from "@/lib/notify";
@@ -16,7 +14,6 @@ export function NotificationRows({ simple = false }: { simple?: boolean }) {
     <>
       <DeviceNotificationsRow simple={simple} />
       <NotificationSoundsRow simple={simple} />
-      <NotificationFeedRow simple={simple} />
     </>
   );
 }
@@ -72,19 +69,6 @@ export function NotificationSoundsRow({ simple = false }: { simple?: boolean }) 
         checked={enabled}
         aria-label={t("settings.notificationSounds.play")}
         onClick={() => setNotificationSounds(!enabled)}
-      />
-    </SettingRow>
-  );
-}
-
-export function NotificationFeedRow({ simple = false }: { simple?: boolean }) {
-  const enabled = useNotificationFeed();
-  return (
-    <SettingRow title={t("settings.notificationFeed.title")} subtitle={t(simple ? "settings.simple.notificationFeed" : "settings.notificationFeed.subtitle")}>
-      <Switch
-        checked={enabled}
-        aria-label={t("settings.notificationFeed.show")}
-        onClick={() => setNotificationFeed(!enabled)}
       />
     </SettingRow>
   );

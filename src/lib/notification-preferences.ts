@@ -2,12 +2,15 @@ import { useSyncExternalStore } from "react";
 import { windowPrefChanged } from "./window-pref-changes";
 
 export const NOTIFICATION_SOUNDS_KEY = "seira-notification-sounds";
+export const INBOX_EVERY_EVENT_KEY = "seira-inbox-every-event";
+/** Holds the same choice in browsers where it was last made in a version with a separate notification feed. */
 export const NOTIFICATION_FEED_KEY = "seira-notification-feed";
 export const FINISHED_NOTIFICATIONS_KEY = "seira-finished-notifications";
-export const NOTIFICATION_TRAY_PINNED_KEY = "seira-notification-tray-pinned";
+
+const WATCHED_KEYS: ReadonlySet<string> = new Set([NOTIFICATION_SOUNDS_KEY, INBOX_EVERY_EVENT_KEY, NOTIFICATION_FEED_KEY, FINISHED_NOTIFICATIONS_KEY]);
 
 let sessionChoice: boolean | undefined;
-let feedSessionChoice: boolean | undefined;
+let everyEventSessionChoice: boolean | undefined;
 let finishedSessionChoice: boolean | undefined;
 const listeners = new Set<() => void>();
 
@@ -33,10 +36,10 @@ function notify() {
 }
 
 function onStorage(event: StorageEvent) {
-  if (event.key !== NOTIFICATION_SOUNDS_KEY && event.key !== NOTIFICATION_FEED_KEY && event.key !== FINISHED_NOTIFICATIONS_KEY && event.key !== null) return;
+  if (event.key !== null && !WATCHED_KEYS.has(event.key)) return;
   if (event.storageArea && event.storageArea !== storage()) return;
   sessionChoice = undefined;
-  feedSessionChoice = undefined;
+  everyEventSessionChoice = undefined;
   finishedSessionChoice = undefined;
   notify();
 }
@@ -71,29 +74,35 @@ export function useNotificationSounds(): boolean {
   return useSyncExternalStore(subscribe, notificationSoundsEnabled, () => true);
 }
 
-export function notificationFeedEnabled(): boolean {
-  if (feedSessionChoice !== undefined) return feedSessionChoice;
+/** Per device: the Inbox lists every event under For your info, not only the lines sent to it. */
+export function inboxEveryEvent(): boolean {
+  if (everyEventSessionChoice !== undefined) return everyEventSessionChoice;
   try {
-    return storage()?.getItem(NOTIFICATION_FEED_KEY) === "1";
+    const local = storage();
+    return (local?.getItem(INBOX_EVERY_EVENT_KEY) ?? local?.getItem(NOTIFICATION_FEED_KEY)) === "1";
   } catch {
     return false;
   }
 }
 
-export function setNotificationFeed(enabled: boolean): void {
-  feedSessionChoice = enabled;
+export function setInboxEveryEvent(enabled: boolean): void {
+  everyEventSessionChoice = enabled;
   try {
     const local = storage();
     const value = enabled ? "1" : "0";
-    local?.setItem(NOTIFICATION_FEED_KEY, value);
-    if (local?.getItem(NOTIFICATION_FEED_KEY) === value) feedSessionChoice = undefined;
+    local?.setItem(INBOX_EVERY_EVENT_KEY, value);
+    if (local?.getItem(INBOX_EVERY_EVENT_KEY) === value) {
+      everyEventSessionChoice = undefined;
+      local.removeItem(NOTIFICATION_FEED_KEY);
+    }
   } catch {
+    // Storage can be full or blocked; the choice still holds for this session.
   }
   notify();
 }
 
-export function useNotificationFeed(): boolean {
-  return useSyncExternalStore(subscribe, notificationFeedEnabled, () => false);
+export function useInboxEveryEvent(): boolean {
+  return useSyncExternalStore(subscribe, inboxEveryEvent, () => false);
 }
 
 /** Per device: "done" notices only; approvals, questions and warnings always show. */
@@ -120,22 +129,4 @@ export function setFinishedNotifications(enabled: boolean): void {
 
 export function useFinishedNotifications(): boolean {
   return useSyncExternalStore(subscribe, finishedNotificationsEnabled, () => true);
-}
-
-/** Per device: the notification tray stays open while the person switches chats. */
-export function notificationTrayPinned(): boolean {
-  try {
-    return storage()?.getItem(NOTIFICATION_TRAY_PINNED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function setNotificationTrayPinned(pinned: boolean): void {
-  try {
-    if (pinned) storage()?.setItem(NOTIFICATION_TRAY_PINNED_KEY, "1");
-    else storage()?.removeItem(NOTIFICATION_TRAY_PINNED_KEY);
-  } catch {
-    // Storage can be full or blocked; the pin still holds for this session.
-  }
 }

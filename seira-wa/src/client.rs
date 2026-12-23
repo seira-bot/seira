@@ -1,20 +1,24 @@
 //! The [`Backend`] on the pinned WhatsApp client.
 //!
-//! A number is connected only during a link or a logout. Nothing stores messages yet, so the client
-//! does not decrypt or keep one, and it leaves each chat message with WhatsApp. The library still
-//! acknowledges a newsletter message and a status, and an interceptor cannot stop that.
+//! Between [`Backend::start`] and [`Backend::stop`] every linked number stays connected, and the server gets
+//! what arrives. The client of a link does not decrypt or keep a message: it leaves each one with WhatsApp
+//! for the client that follows.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, Semaphore, mpsc};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
 use whatsapp_rust::bot::{Bot, BotHandle};
 use whatsapp_rust::client::interceptor::{Interception, InterceptorHandle};
+use whatsapp_rust::features::ChatActivity;
 use whatsapp_rust::http::HttpClient;
 use whatsapp_rust::pair_code::PairCodeOptions;
+use whatsapp_rust::send::RevokeType;
 use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::transport::TransportFactory;
 use whatsapp_rust::types::events::{
@@ -22,11 +26,16 @@ use whatsapp_rust::types::events::{
 };
 use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::wacore::store::error::StoreError;
+use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::{
-    ClientOptions, DeregistrationOutcome, OwnedNodeRef, PresencePolicy, TokioRuntime,
+    Client, ClientOptions, DeregistrationOutcome, OwnedNodeRef, PresencePolicy, TokioRuntime,
 };
 
-use crate::backend::{Backend, BackendError, Code};
+use crate::backend::{Backend, BackendError, Code, Events as ServerEvents};
+use crate::command::{HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState};
+use crate::feed::{Feed, Hooks};
+use crate::live::{Current, Live};
+use crate::outgoing;
 use crate::session::Sessions;
 
 /// How long WhatsApp may stay silent during a link when the next step is not the person's.
@@ -43,8 +52,10 @@ const SIGN_OUT: Duration = Duration::from_secs(8);
 /// How long a client that stopped may hold on to its store. A task that starts at sign-in holds it for
 /// 10 seconds.
 const RELEASE: Duration = Duration::from_secs(20);
+/// How long the clients may take to stop with the process. The server ends the process after 5 seconds.
+const STOP: Duration = Duration::from_secs(4);
 
-/// The events that link a number or end its session. No other event leaves the client.
+/// The events that link a number or end its session. No other event leaves the client of a link.
 const KINDS: &[EventKind] = &[
     EventKind::PairingQrCode,
     EventKind::PairingQrCodesExhausted,
@@ -60,6 +71,18 @@ const KINDS: &[EventKind] = &[
     EventKind::ClientOutdated,
 ];
 
+/// What a number that stays connected gives besides [`KINDS`].
+const LIVE_KINDS: &[EventKind] = &[
+    EventKind::Disconnected,
+    EventKind::StreamReplaced,
+    EventKind::Messages,
+    EventKind::UndecryptableMessage,
+    EventKind::Receipt,
+    EventKind::IncomingCall,
+    EventKind::MissedCall,
+    EventKind::GroupUpdate,
+];
+
 /// How the client reaches WhatsApp.
 pub struct Network {
     pub transport: Arc<dyn TransportFactory>,
@@ -67,18 +90,78 @@ pub struct Network {
     pub options: ClientOptions,
 }
 
-/// Links numbers and keeps their keys. The caller runs one call at a time for each number.
+/// Links numbers, keeps their keys and keeps them connected. The caller runs one link or logout at a time
+/// for each number.
 pub struct ClientBackend {
-    sessions: Sessions,
-    network: Network,
+    sessions: Arc<Sessions>,
+    network: Arc<Network>,
+    /// The numbers that were linked when the store was opened. [`Backend::start`] takes them.
+    linked: std::sync::Mutex<Vec<(String, SqliteStore)>>,
+    live: Mutex<Connected>,
+    uploads: Semaphore,
+}
+
+#[derive(Default)]
+struct Connected {
+    /// Present between `start` and `stop`.
+    events: Option<Arc<dyn ServerEvents>>,
+    numbers: HashMap<String, Live>,
 }
 
 impl ClientBackend {
     /// Opens the session store in `folder`.
     pub async fn open(folder: &Path, network: Network) -> Result<Self, BackendError> {
+        let sessions = Sessions::open(folder).await?;
         Ok(Self {
-            sessions: Sessions::open(folder).await?,
-            network,
+            linked: sessions.linked().await?.into(),
+            sessions: Arc::new(sessions),
+            network: Arc::new(network),
+            live: Mutex::default(),
+            uploads: Semaphore::new(outgoing::MAX_UPLOADS),
+        })
+    }
+
+    /// Keeps a linked number connected from now on, if the backend runs.
+    async fn connect(&self, number: &str, device: SqliteStore) {
+        let mut live = self.live.lock().await;
+        let Some(events) = &live.events else {
+            return;
+        };
+        let feed = Feed::new(
+            number.to_owned(),
+            device.device_id(),
+            Arc::clone(&self.sessions),
+            Arc::clone(events),
+        );
+        let kept = Live::start(Arc::clone(&self.network), device, Arc::new(feed));
+        live.numbers.insert(number.to_owned(), kept);
+    }
+
+    /// The client of a number, when it is signed in.
+    async fn client(&self, number: &str) -> Result<(Arc<Client>, Arc<Feed>), BackendError> {
+        let (mut current, feed) = {
+            let live = self.live.lock().await;
+            let kept = live.numbers.get(number).ok_or(BackendError::NotLinked)?;
+            (kept.client(), Arc::clone(&kept.feed))
+        };
+        let ready = async {
+            let started = |current: &Current| !matches!(current, Current::Starting);
+            let current = current.wait_for(started).await.ok()?.clone();
+            let Current::Open(client) = current else {
+                return None;
+            };
+            client.wait_for_session_ready(SIGN_IN).await.ok()?;
+            Some(client)
+        };
+        if let Ok(Some(client)) = timeout(SIGN_IN, ready).await {
+            return Ok((client, feed));
+        }
+        // The person can remove the device on the phone at any time.
+        let linked = self.sessions.find(number).await?.is_some();
+        Err(if linked {
+            BackendError::Failed
+        } else {
+            BackendError::NotLinked
         })
     }
 
@@ -93,7 +176,7 @@ impl ClientBackend {
             return Err(BackendError::Rejected);
         }
         let device = self.sessions.create().await?;
-        let mut session = match Session::start(&self.network, &device, phone).await {
+        let mut session = match Session::start(&self.network, &device, phone, None).await {
             Ok(session) => session,
             Err(error) => {
                 self.sessions.remove(device.device_id()).await?;
@@ -111,10 +194,11 @@ impl ClientBackend {
         };
         if linked.is_ok() {
             session.close().await;
+            self.connect(number, device).await;
         } else {
             // The phone may already show the device, so this also signs it out.
             let end = session.sign_out().await;
-            self.delete(&device, end.released).await?;
+            delete(&self.sessions, &device, end.released).await?;
         }
         linked
     }
@@ -131,19 +215,55 @@ impl ClientBackend {
         keys.flush().await.map_err(|_| BackendError::Failed)?;
         Ok(self.sessions.keep(number, device).await?)
     }
+}
 
-    /// Deletes a device. A client that still holds the store could write parts of it again, so then
-    /// only the number goes, and the next start of the process deletes the keys.
-    async fn delete(&self, device: &SqliteStore, released: bool) -> Result<(), BackendError> {
-        self.sessions.forget(device.device_id()).await?;
-        if released {
-            self.sessions.remove(device.device_id()).await?;
-        }
-        Ok(())
+/// Deletes a device. A client that still holds the store could write parts of it again, so then only the
+/// number goes, and the next start of the process deletes the keys.
+pub(crate) async fn delete(
+    sessions: &Sessions,
+    device: &SqliteStore,
+    released: bool,
+) -> Result<(), BackendError> {
+    sessions.forget(device.device_id()).await?;
+    if released {
+        sessions.remove(device.device_id()).await?;
     }
+    Ok(())
+}
+
+async fn unless<T>(
+    cancel: CancellationToken,
+    work: impl Future<Output = Result<T, BackendError>>,
+) -> Result<T, BackendError> {
+    let done = cancel.run_until_cancelled(work).await;
+    done.unwrap_or(Err(BackendError::Cancelled))
 }
 
 impl Backend for ClientBackend {
+    async fn start(&self, events: Arc<dyn ServerEvents>) {
+        self.live.lock().await.events = Some(events);
+        let linked = {
+            let mut linked = self.linked.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut *linked)
+        };
+        for (number, device) in linked {
+            self.connect(&number, device).await;
+        }
+    }
+
+    async fn stop(&self) {
+        let Connected { numbers, .. } = std::mem::take(&mut *self.live.lock().await);
+        let mut ends = JoinSet::new();
+        for kept in numbers.into_values() {
+            ends.spawn(async move {
+                if let Some(session) = kept.end().await {
+                    let _ = session.bot.shutdown().await;
+                }
+            });
+        }
+        let _ = timeout(STOP, async { while ends.join_next().await.is_some() {} }).await;
+    }
+
     async fn link_qr(
         &self,
         cancel: CancellationToken,
@@ -166,18 +286,134 @@ impl Backend for ClientBackend {
     async fn logout(&self, cancel: CancellationToken, number: &str) -> Result<(), BackendError> {
         let device = self.sessions.find(number).await?;
         let device = device.ok_or(BackendError::NotLinked)?;
-        let mut session = Session::start(&self.network, &device, None).await?;
-        let connected = cancel
-            .run_until_cancelled(sign_in(&mut session.events))
-            .await
-            .unwrap_or(Err(BackendError::Cancelled));
+        let kept = self.live.lock().await.numbers.remove(number);
+        let open = match kept {
+            Some(kept) => kept.end().await,
+            None => None,
+        };
+        // The person can have removed the device on the phone in the meantime. Then its keys are gone too.
+        let device = match self.sessions.find(number).await {
+            Ok(Some(device)) => device,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                if let Some(session) = open {
+                    session.close().await;
+                }
+                self.connect(number, device).await;
+                return Err(error.into());
+            }
+        };
+        let mut session = match open {
+            Some(session) => {
+                if !session.client().is_logged_in() {
+                    // It may wait before its next try.
+                    session.client().reconnect_immediately().await;
+                }
+                session
+            }
+            None => match Session::start(&self.network, &device, None, None).await {
+                Ok(session) => session,
+                Err(error) => {
+                    self.connect(number, device).await;
+                    return Err(error);
+                }
+            },
+        };
+        let connected = if session.client().is_logged_in() {
+            Ok(SignIn::Done)
+        } else {
+            unless(cancel, sign_in(&mut session.events)).await
+        };
         // The keys are of no use once WhatsApp has removed the device. Until then they stay, so the
         // person can try again.
         let end = session.sign_out().await;
         if !end.confirmed && connected != Ok(SignIn::DeviceGone) {
+            self.connect(number, device).await;
             return Err(connected.err().unwrap_or(BackendError::Failed));
         }
-        self.delete(&device, end.released).await
+        delete(&self.sessions, &device, end.released).await
+    }
+
+    async fn send(
+        &self,
+        cancel: CancellationToken,
+        message: &SendMessage,
+    ) -> Result<MessageId, BackendError> {
+        let chat = outgoing::chat(&message.chat)?;
+        unless(cancel, async {
+            let (client, _) = self.client(message.number.as_str()).await?;
+            let content = outgoing::content(&client, message, &self.uploads).await?;
+            let sent = client.send_message(chat, content).await?;
+            MessageId::try_from(sent.message_id.to_string()).map_err(|_| BackendError::Failed)
+        })
+        .await
+    }
+
+    async fn revoke(
+        &self,
+        cancel: CancellationToken,
+        message: &Revoke,
+    ) -> Result<(), BackendError> {
+        let chat = outgoing::chat(&message.chat)?;
+        unless(cancel, async {
+            let (client, _) = self.client(message.number.as_str()).await?;
+            let id = message.message.as_str();
+            if chat.is_newsletter() {
+                let revoked = client.newsletter().revoke_message_raw(&chat, id).await;
+                return revoked.map_err(|_| BackendError::Failed);
+            }
+            client
+                .revoke_message_raw(chat, id, RevokeType::Sender)
+                .await?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn typing(&self, cancel: CancellationToken, typing: &Typing) -> Result<(), BackendError> {
+        let chat = outgoing::chat(&typing.chat)?;
+        let state = match typing.state {
+            TypingState::Composing => ChatActivity::Typing,
+            TypingState::Paused => ChatActivity::Idle,
+        };
+        unless(cancel, async {
+            let (client, _) = self.client(typing.number.as_str()).await?;
+            let sent = client.chatstate().send(&chat, state).await;
+            sent.map_err(|_| BackendError::Failed)
+        })
+        .await
+    }
+
+    async fn history_request(
+        &self,
+        cancel: CancellationToken,
+        request: &HistoryRequest,
+    ) -> Result<(), BackendError> {
+        let chat = outgoing::chat(&request.chat)?;
+        if chat.is_newsletter() {
+            // The phone does not keep the posts of a channel for another device.
+            return Err(BackendError::Invalid);
+        }
+        unless(cancel, async {
+            let (client, feed) = self.client(request.number.as_str()).await?;
+            let id = client.generate_message_id();
+            feed.expect_history(id.to_string(), request.id.clone());
+            let asked = client
+                .fetch_message_history_with_id(
+                    &chat,
+                    request.before.as_str(),
+                    request.before_from_me,
+                    request.before_at.as_millis(),
+                    request.count.get().into(),
+                    &id,
+                )
+                .await;
+            asked.map_err(|_| {
+                feed.forget_history(id.as_str());
+                BackendError::Failed
+            })
+        })
+        .await
     }
 }
 
@@ -293,30 +529,41 @@ async fn next(events: &mut Events, deadline: Instant) -> Option<Result<Arc<Event
     Some(event.ok_or(BackendError::Failed))
 }
 
-struct Forward(mpsc::UnboundedSender<Arc<Event>>);
+struct Forward {
+    events: mpsc::UnboundedSender<Arc<Event>>,
+    live: bool,
+}
 
 impl EventHandler for Forward {
     fn handle_event(&self, event: Arc<Event>) {
-        let _ = self.0.send(event);
+        let _ = self.events.send(event);
     }
 
     fn interest(&self) -> EventInterest {
-        EventInterest::of(KINDS)
+        if self.live {
+            EventInterest::of(&[KINDS, LIVE_KINDS].concat())
+        } else {
+            EventInterest::of(KINDS)
+        }
     }
 }
 
 /// One running client. It connects at once.
-struct Session {
-    bot: BotHandle,
-    events: Events,
-    _messages: InterceptorHandle,
+pub(crate) struct Session {
+    pub bot: BotHandle,
+    pub events: Events,
+    /// Present on the client of a link or a logout.
+    _messages: Option<InterceptorHandle>,
 }
 
 impl Session {
-    async fn start(
+    /// With a `feed`, the client takes messages and gives them to the server. Without one it leaves them with
+    /// WhatsApp.
+    pub async fn start(
         network: &Network,
         device: &SqliteStore,
         phone: Option<&str>,
+        feed: Option<&Arc<Feed>>,
     ) -> Result<Self, BackendError> {
         let (sender, events) = mpsc::unbounded_channel();
         let mut options = network.options.clone();
@@ -330,7 +577,15 @@ impl Session {
             .with_client_options(options)
             // The name in the list of linked devices on the phone.
             .with_device_props(DevicePropsOverride::new().with_os("Seira"))
-            .with_event_handler(Forward(sender));
+            .with_event_handler(Forward {
+                events: sender,
+                live: feed.is_some(),
+            });
+        if let Some(feed) = feed {
+            builder = builder
+                .with_inbound_durability_hook(Hooks(Arc::clone(feed)))
+                .with_history_sync_durability_hook(Hooks(Arc::clone(feed)));
+        }
         if let Some(phone) = phone {
             builder = builder.with_pair_code(PairCodeOptions {
                 phone_number: phone.to_owned(),
@@ -338,9 +593,16 @@ impl Session {
             });
         }
         let bot = builder.build().await.map_err(|_| BackendError::Failed)?;
-        let messages = bot
-            .client()
-            .add_stanza_interceptor(Arc::new(leave_messages));
+        let messages = match feed {
+            Some(feed) => {
+                feed.serve(&bot.client());
+                None
+            }
+            None => Some(
+                bot.client()
+                    .add_stanza_interceptor(Arc::new(leave_messages)),
+            ),
+        };
         Ok(Self {
             bot: bot.spawn(),
             events,
@@ -348,12 +610,17 @@ impl Session {
         })
     }
 
-    /// Stops the client and waits until another one can use the device.
-    async fn close(self) {
+    pub fn client(&self) -> Arc<Client> {
+        self.bot.client()
+    }
+
+    /// Stops the client and waits until another one can use the device. Returns false when the client still
+    /// holds the store.
+    pub async fn close(self) -> bool {
         let released = self.bot.client().store_release();
         // The keys are in the store since `keep`.
         let _ = self.bot.shutdown().await;
-        let _ = timeout(RELEASE, released.wait()).await;
+        timeout(RELEASE, released.wait()).await.is_ok()
     }
 
     /// Asks WhatsApp to remove the device, then stops the client.

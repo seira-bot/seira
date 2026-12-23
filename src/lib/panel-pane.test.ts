@@ -43,7 +43,7 @@ describe("pane 4's width rules", () => {
 });
 
 describe("one slot at a time", () => {
-  const none = { computer: false, settings: false, room: false, inspector: false, activity: false, files: false, preview: false, inbox: false, notifications: false };
+  const none = { computer: false, settings: false, room: false, inspector: false, activity: false, files: false, preview: false, inbox: false };
 
   it("maps today's side panels to the view the spec names", () => {
     expect(openPanelSlots({ ...none, computer: true })).toEqual(["screen"]);
@@ -53,7 +53,6 @@ describe("one slot at a time", () => {
     expect(openPanelSlots({ ...none, inspector: true })).toEqual(["log"]);
     expect(openPanelSlots({ ...none, activity: true })).toEqual(["log"]);
     expect(openPanelSlots({ ...none, inbox: true })).toEqual(["inbox"]);
-    expect(openPanelSlots({ ...none, notifications: true })).toEqual(["notifications"]);
   });
 
   it("keeps the slot opened last and closes the rest", () => {

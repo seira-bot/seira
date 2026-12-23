@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use tokio_util::sync::CancellationToken;
 
-use crate::backend::{Backend, BackendError, Code};
+use crate::backend::{Backend, BackendError, Code, Events};
+use crate::command::{HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing};
 
 /// The backend of a build without a WhatsApp client: every call fails with
 /// [`BackendError::Unavailable`].
@@ -8,6 +11,10 @@ use crate::backend::{Backend, BackendError, Code};
 pub struct UnavailableBackend;
 
 impl Backend for UnavailableBackend {
+    async fn start(&self, _events: Arc<dyn Events>) {}
+
+    async fn stop(&self) {}
+
     async fn link_qr(
         &self,
         _cancel: CancellationToken,
@@ -28,6 +35,38 @@ impl Backend for UnavailableBackend {
     }
 
     async fn logout(&self, _cancel: CancellationToken, _number: &str) -> Result<(), BackendError> {
+        Err(BackendError::Unavailable)
+    }
+
+    async fn send(
+        &self,
+        _cancel: CancellationToken,
+        _message: &SendMessage,
+    ) -> Result<MessageId, BackendError> {
+        Err(BackendError::Unavailable)
+    }
+
+    async fn revoke(
+        &self,
+        _cancel: CancellationToken,
+        _message: &Revoke,
+    ) -> Result<(), BackendError> {
+        Err(BackendError::Unavailable)
+    }
+
+    async fn typing(
+        &self,
+        _cancel: CancellationToken,
+        _typing: &Typing,
+    ) -> Result<(), BackendError> {
+        Err(BackendError::Unavailable)
+    }
+
+    async fn history_request(
+        &self,
+        _cancel: CancellationToken,
+        _request: &HistoryRequest,
+    ) -> Result<(), BackendError> {
         Err(BackendError::Unavailable)
     }
 }

@@ -1,6 +1,6 @@
 mod fake;
 
-use std::io::{self, BufReader, PipeWriter, Write};
+use std::io::{self, BufRead, BufReader, PipeWriter, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,6 +9,7 @@ use fake::{Call, FakeBackend, Then};
 use seira_wa::ack::Unconfirmed;
 use seira_wa::backend::BackendError;
 use seira_wa::engine::{Engine, MAX_IN_FLIGHT};
+use seira_wa::event::Event;
 use seira_wa::stdio::{FrameError, MAX_FRAME_BYTES};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -267,29 +268,111 @@ async fn a_finished_command_makes_room() {
     rig.shutdown().await;
 }
 
-#[tokio::test]
-async fn unsupported_commands_fail_without_stopping_the_loop() {
-    let mut rig = Rig::start(idle()).await;
+fn chat_commands() -> [Value; 4] {
     let chat = "123@s.whatsapp.net";
-    for mut command in [
+    [
         json!({ "type": "send", "chat": chat, "text": "hi" }),
         json!({ "type": "revoke", "chat": chat, "message": "ABC" }),
-        json!({ "type": "typing", "chat": chat, "state": "paused" }),
-        json!({ "type": "history_request", "chat": chat, "before": "ABC", "count": 1 }),
-    ] {
+        json!({ "type": "typing", "chat": chat, "state": "composing" }),
+        json!({
+            "type": "history_request", "chat": chat, "before": "ABC",
+            "before_at": 1_700_000_000_000_i64, "before_from_me": false, "count": 5
+        }),
+    ]
+    .map(|mut command| {
         command["id"] = "r8".into();
         command["number"] = "n1".into();
+        command
+    })
+}
+
+#[tokio::test]
+async fn a_command_for_a_chat_goes_to_the_backend() {
+    let mut rig = Rig::start(idle()).await;
+    for command in chat_commands() {
+        let sends = command["type"] == "send";
         rig.send(command);
-        assert_eq!(rig.next().await, failed("r8", "n1", "failed"));
+        let mut want = done("r8");
+        if sends {
+            want["message"] = "SENT1".into();
+        }
+        assert_eq!(rig.next().await, want);
     }
     writeln!(
         rig.input,
-        r#"{{"type":"send","id":"r9","number":"n1","chat":"{chat}","text":"cut \ud83d"}}"#
+        r#"{{"type":"send","id":"r9","number":"n1","chat":"1@g.us","text":"cut \ud83d"}}"#
     )
     .unwrap();
-    assert_eq!(rig.next().await, failed("r9", "n1", "failed"));
-    assert_eq!(rig.backend.calls(), []);
+    assert_eq!(rig.next().await["ok"], true);
+    let chat = || "123@s.whatsapp.net".to_owned();
+    assert_eq!(
+        rig.backend.calls(),
+        [
+            Call::Send {
+                chat: chat(),
+                text: "hi".into()
+            },
+            Call::Revoke {
+                chat: chat(),
+                message: "ABC".into()
+            },
+            Call::Typing {
+                chat: chat(),
+                composing: true
+            },
+            Call::HistoryRequest {
+                chat: chat(),
+                before: "ABC".into(),
+                count: 5
+            },
+            Call::Send {
+                chat: "1@g.us".into(),
+                text: "cut \u{fffd}".into()
+            },
+        ]
+    );
     rig.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failed_command_for_a_chat_has_no_message_id() {
+    let mut rig = Rig::start(FakeBackend::chatting(
+        Duration::ZERO,
+        Err(BackendError::NotLinked),
+    ))
+    .await;
+    for command in chat_commands() {
+        rig.send(command);
+        assert_eq!(rig.next().await, failed("r8", "n1", "not_linked"));
+    }
+    rig.shutdown().await;
+}
+
+#[tokio::test]
+async fn commands_for_a_chat_run_together_up_to_the_limit() {
+    let mut rig = Rig::start(FakeBackend::chatting(HANGS, Ok(()))).await;
+    let [send, ..] = chat_commands();
+    for _ in 0..=MAX_IN_FLIGHT {
+        rig.send(send.clone());
+    }
+    assert_eq!(rig.next().await, failed("r8", "n1", "rate_limited"));
+    assert_eq!(rig.backend.calls().len(), MAX_IN_FLIGHT);
+    let backend = Arc::clone(&rig.backend);
+    rig.shutdown().await;
+    assert_eq!(backend.cancelled(), MAX_IN_FLIGHT);
+}
+
+#[tokio::test]
+async fn the_backend_reports_events_until_the_engine_stops() {
+    let mut rig = Rig::start(idle()).await;
+    // The engine reads commands only after the backend has started.
+    rig.send(logout("r1"));
+    assert_eq!(rig.next().await, done("r1"));
+    rig.backend.events().unwrap().emit(&Event::Outdated);
+    assert_eq!(rig.next().await, json!({ "type": "outdated" }));
+    let backend = Arc::clone(&rig.backend);
+    rig.shutdown().await;
+    assert!(backend.events().is_none());
 }
 
 #[tokio::test]
@@ -405,36 +488,44 @@ async fn a_silent_server_does_not_confirm_a_message() {
 
 #[test]
 fn the_binary_speaks_the_contract_without_a_client() {
-    let run = |input: &str| {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_seira-wa"))
+    let start = || {
+        Command::new(env!("CARGO_BIN_EXE_seira-wa"))
             .env_remove("SEIRA_WA_DATA_DIR")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
             .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        (
-            output.status.code(),
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
-        )
     };
     let hello = "{\"type\":\"hello\",\"version\":1}\n";
 
-    let send = r#"{"type":"send","id":"r1","number":"n1","chat":"1@g.us","text":"private"}"#;
+    let mut child = start();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut answers = String::new();
+    writeln!(
+        input,
+        r#"{{"type":"send","id":"r1","number":"n1","chat":"1@g.us","text":"private"}}"#
+    )
+    .unwrap();
+    // The end of the process cancels a command that still runs.
+    for _ in 0..2 {
+        output.read_line(&mut answers).unwrap();
+    }
+    writeln!(input, r#"{{"type":"shutdown"}}"#).unwrap();
+    output.read_to_string(&mut answers).unwrap();
+    let end = child.wait_with_output().unwrap();
     let refused = r#"{"type":"result","id":"r1","number":"n1","ok":false,"error":"failed"}"#;
-    assert_eq!(
-        run(&format!("{send}\n{{\"type\":\"shutdown\"}}\n")),
-        (Some(0), format!("{hello}{refused}\n"), String::new())
-    );
-    let (code, stdout, stderr) = run("{\"type\":\"private\"}\n");
-    assert_eq!((code, stdout.as_str()), (Some(1), hello));
+    assert_eq!(answers, format!("{hello}{refused}\n"));
+    assert_eq!((end.status.code(), end.stderr), (Some(0), Vec::new()));
+
+    let mut child = start();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"{\"type\":\"private\"}\n").unwrap();
+    drop(input);
+    let end = child.wait_with_output().unwrap();
+    assert_eq!(end.status.code(), Some(1));
+    assert_eq!(String::from_utf8(end.stdout).unwrap(), hello);
+    let stderr = String::from_utf8(end.stderr).unwrap();
     assert_eq!(stderr.trim_end(), "seira-wa: invalid stdio frame");
 }

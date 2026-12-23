@@ -29,7 +29,11 @@ pub(super) struct Addon<'a> {
 
 impl Addon<'_> {
     /// WhatsApp sends an empty emoji when a person takes the reaction back.
-    pub fn reaction(&self, reaction: &wa::message::ReactionMessage) -> Option<Reaction> {
+    pub fn reaction(
+        &self,
+        reaction: &wa::message::ReactionMessage,
+        account: &Account,
+    ) -> Option<Reaction> {
         let emoji = reaction.text.as_deref().unwrap_or_default();
         // A part of an emoji is a different one, so a long text is refused and not cut.
         if emoji.encode_utf16().count() > MAX_EMOJI {
@@ -39,6 +43,7 @@ impl Addon<'_> {
             chat: address(self.chat)?,
             message: message_id(reaction.key.as_option()?.id.as_deref()?)?,
             sender: address(&self.source.sender)?,
+            sender_alt: account.alias(self.source).and_then(address),
             emoji: (!emoji.is_empty()).then(|| emoji.to_owned()),
             at: self.made_at(reaction.sender_timestamp_ms),
         })
@@ -76,6 +81,7 @@ impl Addon<'_> {
             chat: address(self.chat)?,
             poll: message_id(key.id.as_deref()?)?,
             voter: address(&self.source.sender)?,
+            voter_alt: account.alias(self.source).and_then(address),
             at: self.made_at(update.sender_timestamp_ms),
             creators,
             voters,
@@ -100,6 +106,7 @@ pub struct SealedVote {
     chat: Jid,
     poll: MessageId,
     voter: Jid,
+    voter_alt: Option<Jid>,
     at: i64,
     creators: Vec<ClientJid>,
     voters: Vec<ClientJid>,
@@ -144,6 +151,7 @@ impl SealedVote {
             chat: self.chat.clone(),
             poll: self.poll.clone(),
             voter: self.voter.clone(),
+            voter_alt: self.voter_alt.clone(),
             options,
             at: self.at,
         })

@@ -1,0 +1,135 @@
+export type { DocumentCardData, DocumentFrame, DocumentMessageFields } from "../packages/phone-protocol/src/document.ts";
+
+// A document that bots and people write together in a conversation: a list of blocks, each with a type and inline
+// Markdown text. Bots change it with ops through the `document` tool; the person edits it beside the chat.
+
+export const DOCUMENT_ID_PATTERN = /^doc_[0-9a-z]{16}$/;
+export const DOCUMENT_BLOCK_ID_PATTERN = /^b[0-9a-z]{1,10}$/;
+
+export const DOCUMENT_LIMITS = {
+  title: 120,
+  /** Blocks in one document. */
+  blocks: 2_000,
+  /** Characters of one block's text, a code block's included. */
+  text: 20_000,
+  /** The whole document, as JSON. */
+  bytes: 1_000_000,
+  opsPerWrite: 200,
+  /** Blocks one read shows in full. */
+  readBlocks: 400,
+  /** Documents in one conversation. */
+  perThread: 100,
+  tableRows: 200,
+  tableColumns: 20,
+  cell: 2_000,
+  language: 30,
+} as const;
+
+export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table"] as const;
+export type DocumentBlockType = (typeof DOCUMENT_BLOCK_TYPES)[number];
+
+/** Who wrote a block last, or made a document: a bot by id, or a person by their key. */
+export type DocumentAuthor = { kind: "bot"; id: string } | { kind: "person"; id: string };
+
+/** What a block holds. `text` is inline Markdown (bold, italic, code, links); a table has `rows` instead. */
+export interface DocumentBlockContent {
+  type: DocumentBlockType;
+  text?: string;
+  /** A heading's level, 1 to 3. */
+  level?: 1 | 2 | 3;
+  /** A list item's depth, 0 to 4. */
+  indent?: number;
+  /** A todo's state. */
+  checked?: boolean;
+  /** A code block's language. */
+  language?: string;
+  /** A table's cells, the first row its header. */
+  rows?: string[][];
+}
+
+export interface DocumentBlock extends DocumentBlockContent {
+  id: string;
+  /** The document change that last changed this block. */
+  seq: number;
+  by: DocumentAuthor;
+}
+
+export interface DocumentSummary {
+  id: string;
+  threadId: string;
+  title: string;
+  /** Goes up by one with every change. */
+  seq: number;
+  blockCount: number;
+  createdBy: DocumentAuthor;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DocumentState extends DocumentSummary {
+  blocks: DocumentBlock[];
+}
+
+/** One change. `after` names the block a new or moved block follows; null puts it first, absent puts it last. */
+export type DocumentOp =
+  | { op: "insert"; after?: string | null; block: DocumentBlockContent }
+  | { op: "update"; id: string; set: Partial<Omit<DocumentBlockContent, "type">> & { type?: DocumentBlockType } }
+  | { op: "delete"; id: string }
+  | { op: "move"; id: string; after?: string | null };
+
+// A pipe in a cell is written as its character reference, so it can't split the cell and no escape needs escaping.
+const TABLE_LINE = (row: readonly string[]) => `| ${row.map((cell) => cell.replace(/\|/g, "&#124;").replace(/\n/g, " ")).join(" | ")} |`;
+
+/** One block as Markdown. */
+export function blockMarkdown(block: DocumentBlockContent, number = 1): string {
+  const pad = "  ".repeat(block.indent ?? 0);
+  const text = block.text ?? "";
+  switch (block.type) {
+    case "heading": return `${"#".repeat(block.level ?? 1)} ${text}`;
+    case "bullet": return `${pad}- ${text}`;
+    case "numbered": return `${pad}${number}. ${text}`;
+    case "todo": return `${pad}- [${block.checked ? "x" : " "}] ${text}`;
+    case "quote": return text.split("\n").map((line) => `> ${line}`).join("\n");
+    case "code": {
+      // A fence longer than any run of backticks inside, so the code can't close it early.
+      const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((run) => run[0].length + 1)));
+      return `${fence}${block.language ?? ""}\n${text}\n${fence}`;
+    }
+    case "divider": return "---";
+    case "table": {
+      const rows = block.rows ?? [];
+      if (!rows.length) return "";
+      const [head, ...body] = rows;
+      return [TABLE_LINE(head!), TABLE_LINE(head!.map(() => "---")), ...body.map(TABLE_LINE)].join("\n");
+    }
+    default: return text;
+  }
+}
+
+/** The whole document as Markdown, its title as the first heading. */
+export function documentMarkdown(doc: Pick<DocumentState, "title" | "blocks">): string {
+  const lines: string[] = [`# ${doc.title}`];
+  let number = 0;
+  let previous: DocumentBlockType | null = null;
+  for (const block of doc.blocks) {
+    number = block.type === "numbered" ? (previous === "numbered" ? number + 1 : 1) : 0;
+    const list = block.type === "bullet" || block.type === "numbered" || block.type === "todo";
+    const tight = list && (previous === "bullet" || previous === "numbered" || previous === "todo");
+    lines.push(`${tight ? "" : "\n"}${blockMarkdown(block, number)}`);
+    previous = block.type;
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+const OUTLINE_TEXT = 160;
+
+/** One line per block, for a bot to find what to change: `id type: the start of its text`. */
+export function documentOutline(blocks: readonly DocumentBlock[]): string {
+  return blocks.map((block) => {
+    const kind = block.type === "heading" ? `h${block.level ?? 1}` : block.type === "todo" ? `todo${block.checked ? "[x]" : "[ ]"}` : block.type;
+    const depth = block.indent ? ` indent ${block.indent}` : "";
+    const body = block.type === "table" ? `${(block.rows ?? []).length} rows: ${(block.rows?.[0] ?? []).join(" | ")}` : (block.text ?? "");
+    const short = body.replace(/\s+/g, " ").trim();
+    return `${block.id} ${kind}${depth}: ${short.length > OUTLINE_TEXT ? `${short.slice(0, OUTLINE_TEXT)}…` : short}`;
+  }).join("\n");
+}

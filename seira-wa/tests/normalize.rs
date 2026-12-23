@@ -9,13 +9,13 @@ use std::time::Duration;
 use seira_wa::event::{Event, HistoryBatch, Message, Newsletter, PollVote, Reaction, Source};
 use seira_wa::normalize::{
     Account, Arrived, History, SealedVote, Unreadable, connection, group, incoming_call, message,
-    missed_call, newsletter, receipts, unavailable_notice,
+    missed_call, newsletter, post, receipts, unavailable_notice,
 };
 use seira_wa::stdio::MAX_FRAME_BYTES;
 use serde_json::{Value, json};
 use whatsapp_rust::features::{
-    GroupMetadata, GroupParticipant, NewsletterMetadata, NewsletterRole, NewsletterState,
-    NewsletterVerification,
+    GroupMetadata, GroupParticipant, NewsletterMessage, NewsletterMessageType, NewsletterMetadata,
+    NewsletterReactionCount, NewsletterRole, NewsletterState, NewsletterVerification,
 };
 use whatsapp_rust::protobuf::Message as _;
 use whatsapp_rust::types::call::{CallAction, IncomingCall, MissedCall, MissedReason};
@@ -186,6 +186,28 @@ fn a_message_of_the_number_keeps_its_chat() {
     assert_eq!(message["sender"], ME);
     assert_eq!(message["from_me"], true);
     assert_eq!(message["text"], "on my way");
+}
+
+#[test]
+fn a_message_names_both_addresses_of_its_sender() {
+    let alt = |info| json!(chat_message(info, words("hi")))["sender_alt"].clone();
+    let mut from_ann = info(TEAM, "20000000002:4@lid");
+    from_ann.source.sender_alt = Some(jid("10000000002:4@s.whatsapp.net"));
+    assert_eq!(alt(from_ann), ANN);
+    assert_eq!(alt(info(TEAM, ANN)), Value::Null);
+    assert_eq!(alt(info(ANN, ME)), MY_LID);
+
+    // An admin deletes a message of the number itself.
+    let mut by_admin = info(TEAM, ANN);
+    by_admin.source.sender_alt = Some(jid("20000000002@lid"));
+    by_admin.edit = EditAttribute::AdminRevoke;
+    let author = |author| protocol(Type::REVOKE, key("OLD1", None, Some(author)), None);
+    let of_me = json!(chat_message(by_admin.clone(), author(MY_LID)));
+    assert_eq!(of_me["sender_alt"], ME);
+    // The other address of the admin says nothing about the author.
+    let of_ben = json!(chat_message(by_admin, author(BEN)));
+    assert_eq!(of_ben["sender"], BEN);
+    assert_eq!(of_ben["sender_alt"], Value::Null);
 }
 
 #[test]
@@ -824,6 +846,21 @@ fn a_reaction_is_from_the_sender_and_in_the_chat_of_the_envelope() {
 }
 
 #[test]
+fn a_reaction_and_a_vote_have_the_other_address_of_the_person() {
+    let lid = "20000000002@lid";
+    let mut from_ann = info(TEAM, ANN);
+    from_ann.source.sender_alt = Some(jid("20000000002:3@lid"));
+    for (from, other) in [(from_ann, lid), (info(TEAM, MY_LID), ME)] {
+        let content = reaction_to(key("OLD1", None, None), "x", 1);
+        let reaction = json!(reaction(from.clone(), content));
+        assert_eq!(reaction["sender_alt"], other);
+        let voter = from.source.sender.to_string();
+        let content = vote_for(key("POLL1", None, Some(BEN)), &[], BEN, &voter);
+        assert_eq!(json!(opened(from, content))["voter_alt"], other);
+    }
+}
+
+#[test]
 fn a_reaction_that_is_taken_back_has_no_emoji() {
     let gone = reaction_to(key("OLD1", None, None), "", AT * 1000);
     let json = json!(reaction(info(ANN, ANN), gone));
@@ -1038,6 +1075,51 @@ fn a_channel_edits_and_deletes_a_post_in_the_envelope() {
     let message = json!(chat_message(in_group, words("hi")));
     assert_eq!(message["text"], "hi");
     assert!(message.get("change").is_none());
+}
+
+fn posted(edit: EditAttribute, content: Option<wa::Message>) -> NewsletterMessage {
+    let count = |code: &str, count| {
+        NewsletterReactionCount::builder()
+            .code(code.into())
+            .count(count)
+            .build()
+    };
+    NewsletterMessage::builder()
+        .server_id(42)
+        .timestamp(AT as u64 + 60)
+        .original_timestamp(AT as u64)
+        .message_type(NewsletterMessageType::Text)
+        .edit(edit)
+        .is_sender(false)
+        .is_wamo_sub(false)
+        .maybe_message(content)
+        .reactions(vec![
+            count("\u{1F44D}", 7),
+            count("", 1),
+            count(&"x".repeat(33), 1),
+        ])
+        .build()
+}
+
+#[test]
+fn a_post_that_is_read_again_has_its_reactions() {
+    let read = |edit, content| post(&jid(NEWS), &posted(edit, content), &account());
+    let new = read(EditAttribute::Empty, Some(words("news")));
+    assert_eq!(
+        json!(new),
+        json!({
+            "chat": NEWS,
+            "post": {
+                "chat": NEWS, "id": "42", "sender": NEWS, "from_me": false, "at": AT * 1000,
+                "kind": "text", "text": "news"
+            },
+            "reactions": [{ "emoji": "\u{1F44D}", "count": 7 }]
+        })
+    );
+    let change = |edit, content| json!(read(edit, content))["post"]["change"].clone();
+    assert_eq!(change(EditAttribute::AdminEdit, Some(words("new"))), "edit");
+    assert_eq!(change(EditAttribute::AdminRevoke, None), "delete");
+    assert!(read(EditAttribute::Empty, None).is_none());
 }
 
 fn receipt(chat: &str, sender: &str, kind: ReceiptType, ids: usize) -> Receipt {

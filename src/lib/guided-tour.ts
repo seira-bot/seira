@@ -6,6 +6,7 @@ export type TourStepId =
   | "tour.model"
   | "tour.computer"
   | "tour.computer-browser"
+  | "tour.inbox"
   | "tour.tools"
   | "tour.apps"
   | "tour.apps-panel"
@@ -43,6 +44,7 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "tour.model", anchor: "model", placement: "below" },
   { id: "tour.computer", anchor: "computer", placement: "below", onExit: "openComputer" },
   { id: "tour.computer-browser", anchor: "computer-browser", fallbackAnchor: "computer-tabs", skipIfMissing: true, placement: "below", onEnter: "openComputer", onExit: "closeComputer" },
+  { id: "tour.inbox", anchor: "inbox", skipIfMissing: true, placement: "right" },
   { id: "tour.tools", anchor: "tools", skipIfMissing: true, placement: "right", onExit: "openTools" },
   { id: "tour.apps", anchor: "nav-apps", skipIfMissing: true, placement: "right", onEnter: "openTools", onExit: "openApps" },
   { id: "tour.apps-panel", anchor: "apps-panel", placement: "below", onEnter: "openApps", onExit: "closeApps" },

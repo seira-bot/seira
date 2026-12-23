@@ -1,0 +1,116 @@
+import { z } from "zod";
+
+import { atLeast } from "../../shared/bot-access.ts";
+import { DOCUMENT_LIMITS as L, documentMarkdown, type DocumentAuthor, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
+import type { VisibleSet } from "../bot-visibility.ts";
+import type { DocumentStore } from "../documents/store.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { PASS, type RouteHandler } from "./table.ts";
+
+const BODY_BYTES = 2_000_000;
+/** The Estates page lists the newest documents across conversations: this many are read, and this many of those the
+ * person can see are sent. */
+const RECENT_READ = 2_000;
+const RECENT_SENT = 200;
+const ROUTE = /^\/api\/documents(?:\/(doc_[0-9a-z]{16})(?:\/(write|markdown))?)?$/;
+
+export interface DocumentRoutesDeps {
+  store(): DocumentStore | null;
+  visible(auth: RequestAuth): VisibleSet;
+  /** The bots whose conversation this is: the bot of a chat, or every member of a room. Empty when the conversation is gone. */
+  threadBots(threadId: string): readonly string[];
+  /** The key that names this person in `by` fields. */
+  person(auth: RequestAuth): string;
+  /** A document changed or went away: tell the open windows. */
+  changed(input: { state: DocumentState } | { removed: DocumentSummary }): void;
+}
+
+const createBody = z.object({ threadId: z.string().min(1).max(200), title: z.string().max(L.title * 4).optional() });
+const writeBody = z.object({ seq: z.number().int().min(0), ops: z.array(z.unknown()).max(L.opsPerWrite * 10), title: z.string().max(L.title * 4).optional() });
+
+/** The person's side of documents: list, open, create, edit, delete and download as Markdown. A document is seen only by
+ * someone who can see its conversation, and changed only by someone who may chat in it. */
+export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
+  return async ({ req, res, url, path, method, auth, json, readBody }) => {
+    const match = ROUTE.exec(path);
+    if (!match) return PASS;
+    const store = deps.store();
+    if (!store) return json(res, 503, { error: "Documents are unavailable." });
+    const visible = deps.visible(auth);
+    const [, documentId, action] = match;
+    const author: DocumentAuthor = { kind: "person", id: deps.person(auth) };
+    const notFound = () => json(res, 404, { error: "This document does not exist.", code: "document_not_found" });
+    const writeRefusal = (threadId: string): { status: number; body: unknown } | null => {
+      const bots = deps.threadBots(threadId);
+      const levels = bots.map((botId) => visible.level(botId));
+      if (!bots.length || levels.includes("none")) return { status: 404, body: { error: "This conversation does not exist.", code: "document_not_found" } };
+      if (!levels.every((level) => atLeast(level, "chat"))) return { status: 403, body: { error: "You can read this document, but you cannot change it.", code: "document_read_only" } };
+      return null;
+    };
+    const allowWrite = (threadId: string): boolean => {
+      const refused = writeRefusal(threadId);
+      if (refused) json(res, refused.status, refused.body);
+      return refused === null;
+    };
+
+    if (!documentId) {
+      if (method === "GET") {
+        const threadId = url.searchParams.get("threadId");
+        // Security: across conversations, a document is listed only when the person can see its conversation.
+        if (!threadId && url.searchParams.get("recent") === "1") {
+          return json(res, 200, { documents: store.recent(RECENT_READ).filter((summary) => visible.thread(summary.threadId)).slice(0, RECENT_SENT) });
+        }
+        if (!threadId) return json(res, 400, { error: "Say which conversation to list." });
+        if (!visible.thread(threadId)) return json(res, 404, { error: "This conversation does not exist.", code: "document_not_found" });
+        return json(res, 200, { documents: store.list(threadId) });
+      }
+      if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+      const parsed = createBody.safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "Say which conversation the document belongs to." });
+      const { threadId, title } = parsed.data;
+      if (!visible.thread(threadId)) return json(res, 404, { error: "This conversation does not exist.", code: "document_not_found" });
+      if (!allowWrite(threadId)) return;
+      const created = store.create({ threadId, title: title ?? "", creator: author });
+      if (!created) return json(res, 409, { error: `This conversation already has ${L.perThread} documents.`, code: "document_limit" });
+      deps.changed({ state: created });
+      return json(res, 201, created);
+    }
+
+    const summary = store.summary(documentId);
+    if (!summary || !visible.thread(summary.threadId)) return notFound();
+
+    if (!action) {
+      if (method === "GET") return json(res, 200, store.get(documentId));
+      if (method !== "DELETE") return json(res, 405, { error: "method not allowed" });
+      if (!allowWrite(summary.threadId)) return;
+      if (store.remove(documentId)) deps.changed({ removed: summary });
+      return json(res, 200, { ok: true });
+    }
+
+    if (action === "markdown") {
+      if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      const doc = store.get(documentId)!;
+      const name = doc.title.replace(/[^\w .-]+/g, "").trim().slice(0, 80) || "document";
+      res.writeHead(200, {
+        "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
+        "content-disposition": `attachment; filename="${name}.md"`,
+      });
+      res.end(documentMarkdown(doc));
+      return;
+    }
+
+    if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+    if (!allowWrite(summary.threadId)) return;
+    const parsed = writeBody.safeParse(await readBody(req, BODY_BYTES));
+    if (!parsed.success) return json(res, 400, { error: "Send seq and ops.", code: "document_shape" });
+    const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
+    if (!outcome.ok) {
+      if (outcome.code === "document_not_found") return notFound();
+      const error = outcome.refused.some((one) => one.code === "document_changed" || one.code === "bad_seq")
+        ? "Someone else changed this document. It was loaded again." : "This change could not be saved. The document was loaded again.";
+      return json(res, 409, { error, code: "document_refused", refused: outcome.refused, document: store.get(documentId) });
+    }
+    deps.changed({ state: outcome.state });
+    return json(res, 200, outcome.state);
+  };
+}

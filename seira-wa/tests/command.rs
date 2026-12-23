@@ -42,12 +42,15 @@ fn reads_every_command() {
     };
     assert_eq!(command.phone.as_str(), "10000000000");
 
-    let Command::Send(command) = parse(&send(r#","text":"hi","quoted":"ABC.1""#)) else {
+    let Command::Send(command) = parse(&send(
+        r#","text":"hi","quoted":"ABC.1","quoted_sender":"1@lid""#,
+    )) else {
         panic!("not send");
     };
     assert_eq!(command.chat.as_str(), "123@s.whatsapp.net");
     assert_eq!(command.text.unwrap().as_str(), "hi");
     assert_eq!(command.quoted.unwrap().as_str(), "ABC.1");
+    assert_eq!(command.quoted_sender.unwrap().as_str(), "1@lid");
     assert!(command.media.is_none());
 
     let Command::Revoke(command) =
@@ -75,6 +78,8 @@ fn reads_every_command() {
             panic!("not history_request");
         };
         assert_eq!(command.before.as_str(), "ABC");
+        assert_eq!(command.before_at.as_millis(), 1_700_000_000_000);
+        assert!(!command.before_from_me);
         assert_eq!(command.count.get(), want);
     }
 
@@ -102,7 +107,7 @@ fn reads_every_command() {
 
 fn history(count: &str) -> String {
     format!(
-        r#"{{"type":"history_request","id":"r1","number":"n1","chat":"1@g.us","before":"ABC","count":{count}}}"#
+        r#"{{"type":"history_request","id":"r1","number":"n1","chat":"1@g.us","before":"ABC","before_at":1700000000000,"before_from_me":false,"count":{count}}}"#
     )
 }
 
@@ -164,6 +169,9 @@ fn refuses_a_wrong_type_or_shape() {
         r#","text":7"#,
         r#","text":["hi"]"#,
         r#","text":"hi","quoted":null"#,
+        r#","text":"hi","quoted":"ABC""#,
+        r#","text":"hi","quoted_sender":"1@lid""#,
+        r#","text":"hi","quoted":"ABC","quoted_sender":"me""#,
         r#","text":"hi","media":null"#,
         r#","text":"hi","extra":1"#,
         r#","media":{}"#,
@@ -187,7 +195,7 @@ fn refuses_an_extra_field_in_every_command() {
         json!({ "type": "send", "id": "r1", "number": "n1", "chat": "1@g.us", "text": "hi" }),
         json!({ "type": "revoke", "id": "r1", "number": "n1", "chat": "1@g.us", "message": "A" }),
         json!({ "type": "typing", "id": "r1", "number": "n1", "chat": "1@g.us", "state": "paused" }),
-        json!({ "type": "history_request", "id": "r1", "number": "n1", "chat": "1@g.us", "before": "A", "count": 1 }),
+        json!({ "type": "history_request", "id": "r1", "number": "n1", "chat": "1@g.us", "before": "A", "before_at": 0, "before_from_me": true, "count": 1 }),
         json!({ "type": "logout", "id": "r1", "number": "n1" }),
         json!({ "type": "shutdown" }),
         json!({ "type": "stored", "number": "n1", "event": "e1", "outcome": "stored" }),

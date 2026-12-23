@@ -109,7 +109,7 @@ export const SETTINGS_PLACES = [
   {"id":"language","path":"Settings → General → Language","words":["language","translate","bahasa"]},
   {"id":"send-key","path":"Settings → General → Send messages with","words":["send key","enter","return","shift+enter","new line","keyboard"]},
   {"id":"talk","path":"Settings → General → Talk shortcut","words":["voice","microphone","mic","dictation","talk"],"only":"this Mac when the talk shortcut is available"},
-  {"id":"notifications","path":"Settings → General → Notifications","words":["notifications","notify","alerts","sounds","mute","silent","chime","feed"]},
+  {"id":"notifications","path":"Settings → General → Notifications","words":["notifications","notify","alerts","sounds","mute","silent","chime"]},
   {"id":"startup","path":"Settings → General → Startup","words":["open at login","startup","launch"],"only":"the desktop app"},
   {"id":"analytics","path":"Settings → General → Privacy","words":["analytics","usage analytics","privacy","telemetry"]},
   {"id":"advanced-mode","path":"Settings → Appearance → View","words":["view","simple","advanced","panel","simple mode","advanced mode","panel mode","tampilan","compare views","more settings","chat preview","interface mode"]},

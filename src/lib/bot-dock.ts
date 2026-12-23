@@ -36,6 +36,5 @@ export function toggleBotDockChoice(choice: BotDockChoice, id: string, show: boo
   return show ? { added: [...added, id], removed } : { added, removed: [...removed, id] };
 }
 
-/** The strip is 3.5rem wide. Classes stay whole strings so Tailwind finds them; the bell steps in by the same width. */
+/** The strip is 3.5rem wide. */
 export const BOT_DOCK_WIDTH_CLASS = "w-14";
-export const BOT_DOCK_BELL_INSET_CLASS = "end-14";

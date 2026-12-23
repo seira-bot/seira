@@ -3,9 +3,31 @@
 use std::error::Error;
 use std::fmt;
 use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
+
+use crate::ack::Unconfirmed;
+use crate::command::{HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing};
+use crate::event::Event;
+
+/// Where a backend reports what happens on its numbers.
+pub trait Events: Send + Sync {
+    /// Sends an event that needs no answer.
+    fn emit(&self, event: &Event<'_>);
+
+    /// Sends an event that carries `eid` and waits until the server has stored it.
+    ///
+    /// `Ok` is the only result that permits a confirmation to WhatsApp.
+    fn deliver<'a>(
+        &'a self,
+        number: &'a str,
+        eid: &'a str,
+        event: &'a Event<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Unconfirmed>> + Send + 'a>>;
+}
 
 /// A WhatsApp client that holds every linked number.
 ///
@@ -14,6 +36,14 @@ use tokio_util::sync::CancellationToken;
 /// A call that sees `cancel` stops its work, releases what it holds and returns
 /// [`BackendError::Cancelled`]. A cancelled link leaves the number unlinked.
 pub trait Backend: Send + Sync {
+    /// Connects every linked number, and every number that is linked later, until [`Backend::stop`].
+    ///
+    /// It returns at once. How each connection goes, and what arrives on it, goes to `events`.
+    fn start(&self, events: Arc<dyn Events>) -> impl Future<Output = ()> + Send;
+
+    /// Ends the connections of [`Backend::start`] and lets go of its `events`. The numbers stay linked.
+    fn stop(&self) -> impl Future<Output = ()> + Send;
+
     /// Links a number with a QR code.
     ///
     /// Calls `on_code` at once for each code that WhatsApp issues; a new code replaces the one
@@ -46,6 +76,36 @@ pub trait Backend: Send + Sync {
         &self,
         cancel: CancellationToken,
         number: &str,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Sends one message to one chat and returns its id.
+    ///
+    /// After an error the message may still have left. The caller must not send it again by itself.
+    fn send(
+        &self,
+        cancel: CancellationToken,
+        message: &SendMessage,
+    ) -> impl Future<Output = Result<MessageId, BackendError>> + Send;
+
+    /// Deletes one message of the number for everyone.
+    fn revoke(
+        &self,
+        cancel: CancellationToken,
+        message: &Revoke,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Shows or clears the typing indicator in one chat.
+    fn typing(
+        &self,
+        cancel: CancellationToken,
+        typing: &Typing,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Asks the phone for older messages. They arrive later as `history` events with the id of the request.
+    fn history_request(
+        &self,
+        cancel: CancellationToken,
+        request: &HistoryRequest,
     ) -> impl Future<Output = Result<(), BackendError>> + Send;
 }
 

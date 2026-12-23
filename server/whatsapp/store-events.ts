@@ -1,4 +1,4 @@
-import type { ChatStore } from "./chat-store.ts";
+import type { ChatStore, StoreOutcome } from "./chat-store.ts";
 import type { WhatsAppDriver, WhatsAppDriverEvent, WhatsAppEventToken } from "./driver.ts";
 import { importHistory, yieldToEventLoop } from "./history-import.ts";
 
@@ -16,12 +16,13 @@ export type ChatStoreEventsOptions = {
 };
 
 /**
- * Connects the engine to the chat store. A message goes into the store first, in one transaction, and
- * only then does the server answer `stored`, so the engine confirms it to WhatsApp after it is safe.
+ * Connects the engine to the chat store. A message, a reaction or a poll vote goes into the store
+ * first, in one transaction, and only then does the server answer `stored`, so the engine confirms it to WhatsApp
+ * after it is safe.
  * If the store fails, the answer is `failed` and the engine keeps the message unconfirmed.
  *
- * Only `msg`, `history`, `reaction`, `poll_vote` and `group` are handled here. Another event that needs an answer (`newsletter`,
- * `call`) gets none yet: the engine keeps it unconfirmed until a later slice stores it.
+ * A call becomes a message without text in the chat that rang. The offer and the missed call have one id, so they
+ * are one message.
  *
  * A `history` batch goes into the store in chunks of at most `HISTORY_BATCH_MESSAGES` messages, with a yield to the
  * event loop between two chunks. Batches run one after another, in the order they came, and a live message
@@ -46,6 +47,28 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
     }
     // `busy` after the last try, `refused` or `failed`: the event stays unconfirmed. Log the reason, not the event.
     log(result === "busy" ? "the engine pipe stayed full: an event stays unconfirmed" : `an answer was ${result}: an event stays unconfirmed`);
+  }
+
+  function storeEvent(event: Extract<WhatsAppDriverEvent, { type: "msg" | "newsletter" | "call" | "reaction" | "poll_vote" }>): StoreOutcome {
+    switch (event.type) {
+      case "msg":
+        return store.store(event.number, event.message, event.source).outcome;
+      case "newsletter":
+        return store.storeNewsletter(event.number, {
+          chat: event.chat,
+          title: event.title,
+          weAdmin: event.role === undefined ? undefined : event.role === "owner" || event.role === "admin",
+          post: event.post,
+          reactions: event.reactions,
+        }).outcome;
+      case "call":
+        // WhatsApp does not always say who called in a group, so the chat stands for the caller.
+        return store.store(event.number, { chat: event.chat, id: event.id, sender: event.chat, from_me: false, at: event.at, kind: "call" }, "live").outcome;
+      case "reaction":
+        return store.storeReaction(event.number, event);
+      case "poll_vote":
+        return store.storeVote(event.number, event);
+    }
   }
 
   /** History batches run one at a time, so a batch never overtakes an older one. */
@@ -94,12 +117,10 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
       enqueueHistory(event);
       return;
     }
-    if (event.type !== "msg" && event.type !== "reaction" && event.type !== "poll_vote") return;
-    let outcome: "stored" | "duplicate" | "discarded" | "failed";
+    if (event.type !== "msg" && event.type !== "newsletter" && event.type !== "call" && event.type !== "reaction" && event.type !== "poll_vote") return;
+    let outcome: StoreOutcome | "failed";
     try {
-      if (event.type === "reaction") outcome = store.storeReaction(event.number, event);
-      else if (event.type === "poll_vote") outcome = store.storeVote(event.number, event);
-      else outcome = store.store(event.number, event.message, event.source).outcome;
+      outcome = storeEvent(event);
     } catch {
       outcome = "failed";
     }

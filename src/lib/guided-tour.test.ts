@@ -41,6 +41,13 @@ describe("guided tour", () => {
     for (const s of TOUR_STEPS.filter((x) => x.anchor?.startsWith("nav-"))) expect(s.skipIfMissing).toBe(true);
   });
 
+  it("names the Inbox, its For your info section and the switch for every event, right before the Tools menu", () => {
+    const ids = TOUR_STEPS.map((s) => s.id);
+    expect(ids.indexOf("tour.inbox")).toBe(ids.indexOf("tour.tools") - 1);
+    expect(step("tour.inbox")).toEqual({ id: "tour.inbox", anchor: "inbox", skipIfMissing: true, placement: "right" });
+    for (const label of [en["inbox.section.news"], en["inbox.menu.label"], en["inbox.everyEvent"]]) expect(en["onboarding.tour.inbox"]).toContain(label);
+  });
+
   it("shows Estates in the Tools menu after the apps, without opening its page", () => {
     const ids = TOUR_STEPS.map((s) => s.id);
     expect(ids.indexOf("tour.estates")).toBe(ids.indexOf("tour.apps-panel") + 1);
@@ -80,7 +87,7 @@ describe("guided tour", () => {
     const simple = tourSteps(false);
     expect(simple.map((s) => s.id)).toEqual(TOUR_STEPS.map((s) => s.id));
     expect(simple.map((s) => s.anchor)).toEqual([
-      "composer", "bot-pill", "bot-pill", "computer-browser", "tools", "nav-apps", "apps-panel", "nav-estates", "nav-automations", "automations-page", "composer",
+      "composer", "bot-pill", "bot-pill", "computer-browser", "inbox", "tools", "nav-apps", "apps-panel", "nav-estates", "nav-automations", "automations-page", "composer",
     ]);
     // Simple's header renders neither "model" nor "computer"; a step that needs them would wait forever.
     for (const s of simple) expect(["model", "computer"]).not.toContain(s.anchor);

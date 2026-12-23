@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { useMediaQuery } from "./use-media-query";
 
-/** The four views of pane 4, the one pane right of the chat in Panel, and the two side lists that take its place. */
+/** The four views of pane 4, the one pane right of the chat in Panel, and the Inbox, which takes its place. */
 export type PanelPaneView = "screen" | "files" | "details" | "log";
-export type PanelPaneSlot = PanelPaneView | "inbox" | "notifications";
+export type PanelPaneSlot = PanelPaneView | "inbox";
 
 export const PANEL_PANE_VIEWS: readonly PanelPaneView[] = ["screen", "files", "details", "log"];
 
@@ -78,7 +78,7 @@ export const usePanelStep = (): PanelStep => useSyncExternalStore(step.subscribe
  * two are briefly open together. */
 export function openPanelSlots(open: {
   computer: boolean; settings: boolean; room: boolean; inspector: boolean; activity: boolean; files: boolean; preview: boolean;
-  inbox: boolean; notifications: boolean;
+  inbox: boolean;
 }): PanelPaneSlot[] {
   const slots: PanelPaneSlot[] = [];
   if (open.computer) slots.push("screen");
@@ -86,7 +86,6 @@ export function openPanelSlots(open: {
   if (open.settings || open.room) slots.push("details");
   if (open.inspector || open.activity) slots.push("log");
   if (open.inbox) slots.push("inbox");
-  if (open.notifications) slots.push("notifications");
   return slots;
 }
 

@@ -1,17 +1,21 @@
 //! Receipts, calls, groups and channels.
 
-use whatsapp_rust::features::{GroupMetadata, NewsletterMetadata, NewsletterRole};
+use whatsapp_rust::features::{
+    GroupMetadata, NewsletterMessage, NewsletterMetadata, NewsletterRole,
+};
 use whatsapp_rust::types::call::{CallAction, IncomingCall, MissedCall};
 use whatsapp_rust::types::events::Receipt as ClientReceipt;
+use whatsapp_rust::types::message::EditAttribute;
 use whatsapp_rust::types::presence::ReceiptType;
 use whatsapp_rust::wacore::iq::groups::ParticipantType;
 use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::{GroupHierarchy, Jid as ClientJid, SubgroupKind, Timestamp};
 
+use super::message::Envelope;
 use super::{Account, address, cut, is_broadcast, message_id, moment};
 use crate::event::{
     Call, CallEvent, ChannelRole, Delivery, Group, GroupKind, Member, MemberRole, Newsletter,
-    Receipt,
+    ReactionCount, Receipt,
 };
 
 const MAX_IDS: usize = 100;
@@ -19,6 +23,9 @@ const MAX_TITLE: usize = 256;
 const MAX_MEMBERS: usize = 1024;
 const MAX_MEMBER_COUNT: u32 = 1_000_000_000;
 const MAX_EPHEMERAL_SECS: u32 = 31_536_000;
+const MAX_REACTIONS: usize = 32;
+const MAX_EMOJI: usize = 32;
+const MAX_REACTION_COUNT: u64 = 1_000_000_000;
 
 /// What happened to messages that the number sent to one person.
 ///
@@ -166,5 +173,52 @@ pub fn newsletter(channel: &NewsletterMetadata) -> Option<Newsletter> {
             _ => None,
         },
         post: None,
+        reactions: None,
+    })
+}
+
+/// A post as the channel gives it on request, with the reactions that it has now.
+pub fn post(
+    channel: &ClientJid,
+    post: &NewsletterMessage,
+    account: &Account,
+) -> Option<Newsletter> {
+    // The time of an edited post moves with the edit.
+    let written = post.original_timestamp.unwrap_or(post.timestamp);
+    let envelope = Envelope {
+        chat: channel,
+        id: match &post.message_id {
+            Some(id) => id.to_string(),
+            None => post.server_id.to_string(),
+        },
+        sender: channel,
+        sender_alt: None,
+        from_me: post.is_sender,
+        at: moment(Timestamp::from_secs(i64::try_from(written).ok()?)?)?,
+        by_admin: false,
+        expires_at: None,
+        answers: None,
+        // An empty post says nothing about a newer kind of message: the channel also gives lines without content.
+        live: false,
+    };
+    let message = match (&post.edit, &post.message) {
+        (EditAttribute::AdminRevoke, _) => envelope.deleted(),
+        (EditAttribute::AdminEdit, Some(content)) => envelope.edited(&envelope.id, content),
+        (_, Some(content)) => envelope.message(content, account),
+        (_, None) => None,
+    }?;
+    let reactions = post.reactions.iter();
+    let reactions = reactions.filter_map(|reaction| {
+        Some(ReactionCount {
+            emoji: cut(&reaction.code, MAX_EMOJI).filter(|emoji| *emoji == reaction.code)?,
+            count: reaction.count.min(MAX_REACTION_COUNT),
+        })
+    });
+    Some(Newsletter {
+        chat: message.chat.clone(),
+        title: None,
+        role: None,
+        post: Some(message),
+        reactions: Some(reactions.take(MAX_REACTIONS).collect()),
     })
 }

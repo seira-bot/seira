@@ -1,8 +1,12 @@
 //! A small WhatsApp server in this process. It speaks the encrypted protocol, but it has no network
 //! and only synthetic data.
 
+pub mod person;
+
 use std::error::Error;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
@@ -19,9 +23,14 @@ use whatsapp_rust::wacore::libsignal::protocol::KeyPair;
 use whatsapp_rust::wacore_binary::consts::{NOISE_PATTERN_XX, WA_CONN_HEADER};
 use whatsapp_rust::wacore_binary::{Node, NodeRef, marshal, util::unpack};
 use whatsapp_rust::waproto::whatsapp as wa;
-use whatsapp_rust::{NodeBuilder, OwnedNodeRef, Server as Host};
+use whatsapp_rust::{Jid, NodeBuilder, OwnedNodeRef, Server as Host};
+
+use person::{Person, Registration};
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+/// The address of the linked device, and of the phone that it belongs to.
+pub const DEVICE: &str = "10000000000:1@s.whatsapp.net";
 
 /// What the server does when a client signs out.
 #[derive(Clone, Copy, PartialEq)]
@@ -47,6 +56,12 @@ struct State {
     stalled: bool,
     /// Sent at each sign-in, before the end of the offline messages.
     waiting: Vec<Node>,
+    /// The keys of the device that last asked to be linked.
+    registration: Option<Arc<Registration>>,
+    people: Vec<Arc<Person>>,
+    groups: Vec<Node>,
+    channels: Vec<serde_json::Value>,
+    posts: Vec<Node>,
     received: Vec<Node>,
     connections: usize,
     current: Option<Arc<Connection>>,
@@ -63,6 +78,11 @@ impl WhatsApp {
                 refusal: None,
                 stalled: false,
                 waiting: Vec::new(),
+                registration: None,
+                people: Vec::new(),
+                groups: Vec::new(),
+                channels: Vec::new(),
+                posts: Vec::new(),
                 received: Vec::new(),
                 connections: 0,
                 current: None,
@@ -95,6 +115,105 @@ impl WhatsApp {
 
     pub fn leave_waiting(&self, node: Node) {
         self.state().waiting.push(node);
+    }
+
+    /// Somebody whom the client can write to.
+    pub async fn person(&self, address: &str) -> Arc<Person> {
+        let person = Arc::new(Person::new(address).await);
+        self.state().people.push(Arc::clone(&person));
+        person
+    }
+
+    pub fn add_group(&self, group: Node) {
+        self.state().groups.push(group);
+    }
+
+    pub fn add_channel(&self, channel: serde_json::Value) {
+        self.state().channels.push(channel);
+    }
+
+    pub fn set_posts(&self, posts: Vec<Node>) {
+        self.state().posts = posts;
+    }
+
+    /// Sends a stanza now, and again at each sign-in until the client confirms it.
+    pub fn deliver(&self, node: Node) {
+        let current = {
+            let mut state = self.state();
+            state.waiting.push(node.clone());
+            state.current.clone()
+        };
+        if let Some(current) = current {
+            let _ = current.reply(node);
+        }
+    }
+
+    /// Sends an encrypted message from a person to the client, in a chat with that person.
+    pub async fn write(&self, from: &Person, id: &str, message: &wa::Message) {
+        self.write_from(from, None, id, message).await;
+    }
+
+    /// Like [`WhatsApp::write`], and the envelope also names the LID of the person.
+    pub async fn write_from(
+        &self,
+        from: &Person,
+        lid: Option<&str>,
+        id: &str,
+        message: &wa::Message,
+    ) {
+        let stanza = self.stanza(from, lid, id, message).await;
+        self.deliver(stanza.build());
+    }
+
+    /// Like [`WhatsApp::write`], for a client that is not connected.
+    pub async fn write_offline(&self, from: &Person, id: &str, message: &wa::Message) {
+        let stanza = self.stanza(from, None, id, message).await;
+        self.leave_waiting(stanza.attr("offline", "1").build());
+    }
+
+    async fn stanza(
+        &self,
+        from: &Person,
+        lid: Option<&str>,
+        id: &str,
+        message: &wa::Message,
+    ) -> NodeBuilder {
+        let registration = self.state().registration.clone().unwrap();
+        let device = DEVICE.parse().unwrap();
+        let encrypted = from.encrypt(&device, &registration, message).await;
+        let mut stanza = NodeBuilder::new("message")
+            .attr("from", from.jid.clone())
+            .attr("id", id)
+            .attr("t", "1700000000")
+            .attr("type", "text");
+        if let Some(lid) = lid {
+            stanza = stanza.attr("sender_lid", lid);
+        }
+        stanza.children([encrypted])
+    }
+
+    /// Gives up on every stanza that the client did not confirm.
+    pub fn forget_waiting(&self) {
+        self.state().waiting.clear();
+    }
+
+    /// If the client has confirmed the stanza with this id.
+    pub fn is_confirmed(&self, id: &str) -> bool {
+        let waits = |node: &Node| attribute(node, "id").as_deref() == Some(id);
+        !self.state().waiting.iter().any(waits)
+    }
+
+    /// Ends the current connection, like a network that breaks.
+    pub fn cut(&self) {
+        if let Some(connection) = self.state().current.take() {
+            connection.events.close();
+        }
+    }
+
+    /// Sends a stanza to the client once.
+    pub fn send(&self, node: Node) {
+        let current = self.state().current.clone().unwrap();
+        current.reply(node).unwrap();
     }
 
     pub fn received(&self) -> Vec<Node> {
@@ -158,7 +277,7 @@ fn pair_success(identity: &[u8], secret: &[u8]) -> Node {
     let success = NodeBuilder::new("pair-success").children([
         NodeBuilder::new("device-identity").bytes(proof).build(),
         NodeBuilder::new("device")
-            .attr("jid", "10000000000:1@s.whatsapp.net")
+            .attr("jid", DEVICE)
             .attr("lid", "100000000000001:1@lid")
             .build(),
         NodeBuilder::new("platform").attr("name", "test").build(),
@@ -166,6 +285,12 @@ fn pair_success(identity: &[u8], secret: &[u8]) -> Node {
     iq("pair-success", "set")
         .children([success.build()])
         .build()
+}
+
+pub fn attribute(node: &Node, name: &str) -> Option<String> {
+    let node = node.as_node_ref();
+    let value = node.attrs().optional_string(name)?;
+    Some(value.into_owned())
 }
 
 fn iq(id: &str, kind: &str) -> NodeBuilder {
@@ -233,7 +358,13 @@ impl Connection {
         let mut noise = self.noise.lock().unwrap();
         let (next, node) = match std::mem::replace(&mut *noise, Noise::Closed) {
             Noise::Hello => (self.hello(body)?, None),
-            Noise::Finish(handshake, ephemeral) => (finish(*handshake, &ephemeral, body)?, None),
+            Noise::Finish(handshake, ephemeral) => {
+                let (open, payload) = finish(*handshake, &ephemeral, body)?;
+                if let Some(registration) = Registration::read(&payload) {
+                    self.server.state().registration = Some(Arc::new(registration));
+                }
+                (open, None)
+            }
             Noise::Open {
                 read,
                 write,
@@ -325,6 +456,22 @@ impl Connection {
     fn answer(&self, node: &NodeRef<'_>) -> Result<()> {
         let mut state = self.server.state();
         state.received.push(node.to_owned());
+        if matches!(node.tag.as_ref(), "receipt" | "ack") {
+            let id = node.attrs().optional_string("id");
+            let waits = |waiting: &Node| attribute(waiting, "id").as_deref() != id.as_deref();
+            state.waiting.retain(waits);
+            return Ok(());
+        }
+        if node.tag == "message" {
+            let id = node.attrs().optional_string("id").ok_or("no id")?;
+            let to = node.attrs().optional_jid("to").ok_or("no address")?;
+            let accepted = NodeBuilder::new("ack")
+                .attr("class", "message")
+                .attr("id", &*id)
+                .attr("from", to)
+                .attr("t", "1700000000");
+            return self.reply(accepted.build());
+        }
         if node.tag != "iq" {
             return Ok(());
         }
@@ -350,6 +497,8 @@ impl Connection {
                 .build();
             let registration = NodeBuilder::new("link_code_companion_reg").children([part]);
             answer = answer.children([registration.build()]);
+        } else if let Some(content) = state.look_up(node) {
+            answer = answer.children([content]);
         } else if node.get_optional_child("active").is_none() {
             answer = refusal(&id);
         }
@@ -374,6 +523,71 @@ impl Connection {
     }
 }
 
+impl State {
+    fn look_up(&self, question: &NodeRef<'_>) -> Option<Node> {
+        let child = |name| question.get_optional_child(name);
+        let nodes =
+            |tag: &'static str, nodes: Vec<Node>| NodeBuilder::new(tag).children(nodes).build();
+        if let Some(query) = child("usync") {
+            let asked = users(query.get_optional_child("list")?);
+            let devices = |jid: Jid| {
+                self.find(&jid)?;
+                let device = NodeBuilder::new("device").attr("id", "0").build();
+                let devices = nodes("devices", vec![nodes("device-list", vec![device])]);
+                let user = NodeBuilder::new("user")
+                    .attr("jid", jid)
+                    .children([devices]);
+                Some(user.build())
+            };
+            let found = asked.into_iter().filter_map(devices).collect();
+            return Some(nodes("usync", vec![nodes("list", found)]));
+        }
+        if let Some(keys) = child("key") {
+            let bundle = |jid: Jid| Some(self.find(&jid)?.bundle.clone());
+            return Some(nodes(
+                "list",
+                users(keys).into_iter().filter_map(bundle).collect(),
+            ));
+        }
+        if child("participating").is_some() {
+            return Some(nodes("groups", self.groups.clone()));
+        }
+        match question.attrs().optional_string("xmlns")?.as_ref() {
+            "w:g2" => Some(nodes("groups", self.groups.clone())),
+            "w:mex" => {
+                let answer = serde_json::json!({
+                    "data": { "xwa2_newsletter_subscribed": self.channels }
+                });
+                let answer = answer.to_string().into_bytes();
+                Some(NodeBuilder::new("result").bytes(answer).build())
+            }
+            "w:m" => {
+                let host = NodeBuilder::new("host")
+                    .attr("hostname", "media.invalid")
+                    .attr("type", "primary");
+                let hosts = NodeBuilder::new("media_conn")
+                    .attr("auth", "synthetic")
+                    .attr("ttl", "3600")
+                    .children([host.build()]);
+                Some(hosts.build())
+            }
+            "newsletter" => Some(nodes("messages", self.posts.clone())),
+            _ => None,
+        }
+    }
+
+    fn find(&self, jid: &Jid) -> Option<&Arc<Person>> {
+        self.people.iter().find(|person| person.jid == *jid)
+    }
+}
+
+fn users(list: &NodeRef<'_>) -> Vec<Jid> {
+    let users = list.children().unwrap_or_default().iter();
+    users
+        .filter_map(|user| user.attrs().optional_jid("jid"))
+        .collect()
+}
+
 fn refusal(id: &str) -> NodeBuilder {
     let error = NodeBuilder::new("error")
         .attr("code", "503")
@@ -382,20 +596,21 @@ fn refusal(id: &str) -> NodeBuilder {
     iq(id, "error").children([error])
 }
 
-fn finish(mut noise: NoiseHandshake, ephemeral: &KeyPair, body: &[u8]) -> Result<Noise> {
+fn finish(mut noise: NoiseHandshake, ephemeral: &KeyPair, body: &[u8]) -> Result<(Noise, Vec<u8>)> {
     let finish = whatsapp_rust::waproto::codec::handshake_message_decode(body)?;
     let finish = finish.client_finish.into_option().ok_or("no finish")?;
     let peer = noise.decrypt(&finish.r#static.ok_or("no key")?)?;
     let peer: [u8; 32] = peer.as_slice().try_into()?;
     noise.mix_shared_secret(ephemeral.private_key.serialize(), &peer)?;
-    noise.decrypt(&finish.payload.ok_or("no payload")?)?;
+    let payload = noise.decrypt(&finish.payload.ok_or("no payload")?)?;
     let (read, write) = noise.finish()?;
-    Ok(Noise::Open {
+    let open = Noise::Open {
         read,
         write,
         received: 0,
         sent: 0,
-    })
+    };
+    Ok((open, payload))
 }
 
 /// The certificate of the server. Its signatures are empty, so the tests turn that check off.
@@ -426,6 +641,29 @@ impl Transport for Connection {
 
     async fn disconnect(&self) {
         self.events.close();
+    }
+}
+
+/// Takes every file and keeps what it got.
+#[derive(Default)]
+pub struct Uploads {
+    pub files: Mutex<Vec<Bytes>>,
+    running: AtomicUsize,
+    /// The most uploads that ran at the same time.
+    pub most: AtomicUsize,
+}
+
+#[async_trait]
+impl HttpClient for Uploads {
+    async fn execute(&self, request: HttpRequest) -> std::result::Result<HttpResponse, HttpError> {
+        assert!(request.url.starts_with("https://media.invalid/"));
+        let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(running, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        self.files.lock().unwrap().extend(request.body);
+        let place = br#"{"url":"https://media.invalid/file","direct_path":"/file"}"#;
+        Ok(HttpResponse::new(200, place.to_vec()))
     }
 }
 

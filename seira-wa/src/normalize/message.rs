@@ -20,6 +20,7 @@ pub(super) struct Envelope<'a> {
     pub chat: &'a ClientJid,
     pub id: String,
     pub sender: &'a ClientJid,
+    pub sender_alt: Option<&'a ClientJid>,
     pub from_me: bool,
     pub at: i64,
     /// WhatsApp says that the sender deletes a message as an admin of the group.
@@ -114,6 +115,7 @@ impl Envelope<'_> {
         if self.by_admin {
             let author = claimed?;
             result.sender = address(&author)?;
+            result.sender_alt = account.other(&author).and_then(address);
             result.from_me = account.is(&author);
         } else if key.from_me != Some(true) {
             return None;
@@ -128,6 +130,7 @@ impl Envelope<'_> {
             chat: address(self.chat)?,
             id: message_id(id)?,
             sender: address(self.sender)?,
+            sender_alt: self.sender_alt.and_then(address),
             from_me: self.from_me,
             at: self.at,
             kind: Kind::Unsupported,

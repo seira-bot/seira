@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { BoardCard } from "../../../shared/board";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -12,6 +12,8 @@ export function useBoardActions() {
   const [stopped, setStopped] = useState(false);
   const [moved, setMoved] = useState(false);
   const [moveFailed, setMoveFailed] = useState<string | null>(null);
+  const reread = useRef(0);
+  useEffect(() => () => window.clearTimeout(reread.current), []);
 
   const openConversation = useCallback((card: Pick<BoardCard, "botId" | "threadId">) => {
     if (!card.threadId) return;
@@ -24,7 +26,8 @@ export function useBoardActions() {
     else if (card.threadId) dispatch({ type: "interrupt", botId: card.botId, threadId: card.threadId });
     else return;
     setStopped(true);
-    window.setTimeout(() => void loadBoard({ background: true }), 600);
+    window.clearTimeout(reread.current);
+    reread.current = window.setTimeout(() => void loadBoard({ background: true }), 600);
   }, [dispatch]);
 
   const moveToDone = useCallback(async (card: BoardCard) => {

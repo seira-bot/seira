@@ -93,8 +93,8 @@ function preserved(name: string): boolean {
   const folded = name.toLowerCase();
   return excludedBackupRoot(folded) && !LIVE_DATABASE_SIDECARS.has(folded) && folded !== WAITS_FILE;
 }
-const SNAPSHOT_DATABASES: Record<string, string> = { "messages.db": "messages-snapshot.db", "runtime.db": "runtime-snapshot.db", "workflows.db": "workflows-snapshot.db", "whiteboards.db": "whiteboards-snapshot.db" };
-const DATABASE_LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "workflows.db": "workflow", "whiteboards.db": "whiteboard" };
+const SNAPSHOT_DATABASES: Record<string, string> = { "messages.db": "messages-snapshot.db", "runtime.db": "runtime-snapshot.db", "workflows.db": "workflows-snapshot.db", "whiteboards.db": "whiteboards-snapshot.db", "documents.db": "documents-snapshot.db" };
+const DATABASE_LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "workflows.db": "workflow", "whiteboards.db": "whiteboard", "documents.db": "document" };
 const LIVE_DATABASE_SIDECARS = new Set(Object.keys(SNAPSHOT_DATABASES).flatMap((name) => [`${name}-wal`, `${name}-shm`]));
 function keptInPlace(name: string): boolean {
   return preserved(name) || signInPeoplePath(name) || name.toLowerCase() === "sessions.json.open";
@@ -291,7 +291,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     const teamPrivate = teamPrivateThreads({ starters: join(root, "thread-starters.json"), groups: join(root, "groups.json"), bots: join(root, "bots.json") });
     const privacy = teamPrivate && { ...teamPrivate, attachments: teamPrivateAttachments(root, join(snapshot, SNAPSHOT_DATABASES["messages.db"]!), teamPrivate, join(snapshot, SNAPSHOT_DATABASES["whiteboards.db"]!)) };
     const snapshotOf = (name: string) => join(snapshot, SNAPSHOT_DATABASES[name]!);
-    const privateWorkflowRuns = privacy ? stripTeamPrivate({ messages: snapshotOf("messages.db"), runtime: snapshotOf("runtime.db"), workflows: snapshotOf("workflows.db"), whiteboards: snapshotOf("whiteboards.db") }, privacy) : new Set<string>();
+    const privateWorkflowRuns = privacy ? stripTeamPrivate({ messages: snapshotOf("messages.db"), runtime: snapshotOf("runtime.db"), workflows: snapshotOf("workflows.db"), whiteboards: snapshotOf("whiteboards.db"), documents: snapshotOf("documents.db") }, privacy) : new Set<string>();
     if (privacy) warnings.push(TEAM_PRIVATE_NOTE);
     // Pass 1. A roster is counted from the bytes this read saw; pass 2 proves the archive holds the same bytes.
     const hashed = (file: string, origin: string, path: string, scope: HashScope) => {

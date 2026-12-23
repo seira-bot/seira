@@ -49,7 +49,9 @@ impl Command {
             Kind::LinkCode => Self::LinkCode(fields(frame)?),
             Kind::Send => {
                 let send: Send = fields(frame)?;
-                if send.text.is_none() && send.media.is_none() {
+                if (send.text.is_none() && send.media.is_none())
+                    || send.quoted.is_some() != send.quoted_sender.is_some()
+                {
                     return Err(FrameError::Invalid);
                 }
                 Self::Send(send)
@@ -126,6 +128,9 @@ pub struct Send {
     pub text: Option<Text>,
     #[serde(default, deserialize_with = "not_null")]
     pub quoted: Option<MessageId>,
+    /// The author of the message `quoted`.
+    #[serde(default, deserialize_with = "not_null")]
+    pub quoted_sender: Option<Jid>,
     #[serde(default, deserialize_with = "object")]
     pub media: Option<Media>,
 }
@@ -179,6 +184,8 @@ pub struct HistoryRequest {
     pub number: OpaqueId,
     pub chat: Jid,
     pub before: MessageId,
+    pub before_at: Time,
+    pub before_from_me: bool,
     pub count: HistoryCount,
 }
 
@@ -334,6 +341,32 @@ impl TryFrom<f64> for HistoryCount {
             .find(|&count| f64::from(count) == value)
             .map(Self)
             .ok_or("outside the wire contract")
+    }
+}
+
+/// Milliseconds since the Unix epoch, up to the last moment that a JavaScript date can hold.
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Time(i64);
+
+impl Time {
+    pub const LAST: i64 = 8_640_000_000_000_000;
+
+    pub fn as_millis(self) -> i64 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Time {
+    type Error = &'static str;
+
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        // Every integer in this range is exact in an `f64`.
+        if value.fract() == 0.0 && (0.0..=Self::LAST as f64).contains(&value) {
+            Ok(Self(value as i64))
+        } else {
+            Err("outside the wire contract")
+        }
     }
 }
 

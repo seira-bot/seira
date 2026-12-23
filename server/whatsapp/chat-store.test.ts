@@ -11,6 +11,9 @@ const number = "n1";
 const person = "1555010001@s.whatsapp.net";
 const group = "120363000000000001@g.us";
 const community = "120363000000000002@g.us";
+const ann = "1555010002@s.whatsapp.net";
+const annLid = "2555010002@lid";
+const ben = "1555010003@s.whatsapp.net";
 
 const folders: string[] = [];
 const stores: ChatStore[] = [];
@@ -410,6 +413,100 @@ describe("edit and delete for everyone (AC-34)", () => {
     store.store(number, msg({ change: "delete", text: undefined }), "live");
     expect(store.messages(number, person).find((message) => message.fromMe)?.deleted).toBe(false);
   });
+
+  it.each(["edit", "delete"] as const)("matches the %s of a message with its author", (change) => {
+    const { store } = open();
+    const media = { mime: "image/png", size: 10, sha256: "d".repeat(64) };
+    store.store(number, msg({ chat: group, sender: ann, media }), "live");
+    const other = msg({ chat: group, sender: ben, change, text: change === "edit" ? "other words" : undefined });
+    expect(store.store(number, other, "live").droppedMedia).toEqual([]);
+    expect(store.messages(number, group).find((row) => row.sender === ann)).toMatchObject({ text: "hello there", edited: false, deleted: false });
+    expect(store.search(number, "hello")).toHaveLength(1);
+  });
+
+  it.each([
+    ["an own message", { sender: ann, from_me: true }, { sender: ben, from_me: false }],
+    ["the message of another person", { sender: ben, from_me: false }, { sender: ann, from_me: true }],
+  ])("keeps %s when somebody else names its id in an edit and a delete", (_whose, original, other) => {
+    const { store } = open();
+    store.store(number, msg({ chat: group, ...original }), "live");
+    store.store(number, msg({ chat: group, ...other, change: "edit", text: "other words" }), "live");
+    store.store(number, msg({ chat: group, ...other, change: "delete", text: undefined }), "live");
+    const kept = store.messages(number, group).find((row) => row.sender === original.sender);
+    expect(kept).toMatchObject({ text: "hello there", edited: false, deleted: false });
+  });
+
+  it("knows a late copy from the other address when the delete arrived first", () => {
+    const { store } = open();
+    store.store(number, msg({ chat: group, sender: ann, sender_alt: annLid, change: "delete", text: undefined }), "live");
+    expect(store.store(number, msg({ chat: group, sender: annLid }), "live").outcome).toBe("duplicate");
+    expect(store.messages(number, group)).toMatchObject([{ text: null, deleted: true }]);
+  });
+
+  it.each([
+    ["a phone number", "a LID", { sender: ann }, { sender: annLid, sender_alt: ann }],
+    ["a LID", "a phone number", { sender: annLid }, { sender: ann, sender_alt: annLid }],
+    ["both", "a LID", { sender: ann, sender_alt: annLid }, { sender: annLid }],
+    ["one of the own addresses", "the other", { sender: ann, from_me: true }, { sender: annLid, from_me: true }],
+  ])("knows an author with %s in an edit and a delete with %s", (_stored, _changed, original, change) => {
+    const { store } = open();
+    store.store(number, msg({ chat: group, ...original }), "live");
+    expect(store.store(number, msg({ chat: group, ...change }), "history").outcome).toBe("duplicate");
+    store.store(number, msg({ chat: group, ...change, change: "edit", text: "better words" }), "live");
+    expect(store.messages(number, group)).toMatchObject([{ text: "better words", edited: true }]);
+    store.store(number, msg({ chat: group, ...change, change: "delete", text: undefined }), "live");
+    expect(store.messages(number, group)).toMatchObject([{ text: null, deleted: true }]);
+  });
+});
+
+describe("a channel", () => {
+  const channel = "120363000000000003@newsletter";
+  const post = (overrides: Partial<WaMessage> = {}) => msg({ chat: channel, sender: channel, ...overrides });
+
+  it("stores its details, a post and the newest reaction counts", () => {
+    const { store } = open();
+    expect(store.storeNewsletter(number, { chat: channel, title: "News" }).outcome).toBe("stored");
+    expect(store.storeNewsletter(number, { chat: channel, post: post(), reactions: [{ emoji: "\u{1F44D}", count: 2 }] }).outcome).toBe("stored");
+    const more = { chat: channel, post: post(), reactions: [{ emoji: "\u{1F44D}", count: 3 }] };
+    expect(store.storeNewsletter(number, more).outcome).toBe("stored");
+    expect(store.storeNewsletter(number, more).outcome).toBe("duplicate");
+    // A post that arrives without counts says nothing about them.
+    expect(store.storeNewsletter(number, { chat: channel, post: post() }).outcome).toBe("duplicate");
+    expect(store.chat(number, channel)).toMatchObject({ kind: "newsletter", title: "News" });
+    expect(store.messages(number, channel)).toMatchObject([{ text: "hello there", reactions: more.reactions }]);
+  });
+
+  it("removes the counts with the post", () => {
+    const { store } = open();
+    store.storeNewsletter(number, { chat: channel, post: post(), reactions: [{ emoji: "\u{1F44D}", count: 2 }] });
+    store.storeNewsletter(number, { chat: channel, post: post({ change: "delete", text: undefined }), reactions: [{ emoji: "\u{1F44D}", count: 2 }] });
+    expect(store.messages(number, channel)).toMatchObject([{ deleted: true, reactions: [] }]);
+  });
+
+  it("refuses a post of another chat, and keeps no post in Keep private", () => {
+    const { store, dir } = open({ keepPrivate: (_number, chat) => chat === channel });
+    expect(store.storeNewsletter(number, { chat: channel, post: post(), reactions: [{ emoji: "\u{1F44D}", count: 2 }] }).outcome).toBe("discarded");
+    expect(store.storeNewsletter(number, { chat: channel, post: msg() }).outcome).toBe("discarded");
+    expect(count(dir, "wa_message")).toBe(0);
+  });
+});
+
+describe("a store of an earlier version", () => {
+  it("gets the new columns and keeps its messages", () => {
+    const { store, dir } = open();
+    store.store(number, msg(), "live");
+    addReactionAndVote(store, person);
+    store.close();
+    const raw = new DatabaseSync(join(dir, "chats.db"));
+    raw.exec("ALTER TABLE wa_message DROP COLUMN sender_alt; ALTER TABLE wa_message DROP COLUMN reactions; ALTER TABLE wa_reaction DROP COLUMN sender_alt; ALTER TABLE wa_vote DROP COLUMN voter_alt");
+    raw.close();
+    const again = openChatStore({ dir });
+    stores.push(again);
+    expect(again.messages(number, person)).toMatchObject([{ text: "hello there", reactions: [] }]);
+    expect(again.storeReaction(number, react({ sender: annLid, sender_alt: person, at: 3_000 }))).toBe("stored");
+    expect(again.storeVote(number, vote({ voter: annLid, voter_alt: person, at: 3_000 }))).toBe("stored");
+    for (const table of ["wa_reaction", "wa_vote"]) expect(count(dir, table)).toBe(1);
+  });
 });
 
 describe("communities (AC-36)", () => {
@@ -628,9 +725,28 @@ describe("reactions and poll votes", () => {
     expect(store.storeReaction(number, react({ chat: group, emoji: "x", at: 3_000 }))).toBe("stored");
     expect(store.storeReaction(number, react({ chat: group, sender: "1555010002@s.whatsapp.net", emoji: "y" }))).toBe("stored");
     expect(rowsOf(dir, "wa_reaction")).toEqual([
-      { number_id: number, chat_jid: group, message_id: "M1", sender: person, emoji: "x", at: 3_000 },
-      { number_id: number, chat_jid: group, message_id: "M1", sender: "1555010002@s.whatsapp.net", emoji: "y", at: 2_000 },
+      { number_id: number, chat_jid: group, message_id: "M1", sender: person, sender_alt: null, emoji: "x", at: 3_000 },
+      { number_id: number, chat_jid: group, message_id: "M1", sender: "1555010002@s.whatsapp.net", sender_alt: null, emoji: "y", at: 2_000 },
     ]);
+  });
+
+  it.each([
+    ["the new one names both", { sender: person }, { sender: annLid, sender_alt: person }],
+    ["the old one names both", { sender: person, sender_alt: annLid }, { sender: annLid }],
+  ])("keeps one of a person with two addresses when %s", (_case, first, second) => {
+    const { store, dir } = open();
+    const asVoter = ({ sender, sender_alt }: { sender: string; sender_alt?: string }) => ({ voter: sender, voter_alt: sender_alt });
+    store.storeReaction(number, react({ chat: group, ...first }));
+    store.storeVote(number, vote({ chat: group, ...asVoter(first) }));
+    expect(store.storeReaction(number, react({ chat: group, ...second }))).toBe("duplicate");
+    expect(store.storeVote(number, vote({ chat: group, ...asVoter(second) }))).toBe("duplicate");
+    expect(store.storeReaction(number, react({ chat: group, ...second, emoji: "x", at: 3_000 }))).toBe("stored");
+    expect(store.storeVote(number, vote({ chat: group, ...asVoter(second), options: [noodles], at: 3_000 }))).toBe("stored");
+    // Both addresses are known now, so the first one alone still finds the newest one.
+    expect(store.storeReaction(number, react({ chat: group, sender: person }))).toBe("discarded");
+    expect(store.storeVote(number, vote({ chat: group, voter: person }))).toBe("discarded");
+    expect(emojis(dir)).toEqual(["x"]);
+    expect(choices(dir)).toEqual([[noodles]]);
   });
 
   it("changes nothing when the same one arrives again", () => {

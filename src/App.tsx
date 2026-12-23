@@ -46,8 +46,6 @@ import {
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useRoomPanelShown } from "@/lib/room-panel";
 import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupSettings";
-import { NotificationRail, NotificationsPanel } from "@/components/NotificationsPanel";
-import { useNotificationFeed } from "@/lib/notification-preferences";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AppNotices } from "@/components/AppNotices";
 import { PowerHost } from "@/components/power/PowerHost";
@@ -205,12 +203,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { open: drawerOpen, show: openDrawer, hide: hideDrawer, noteAction: noteDrawerAction } = useBotListDrawer({ selectedId: state.selectedId, botThread: bot?.threadId, groupThread: group?.threadId,
     view: state.activeView, pluginsOpen: state.pluginsOpen, settingsOpen: state.settingsOpen });
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
-  const notificationFeed = useNotificationFeed() && !remoteClient;
   const roomPanelOpen = useRoomPanelShown({ group, state, simple: !advanced && !remoteClient, advanced: advanced && !remoteClient });
-  const sidePanelOpen = (Boolean(bot) && (state.settingsOpen || state.computerOpen || state.inspectorOpen || state.activityOpen)) || Boolean(state.forkPanel) || roomPanelOpen || (notificationFeed && state.notificationsOpen) || inboxShown;
+  const sidePanelOpen = (Boolean(bot) && (state.settingsOpen || state.computerOpen || state.inspectorOpen || state.activityOpen)) || Boolean(state.forkPanel) || roomPanelOpen || inboxShown;
   const threadListHidden = usePanelThreadListHidden();
   const panelTier = usePanelPaneTier(), panelStep = usePanelStep(), windowWidth = useWindowWidth();
-  const panelSlots = usePanelSlots(panelLayout ? group ?? bot : undefined, notificationFeed);
+  const panelSlots = usePanelSlots(panelLayout ? group ?? bot : undefined);
   const panelPaneOpen = panelLayout && panelSlots.length > 0;
   const collapseSidebar = panelLayout
     ? panelFoldsPlaces({ tier: panelTier, width: windowWidth, placesWidth: loadSidebarWidth() ?? 320, threadsWidth: threadListHidden ? 28 : PANEL_THREADS_WIDTH, paneOpen: panelPaneOpen && panelTier === "dock" })
@@ -219,7 +216,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const panelSidebar = usePanelSidebar();
   // Panel keeps pane 1 on every page, so the calendar does not take the whole window there.
   const calendarFocus = !panelSidebar && state.activeView === "routines" && (state.routinesFocus.view === "calendar" || (state.routinesFocus.view === "workflows" && !workflowsUnavailable));
-  const notificationTray = notificationFeed && !calendarFocus;
 
   const noEngines =
     state.connected &&
@@ -394,7 +390,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   </>;
   return (
     <div data-look="app" data-panel-phone={narrowPanel ? "" : undefined} style={aboveKeyboard} className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
-      <WindowFrameBar notifications={notificationTray} />
+      <WindowFrameBar />
       <BotLimitPopup />
       <PowerHost />
       <ConversationShareDialogs />
@@ -497,11 +493,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         </main>
       )}
       {/* Sibling panels need distinct keys: two keyed `bot.id` collide in React's keyed reconciliation. */}
-      <PanelSidePane enabled={Boolean(sidePaneOwner)} owner={sidePaneOwner} notificationsShown={notificationTray}>
+      <PanelSidePane enabled={Boolean(sidePaneOwner)} owner={sidePaneOwner}>
       {state.settingsOpen && bot && (
         remoteClient
           ? <RemoteAgentSettingsPanel bot={bot} overlay={state.computerOpen && !twoSidePanelsFit} />
-          : <BotSettingsDialog key={`settings:${bot.id}`} bot={bot} overlay={(state.inspectorOpen || state.computerOpen || (notificationFeed && state.notificationsOpen)) && !twoSidePanelsFit} />
+          : <BotSettingsDialog key={`settings:${bot.id}`} bot={bot} overlay={(state.inspectorOpen || state.computerOpen) && !twoSidePanelsFit} />
       )}
       {state.computerOpen && bot && (
         remoteClient ? (
@@ -517,15 +513,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <AppPreviewPanel />
       {state.forkPanel && sidebarInline && <ForkPanel />}
       {!state.forkPanel && roomPanelOpen && group && (
-        <RoomPanel key={`room:${group.id}`} group={group} advanced={advanced} overlay={notificationFeed && state.notificationsOpen && !twoSidePanelsFit} />
+        <RoomPanel key={`room:${group.id}`} group={group} advanced={advanced} />
       )}
       {!remoteClient && !state.forkPanel && state.inspectorOpen && bot && <InspectorPanel key={bot.threadId} bot={bot} />}
       {!remoteClient && state.activityOpen && bot && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
       {inboxShown && <InboxPanel recent={inboxRecent} />}
-      {notificationTray && state.notificationsOpen && <NotificationsPanel />}
       </PanelSidePane>
       <BotDock bots={dockBots.bots} candidates={dockBots.candidates} />
-      {notificationTray && !framed && <NotificationRail docked={dockBots.candidates.length > 0} />}
       </div>
       </div>
       {state.appSettingsOpen && <SettingsModal />}
