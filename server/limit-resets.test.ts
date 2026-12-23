@@ -44,6 +44,28 @@ it("adds an account's saved resets only when they are known", () => {
   clock.stop();
 });
 
+it("forgets an account's usage when its login changes, also from a read already on its way", async () => {
+  const account = { id: "claude", name: "Claude", driver: "claude" as const, environment: {} };
+  const answers: Array<(usage: PlanUsageReport) => void> = [];
+  const clock = new LimitResetClock({ accounts: () => [account], now: () => NOW, loadUsage: () => new Promise((resolve) => { answers.push(resolve); }) });
+  const usage = (percent: number) => report(claude([percent, NOW + 2 * HOUR], [5, NOW + 50 * HOUR]));
+  clock.noteUsage(usage(100));
+  clock.loginChanged("claude");
+  expect(clock.report().engines).toEqual([]);
+
+  const old = clock.ensureFresh();
+  clock.loginChanged("claude");
+  answers[0]!(usage(100));
+  await old;
+  expect(clock.report().engines).toEqual([]);
+
+  const next = clock.ensureFresh();
+  answers[1]!(usage(7));
+  await next;
+  expect(clock.limit("claude")?.usedPercent).toBe(7);
+  clock.stop();
+});
+
 describe("a Claude account's usage", () => {
   it("reaches the app's limits for a Claude instance with no setting, beside the other engines", () => {
     const accounts = planAccountsFromInstances({ claude: { driver: "claudeAgent" }, codex: { driver: "codex" } });

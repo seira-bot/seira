@@ -60,6 +60,11 @@ describe("usage limits a bot reads", () => {
     expect(read({ instances: [instance("claude")], report: report(row("claude")) })[0]!.windows[0]!.name).toBe("5-hour");
   });
 
+  it("reports a Command Code account's windows", () => {
+    expect(read({ instances: [instance("commandCode", "commandCodeAgent", "Command Code")], report: report(row("commandCode", { driver: "commandCode" })) })[0])
+      .toMatchObject({ account: "Command Code", status: "ok" });
+  });
+
   it("tells unknown from unsupported", () => {
     const accounts = read({
       instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("cursor", "cursorAgent", "Cursor"), instance("key", "claudeAgent", "Key")],

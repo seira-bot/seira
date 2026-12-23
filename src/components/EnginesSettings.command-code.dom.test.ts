@@ -15,7 +15,7 @@ vi.mock("@/state/store", async (original) => ({
     refreshInstances: async () => {}, refreshModels: async () => {},
   }),
   api: async (path: string, init?: { method?: string; body?: string }) => {
-    if (!path.startsWith("/api/instances/command")) return {};
+    if (!path.startsWith("/api/instances/command")) return path === "/api/limit-resets" ? { checkedAt: 1, engines: [] } : {};
     fixture.calls.push({ path, method: init?.method, ...(init?.body ? { body: JSON.parse(init.body) } : {}) });
     if (path === "/api/instances/command-code-accounts") return { instanceId: ADDED, instances: [...fixture.state.instances, account(ADDED, "Work", false)] };
     if (path.endsWith("/auth/start")) return { auth: { phase: "waiting", flowId: "flow", authorizationUrl: "https://commandcode.ai/studio", expiresAt: new Date(Date.now() + 60_000).toISOString() } };
@@ -103,6 +103,20 @@ it("shows the CLI's own sign-in for the login outside Seira", async () => {
   await click(button("Sign in"));
   expect(row("commandCode")?.textContent).toContain("command-code login");
   expect(fixture.calls).toEqual([]);
+});
+
+it("still hides the provider and removes an added account when the CLI is not installed", async () => {
+  fixture.state.instances = [account("commandCode", "Command Code", false), account(ADDED, "Work", false)]
+    .map((instance) => ({ ...instance, snapshot: { state: "unavailable", reason: "Not installed" } }) as InstanceInfo);
+  await render();
+  await click([...container.querySelectorAll("[aria-haspopup=menu]")].find((item) => !item.closest("[data-account]")));
+  expect([...document.querySelectorAll("[role=menuitem]")].map((item) => item.textContent)).toContain("Hide");
+  expect(row("commandCode")).toBeNull();
+  await click([...row(ADDED)!.querySelectorAll("button")].find((item) => item.textContent === "Remove"));
+  await click([...document.querySelectorAll("button")].filter((item) => item.textContent === "Remove").at(-1));
+  expect(fixture.calls).toEqual([{ path: `/api/instances/${ADDED}`, method: "DELETE" }]);
+  await act(async () => { root.render(createElement(EnginesSettings, { simple: true, more: { id: "more", open: true, onToggle: () => {} } })); });
+  expect(container.querySelector("[data-simple-engine=commandCode] [aria-haspopup=menu]"), "the row in Settings").toBeTruthy();
 });
 
 it("says why no account can be added where bots run outside the box", async () => {

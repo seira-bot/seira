@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { NEAR_LIMIT_PERCENT, type EngineLimit, type EngineLimitsReport, type LimitWindowName, type SavedResets } from "../shared/limit-reset.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { LIMIT_ACTIVE_MS, LIMIT_POLL_MS, limitReadDue } from "./limit-poll.ts";
-import { claudeHasExtraUsageRoom, loadPlanUsage, MONTHLY, type PlanAccount, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
+import { claudeHasExtraUsageRoom, clearPlanUsageCache, loadPlanUsage, MONTHLY, type PlanAccount, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../shared/opencode-model-id.ts";
 
@@ -168,6 +168,8 @@ export class LimitResetClock {
   /** Reads in a row that failed: a quiet home retries them sooner than its hourly read (limit-poll.ts). */
   private failures = 0;
   private loading: Promise<void> | null = null;
+  /** Engines whose login changed while a read was on its way: that read may hold the old login's numbers. */
+  private readonly changedLogins = new Set<string>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private soon: ReturnType<typeof setTimeout> | null = null;
 
@@ -352,6 +354,19 @@ export class LimitResetClock {
     if (!this.release(engine)) this.options.onChange?.();
   }
 
+  /** Another login may be another account: its usage is read again the next time someone looks. */
+  loginChanged(engine: string): void {
+    if (this.loading) this.changedLogins.add(engine);
+    this.forgetUsage([engine]);
+    this.options.onChange?.();
+  }
+
+  private forgetUsage(engines: Iterable<string>): void {
+    for (const engine of engines) this.usage.delete(engine);
+    this.checkedAt = 0;
+    clearPlanUsageCache();
+  }
+
   /** Reads usage again when what is known is older than `maxAgeMs`; one read at a time. */
   async ensureFresh(maxAgeMs = LIMIT_POLL_MS): Promise<void> {
     if (this.now() - this.checkedAt < maxAgeMs) return;
@@ -376,6 +391,8 @@ export class LimitResetClock {
       }
     })().finally(() => {
       this.loading = null;
+      if (this.changedLogins.size) this.forgetUsage(this.changedLogins);
+      this.changedLogins.clear();
     });
     return this.loading;
   }

@@ -12,9 +12,10 @@ import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
 import { EngineCard, engineReady, providerName, type EngineCardSummary } from "./EngineLibrary";
 import { CommandRow, EngineSetup, EngineUpdateNotice, EngineWarningNotice } from "./EngineSetup";
+import { loadLimits } from "@/lib/limit-resets";
 import { MENU_SHEET } from "./menu-recipe";
 import { ProviderUsage } from "./settings/pages/SettingsProviderTools";
-import { ProviderMenuBody, ProviderOffItems, useProviderOff } from "./ProviderMenu";
+import { ProviderMenu, ProviderMenuBody, ProviderOffItems, useProviderOff } from "./ProviderMenu";
 import { blockedUses, ProviderBlockers } from "./ProviderBlockers";
 import type { ProviderUse } from "../../shared/provider-uses";
 
@@ -366,14 +367,25 @@ export function AccountsCard({ group, accounts, advanced, bare = false }: { grou
       {policy && <p className="mb-3 text-[12px] leading-relaxed text-ink-secondary">
         <span className="font-medium text-ink">{t("policy.managedBy", { organization: policy.organizationName })}</span> · {policy.reason}
       </p>}
-      {!installed ? <EngineSetup instance={primary} unframed /> : (
+      {!installed ? <>
+        {group === "command-code" && !bare && <div className="mb-2 flex justify-end"><ProviderMenu instance={primary} /></div>}
+        <EngineSetup instance={primary} unframed />
+        {/* Without the CLI, an added account can still be removed with its saved key. */}
+        {group === "command-code" && accounts.some((instance) => accountActions(group, instance).remove) && (
+          <ul data-accounts={group} className="mt-3 divide-y divide-hairline/40 rounded-xl border border-hairline/50 bg-panel/40">
+            {accounts.filter((instance) => accountActions(group, instance).remove).map((instance) => (
+              <AccountRow key={instance.instanceId} group={group} instance={instance} signingIn={false} onSignIn={() => {}} onSignInDone={() => {}} />
+            ))}
+          </ul>
+        )}
+      </> : (
         <div className="space-y-2">
           <ul data-accounts={group} className="divide-y divide-hairline/40 rounded-xl border border-hairline/50 bg-panel/40">
             {accounts.map((instance) => (
               <AccountRow key={instance.instanceId} group={group} instance={instance}
                 signingIn={signingIn === instance.instanceId}
                 onSignIn={() => setSigningIn(instance.instanceId)}
-                onSignInDone={() => setSigningIn((current) => current === instance.instanceId ? null : current)} />
+                onSignInDone={() => { setSigningIn((current) => current === instance.instanceId ? null : current); if (group === "command-code") void loadLimits(); }} />
             ))}
           </ul>
           {needsBox && <p data-accounts-need-box className="px-2 text-[12px] leading-relaxed text-ink-secondary">{t("accounts.commandCodeNeedsBox")}</p>}

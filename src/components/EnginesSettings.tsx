@@ -447,7 +447,7 @@ function ProviderRow({ instance, accounts, title, ready, open, onToggle, compact
         className="ui-button ui-button-md shrink-0 rounded-full after:absolute after:inset-0" onClick={onToggle}>
         {action}
       </button>
-      {accountGroupOf(instance) === null && <div className="relative"><ProviderMenu instance={instance} /></div>}
+      {(accountGroupOf(instance) === null || (accountGroupOf(instance) === "command-code" && accounts.every((account) => account.snapshot.state !== "available"))) && <div className="relative"><ProviderMenu instance={instance} /></div>}
     </div>
     {open && <div data-provider-fold={instance.instanceId} className="px-4 pb-4 pt-3 @min-[480px]/rows:ps-[60px]">{children}</div>}
   </>;
