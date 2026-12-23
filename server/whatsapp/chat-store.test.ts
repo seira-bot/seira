@@ -350,11 +350,65 @@ describe("edit and delete for everyone (AC-34)", () => {
     expect(store.messages(number, person)[0]).toMatchObject({ deleted: true, text: null });
   });
 
-  it("lets a group admin delete the message of another sender", () => {
+  it("erases the message of the author that the delete names, as for a delete by a group admin", () => {
     const { store } = open();
     store.store(number, msg({ chat: group, sender: "a@s.whatsapp.net" }), "live");
-    store.store(number, msg({ chat: group, sender: "admin@s.whatsapp.net", change: "delete", text: undefined }), "live");
-    expect(store.messages(number, group)[0]).toMatchObject({ sender: "a@s.whatsapp.net", deleted: true, text: null });
+    store.store(number, msg({ chat: group, sender: "a@s.whatsapp.net", change: "delete", text: undefined }), "live");
+    expect(store.messages(number, group)).toMatchObject([{ sender: "a@s.whatsapp.net", deleted: true, text: null }]);
+  });
+
+  it("does not reach the message of another person with the same id", () => {
+    const { store, dir } = open();
+    const b = { chat: group, sender: "b@s.whatsapp.net" };
+    store.store(number, msg({ chat: group, sender: "a@s.whatsapp.net" }), "live");
+    addReactionAndVote(store, group);
+    store.store(number, msg({ ...b, change: "delete", text: undefined }), "live");
+    const kept = () => store.messages(number, group).find((message) => message.sender === "a@s.whatsapp.net");
+    expect(kept()).toMatchObject({ deleted: false, text: "hello there" });
+    expect(store.search(number, "hello")).toHaveLength(1);
+    expect(count(dir, "wa_reaction")).toBe(1);
+    expect(count(dir, "wa_vote")).toBe(1);
+    // The delete still holds back a late copy from its own author.
+    expect(store.store(number, msg(b), "live").outcome).toBe("duplicate");
+  });
+
+  it("does not hold back a later message of another person after a delete for an unknown id", () => {
+    const { store } = open();
+    store.store(number, msg({ chat: group, sender: "b@s.whatsapp.net", change: "delete", text: undefined }), "live");
+    expect(store.store(number, msg({ chat: group, sender: "a@s.whatsapp.net" }), "live").outcome).toBe("stored");
+    expect(store.search(number, "hello")).toHaveLength(1);
+  });
+
+  it("removes the reactions and votes with the last message of an id", () => {
+    let time = 1_000;
+    const { store, dir } = open({ now: () => time });
+    store.store(number, msg({ chat: group, expires_at: 5_000 }), "live");
+    addReactionAndVote(store, group);
+    store.store(number, msg({ chat: group, sender: "b@s.whatsapp.net", change: "delete", text: undefined }), "live");
+    time = 6_000;
+    store.purgeExpired();
+    expect(count(dir, "wa_reaction")).toBe(0);
+    expect(count(dir, "wa_vote")).toBe(0);
+  });
+
+  it.each([
+    ["the other person of a direct chat", person, false, true],
+    ["the number itself in a direct chat", person, true, true],
+    ["the number itself in a group", group, true, true],
+    ["a member of a group", group, false, false],
+  ])("finds a message by a different address of %s", (_name, chat, from_me, found) => {
+    const { store } = open();
+    store.store(number, msg({ chat, from_me, sender: "a@s.whatsapp.net" }), "live");
+    store.store(number, msg({ chat, from_me, sender: "a@lid", change: "delete", text: undefined }), "live");
+    const message = store.messages(number, chat).find((row) => row.sender === "a@s.whatsapp.net");
+    expect(message?.deleted).toBe(found);
+  });
+
+  it("does not mix up the two sides of a direct chat", () => {
+    const { store } = open();
+    store.store(number, msg({ from_me: true, sender: "me@s.whatsapp.net" }), "live");
+    store.store(number, msg({ change: "delete", text: undefined }), "live");
+    expect(store.messages(number, person).find((message) => message.fromMe)?.deleted).toBe(false);
   });
 });
 

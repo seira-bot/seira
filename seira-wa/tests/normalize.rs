@@ -528,7 +528,13 @@ fn a_person_deletes_only_their_own_message() {
             "at": AT * 1000, "kind": "unsupported", "change": "delete"
         })
     );
-    assert_eq!(from_ann(delete(key("OLD1", Some(false), None))), None);
+    for not_own in [Some(false), None] {
+        assert_eq!(from_ann(delete(key("OLD1", not_own, None))), None);
+    }
+    // Whoever the key names, the sender is the one of the envelope.
+    let named = delete(key("OLD1", Some(true), Some(BEN)));
+    let named = chat_message(info(TEAM, ANN), named).unwrap();
+    assert_eq!(named.sender.as_str(), ANN);
 
     // The admin of a group. The mark is on the envelope and not in the content.
     let by_admin = |chat, author| {

@@ -81,7 +81,8 @@ const media = z.strictObject({
 
 /**
  * One message as the child reports it. `change` marks a later edit or a delete for everyone of an
- * earlier message with the same `id`: an edit carries the new `text`, a delete carries no body.
+ * earlier message with the same `id` and the same author: an edit carries the new `text`, a delete carries no body.
+ * `sender` is that author, also when an admin of a group deletes the message.
  */
 const message = z.strictObject({
   chat: jid,

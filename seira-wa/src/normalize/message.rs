@@ -115,7 +115,7 @@ impl Envelope<'_> {
             let author = claimed?;
             result.sender = address(&author)?;
             result.from_me = account.is(&author);
-        } else if key.from_me == Some(false) {
+        } else if key.from_me != Some(true) {
             return None;
         }
         result.change = Some(Change::Delete);

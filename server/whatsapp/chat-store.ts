@@ -19,6 +19,8 @@ import { ensurePrivateDir } from "../data-dir.ts";
  * - One person has at most one reaction on a message and one vote in a poll: the newest one by `at`. Taking it back
  *   leaves an empty row with its time, so an older one that arrives late does not bring it back.
  * - A message that is deleted for everyone or expired has no reaction and no vote.
+ * - A delete for everyone reaches only the message of its author. When the author is written with an address that the
+ *   store cannot match, the message stays.
  * - The log table has no message text, no contact name and no phone number.
  * - Mode 600 on the file, mode 700 on its folders, also when they already exist (Linux and macOS).
  */
@@ -366,14 +368,20 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     for (const sha256 of hashes) dropIfUnused(sha256, into);
   }
 
-  function eraseAddons(numberId: string, chat: string, message: string): void {
+  /** Two people can use the same message id. The reactions and votes stay while one of the messages does. */
+  function eraseOrphanedAddons(numberId: string, chat: string, message: string): void {
+    if ((findById.all(numberId, chat, message) as Row[]).some((row) => row.deleted !== 1)) return;
     deleteReactionsOf.run(numberId, chat, message);
     deleteVotesOf.run(numberId, chat, message);
   }
 
-  /** Two people can use the same message id. The reactions and votes stay while one of the messages does. */
-  function eraseOrphanedAddons(numberId: string, chat: string, message: string): void {
-    if (findById.all(numberId, chat, message).length === 0) eraseAddons(numberId, chat, message);
+  /** The stored messages with the id and the author of `message`. */
+  function ofSameAuthor(numberId: string, message: WaMessage): Row[] {
+    const direct = kindOfJid(message.chat) === "direct";
+    // WhatsApp writes one person with a phone address or a LID. `from_me` tells the two people of a direct chat apart,
+    // and it finds the messages of the number in every chat.
+    const sameSide = (row: Row) => (direct || message.from_me) && (row.from_me === 1) === message.from_me;
+    return (findById.all(numberId, message.chat, message.id) as Row[]).filter((row) => row.sender === message.sender || sameSide(row));
   }
 
   const reactions = { label: "reaction", find: findReaction, put: putReaction };
@@ -410,11 +418,11 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
 
     const dropped: string[] = [];
     if (message.change === "delete") {
-      eraseAddons(numberId, chat, message.id);
-      const rows = findById.all(numberId, chat, message.id) as Row[];
+      const rows = ofSameAuthor(numberId, message);
       if (rows.length === 0) {
         // The original never arrived. Keep a stub, so a late copy of it does not bring the text back.
         insertMessage.run(numberId, chat, message.id, message.sender, message.from_me ? 1 : 0, message.at, message.kind, null, null, null, null, null, null, null, null, source, null, 0, 1);
+        eraseOrphanedAddons(numberId, chat, message.id);
         log.run(now(), numberId, "deleted", "stub");
         return { outcome: "stored", droppedMedia: dropped };
       }
@@ -426,6 +434,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         dropIfUnused(row.media_sha256 as string | null, dropped);
         changed = true;
       }
+      eraseOrphanedAddons(numberId, chat, message.id);
       if (changed) log.run(now(), numberId, "deleted", "erased");
       return { outcome: changed ? "stored" : "duplicate", droppedMedia: dropped };
     }
@@ -447,7 +456,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       return { outcome: "duplicate", droppedMedia: dropped };
     }
     // A copy that arrives late, after the message was deleted for everyone, must not bring it back.
-    if ((findById.all(numberId, chat, message.id) as Row[]).some((row) => row.deleted === 1)) {
+    if (ofSameAuthor(numberId, message).some((row) => row.deleted === 1)) {
       return { outcome: "duplicate", droppedMedia: dropped };
     }
 
