@@ -22,18 +22,21 @@ export function withStartGate(instance: ProviderInstance, enter: () => () => voi
   const warm = adapter.cacheKeepWarm;
   const gated: ProviderAdapter = {
     ...adapter,
-    async sendTurn(input) {
-      const end = enter();
+    // Hands back the engine's own promise: a turn can end right after it resolves, and even one extra step here would
+    // let that end arrive before the caller has recorded the turn.
+    sendTurn(input) {
+      let end: () => void;
+      try { end = enter(); } catch (error) { return Promise.reject(error); }
       const open = turns.get(input.threadId) ?? new Set();
       turns.set(input.threadId, open.add(end));
+      const cancel = () => { open.delete(end); end(); };
       try {
-        const result = await adapter.sendTurn(input);
-        started.add(end);
-        return result;
+        const sent = adapter.sendTurn(input);
+        void sent.then(() => { started.add(end); }, cancel);
+        return sent;
       } catch (error) {
-        open.delete(end);
-        end();
-        throw error;
+        cancel();
+        return Promise.reject(error);
       }
     },
     ...(warm ? {

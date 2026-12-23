@@ -58,6 +58,12 @@ describe("the check at an engine's start", () => {
     expect(running.count).toBe(0);
   });
 
+  it("hands back the engine's own promise, so a turn's end cannot overtake its start", async () => {
+    const sent = Promise.resolve({ turnId: "u" });
+    const { adapter } = withStartGate({ adapter: { sendTurn: () => sent, onEvent: () => () => {} }, dispose: async () => {} } as unknown as ProviderInstance, () => () => {});
+    expect(adapter.sendTurn({ threadId: "t" } as never)).toBe(sent);
+  });
+
   it("ends the count of turns that a disposed engine never completes, but not when disposing fails", async () => {
     const { instance, running, turn } = engine();
     await turn("t1");
