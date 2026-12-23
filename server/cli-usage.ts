@@ -66,6 +66,7 @@ export const USAGE = `seira — your team of AI bots, ready in a few steps
   seira login --claim                  (the install command of the Seira app; reads it from standard input)
   seira logout
   seira access list | add EMAIL [--chat-only] | remove EMAIL
+  seira handoff status | place [--new-owner] | remove [--end-sessions]   (a dashboard's key to open this server; see --help)
   seira service install [the same way-in options as serve] [--port N] [--data-dir DIR] | uninstall
                     [--sentinel]   (the health scan below, every two minutes, instead of the server)
   seira sentinel [--data-dir DIR] [--out DIR] [--once] [--json]         (read-only health scan; see --help)

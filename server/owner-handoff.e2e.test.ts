@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -15,6 +15,7 @@ import { childEnv } from "./testing/seira-env.ts";
 import { createWorkspaceBackup, stageWorkspaceBackup } from "./workspace-backup.ts";
 
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), "index.ts");
+const CLI = join(dirname(SERVER), "seira.ts");
 const HOST = "studio.example.test", PAIRING = "/api/cloud/pairing", HANDOFF = "/api/owner-handoff";
 const key = randomBytes(32).toString("base64url");
 const tokens = { owner: "", other: "" };
@@ -120,4 +121,25 @@ it("opens the server for its owner with a signed request, only after the owner a
   expect((await send("POST", HANDOFF, { headers: as("other"), body: JSON.stringify({ on: false }) })).body).toMatchObject({ ready: false, blocked: "off" });
   expect(await signed("POST", PAIRING, request)).toMatchObject({ status: 403, body: { error: "off" } });
   for (const secret of [key, credential]) expect(log).not.toContain(secret);
+}, 60_000);
+
+it("goes to a new owner with `seira handoff`: every sign-in of the previous one ends", async () => {
+  const cli = (args: string[], input = "") => spawnSync(process.execPath, [CLI, "handoff", ...args, "--data-dir", data, "--port", String(port)], { input, encoding: "utf8", env: childEnv({ HOME: home, USERPROFILE: home }) });
+  const nextKey = randomBytes(32).toString("base64url");
+  const next = JSON.stringify({ version: 1, key: nextKey, owner: { id: "acct_5678", email: "bob@example.test" }, address: `https://${HOST}` });
+  expect(cli(["place"], next)).toMatchObject({ status: 1 });
+  expect((await send("GET", HANDOFF, { headers: as("other") })).status).toBe(200);
+
+  const placed = cli(["place", "--new-owner"], next);
+  expect(placed.stderr + placed.stdout).toContain("every sign-in of the previous owner has ended");
+  expect(placed.status).toBe(0);
+  for (const who of ["owner", "other"] as const) expect((await send("GET", HANDOFF, { headers: as(who) })).status).toBe(401);
+  expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8")).signIn).toMatchObject({ admins: [], members: [] });
+  expect((await signed("POST", PAIRING, request)).body).toEqual({ error: "invalid_signature" });
+  const ask = JSON.stringify({ purpose: "browser", ownerId: "acct_5678" });
+  expect(await signed("POST", PAIRING, ask, { secret: nextKey })).toMatchObject({ status: 403, body: { error: "bots_outside_box" } });
+
+  expect(cli(["remove"])).toMatchObject({ status: 0 });
+  expect(await signed("POST", PAIRING, ask, { secret: nextKey })).toMatchObject(await closed("POST"));
+  expect(log + placed.stdout + placed.stderr).not.toContain(nextKey);
 }, 60_000);

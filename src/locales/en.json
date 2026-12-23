@@ -5480,6 +5480,7 @@
   "activity.action.estates.disconnect": "Stopped the Estates connection",
   "activity.action.owner-handoff.off": "Stopped the dashboard from opening Seira",
   "activity.action.owner-handoff.on-outside-box": "Let the dashboard open Seira for its owner, with bots outside a box",
+  "activity.action.owner-handoff.new-owner": "Gave this Seira to a new owner and ended all sign-ins",
   "activity.action.owner-handoff.on": "Let the dashboard open Seira for its owner",
   "activity.action.estates.target": "Changed where new Estates go",
   "activity.action.linked-server.invite": "Made an invite for another server",
