@@ -404,6 +404,22 @@ describe("the workflow host's runs", () => {
     expect(r.host.run(row.id)!.stepRuns.find((step) => step.stepId === "w")?.status).toBe("done");
   });
 
+  it("holds a step whose wait ends while a clone holds this server, and starts it once it may", async () => {
+    vi.useFakeTimers();
+    let held = false;
+    const r = rig({ held: () => held });
+    const body: WorkflowInput = { name: "W", steps: [bot("a", "ana", "Collect"), { id: "w", kind: "wait", minutes: 5, position: at }, bot("b", "ben", "Write")], connections: [{ id: "1", from: "a", to: "w" }, { id: "2", from: "w", to: "b" }] };
+    await begin(r, body);
+    settle(r, { text: "news" });
+    held = true;
+    r.tick(60 * 60_000);
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(r.turns).toHaveLength(1);
+    held = false;
+    vi.advanceTimersByTime(60_000);
+    expect(r.turns).toHaveLength(2);
+  });
+
   it("keeps a wait longer than a timer can hold armed", async () => {
     vi.useFakeTimers();
     const r = rig();

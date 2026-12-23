@@ -89,6 +89,55 @@ describe("this computer's copy, frozen at the move", () => {
   });
 });
 
+describe("beside a clone that holds this server", () => {
+  const HELD = "This server is being cloned.";
+  const clone = () => {
+    let said: string | null = null;
+    const work: Array<{ start(): void; stop(): void }> = [];
+    return { refusal: () => said, whileFree: (start: () => void, stop: () => void) => { work.push({ start, stop }); if (!said) start(); },
+      hold(on: boolean) { said = on ? HELD : null; for (const one of work) one[on ? "stop" : "start"](); } };
+  };
+
+  it("lifting the local freeze never lifts the clone's, and the other way round", () => {
+    const held = clone(), freeze = createMoveFreeze({ dataDir: dataDir(), clone: held }), routines = schedule();
+    freeze.hold(routines.start, routines.stop);
+    held.hold(true);
+    expect([freeze.frozen(), freeze.moved(), freeze.refusal()]).toEqual([true, false, HELD]);
+    freeze.freeze(null);
+    expect(freeze.unfreeze()).toBe(true);
+    expect([freeze.frozen(), freeze.moved()]).toEqual([true, false]);
+    expect(() => freeze.assertTurns()).toThrow(HELD);
+    freeze.freeze(null);
+    held.hold(false);
+    expect([freeze.frozen(), freeze.refusal()]).toEqual([true, MOVED_REFUSAL]);
+    expect(routines.log, "stopped once, and off while either is left").toEqual(["start", "stop"]);
+    freeze.unfreeze();
+    expect(routines.log).toEqual(["start", "stop", "start"]);
+  });
+
+  it("refuses changes, a move's imports included, but signs people in, keeps its page and answers paired phones", async () => {
+    const held = clone(), freeze = createMoveFreeze({ dataDir: dataDir(), clone: held });
+    held.hold(true);
+    for (const [method, path] of [["POST", "/api/bots/b1/messages"], ["POST", "/api/routines/r1/run"], ["POST", "/api/cloud-send/chats/verify"], ["POST", "/api/sync/upload"], ["POST", "/api/desktop/shared-computer-control"]]) {
+      expect(freeze.refuses(method!, path!), `${method} ${path}`).toBe(HELD);
+    }
+    for (const [method, path] of [["GET", "/api/bots"], ["POST", "/api/auth/logout"], ["POST", "/api/workspace-backup/export"], ["DELETE", "/api/move/freeze"]]) {
+      expect(freeze.refuses(method!, path!), `${method} ${path}`).toBeNull();
+    }
+    expect(freeze.screen("/settings")).toBeNull();
+    const route = createMoveFreezeRoutes({ freeze, busy: () => null, restart() {} });
+    const ask = async (method: string, path: string) => {
+      let answered: unknown = "pass";
+      await route({ path, method, url: new URL(`http://127.0.0.1${path}`), req: {}, res: {}, auth: { kind: "loopback", scopes: ["admin"], companionDevice: "phone-1" },
+        json: (_res: unknown, status: number, body: unknown) => { answered = { status, body }; }, readBody: async () => ({}) } as never);
+      return answered;
+    };
+    expect(await ask("GET", "/api/bots")).toBe("pass");
+    expect(await ask("GET", "/api/move/freeze")).toEqual({ status: 200, body: { frozen: false } });
+    expect(await ask("POST", "/api/bots/b1/messages")).toEqual({ status: 409, body: { error: HELD, code: "clone_held" } });
+  });
+});
+
 describe("switching this computer's automations off for a move", () => {
   it("cancels every wait, one already over but not yet posted too, so none posts, notifies or follows up once the freeze lifts", async () => {
     const present = new Set<string>();

@@ -14,6 +14,7 @@ import { withLocalContext } from "../drivers/local-inject.ts";
 import { engineStatusFile, snapshotFrom } from "./engine-status-file.ts";
 import { withUnaskedStops } from "./unasked-stop.ts";
 import { withTurnScope } from "../crash-guard.ts";
+import { withStartGate } from "../clone-move/engine-starts.ts";
 import { withWslNotice } from "./wsl-launch.ts";
 import { modelManifest, startModelManifestRefresh } from "../model-manifest/manifest.ts";
 export { engineMemory } from "../engine-memory.ts";
@@ -131,14 +132,16 @@ export class ProviderRegistry {
   private readonly npmPresent: () => boolean;
   private readonly status: ReturnType<typeof engineStatusFile> | null;
   private readonly installStandalone: InstallStandalone;
+  private readonly startGate: () => () => void;
 
   constructor(
     drivers: readonly AnyProviderDriver[],
-    options: { enginesBaseDir?: string; npmAvailable?: () => boolean; statusFile?: string; installStandalone?: InstallStandalone } = {},
+    options: { enginesBaseDir?: string; npmAvailable?: () => boolean; statusFile?: string; installStandalone?: InstallStandalone; startGate?: () => () => void } = {},
   ) {
     this.enginesBaseDir = options.enginesBaseDir;
     this.npmPresent = options.npmAvailable ?? npmAvailable;
     this.status = options.statusFile ? engineStatusFile(options.statusFile) : null;
+    this.startGate = options.startGate ?? (() => () => {});
     this.installStandalone = options.installStandalone ?? installStandaloneEngine;
     this.driversByKind = new Map(drivers.map((d) => [d.driverKind, macAppStore() && d.driverKind === "opencodeGo" ? storeOpenCodeDriver : d]));
   }
@@ -200,13 +203,13 @@ export class ProviderRegistry {
       // The RAW config: decodeConfig fills in the driver default, which would flag every instance as overridden.
       const rawCli = cliOfRaw(entry.config);
       if (rawCli) this.cliByInstance.set(instanceId, rawCli);
-      const live = withLocalContext(withUnaskedStops(withEngineHomes(withMemoryFence(withBotMemoryCap(withEngineMemory(withTurnScope(await driver.create({
+      const live = withLocalContext(withUnaskedStops(withEngineHomes(withMemoryFence(withBotMemoryCap(withEngineMemory(withStartGate(withTurnScope(await driver.create({
         instanceId,
         displayName: entry.displayName ?? driver.metadata.displayName,
         environment: entry.environment ?? {},
         enabled: entry.enabled ?? true,
         config,
-      })))), { fence: process.platform === "linux" ? memoryFence : botMemoryGuard }))));
+      })), this.startGate))), { fence: process.platform === "linux" ? memoryFence : botMemoryGuard }))));
       this.shareSnapshot(live);
       return { instanceId, live: decorate ? decorate(live) : live };
     } catch (e) {

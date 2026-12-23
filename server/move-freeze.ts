@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { AppTriggerManager } from "./app-triggers.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import type { CalendarCallManager } from "./calendar-calls.ts";
+import type { CloneMove } from "./clone-move/clone-move.ts";
 import type { RoutineManager } from "./routines.ts";
 import type { WaitManager } from "./waits.ts";
 import type { WebhookManager } from "./webhooks.ts";
@@ -34,6 +35,9 @@ export const ENDED_REFUSAL = "My Cloud has ended. It is open only so you can tak
  * that takes things home, the Admin's signed routes, Files and the computers lent to it. (The lent screen lease has its
  * own exact exemption in refuses().) */
 const STILL_CHANGES = /^\/api\/(?:move\/|cloud-send\/|auth\/|workspace-backup\/|cloud\/|sync\/|shared-computers\/)/u;
+/** What a server held by a clone still changes: signing in, the backup that carries the clone, and the signed Admin
+ * routes. Its local freeze keeps its own routes, and lifting that never lifts the clone's hold. */
+const CLONE_STILL_CHANGES = /^\/api\/(?:move\/|auth\/|workspace-backup\/|cloud\/)/u;
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 /** What a frozen copy keeps once its workspace is deleted: the marker, this server's identity, Files, downloaded tools
  * and caches, and its own runtime files. Everything else, credentials included, is the person's workspace. */
@@ -72,7 +76,7 @@ export async function switchAutomationsOff(automations: MoveAutomations, only?: 
   return done;
 }
 
-export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: string; exportOnly?: boolean }) {
+export function createMoveFreeze({ dataDir, exportOnly = false, clone }: { dataDir: string; exportOnly?: boolean; clone?: Pick<CloneMove, "refusal" | "whileFree"> }) {
   const file = join(dataDir, "moved.json");
   let frozen = exportOnly || existsSync(file);
   const named = (field: "cloud" | "place"): string | null => {
@@ -81,15 +85,25 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
   let movedTo = frozen && !exportOnly ? named("cloud") : null;
   let place = frozen && !exportOnly ? named("place") : null;
   const held: Array<{ start(): void; stop(): void }> = [];
-  const refusal = () => (frozen ? (exportOnly ? ENDED_REFUSAL : movedRefusal(place)) : null);
-  const each = (step: "start" | "stop") => {
+  const localRefusal = () => (frozen ? (exportOnly ? ENDED_REFUSAL : movedRefusal(place)) : null);
+  const refusal = () => localRefusal() ?? clone?.refusal() ?? null;
+  let running = refusal() === null;
+  const settle = () => {
+    if (running === (refusal() === null)) return;
+    running = !running;
+    const step = running ? "start" : "stop";
     for (const work of held) {
       try { work[step](); } catch (error) { console.warn(`move freeze: could not ${step} a schedule (${(error as Error).message})`); }
     }
   };
 
+  clone?.whileFree(settle, settle);
+
   return {
-    frozen: () => frozen,
+    /** True while this copy may run no work, whether a move froze it or a clone holds it. */
+    frozen: () => refusal() !== null,
+    /** True only for the local freeze: a move froze this copy, or it is an ended Cloud's. */
+    moved: () => frozen,
     /** The Cloud this computer's bots moved to, as the freeze named it. */
     cloud: () => movedTo,
     /** The server of the person's own this computer's bots moved to, by the name they know it by; null for My Cloud. */
@@ -101,10 +115,11 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
       if (!frozen || exportOnly || path === HOME_SCREEN || path === RAIL_PAGE || FILE.test(path)) return null;
       return HOME_SCREEN;
     },
-    /** Starts it now unless this server is frozen; a freeze stops it, and lifting the freeze starts it again. */
+    /** Starts it now unless this server is frozen; a freeze or a clone's hold stops it, and it starts again once
+     * neither is left. */
     hold(start: () => void, stop: () => void): void {
       held.push({ start, stop });
-      if (!frozen) start();
+      if (running) start();
     },
     assertTurns(): void {
       const said = refusal();
@@ -112,11 +127,13 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
     },
     /** Why a frozen server refuses this request, or null when it takes it. */
     refuses(method: string, path: string): string | null {
+      const cloned = clone?.refusal() ?? null;
+      if (cloned && !READS.has(method.toUpperCase()) && !CLONE_STILL_CHANGES.test(path)) return localRefusal() ?? cloned;
       // A lent computer keeps taking its own screen lease while frozen by a move: without it, every screen
       // call from the home the bots moved to dies on this 409 while files and the terminal work. Only that one POST,
       // and never on an ended Cloud's copy — that Cloud runs no bots, so nothing should be asking for a lease.
       if (frozen && !exportOnly && method.toUpperCase() === "POST" && path === "/api/desktop/shared-computer-control") return null;
-      return frozen && !READS.has(method.toUpperCase()) && !STILL_CHANGES.test(path) ? refusal() : null;
+      return frozen && !READS.has(method.toUpperCase()) && !STILL_CHANGES.test(path) ? localRefusal() : null;
     },
     freeze(cloud: string | null, named: string | null = null): void {
       if (frozen) return;
@@ -124,7 +141,7 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
       frozen = true;
       movedTo = cloud;
       place = named;
-      each("stop");
+      settle();
     },
     /** Deletes this computer's copy of the workspace, credentials included, once the move is long done; only a computer
      * frozen by a move ever does. The server starts again after, frozen and empty. */
@@ -143,7 +160,7 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
       frozen = false;
       movedTo = null;
       place = null;
-      each("start");
+      settle();
       return true;
     },
   };

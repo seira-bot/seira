@@ -572,7 +572,7 @@ import { PhoneSecretBridge, PhoneSecretSubmissionRegistry } from "./phone-secret
 // Keep these two last, so loading the route table leaves module start-up order as is.
 import { gzipTunnelReplies, json, onJsonBody, readBody, withAccessLog } from "./harness/http.ts";
 import { holdBodyDeadline } from "./body-deadline.ts";
-import { createNoAiNotice } from "./host/no-ai-notice.ts"; import { PASS, ROUTES, dispatchRoutes } from "./routes/table.ts"; import { createBotLinkHost } from "./host/bot-link-host.ts"; import { followRoomMentions } from "./host/bot-link-rooms.ts"; import { standInAmong, standInWriteRefusal } from "./host/stand-in-guard.ts"; import { isBotLinkHeldPath, linkSessionRefusal } from "./routes/bot-link.ts"; import { createSecretCards } from "./host/secret-cards.ts"; import { localGithubAccess } from "./github-access.ts"; import { createInternalCredentialRequestRoutes, createSecretCardRoutes } from "./routes/secret-cards.ts"; import { applyIncludedPagesMessage, pagesAccess, pagesNotOffered, pagesOffered } from "./pages/access.ts"; import { createPublishedPages } from "./pages/service.ts"; import { createInternalToolRoutes } from "./routes/internal-tools.ts"; import { machineCapacityStatus, readMachineSpec, teamCapacity } from "./machine-capacity.ts"; import { createHelperSuggestionRoutes } from "./routes/helper-suggestion.ts"; import { createXConnectorRoutes } from "./routes/x-connector.ts"; import { createMoveFreeze, switchAutomationsOff } from "./move-freeze.ts"; import { createMoveFreezeRoutes } from "./routes/move-freeze.ts"; import { createMoveWaits } from "./move-waits.ts"; import { assertBotHere, botMoveRefusal, createBotMoves } from "./bot-moves.ts"; import { createBotMoveRoutes } from "./routes/bot-moves.ts"; import { createTeamMoveIn, moveInRefusal } from "./team-move-in.ts";
+import { createNoAiNotice } from "./host/no-ai-notice.ts"; import { PASS, ROUTES, dispatchRoutes } from "./routes/table.ts"; import { createBotLinkHost } from "./host/bot-link-host.ts"; import { followRoomMentions } from "./host/bot-link-rooms.ts"; import { standInAmong, standInWriteRefusal } from "./host/stand-in-guard.ts"; import { isBotLinkHeldPath, linkSessionRefusal } from "./routes/bot-link.ts"; import { createSecretCards } from "./host/secret-cards.ts"; import { localGithubAccess } from "./github-access.ts"; import { createInternalCredentialRequestRoutes, createSecretCardRoutes } from "./routes/secret-cards.ts"; import { applyIncludedPagesMessage, pagesAccess, pagesNotOffered, pagesOffered } from "./pages/access.ts"; import { createPublishedPages } from "./pages/service.ts"; import { createInternalToolRoutes } from "./routes/internal-tools.ts"; import { machineCapacityStatus, readMachineSpec, teamCapacity } from "./machine-capacity.ts"; import { createHelperSuggestionRoutes } from "./routes/helper-suggestion.ts"; import { createXConnectorRoutes } from "./routes/x-connector.ts"; import { createMoveFreeze, switchAutomationsOff } from "./move-freeze.ts"; import { createCloneMove } from "./clone-move/clone-move.ts"; import { createMoveFreezeRoutes } from "./routes/move-freeze.ts"; import { createMoveWaits } from "./move-waits.ts"; import { assertBotHere, botMoveRefusal, createBotMoves } from "./bot-moves.ts"; import { createBotMoveRoutes } from "./routes/bot-moves.ts"; import { createTeamMoveIn, moveInRefusal } from "./team-move-in.ts";
 import { createHostedSlackRoutes } from "./routes/hosted-slack.ts";
 import { createBotPresetRoutes } from "./routes/bot-presets.ts"; import { createWorkspaceBannerRoutes, workspaceBannerStore, workspaceBannerSummary } from "./routes/workspace-banner.ts";
 import { createBotMemoryRoutes } from "./routes/bot-memory.ts";
@@ -682,7 +682,7 @@ if (existsSync(join(DATA_DIR, ".backups"))) {
   if (workspaceRestore.restored) restoredAtStart = workspaceRestore.id;
   if (!workspaceRestore.restored && !workspaceRestore.rolledBack) workspaceRestore = readLastWorkspaceRestore(DATA_DIR) ?? workspaceRestore;
 } dataFormatAtStart("stamp", DATA_DIR, serverVersion()); doctorAtStart(DATA_DIR, serverVersion()); // the first start of a version: safe repairs, before anything reads the data
-const workspaceMaintenance = new WorkspaceBackupMaintenance(), moveFreeze = createMoveFreeze({ dataDir: DATA_DIR, exportOnly: (process.env.SEIRA_CLOUD_ROLE === "home" || process.env.SEIRA_CLOUD_ROLE === "team") && process.env.SEIRA_CLOUD_EXPORT_ONLY === "1" });
+const workspaceMaintenance = new WorkspaceBackupMaintenance();
 let restartRecovery = () => restartRecoveryOpen(DATA_DIR);
 const serverLifecycle = createServerLifecycle({ moving: () => moveFreeze.frozen(), updating: () => updateDeps.server.updating(), updateHandoff: () => updateDeps.server.handoff(), recovery: () => restartRecovery() });
 const lifecycleTurnHold = () => { const held = serverLifecycle.turnHold(); if (held === "updating" || held === null) updateDeps.turnChecked(held !== null); return held; }; const lifecycleTurnRefusal = () => { const held = lifecycleTurnHold(); return held ? LIFECYCLE_HOLD_TEXT[held] : null; };
@@ -690,7 +690,7 @@ const assertLifecycleTurns = () => { const held = lifecycleTurnHold(); if (held)
 // Only after ensureDirs(), whose one-time legacy data-dir rename must not find ~/.seira already there.
 // Capture earlier setup state before this boot creates its identity and session marker.
 const cloudHomeWasSetUp = cloudSignedHomeWasSetUp(DATA_DIR);
-const ENVIRONMENT_ID = loadEnvironmentId(DATA_DIR);
+const ENVIRONMENT_ID = loadEnvironmentId(DATA_DIR); const cloneMove = createCloneMove({ dataDir: DATA_DIR, installation: ENVIRONMENT_ID }), moveFreeze = createMoveFreeze({ dataDir: DATA_DIR, clone: cloneMove, exportOnly: (process.env.SEIRA_CLOUD_ROLE === "home" || process.env.SEIRA_CLOUD_ROLE === "team") && process.env.SEIRA_CLOUD_EXPORT_ONLY === "1"  });
 const signInAllowList = cacheUntilConfigChanges((config) => ({
   admins: parseAllowList(config.signIn?.admins?.join(",")),
   members: parseAllowList(config.signIn?.members?.join(",")), trusted: trustedUsers(config.signIn),
@@ -836,7 +836,7 @@ function customDomainStatus() {
     serverIpv4: DESKTOP_MANAGED ? null : customDomainIpv4(),
   };
 }
-const registry = new ProviderRegistry(BUILT_IN_DRIVERS, { statusFile: join(DATA_DIR, "providers", "engine-status.json") });
+const registry = new ProviderRegistry(BUILT_IN_DRIVERS, { statusFile: join(DATA_DIR, "providers", "engine-status.json"), startGate: cloneMove.enter });
 const supportsApprovalMode = createApprovalModeSupport(registry);
 const codexInstalled = () => registry.instances().some((instance) => instance.driverKind === "codex");
 registerEnginesBinDir(); const engineUpdates = engineUpdatesFor({ drivers: BUILT_IN_DRIVERS, turnRunning: () => store.bots.some((bot) => botHasActiveTurn(bot.id)) || store.groups.some(groupIsWorking) || Boolean(routines?.hasActiveRuns()), configuredClis: () => Object.values(providerConfigs()).flatMap((entry) => { const cli = (entry.config as { cli?: unknown } | undefined)?.cli; return typeof cli === "string" && cli ? [cli] : []; }), updated: () => { registry.forgetSnapshots(); broadcast({ kind: "config", ...configStatus() }); } });
@@ -6933,7 +6933,7 @@ bus.subscribe((event: RuntimeEvent) => {
 // One drain at a time: the coordinator's changed hook can re-enter it, which would append the same held line twice.
 let drainingQueuedSends = false, queuedSendsDrainOwed = false;
 function drainQueuedSends() {
-  if (!followupsReady) return;
+  if (!followupsReady || cloneMove.refusal()) return;
   if (drainingQueuedSends) { queuedSendsDrainOwed = true; return; }
   drainingQueuedSends = true;
   try { drainQueuedSendsNow(); } finally {
@@ -8917,7 +8917,7 @@ const validateModelProposal = (selection: ModelSelection, current?: BotRecord): 
   }
   return null;
 };
-const ownThreads = createOwnThreads({ store, registry, node: (id) => coordinator.node(id), current: turnSelection, proposalRefusal: validateModelProposal, givesWay: modelGivesWay, modelName }); const burst = createBurstHost({ dataDir: DATA_DIR, cloudHome: Boolean(CLOUD_HOME), tier: () => cloudPlanTier.tier(), maxParallel: () => cfg.burst?.maxParallel, hasRoom: () => engineMemory.laneHasRoom(), store, language: (threadId) => threadLanguage(threadId), startTurn: (botId, text, opts) => startTurn(botId, text, opts), stop: (botId, threadId, cause) => { void interruptDirectThread(botId, threadId, cause).catch(() => {}); }, threadBusy, opened: (threadId, parent) => threadStarters.set(threadId, openerFrom(parent)), origin: (run) => withPerson({ kind: "user", request: quoteInNote(run.task, 400) }, threadPersonKey(run.threadId)), approval: (bot, selection) => ownThreads.approvalFor(bot, selection), defaultModel: (bot, threadId) => burstDefaultModel({ own: store.taskByThread(bot.id, threadId)?.modelSelection ?? bot.modelSelection, catalog: (id) => registry.get(id)?.models, refused: (id) => quickFallback.refused(id), usable: (selection) => ownThreads.refusal(selection, bot) === null }), modelName, route: (notification) => teamMessages.route(notification, { routine: true }), announce: (notification) => { broadcast({ kind: "notify", notification: logNotification(notification) }); } }); workflows = createWorkflowHost({ dataDir: DATA_DIR, store, routines: () => routines, routineHooks: () => routineHooks, botState: unattendedDispatchState, startTurn, shuttingDown: () => companyShutdown, routinesUnreadable: () => routines?.schedulerState().unreadable ?? false, reports: automationReports, starts: () => workflowStarts, emit: broadcast, spendingNote: (run, event, text) => { if (!runCauses) throw new PublicError("Run reviews are unavailable.", 503); return runCauses.note(run, event, text); },
+const ownThreads = createOwnThreads({ store, registry, node: (id) => coordinator.node(id), current: turnSelection, proposalRefusal: validateModelProposal, givesWay: modelGivesWay, modelName }); const burst = createBurstHost({ dataDir: DATA_DIR, cloudHome: Boolean(CLOUD_HOME), tier: () => cloudPlanTier.tier(), maxParallel: () => cfg.burst?.maxParallel, hasRoom: () => engineMemory.laneHasRoom(), store, language: (threadId) => threadLanguage(threadId), startTurn: (botId, text, opts) => startTurn(botId, text, opts), stop: (botId, threadId, cause) => { void interruptDirectThread(botId, threadId, cause).catch(() => {}); }, threadBusy, opened: (threadId, parent) => threadStarters.set(threadId, openerFrom(parent)), origin: (run) => withPerson({ kind: "user", request: quoteInNote(run.task, 400) }, threadPersonKey(run.threadId)), approval: (bot, selection) => ownThreads.approvalFor(bot, selection), defaultModel: (bot, threadId) => burstDefaultModel({ own: store.taskByThread(bot.id, threadId)?.modelSelection ?? bot.modelSelection, catalog: (id) => registry.get(id)?.models, refused: (id) => quickFallback.refused(id), usable: (selection) => ownThreads.refusal(selection, bot) === null }), modelName, route: (notification) => teamMessages.route(notification, { routine: true }), announce: (notification) => { broadcast({ kind: "notify", notification: logNotification(notification) }); } }); workflows = createWorkflowHost({ dataDir: DATA_DIR, store, routines: () => routines, routineHooks: () => routineHooks, botState: unattendedDispatchState, startTurn, held: () => cloneMove.refusal() !== null, shuttingDown: () => companyShutdown, routinesUnreadable: () => routines?.schedulerState().unreadable ?? false, reports: automationReports, starts: () => workflowStarts, emit: broadcast, spendingNote: (run, event, text) => { if (!runCauses) throw new PublicError("Run reviews are unavailable.", 503); return runCauses.note(run, event, text); },
   boardTodo: (run, stepId, title) => { const id = run.threadId;
     const allowed = id && directChatOf(run.botId, id) && !memberTurns.driven(id) && (!CLOUD_HOME || cloudOwnerPerson(workflows?.creator(run.workflowId ?? ""))) && turnReaders.pass(id, (visible) => visible.thread(id));
     return todosRuntime.host.workflowTodo(run, stepId, title, allowed ? { key: run.triggerSource === "webhook" || outsideDrivenThread(id) || outsideWorkStaysHere(id) ? CLOUD_OUTSIDE_KEY : openerFrom(id) } : null); },
@@ -9267,7 +9267,7 @@ const RUNTIME_KEEP_MS = 30 * 24 * 60 * 60_000;
 let runtimePrunedAt = 0;
 handoffTicks.start({ pace: () => enginesRead || parkedNodesToReconcile.size > 0 ? "busy" : coordinator.pace(), tick: () => {
   // Recovered reports must see the engine's resume capability before deciding to keep its stored session.
-  if (enginesRead) return;
+  if (enginesRead || cloneMove.refusal()) return;
   try {
     if (Date.now() - runtimePrunedAt >= 24 * 60 * 60_000) {
       // The first tick is the boot: answer roots whose cards were acted on while down, before anything dispatches.
@@ -10734,7 +10734,7 @@ function startGroupTurn(
 
 let drainingQueuedChannelSends = false, queuedChannelSendsDrainOwed = false;
 function drainQueuedChannelSends(): void {
-  if (!followupsReady) return;
+  if (!followupsReady || cloneMove.refusal()) return;
   if (drainingQueuedChannelSends) { queuedChannelSendsDrainOwed = true; return; }
   drainingQueuedChannelSends = true;
   try { drainQueuedChannelSendsNow(); } finally {
@@ -15239,8 +15239,7 @@ server.listen(PORT, listenHost(server), async () => {
   followupsReady = true;
   if (!macAppStore()) engineUpdates.start();
   void afterFirstEngineRead().then(() => freeEngine.start());
-  drainQueuedSends();
-  drainQueuedChannelSends();
+  cloneMove.whileFree(() => { drainQueuedSends(); drainQueuedChannelSends(); }, () => {});
   startUpkeep({ bots: () => store.bots, retentionDays: () => threadEventLogRetentionDays(cfg), busy: threadBusy, openDirectHandoff: (threadId) => coordinator.activeDirect(threadId) });
   if (enginesRead) {
     await enginesRead;
@@ -15248,7 +15247,7 @@ server.listen(PORT, listenHost(server), async () => {
   }
   // Only once every registry is initialized and the endpoint listens: earlier dispatch can hit uninitialized bindings.
   moveFreeze.hold(() => { routines!.start(); botWaits.start(); proactive.start(); }, () => { routines!.stop(); botWaits.stop(); proactive.stop(); });
-  limitClock.start(); burst.recover(); workflows?.recover();
+  limitClock.start(); cloneMove.whileFree(() => { burst.recover(); workflows?.recover(); }, () => {});
   moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop());
 });
 

@@ -54,15 +54,27 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
   let running = 0;
   let quiet: Array<() => void> = [];
 
+  let stopped = false;
+  const held: Array<{ start(): void; stop(): void }> = [];
+  const settle = () => {
+    if (stopped === (refusal() !== null)) return;
+    stopped = !stopped;
+    for (const work of held) {
+      try { work[stopped ? "stop" : "start"](); } catch (error) { console.warn(`clone move: could not ${stopped ? "stop" : "start"} a schedule (${(error as Error).message})`); }
+    }
+  };
+
   const save = (next: CloneRecord) => {
     try {
       write(path, next);
     } catch (error) {
       // The new record can be in place and still not be safe on disk. Then neither the old nor the new one can be trusted.
       if (!isDeepStrictEqual(readCloneRecord(path, installation), record)) unreadable = true;
+      settle();
       throw error;
     }
     record = next;
+    settle();
   };
   const known = (): CloneRecord | null => {
     if (unreadable) throw refuse("unreadable");
@@ -108,6 +120,8 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
     return sourceRuns() ? null : TEXT.sourceHeld;
   };
 
+  stopped = refusal() !== null;
+
   const signed = (kind: CloneMessageKind, parties: CloneParties, freeze: string | null) => signMessage(kind, parties, freeze, kept().self.secret);
   const untilQuiet = () => running === 0 ? Promise.resolve() : new Promise<void>((done, fail) => {
     const late = setTimeout(() => {
@@ -134,6 +148,11 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
     /** Who this installation is, for the other side to pin over a connection the owner signed in to. */
     identity: self,
     refusal,
+    /** Starts it now if this server may run work, and each time it may again; stops it whenever it may not. */
+    whileFree(start: () => void, stop: () => void): void {
+      held.push({ start, stop });
+      if (!stopped) start();
+    },
     /** Counts one piece of work from its admission to its end. Throws when it may not start; the returned call ends it. */
     enter(): () => void {
       const said = refusal();

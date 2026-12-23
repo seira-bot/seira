@@ -21,6 +21,7 @@ import { openWorkflowStore } from "../workflows/store.ts";
 import { runnableProblem } from "../workflows/validate.ts";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
+const HELD_LOOK_MS = 15_000;
 
 export interface WorkflowTurnOptions {
   threadId: string;
@@ -63,6 +64,8 @@ export interface WorkflowHostDeps {
   };
   /** The webhooks and app triggers that run a workflow: they keep the same step copy as a routine does. */
   starts?(): Pick<WorkflowStarts, "describe" | "rewriteEvents" | "unlinkEvents"> | null;
+  /** True while this server may run no work because a clone holds it: a step whose time comes waits until it may. */
+  held?(): boolean;
   /** True once the app is closing: no new step turn starts. */
   shuttingDown?(): boolean;
   /** True while routines.json cannot be read: a run is not recovered then, because its routine is not there to ask. */
@@ -113,7 +116,12 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
     let handle: ReturnType<typeof setTimeout>;
     const arm = () => {
       const delay = Math.max(0, at - now());
-      handle = setTimeout(delay > MAX_TIMER_MS ? arm : fire, Math.min(delay, MAX_TIMER_MS));
+      handle = setTimeout(delay > MAX_TIMER_MS ? arm : due, Math.min(delay, MAX_TIMER_MS));
+      handle.unref();
+    };
+    const due = () => {
+      if (!deps.held?.()) return fire();
+      handle = setTimeout(due, HELD_LOOK_MS);
       handle.unref();
     };
     arm();

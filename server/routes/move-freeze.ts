@@ -29,7 +29,7 @@ export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, 
   return async ({ req, res, path, method, auth, json, readBody }) => {
     // Health still answers: without it the companion tells the phone Seira isn't ready here, and the phone keeps
     // trying instead of reading the reason.
-    if (auth.kind === "loopback" && auth.companionDevice && freeze.frozen() && freeze.lifts() && !(method === "GET" && path === "/api/health")) {
+    if (auth.kind === "loopback" && auth.companionDevice && freeze.moved() && freeze.lifts() && !(method === "GET" && path === "/api/health")) {
       const place = freeze.place();
       return json(res, 410, { error: phoneMovedRefusal(place, platform), code: "home_moved", ...(place ? { place } : {}) });
     }
@@ -46,13 +46,13 @@ export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, 
       if (method === "GET") {
         const who = busy();
         const cloud = freeze.cloud(), place = freeze.place();
-        return json(res, 200, { frozen: freeze.frozen(), ...(freeze.frozen() && cloud ? { cloud } : {}), ...(freeze.frozen() && place ? { place } : {}), ...(who === null ? {} : { busy: who.name, what: who.what }) });
+        return json(res, 200, { frozen: freeze.moved(), ...(freeze.moved() && cloud ? { cloud } : {}), ...(freeze.moved() && place ? { place } : {}), ...(who === null ? {} : { busy: who.name, what: who.what }) });
       }
       if (method === "POST") {
         const body = freezeBody.safeParse(await readBody(req, 4096));
         if (!body.success) return json(res, 400, { error: "send { cloud, place? }: the home's address, and its name when it is a server of the person's own" });
         const start = async () => {
-          if (freeze.frozen()) return json(res, 200, { frozen: true });
+          if (freeze.moved()) return json(res, 200, { frozen: true });
           const held = await lifecycle?.hold();
           if (held && held !== "moving") return json(res, 409, { error: LIFECYCLE_HOLD_TEXT[held], code: held });
           const who = busy();
@@ -75,6 +75,6 @@ export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, 
       return json(res, 405, { error: "method not allowed" });
     }
     const refused = freeze.refuses(method, path);
-    return refused ? json(res, 409, { error: refused, code: "moved" }) : PASS;
+    return refused ? json(res, 409, { error: refused, code: freeze.moved() ? "moved" : "clone_held" }) : PASS;
   };
 }

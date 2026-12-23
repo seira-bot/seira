@@ -421,3 +421,44 @@ describe("the record", () => {
     expect(() => readFileSync(join(side.dataDir, CLONE_MOVE_FILE))).toThrow("ENOENT");
   });
 });
+
+describe("work that runs only while this server may", () => {
+  const schedule = (move: CloneMove) => {
+    const log: string[] = [];
+    move.whileFree(() => log.push("start"), () => log.push("stop"));
+    return log;
+  };
+
+  it("stops at the freeze, stays off across a restart, and starts again only when the undo is finished", () => {
+    const { source, target, operation } = staged();
+    const before = schedule(source.move), held = schedule(target.move);
+    target.move.target.commit(operation, freeze(source, target, operation));
+    expect([before, held]).toEqual([["start", "stop"], ["start"]]);
+    const after = schedule(source.restart());
+    expect(after).toEqual([]);
+    return target.move.target.revoke(operation, source.move.source.undo(operation), calm).then((proof) => {
+      expect(held).toEqual(["start", "stop"]);
+      source.move.source.resume(operation, proof);
+      expect(after).toEqual([]);
+      source.move.source.resumed(operation);
+      expect(after).toEqual(["start"]);
+    });
+  });
+
+  it("stops when the record can no longer be trusted", () => {
+    const { source, target, operation } = staged();
+    source.restart((path, record) => { writeCloneRecord(path, record); throw new Error("not safe on disk"); });
+    const log = schedule(source.move);
+    expect(() => freeze(source, target, operation)).toThrow("not safe on disk");
+    expect(log).toEqual(["start", "stop"]);
+  });
+
+  it("keeps the change when a schedule fails to stop", () => {
+    const { source, target, operation } = staged();
+    source.move.whileFree(() => {}, () => { throw new Error("stuck"); });
+    const log = schedule(source.move);
+    freeze(source, target, operation);
+    expect(source.move.source.state(operation)).toBe("frozen");
+    expect(log).toEqual(["start", "stop"]);
+  });
+});
