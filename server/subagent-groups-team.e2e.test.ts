@@ -21,8 +21,8 @@ let ada = "", priya = "", tom = "", botId = "", shared = "";
 const { running, outcome, stops, firstLook } = runningGroups(() => join(team.home, ".seira"));
 
 const home = (name: string) => join(team.home, name);
-const group = (approver: string, threadId = shared) => running({ botId, threadId }, approver);
-/** Makes the server look at the running groups, and changes nothing. */
+const group = (approver: string, threadId = shared, bot = botId) => running({ botId: bot, threadId }, approver);
+/** Makes the server end the running groups that may not go on, and starts none. */
 const look = (id: string): string => { void team.as(tom, "PUT", "/api/subagent-groups/models", { models: [{ instanceId: "claude" }] }).catch(() => {}); return id; };
 const stop = (token: string) => team.as(token, "POST", `/api/bots/${botId}/interrupt`, { threadId: shared });
 const send = (token: string, text: string) => team.as(token, "POST", `/api/bots/${botId}/messages`, { text, threadId: shared, sendId: randomUUID() });
@@ -142,7 +142,10 @@ it("a routine run that is cancelled ends the groups in its own chat that the per
 it("tells only the person who approved about the result", async () => {
   const told = async (token: string) => ((await team.as(token, "GET", "/api/notifications")).body.notifications as Array<{ kind: string; body: string }>).filter(({ kind, body }) => kind === "done" && body.includes("0 of 1 tasks are done")).length;
   const before = { ada: await told(ada), priya: await told(priya), tom: await told(tom) };
-  const his = look(group(TOM));
+  const { bot } = (await team.as(ada, "POST", "/api/bots", { name: "Decoy", visibility: "everyone" })).body, his = group(TOM);
+  // `look` only ends what may not go on. The end of another group makes the server start this one, whose model is not offered.
+  group(ADA, bot.threadId, bot.id);
+  expect((await team.as(ada, "POST", `/api/bots/${bot.id}/interrupt`, { threadId: bot.threadId })).status).toBe(200);
   await expect.poll(() => outcome(his), { timeout: hostTimeout(20_000), interval: 100 }).toBe("refused");
   await expect.poll(() => told(tom), { timeout: hostTimeout(20_000), interval: 100 }).toBe(before.tom + 1);
   expect({ ada: await told(ada), priya: await told(priya) }).toEqual({ ada: before.ada, priya: before.priya });
