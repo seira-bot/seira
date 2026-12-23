@@ -60,6 +60,14 @@ test("each native request collects fresh allowed state and never credentials or 
   assert.equal(JSON.stringify(f.sent).includes("synthetic secret"), false);
 });
 
+test("a snapshot holds the drafts of the open workspace, under their plain names, and no other workspace's", () => {
+  const f = fixture();
+  f.values.set("seira-draft-workspace", "a");
+  f.values.set("seira-drafts:a", "draft of a"); f.values.set("seira-draft-attachments:b", "files of b"); f.values.set("seira-drafts:b", "draft of b");
+  f.collect({ requestId });
+  assert.deepEqual(f.sent[0][1].clientState, { "seira-drafts": "draft of a" });
+});
+
 for (const options of [{ remote: true }, { company: false }, { remoteClient: true }]) {
   test(`snapshot listener is absent outside the owned local company desktop: ${JSON.stringify(options)}`, () => {
     const f = fixture(options); assert.equal(f.listening, false);

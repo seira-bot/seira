@@ -157,8 +157,10 @@ if (isLocalPage && !desktopRemoteClient && process.argv.includes("--seira-compan
       // Check the origin again; a later navigation must not export remote data.
       if (!localOrigin || location.origin !== localOrigin) throw new Error("Not the local workspace");
       const clientState = {};
+      // Drafts are kept per workspace; keep the names in parity with src/lib/draft-storage.ts.
+      const place = localStorage.getItem("seira-draft-workspace");
       for (const key of COMPANY_BACKUP_CLIENT_KEYS) {
-        const value = localStorage.getItem(key);
+        const value = (place && key.startsWith("seira-draft") ? localStorage.getItem(`${key}:${place}`) : null) ?? localStorage.getItem(key);
         if (value !== null) clientState[key] = value;
       }
       if (new TextEncoder().encode(JSON.stringify(clientState)).byteLength > 2 * 1024 ** 2) throw new Error("Browser state too large");

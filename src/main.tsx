@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   previewBrowserSignIn, readSessionState, rememberTeamSignIn, takeBrowserSignInFromLocation, takePairingCodeFromLocation, takeInvitedEmailFromLocation,
+  type SessionState,
 } from "./lib/session";
 import { bootstrapBrand, productName } from "./lib/brand";
 import { t } from "./lib/i18n";
@@ -45,6 +46,13 @@ const appPage = PAGES_WITHOUT_THE_APP.has(location.pathname) ? null : loadApp();
 const teamName = () => fetch("/.well-known/seira/environment").then((res) => res.json() as Promise<{ label?: unknown; capabilities?: { cloudTeam?: unknown } }>)
   .then((descriptor) => (descriptor.capabilities?.cloudTeam === true && typeof descriptor.label === "string" ? descriptor.label : null), () => null);
 
+/** Before the app renders: a restored backup replaces the drafts of the workspace that is open. Its module loads with the
+ * app's chunk, so a failed load is that chunk's to report. */
+const openDrafts = async (session: SessionState) => {
+  const environmentId = "environmentId" in session ? session.environmentId : undefined;
+  if (environmentId) await import("./lib/drafts").then((drafts) => drafts.openDraftWorkspace(environmentId), () => {});
+};
+
 async function chooseRoot(): Promise<React.ReactNode> {
   const home = window.ogb?.home;
   if (location.pathname === "/home" && home) return <HomeScreen bridge={home} manage={window.ogb?.cloudPlan?.manage} />;
@@ -75,7 +83,7 @@ async function chooseRoot(): Promise<React.ReactNode> {
     const { DesktopViewer } = await import("./components/DesktopViewer");
     return <DesktopViewer />;
   }
-  const [{ default: App }] = await Promise.all([appPage ?? loadApp(), showSavedCopy(savedOwnerOf(session))]);
+  const [{ default: App }] = await Promise.all([appPage ?? loadApp(), showSavedCopy(savedOwnerOf(session)), openDrafts(session)]);
   void loadTheme();
   return <App />;
 }

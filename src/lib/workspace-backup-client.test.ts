@@ -19,6 +19,21 @@ describe("full-backup browser state", () => {
     expect(Object.fromEntries(storage.entries)).toEqual({ "seira-drafts": "restored", "seira-show-threads": "false", "auth-token": "keep", "seira-webhook-credentials": "destination URL" });
   });
 
+  it("exports and replaces the drafts of the open workspace only", () => {
+    const storage = memory({ "seira-draft-workspace": "a", "seira-drafts:a": "of a", "seira-draft-send-ids:a": "ids of a", "seira-drafts:b": "of b", "seira-draft-attachments:b": "files of b" });
+    expect(collectWorkspaceClientState(storage)).toEqual({ "seira-drafts": "of a", "seira-draft-send-ids": "ids of a" });
+    applyWorkspaceClientState({ "seira-drafts": "restored" }, storage);
+    expect(Object.fromEntries(storage.entries)).toEqual({ "seira-draft-workspace": "a", "seira-drafts": "restored", "seira-drafts:b": "of b", "seira-draft-attachments:b": "files of b" });
+  });
+
+  it("puts the open workspace's drafts back when storage refuses the restored ones", () => {
+    const before = { "seira-draft-workspace": "a", "seira-drafts:a": "of a", "seira-drafts:b": "of b" };
+    const storage = memory(before), original = storage.setItem;
+    storage.setItem = (key, value) => { if (value === "too large") throw new Error("quota"); original(key, value); };
+    expect(() => applyWorkspaceClientState({ "seira-drafts": "too large" }, storage)).toThrow("quota");
+    expect(Object.fromEntries(storage.entries)).toEqual(before);
+  });
+
   it("carries the run card visibility choice in a workspace backup", () => {
     const storage = memory({ "seira-show-run-card": "0" });
     expect(collectWorkspaceClientState(storage)).toEqual({ "seira-show-run-card": "0" });

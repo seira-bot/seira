@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerFrame } from "../../shared/wire";
+import { draftWorkspace, getDraft, setDraft } from "@/lib/drafts";
 import { optimisticUserMessage } from "./optimistic-send";
 import { reduceLatestMessages } from "./message-history";
 import { StoreProvider, useStore, type AppState, type Bot, type Group, type Message } from "./store";
@@ -195,6 +196,22 @@ describe("roster-first hydrate and cursor resume", () => {
     expect(requested.filter((p) => p === "/api/threads/t-beta/messages?limit=200")).toHaveLength(1);
     expect(seen.bots.find((b) => b.id === "beta")!.messages.map((m) => m.id)).toEqual(["b1", "b2", "b3"]);
     expect(seen.bots.find((b) => b.id === "beta")!.activeLeafId).toBe("b3");
+  });
+
+  it("opens the drafts of the server that answered, with what was typed before it did", async () => {
+    const environmentId = "00000000-0000-4000-8000-00000000000a";
+    vi.stubGlobal("fetch", (path: string) => Promise.resolve(json(path === "/api/bots?messages=1"
+      ? { bots: [makeBot("alpha", "t-alpha")], groups: [], servedFor: { environmentId, sessionId: null } }
+      : { messages: [], hasMore: false })));
+    mount();
+    setDraft(localStorage, "bot:alpha:t-alpha", "typed early");
+    await settle();
+    expect(draftWorkspace()).toBeNull();
+    FixtureEventSource.opened[0]!.send({ kind: "hello", resumed: false, cursor: "run:10" });
+    await settle();
+    expect(seen.hydrated).toBe(true);
+    expect(draftWorkspace()).toBe(environmentId);
+    expect(getDraft(localStorage, "bot:alpha:t-alpha")).toBe("typed early");
   });
 
   it("resumes from the cursor without refetching the roster and falls back on non-resumable hello", async () => {

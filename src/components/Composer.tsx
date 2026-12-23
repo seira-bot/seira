@@ -18,7 +18,7 @@ import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send
 import { runComposerFormat } from "@/lib/composer-format";
 import { alternateSend, alternateSendLabel, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
 import {
-  draftRevision,
+  draftRevision, draftWorkspace,
   appendDraftAttachments,
   changeDraftAttachmentPending,
   forgetFailedComposerSend,
@@ -579,7 +579,7 @@ export function Composer({
     const dataContext = dataContextFor(body, store.state().computerOpen ? store.state().dataView : null, !group && bot ? { botId: bot.id, threadId } : undefined);
     const sentDraft: ComposerDraftSnapshot = {
       draftId,
-      revision: draftRevision(draftId),
+      revision: draftRevision(draftId), workspace: draftWorkspace(),
       sendId: restoredSendId(draftId) ?? randomUuid(),
       text,
       requestText: body,

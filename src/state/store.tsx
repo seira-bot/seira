@@ -21,7 +21,7 @@ import type { EngineInstall } from "./engine-install";
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { leavesOpenThread, patchedGroups, roomThreadToRead, roomAnswers, roomSwitchStarted, snapshotPatch } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
-import { servedForOf, type ServedFor } from "@/lib/saved-copy";
+import { servedForOf, type ServedFor } from "@/lib/saved-copy"; import { openDraftWorkspace } from "@/lib/drafts";
 import { keepBotNavigation, keepGroupNavigation, navigatedSince, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
 export { awayFromMainThread, botOpensTo, markedThread, openBot, openBotRow, openBotThread, openRoomThread, openThread, visibleNotificationThread, type ThreadTarget } from "./thread-navigation";
@@ -2981,10 +2981,10 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         .catch(() => {});
       const chat = () =>
         api("/api/bots?messages=1").then((answer) => snapshotArrays(answer, "bots")).then(({ bots, groups, sections, computerControl, botQueuedMessages, servedFor }) => {
-          if (!alive) return;
+          if (!alive) return; const from = servedForOf(servedFor); if (from) openDraftWorkspace(from.environmentId);
           rawDispatch({
             type: "hydrate", bots, groups: groups ?? [], sections: sections ?? [],
-            computerControl: computerControl ?? {}, botQueuedMessages, servedFor: servedForOf(servedFor),
+            computerControl: computerControl ?? {}, botQueuedMessages, servedFor: from,
             preserveNavigation: selectionRevision.current !== navigationAtStart,
             navigationSince, taskIdsAtStart, resumeId: readLastConversation() ?? undefined,
           });
