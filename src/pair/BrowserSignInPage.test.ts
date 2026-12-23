@@ -16,3 +16,9 @@ it("says whose Cloud a browser sign-in is for, with one Continue and no second s
   expect(html).not.toContain("seira_pair_");
   expect(html).not.toMatch(/<input|<form|role="alert"/);
 });
+
+it("names the owner of a self-hosted Seira without calling it a Cloud", () => {
+  const html = renderToStaticMarkup(createElement(BrowserSignInPage, { credential, owner: "ada@example.test", selfHosted: true }));
+  expect(html).toContain("Open Seira as ada@example.test");
+  expect(html).not.toContain("Cloud");
+});

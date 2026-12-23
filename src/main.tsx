@@ -53,6 +53,9 @@ const openDrafts = async (session: SessionState) => {
   if (environmentId) await import("./lib/drafts").then((drafts) => drafts.openDraftWorkspace(environmentId), () => {});
 };
 
+const onCloudHome = () => fetch("/.well-known/seira/environment").then((res) => res.json() as Promise<{ capabilities?: { cloudHome?: unknown } }>)
+  .then((descriptor) => descriptor.capabilities?.cloudHome === true, () => true);
+
 async function chooseRoot(): Promise<React.ReactNode> {
   const home = window.ogb?.home;
   if (location.pathname === "/home" && home) return <HomeScreen bridge={home} manage={window.ogb?.cloudPlan?.manage} />;
@@ -61,7 +64,7 @@ async function chooseRoot(): Promise<React.ReactNode> {
     if (signIn) {
       const preview = await previewBrowserSignIn(signIn);
       await pageLanguage;
-      return preview ? <BrowserSignInPage credential={signIn} owner={preview.owner} team={preview.team} /> : <PairPage initialCode={null} reason={t("pair.browser.signInFailed")} />;
+      return preview ? <BrowserSignInPage credential={signIn} owner={preview.owner} team={preview.team} selfHosted={preview.selfHosted} /> : <PairPage initialCode={null} reason={t(await onCloudHome() ? "pair.browser.signInFailed" : "pair.browser.linkEnded")} />;
     }
     return <PairPage initialCode={takePairingCodeFromLocation()} initialEmail={takeInvitedEmailFromLocation()} />;
   }

@@ -1279,6 +1279,69 @@ honours it only when it runs from source with owner trust, logs a warning, and
 ignores it in a build, the desktop app, a hosted workspace and Seira Cloud.
 Run `SEIRA_DEV_TRUST_LOCAL_BROWSER=0 pnpm dev:server` to try the sign-in.
 
+### Open this server from a dashboard
+
+A dashboard that manages your server can open Seira in your browser with one click and no code. The server must hold a
+key that it shares with that dashboard. Without the key the route does not exist, and nothing changes. There is no
+setup command for the key yet.
+
+The key and the owner record are in one file in the data folder, `owner-handoff-key.json`. Only the server's user may
+read it (mode 0600). Seira ignores a file that others can read. On Windows it does not check this.
+
+```json
+{
+  "version": 1,
+  "key": "<at least 256 random bits, base64url>",
+  "owner": { "id": "<the owner's account id>", "email": "you@example.com" },
+  "address": "https://seira.example.com"
+}
+```
+
+The dashboard sends the signed request in [Pairing: the Admin's signed request](cloud-pro.md#pairing-the-admins-signed-request),
+with these differences:
+
+- The body is `{"purpose":"browser","ownerId":"<the owner's account id>"}`. `label` and `ttlSeconds` are optional.
+  `owner`, `team` and `member` are refused: a request cannot say who the owner is.
+- It must arrive over HTTPS at the `address` in the file.
+- The other signed Cloud routes stay closed, and the server does not become a Seira Cloud.
+- Failed requests have their own limit, 10 in a minute for each source. It never refuses a valid signature, and it
+  does not lock anyone out of the other ways to sign in.
+- For up to a minute after the server sees its first key, it answers `503` with `busy`. Try again.
+
+The answer holds a sign-in that works once, for two minutes at most. The tab opens
+`https://seira.example.com/pair#signin=<credential>`. The page names the owner and waits for **Continue**. The browser
+then has a session with admin rights, which you can end in the list of paired devices.
+
+**Bots outside a box.** A bot that does not run in a [box](bot-box.md) runs as the same user as the server
+and can read the key. A copied key gives admin rights from anywhere, also after the bot is gone. So the hand-off is on by
+itself only while every bot runs in a box (`SEIRA_BOT_BOX=1`) and the box passed its check. In all other cases it is
+refused until the owner accepts the risk. If a bot could run outside a box while a key was there, that key does not work
+again when every bot is back in a box: use a new key. This also holds for a key in a file that Seira ignored.
+
+A box has limits here. A bot in a box can change files in the home folder of the server's user, for example `~/.bashrc`,
+and what it writes there can run outside the box later. Run Seira as a user of its own that nobody signs in to.
+
+| A valid request gets `403` with | It means |
+|---|---|
+| `off` | An admin turned the hand-off off. |
+| `bots_outside_box` | A bot can run outside a box, and the owner has not accepted the risk. |
+| `new_key_needed` | A bot could run outside a box while this key was there. |
+| `box_not_checked` | The server has just started and the box is not checked yet. Try again in a minute. |
+| `wrong_address`, `wrong_owner` | The request came to another address, or names another account. |
+
+`GET /api/owner-handoff` tells a signed-in admin the state. `POST /api/owner-handoff` with `{"on":false}` turns it off
+and closes the open sign-ins. `{"on":true}` turns it on, and `{"on":true,"acceptBotsOutsideBox":true}` also accepts the
+risk. Only the owner in the record can turn it on, from a signed-in session. A paired device without an email counts as
+the owner's when the sign-in list names nobody else as an admin. A local request without a session is refused, but a
+program on the server's machine can pair itself first, and so can a bot outside a box. To stop that, set
+`SEIRA_LOOPBACK_TRUST=service`. The choice is kept in `owner-handoff.json`. Admin activity records each change.
+
+A Seira backup and the copy that an update makes hold neither file, and a restore or a rollback leaves the ones on the
+server as they are. A disk snapshot, or a copy of the data folder that you made yourself, can bring an old key back: after
+you restore one, replace the key, end all sessions and check the owner in the file. The same goes for the update
+[by hand](deploy-vps.md#paths-a-and-c-npm-with-the-service-above-one-command-with-a-way-back). If you use the npm update service, install its runner again before you place a
+key: a runner from an earlier version still copies the key and puts it back.
+
 ### Loopback trust: owner or service
 
 Every bot's shell runs on the server as the same user, so every bot is a

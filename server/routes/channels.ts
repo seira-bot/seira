@@ -31,6 +31,7 @@ import { parseConversationTurnTimeout } from "../room-turn-timeout.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, StopReceipts, type SendSequencer } from "../send-idempotency.ts";
 import { threadRootFor } from "../thread-membership.ts";
+import { receiptLine, savedWithoutTurn } from "../unstarted-send.ts";
 import { assertTrashCleanupComplete } from "../thread-trash.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { assertWithinBudget } from "../spend.ts";
@@ -59,7 +60,7 @@ export interface ChannelRouteDeps {
   store: Pick<Store,
     | "group" | "groupTaskByThread" | "bot" | "switchGroupTask" | "patchGroupTask" | "patchGroup" | "markGroupThreadUnread" | "messagesFor" | "groupTasks" | "deleteGroupTasks" | "deleteGroup"
     | "createGroupTask" | "forkGroupTask" | "appendMessage" | "trashGroupTasks">;
-  coordinator: Pick<Coordinator, "cancelRoom" | "cancelDirect">;
+  coordinator: Pick<Coordinator, "cancelRoom" | "cancelDirect" | "inThread">;
   cfg: Pick<AppConfig, "budgets">;
   /** What people's lines are called in this conversation (replies.ts PersonName). */
   userName(threadId: string): PersonName;
@@ -107,7 +108,7 @@ export interface ChannelRouteDeps {
     sendId: string | undefined,
     channelMode: "chat" | "goal",
     queueId: undefined,
-    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; threadRootId?: string; alsoInRoom?: boolean; mentions?: string[]; pointed?: RoomPick },
+    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; threadRootId?: string; alsoInRoom?: boolean; mentions?: string[]; pointed?: RoomPick; savedMessage?: Message },
   ): Message;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   cancelGroupTurnOperations(groupId: string, threadId: string): void;
@@ -466,6 +467,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         sendId ? `group:${group.id}:${threadId}:${sendId}` : undefined,
         sendFingerprint(text, replyTo?.id, channelMode, threadRootId, alsoInRoom),
         async () => {
+          let saved: Message | undefined;
           if (sendId) {
             if (cancelledChatFollowup("channel", group.id, threadId, sendId)) {
               throw new PublicError("this queued sendId was cancelled; send a new message to try again", 409);
@@ -474,8 +476,11 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             if (accepted.kind === "conflict") {
               throw new PublicError("sendId already belongs to another message", 409);
             }
-            if (accepted.kind === "match") {
-              return { ok: true as const, threadId, message: accepted.message };
+            if (accepted.kind === "match" && savedWithoutTurn({ message: accepted.message, messages: store.messagesFor(threadId),
+              work: deps.coordinator.inThread(threadId, { since: accepted.message.at }), starting: groupThreadIsWorking(group.id, threadId), sender: messageSender(auth), via })) {
+              saved = accepted.message;
+            } else if (accepted.kind === "match") {
+              return { ok: true as const, threadId, message: receiptLine(accepted.message) };
             }
             const queued = queuedChannelMessage(group.id, threadId, sendId);
             if (queued) {
@@ -511,7 +516,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             ? sameNameRefusalForBots(text, members, mentions, current.name, "sent")
             : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
           if (sameName) throw new PublicError(sameName, 409);
-          if (channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
+          if (!saved && channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
           const threadWorking = groupThreadIsWorking(current.id, threadId);
           const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
           if (decision.action === "queue") {
@@ -528,8 +533,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             });
             return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
           }
-          const message = startGroupTurn(current.id, text, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions, threadRootId, alsoInRoom, ...(pick ? { pointed: pick } : {}) });
-          return { ok: true as const, threadId, message };
+          const message = startGroupTurn(current.id, text, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions, threadRootId, alsoInRoom, ...(pick ? { pointed: pick } : {}), ...(saved ? { savedMessage: saved } : {}) });
+          return { ok: true as const, threadId, message: receiptLine(message) };
         },
       );
       return json(res, 202, receipt);

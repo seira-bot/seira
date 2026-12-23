@@ -44,7 +44,9 @@ JOURNAL="$STATE/journal"
 BLOCKED="$STATE/blocked"
 IDLE="$STATE/idle"
 # Big folders of the data that no version changes on an update: kept out of the copy, and left alone by a rollback.
-SKIP="task-workspaces workspaces browser native tools app"
+# SECURITY: neither are the key of the owner hand-off and the choices about it (server/owner-handoff.ts): an old key, or
+# a hand-off that was turned off since, must not come back.
+SKIP="task-workspaces workspaces browser native tools app owner-handoff-key.json owner-handoff.json"
 SAFE_DIR='^/[A-Za-z0-9/._-]{1,200}$'
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+$'
 
@@ -432,7 +434,8 @@ restore_data() { # file
   as_user mkdir -m 0700 -- "$aside" || return 1
   # shellcheck disable=SC2046
   as_user find "$DATA" -mindepth 1 -maxdepth 1 ! -name .seira-update-replaced ! -name clone-move.json $(for name in $SKIP; do printf '! -name %s ' "$name"; done) -exec mv -t "$aside" -- {} + || return 1
-  if ! gzip -dc "$1" | as_user tar -C "$DATA" ${record:+"$record"} -xf -; then return 1; fi
+  # SECURITY: a copy that an older runner made can hold the hand-off's files.
+  if ! gzip -dc "$1" | as_user tar -C "$DATA" ${record:+"$record"} --exclude=./owner-handoff-key.json --exclude=./owner-handoff.json -xf -; then return 1; fi
   as_user rm -rf -- "$aside"
 }
 # Keeps the KEEP newest copies. A run the server asked for never removes a copy from a person's run.

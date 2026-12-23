@@ -24,7 +24,7 @@ export const CLOUD_HEALTH_PATH = "/api/cloud/health";
 export const CLOUD_PAIRING_DEFAULT_TTL_S = 300;
 export const CLOUD_PAIRING_MAX_TTL_S = 600;
 /** A browser sign-in's owner: printable ASCII with no space, `<` or `>`, and exactly one `@`. */
-const OWNER_EMAIL = /^[!-;=?A-~]{1,64}@[!-;=?A-~]{1,189}$/;
+export const OWNER_EMAIL = /^[!-;=?A-~]{1,64}@[!-;=?A-~]{1,189}$/;
 /** A browser sign-in is redeemed the moment its tab loads. */
 export const CLOUD_BROWSER_SIGN_IN_MAX_TTL_S = 120;
 /** How far a signed request's timestamp may be from this machine's clock. */
@@ -455,6 +455,14 @@ export interface CloudPairingResult {
   body: Record<string, unknown>;
 }
 
+/** The label and lifetime that a signed request may give its sign-in window. */
+export function signInWindowFields({ label, ttlSeconds }: { label?: unknown; ttlSeconds?: unknown }): { ok: true; label?: string; ttlSeconds?: number } | { ok: false; error: "invalid_label" | "invalid_ttl" } {
+  // oxlint-disable-next-line no-control-regex
+  if (label !== undefined && (typeof label !== "string" || label.length > 80 || /[\x00-\x1f\x7f]/.test(label))) return { ok: false, error: "invalid_label" };
+  if (ttlSeconds !== undefined && (!Number.isSafeInteger(ttlSeconds) || (ttlSeconds as number) < 1)) return { ok: false, error: "invalid_ttl" };
+  return { ok: true, ...(label?.trim() ? { label: label.trim() } : {}), ...(ttlSeconds === undefined ? {} : { ttlSeconds: ttlSeconds as number }) };
+}
+
 type PairingSessions = Pick<SessionRegistry, "openPairing" | "revokeMember" | "attemptAllowed" | "noteFailure" | "clearFailures">;
 
 export function createCloudPairing(options: {
@@ -489,9 +497,8 @@ export function createCloudPairing(options: {
       if (claim && !claim.ok) return { status: 400, body: { error: claim.error } };
       const member = claim?.ok ? claim.member : null;
       const invitedBy = member ? teamMemberEmail((parsed as { member?: { invitedBy?: unknown } }).member?.invitedBy) : null;
-      // oxlint-disable-next-line no-control-regex
-      if (label !== undefined && (typeof label !== "string" || label.length > 80 || /[\x00-\x1f\x7f]/.test(label))) return { status: 400, body: { error: "invalid_label" } };
-      if (ttlSeconds !== undefined && (!Number.isSafeInteger(ttlSeconds) || (ttlSeconds as number) < 1)) return { status: 400, body: { error: "invalid_ttl" } };
+      const fields = signInWindowFields({ label, ttlSeconds });
+      if (!fields.ok) return { status: 400, body: { error: fields.error } };
       if (purpose !== undefined && purpose !== "browser") return { status: 400, body: { error: "invalid_purpose" } };
       const browser = purpose === "browser";
       // The sign-in page shows this owner before the person continues: one printable-ASCII address, no `<` or `>`.
@@ -499,14 +506,14 @@ export function createCloudPairing(options: {
         return { status: 400, body: { error: "invalid_owner" } };
       }
       if (browser && member?.role === "member" && options.memberBrowserOff?.()) return { status: 403, body: { error: "remote_access_off" } };
-      const ttl = Math.min((ttlSeconds as number | undefined) ?? CLOUD_PAIRING_DEFAULT_TTL_S, browser ? CLOUD_BROWSER_SIGN_IN_MAX_TTL_S : CLOUD_PAIRING_MAX_TTL_S);
+      const ttl = Math.min(fields.ttlSeconds ?? CLOUD_PAIRING_DEFAULT_TTL_S, browser ? CLOUD_BROWSER_SIGN_IN_MAX_TTL_S : CLOUD_PAIRING_MAX_TTL_S);
       if (member) sessions.revokeMember(member.email, member.role);
       if (member && invitedBy && invitedBy !== member.email) {
         try { options.invited?.(member.email, invitedBy); } catch { /* the welcome names nobody; the pairing goes on */ }
       }
       const opened = sessions.openPairing({
         scopes: member ? teamRoleScopes(member.role) : ["admin", "client"],
-        label: typeof label === "string" && label.trim() ? label.trim() : "Seira Cloud",
+        label: fields.label ?? "Seira Cloud",
         ttlMs: ttl * 1000,
         browser,
         ...(browser ? { owner: owner as string } : {}),

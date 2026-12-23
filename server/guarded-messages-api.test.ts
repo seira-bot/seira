@@ -193,7 +193,7 @@ describe("guarded external messages through an isolated runtime", () => {
     expect((await api("GET", "/api/health")).body.capabilities.guardedRequests).toBe(1);
     const bot = await newBot(), input = payload(bot, "EXACT_REQUEST_TO_STOP");
     const accepted = await guarded(bot, input);
-    expect(accepted.status).toBe(202);
+    expect(accepted.status).toBe(202); expect(accepted.body.message).not.toHaveProperty("turnOwed");
     await launched(bot.activeTaskId);
     await initialOutputProcessed(bot.activeTaskId);
     const route = `/api/bots/${bot.id}/requests/${input.sendId}`;
