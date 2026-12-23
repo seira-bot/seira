@@ -9,8 +9,8 @@ use std::time::Duration;
 use seira_wa::event::{Event, HistoryBatch, Message, Newsletter, PollVote, Reaction, Source};
 use seira_wa::media::{FileKind, Lock, RemoteFile};
 use seira_wa::normalize::{
-    Account, Arrived, History, SealedVote, Unreadable, connection, group, incoming_call, message,
-    missed_call, newsletter, post, receipts, unavailable_notice,
+    Account, Arrived, Expected, History, SealedVote, Unreadable, connection, expected, group,
+    incoming_call, message, missed_call, newsletter, not_found, post, receipts, unavailable_notice,
 };
 use seira_wa::stdio::MAX_FRAME_BYTES;
 use serde_json::{Value, json};
@@ -25,13 +25,15 @@ use whatsapp_rust::types::events::{
     Event as ClientEvent, InboundMessage, LazyHistorySync, LoggedOut, Receipt, TempBanReason,
     TemporaryBan, UnavailableType, UndecryptableMessage,
 };
-use whatsapp_rust::types::message::{EditAttribute, MessageInfo, MsgMetaInfo};
+use whatsapp_rust::types::message::{EditAttribute, MessageCategory, MessageInfo, MsgMetaInfo, PollType, StanzaMessageType};
 use whatsapp_rust::types::presence::ReceiptType;
 use whatsapp_rust::wacore::iq::groups::{GroupEphemeralSettings, ParticipantType};
 use whatsapp_rust::wacore::net::DisconnectReason;
 use whatsapp_rust::wacore::poll::{compute_option_hash, encrypt_poll_vote_with_secret};
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::waproto::whatsapp::message::HistorySyncType;
+use whatsapp_rust::waproto::whatsapp::message::peer_data_operation_request_response_message::PeerDataOperationResult;
+use whatsapp_rust::waproto::whatsapp::message::peer_data_operation_request_response_message::peer_data_operation_result::PlaceholderMessageResendResponse;
 use whatsapp_rust::waproto::whatsapp::message::protocol_message::Type;
 use whatsapp_rust::waproto::whatsapp::web_message_info::StubType;
 use whatsapp_rust::{Jid, Timestamp};
@@ -593,6 +595,82 @@ fn a_notice_replaces_a_message_that_a_linked_device_never_gets() {
     }
     // The phone can still send this one.
     assert_eq!(notice(info(ANN, ANN), true, UnavailableType::Unknown), None);
+}
+
+#[test]
+fn a_message_that_could_not_be_read_is_expected_only_while_somebody_sends_it() {
+    let expected = |info: MessageInfo, unavailable, kind, mode, now| {
+        let notice = UndecryptableMessage::builder()
+            .info(Arc::new(info))
+            .is_unavailable(unavailable)
+            .unavailable_type(kind)
+            .decrypt_fail_mode(mode)
+            .build();
+        expected(&notice, Timestamp::from_secs(now).unwrap())
+    };
+    let (show, unknown) = (DecryptFailMode::Show, UnavailableType::Unknown);
+    let last = AT + 14 * 24 * 60 * 60;
+    for (unavailable, now, result) in [
+        (true, last, Expected::Message),
+        (true, last + 1, Expected::Nothing),
+        // The client asks the sender for it, whatever its age.
+        (false, last + 1, Expected::Message),
+    ] {
+        let found = expected(info(TEAM, ANN), unavailable, unknown, show, now);
+        assert_eq!(found, Some(result));
+    }
+    let once = expected(info(ANN, ANN), true, UnavailableType::ViewOnce, show, AT);
+    assert_eq!(once, Some(Expected::Nothing));
+
+    let hidden = expected(info(ANN, ANN), false, unknown, DecryptFailMode::Hide, AT);
+    assert_eq!(hidden, None);
+    let changed = |change: fn(&mut MessageInfo)| {
+        let mut info = info(ANN, ANN);
+        change(&mut info);
+        info
+    };
+    let others = [
+        changed(|info| info.r#type = Some(StanzaMessageType::Reaction)),
+        changed(|info| info.edit = EditAttribute::SenderRevoke),
+        changed(|info| info.category = MessageCategory::Peer),
+        changed(|info| {
+            let meta = info.meta_info.get_or_insert_default();
+            meta.poll_type = Some(PollType::Vote);
+        }),
+    ];
+    for info in statuses().into_iter().chain(others) {
+        assert_eq!(expected(info, true, unknown, show, last + 1), None);
+    }
+}
+
+#[test]
+fn only_the_phone_can_say_that_it_does_not_have_a_message() {
+    let answer = |message: Option<wa::Message>| {
+        let mut found = wa::WebMessageInfo::default();
+        found.key = key("OLD1", Some(false), None).into();
+        found.message = message.into();
+        let mut resend = PlaceholderMessageResendResponse::default();
+        resend.web_message_info_bytes = Some(found.encode_to_vec());
+        let mut result = PeerDataOperationResult::default();
+        result.placeholder_message_resend_response = Some(resend).into();
+        let mut response = wa::message::PeerDataOperationRequestResponseMessage::default();
+        response.peer_data_operation_result = vec![result];
+        content(|message| {
+            let mut protocol = wa::message::ProtocolMessage::default();
+            protocol.peer_data_operation_request_response_message = Some(response).into();
+            message.protocol_message = Some(protocol).into();
+        })
+    };
+    let from = |from_me, sender: &str, message| {
+        let mut info = info(ANN, sender);
+        info.source.is_from_me = from_me;
+        not_found(&arrived(info, message))
+    };
+    assert_eq!(from(true, ME, answer(None)), ["OLD1"]);
+    assert!(from(true, ME, answer(Some(words("hi")))).is_empty());
+    assert!(from(true, ME, words("hi")).is_empty());
+    assert!(from(false, ANN, answer(None)).is_empty());
+    assert!(from(true, "10000000001:2@s.whatsapp.net", answer(None)).is_empty());
 }
 
 #[test]

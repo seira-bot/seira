@@ -1053,6 +1053,10 @@ fn now() -> u64 {
 
 /// A stanza that says that this device does not get the message.
 fn withheld(id: &str, kind: Option<&'static str>) -> Node {
+    withheld_at(id, kind, now())
+}
+
+fn withheld_at(id: &str, kind: Option<&'static str>, at: u64) -> Node {
     let mut unavailable = NodeBuilder::new("unavailable");
     if let Some(kind) = kind {
         unavailable = unavailable.attr("type", kind);
@@ -1060,14 +1064,14 @@ fn withheld(id: &str, kind: Option<&'static str>) -> Node {
     NodeBuilder::new("message")
         .attr("from", ANN)
         .attr("id", id)
-        .attr("t", now().to_string())
+        .attr("t", at.to_string())
         .attr("type", "text")
         .children([unavailable.build()])
         .build()
 }
 
-/// The phone sends a message of Ann again.
-fn copy(request: &str, id: &str, message: wa::Message) -> wa::Message {
+/// The phone answers the request for a message of Ann. Without the `message` it cannot read it either.
+fn copy(request: &str, id: &str, message: Option<wa::Message>) -> wa::Message {
     use wa::message::peer_data_operation_request_response_message::PeerDataOperationResult;
     use wa::message::peer_data_operation_request_response_message::peer_data_operation_result::PlaceholderMessageResendResponse;
     let mut key = key(id);
@@ -1075,7 +1079,7 @@ fn copy(request: &str, id: &str, message: wa::Message) -> wa::Message {
     key.remote_jid = Some(ANN.into());
     let mut found = wa::WebMessageInfo::default();
     found.key = key.into();
-    found.message = Some(message).into();
+    found.message = message.into();
     found.message_timestamp = Some(now());
     let mut resend = PlaceholderMessageResendResponse::default();
     resend.web_message_info_bytes = Some(found.encode_to_vec());
@@ -1095,6 +1099,23 @@ fn copy(request: &str, id: &str, message: wa::Message) -> wa::Message {
 const PHONE: &str = "10000000000@s.whatsapp.net";
 const COPIED: &str = "the roses need water";
 
+/// WhatsApp withholds a message of Ann, and the phone answers the request for it.
+async fn answer_of_the_phone(rig: &Rig, phone: &Person, id: &str, message: Option<wa::Message>) {
+    let before = rig.sent("message").len();
+    rig.server.deliver(withheld(id, None));
+    let asked = async {
+        loop {
+            if let Some(question) = rig.sent("message").get(before) {
+                return attribute(question, "id").unwrap();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let request = timeout(PATIENCE, asked).await.expect("did not ask");
+    let copy = copy(&request, id, message);
+    rig.server.write(phone, &format!("{id}-COPY"), &copy).await;
+}
+
 /// The two kinds of messages that the client confirms before the server has them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Unrepeated {
@@ -1108,20 +1129,7 @@ impl Unrepeated {
             rig.server.deliver(withheld(id, Some("view_once")));
             return;
         }
-        let before = rig.sent("message").len();
-        rig.server.deliver(withheld(id, None));
-        // The client asks the phone for it.
-        let asked = async {
-            loop {
-                if let Some(question) = rig.sent("message").get(before) {
-                    return attribute(question, "id").unwrap();
-                }
-                sleep(Duration::from_millis(20)).await;
-            }
-        };
-        let request = timeout(PATIENCE, asked).await.expect("did not ask");
-        let copy = copy(&request, id, words(COPIED));
-        rig.server.write(phone, &format!("{id}-COPY"), &copy).await;
+        answer_of_the_phone(rig, phone, id, Some(words(COPIED))).await;
     }
 
     fn check(self, event: &Value, id: &str) {
@@ -1136,13 +1144,17 @@ impl Unrepeated {
     }
 }
 
-async fn released(rig: &Rig) {
-    let released = async {
-        while rig.rows("seira_kept") > 0 {
+async fn emptied(rig: &Rig, table: &str) {
+    let emptied = async {
+        while rig.rows(table) > 0 {
             sleep(Duration::from_millis(20)).await;
         }
     };
-    timeout(PATIENCE, released).await.expect("still kept");
+    timeout(PATIENCE, emptied).await.expect("not empty");
+}
+
+async fn released(rig: &Rig) {
+    emptied(rig, "seira_kept").await;
 }
 
 /// It needs a runtime with one thread, for `skip`.
@@ -1225,8 +1237,13 @@ async fn what_whatsapp_does_not_repeat_is_written_down_before_its_confirmation()
     helper.shutdown().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_kept_message_is_given_up_only_after_its_tries_and_a_day() {
+fn id_and_kind(event: &Value) -> [&str; 2] {
+    let message = &event["message"];
+    ["id", "kind"].map(|part| message[part].as_str().unwrap())
+}
+
+#[tokio::test]
+async fn a_notice_that_the_server_never_takes_comes_again_but_ends_no_connection() {
     let rig = Rig::linked().await;
     let mut helper = Helper::start(&rig).await;
     helper.status("connected").await;
@@ -1239,34 +1256,35 @@ async fn a_kept_message_is_given_up_only_after_its_tries_and_a_day() {
     sleep(SOON).await;
     helper.shutdown().await;
     assert_eq!(rig.rows("seira_kept"), 2);
-    let mut store = rig.store();
-    store
-        .batch_execute(
-            "UPDATE seira_kept SET tries = 9, kept_at = 0 WHERE place = 1;
-             UPDATE seira_kept SET tries = 9 WHERE place = 2",
-        )
-        .unwrap();
-    drop(store);
+    let make_overdue = "UPDATE seira_kept SET tries = 10, kept_at = 0 WHERE place = 1";
+    rig.store().batch_execute(make_overdue).unwrap();
 
     // The process ends while the server has the first one, so the second one keeps its tries.
     let mut helper = Helper::start(&rig).await;
     let first = helper.event("msg").await;
     assert_eq!(first["message"]["id"], "U1");
     helper.shutdown().await;
-    assert_eq!(rig.rows("seira_kept WHERE tries = 10"), 1);
-    assert_eq!(rig.rows("seira_kept WHERE tries = 9"), 1);
+    assert_eq!(rig.rows("seira_kept WHERE tries = 11"), 1);
+    assert_eq!(rig.rows("seira_kept WHERE tries = 1"), 1);
 
     let mut helper = Helper::start(&rig).await;
-    let second = helper.event("msg").await;
-    assert_eq!(second["message"]["id"], "U2");
-    assert_eq!(rig.rows("seira_kept"), 1);
-    helper.shutdown().await;
-
-    // It has had all its tries too, but not a whole day.
-    let mut helper = Helper::start(&rig).await;
+    let first = helper.event("msg").await;
+    helper.answer(&first, "failed");
     let second = helper.event("msg").await;
     assert_eq!(second["message"]["id"], "U2");
     helper.answer(&second, "stored");
+    sleep(SOON).await;
+    let before = rig.server.connections();
+    skip(Duration::from_secs(60)).await;
+    sleep(SOON).await;
+    assert_eq!(rig.server.connections(), before);
+    assert_eq!(rig.rows("seira_kept"), 1);
+    helper.shutdown().await;
+
+    let mut helper = Helper::start(&rig).await;
+    let first = helper.event("msg").await;
+    assert_eq!(first["message"]["id"], "U1");
+    helper.answer(&first, "stored");
     released(&rig).await;
 
     // A logout leaves nothing behind.
@@ -1276,6 +1294,185 @@ async fn a_kept_message_is_given_up_only_after_its_tries_and_a_day() {
     let logout = helper.run(json!({ "type": "logout" })).await;
     assert_eq!(logout["ok"], true, "{logout}");
     assert_eq!(rig.rows("seira_kept"), 0);
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notice_replaces_a_message_that_the_server_never_takes() {
+    let rig = Rig::linked().await;
+    rig.server.person(ANN).await;
+    let phone = rig.server.person(PHONE).await;
+    rig.server.person("100000000000001@lid").await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    Unrepeated::Copy.arrive(&rig, &phone, "U1").await;
+    let message = helper.event("msg").await;
+    helper.answer(&message, "failed");
+    sleep(SOON).await;
+    helper.shutdown().await;
+    let make_overdue = "UPDATE seira_kept SET tries = 10, kept_at = 0";
+    rig.store().batch_execute(make_overdue).unwrap();
+
+    let mut helper = Helper::start(&rig).await;
+    // The server may take it this time.
+    let message = helper.event("msg").await;
+    assert_eq!(id_and_kind(&message), ["U1", "text"]);
+    helper.answer(&message, "failed");
+    let notice = helper.event("msg").await;
+    assert_eq!(id_and_kind(&notice), ["U1", "unsupported"]);
+    helper.answer(&notice, "stored");
+    released(&rig).await;
+    helper.shutdown().await;
+}
+
+const TWO_WEEKS: u64 = 14 * 24 * 60 * 60;
+const WAIT: Duration = Duration::from_secs(2 * 60);
+
+/// The ways in which a message never reaches this device.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lost {
+    /// The client does not ask the phone for it.
+    TooOld,
+    /// The phone does not have it either.
+    NotFound,
+    /// The client asked the sender as often as it can, and the phone does not answer.
+    Unreadable,
+}
+
+impl Lost {
+    async fn arrive(self, rig: &Rig, ann: &Person, phone: &Person) {
+        match self {
+            Self::TooOld => {
+                let old = withheld_at("L1", None, now() - TWO_WEEKS - 60);
+                rig.server.deliver(old);
+                rig.confirmed("L1").await;
+                assert!(rig.sent("message").is_empty());
+            }
+            Self::NotFound => answer_of_the_phone(rig, phone, "L1", None).await,
+            Self::Unreadable => {
+                for count in 0..7 {
+                    rig.server.write_damaged(ann, "L1", now(), count).await;
+                    rig.confirmed("L1").await;
+                }
+                let is_retry = |node: &&Node| attribute(node, "type").as_deref() == Some("retry");
+                assert_eq!(rig.sent("receipt").iter().filter(is_retry).count(), 5);
+                assert_eq!(rig.sent("message").len(), 1, "the phone was asked once");
+            }
+        }
+    }
+}
+
+/// It needs a runtime with one thread, for `skip`.
+async fn a_lost_message_has_a_notice(lost: Lost) {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let phone = rig.server.person(PHONE).await;
+    rig.server.person("100000000000001@lid").await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    lost.arrive(&rig, &ann, &phone).await;
+    if lost == Lost::Unreadable {
+        sleep(SOON).await;
+        assert!(helper.events.try_recv().is_err(), "too early");
+        skip(WAIT).await;
+    }
+    let first = helper.event("msg").await;
+    assert_eq!(id_and_kind(&first), ["L1", "unsupported"]);
+    assert_eq!(first["message"]["chat"], ANN);
+    assert_eq!(first["message"]["sender"], ANN);
+    helper.answer(&first, "failed");
+    sleep(SOON).await;
+
+    skip(Duration::from_secs(30)).await;
+    let second = helper.event("msg").await;
+    assert_eq!(second["message"], first["message"]);
+    // The process ends before the answer.
+    helper.shutdown().await;
+    let mut helper = Helper::start(&rig).await;
+    let third = helper.event("msg").await;
+    assert_eq!(third["message"], first["message"]);
+    helper.answer(&third, "stored");
+    released(&rig).await;
+    assert_eq!(rig.rows("seira_awaited"), 0);
+
+    // The names are the same, so the server puts it in the place of the notice.
+    rig.server.write(&ann, "L1", &words(COPIED)).await;
+    let late = helper.event("msg").await;
+    assert_eq!(late["message"]["text"], COPIED);
+    for name in ["id", "chat", "sender", "from_me"] {
+        assert_eq!(late["message"][name], first["message"][name], "{name}");
+    }
+    helper.answer(&late, "stored");
+    rig.confirmed("L1").await;
+    skip(2 * WAIT).await;
+    sleep(SOON).await;
+    while let Ok(event) = helper.events.try_recv() {
+        assert_ne!(event["type"], "msg", "{event}");
+    }
+    helper.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_message_that_is_too_old_to_ask_for_has_a_notice() {
+    a_lost_message_has_a_notice(Lost::TooOld).await;
+}
+
+#[tokio::test]
+async fn a_message_that_the_phone_does_not_have_has_a_notice() {
+    a_lost_message_has_a_notice(Lost::NotFound).await;
+}
+
+#[tokio::test]
+async fn a_message_that_stays_unreadable_has_a_notice() {
+    a_lost_message_has_a_notice(Lost::Unreadable).await;
+}
+
+#[tokio::test]
+async fn a_message_that_comes_in_time_has_no_notice() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    rig.server.person(PHONE).await;
+    rig.server.person("100000000000001@lid").await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    rig.server.write_damaged(&ann, "L1", now(), 0).await;
+    rig.confirmed("L1").await;
+    assert_eq!(rig.rows("seira_awaited"), 1);
+    rig.server.write(&ann, "L1", &words(COPIED)).await;
+    let message = helper.event("msg").await;
+    assert_eq!(id_and_kind(&message), ["L1", "text"]);
+    helper.answer(&message, "stored");
+    emptied(&rig, "seira_awaited").await;
+    skip(WAIT).await;
+    sleep(SOON).await;
+    assert!(helper.events.try_recv().is_err());
+    assert_eq!(rig.rows("seira_kept"), 0);
+    helper.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_wait_for_the_phone_goes_on_after_a_restart() {
+    let rig = Rig::linked().await;
+    rig.server.person(PHONE).await;
+    rig.server.person("100000000000001@lid").await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    // The phone is asked and never answers.
+    rig.server.deliver(withheld("L1", None));
+    rig.confirmed("L1").await;
+    helper.shutdown().await;
+    assert_eq!(rig.rows("seira_awaited"), 1);
+    assert_eq!(rig.rows("seira_kept"), 0);
+
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    sleep(SOON).await;
+    assert!(helper.events.try_recv().is_err());
+    skip(WAIT).await;
+    let notice = helper.event("msg").await;
+    assert_eq!(id_and_kind(&notice), ["L1", "unsupported"]);
+    helper.answer(&notice, "stored");
+    released(&rig).await;
     helper.shutdown().await;
 }
 
@@ -1311,14 +1508,29 @@ async fn a_message_that_cannot_be_kept_still_goes_to_the_server_once() {
     let mut helper = Helper::start(&rig).await;
     helper.status("connected").await;
     sleep(SOON).await;
+    let old = now() - TWO_WEEKS - 60;
+    for (id, kind, at) in [("U1", Some("view_once"), now()), ("U2", None, old)] {
+        let mut store = rig.store();
+        store.batch_execute("BEGIN IMMEDIATE").unwrap();
+        rig.server.deliver(withheld_at(id, kind, at));
+        rig.confirmed(id).await;
+        store.batch_execute("ROLLBACK").unwrap();
+        let message = helper.event("msg").await;
+        assert_eq!(id_and_kind(&message), [id, "unsupported"]);
+        assert_eq!(rig.rows("seira_kept"), 0);
+        helper.answer(&message, "stored");
+    }
+    // A notice that cannot wait comes at once.
     let mut store = rig.store();
-    store.batch_execute("BEGIN IMMEDIATE").unwrap();
-    rig.server.deliver(withheld("U1", Some("view_once")));
-    rig.confirmed("U1").await;
-    store.batch_execute("ROLLBACK").unwrap();
+    store
+        .batch_execute(
+            "CREATE TRIGGER full BEFORE INSERT ON seira_awaited
+             BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        .unwrap();
+    rig.server.deliver(withheld("U3", None));
     let message = helper.event("msg").await;
-    assert_eq!(message["message"]["id"], "U1");
-    assert_eq!(rig.rows("seira_kept"), 0);
+    assert_eq!(id_and_kind(&message), ["U3", "unsupported"]);
     helper.answer(&message, "stored");
     helper.shutdown().await;
 }

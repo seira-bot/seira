@@ -12,7 +12,7 @@ use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{Jid, Timestamp};
 
-use crate::normalize;
+use crate::normalize::{self, Expected};
 
 pub enum Kept {
     /// A message that the phone sent again.
@@ -43,7 +43,7 @@ const END: u8 = b'\n';
 
 /// What this process must keep of an event, because the client confirms it to WhatsApp without the hook.
 /// `None` when the event has something else, or something that [`Kept::read`] would not give back.
-pub fn unrepeated(event: &ClientEvent) -> Option<Vec<Vec<u8>>> {
+pub fn unrepeated(event: &ClientEvent, now: Timestamp) -> Option<Vec<Vec<u8>>> {
     let messages: Vec<Vec<u8>> = match event {
         ClientEvent::Messages(batch) => batch
             .iter()
@@ -54,14 +54,20 @@ pub fn unrepeated(event: &ClientEvent) -> Option<Vec<Vec<u8>>> {
             .filter(|arrived| !normalize::is_status(&arrived.info))
             .map(message)
             .collect::<Option<_>>()?,
-        ClientEvent::UndecryptableMessage(notice) => {
-            normalize::unavailable_notice(notice)?;
-            vec![envelope(&notice.info, None, None)?]
+        ClientEvent::UndecryptableMessage(notice)
+            if normalize::expected(notice, now) == Some(Expected::Nothing) =>
+        {
+            vec![notice_of(&notice.info)?]
         }
         _ => return None,
     };
     let readable = messages.iter().all(|message| Kept::read(message).is_some());
     readable.then_some(messages)
+}
+
+/// What [`Kept::read`] turns into [`Kept::Notice`].
+pub fn notice_of(info: &MessageInfo) -> Option<Vec<u8>> {
+    envelope(info, None, None)
 }
 
 fn message(arrived: &InboundMessage) -> Option<Vec<u8>> {
@@ -180,6 +186,10 @@ mod tests {
             .build()
     }
 
+    fn now() -> Timestamp {
+        Timestamp::from_millis(1_700_000_000_123).unwrap()
+    }
+
     fn event(messages: &[InboundMessage]) -> ClientEvent {
         let batch = MessageBatch::builder()
             .messages(Arc::from(messages))
@@ -208,7 +218,7 @@ mod tests {
         mine.source.is_from_me = true;
         for info in [info(ANN), info(TEAM), info(LIST), mine, deleted] {
             let first = arrived(info, words());
-            let kept = unrepeated(&event(std::slice::from_ref(&first))).unwrap();
+            let kept = unrepeated(&event(std::slice::from_ref(&first)), now()).unwrap();
             assert_eq!(kept.len(), 1);
             let Some(Kept::Message(second)) = Kept::read(&kept[0]) else {
                 panic!("not a message");
@@ -232,10 +242,10 @@ mod tests {
         status.is_status_stanza = true;
         let status = arrived(status, words());
         let message = arrived(info(ANN), words());
-        let kept = unrepeated(&event(&[status, message.clone()])).unwrap();
+        let kept = unrepeated(&event(&[status, message.clone()]), now()).unwrap();
         assert_eq!(kept.len(), 1);
         let post = arrived(info(NEWS), words());
-        assert!(unrepeated(&event(&[post, message])).is_none());
+        assert!(unrepeated(&event(&[post, message]), now()).is_none());
 
         let notice = |kind| {
             let notice = UndecryptableMessage::builder()
@@ -244,7 +254,7 @@ mod tests {
                 .unavailable_type(kind)
                 .decrypt_fail_mode(DecryptFailMode::Show)
                 .build();
-            unrepeated(&ClientEvent::UndecryptableMessage(notice))
+            unrepeated(&ClientEvent::UndecryptableMessage(notice), now())
         };
         let kept = notice(UnavailableType::ViewOnce).unwrap();
         let Some(Kept::Notice(read)) = Kept::read(&kept[0]) else {

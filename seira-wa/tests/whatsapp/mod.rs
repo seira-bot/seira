@@ -167,6 +167,29 @@ impl WhatsApp {
         self.deliver(stanza.build());
     }
 
+    /// Sends a message now that the client cannot decrypt. It is the try `count` of its sender.
+    pub async fn write_damaged(&self, from: &Person, id: &str, at: u64, count: u8) {
+        let registration = self.state().registration.clone().unwrap();
+        let device = DEVICE.parse().unwrap();
+        let message = wa::Message::default();
+        let good = from.encrypt(&device, &registration, &message).await;
+        let mut bytes = good.as_node_ref().content_bytes().unwrap().to_vec();
+        *bytes.last_mut().unwrap() ^= 1;
+        let mut damaged = NodeBuilder::new("enc")
+            .attr("type", attribute(&good, "type").unwrap())
+            .attr("v", "2")
+            .bytes(bytes);
+        if count > 0 {
+            damaged = damaged.attr("count", count.to_string());
+        }
+        let stanza = NodeBuilder::new("message")
+            .attr("from", from.jid.clone())
+            .attr("id", id)
+            .attr("t", at.to_string())
+            .attr("type", "text");
+        self.deliver(stanza.children([damaged.build()]).build());
+    }
+
     /// Like [`WhatsApp::write`], for a client that is not connected.
     pub async fn write_offline(&self, from: &Person, id: &str, message: &wa::Message) {
         let stanza = self.stanza(from, None, id, message).await;
