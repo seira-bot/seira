@@ -121,7 +121,9 @@ function accessIn(plan: BoxPlan, path: string): "write" | "read" | "own" | "none
  * which nothing that touches `apart` can be written: the person's folder, every workspace and the stored copies. */
 export function boxHoldsWriter(plan: BoxPlan, open: OpenWorkspace, apart: readonly string[]): boolean {
   const writes = open.folders.grants.filter((grant) => grant.write).map((grant) => grant.path);
-  return writes.length > 0 && writes.every((path) => accessIn(plan, path) === "write")
+  // A box binds through a link, which an earlier start of the same task may have left at one of its paths.
+  return writes.length > 0 && [open.cwd, ...writes].every((path) => realpathSyncOr(path) === path)
+    && writes.every((path) => accessIn(plan, path) === "write")
     && plan.mounts.every((mount) => {
       if (mount.kind !== "bind" || accessIn(plan, mount.target) !== "write") return true;
       const real = realpathSyncOr(mount.source);
@@ -166,19 +168,22 @@ function makeReadOnly(dir: string): void {
 
 const refusedToRead = (error: unknown) => ["EACCES", "EPERM", "ENAMETOOLONG"].includes((error as NodeJS.ErrnoException).code ?? "");
 
-/** Copies one ordinary file and returns its size, or null when it is not at `source` itself but behind a link.
+/** Copies one ordinary file and returns its size, or null when what was opened is not, or no longer, the file at `source`.
  * Security invariant: whoever can write in the folder may swap a file or a folder above it for a link or a pipe at any
  * moment. So the opened file is asked where it is, on Linux by the system, where a box can hold less than this server. */
-async function copyOrdinary(source: string, target: string, max: number): Promise<number | null> {
+export async function copyOrdinary(source: string, target: string, max: number): Promise<number | null> {
   const from = await openFile(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const stat = await from.stat();
-    const at = await realpath(process.platform === "linux" ? `/proc/self/fd/${from.fd}` : source);
-    if (!stat.isFile() || at !== source) return null;
+    const linux = process.platform === "linux";
+    const at = await realpath(linux ? `/proc/self/fd/${from.fd}` : source).catch((error: unknown) => { if (missing(error)) return null; throw error; });
+    // macOS and Windows can spell the same place in another case or Unicode form.
+    const same = at !== null && (linux ? at === source : at.normalize("NFC").toLowerCase() === source.normalize("NFC").toLowerCase());
+    if (!stat.isFile() || !same) return null;
     const to = await openFile(target, "wx", stat.mode & 0o100 ? 0o755 : 0o644);
     try {
       let size = 0;
-      const buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, stat.size + 1));
+      const buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, Math.max(64 * 1024, stat.size + 1)));
       for (;;) {
         const { bytesRead } = await from.read(buffer, 0, buffer.length, null);
         if (!bytesRead) return size;
@@ -299,37 +304,49 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
     let bytes = 0;
 
     async function copy(path: string): Promise<void> {
-      if (path.includes("\ufffd")) throw new WorkspaceRefusal("cannot_keep", "A file name is not valid text", [path]);
+      // Security: the names come from an index that anyone who can write in the repository may have made.
+      if (path.includes("\ufffd") || path.split("/").some((name) => ["", ".", "..", ".git"].includes(name.toLowerCase()))) throw new WorkspaceRefusal("cannot_keep", "A file name cannot be copied", [path]);
       if (inSecretFolder(path)) { leftOut.push({ path, reason: "secret" }); return; }
       if (behindLink(path)) return;
       const full = join(folder, path), copied = join(staging, path);
-      try {
-        const stat = lstatSync(full);
+      // An editor that saves by renaming can replace the file between two looks at it.
+      for (let tries = 0; tries < 5; tries++) {
+        let stat;
+        try { stat = lstatSync(full); } catch (error) {
+          if (missing(error)) return;
+          if (!refusedToRead(error)) throw error;
+          leftOut.push({ path, reason: "unreadable" });
+          return;
+        }
         if (stat.isDirectory()) {
           if (!folders.has(path)) leftOut.push({ path, reason: "nested_repository" });
           return;
         }
         if (!stat.isFile() && !stat.isSymbolicLink()) { leftOut.push({ path, reason: "special_file" }); return; }
+        if (bytes + stat.size > limits.bytes) throw tooLarge();
         mkdirSync(dirname(copied), { recursive: true, mode: 0o700 });
-        if (stat.isSymbolicLink()) {
-          const target = readlinkSync(full);
-          if (!linkStaysInside(path, target)) { leftOut.push({ path, reason: "link" }); return; }
-          symlinkSync(target, copied);
-        } else {
-          if (bytes + stat.size > limits.bytes) throw tooLarge();
-          const size = await copyOrdinary(full, copied, limits.bytes - bytes);
-          if (size === null) throw new WorkspaceRefusal("changed_while_copied", "Files changed while they were copied", [path]);
-          bytes += size;
-          if (bytes > limits.bytes) throw tooLarge();
+        try {
+          if (stat.isSymbolicLink()) {
+            const target = readlinkSync(full);
+            if (!linkStaysInside(path, target)) { leftOut.push({ path, reason: "link" }); return; }
+            symlinkSync(target, copied);
+          } else {
+            const size = await copyOrdinary(full, copied, limits.bytes - bytes);
+            if (size === null) continue;
+            bytes += size;
+            if (bytes > limits.bytes) throw tooLarge();
+          }
+          kept.push(path);
+          if (kept.length > limits.files) throw tooLarge();
+          return;
+        } catch (error) {
+          if (missing(error) || ["ELOOP", "EINVAL"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
+          if (!refusedToRead(error)) throw error;
+          leftOut.push({ path, reason: "unreadable" });
+          return;
         }
-        kept.push(path);
-        if (kept.length > limits.files) throw tooLarge();
-      } catch (error) {
-        if (missing(error)) return;
-        if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new WorkspaceRefusal("changed_while_copied", "Files changed while they were copied", [path]);
-        if (!refusedToRead(error)) throw error;
-        leftOut.push({ path, reason: "unreadable" });
       }
+      throw new WorkspaceRefusal("changed_while_copied", "Files changed while they were copied", [path]);
     }
 
     try {
@@ -460,7 +477,9 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
       const cwd = emptyWorkspace(groupId, task.id);
       try {
         await fill(groupId, cwd, state.base);
-        const writes = [...new Set(task.writes.map((write) => openScope(cwd, state, write)))];
+        const opened = [...new Set(task.writes.map((write) => openScope(cwd, state, write)))];
+        // One inside another needs no line of its own, which the writer could replace with a link.
+        const writes = opened.filter((path) => !opened.some((outer) => outer !== path && under(path, outer)));
         const grants = [...(writes.includes(cwd) ? [] : [{ path: cwd, write: false }]), ...writes.map((path) => ({ path, write: true }))];
         const open: OpenWorkspace = { cwd, folders: { limited: true, grants } };
         const view = box.view({ command: "", args: [], env: {}, cwd, folders: open.folders });
