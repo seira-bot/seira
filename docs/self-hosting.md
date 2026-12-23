@@ -1345,7 +1345,7 @@ and what it writes there can run outside the box later. Run Seira as a user of i
 
 **In Settings.** Once a key is here, an admin sees **Settings → Overview → Open from a dashboard**, in Advanced or Panel
 mode: for whom the key is, at which address, and whether it works now. The switch turns it on and off. **Turn on anyway**
-is there while a bot can run outside a box, and asks first. While it is off, **Sign them out** ends the browser sessions
+is there while a bot can run outside a box, and asks first. While it does not work, **Sign them out** ends the browser sessions
 that the dashboard opened, except the one you use.
 
 `GET /api/owner-handoff` tells a signed-in admin the state. `POST /api/owner-handoff` with `{"on":false}` turns it off

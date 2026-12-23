@@ -61,11 +61,8 @@ export function createOwnerHandoffRoutes({ handoff, ownHome, audit }: OwnerHando
     const email = handoff.ownerEmail();
     if (!email) return json(res, 409, { error: "This server has no hand-off key." });
     if (body.on && !isOwner(auth, email)) return json(res, 403, { error: "Only the owner can turn this on. Sign in to this server as the owner first." });
-    if (body.on && body.forKey !== undefined) {
-      const now = handoff.status();
-      if (!now.key || now.keyId !== body.forKey) return json(res, 409, { error: "The hand-off key changed in the meantime. Look at it again." });
-    }
-    const status = body.on ? handoff.turnOn({ acceptBotsOutsideBox: body.acceptBotsOutsideBox === true }) : handoff.turnOff();
+    const status = body.on ? handoff.turnOn({ acceptBotsOutsideBox: body.acceptBotsOutsideBox === true, ...(typeof body.forKey === "string" ? { forKey: body.forKey } : {}) }) : handoff.turnOff();
+    if (!status) return json(res, 409, { error: "The hand-off key changed in the meantime. Look at it again." });
     audit(auth, req, { category: "config", action: !body.on ? "owner-handoff.off" : status.key && status.ready && !status.everyBotBoxed ? "owner-handoff.on-outside-box" : "owner-handoff.on", target: { kind: "settings" } });
     return json(res, 200, status);
   };

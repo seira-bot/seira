@@ -155,7 +155,10 @@ describe("bots outside a box", () => {
     const { make, signed } = world({ boxed: "no" }), handoff = make();
     expect(handoff.signed(signed())).toMatchObject({ status: 403, body: { error: "bots_outside_box" } });
     expect(handoff.turnOn({ acceptBotsOutsideBox: false })).toMatchObject({ ready: false, blocked: "bots_outside_box" });
-    expect(handoff.turnOn({ acceptBotsOutsideBox: true })).toMatchObject({ ready: true, everyBotBoxed: false });
+    expect(handoff.turnOn({ acceptBotsOutsideBox: true, forKey: "another" })).toBeNull();
+    const shown = handoff.status();
+    expect(shown).toMatchObject({ ready: false });
+    expect(handoff.turnOn({ acceptBotsOutsideBox: true, forKey: shown.key ? shown.keyId : "" })).toMatchObject({ ready: true, everyBotBoxed: false });
     expect(handoff.signed(signed())!.status).toBe(200);
   });
 

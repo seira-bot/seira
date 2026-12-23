@@ -5,6 +5,7 @@ import type { LocaleKey } from "@/locales";
 import { ApiError } from "@/state/api";
 import { api } from "@/state/store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Layer } from "./Layer";
 import { LearnMore, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsRows, StatusDot, Switch } from "./SettingsPrimitives";
 
 const PATH = "/api/owner-handoff";
@@ -28,6 +29,7 @@ const heldIn = (seen: Seen | null): Held | null => (seen !== null && typeof seen
 /** These pass by themselves. */
 const PASSING: ReadonlySet<string | undefined> = new Set<OwnerHandoffBlock>(["box_not_checked", "clearing_previous_owner"]);
 const LOOK_AGAIN_MS = 10_000;
+const ANSWER_MS = 30_000;
 /** The question opens under the pointer, so a double click must not answer it. */
 const ARM_MS = 600;
 
@@ -41,7 +43,7 @@ export function OwnerHandoffSettings({ sought = false }: { sought?: boolean }) {
   const [armed, setArmed] = useState(false);
   const [error, setError] = useState<LocaleKey | null>(null);
   const [notice, setNotice] = useState<LocaleKey | null>(null);
-  /** The browsers that the dashboard signed in, without this one. Asked for while the hand-off is off. */
+  /** The browsers that the dashboard signed in, without this one. Asked for while it cannot sign in any more. */
   const [opened, setOpened] = useState<{ ids: string[]; thisToo: boolean }>({ ids: [], thisToo: false });
   /** A key was here since the page opened, so the section stays when it is removed. */
   const hadKey = useRef(false);
@@ -65,27 +67,28 @@ export function OwnerHandoffSettings({ sought = false }: { sought?: boolean }) {
   }, [asking]);
 
   const findOpened = async () => {
+    const mine = asked.current;
     try {
-      const { sessions, current } = await api(SESSIONS) as { sessions: Array<{ id: string; owner?: string }>; current?: string | null };
-      if (!alive.current) return;
+      const { sessions, current } = await api(SESSIONS, { timeoutMs: ANSWER_MS }) as { sessions: Array<{ id: string; owner?: string }>; current?: string | null };
+      if (!alive.current || mine !== asked.current) return;
       if (typeof current !== "string") { setNotice("ownerHandoff.checkDevices"); return; }
       const dashboards = sessions.filter(({ owner }) => owner);
       setOpened({ ids: dashboards.filter(({ id }) => id !== current).map(({ id }) => id), thisToo: dashboards.some(({ id }) => id === current) });
-    } catch { if (alive.current) setNotice("ownerHandoff.checkDevices"); }
+    } catch { if (alive.current && mine === asked.current) setNotice("ownerHandoff.checkDevices"); }
   };
 
   const show = async (next: Seen) => {
     setSeen(next);
     const held = heldIn(next);
     if (held) hadKey.current = true;
-    if (held ? held.blocked === "off" : typeof next === "object" && hadKey.current) await findOpened();
+    if (held ? !held.ready && !PASSING.has(held.blocked) : typeof next === "object" && hadKey.current) await findOpened();
     else setOpened({ ids: [], thisToo: false });
   };
   /** Null when a newer question took over. */
   const read = async (): Promise<Seen | null> => {
     const mine = ++asked.current;
     let next: Seen;
-    try { next = await api(PATH) as OwnerHandoffStatus; } catch (cause) {
+    try { next = await api(PATH, { timeoutMs: ANSWER_MS }) as OwnerHandoffStatus; } catch (cause) {
       const code = statusOf(cause);
       next = code === 403 ? "refused" : code === 404 ? "missing" : "unread";
     }
@@ -98,8 +101,10 @@ export function OwnerHandoffSettings({ sought = false }: { sought?: boolean }) {
   const passing = !busy && PASSING.has(heldIn(seen)?.blocked);
   useEffect(() => {
     if (!passing) return;
-    const timer = window.setInterval(() => void read(), LOOK_AGAIN_MS);
-    return () => window.clearInterval(timer);
+    let timer: number | undefined, live = true;
+    const next = () => { timer = window.setTimeout(() => void read().finally(() => { if (live) next(); }), LOOK_AGAIN_MS); };
+    next();
+    return () => { live = false; window.clearTimeout(timer); };
   }, [passing]);
 
   const act = async (work: () => Promise<void>) => {
@@ -115,7 +120,7 @@ export function OwnerHandoffSettings({ sought = false }: { sought?: boolean }) {
     focusNext.current = true;
     try {
       const body = { on, ...(accepted ? { acceptBotsOutsideBox: true, forKey: accepted.keyId } : {}) };
-      const next = await api(PATH, { method: "POST", body: JSON.stringify(body) }) as OwnerHandoffStatus;
+      const next = await api(PATH, { method: "POST", body: JSON.stringify(body), timeoutMs: ANSWER_MS }) as OwnerHandoffStatus;
       if (!alive.current) return;
       setAsking(null);
       await show(next);
@@ -133,7 +138,7 @@ export function OwnerHandoffSettings({ sought = false }: { sought?: boolean }) {
     const left: string[] = [];
     for (const id of opened.ids) {
       // 404: that sign-in has ended by itself in the meantime.
-      await api(`${SESSIONS}/${encodeURIComponent(id)}`, { method: "DELETE" }).catch((cause: unknown) => { if (statusOf(cause) !== 404) left.push(id); });
+      await api(`${SESSIONS}/${encodeURIComponent(id)}`, { method: "DELETE", timeoutMs: ANSWER_MS }).catch((cause: unknown) => { if (statusOf(cause) !== 404) left.push(id); });
     }
     if (!alive.current) return;
     setOpened({ ...opened, ids: left });
@@ -180,12 +185,13 @@ export function OwnerHandoffSettings({ sought = false }: { sought?: boolean }) {
             <button type="button" disabled={busy} onClick={() => void signOut()} className="ui-button">{t("ownerHandoff.signOut")}</button>
           </SettingRow>
         )}
+        {opened.ids.length === 0 && opened.thisToo && <SettingsEmptyRow>{t("ownerHandoff.thisToo")}</SettingsEmptyRow>}
         {error && <SettingsEmptyRow><span role="alert" className="text-danger">{t(error)}</span></SettingsEmptyRow>}
         {notice && <SettingsEmptyRow><span role="status">{t(notice)}</span></SettingsEmptyRow>}
       </SettingsRows>
-      <ConfirmDialog open={asking !== null} title={t("ownerHandoff.ask")} pending={busy} confirmDisabled={!armed} returnFocusRef={control}
-        body={asking && <><p>{t("ownerHandoff.risk")}</p><p className="mt-2 break-words">{t("ownerHandoff.who", { owner: asking.owner, address: asking.address })}</p></>}
-        confirmLabel={t("ownerHandoff.accept")} onCancel={() => { if (armed && !busy) setAsking(null); }} onConfirm={() => { if (armed && asking) void turn(true, asking); }} />
+      {asking && <Layer modal><ConfirmDialog open title={t("ownerHandoff.ask")} pending={busy} confirmDisabled={!armed} returnFocusRef={control}
+        body={<><p>{t("ownerHandoff.risk")}</p><p className="mt-2 break-words">{t("ownerHandoff.who", { owner: asking.owner, address: asking.address })}</p></>}
+        confirmLabel={t("ownerHandoff.accept")} onCancel={() => { if (armed && !busy) setAsking(null); }} onConfirm={() => { if (armed) void turn(true, asking); }} /></Layer>}
     </SettingsGroup>
   );
 }

@@ -6,7 +6,7 @@ import { PASS, type RouteContext } from "./table.ts";
 
 const session = (extra: object = {}, scopes = ["admin", "client"]) => ({ kind: "session", via: "cookie", scopes, session: { id: "s1", scopes, ...extra } }) as unknown as RequestAuth;
 
-async function ask(method: string, auth: RequestAuth, body: unknown = { on: true }, { key = true, admin = undefined as string | null | undefined, there = true, status = { key: true, ready: true, everyBotBoxed: true } as object } = {}) {
+async function ask(method: string, auth: RequestAuth, body: unknown = { on: true }, { key = true, admin = undefined as string | null | undefined, there = true, status = { key: true, ready: true, everyBotBoxed: true } as object | null } = {}) {
   const handoff = { status: vi.fn(() => status), ownerEmail: vi.fn(() => (key ? "ada@example.test" : null)), turnOn: vi.fn(() => status), turnOff: vi.fn(() => status) };
   const audit = vi.fn(), json = vi.fn();
   const out = await createOwnerHandoffRoutes({ handoff: there ? handoff as never : null, ownHome: { owner: () => admin !== undefined, ownServer: () => (admin === undefined ? null : { admin }) }, audit })({
@@ -64,11 +64,10 @@ describe("who may turn the owner hand-off on", () => {
   }
 
   it("only for the key that the person looked at", async () => {
-    const status = { key: true, keyId: "now", ready: true, everyBotBoxed: false };
-    const late = await ask("POST", owner, { on: true, acceptBotsOutsideBox: true, forKey: "before" }, { status });
+    const late = await ask("POST", owner, { on: true, acceptBotsOutsideBox: true, forKey: "before" }, { status: null });
     expect(late.status).toBe(409);
-    expect(late.handoff.turnOn).not.toHaveBeenCalled();
-    expect((await ask("POST", owner, { on: true, acceptBotsOutsideBox: true, forKey: "now" }, { status })).status).toBe(200);
+    expect(late.handoff.turnOn).toHaveBeenCalledWith({ acceptBotsOutsideBox: true, forKey: "before" });
+    expect(late.audit).not.toHaveBeenCalled();
   });
 
   it("shows the state only to a signed-in admin", async () => {

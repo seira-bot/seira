@@ -290,9 +290,11 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
       windows = [...windows.filter((window) => window.expiresAt > wall), { id: opened.id, expiresAt: opened.expiresAt }];
       return { status: 200, body: { credential: opened.credential, expiresAt: opened.expiresAt, purpose: "browser" } };
     },
-    /** `acceptBotsOutsideBox`: the owner's word that a bot outside a box may read the key. */
-    turnOn({ acceptBotsOutsideBox }: { acceptBotsOutsideBox: boolean }): OwnerHandoffStatus {
+    /** `acceptBotsOutsideBox`: the owner's word that a bot outside a box may read the key. Null, and nothing changes, when
+     * the key is no longer the one that `forKey` names. */
+    turnOn({ acceptBotsOutsideBox, forKey }: { acceptBotsOutsideBox: boolean; forKey?: string }): OwnerHandoffStatus | null {
       const now = current();
+      if (forKey !== undefined && now?.print !== forKey) return null;
       if (!now) return { key: false };
       const { exposed, accepted, owner } = now.choice;
       const next = acceptBotsOutsideBox && now.boxed === "no" ? now.print : accepted;

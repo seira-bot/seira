@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnerHandoffBlock } from "../../shared/owner-handoff";
 import { setLocale, t } from "@/lib/i18n";
 import { ApiError } from "@/state/api";
+import { Layer, useIsTopLayer } from "./Layer";
 import { OwnerHandoffSettings } from "./OwnerHandoffSettings";
 
 const fixture = vi.hoisted(() => ({ api: vi.fn() }));
@@ -31,13 +32,13 @@ const press = (target: HTMLElement | null | undefined) => act(async () => { expe
 const dialog = () => document.querySelector("[role=alertdialog]");
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const click = (name: string) => press([...document.querySelectorAll("button")].find((one) => one.textContent === name));
-const sent = () => fixture.api.mock.calls.slice(1).map(([path, init]) => [init?.method ?? "GET", path, ...(init?.body ? [JSON.parse(init.body)] : [])]);
+const sent = () => fixture.api.mock.calls.filter(([, init]) => init?.method).map(([path, init]) => [init?.method ?? "GET", path, ...(init?.body ? [JSON.parse(init.body)] : [])]);
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setLocale("en");
-  fixture.api.mockReset();
+  fixture.api.mockReset().mockResolvedValue(nobody);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -59,6 +60,11 @@ describe("without a key", () => {
     }
   });
 
+  it("says that it is not available where the route is not there", async () => {
+    await open(refused(404), true);
+    expect(text()).toContain("This is not available here.");
+  });
+
   it("says so to a person whom the search brought here", async () => {
     await open({ key: false }, true);
     expect(text()).toContain("No dashboard has a key to this server");
@@ -73,6 +79,11 @@ describe("with a key", () => {
     expect(text()).toContain("The key is for ada@example.test, at https://studio.example.test.");
     expect(text()).toContain("The owner accepted that.");
     expect(toggle()?.getAttribute("aria-checked")).toBe("true");
+    const { everyBotBoxed: _unsaid, ...older } = ready;
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open(older);
+    expect(text()).not.toContain("The owner accepted that.");
   });
 
   it("gives every reason in words, and only the control that helps", async () => {
@@ -140,6 +151,27 @@ describe("accepting the risk", () => {
     expect(document.activeElement).toBe(toggle());
   });
 
+  it("is a layer of its own above Settings, so Escape and Tab stay in the question", async () => {
+    let settingsOnTop = () => false;
+    const Settings = () => { settingsOnTop = useIsTopLayer(); return createElement(OwnerHandoffSettings); };
+    answer(outside);
+    await act(async () => { root.render(createElement(Layer, { modal: true, children: createElement(Settings) })); });
+    expect(settingsOnTop()).toBe(true);
+    await click("Turn on anyway…");
+    expect(settingsOnTop()).toBe(false);
+    await wait(600);
+    await click("Cancel");
+    expect(settingsOnTop()).toBe(true);
+  });
+
+  it("does not wait for an answer without an end", async () => {
+    await open(outside);
+    await click("Turn on anyway…");
+    await wait(600);
+    await click("Accept the risk");
+    for (const [, init] of fixture.api.mock.calls) expect(init.timeoutMs).toBeGreaterThan(0);
+  });
+
   it("says that another key is there by now", async () => {
     await open(outside);
     await click("Turn on anyway…");
@@ -171,7 +203,7 @@ describe("turning it on and off", () => {
     await open(blocked("off"), false, nobody);
     answer(blocked("bots_outside_box", false));
     await press(toggle());
-    expect(sent().slice(1)).toEqual([["POST", "/api/owner-handoff", { on: true }]]);
+    expect(sent()).toEqual([["POST", "/api/owner-handoff", { on: true }]]);
     expect(buttons()).toEqual(["Turn on anyway…"]);
   });
 
@@ -196,7 +228,7 @@ describe("turning it on and off", () => {
     answer({ ok: true });
     answer(refused(500));
     await click("Sign them out");
-    expect(sent().slice(2)).toEqual([["DELETE", "/api/auth/sessions/one"], ["DELETE", "/api/auth/sessions/two"]]);
+    expect(sent().slice(1)).toEqual([["DELETE", "/api/auth/sessions/one"], ["DELETE", "/api/auth/sessions/two"]]);
     expect(text()).toContain("signed in: 1");
     expect(host.querySelector("[role=alert]")).toBeTruthy();
     answer(refused(404));
@@ -207,8 +239,14 @@ describe("turning it on and off", () => {
   });
 
   it("makes that offer also when it was off already, and says that this browser stays", async () => {
-    await open(blocked("off"), false, { ...two, current: "one" });
-    expect(text()).toContain("signed in: 1");
+    for (const reason of ["off", "new_key_needed", "bots_outside_box"]) {
+      await open(blocked(reason), false, { ...two, current: "one" });
+      expect(text(), reason).toContain("signed in: 1");
+      expect(text(), reason).toContain("The dashboard signed in this browser too.");
+      await act(async () => root.unmount());
+      root = createRoot(host);
+    }
+    await open(blocked("off"), false, { current: "one", sessions: [two.sessions[0]] });
     expect(text()).toContain("The dashboard signed in this browser too.");
   });
 
@@ -220,6 +258,17 @@ describe("turning it on and off", () => {
     await press(toggle());
     expect(host.querySelector("[role=alert]")).toBeNull();
     expect(buttons()).toContain("Sign them out");
+  });
+
+  it("drops a list of sign-ins that comes after it was turned on", async () => {
+    let list!: (value: unknown) => void;
+    answer(blocked("off"));
+    fixture.api.mockReturnValueOnce(new Promise((resolve) => { list = resolve; }));
+    await act(async () => { root.render(createElement(OwnerHandoffSettings)); });
+    answer(ready);
+    await press(toggle());
+    await act(async () => list(two));
+    expect(buttons()).not.toContain("Sign them out");
   });
 
   it("shows how it is when it did not work", async () => {
