@@ -286,6 +286,11 @@ Newer Ubuntu releases, such as 26.04, have no Xorg session, so **This computer**
 Chat, Cloud desktops, the Private desktop, and the screen preview work on them. Follow the safety hold in
 [#1240](https://github.com/seira-bot/seira/issues/1240) for GNOME Wayland local control.
 
+### Pinned bots above other apps
+
+**Pinned bots above other apps** (Settings → Appearance → Look) works on Xorg only. On Wayland an app cannot keep a
+window above others, so the switch is greyed out there and says why.
+
 ### Glance on tiling Wayland compositors
 
 On Wayland, Glance runs in a small helper window on XWayland so it can stay on top. On Hyprland and Sway the

@@ -4073,6 +4073,7 @@
   "settings.openAtLogin.title": "Відкривати під час входу",
   "settings.pinnedCircles.title": "Закріплені боти як кружечки",
   "settings.botDock.title": "Закріплені боти праворуч",
+  "settings.deskStrip.title": "Закріплені боти поверх інших застосунків",
   "settings.botDock.short": "Показує біля правого краю ботів, закріплених у бічній панелі. Закріпіть бота, щоб він з’явився тут. Потрібне широке вікно.",
   "botDock.aria": "Закріплені боти",
   "settings.profile.awayEmails": "Писати мені, коли мене немає",

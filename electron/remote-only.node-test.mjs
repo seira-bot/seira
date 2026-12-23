@@ -59,5 +59,5 @@ test("main asks the mode for every surface that names a place", () => {
     "changed: () => remoteOnlyChanged()",
     "changed: remoteOnly.changed",
   ]) assert.ok(main.includes(wired), wired);
-  assert.equal(main.split("hides: remoteOnly.hides").length - 1, 2, "Glance and notifications");
+  assert.equal(main.split("hides: remoteOnly.hides").length - 1, 3, "Glance, the strip and notifications");
 });

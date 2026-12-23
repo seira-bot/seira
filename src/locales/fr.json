@@ -3766,6 +3766,7 @@
   "settings.openAtLogin.title": "Ouvrir à la connexion",
   "settings.pinnedCircles.title": "Bots épinglés en cercles",
   "settings.botDock.title": "Bots épinglés à droite",
+  "settings.deskStrip.title": "Bots épinglés au-dessus des autres apps",
   "settings.botDock.short": "Affiche sur le bord droit les bots épinglés dans la barre latérale. Épinglez un bot pour le voir ici. Demande une fenêtre large.",
   "botDock.aria": "Bots épinglés",
   "settings.profile.awayEmails": "M'écrire quand je suis absent",

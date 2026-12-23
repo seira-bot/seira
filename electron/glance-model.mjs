@@ -23,6 +23,7 @@ const text = (value, limit, { empty = false } = {}) => {
   const out = clean(value);
   return out !== null && within(out, limit) && (empty || out.length > 0) ? out : null;
 };
+export { text as feedText, AVATAR as AVATAR_PATH, COLOR as HEX_COLOR };
 
 function validChoice(raw) {
   if (!raw || typeof raw !== "object") return null;

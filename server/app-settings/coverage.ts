@@ -116,6 +116,7 @@ export const PLACE_EXCLUSIONS: Record<string, string> = {
   diagnostics: "The user chooses when to export diagnostic files.",
   "start-over": "Only the user can erase this computer in the desktop app.",
   glance: "The person controls Glance in the desktop app.",
+  "desk-strip": "It shows over other apps, so only the person turns it on, in the desktop app.",
   "pinned-panels": "The person chooses pinned web pages in the app.",
   "light-dark": "The skin entry already holds the light or dark choice.",
   shortcuts: "The shortcut list is shown only; there is nothing to change.",

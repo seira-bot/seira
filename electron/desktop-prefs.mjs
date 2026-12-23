@@ -75,6 +75,7 @@ function parse(raw) {
     ...(typeof record.railHidden === "boolean" ? { railHidden: record.railHidden } : {}),
     ...(typeof record.glanceHidden === "boolean" ? { glanceHidden: record.glanceHidden } : {}),
     ...(typeof record.glanceMinimized === "boolean" ? { glanceMinimized: record.glanceMinimized } : {}),
+    ...(typeof record.deskStripOn === "boolean" ? { deskStripOn: record.deskStripOn } : {}),
     ...(typeof record.remoteOnly === "boolean" ? { remoteOnly: record.remoteOnly } : {}),
     ...(validPosition(record.glancePosition) ? { glancePosition: validPosition(record.glancePosition) } : {}),
     ...(typeof record.windowFrame === "boolean" ? { windowFrame: record.windowFrame } : {}),
@@ -166,6 +167,12 @@ export function createDesktopPrefs({ read, write }) {
     setRailHidden(hidden) {
       const railHidden = hidden === true;
       if ((current().railHidden === true) !== railHidden) save({ ...current(), railHidden });
+    },
+    /** The strip of pinned bots above other apps (desk-strip-main.mjs) is off until the person turns it on. */
+    deskStripOn: () => current().deskStripOn === true,
+    setDeskStripOn(on) {
+      const deskStripOn = on === true;
+      if ((current().deskStripOn === true) !== deskStripOn) save({ ...current(), deskStripOn });
     },
     /** Glance (the visor or tray icon that shows what bots do) is shown until the person turns it off. */
     glanceHidden: () => current().glanceHidden === true,

@@ -1678,6 +1678,7 @@
   "settings.runCard.show": "顯示執行卡片",
   "settings.pinnedCircles.title": "以圓形顯示釘選的機器人",
   "settings.botDock.title": "在右側顯示釘選的機器人",
+  "settings.deskStrip.title": "在其他應用程式上方顯示釘選的機器人",
   "settings.botDock.short": "在右邊緣顯示你在側邊欄釘選的機器人。釘選一個機器人，它就會出現在這裡。需要較寬的視窗。",
   "botDock.aria": "釘選的機器人",
   "settings.pinnedCircles.subtitle": "以大型頭像顯示釘選的機器人，就像 Grok Bot 一樣。加寬側邊欄可讓每列容納更多頭像。",

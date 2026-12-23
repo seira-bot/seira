@@ -424,6 +424,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["botDock", "botDockHide"],
   },
   {
+    id: "desk-strip",
+    name: "Pinned bots above other apps",
+    place: "Settings → Appearance → Look, the Pinned bots above other apps switch (desktop app; not on Linux Wayland)",
+    does: "Off by default. While Seira is in the background, a small strip at the right edge of the screen shows your pinned bots, with a mark for work, waiting or unread. A click opens the chat. It shows no messages and never takes the keyboard.",
+  },
+  {
     id: "turn-ruler",
     name: "Turn ruler",
     place: "the start edge of a 1:1 chat or a room, beside the messages (from 4 turns, not at phone width)",

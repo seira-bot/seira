@@ -19,6 +19,7 @@ import { ConnectedWorkspacesSettings } from "../../ConnectedWorkspacesSettings";
 import { CustomThemesSettings } from "../../CustomThemesSettings";
 import { StartOverGroup } from "../../StartOverGroup";
 import { DiagnosticsRow } from "../../DiagnosticsRow";
+import { DeskStripRow } from "../../DeskStripRow";
 import { GlanceRow } from "../../GlanceRow";
 import { NotificationRows } from "../../NotificationSettingsRows";
 import { OpenAtLoginRow } from "../../OpenAtLoginRow";
@@ -166,6 +167,7 @@ export function AppearancePage() {
         {ctx.textSize && <div data-settings-block="text-size" className="contents"><TextSizeRow /></div>}
         <GlanceRow />
         <BotDockRow />
+        <DeskStripRow />
         {!ctx.client && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
       </SettingsRows>
     </SettingsGroup>
