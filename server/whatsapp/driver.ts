@@ -40,7 +40,7 @@ declare const eventTokenBrand: unique symbol;
  */
 export type WhatsAppEventToken = string & { readonly [eventTokenBrand]: true };
 
-type StoredEventType = "msg" | "history" | "newsletter" | "call";
+type StoredEventType = "msg" | "history" | "newsletter" | "call" | "reaction" | "poll_vote";
 
 /** An event that the server must store before the engine may forget it. `ackToken` is for `acknowledge`. */
 export type WhatsAppStoreEvent = Extract<WaEvent, { type: StoredEventType }> & { ackToken: WhatsAppEventToken };

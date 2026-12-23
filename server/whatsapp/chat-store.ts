@@ -2,7 +2,7 @@ import { chmodSync, closeSync, existsSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { WaMessage } from "../../shared/whatsapp-wire.ts";
+import type { WaMessage, WaPollVote, WaReaction } from "../../shared/whatsapp-wire.ts";
 import { ensurePrivateDir } from "../data-dir.ts";
 
 /**
@@ -16,6 +16,11 @@ import { ensurePrivateDir } from "../data-dir.ts";
  * - A message past its `expires_at` is not read, also before the purge job removes it, and one that arrives already past
  *   it is not stored.
  * - Status updates, and messages of a community, are never written.
+ * - One person has at most one reaction on a message and one vote in a poll: the newest one by `at`. Taking it back
+ *   leaves an empty row with its time, so an older one that arrives late does not bring it back.
+ * - A message that is deleted for everyone or expired has no reaction and no vote.
+ * - A delete for everyone reaches only the message of its author. When the author is written with an address that the
+ *   store cannot match, the message stays.
  * - The log table has no message text, no contact name and no phone number.
  * - Mode 600 on the file, mode 700 on its folders, also when they already exist (Linux and macOS).
  */
@@ -41,7 +46,8 @@ export type MessageSource = "live" | "history";
 /**
  * - `stored`: the message is in a durable transaction.
  * - `duplicate`: the same message was already stored. Nothing changed.
- * - `discarded`: dropped on purpose and no body kept (Keep private, status update, community).
+ * - `discarded`: dropped on purpose and no body kept (Keep private, status update, community, or a reaction or a vote that is
+ *   older than the stored one or belongs to a message that is gone).
  */
 export type StoreOutcome = "stored" | "duplicate" | "discarded";
 
@@ -109,6 +115,13 @@ export interface ChatStore {
    * none of the batch is written and the error reaches the caller. More messages than the limit throw a `RangeError`.
    */
   storeMany(numberId: string, messages: readonly WaMessage[], source: MessageSource): StoreResult;
+  /**
+   * Stores the reaction that a person has on a message, or that the person took it back. The message can be missing: it
+   * can arrive later, or be older than the link. `last_at` of the chat does not change.
+   */
+  storeReaction(numberId: string, reaction: WaReaction): StoreOutcome;
+  /** Stores what a person chooses in a poll, with the same rules as `storeReaction`. */
+  storeVote(numberId: string, vote: WaPollVote): StoreOutcome;
   /**
    * Removes the messages whose `expires_at` has passed, at most `limit` of them (default `HISTORY_BATCH_MESSAGES`), with
    * their search rows, reactions and poll votes, in one transaction. `droppedMedia` lists the media that is now unused.
@@ -296,6 +309,10 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     "SELECT seq, number_id, chat_jid, id, media_sha256 FROM wa_message WHERE expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, seq LIMIT ?",
   );
   const deleteMessage = db.prepare("DELETE FROM wa_message WHERE seq = ?");
+  const findReaction = db.prepare("SELECT emoji AS value, at FROM wa_reaction WHERE number_id = ? AND chat_jid = ? AND message_id = ? AND sender = ?");
+  const putReaction = db.prepare("INSERT OR REPLACE INTO wa_reaction (number_id, chat_jid, message_id, sender, emoji, at) VALUES (?, ?, ?, ?, ?, ?)");
+  const findVote = db.prepare("SELECT choice AS value, at FROM wa_vote WHERE number_id = ? AND chat_jid = ? AND poll_id = ? AND voter = ?");
+  const putVote = db.prepare("INSERT OR REPLACE INTO wa_vote (number_id, chat_jid, poll_id, voter, choice, at) VALUES (?, ?, ?, ?, ?, ?)");
   const deleteReactionsOf = db.prepare("DELETE FROM wa_reaction WHERE number_id = ? AND chat_jid = ? AND message_id = ?");
   const deleteVotesOf = db.prepare("DELETE FROM wa_vote WHERE number_id = ? AND chat_jid = ? AND poll_id = ?");
   const mediaInUse = db.prepare("SELECT 1 FROM wa_message WHERE media_sha256 = ? LIMIT 1");
@@ -351,6 +368,45 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     for (const sha256 of hashes) dropIfUnused(sha256, into);
   }
 
+  /** Two people can use the same message id. The reactions and votes stay while one of the messages does. */
+  function eraseOrphanedAddons(numberId: string, chat: string, message: string): void {
+    if ((findById.all(numberId, chat, message) as Row[]).some((row) => row.deleted !== 1)) return;
+    deleteReactionsOf.run(numberId, chat, message);
+    deleteVotesOf.run(numberId, chat, message);
+  }
+
+  /** The stored messages with the id and the author of `message`. */
+  function ofSameAuthor(numberId: string, message: WaMessage): Row[] {
+    const direct = kindOfJid(message.chat) === "direct";
+    // WhatsApp writes one person with a phone address or a LID. `from_me` tells the two people of a direct chat apart,
+    // and it finds the messages of the number in every chat.
+    const sameSide = (row: Row) => (direct || message.from_me) && (row.from_me === 1) === message.from_me;
+    return (findById.all(numberId, message.chat, message.id) as Row[]).filter((row) => row.sender === message.sender || sameSide(row));
+  }
+
+  const reactions = { label: "reaction", find: findReaction, put: putReaction };
+  const votes = { label: "vote", find: findVote, put: putVote };
+
+  /** Keeps `value` as the newest one of `person` on `message`. */
+  function storeAddon(table: typeof reactions, numberId: string, chat: string, message: string, person: string, value: string, at: number): StoreOutcome {
+    return inTransaction(() => {
+      if (isStatusUpdate(chat)) return discarded(numberId, "status").outcome;
+      const known = chatKind.get(numberId, chat) as { kind: string } | undefined;
+      if (known?.kind === "community") return discarded(numberId, "community").outcome;
+      if (keepPrivate(numberId, chat)) return discarded(numberId, "private").outcome;
+      const targets = (findById.all(numberId, chat, message) as Row[]).map(toMessage);
+      const gone = (target: StoredMessage) => target.deleted || (target.expiresAt !== null && target.expiresAt <= now());
+      if (targets.length > 0 && targets.every(gone)) return discarded(numberId, "gone").outcome;
+
+      const before = table.find.get(numberId, chat, message, person) as { value: string; at: number } | undefined;
+      if (before && before.at > at) return discarded(numberId, "older").outcome;
+      if (before?.at === at && before.value === value) return "duplicate";
+      table.put.run(numberId, chat, message, person, value, at);
+      log.run(now(), numberId, "stored", table.label);
+      return "stored";
+    });
+  }
+
   function storeInTransaction(numberId: string, message: WaMessage, source: MessageSource): StoreResult {
     const chat = message.chat;
     if (isStatusUpdate(chat)) return discarded(numberId, "status");
@@ -362,10 +418,11 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
 
     const dropped: string[] = [];
     if (message.change === "delete") {
-      const rows = findById.all(numberId, chat, message.id) as Row[];
+      const rows = ofSameAuthor(numberId, message);
       if (rows.length === 0) {
         // The original never arrived. Keep a stub, so a late copy of it does not bring the text back.
         insertMessage.run(numberId, chat, message.id, message.sender, message.from_me ? 1 : 0, message.at, message.kind, null, null, null, null, null, null, null, null, source, null, 0, 1);
+        eraseOrphanedAddons(numberId, chat, message.id);
         log.run(now(), numberId, "deleted", "stub");
         return { outcome: "stored", droppedMedia: dropped };
       }
@@ -377,6 +434,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         dropIfUnused(row.media_sha256 as string | null, dropped);
         changed = true;
       }
+      eraseOrphanedAddons(numberId, chat, message.id);
       if (changed) log.run(now(), numberId, "deleted", "erased");
       return { outcome: changed ? "stored" : "duplicate", droppedMedia: dropped };
     }
@@ -398,12 +456,15 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       return { outcome: "duplicate", droppedMedia: dropped };
     }
     // A copy that arrives late, after the message was deleted for everyone, must not bring it back.
-    if ((findById.all(numberId, chat, message.id) as Row[]).some((row) => row.deleted === 1)) {
+    if (ofSameAuthor(numberId, message).some((row) => row.deleted === 1)) {
       return { outcome: "duplicate", droppedMedia: dropped };
     }
 
     // A message that is already past its time is not kept: the purge job would remove it at once.
-    if (message.expires_at !== undefined && message.expires_at <= now()) return discarded(numberId, "expired");
+    if (message.expires_at !== undefined && message.expires_at <= now()) {
+      eraseOrphanedAddons(numberId, chat, message.id);
+      return discarded(numberId, "expired");
+    }
 
     // `edit` of a message that never arrived is stored as the message itself.
     const result = insertMessage.run(
@@ -455,6 +516,12 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         return { outcome: stored ? "stored" : duplicate ? "duplicate" : "discarded", droppedMedia: unused };
       });
     },
+    storeReaction(numberId, reaction) {
+      return storeAddon(reactions, numberId, reaction.chat, reaction.message, reaction.sender, reaction.emoji ?? "", reaction.at);
+    },
+    storeVote(numberId, vote) {
+      return storeAddon(votes, numberId, vote.chat, vote.poll, vote.voter, JSON.stringify([...vote.options].sort()), vote.at);
+    },
     purgeExpired(limit = HISTORY_BATCH_MESSAGES) {
       const wanted = Math.max(1, Math.min(Math.floor(limit), HISTORY_BATCH_MESSAGES));
       return inTransaction(() => {
@@ -462,9 +529,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         const perNumber = new Map<string, number>();
         for (const row of rows) {
           deleteFts.run(row.seq);
-          deleteReactionsOf.run(row.number_id, row.chat_jid, row.id);
-          deleteVotesOf.run(row.number_id, row.chat_jid, row.id);
           deleteMessage.run(row.seq);
+          eraseOrphanedAddons(row.number_id, row.chat_jid, row.id);
           perNumber.set(row.number_id, (perNumber.get(row.number_id) ?? 0) + 1);
         }
         const dropped: string[] = [];

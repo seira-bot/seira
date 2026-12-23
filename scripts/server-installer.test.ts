@@ -3,6 +3,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { REMOVE_ATTEMPT } from "../electron/vps-install-scripts.mjs";
 import { LEGACY, LEGACY_PREFIX, LEGACY_SERVICE, LEGACY_VENDOR } from "./testing/legacy-names.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -101,6 +102,7 @@ case "$*" in
   *ghcr.io/token*) if blocked ghcr.io; then exit 7; fi; printf '{"token":"${TOKEN}"}' ;;
   *releases/latest*) printf '{\\n  "tag_name": "%s",\\n  "name": "x"\\n}\\n' "$FAKE_RELEASE" ;;
   *--resolve*) printf '%s' "\${FAKE_HTTPS:-}" ;;
+  *" http://127.0.0.1:8799/api/health") printf '%s' "\${FAKE_RUNNING:-}" ;;
   *"/api/health") printf '%s' "\${FAKE_TUNNEL_HEALTH-seira}" ;;
   *"/install.sh -o "*) exit 22 ;;
   *"${FILES}/"*" -o "*) case "$*" in
@@ -137,6 +139,8 @@ case "$*" in
   "volume ls -q --filter label=com.${LEGACY_VENDOR}.role=update-backup") printf '%s' "\${FAKE_OLD_COPIES:-}" ;;
   "compose -p ${LEGACY} down --remove-orphans") [ -z "\${FAKE_OLD_DOWN_FAILS:-}" ] || { echo "Error response from daemon: cannot stop container" >&2; exit 1; } ;;
   "compose -p ${LEGACY} up -d") pwd >> "$FAKE_LOG.old-up" ;;
+  "ps -aq --filter label=com.docker.compose.service=seira") printf '%s' "\${FAKE_SERVICE:-}" ;;
+  "ps -a --format {{.Image}}") printf '%s\\n' "\${FAKE_IMAGES:-postgres:17}" ;;
   "ps -aq --filter name=seira-connector") printf '%s' "\${FAKE_CONNECTOR:-}" ;;
   "run --rm --network none --entrypoint id "*" -u") /usr/bin/id -u ;;
   "run --rm --network none --entrypoint id "*" -g") /usr/bin/id -g ;;
@@ -636,6 +640,45 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(script.split("\n").filter((line) => /\brm -r/.test(line) && !line.includes("To delete it yourself"))).toEqual([]);
   });
 
+  it("--new-only installs only where no Seira is, and marks the folder it made with the app's id", () => {
+    const id = "0123456789abcdef0123456789abcdef", args = ["--new-only", id, "--domain", "seira.example.com"];
+    const check = run(["--check", ...args]);
+    expect(check.status, check.all).toBe(0);
+    expect(check.stdout).toContain("  ok    no other Seira is on this computer");
+    const installed = run(args);
+    expect(installed.status, installed.all).toBe(0);
+    expect(readFileSync(join(installed.install, ".new-install"), "utf8")).toBe(`${id}\n`);
+    expect(statSync(join(installed.install, ".new-install")).mode & 0o777).toBe(0o600);
+    const again = run(["--new-only", id.replaceAll("0", "f"), "--domain", "seira.example.com"], {}, { dir: installed.dir });
+    expect(again.status).toBe(1);
+    expect(again.fixes).toEqual([`${installed.install} holds an install that the app didn't finish. Check first that nobody uses it: open its address, or look for people's data in ${installed.install}/data. To delete it yourself: cd ${installed.install} && sudo docker compose down; cd / && sudo rm -rf ${installed.install}  and then run this again.`]);
+    rmSync(join(installed.install, ".new-install"));
+    const taken = run(["--new-only", id, "--domain", "seira.example.com"], {}, { dir: installed.dir });
+    expect(taken.fixes).toEqual([`Seira is on this computer already, in ${installed.install}. A clone needs a computer without Seira. Choose another one.`]);
+    expect(again.docker.filter((call) => !call.startsWith("docker ps "))).toEqual([]);
+    for (const wrong of ["abc", `${id}0`, id.replace("0", "G"), ""]) expect(run(["--new-only", wrong, "--domain", "seira.example.com"]).stderr, wrong).toContain("--new-only needs an id of 32 characters");
+    const plain = run(["--domain", "seira.example.com"]);
+    expect(existsSync(join(plain.install, ".new-install"))).toBe(false);
+  });
+
+  it.each([
+    ["a running server", "on port 8799", () => {}, { FAKE_RUNNING: "seira" }],
+    ["an earlier running server", "on port 8799", () => {}, { FAKE_RUNNING: `{"app":"${LEGACY}"}` }],
+    ["a server from a copy of the repository", "in a Docker container", () => {}, { FAKE_SERVICE: "c1" }],
+    ["a container of its image", "in a Docker container", () => {}, { FAKE_IMAGES: "postgres:17\nghcr.io/seira-bot/seira:v0.1.200" }],
+    ["an earlier Podman unit", "as a service (", ({ sysroot }: { sysroot: string }) => { const units = join(sysroot, "root", ".config", "containers", "systemd"); mkdirSync(units, { recursive: true }); writeFileSync(join(units, `${LEGACY}.container`), ""); }],
+    ["an empty folder", "in ", ({ install }: { install: string }) => mkdirSync(install)],
+    ["a service", "as a service (", ({ sysroot }: { sysroot: string }) => { mkdirSync(join(sysroot, "etc", "systemd", "system"), { recursive: true }); writeFileSync(join(sysroot, "etc", "systemd", "system", "seira.service"), ""); }],
+    ["a Podman unit", "as a service (", ({ sysroot }: { sysroot: string }) => { const units = join(sysroot, "home", "ana", ".config", "containers", "systemd"); mkdirSync(units, { recursive: true }); writeFileSync(join(units, "seira.container"), ""); }],
+    ["an earlier install", "in ", ({ sysroot }: { sysroot: string }) => { const dir = join(sysroot, "opt", LEGACY); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "compose.yaml"), `name: ${LEGACY}\n`); }],
+  ])("--new-only refuses a computer with %s on it", (_name, where, prepare, env = {}) => {
+    const result = run(["--check", "--new-only", "0123456789abcdef0123456789abcdef", "--tunnel", "--account-email", "you@example.com", "--events"], { prepare, env });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(`::seira check occupied fix Seira is on this computer already, ${where}`);
+    expect(result.stdout).toContain("::seira checks fix");
+    expect(result.stdout).not.toContain("::seira check os");
+  });
+
   it("prepares the server for the bots' sandbox with the repository's own files, starts with its settings, and checks that it holds", () => {
     const result = run(["--domain", "seira.example.com"]);
     expect(result.status).toBe(0);
@@ -1010,6 +1053,24 @@ describe.skipIf(!posix)("deploy/install.sh --tunnel", () => {
     expect(result.status).toBe(1);
     expect(eventLines(result.stdout)).toContain("::seira fail No sign-in code was given.");
     expect(eventLines(result.stdout).filter((line) => line.startsWith("::seira ask code "))).toHaveLength(1);
+  });
+
+  it("what --new-only installed can be taken back by the attempt that made it, and by no other", () => {
+    const id = "0123456789abcdef0123456789abcdef";
+    const made = tunnel(["--new-only", id, ...ARGS], { input: `code ${SIGNIN_CODE}\n` });
+    expect(made.status, made.all).toBe(0);
+    const log = join(made.dir, "removed.log");
+    const remove = (attempt: string) => spawnSync("/bin/sh", ["-c", REMOVE_ATTEMPT, "sh", attempt, SCRIPT, ""], { encoding: "utf8", timeout: 60_000,
+      env: { PATH: `${join(made.dir, "bin")}:/usr/bin:/bin`, FAKE_LOG: log, SEIRA_INSTALL_SYSROOT: join(made.dir, "sysroot"), SEIRA_INSTALL_DIR: made.install, ...HEALTHY, ...TUNNEL_ENV } }).status;
+    expect(remove("f".repeat(32))).toBe(0);
+    expect(remove("")).toBe(1);
+    expect(existsSync(join(made.install, "compose.yaml"))).toBe(true);
+    expect(existsSync(log)).toBe(false);
+    expect(remove(id)).toBe(0);
+    expect(existsSync(made.install)).toBe(false);
+    const docker = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("docker compose"));
+    expect(docker).toEqual(["docker compose down --remove-orphans", "docker compose run --rm --no-deps -T seira seira logout", "docker compose down --remove-orphans"]);
+    expect(remove(id), "nothing is there any more").toBe(0);
   });
 
   it("stops before any change when the newest release is older than the first with a tunnel mode", () => {

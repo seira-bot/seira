@@ -5,7 +5,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { cloudInit, createCloudRun, CreateFailure, hetzner, makeKeyPair } from "./vps-create.mjs";
-import { createInstallSession, ROTATE_HOST_KEYS } from "./vps-install.mjs";
+import { createInstallSession } from "./vps-install.mjs";
+import { ROTATE_HOST_KEYS } from "./vps-install-scripts.mjs";
 import { createSavedHosts, fingerprint } from "./vps-install-hosts.mjs";
 import { until, utils, world } from "./vps-install.test.fixture.mjs";
 

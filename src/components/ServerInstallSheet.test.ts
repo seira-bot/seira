@@ -52,6 +52,67 @@ it("the form sends the sign-in once and clears its secret at once", async () => 
   expect(document.querySelector<HTMLInputElement>("[data-install-password]")!.value).toBe("");
 });
 
+it("a server for a clone goes to the old one: the sheet names it, sends its id and opens it in a browser", async () => {
+  const openExternal = vi.fn(async () => {});
+  Object.assign(window.ogb!, { openExternal });
+  Object.assign(window.ogb!.serverInstall!, { clonePlaces: async () => [{ id: "old", name: "Office", origin: "https://old.example.test" }], claimStart: vi.fn(), onClaimEvent: () => () => {} });
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await act(async () => { root.render(createElement(ServerInstallSheet, { onBack: null, onConnected: connected })); });
+  expect(document.querySelector("[data-install-mode]")).not.toBeNull();
+  await act(async () => { const choice = document.querySelector<HTMLSelectElement>("[data-install-for]")!; choice.value = "old"; choice.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(document.querySelector("[data-install-mode]"), "only over SSH").toBeNull();
+  expect(document.body.textContent).toContain("Until then, Office works as before.");
+  await fill();
+  expect(start.mock.calls[0]![0]).toMatchObject({ clone: "old" });
+  cancel.mockClear();
+  await act(async () => { emit({ type: "step", id: "image", state: "start", sentence: null }); });
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-cancel]")!.click(); });
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(screenName(), "it waits until the new server is clean").toBe("install");
+  for (const phase of ["removing", "handover"] as const) {
+    await act(async () => { emit({ type: "phase", phase }); });
+    expect(screenName()).toBe("working");
+    expect(document.querySelector("[data-install-cancel]")).toBeNull();
+  }
+  await act(async () => { emit({ type: "failed", reason: "dropped", step: null, sentence: null, left: true }); });
+  expect(document.querySelector("[data-install-left]")).not.toBeNull();
+  await act(async () => { emit({ type: "failed", reason: "clone.refused", step: "pair", sentence: "It is too old.", address: "https://new.example.test" }); });
+  expect(document.querySelector("[data-install-clone-by-hand]")!.textContent).toContain("https://new.example.test");
+  expect(document.body.textContent).toContain("It is too old.");
+  await act(async () => { emit({ type: "connected", address: "https://new.example.test" }); });
+  expect(screenName()).toBe("ready");
+  expect(connected).not.toHaveBeenCalled();
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-open-old]")!.click(); });
+  expect(openExternal).toHaveBeenCalledWith("https://old.example.test");
+});
+
+it("closing the sheet of a clone waits until the new server is taken back, and stays when some of it is left", async () => {
+  Object.assign(window.ogb!.serverInstall!, { clonePlaces: async () => [{ id: "old", name: "Office", origin: "https://old.example.test" }] });
+  const stopped = vi.fn(), sheet = (closeAsked: boolean) => createElement(ServerInstallSheet, { onBack: null, onConnected: connected, onStop: stopped, onKeepInstalling: () => {}, closeAsked });
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await act(async () => { root.render(sheet(false)); });
+  await act(async () => { const choice = document.querySelector<HTMLSelectElement>("[data-install-for]")!; choice.value = "old"; choice.dispatchEvent(new Event("change", { bubbles: true })); });
+  await fill();
+  const close = async () => {
+    cancel.mockClear();
+    await act(async () => { emit({ type: "step", id: "image", state: "start", sentence: null }); root.render(sheet(true)); });
+    await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-stop-confirm]")!.click(); });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(stopped).not.toHaveBeenCalled();
+    expect(connected).not.toHaveBeenCalled();
+  };
+  await close();
+  await act(async () => { emit({ type: "failed", reason: "clone.left", step: null, sentence: null, left: true }); });
+  expect(document.querySelector("[data-install-left]")).not.toBeNull();
+  await close();
+  await act(async () => { emit({ type: "phase", phase: "handover" }); });
+  expect(document.querySelector("[data-install-stop-ask]"), "nothing can be stopped any more").toBeNull();
+  await act(async () => { emit({ type: "cancelled" }); });
+  expect(connected).toHaveBeenCalledTimes(1);
+});
+
 it("an unknown server shows its fingerprint and waits for the person", async () => {
   await fill();
   await act(async () => { emit({ type: "hostKey", host: "203.0.113.9", port: 22, fingerprint: "SHA256:abc" }); });

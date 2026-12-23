@@ -6,10 +6,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use seira_wa::event::{Event, HistoryBatch, Message, Newsletter, Source};
+use seira_wa::event::{Event, HistoryBatch, Message, Newsletter, PollVote, Reaction, Source};
 use seira_wa::normalize::{
-    Account, Arrived, History, Unreadable, connection, group, incoming_call, message, missed_call,
-    newsletter, receipts, unavailable_notice,
+    Account, Arrived, History, SealedVote, Unreadable, connection, group, incoming_call, message,
+    missed_call, newsletter, receipts, unavailable_notice,
 };
 use seira_wa::stdio::MAX_FRAME_BYTES;
 use serde_json::{Value, json};
@@ -28,6 +28,7 @@ use whatsapp_rust::types::message::{EditAttribute, MessageInfo, MsgMetaInfo};
 use whatsapp_rust::types::presence::ReceiptType;
 use whatsapp_rust::wacore::iq::groups::{GroupEphemeralSettings, ParticipantType};
 use whatsapp_rust::wacore::net::DisconnectReason;
+use whatsapp_rust::wacore::poll::{compute_option_hash, encrypt_poll_vote_with_secret};
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::waproto::whatsapp::message::HistorySyncType;
 use whatsapp_rust::waproto::whatsapp::message::protocol_message::Type;
@@ -80,7 +81,7 @@ fn arrived(info: MessageInfo, content: wa::Message) -> InboundMessage {
 fn chat_message(info: MessageInfo, content: wa::Message) -> Option<Message> {
     match message(&arrived(info, content), &account())? {
         Arrived::Message(message) => Some(message),
-        Arrived::Post(_) => panic!("a channel post"),
+        _ => panic!("not a message"),
     }
 }
 
@@ -527,7 +528,13 @@ fn a_person_deletes_only_their_own_message() {
             "at": AT * 1000, "kind": "unsupported", "change": "delete"
         })
     );
-    assert_eq!(from_ann(delete(key("OLD1", Some(false), None))), None);
+    for not_own in [Some(false), None] {
+        assert_eq!(from_ann(delete(key("OLD1", not_own, None))), None);
+    }
+    // Whoever the key names, the sender is the one of the envelope.
+    let named = delete(key("OLD1", Some(true), Some(BEN)));
+    let named = chat_message(info(TEAM, ANN), named).unwrap();
+    assert_eq!(named.sender.as_str(), ANN);
 
     // The admin of a group. The mark is on the envelope and not in the content.
     let by_admin = |chat, author| {
@@ -624,7 +631,8 @@ fn signals_and_changes_without_a_place_in_the_contract_give_nothing() {
             message.sender_key_distribution_message = key_share();
             message.message_context_info = Some(facts()).into();
         }),
-        content(|message| message.reaction_message = Some(Default::default()).into()),
+        // The client could not open it.
+        content(|message| message.enc_reaction_message = Some(Default::default()).into()),
         content(|message| message.poll_update_message = Some(Default::default()).into()),
         content(|message| message.secret_encrypted_message = Some(Default::default()).into()),
         protocol(Type::EPHEMERAL_SETTING, key("OLD1", None, None), None),
@@ -744,8 +752,260 @@ fn channel_change(edit: EditAttribute, content: wa::Message) -> Option<Newslette
     info.edit = edit;
     match message(&arrived(info, content), &account())? {
         Arrived::Post(post) => Some(post),
-        Arrived::Message(_) => panic!("a chat message"),
+        _ => panic!("not a post"),
     }
+}
+
+const SECRET: [u8; 32] = [7; 32];
+
+fn reaction_to(key: wa::MessageKey, emoji: &str, sent: i64) -> wa::Message {
+    let mut reaction = wa::message::ReactionMessage::default();
+    reaction.key = Some(key).into();
+    reaction.text = Some(emoji.into());
+    reaction.sender_timestamp_ms = Some(sent);
+    content(|message| message.reaction_message = Some(reaction).into())
+}
+
+fn reaction(info: MessageInfo, content: wa::Message) -> Option<Reaction> {
+    match message(&arrived(info, content), &account())? {
+        Arrived::Reaction(reaction) => Some(reaction),
+        _ => panic!("not a reaction"),
+    }
+}
+
+/// A vote that `voter` closed for the poll of `creator`.
+fn vote_for(key: wa::MessageKey, options: &[Vec<u8>], creator: &str, voter: &str) -> wa::Message {
+    let poll = key.id.clone().unwrap();
+    let (payload, iv) =
+        encrypt_poll_vote_with_secret(options, &SECRET, &poll, creator, voter).unwrap();
+    let mut vote = wa::message::PollEncValue::default();
+    vote.enc_payload = Some(payload);
+    vote.enc_iv = Some(iv.to_vec());
+    let mut update = wa::message::PollUpdateMessage::default();
+    update.poll_creation_message_key = Some(key).into();
+    update.vote = Some(vote).into();
+    update.sender_timestamp_ms = Some(AT * 1000 + 250);
+    content(|message| message.poll_update_message = Some(update).into())
+}
+
+fn sealed(info: MessageInfo, content: wa::Message) -> Option<SealedVote> {
+    match message(&arrived(info, content), &account())? {
+        Arrived::Vote(vote) => Some(vote),
+        _ => panic!("not a vote"),
+    }
+}
+
+fn opened(info: MessageInfo, content: wa::Message) -> Option<PollVote> {
+    sealed(info, content)?.open(&SECRET, None)
+}
+
+fn chosen(names: &[&str]) -> Vec<Vec<u8>> {
+    let options = names.iter();
+    options
+        .map(|name| compute_option_hash(name).to_vec())
+        .collect()
+}
+
+#[test]
+fn a_reaction_is_from_the_sender_and_in_the_chat_of_the_envelope() {
+    // The key claims another chat and another person.
+    let mut claim = key("OLD1", Some(true), Some(BEN));
+    claim.remote_jid = Some(ANN.into());
+    let from = info(TEAM, "10000000002:3@s.whatsapp.net");
+    assert_eq!(
+        json!(reaction(
+            from,
+            reaction_to(claim, "\u{1F44D}", AT * 1000 + 250)
+        )),
+        json!({
+            "chat": TEAM, "message": "OLD1", "sender": ANN, "emoji": "\u{1F44D}", "at": AT * 1000 + 250
+        })
+    );
+}
+
+#[test]
+fn a_reaction_that_is_taken_back_has_no_emoji() {
+    let gone = reaction_to(key("OLD1", None, None), "", AT * 1000);
+    let json = json!(reaction(info(ANN, ANN), gone));
+    assert_eq!(json["emoji"], Value::Null);
+    assert!(json.as_object().unwrap().contains_key("emoji"));
+}
+
+#[test]
+fn a_reaction_of_the_number_from_another_device_is_kept() {
+    let sent = content(|message| {
+        let mut sent = wa::message::DeviceSentMessage::default();
+        let inner = reaction_to(key("OLD1", Some(false), None), "\u{1F389}", AT * 1000);
+        sent.message = Some(inner).into();
+        message.device_sent_message = Some(sent).into();
+    });
+    let reaction = reaction(info(ANN, ME), sent).unwrap();
+    assert_eq!(
+        (reaction.chat.as_str(), reaction.sender.as_str()),
+        (ANN, ME)
+    );
+}
+
+#[test]
+fn a_clock_that_is_wrong_cannot_hide_a_later_change() {
+    let at = |second, sent| {
+        let mut info = info(ANN, ANN);
+        info.timestamp = time(second);
+        let content = reaction_to(key("OLD1", None, None), "x", sent);
+        reaction(info, content).unwrap().at
+    };
+    assert_eq!(at(AT, AT * 1000 + 250), AT * 1000 + 250);
+    for ahead in [AT * 1000 + 60_000, i64::MAX] {
+        assert_eq!(at(AT, ahead), AT * 1000 + 999);
+    }
+    for behind in [AT * 1000 - 300_000, 0, i64::MIN] {
+        assert_eq!(at(AT, behind), AT * 1000);
+    }
+    // The second device is five minutes behind.
+    assert!(at(AT, AT * 1000 + 250) < at(AT + 60, (AT - 240) * 1000));
+}
+
+#[test]
+fn a_reaction_or_a_vote_does_not_hide_other_content() {
+    let with = |mut message: wa::Message| {
+        message.reaction_message = Some(Default::default()).into();
+        let first = from_ann(message.clone()).unwrap();
+        message.reaction_message = None.into();
+        message.poll_update_message = Some(Default::default()).into();
+        assert_eq!(from_ann(message).unwrap(), first);
+        first
+    };
+    assert_eq!(with(words("hi"))["text"], "hi");
+    assert_eq!(with(picture())["kind"], "image");
+    let delete = protocol(Type::REVOKE, key("OLD1", Some(true), None), None);
+    assert_eq!(with(delete)["change"], "delete");
+}
+
+#[test]
+fn a_reaction_outside_the_contract_gives_nothing() {
+    let on = |id: &str, emoji: &str| {
+        let content = reaction_to(key(id, None, None), emoji, 1);
+        reaction(info(ANN, ANN), content)
+    };
+    assert!(on("OLD1", &"x".repeat(32)).is_some());
+    assert!(on("OLD1", &"x".repeat(33)).is_none());
+    assert!(on("OLD1", &"\u{1F600}".repeat(17)).is_none());
+    assert!(on("not an id", "x").is_none());
+    let nothing = content(|message| message.reaction_message = Some(Default::default()).into());
+    assert!(reaction(info(ANN, ANN), nothing).is_none());
+}
+
+#[test]
+fn a_reaction_to_a_status_or_in_a_channel_gives_nothing() {
+    let content = || reaction_to(key("OLD1", None, None), "x", 1);
+    for status in statuses() {
+        assert!(reaction(status, content()).is_none());
+    }
+    let in_group = self::content(|message| {
+        message.group_status_message = Some(wrapped(content())).into();
+    });
+    assert!(reaction(info(TEAM, ANN), in_group).is_none());
+    assert!(message(&arrived(info(NEWS, NEWS), content()), &account()).is_none());
+}
+
+#[test]
+fn a_vote_opens_with_the_secret_of_its_poll() {
+    let options = chosen(&["Rice", "Noodles", "Rice"]);
+    let content = vote_for(key("POLL1", Some(false), Some(BEN)), &options, BEN, ANN);
+    let vote = sealed(info(TEAM, ANN), content).unwrap();
+    assert_eq!(vote.poll().as_str(), "POLL1");
+    assert_eq!(vote.creators(), [jid(BEN)]);
+    let mut names = ["Rice", "Noodles"].map(|name| {
+        let hash = compute_option_hash(name);
+        hash.iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    });
+    names.sort();
+    assert_eq!(
+        json!(vote.open(&SECRET, None)),
+        json!({
+            "chat": TEAM, "poll": "POLL1", "voter": ANN, "options": names, "at": AT * 1000 + 250
+        })
+    );
+}
+
+#[test]
+fn a_vote_that_is_taken_back_has_no_options() {
+    let content = vote_for(key("POLL1", Some(false), None), &[], ME, ANN);
+    assert!(opened(info(ANN, ANN), content).unwrap().options.is_empty());
+}
+
+#[test]
+fn a_vote_that_does_not_open_gives_nothing() {
+    let poll = || key("POLL1", Some(false), Some(BEN));
+    let vote = |voter: &str| {
+        let content = vote_for(poll(), &chosen(&["Rice"]), BEN, voter);
+        sealed(info(TEAM, ANN), content).unwrap()
+    };
+    assert!(vote(ANN).open(&SECRET, None).is_some());
+    assert!(vote(ANN).open(&[8; 32], None).is_none());
+    assert!(vote(ANN).open(&[7; 16], None).is_none());
+    // A vote of one person, sent again by another one.
+    assert!(vote(BEN).open(&SECRET, None).is_none());
+
+    let mut damaged = vote_for(poll(), &chosen(&["Rice"]), BEN, ANN);
+    let update = damaged.poll_update_message.as_option_mut().unwrap();
+    update.vote.as_option_mut().unwrap().enc_iv = Some(vec![0; 3]);
+    assert!(opened(info(TEAM, ANN), damaged).is_none());
+}
+
+#[test]
+fn a_vote_outside_the_contract_gives_nothing() {
+    let vote = |options: &[Vec<u8>]| {
+        let content = vote_for(key("POLL1", Some(false), None), options, ME, ANN);
+        opened(info(ANN, ANN), content)
+    };
+    let many: Vec<_> = (0..13_u8).map(|option| vec![option; 32]).collect();
+    assert_eq!(vote(&many[..12]).unwrap().options.len(), 12);
+    assert!(vote(&many).is_none());
+    assert!(vote(&[vec![1; 31]]).is_none());
+
+    // The creator of a poll in a group must have a name.
+    let nameless = vote_for(key("POLL1", Some(false), None), &[], BEN, ANN);
+    assert!(sealed(info(TEAM, ANN), nameless).is_none());
+    // A new option of a poll is not a vote.
+    let mut option = vote_for(key("POLL1", Some(false), None), &[], ME, ANN);
+    let update = option.poll_update_message.as_option_mut().unwrap();
+    update.vote = None.into();
+    assert!(sealed(info(ANN, ANN), option).is_none());
+}
+
+#[test]
+fn a_vote_finds_the_creator_and_the_address_that_closed_it() {
+    let rice = &chosen(&["Rice"]);
+    let ann_lid = "20000000002@lid";
+    let opens = |info: MessageInfo, content: wa::Message| opened(info, content).is_some();
+
+    // The key is written by the voter: here the voter made the poll.
+    let own = || key("POLL1", Some(true), None);
+    assert!(opens(info(ANN, ANN), vote_for(own(), rice, ANN, ANN)));
+    assert!(opens(info(ANN, ME), vote_for(own(), rice, ME, ME)));
+    // The other person of the chat made it.
+    let other = || key("POLL1", Some(false), None);
+    assert!(opens(info(ANN, ME), vote_for(other(), rice, ANN, ME)));
+    assert!(opens(info(ANN, ANN), vote_for(other(), rice, MY_LID, ANN)));
+    let mut to = info(ANN, ME);
+    to.source.recipient_alt = Some(jid(ann_lid));
+    assert!(opens(to, vote_for(other(), rice, ann_lid, ME)));
+    // The account voted on another device, under its other address.
+    assert!(opens(info(ANN, ME), vote_for(other(), rice, ANN, MY_LID)));
+    // The account has two addresses in a group, and the client may know two of the voter.
+    let mine = key("POLL1", Some(false), Some(ME));
+    let mut from = info(TEAM, ANN);
+    from.source.sender_alt = Some(jid(ann_lid));
+    assert!(opens(from, vote_for(mine, rice, MY_LID, ann_lid)));
+
+    let bens = key("POLL1", Some(false), Some(BEN));
+    let ben_lid = "20000000003@lid";
+    let vote = sealed(info(TEAM, ANN), vote_for(bens, rice, ben_lid, ANN)).unwrap();
+    assert!(vote.open(&SECRET, None).is_none());
+    assert!(vote.open(&SECRET, Some(&jid(ben_lid))).is_some());
 }
 
 #[test]
@@ -1339,6 +1599,25 @@ fn the_events_for_the_contract_test_are_up_to_date() {
             number,
             eid: &format!("c{at}"),
             call,
+        });
+    }
+    for (at, emoji) in ["\u{2764}\u{FE0F}", ""].iter().enumerate() {
+        let content = reaction_to(key("OLD1", None, None), emoji, AT * 1000);
+        add(Event::Reaction {
+            number,
+            eid: &format!("a{at}"),
+            reaction: &reaction(info(TEAM, ANN), content).unwrap(),
+        });
+    }
+    for (at, options) in [chosen(&["Rice", "Noodles"]), Vec::new()]
+        .iter()
+        .enumerate()
+    {
+        let content = vote_for(key("POLL1", Some(false), Some(BEN)), options, BEN, ANN);
+        add(Event::PollVote {
+            number,
+            eid: &format!("v{at}"),
+            vote: &opened(info(TEAM, ANN), content).unwrap(),
         });
     }
     for event in [

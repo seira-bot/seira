@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { WaMessage } from "../../shared/whatsapp-wire.ts";
+import type { WaMessage, WaPollVote, WaReaction } from "../../shared/whatsapp-wire.ts";
 import { type ChatStore, HISTORY_BATCH_MESSAGES, isStatusUpdate, openChatStore } from "./chat-store.ts";
 
 const number = "n1";
@@ -54,12 +54,28 @@ function count(dir: string, table: string): number {
   }
 }
 
-/** The store has no write path for reactions and votes yet, so a test writes them straight into the fixture file. */
-function addReactionAndVote(dir: string, chat: string): void {
-  const raw = new DatabaseSync(join(dir, "chats.db"));
+const thumb = "\u{1F44D}";
+const rice = "a".repeat(64);
+const noodles = "b".repeat(64);
+
+function react(overrides: Partial<WaReaction> = {}): WaReaction {
+  return { chat: person, message: "M1", sender: person, emoji: thumb, at: 2_000, ...overrides };
+}
+
+function vote(overrides: Partial<WaPollVote> = {}): WaPollVote {
+  return { chat: person, poll: "M1", voter: person, options: [rice], at: 2_000, ...overrides };
+}
+
+function addReactionAndVote(store: ChatStore, chat: string): void {
+  expect(store.storeReaction(number, react({ chat }))).toBe("stored");
+  expect(store.storeVote(number, vote({ chat }))).toBe("stored");
+}
+
+/** Every row of one table, with a second read-only connection. */
+function rowsOf(dir: string, table: string): Record<string, unknown>[] {
+  const raw = new DatabaseSync(join(dir, "chats.db"), { readOnly: true });
   try {
-    raw.prepare("INSERT INTO wa_reaction (number_id, chat_jid, message_id, sender, emoji, at) VALUES (?, ?, ?, ?, ?, ?)").run(number, chat, "M1", person, "+1", 1);
-    raw.prepare("INSERT INTO wa_vote (number_id, chat_jid, poll_id, voter, choice, at) VALUES (?, ?, ?, ?, ?, ?)").run(number, chat, "M1", person, "yes", 1);
+    return raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map((row) => ({ ...row }));
   } finally {
     raw.close();
   }
@@ -188,7 +204,7 @@ describe("the privacy transition (AC-31)", () => {
     store.store(number, msg({ chat: group, id: "A", text: "secret words", media: media("a".repeat(64)) }), "live");
     store.store(number, msg({ chat: group, id: "B", change: "delete", text: undefined }), "live");
     store.upsertGroup(number, { chat: group, kind: "group", title: "Team", members: [{ member: "a@s.whatsapp.net", role: "admin" }] });
-    addReactionAndVote(dir, group);
+    addReactionAndVote(store, group);
     expect(count(dir, "wa_message")).toBe(2);
     expect(count(dir, "wa_message_fts")).toBe(1);
 
@@ -334,11 +350,65 @@ describe("edit and delete for everyone (AC-34)", () => {
     expect(store.messages(number, person)[0]).toMatchObject({ deleted: true, text: null });
   });
 
-  it("lets a group admin delete the message of another sender", () => {
+  it("erases the message of the author that the delete names, as for a delete by a group admin", () => {
     const { store } = open();
     store.store(number, msg({ chat: group, sender: "a@s.whatsapp.net" }), "live");
-    store.store(number, msg({ chat: group, sender: "admin@s.whatsapp.net", change: "delete", text: undefined }), "live");
-    expect(store.messages(number, group)[0]).toMatchObject({ sender: "a@s.whatsapp.net", deleted: true, text: null });
+    store.store(number, msg({ chat: group, sender: "a@s.whatsapp.net", change: "delete", text: undefined }), "live");
+    expect(store.messages(number, group)).toMatchObject([{ sender: "a@s.whatsapp.net", deleted: true, text: null }]);
+  });
+
+  it("does not reach the message of another person with the same id", () => {
+    const { store, dir } = open();
+    const b = { chat: group, sender: "b@s.whatsapp.net" };
+    store.store(number, msg({ chat: group, sender: "a@s.whatsapp.net" }), "live");
+    addReactionAndVote(store, group);
+    store.store(number, msg({ ...b, change: "delete", text: undefined }), "live");
+    const kept = () => store.messages(number, group).find((message) => message.sender === "a@s.whatsapp.net");
+    expect(kept()).toMatchObject({ deleted: false, text: "hello there" });
+    expect(store.search(number, "hello")).toHaveLength(1);
+    expect(count(dir, "wa_reaction")).toBe(1);
+    expect(count(dir, "wa_vote")).toBe(1);
+    // The delete still holds back a late copy from its own author.
+    expect(store.store(number, msg(b), "live").outcome).toBe("duplicate");
+  });
+
+  it("does not hold back a later message of another person after a delete for an unknown id", () => {
+    const { store } = open();
+    store.store(number, msg({ chat: group, sender: "b@s.whatsapp.net", change: "delete", text: undefined }), "live");
+    expect(store.store(number, msg({ chat: group, sender: "a@s.whatsapp.net" }), "live").outcome).toBe("stored");
+    expect(store.search(number, "hello")).toHaveLength(1);
+  });
+
+  it("removes the reactions and votes with the last message of an id", () => {
+    let time = 1_000;
+    const { store, dir } = open({ now: () => time });
+    store.store(number, msg({ chat: group, expires_at: 5_000 }), "live");
+    addReactionAndVote(store, group);
+    store.store(number, msg({ chat: group, sender: "b@s.whatsapp.net", change: "delete", text: undefined }), "live");
+    time = 6_000;
+    store.purgeExpired();
+    expect(count(dir, "wa_reaction")).toBe(0);
+    expect(count(dir, "wa_vote")).toBe(0);
+  });
+
+  it.each([
+    ["the other person of a direct chat", person, false, true],
+    ["the number itself in a direct chat", person, true, true],
+    ["the number itself in a group", group, true, true],
+    ["a member of a group", group, false, false],
+  ])("finds a message by a different address of %s", (_name, chat, from_me, found) => {
+    const { store } = open();
+    store.store(number, msg({ chat, from_me, sender: "a@s.whatsapp.net" }), "live");
+    store.store(number, msg({ chat, from_me, sender: "a@lid", change: "delete", text: undefined }), "live");
+    const message = store.messages(number, chat).find((row) => row.sender === "a@s.whatsapp.net");
+    expect(message?.deleted).toBe(found);
+  });
+
+  it("does not mix up the two sides of a direct chat", () => {
+    const { store } = open();
+    store.store(number, msg({ from_me: true, sender: "me@s.whatsapp.net" }), "live");
+    store.store(number, msg({ change: "delete", text: undefined }), "live");
+    expect(store.messages(number, person).find((message) => message.fromMe)?.deleted).toBe(false);
   });
 });
 
@@ -364,7 +434,7 @@ describe("communities (AC-36)", () => {
     store.store(number, msg({ chat: community, id: "A", text: "needle first", media: { mime: "image/png", size: 10, sha256: "d".repeat(64) } }), "live");
     store.store(number, msg({ chat: community, id: "B", text: "needle second" }), "live");
     store.store(number, msg({ chat: group, id: "C", text: "needle kept", media: { mime: "image/png", size: 10, sha256: "e".repeat(64) } }), "live");
-    addReactionAndVote(dir, community);
+    addReactionAndVote(store, community);
     expect(store.chat(number, community)?.kind).toBe("group");
     expect(store.messages(number, community)).toHaveLength(2);
 
@@ -499,7 +569,7 @@ describe("the purge of expired messages (AC-35)", () => {
     const media = { mime: "image/jpeg", size: 3, sha256: sha(7), ref: "r7" };
     store.store(number, msg({ id: "M1", text: "needle gone", kind: "image", media, expires_at: 5_000 }), "live");
     store.store(number, msg({ id: "M2", text: "needle stays" }), "live");
-    addReactionAndVote(dir, person);
+    addReactionAndVote(store, person);
     time = 6_000;
     const purge = store.purgeExpired();
     expect(purge).toEqual({ removed: 1, droppedMedia: [sha(7)], more: false });
@@ -544,5 +614,191 @@ describe("the purge of expired messages (AC-35)", () => {
     } finally {
       raw.close();
     }
+  });
+});
+
+describe("reactions and poll votes", () => {
+  const emojis = (dir: string) => rowsOf(dir, "wa_reaction").map((row) => row.emoji);
+  const choices = (dir: string) => rowsOf(dir, "wa_vote").map((row) => JSON.parse(String(row.choice)));
+
+  it("keeps the newest reaction of each person on each message", () => {
+    const { store, dir } = open();
+    store.store(number, msg({ chat: group }), "live");
+    expect(store.storeReaction(number, react({ chat: group }))).toBe("stored");
+    expect(store.storeReaction(number, react({ chat: group, emoji: "x", at: 3_000 }))).toBe("stored");
+    expect(store.storeReaction(number, react({ chat: group, sender: "1555010002@s.whatsapp.net", emoji: "y" }))).toBe("stored");
+    expect(rowsOf(dir, "wa_reaction")).toEqual([
+      { number_id: number, chat_jid: group, message_id: "M1", sender: person, emoji: "x", at: 3_000 },
+      { number_id: number, chat_jid: group, message_id: "M1", sender: "1555010002@s.whatsapp.net", emoji: "y", at: 2_000 },
+    ]);
+  });
+
+  it("changes nothing when the same one arrives again", () => {
+    const { store, dir } = open();
+    addReactionAndVote(store, person);
+    expect(store.storeReaction(number, react())).toBe("duplicate");
+    expect(store.storeVote(number, vote())).toBe("duplicate");
+    expect(count(dir, "wa_reaction")).toBe(1);
+    expect(count(dir, "wa_vote")).toBe(1);
+  });
+
+  it("takes the later one of two with the same time", () => {
+    const { store, dir } = open();
+    store.storeReaction(number, react());
+    expect(store.storeReaction(number, react({ emoji: null }))).toBe("stored");
+    expect(emojis(dir)).toEqual([""]);
+  });
+
+  it("does not let an older one replace a newer one", () => {
+    const { store, dir } = open();
+    store.storeReaction(number, react({ emoji: "new", at: 3_000 }));
+    expect(store.storeReaction(number, react({ emoji: "old" }))).toBe("discarded");
+    expect(emojis(dir)).toEqual(["new"]);
+    store.storeVote(number, vote({ options: [noodles], at: 3_000 }));
+    expect(store.storeVote(number, vote())).toBe("discarded");
+    expect(choices(dir)).toEqual([[noodles]]);
+  });
+
+  it("does not bring back one that was taken back", () => {
+    const { store, dir } = open();
+    store.storeReaction(number, react({ emoji: null, at: 3_000 }));
+    expect(store.storeReaction(number, react())).toBe("discarded");
+    expect(emojis(dir)).toEqual([""]);
+    store.storeVote(number, vote({ options: [], at: 3_000 }));
+    expect(store.storeVote(number, vote())).toBe("discarded");
+    expect(choices(dir)).toEqual([[]]);
+  });
+
+  it("treats the same options in another order as the same vote", () => {
+    const { store } = open();
+    store.storeVote(number, vote({ options: [rice, noodles] }));
+    expect(store.storeVote(number, vote({ options: [noodles, rice] }))).toBe("duplicate");
+  });
+
+  it("keeps numbers, chats, messages and people apart", () => {
+    const { store, dir } = open();
+    const other = "1555010002@s.whatsapp.net";
+    for (const [n, change] of [[number, {}], ["n2", {}], [number, { chat: group }]] as const) {
+      expect(store.storeReaction(n, react(change))).toBe("stored");
+      expect(store.storeVote(n, vote(change))).toBe("stored");
+    }
+    expect(store.storeReaction(number, react({ message: "M2" }))).toBe("stored");
+    expect(store.storeReaction(number, react({ sender: other }))).toBe("stored");
+    expect(store.storeVote(number, vote({ poll: "M2" }))).toBe("stored");
+    expect(store.storeVote(number, vote({ voter: other }))).toBe("stored");
+    expect(count(dir, "wa_reaction")).toBe(5);
+    expect(count(dir, "wa_vote")).toBe(5);
+  });
+
+  it("keeps one that arrives before its message, and leaves the chat list alone", () => {
+    const { store, dir } = open();
+    addReactionAndVote(store, person);
+    expect(store.chat(number, person)).toBeUndefined();
+    expect(store.store(number, msg({ kind: "poll" }), "live").outcome).toBe("stored");
+    expect(emojis(dir)).toEqual([thumb]);
+    expect(choices(dir)).toEqual([[rice]]);
+    store.storeReaction(number, react({ at: 9_000_000_000_000 }));
+    expect(store.chat(number, person)?.lastAt).toBe(1_700_000_000_000);
+  });
+
+  it.each([
+    ["with the message in the store", true],
+    ["without the message in the store", false],
+  ])("removes them with a message that is deleted for everyone, %s", (_name, arrived) => {
+    const { store, dir } = open();
+    if (arrived) store.store(number, msg(), "live");
+    addReactionAndVote(store, person);
+    store.storeReaction(number, react({ message: "M2" }));
+    store.store(number, msg({ change: "delete", text: undefined }), "live");
+    expect(rowsOf(dir, "wa_reaction").map((row) => row.message_id)).toEqual(["M2"]);
+    expect(count(dir, "wa_vote")).toBe(0);
+    expect(store.storeReaction(number, react({ at: 9_000 }))).toBe("discarded");
+    expect(store.storeVote(number, vote({ at: 9_000 }))).toBe("discarded");
+    expect(count(dir, "wa_reaction")).toBe(1);
+  });
+
+  it("stores none for a message that has expired", () => {
+    let time = 1_000;
+    const { store, dir } = open({ now: () => time });
+    store.store(number, msg({ expires_at: 5_000 }), "live");
+    time = 6_000;
+    expect(store.storeReaction(number, react())).toBe("discarded");
+    // This one came before its message, and the message came too late.
+    store.storeReaction(number, react({ message: "M2" }));
+    expect(store.store(number, msg({ id: "M2", expires_at: 5_000 }), "live").outcome).toBe("discarded");
+    expect(count(dir, "wa_reaction")).toBe(0);
+  });
+
+  describe("when two people use the same message id", () => {
+    const other = "1555010002@s.whatsapp.net";
+    const live = msg({ chat: group });
+    const expiring = msg({ chat: group, sender: other, expires_at: 5_000 });
+
+    it("keeps them until the last of the messages is purged", () => {
+      let time = 1_000;
+      const { store, dir } = open({ now: () => time });
+      store.store(number, { ...live, expires_at: 8_000 }, "live");
+      store.store(number, expiring, "live");
+      addReactionAndVote(store, group);
+      time = 6_000;
+      expect(store.purgeExpired().removed).toBe(1);
+      expect(count(dir, "wa_reaction")).toBe(1);
+      expect(count(dir, "wa_vote")).toBe(1);
+      time = 9_000;
+      expect(store.purgeExpired().removed).toBe(1);
+      expect(count(dir, "wa_reaction")).toBe(0);
+      expect(count(dir, "wa_vote")).toBe(0);
+    });
+
+    it("keeps them when the other message arrives already expired", () => {
+      const { store, dir } = open({ now: () => 6_000 });
+      store.store(number, live, "live");
+      addReactionAndVote(store, group);
+      expect(store.store(number, expiring, "live").outcome).toBe("discarded");
+      expect(count(dir, "wa_reaction")).toBe(1);
+      expect(count(dir, "wa_vote")).toBe(1);
+    });
+
+    it("stores a new one while one of the messages is still there", () => {
+      let time = 1_000;
+      const { store } = open({ now: () => time });
+      store.store(number, live, "live");
+      store.store(number, expiring, "live");
+      time = 6_000;
+      addReactionAndVote(store, group);
+    });
+  });
+
+  it("writes nothing when a part of the work fails", () => {
+    const { store, dir } = open();
+    const raw = new DatabaseSync(join(dir, "chats.db"));
+    raw.exec("CREATE TRIGGER fixture_failure BEFORE INSERT ON wa_log BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+    raw.close();
+    expect(() => store.storeReaction(number, react())).toThrow("fixture failure");
+    expect(() => store.storeVote(number, vote())).toThrow("fixture failure");
+    expect(count(dir, "wa_reaction")).toBe(0);
+    expect(count(dir, "wa_vote")).toBe(0);
+  });
+
+  it("stores none for a private chat, a community or a status update", () => {
+    const { store, dir } = open({ keepPrivate: (_n, chat) => chat === person });
+    store.upsertGroup(number, { chat: community, kind: "community" });
+    for (const chat of [person, community, "status@broadcast"]) {
+      expect(store.storeReaction(number, react({ chat }))).toBe("discarded");
+      expect(store.storeVote(number, vote({ chat }))).toBe("discarded");
+    }
+    expect(count(dir, "wa_reaction")).toBe(0);
+    expect(count(dir, "wa_vote")).toBe(0);
+  });
+
+  it("writes no person, chat, emoji or option to the log table", () => {
+    const { store, dir } = open();
+    addReactionAndVote(store, person);
+    store.storeReaction(number, react({ at: 1 }));
+    expect(rowsOf(dir, "wa_log").map((row) => [row.event, row.detail])).toEqual([
+      ["stored", "reaction"],
+      ["stored", "vote"],
+      ["discarded", "older"],
+    ]);
   });
 });

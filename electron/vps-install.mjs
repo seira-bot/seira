@@ -10,8 +10,10 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createCloneStart } from "./vps-clone.mjs";
 import { createCloudRun, CreateFailure, hetzner } from "./vps-create.mjs";
 import { defaultKeyFiles, resolveSshConfig } from "./vps-install-ssh-config.mjs";
+import { KEEP_ATTEMPT, REMOVE_ATTEMPT, REMOVE_MS, ROTATE_HOST_KEYS, RUNNER } from "./vps-install-scripts.mjs";
 import { createSavedHosts, fingerprint, hostKeySources, hostKeyStatus, keyType, knownTypes, parseKnownHosts, preferredHostKeyAlgorithms } from "./vps-install-hosts.mjs";
 
 export const CONNECT_TIMEOUT_MS = 15_000;
@@ -21,44 +23,6 @@ const DONE_GRACE_MS = 5_000;
 const RECONNECT_TRIES = 6;
 const RECONNECT_GAP_MS = 5_000;
 
-/**
- * Uploaded next to install.sh. `--detach` starts the install in its own session, so a dropped SSH link does not stop
- * it, and returns once its pid is written. The installer reads the emailed code from the `input` FIFO and writes to
- * `log`; the exit line tells a finished run from a dropped link. `input`, `log` and `pid` are made by the SSH user
- * before this runs, so they stay that user's files in that user's 0700 folder even when this runs as root. The log can
- * hold the first-admin pairing link, so a folder the app never came back to remove goes away after 15 minutes.
- */
-export const RUNNER = `cd "$(dirname "$0")" || exit 1
-if [ "$1" = --detach ]; then
-  shift
-  if command -v setsid >/dev/null 2>&1; then setsid sh ./run.sh --run "$@" </dev/null >/dev/null 2>&1 &
-  else nohup sh ./run.sh --run "$@" </dev/null >/dev/null 2>&1 &
-  fi
-  tries=0
-  while [ ! -s pid ] && [ "$tries" -lt 100 ]; do sleep 0.1; tries=$((tries + 1)); done
-  [ -s pid ]
-  exit
-fi
-shift
-echo $$ > pid
-exec 3<>input
-sh ./install.sh "$@" <&3 >>log 2>&1
-echo "::seira-exit $?" >>log
-folder=$(pwd)
-(sleep 900; rm -rf -- "$folder") </dev/null >/dev/null 2>&1 &
-`;
-
-/** Makes new host keys on a server that started with keys this app handed over, and prints the new ed25519 key. */
-export const ROTATE_HOST_KEYS = `keys=/etc/ssh
-fresh=$(mktemp -d "$keys/.seira-keys.XXXXXXXXXX") || exit 1
-trap 'rm -rf -- "$fresh"' EXIT
-mkdir -p "$fresh/etc/ssh" &&
-  ssh-keygen -A -f "$fresh" >/dev/null &&
-  test -s "$fresh/etc/ssh/ssh_host_ed25519_key" &&
-  test -s "$fresh/etc/ssh/ssh_host_ed25519_key.pub" &&
-  mv -f "$fresh"/etc/ssh/ssh_host_* "$keys/" &&
-  { systemctl reload ssh || systemctl reload sshd || service ssh reload; } >/dev/null 2>&1 &&
-  cat "$keys/ssh_host_ed25519_key.pub"`;
 const KEY_FILE_LIMIT = 64 * 1024;
 
 export function readKeyFile(file) {
@@ -230,10 +194,12 @@ function connectFailure(error, flags) {
  *   rotateHostKeysCommand?: string,
  *   reconnectTries?: number,
  *   reconnectGapMs?: number,
- * }} deps
+ *   clone?: { refusal(): Promise<string | null>, attempt: string } | null,
+ * }} deps `clone`: the computer is for a clone (vps-clone.mjs), so it must hold no Seira yet, and what this attempt
+ * installed goes away again when it ends early. `refusal` is asked before anything is sent to the computer.
  */
 export function createInstallSession(deps) {
-  const { emit: send, addServer, installer, savedHosts, createClient = defaultCreateClient, connectTimeoutMs = CONNECT_TIMEOUT_MS,
+  const { emit: send, addServer, installer, savedHosts, clone = null, createClient = defaultCreateClient, connectTimeoutMs = CONNECT_TIMEOUT_MS,
     reconnectTries = RECONNECT_TRIES, reconnectGapMs = RECONNECT_GAP_MS, rotateHostKeysCommand = ROTATE_HOST_KEYS } = deps;
   const knownHostsFile = deps.knownHostsFile ?? path.join(os.homedir(), ".ssh", "known_hosts");
   const agent = deps.agent === undefined ? agentSocket() : deps.agent;
@@ -263,6 +229,8 @@ export function createInstallSession(deps) {
   let pinnedFingerprint = null;
   let dropKey = null;
   let cancelled = false;
+  let launched = false;
+  let starting = null;
   let making = null;
   let lastLink = null;
   let lastAddress = null;
@@ -283,6 +251,11 @@ export function createInstallSession(deps) {
     if (Array.isArray(clean.items)) clean.items = clean.items.map((item) => ({ ...item, sentence: scrub(item.sentence) }));
     send(clean);
   };
+  const forget = (link) => {
+    if (!link) return;
+    try { link.removeAllListeners(); link.on("error", () => {}); } catch { /* already gone */ }
+    for (const field of ["password", "privateKey", "passphrase"]) if (link.config && field in link.config) link.config[field] = undefined;
+  };
   const drop = () => {
     if (secrets?.key) secrets.key.fill(0);
     secrets = null;
@@ -292,12 +265,7 @@ export function createInstallSession(deps) {
     armTimer = () => {};
     const link = lastLink;
     lastLink = null;
-    if (link) {
-      try { link.removeAllListeners(); link.on("error", () => {}); } catch { /* already gone */ }
-      for (const field of ["password", "privateKey", "passphrase"]) {
-        if (link.config && field in link.config) link.config[field] = undefined;
-      }
-    }
+    forget(link);
   };
 
   function prepare(request) {
@@ -365,6 +333,7 @@ export function createInstallSession(deps) {
         clearTimeout(timer);
         timer = setTimeout(() => { flags.timedOut = true; reject(connectFailure(null, flags)); try { link.destroy(); } catch { /* already closed */ } }, connectTimeoutMs);
       };
+      forget(lastLink);
       const link = createClient();
       client = link;
       lastLink = link;
@@ -457,10 +426,10 @@ export function createInstallSession(deps) {
     });
   }
 
-  async function run(command, { input = null } = {}) {
+  async function run(command, { input = null, ms = QUICK_MS } = {}) {
     const { stream, closed } = await open(command);
     if (input !== null) stream.end(input); else stream.end();
-    return within(closed, QUICK_MS, () => { throw new InstallFailure("timeout", { step: lastStep }); });
+    return within(closed, ms, () => { throw new InstallFailure("timeout", { step: lastStep }); });
   }
 
   const prefix = () => (elevation === "root" ? "" : elevation === "sudo" ? "sudo -n " : "sudo -S -p '' ");
@@ -507,6 +476,7 @@ export function createInstallSession(deps) {
     if (runner.code !== 0) throw new InstallFailure("upload");
   }
 
+  const newOnly = clone ? ` --new-only ${shellQuote(clone.attempt)}` : "";
   const script = (args) => `${prefix()}sh ${shellQuote(`${directory}/install.sh`)} ${args}`;
 
   async function runScript(args, onEvent) {
@@ -521,7 +491,7 @@ export function createInstallSession(deps) {
     stage = "checking";
     const items = [];
     let result = null, failed = null;
-    await runScript("--check --tunnel --events", (event) => {
+    await runScript(`--check --tunnel --events${newOnly}`, (event) => {
       if (event.type === "check") { items.push({ id: event.id, level: event.level, sentence: event.sentence }); emit({ type: "check", id: event.id, level: event.level, sentence: event.sentence }); }
       else if (event.type === "checks") result = event.result;
       else if (event.type === "fail") failed = event.sentence;
@@ -554,13 +524,34 @@ export function createInstallSession(deps) {
     setTimeout(() => { try { link.destroy(); } catch { /* already closed */ } }, 500).unref?.();
   }
 
+  /** Stops the install and removes what this run made. True when some of a clone's new server may still be there. */
+  async function cleanUp() {
+    if (!clone || !launched) {
+      await within(stopDetached().then(removeTemporaryFolder), CANCEL_BUDGET_MS, () => undefined);
+      return false;
+    }
+    send({ type: "phase", phase: "removing" });
+    const taken = async () => {
+      await starting?.catch(() => undefined);
+      await stopDetached();
+      const gone = await run(`${prefix()}sh -c ${shellQuote(REMOVE_ATTEMPT)} sh ${shellQuote(clone.attempt)} ${inFolder("install.sh")} "$(cat ${inFolder("pid")})"`, { input: sudoInput(), ms: REMOVE_MS });
+      await removeTemporaryFolder();
+      return gone.code !== 0;
+    };
+    return within(taken().catch(() => true), REMOVE_MS, () => true);
+  }
+
   async function fail(error) {
     if (finished) return;
-    const failure = error instanceof InstallFailure ? error : new InstallFailure("unreachable");
+    let failure = error instanceof InstallFailure ? error : new InstallFailure("unreachable");
+    if (clone && launched && failure.reason === "hostKeyChanged") failure = new InstallFailure("clone.hostKey");
     if (failure.reason === "hostKeyChanged" && failure.source === "saved" && target) conflict = { host: target.host, port: target.port };
-    emit({ type: "failed", reason: failure.reason, step: failure.step, sentence: failure.sentence, ...(failure.source ? { source: failure.source } : {}) });
+    const said = { type: "failed", reason: failure.reason, step: failure.step, sentence: failure.sentence, ...(failure.source ? { source: failure.source } : {}) };
+    if (!clone) emit(said);
     finished = true;
-    await within(stopDetached().then(removeTemporaryFolder), CANCEL_BUDGET_MS, () => undefined);
+    const left = await cleanUp();
+    // What was taken back has no log to look at any more.
+    if (clone) emit(left ? { ...said, left } : { ...said, sentence: said.sentence?.replace(/\s*Its log: .*$/, "") ?? null });
     closeConnection();
     drop();
   }
@@ -568,7 +559,8 @@ export function createInstallSession(deps) {
   const added = async (url) => {
     let outcome;
     try { outcome = await addServer(url); } catch { outcome = { outcome: "problem" }; }
-    return outcome === true || outcome === undefined || (typeof outcome === "object" && outcome?.outcome === "connected");
+    const ok = outcome === true || outcome === undefined || (typeof outcome === "object" && outcome?.outcome === "connected");
+    return { ok, ...(clone && typeof outcome === "object" ? outcome?.said : {}) };
   };
 
   /** A new one-time link from the installed server, over the same connection, for a second try at adding it. */
@@ -607,23 +599,29 @@ export function createInstallSession(deps) {
   async function finishWithPairing(url) {
     if (cancelled || finished) return;
     finished = true;
+    if (clone) {
+      send({ type: "phase", phase: "handover" });
+      await run(`${prefix()}sh -c ${shellQuote(KEEP_ATTEMPT)} sh ${shellQuote(clone.attempt)}`, { input: sudoInput() }).catch(() => undefined);
+    }
     await within(removeTemporaryFolder(), CANCEL_BUDGET_MS, () => undefined);
-    let ok = await added(url);
+    let { ok, ...said } = await added(url);
     if (!ok && !cancelled) {
       const again = await within(freshPairingLink(), QUICK_MS, () => null);
-      if (again) ok = await added(again);
+      if (again) ({ ok, ...said } = await added(again));
     }
     if (ok) await within(dropAccessKey(), QUICK_MS, () => undefined);
     closeConnection();
     drop();
     if (cancelled) return;
-    send(ok ? { type: "connected" } : { type: "failed", reason: "pairFailed", step: "pair", sentence: null });
+    send(ok ? { type: "connected", ...said } : { type: "failed", reason: "pairFailed", step: "pair", sentence: null, ...said });
   }
 
   async function launch(args) {
     const made = await run(`rm -f ${inFolder("input")} && mkfifo -m 600 ${inFolder("input")} && : > ${inFolder("log")} && : > ${inFolder("pid")} && chmod 600 ${inFolder("log")} ${inFolder("pid")}`);
     if (made.code !== 0) throw new InstallFailure("upload");
-    const started = await run(`${prefix()}sh ${inFolder("run.sh")} --detach ${args}`, { input: sudoInput() });
+    launched = true;
+    starting = run(`${prefix()}sh ${inFolder("run.sh")} --detach ${args}`, { input: sudoInput() });
+    const started = await starting;
     if (started.code !== 0) throw new InstallFailure("installer", { step: lastStep });
     detached = true;
   }
@@ -666,7 +664,7 @@ export function createInstallSession(deps) {
   async function runInstall({ installDocker, installApparmor, allowUntestedOs }) {
     stage = "installing";
     emit({ type: "phase", phase: "installing" });
-    const args = `--tunnel --events --account-email ${shellQuote(email)}${installDocker ? " --install-docker" : ""}${installApparmor ? " --install-apparmor" : ""}${allowUntestedOs ? " --allow-untested-os" : ""}`;
+    const args = `--tunnel --events${newOnly} --account-email ${shellQuote(email)}${installDocker ? " --install-docker" : ""}${installApparmor ? " --install-apparmor" : ""}${allowUntestedOs ? " --allow-untested-os" : ""}`;
     let pair = null, pairSeen = false, announced = "", failedStep = null, failedSentence = null, fatal = null, exited = false;
     let asks = 0, lines = 0, announce = () => {}, doneSeen = () => {};
     const pairWait = new Promise((resolve) => { announce = resolve; });
@@ -703,16 +701,21 @@ export function createInstallSession(deps) {
       if (finished) return;
     }
     detached = false;
-    throw new InstallFailure(pairSeen ? "pairFailed" : "installer", { step: failedStep ?? lastStep, sentence: failedSentence ?? fatal });
+    throw new InstallFailure(pairSeen && !clone ? "pairFailed" : "installer", { step: failedStep ?? lastStep, sentence: failedSentence ?? fatal });
   }
 
   return {
     stage: () => stage,
+    /** Whether any of the person's sign-in is still in memory here. */
+    holdsSignIn: () => Boolean(secrets || lastLink || pendingPrompt),
 
     async start(request) {
       if (stage !== "idle") return;
       stage = "connecting";
       try {
+        const refusal = await clone?.refusal();
+        if (finished) return;
+        if (refusal) throw new InstallFailure(refusal);
         const prepared = prepare(request);
         pinnedFingerprint = typeof request.hostFingerprint === "string" ? request.hostFingerprint : null;
         dropKey = typeof request.dropAuthorizedKey === "string" && /^[A-Za-z0-9+/=]{40,800}$/.test(request.dropAuthorizedKey) ? request.dropAuthorizedKey : null;
@@ -809,10 +812,10 @@ export function createInstallSession(deps) {
       if (pendingPrompt) { const { finish } = pendingPrompt; pendingPrompt = null; try { finish([]); } catch { /* handshake already ended */ } }
       if (pendingHostKey) { const { verify } = pendingHostKey; pendingHostKey = null; try { verify(false); } catch { /* handshake already ended */ } }
       try { installerStream?.signal?.("TERM"); } catch { /* the server ignores signals */ }
-      await within(stopDetached().then(removeTemporaryFolder), CANCEL_BUDGET_MS, () => undefined);
+      const left = await cleanUp();
       closeConnection();
       drop();
-      send({ type: "cancelled" });
+      send(left ? { type: "failed", reason: "clone.left", step: null, sentence: null, left } : { type: "cancelled" });
     },
   };
 }
@@ -832,9 +835,11 @@ const text = (value, limit) => (typeof value === "string" ? value.slice(0, limit
  *   packaged: boolean,
  *   createClient?: () => any,
  *   fetchImpl?: typeof fetch,
+ *   clones?: Parameters<typeof createCloneStart>[0],
  * }} deps
  */
-export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resourcesPath, packaged, createClient, fetchImpl }) {
+export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resourcesPath, packaged, createClient, fetchImpl, clones = null }) {
+  const clone = createCloneStart(clones);
   const savedHosts = createSavedHosts({ dir: dataDir });
   let current = null;
   let pickedKey = null;
@@ -874,12 +879,15 @@ export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resour
     sender.on?.("did-start-navigation", onNavigate);
     return session;
   };
-  const installSession = (emit) => createInstallSession({ installer: installerPath({ packaged, resourcesPath }), savedHosts, addServer: add, createClient, emit });
+  const installSession = (emit, old = null) => createInstallSession({ installer: installerPath({ packaged, resourcesPath }), savedHosts, createClient, emit,
+    ...(old ? { addServer: old.reserve, clone: old } : { addServer: add }) });
+  handle("clone-places", () => clone.places());
 
   handle("start", async (event, request) => {
     lastRun = null;
-    const session = begin(event.sender, installSession);
     const input = request && typeof request === "object" ? request : {};
+    const old = input.clone === undefined ? null : clone.of(text(input.clone, 100));
+    const session = begin(event.sender, (emit) => installSession(emit, old));
     void session.start({
       address: text(input.address, 300), user: text(input.user, 80), email: text(input.email, 300), method: text(input.method, 10),
       password: text(input.password, 1024), sudoPassword: text(input.sudoPassword, 1024), passphrase: text(input.passphrase, 1024), keyPath: pickedKey ?? "",

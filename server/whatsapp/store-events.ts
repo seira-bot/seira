@@ -20,7 +20,7 @@ export type ChatStoreEventsOptions = {
  * only then does the server answer `stored`, so the engine confirms it to WhatsApp after it is safe.
  * If the store fails, the answer is `failed` and the engine keeps the message unconfirmed.
  *
- * Only `msg`, `history` and `group` are handled here. Another event that needs an answer (`newsletter`,
+ * Only `msg`, `history`, `reaction`, `poll_vote` and `group` are handled here. Another event that needs an answer (`newsletter`,
  * `call`) gets none yet: the engine keeps it unconfirmed until a later slice stores it.
  *
  * A `history` batch goes into the store in chunks of at most `HISTORY_BATCH_MESSAGES` messages, with a yield to the
@@ -94,10 +94,12 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
       enqueueHistory(event);
       return;
     }
-    if (event.type !== "msg") return;
+    if (event.type !== "msg" && event.type !== "reaction" && event.type !== "poll_vote") return;
     let outcome: "stored" | "duplicate" | "discarded" | "failed";
     try {
-      outcome = store.store(event.number, event.message, event.source).outcome;
+      if (event.type === "reaction") outcome = store.storeReaction(event.number, event);
+      else if (event.type === "poll_vote") outcome = store.storeVote(event.number, event);
+      else outcome = store.store(event.number, event.message, event.source).outcome;
     } catch {
       outcome = "failed";
     }
