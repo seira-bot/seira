@@ -2261,7 +2261,9 @@ describe("WhatsApp helper workflows", () => {
     expect(pins.map((pin) => pin.slice(66, -".tar.gz".length)).sort()).toEqual([...wanted].sort());
     const run = stepsOf(build).find((step) => step.name === "Install Rust")!.run!;
     expect(run).toContain("set -euo pipefail");
-    expect(run.indexOf("shasum -a 256 -c -")).toBeLessThan(run.indexOf("tar -xzf"));
+    const compare = '[ "$(hash_of "$archive")" = "$sha256" ] || { echo "::error::$archive does not have the pinned SHA-256."; exit 1; }';
+    expect(run).toContain(compare);
+    expect(run.indexOf(compare)).toBeLessThan(run.indexOf("tar -xzf"));
   });
 
   it("publish only from a manual start, after every build was installed", () => {

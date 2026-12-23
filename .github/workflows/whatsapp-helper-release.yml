@@ -66,10 +66,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir rust
+          # Windows has only sha256sum, and an older macOS has only shasum.
+          hash_of() { if command -v sha256sum > /dev/null; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi | cut -d ' ' -f 1; }
           pins=$(tr -d '\r' < "$GITHUB_WORKSPACE/seira-wa/ci/rust-release.sha256" | grep -E "  (rustc|cargo)-[0-9.]+-$HOST\.tar\.gz$|  rust-std-[0-9.]+-($HOST|$TRIPLE)\.tar\.gz$")
           while read -r sha256 archive; do
             curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$archive" "https://static.rust-lang.org/dist/$archive"
-            echo "$sha256  $archive" | shasum -a 256 -c -
+            [ "$(hash_of "$archive")" = "$sha256" ] || { echo "::error::$archive does not have the pinned SHA-256."; exit 1; }
             tar -xzf "$archive"
             for component in rustc cargo "rust-std-$HOST" "rust-std-$TRIPLE"; do
               if [ -d "${archive%.tar.gz}/$component" ]; then cp -R "${archive%.tar.gz}/$component/." rust/; fi
@@ -92,7 +94,7 @@ jobs:
           [ "$(command -v cargo)" -ef "$RUNNER_TEMP/rust/bin/cargo" ] || [ "$(command -v cargo)" -ef "$RUNNER_TEMP/rust/bin/cargo.exe" ] || { echo "::error::cargo is not the pinned one."; exit 1; }
           cargo --version
           node scripts/build-whatsapp-helper.mjs "$TARGET" whatsapp-build
-          shasum -a 256 whatsapp-build/* | tee -a "$GITHUB_STEP_SUMMARY"
+          node -e 'const fs = require("node:fs"); for (const name of fs.readdirSync("whatsapp-build")) console.log(require("node:crypto").createHash("sha256").update(fs.readFileSync(`whatsapp-build/${name}`)).digest("hex") + "  " + name)' | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: seira-wa-${{ matrix.target }}
