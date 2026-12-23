@@ -49,15 +49,18 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
         latest.current = saved.doc;
         replace(saved.doc);
         const refusedIds = new Set((saved.refused ?? []).map((one) => one.id).filter(Boolean));
+        let dropped = false;
         for (const [id, sentDraft] of typed) {
           const now = drafts.current.get(id);
           if (!now) continue;
+          if (refusedIds.has(id)) dropped = true;
           if (refusedIds.has(id) || (saved.refused === null && now.text === sentDraft.text)) drafts.current.delete(id);
           else now.base = saved.doc.seq;
         }
         if (saved.refused) {
           setNote(saved.refused.some((one) => one.code === "document_changed") ? "conflict" : "refused");
-          if (drafts.current.size) schedule();
+          // The rest of the typing goes again only when the batch changed: without that it would be refused the same way.
+          if (drafts.current.size && (dropped || extra.length > 0)) schedule();
           redraw((n) => n + 1);
           return null;
         }

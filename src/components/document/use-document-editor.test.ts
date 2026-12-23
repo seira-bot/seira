@@ -85,6 +85,19 @@ describe("the document editor", () => {
     expect(writes.at(-1)).toEqual({ seq: 4, ops: [{ op: "update", id: "b2", set: { text: "two!" } }] });
   });
 
+  it("doesn't send the same typing again when a batch of only typing is refused as a whole", async () => {
+    await show();
+    act(() => editor.type("b1", "x".repeat(50)));
+    answer = async (doc) => ({ doc, added: [], refused: [{ code: "too_big" }] });
+    await act(async () => { await editor.flush(); });
+    expect(editor.note).toBe("refused");
+    await act(async () => { vi.advanceTimersByTime(5_000); await Promise.resolve(); });
+    expect(writes).toHaveLength(1);
+    act(() => editor.type("b1", "short"));
+    await act(async () => { vi.advanceTimersByTime(700); await Promise.resolve(); });
+    expect(writes).toHaveLength(2);
+  });
+
   it("saves a table with the seq it had when the person began to change it", async () => {
     current = { ...current, blocks: [block("b1", 2, { type: "table", rows: [["Name", "Role"], ["Ada", ""]] })] };
     await show(true);
