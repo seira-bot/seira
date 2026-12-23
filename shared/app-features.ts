@@ -566,6 +566,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["estates", "estatesDrafts", "chatDrafts"],
   },
   {
+    id: "owner-handoff",
+    name: "Opening a self-hosted server from a dashboard",
+    place: "Settings → Overview → Open from a dashboard in Advanced mode, for an admin of a self-hosted server that holds a dashboard's key",
+    does: "Shows for whom and at which address a dashboard can open this server with one click, or why not. The owner turns it on or off and can sign out the browsers it opened. The key is placed on the server with seira handoff.",
+  },
+  {
     id: "estates-connection",
     name: "Estates settings of a self-hosted server",
     place: "Settings → Overview → Estates in Advanced mode, for an admin of a self-hosted server",

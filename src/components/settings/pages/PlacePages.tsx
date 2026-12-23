@@ -22,6 +22,7 @@ import { CustomDomainSettings } from "../../CustomDomainSettings";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import { DecisionModelSettings } from "../../DecisionModelSettings";
 import { EstatesSettings } from "../../EstateTargetSettings";
+import { OwnerHandoffSettings } from "../../OwnerHandoffSettings";
 import { DisplayNameSetting } from "../../DisplayNameSetting";
 import { RunReviewSection } from "../RunReviewSection";
 import { YourRhythmSection } from "../YourRhythmSection";
@@ -119,6 +120,7 @@ export function OverviewPage() {
     </SettingsGroup>
     {ctx.desktop && ctx.cloud && team && team.cloudPage && <div data-settings-block="people-and-plan"><TeamPeopleCard team={team} admin={ctx.admin} owner={teamOwner} /></div>}
     {place.kind === "server" && ctx.admin && !ctx.client && (ctx.advanced || anchor === "address") && <CustomDomainSettings />}
+    {place.kind === "server" && ctx.admin && !ctx.client && (ctx.advanced || anchor === "dashboard") && <OwnerHandoffSettings sought={anchor === "dashboard"} />}
     {place.kind === "server" && ctx.admin && !ctx.client && (ctx.advanced || anchor === "estates") && <EstatesSettings />}
   </>;
 }

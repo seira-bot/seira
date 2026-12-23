@@ -1343,6 +1343,11 @@ and what it writes there can run outside the box later. Run Seira as a user of i
 | `box_not_checked` | The server has just started and the box is not checked yet. Try again in a minute. |
 | `wrong_address`, `wrong_owner` | The request came to another address, or names another account. |
 
+**In Settings.** Once a key is here, an admin sees **Settings → Overview → Open from a dashboard**, in Advanced or Panel
+mode: for whom the key is, at which address, and whether it works now. The switch turns it on and off. **Turn on anyway**
+is there while a bot can run outside a box, and asks first. After you turn it off, **Sign them out** ends the browser
+sessions that the dashboard opened.
+
 `GET /api/owner-handoff` tells a signed-in admin the state. `POST /api/owner-handoff` with `{"on":false}` turns it off
 and closes the open sign-ins. `{"on":true}` turns it on, and `{"on":true,"acceptBotsOutsideBox":true}` also accepts the
 risk. Only the owner in the record can turn it on, from a signed-in session. A paired device without an email counts as

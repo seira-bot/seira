@@ -4346,6 +4346,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "es": {
@@ -11023,6 +11024,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "fr": {
@@ -15106,6 +15108,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "hi": {
@@ -19069,6 +19072,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "ja": {
@@ -27196,6 +27200,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "pt-br": {
@@ -41411,6 +41416,33 @@
       "activity.action.owner-handoff.on-outside-box": "7d7e7d0e52c62bba57baf8ce96b96fec1958a431f70b96b64226dc586e6567ab",
       "activity.action.owner-handoff.new-owner": "dce3a86ab5e178406c1820de8e05a57a6c07117872a2d077dd6981bbf2e4e1ac",
       "activity.action.owner-handoff.on": "fdc7bf5227a54cfe66ab1d4e664e4c89a7821ea7a8e779354145f764729898c9",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
+      "ownerHandoff.description": "26cd692e67da4e975fcf64e207fa28b18a63dd1122fca728485284a63a1aafc6",
+      "ownerHandoff.row": "21df90908be2a7477007941957ce867d4f163e7155051cf17899442fd0e2d07b",
+      "ownerHandoff.ready": "511aa726591783836d88bd6d36831a7ec77133d0caa2aefc0cd080fa1d350a8c",
+      "ownerHandoff.riskAccepted": "a57c5c97275103e2fdbd53031bdda49ac4216afb0f8ddfbd29bc46def73ba7b3",
+      "ownerHandoff.risk": "285352b930ef2ee6b1a7a905394bf55dbef53e9734cabbc7d734cf71c7fd9322",
+      "ownerHandoff.turnOnAnyway": "d023c6ba8215a406de8091fca9fcb9b811b67414efb880d7d95fe410dd51b53b",
+      "ownerHandoff.accept": "c740ce860080f266872d2b98ebedd2ed8043973c13c84d8dbda9204f07b43720",
+      "ownerHandoff.blocked.off": "95101928f611837854e669c30045c451aca54eacba988b414a0443b078c3ddf7",
+      "ownerHandoff.blocked.boxNotChecked": "214c142f3b6011ac8acbd3824de7f5b53c3b7081c52d082dbcbbebc410ea55e5",
+      "ownerHandoff.blocked.botsOutsideBox": "ebbf08986200a517f73b42967f3b31597423c7b91915bb25cd5bc72dfd8ce801",
+      "ownerHandoff.blocked.newKeyNeeded": "e893d9aa983f20559a8cc92d0b7024edc28d11d2b080de12a105ddfcfc4f0f9e",
+      "ownerHandoff.blocked.ownerChanged": "95ac605624bef12853e61b4d18d73f82263115926a2b05a24424c633cdc52b79",
+      "ownerHandoff.blocked.clearing": "a986e5d9015243ea4fbbac98fb5c18be5e65cd0a0755beaf023d9df365f52491",
+      "ownerHandoff.blocked.signInListFixed": "1086485cafc702e312fa7a978b4b45ebcd85db832674d1717d44f595e2a90dc5",
+      "ownerHandoff.blocked.other": "7810480165e44da601da4707d453ed2dfe418b9aa4e246cb94f723b497653c6d",
+      "ownerHandoff.noKey": "9e47d9905cd098a80f1e61d140e42b8883ef00f16b01fb09e4e01aee5b788042",
+      "ownerHandoff.noKeyLine": "d9ace9bd708bf05479fd95c4d42daa0c7c980df7fb141b9ede375d5b9bcf1849",
+      "ownerHandoff.adminOnly": "e80bf18856ed1e91638d948b3e42f1a19056cfa49d3207e1e80849302f1c053d",
+      "ownerHandoff.ownerOnly": "fe4fc94cdfac1c34d8f228755e0b92a3afd78c5d3b4fad30d2c32bdaf7a3e0a8",
+      "ownerHandoff.failed": "d38eba7d0144f41a9bc8b622ad8b95483c11e387e0c60d093cbb2cbb7934135d",
+      "ownerHandoff.unread": "3417da55f09618444e2795d0cf1e650e4a68bcd8bffef1c07a84c252545501e3",
+      "ownerHandoff.stillIn": "333d619c8a886b720c81b62ad669b00bc4ec7b5e22a0d6be6a030ae7cb8e820b",
+      "ownerHandoff.signOut": "b6c5346ee65fd2bafc224432b67729d1af66c5eb9ca38639c5272359c1f116e0",
+      "ownerHandoff.signedOut": "c99a647715b4d444682dea0624d0323e01b13205a8403d6033492f50411faf6f",
+      "ownerHandoff.signOutFailed": "eb6a89aa7352195c89fc60d76f979a1ca4efe5ea51b20dc48c85825da841d406",
+      "ownerHandoff.checkDevices": "1ead417e2c3bf53579c780b965b731a5831fbae5f7231ad869891598cc3a1f9d",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c",
       "estateConnection.description": "e95a5056c08089ad605d5ab5432d1d66c993c0840d24eb8078c29a1d2c0a2f72",
       "estateConnection.unavailable": "787406ddea2a10a482aadb0a7af672d2621eef25af4aba9af33d4ae4ed135509",
@@ -51723,6 +51755,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "zh-tw": {
@@ -62061,6 +62094,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "uk": {
@@ -66438,6 +66472,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "vi": {
@@ -72619,6 +72654,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "tr": {
@@ -78800,6 +78836,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "pl": {
@@ -86114,6 +86151,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "ru": {
@@ -93477,6 +93515,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "it": {
@@ -100660,6 +100699,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     },
     "ko": {
@@ -108483,6 +108523,7 @@
       "settings.limitReached.title": "60e9e05e5f6c152bf9c7254140da430b2babdfa9091267d48685562230ad06b4",
       "settings.limitReached.continue": "3f351cbec520a6dcde656cfa007e1a12daac04bf2712aa421cc24de925929a5f",
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
+      "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
     }
   }
