@@ -11,6 +11,10 @@ export class FormulaError {
 export type CellValue = number | string | boolean | null | FormulaError;
 
 const MAX_FORMULA = 4_000;
+/** The longest text a formula may make, as in Excel. */
+export const MAX_TEXT = 32_767;
+/** How deeply one formula may nest. */
+const MAX_NESTING = 64;
 /** Cells and steps one evaluator may visit before every further formula answers #NUM!. */
 const STEP_BUDGET = 3_000_000;
 /** How deep one formula may reach through others before the chain is computed from its far end first. */
@@ -67,7 +71,7 @@ function parse(text: string): Node | FormulaError {
   if (text.length > MAX_FORMULA) return new FormulaError("#ERROR!");
   const tokens = tokenize(text)?.filter((token) => token.t !== "ws");
   if (!tokens) return new FormulaError("#ERROR!");
-  let i = 0;
+  let i = 0, nesting = 0;
   const peek = () => tokens[i];
   const primary = (): Node => {
     const token = tokens[i++];
@@ -107,6 +111,14 @@ function parse(text: string): Node | FormulaError {
     }
   };
   const expression = (min: number): Node => {
+    if (++nesting > MAX_NESTING) throw new FormulaError("#ERROR!");
+    try {
+      return binary(min);
+    } finally {
+      nesting--;
+    }
+  };
+  const binary = (min: number): Node => {
     let left = primary();
     for (;;) {
       const token = peek();
@@ -259,6 +271,11 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
         visiting.clear();
         depth = 0;
         if (error instanceof OutOfSteps) return new FormulaError("#NUM!");
+        if (error instanceof RangeError) {
+          values.set(key, new FormulaError("#ERROR!"));
+          pending.pop();
+          continue;
+        }
         if (!(error instanceof Deep)) throw error;
         // A loop longer than one reach comes back to a cell still waiting: it refers to itself.
         if (pending.includes(error.key)) values.set(error.key, new FormulaError("#REF!"));
@@ -325,6 +342,28 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     return Boolean(value);
   };
   const finite = (value: number): number | FormulaError => (Number.isFinite(value) ? value : new FormulaError("#NUM!"));
+  const joined = (...parts: string[]): string | FormulaError => {
+    let length = 0;
+    for (const part of parts) length += part.length;
+    if (length > MAX_TEXT) return new FormulaError("#VALUE!");
+    step(1 + (length >> 6));
+    return parts.join("");
+  };
+  /** Whether text matches a pattern where * is any run and ? any one character. Security: no regular expression, which
+   * backtracks without bound; here a star only moves the one place to go back to, and the work counts as steps. */
+  const wildcard = (pattern: string, text: string): boolean => {
+    let p = 0, t = 0, star = -1, mark = 0, work = 0;
+    while (t < text.length) {
+      if (++work === 4_096) { step(work); work = 0; }
+      if (p < pattern.length && (pattern[p] === "?" || pattern[p] === text[t])) { p++; t++; }
+      else if (p < pattern.length && pattern[p] === "*") { star = p++; mark = t; }
+      else if (star >= 0) { p = star + 1; t = ++mark; }
+      else return false;
+    }
+    step(work);
+    while (pattern[p] === "*") p++;
+    return p === pattern.length;
+  };
 
   const compare = (a: CellValue, b: CellValue): number => {
     const rank = (v: CellValue) => (typeof v === "number" ? 0 : typeof v === "string" ? 1 : typeof v === "boolean" ? 2 : -1);
@@ -332,6 +371,7 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     const right = b === null ? (typeof a === "string" ? "" : typeof a === "boolean" ? false : 0) : b;
     if (rank(left) !== rank(right)) return rank(left) - rank(right);
     if (typeof left === "string") {
+      step(1 + ((left.length + (right as string).length) >> 4));
       const x = left.toLowerCase(), y = (right as string).toLowerCase();
       return x < y ? -1 : x > y ? 1 : 0;
     }
@@ -355,7 +395,7 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
         const a = scalarOf(evaluate(node.a, here)), b = scalarOf(evaluate(node.b, here));
         if (a instanceof FormulaError) return a;
         if (b instanceof FormulaError) return b;
-        if (node.op === "&") return valueText(a) + valueText(b);
+        if (node.op === "&") return joined(valueText(a), valueText(b));
         if (["=", "<>", "<", ">", "<=", ">="].includes(node.op)) {
           const c = compare(a, b);
           return node.op === "=" ? c === 0 : node.op === "<>" ? c !== 0 : node.op === "<" ? c < 0 : node.op === ">" ? c > 0 : node.op === "<=" ? c <= 0 : c >= 0;
@@ -395,11 +435,10 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     const m = /^(<>|<=|>=|=|<|>)?(.*)$/s.exec(text)!;
     const op = m[1] ?? "=", operand = m[2]!;
     const target: CellValue = typeof criterion === "string" ? literalValue(operand) : criterion;
-    const pattern = typeof target === "string" && /[*?]/.test(target)
-      ? new RegExp(`^${target.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "is") : null;
+    const pattern = typeof target === "string" && /[*?]/.test(target) ? target.toLowerCase() : null;
     return (value: CellValue) => {
       if (value instanceof FormulaError) return false;
-      if (pattern && (op === "=" || op === "<>")) return pattern.test(value === null ? "" : valueText(value)) === (op === "=");
+      if (pattern !== null && (op === "=" || op === "<>")) return wildcard(pattern, (value === null ? "" : valueText(value)).toLowerCase()) === (op === "=");
       if ((typeof target === "number") !== (typeof value === "number") && op !== "=" && op !== "<>") return false;
       const c = compare(value, target);
       return op === "=" ? c === 0 : op === "<>" ? c !== 0 : op === "<" ? c < 0 : op === ">" ? c > 0 : op === "<=" ? c <= 0 : c >= 0;
@@ -466,8 +505,8 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
       case "SUM": return numeric((xs) => xs.reduce((a, b) => a + b, 0));
       case "PRODUCT": return numeric((xs) => xs.reduce((a, b) => a * b, 1));
       case "AVERAGE": return numeric((xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : new FormulaError("#DIV/0!")));
-      case "MIN": return numeric((xs) => (xs.length ? Math.min(...xs) : 0));
-      case "MAX": return numeric((xs) => (xs.length ? Math.max(...xs) : 0));
+      case "MIN": return numeric((xs) => (xs.length ? xs.reduce((a, b) => (b < a ? b : a)) : 0));
+      case "MAX": return numeric((xs) => (xs.length ? xs.reduce((a, b) => (b > a ? b : a)) : 0));
       case "MEDIAN": return numeric((xs) => {
         if (!xs.length) return new FormulaError("#NUM!");
         const sorted = [...xs].sort((a, b) => a - b), mid = sorted.length >> 1;
@@ -540,7 +579,9 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
         let out = "";
         for (const a of args) for (const value of cellsOf(evaluate(a, here))) {
           if (value instanceof FormulaError) return value;
-          out += valueText(value);
+          const next = joined(out, valueText(value));
+          if (next instanceof FormulaError) return next;
+          out = next;
         }
         return out;
       }
@@ -549,13 +590,16 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
         const delimiter = text(0), skip = toBool(arg(1));
         if (delimiter instanceof FormulaError) return delimiter;
         if (skip instanceof FormulaError) return skip;
-        const parts: string[] = [];
+        let out: string | null = null;
         for (const a of args.slice(2)) for (const value of cellsOf(evaluate(a, here))) {
           if (value instanceof FormulaError) return value;
           const part = valueText(value);
-          if (part !== "" || !skip) parts.push(part);
+          if (part === "" && skip) continue;
+          const next: string | FormulaError = out === null ? part : joined(out, delimiter, part);
+          if (next instanceof FormulaError) return next;
+          out = next;
         }
-        return parts.join(delimiter);
+        return out ?? "";
       }
       case "LEN": case "UPPER": case "LOWER": case "TRIM": {
         const s = text(0);
@@ -582,7 +626,10 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
         if (s instanceof FormulaError) return s;
         if (from instanceof FormulaError) return from;
         if (to instanceof FormulaError) return to;
-        return from === "" ? s : s.split(from).join(to);
+        if (from === "") return s;
+        const parts = s.split(from);
+        if (s.length + (parts.length - 1) * (to.length - from.length) > MAX_TEXT) return new FormulaError("#VALUE!");
+        return parts.join(to);
       }
       case "SUMIF": return conditional("sum");
       case "COUNTIF": return conditional("count");
@@ -667,6 +714,22 @@ export const FORMULA_FUNCTIONS = [
   "MID", "SUBSTITUTE", "SUMIF", "COUNTIF", "AVERAGEIF", "VLOOKUP", "HLOOKUP", "INDEX", "MATCH", "TODAY", "DATE", "YEAR", "MONTH", "DAY",
   "ISBLANK", "ISNUMBER", "ISTEXT", "ISERROR",
 ] as const;
+
+const KNOWN_FUNCTIONS = new Set<string>(FORMULA_FUNCTIONS);
+
+/** Whether a formula is one Sheets can compute: it parses, calls only FORMULA_FUNCTIONS and names only these tabs.
+ * Security: only such a formula may go out as a live formula, as in an .xlsx, where another app would run whatever it
+ * names, such as a web call or a link to another file. */
+export function plainFormula(formula: string, tabNames: readonly string[]): boolean {
+  if (!isFormula(formula)) return false;
+  const tokens = tokenize(formula.slice(1));
+  if (!tokens || parse(formula.slice(1)) instanceof FormulaError) return false;
+  const names = new Set(tabNames.map((name) => name.toLowerCase()));
+  return tokens.every((token) =>
+    token.t === "fn" ? KNOWN_FUNCTIONS.has(token.v)
+      : token.t === "ref" ? token.sheet === null || names.has(token.sheet.toLowerCase())
+        : token.t === "name" ? token.v === "TRUE" || token.v === "FALSE" : true);
+}
 
 // Rewriting formulas when a sheet's shape changes, as a spreadsheet does: a reference follows the cells it named.
 

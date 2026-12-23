@@ -2,7 +2,8 @@ import { createEvaluator, isFormula, valueText } from "../../shared/sheet-formul
 import { columnName, parseCellAddress, SHEET_LIMITS as L, type SheetFormat, type SheetState, type SheetTab } from "../../shared/sheet.ts";
 
 const SHOWN = 300;
-const cut = (text: string) => (text.length > SHOWN ? `${text.slice(0, SHOWN)}…` : text);
+/** Security: a value with a line break or a | is shown quoted, so it can't pass for other cells, rows or @seq marks. */
+const quoted = (text: string) => (/[\r\n|]/.test(text) ? JSON.stringify(text) : text);
 const formatText = (format: SheetFormat) => [format.kind, format.currency, format.decimals !== undefined ? `${format.decimals} decimals` : undefined].filter(Boolean).join(" ");
 
 export interface SheetView {
@@ -24,7 +25,13 @@ export function tabLine(tab: SheetTab, seq = false): string {
 export function sheetView(sheet: SheetState, options: { tab?: SheetTab; from?: { row: number; col: number }; to?: { row: number; col: number }; seq?: boolean } = {}): SheetView {
   const evaluator = createEvaluator(sheet.tabs);
   const lines: string[] = [];
-  let shown = 0, cutShort = false;
+  let shown = 0, cutShort = false, cutText = false;
+  const one = Boolean(options.from && options.to && options.from.row === options.to.row && options.from.col === options.to.col);
+  const cut = (text: string, tabId: string, address: string) => {
+    if (one || text.length <= SHOWN) return quoted(text);
+    cutText = true;
+    return `${quoted(text.slice(0, SHOWN))}… (${text.length} characters; read tab ${tabId} range ${address} to see it whole)`;
+  };
   for (const tab of options.tab ? [options.tab] : sheet.tabs) {
     lines.push(tabLine(tab, options.seq));
     const rows = new Map<number, Array<[number, string]>>();
@@ -46,13 +53,13 @@ export function sheetView(sheet: SheetState, options: { tab?: SheetTab; from?: {
       shown += cells.length;
       lines.push(`${row + 1}| ${cells.map(([col, address]) => {
         const cell = tab.cells[address]!;
-        const value = isFormula(cell.v) ? `${cut(cell.v)} → ${cut(valueText(evaluator.value(tab.id, address)))}` : cut(cell.v);
+        const value = isFormula(cell.v) ? `${cut(cell.v, tab.id, address)} → ${cut(valueText(evaluator.value(tab.id, address)), tab.id, address)}` : cut(cell.v, tab.id, address);
         return `${columnName(col)}: ${value}${options.seq ? ` @${cell.seq}` : ""}`;
       }).join(" | ")}`);
     }
     if (cutShort) break;
   }
   const total = sheet.tabs.reduce((n, tab) => n + Object.keys(tab.cells).length, 0);
-  return { text: lines.join("\n"), cells: shown, whole: !options.tab && !options.from && !options.to && !cutShort && shown === total };
+  return { text: lines.join("\n"), cells: shown, whole: !options.tab && !options.from && !options.to && !cutShort && !cutText && shown === total };
 }
 

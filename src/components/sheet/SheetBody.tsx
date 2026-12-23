@@ -17,7 +17,7 @@ const COL_W = 104;
 const MORE_ROWS = 100;
 
 interface Selection { anchor: CellPosition; focus: CellPosition }
-interface Editing { at: CellPosition; text: string; base: number }
+interface Editing { tab: string; at: CellPosition; text: string; base: number }
 
 const bounds = (selection: Selection) => ({
   top: Math.min(selection.anchor.row, selection.focus.row), bottom: Math.max(selection.anchor.row, selection.focus.row),
@@ -39,6 +39,7 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
   useEffect(() => { if (tab.id !== tabId) setTabId(tab.id); }, [tab.id, tabId]);
   const [selection, setSelection] = useState<Selection>({ anchor: { row: 0, col: 0 }, focus: { row: 0, col: 0 } });
   const [editing, setEditing] = useState<Editing | null>(null);
+  useEffect(() => { if (editing && editing.tab !== tab.id) setEditing(null); }, [editing, tab.id]);
   const [widths, setWidths] = useState<Record<string, number>>({});
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -72,7 +73,7 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
     return { text: formatCellValue(value, format, locale), value };
   };
 
-  const send = (ops: SheetOp[], base?: number) => { void editor.send(ops, base === undefined ? {} : { base }); };
+  const send = (ops: SheetOp[], base = sheet.seq) => { void editor.send(ops, { base }); };
   const focusGrid = () => scroll.current?.focus({ preventScroll: true });
   const reveal = (at: CellPosition) => { rows.scrollToIndex(at.row); cols.scrollToIndex(at.col); };
   const select = (at: CellPosition, extend = false) => {
@@ -82,13 +83,14 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
   };
   const startEdit = (text?: string) => {
     if (!canWrite) return;
-    setEditing({ at: active, text: text ?? raw(active), base: sheet.seq });
+    setEditing({ tab: tab.id, at: active, text: text ?? raw(active), base: sheet.seq });
     requestAnimationFrame(() => input.current?.focus());
   };
   const commit = (move?: { row: number; col: number }) => {
     if (!editing) return;
     const { at, text, base } = editing;
     setEditing(null);
+    if (editing.tab !== tab.id) return;
     if (text !== raw(at)) send([{ op: "set", tab: tab.id, at: cellAddress(at), values: [[text]] }], base);
     if (move) select({ row: at.row + move.row, col: at.col + move.col });
     focusGrid();
@@ -206,8 +208,8 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
         <span data-sheet-address className="w-14 shrink-0 rounded bg-ink/[0.04] px-2 py-0.5 text-center font-mono text-[12px] text-ink-secondary">{cellAddress(active)}</span>
         <span aria-hidden className="text-[13px] italic text-ink-tertiary">fx</span>
         <input data-sheet-formula value={activeText} readOnly={!canWrite} aria-label={t("sheet.formulaBar")} dir="auto"
-          onFocus={() => { if (canWrite && !editing) setEditing({ at: active, text: raw(active), base: sheet.seq }); }}
-          onChange={(event) => setEditing((was) => (was ? { ...was, text: event.target.value } : { at: active, text: event.target.value, base: sheet.seq }))}
+          onFocus={() => { if (canWrite && !editing) setEditing({ tab: tab.id, at: active, text: raw(active), base: sheet.seq }); }}
+          onChange={(event) => setEditing((was) => (was ? { ...was, text: event.target.value } : { tab: tab.id, at: active, text: event.target.value, base: sheet.seq }))}
           onKeyDown={onEditKey}
           className="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 font-mono text-[13px] text-ink outline-none focus:bg-ink/[0.04]" />
       </div>

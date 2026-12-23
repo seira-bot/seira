@@ -25,6 +25,8 @@ const same = (a: SheetAuthor, b: SheetAuthor) => a.kind === b.kind && a.id === b
 const DEFAULT_SIZE = { rows: 100, columns: 26 };
 const MAX_SHIFT = 1_000;
 const CHANGED = "Someone else changed this after your last read. Read it again.";
+/** Characters of formulas one write may rewrite as tabs are renamed or deleted and rows or columns move. */
+const REWRITE_BUDGET = 1_000_000;
 
 /** A tab name as the sheet keeps it, or a string that says what is wrong. */
 export function cleanTabName(input: unknown): string | { error: string } {
@@ -64,7 +66,7 @@ export function applySheetOps(
   const tabs: SheetTab[] = structuredClone(input) as SheetTab[];
   const refused: Refusal[] = [];
   const addedTabs: string[] = [];
-  let cells = 0, shape = 0, written = 0;
+  let cells = 0, shape = 0, written = 0, rewritten = 0;
 
   const othersChangedCell = (tab: SheetTab, address: string, check: number) => {
     const cell = tab.cells[address];
@@ -72,14 +74,23 @@ export function applySheetOps(
   };
   const othersChangedTab = (tab: SheetTab, check: number) =>
     (tab.seq > check && !same(tab.by, author)) || Object.values(tab.cells).some((cell) => cell.seq > check && !same(cell.by, author));
-  const rewriteAll = (each: (formula: string, here: SheetTab) => string) => {
+  /** Rewrites the formulas that may name `tabName` (or sit in `own`), or says why it can't. A rewritten cell keeps the
+   * author who changed it after `check`, so their edit is still guarded against this writer's older writes. */
+  const rewriteAll = (check: number, tabName: string, each: (formula: string, here: SheetTab) => string, own?: SheetTab): string | null => {
+    const names = [tabName.toLowerCase(), tabName.toLowerCase().replace(/'/g, "''")];
     for (const tab of tabs) {
       for (const [address, cell] of Object.entries(tab.cells)) {
         if (!isFormula(cell.v)) continue;
+        if (tab !== own && !names.some((name) => cell.v.toLowerCase().includes(name))) continue;
+        rewritten += cell.v.length;
+        if (rewritten > REWRITE_BUDGET) return "This write moves too many formulas at once. Send its tab and row or column changes in smaller writes.";
         const next = each(cell.v, tab);
-        if (next !== cell.v) tab.cells[address] = { v: next.slice(0, L.cell), seq, by: author };
+        if (next === cell.v) continue;
+        if (next.length > L.cell) return `The formula in ${address} would grow past ${L.cell} characters.`;
+        tab.cells[address] = { v: next, seq, by: cell.seq > check && !same(cell.by, author) ? cell.by : author };
       }
     }
+    return null;
   };
   const touch = (tab: SheetTab) => {
     tab.seq = seq;
@@ -191,7 +202,8 @@ export function applySheetOps(
         if (tab!.seq > check && !same(tab!.by, author)) return refuse("sheet_changed", CHANGED, tab!.id);
         const from = tab!.name;
         if (from === cleaned) return;
-        rewriteAll((formula) => renameSheetIn(formula, from, cleaned));
+        const failed = rewriteAll(check, from, (formula) => renameSheetIn(formula, from, cleaned));
+        if (failed) return refuse("too_big", failed, tab!.id);
         tab!.name = cleaned;
         touch(tab!);
         shape++;
@@ -201,7 +213,8 @@ export function applySheetOps(
         if (tabs.length === 1) return refuse("bad_op", "A sheet keeps at least one tab.");
         if (othersChangedTab(tab!, check)) return refuse("sheet_changed", CHANGED, tab!.id);
         tabs.splice(tabs.indexOf(tab!), 1);
-        rewriteAll((formula) => dropSheetIn(formula, tab!.name));
+        const failed = rewriteAll(check, tab!.name, (formula) => dropSheetIn(formula, tab!.name));
+        if (failed) return refuse("too_big", failed, tab!.id);
         shape++;
         return;
       }
@@ -244,7 +257,8 @@ export function applySheetOps(
         }
         if (rowsOp) tab!.rows += delta;
         else tab!.columns += delta;
-        rewriteAll((formula, here) => shiftIn(formula, { here: here.name, tab: tab!.name, axis: rowsOp ? "row" : "col", at: atIndex, count: delta }));
+        const failed = rewriteAll(check, tab!.name, (formula, here) => shiftIn(formula, { here: here.name, tab: tab!.name, axis: rowsOp ? "row" : "col", at: atIndex, count: delta }), tab!);
+        if (failed) return refuse("too_big", failed, tab!.id);
         touch(tab!);
         shape++;
         return;

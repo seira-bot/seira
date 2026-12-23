@@ -1,6 +1,6 @@
 import { crc32, deflateRawSync } from "node:zlib";
 
-import { createEvaluator, FormulaError, isFormula, valueText, type CellValue } from "../../shared/sheet-formula.ts";
+import { createEvaluator, FormulaError, isFormula, plainFormula, renameSheetIn, valueText, type CellValue } from "../../shared/sheet-formula.ts";
 import { cellAddress, columnIndex, csvField, usedRange, type SheetFormat, type SheetState, type SheetTab } from "../../shared/sheet.ts";
 
 /** One tab as CSV: computed values, up to the last row and column that hold something. */
@@ -75,6 +75,9 @@ function zip(entries: readonly ZipEntry[]): Buffer {
 /** The whole sheet as an .xlsx workbook: every tab, its formulas with their computed values, column formats and widths. */
 export function sheetXlsx(sheet: SheetState): Buffer {
   const evaluator = createEvaluator(sheet.tabs);
+  const tabNames = sheet.tabs.map((tab) => tab.name);
+  const bookNames = sheetNames(sheet.tabs);
+  const renamed = (formula: string) => sheet.tabs.reduce((text, tab, i) => (bookNames[i] === tab.name ? text : renameSheetIn(text, tab.name, bookNames[i]!)), formula);
   const formats: string[] = [];
   const styleOf = (format: SheetFormat | undefined): number => {
     if (!format) return 0;
@@ -94,8 +97,13 @@ export function sheetXlsx(sheet: SheetState): Buffer {
         const letter = address.replace(/[0-9]+$/, "");
         const style = styleOf(tab.formats?.[letter]);
         const s = style ? ` s="${style}"` : "";
+        // Security: another app runs any formula it gets, so one that Sheets can't compute goes out as its text.
+        if (isFormula(raw) && !plainFormula(raw, tabNames)) {
+          cells.push(`<c r="${address}"${s} t="inlineStr"><is><t xml:space="preserve">${xml(raw)}</t></is></c>`);
+          continue;
+        }
         const value: CellValue = evaluator.value(tab.id, address);
-        const formula = isFormula(raw) ? `<f>${xml(excelFormula(raw))}</f>` : "";
+        const formula = isFormula(raw) ? `<f>${xml(excelFormula(renamed(raw)))}</f>` : "";
         if (value instanceof FormulaError) cells.push(`<c r="${address}"${s} t="e">${formula}<v>${value.code}</v></c>`);
         else if (typeof value === "number") cells.push(`<c r="${address}"${s}>${formula}<v>${value}</v></c>`);
         else if (typeof value === "boolean") cells.push(`<c r="${address}"${s} t="b">${formula}<v>${value ? 1 : 0}</v></c>`);
@@ -114,7 +122,7 @@ export function sheetXlsx(sheet: SheetState): Buffer {
     + `<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
     + `<cellXfs count="${formats.length + 1}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${formats.map((_, i) => `<xf numFmtId="${164 + i}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>`).join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`
-    + sheetNames(sheet.tabs).map((name, i) => `<sheet name="${xml(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("") + `</sheets></workbook>`;
+    + bookNames.map((name, i) => `<sheet name="${xml(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("") + `</sheets></workbook>`;
   const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
     + sheet.tabs.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")
     + `<Relationship Id="rId${sheet.tabs.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;

@@ -159,9 +159,9 @@ export function usedRange(tab: Pick<SheetTab, "cells">): CellPosition {
   return { row, col };
 }
 
-/** A CSV field: quoted when it holds a comma, a quote or a line break. A leading = + - @ is kept as typed, so a cell
- * that a spreadsheet would read as a formula is prefixed with ' to stay text. */
+/** A CSV field: quoted when it holds a comma, a quote or a line break. Security: a field that a spreadsheet would read
+ * as a formula (it starts with = + - @, a tab or a return) is prefixed with ' to stay text, unless it is a plain number. */
 export function csvField(text: string): string {
-  const safe = /^[=+\-@\t\r]/.test(text) && !/^[-+]?\d/.test(text) ? `'${text}` : text;
+  const safe = /^[=+\-@\t\r]/.test(text) && !/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(text) ? `'${text}` : text;
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
