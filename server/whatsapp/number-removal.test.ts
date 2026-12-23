@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -214,6 +215,52 @@ describe("removal of a number (AC-43)", () => {
     expect(removals.pending()).toEqual([]);
     expect(context.store.messages("n1", chat)).toEqual([]);
     expect(lines).toEqual(["the chats could not be deleted yet", "a removal is not finished yet: it is tried again"]);
+  });
+
+  it("keeps each unfinished removal on disk while another one finishes", async () => {
+    const context = seed();
+    const linked = new Set(["n1", "n2"]);
+    const { driver } = engine(OK);
+    const { removals } = open(context, { ...driver, request: async ({ number }) => (linked.has(number) ? failed("unavailable") : OK) });
+    removals.remove("n1");
+    removals.remove("n2");
+    expect(onDisk(context.dir)).toEqual({ numbers: ["n1", "n2"] });
+    linked.delete("n1");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(removals.pending()).toEqual(["n2"]);
+    expect(onDisk(context.dir)).toEqual({ numbers: ["n2"] });
+    linked.delete("n2");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(onDisk(context.dir)).toEqual({ numbers: [] });
+  });
+
+  it("finishes a removal of an id that the engine can never have had, and goes on after any other `invalid`", async () => {
+    const context = seed();
+    context.numbers.write({ numbers: [record("Shop 1"), record("n1")] });
+    const { driver, calls } = engine(failed("invalid"));
+    const { removals } = open(context, driver);
+    removals.remove("Shop 1");
+    removals.remove("n1");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(removals.pending()).toEqual(["n1"]);
+    expect(calls).not.toContain("logout Shop 1");
+    expect(context.numbers.read().numbers).toEqual([]);
+  });
+
+  it("deletes the files at the next try when a reader kept the store busy", async () => {
+    const context = seed();
+    const reader = new DatabaseSync(context.store.file, { readOnly: true });
+    closers.push(() => reader.close());
+    reader.exec("BEGIN; SELECT COUNT(*) FROM wa_message");
+    const { removals } = open(context, engine(OK).driver);
+    removals.remove("n1");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(removals.pending()).toEqual(["n1"]);
+    reader.exec("COMMIT");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(removals.pending()).toEqual([]);
+    expect(existsSync(join(context.store.mediaDir, own))).toBe(false);
+    expect(existsSync(join(context.store.mediaDir, shared))).toBe(true);
   });
 
   it("writes nothing more after it was closed, also when the answer to a logout is still on its way", async () => {

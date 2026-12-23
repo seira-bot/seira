@@ -1,8 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { backup, DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
 import { type ChatStore, HISTORY_BATCH_MESSAGES, openChatStore } from "./chat-store.ts";
@@ -69,6 +69,8 @@ function searchRows(store: ChatStore): number {
   }
 }
 
+const textOf = (store: ChatStore): string => [store.file, `${store.file}-wal`].filter(existsSync).map((path) => readFileSync(path, "latin1")).join("");
+
 describe("removal of a number from the store (AC-43)", () => {
   it("deletes its rows from every table and from the search, and keeps those of another number", () => {
     const store = open();
@@ -123,20 +125,105 @@ describe("removal of a number from the store (AC-43)", () => {
     expect(() => store.removeNumber("n1")).toThrow("stuck");
     expect(rowsPerTable(store, "n1")).toEqual(before);
     expect(store.search("n1", "pineapple")).toHaveLength(1);
-    expect(store.store("n1", msg({ id: "M9" }), "live").outcome).toBe("stored");
+    // An import that still runs must not add to what is left, also not a chat that was in Keep private until now.
+    expect(store.store("n1", msg({ id: "M9" }), "live").outcome).toBe("discarded");
+    expect(rowsPerTable(store, "n1")).toEqual(before);
   });
 
-  it("leaves no word of a removed number in the files of the store", () => {
+  it("leaves no text of a removed number in the store or in a copy of it, after thousands of messages of two numbers", async () => {
+    const store = open();
+    for (let start = 0; start < 6_000; start += HISTORY_BATCH_MESSAGES) {
+      for (const [number, word] of [["n1", "zebrafish"], ["n2", "pineapple"]] as const) {
+        store.storeMany(number, Array.from({ length: HISTORY_BATCH_MESSAGES }, (_, index) => {
+          const n = start + index;
+          return msg({ id: `${number}${(n * 7919) % 6_000}`, at: n, text: `${word} number ${n} ${"x".repeat(n % 90)}` });
+        }), "history");
+      }
+    }
+    expect(textOf(store)).toContain("zebrafish");
+    expect(store.removeNumber("n1")).toEqual({ droppedMedia: [] });
+
+    const copy = join(store.file, "..", "copy.db");
+    const raw = new DatabaseSync(store.file, { readOnly: true });
+    try {
+      await backup(raw, copy);
+    } finally {
+      raw.close();
+    }
+    for (const text of [textOf(store), readFileSync(copy, "latin1")]) {
+      // The index stores a word in parts, so its end alone would show it too.
+      expect(text.includes("ebrafish")).toBe(false);
+      expect(text.includes("pineapple number")).toBe(true);
+    }
+    expect(store.messages("n2", chat)).toHaveLength(6_000);
+    expect(store.search("n2", "5999").map((message) => message.text?.slice(0, 21))).toEqual(["pineapple number 5999"]);
+  }, 60_000);
+
+  it("clears the place of one deleted message", () => {
+    const store = open();
+    store.store("n1", msg({ text: "zebra fish tank" }), "live");
+    store.store("n1", msg({ change: "delete", text: undefined }), "live");
+    const raw = new DatabaseSync(store.file);
+    raw.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    raw.close();
+    expect(textOf(store)).not.toContain("zebra fish tank");
+  });
+
+  it("is not finished while a reader keeps old pages in the write-ahead log", () => {
     const store = open();
     fill(store, "n1", "zebrafish");
-    fill(store, "n2");
-    const bytes = () => [store.file, `${store.file}-wal`].filter(existsSync).map((path) => readFileSync(path, "latin1")).join("");
-    expect(bytes()).toContain("zebrafish");
-    store.removeNumber("n1");
-    expect(bytes()).not.toContain("zebrafish");
-    // The index stores a word in parts, so its end alone would show it too.
-    expect(bytes()).not.toContain("ebrafish");
-    expect(bytes()).toContain("pineapple");
+    store.store("n1", msg({ id: "M3", media: file(own) }), "live");
+    const reader = new DatabaseSync(store.file, { readOnly: true });
+    try {
+      reader.exec("BEGIN; SELECT COUNT(*) FROM wa_message");
+      expect(() => store.removeNumber("n1")).toThrow("in use");
+      expect(() => store.removeNumber("n1")).toThrow("in use");
+      expect(store.messages("n1", chat)).toEqual([]);
+      expect(textOf(store)).toContain("zebrafish");
+      reader.exec("COMMIT");
+    } finally {
+      reader.close();
+    }
+    expect(store.removeNumber("n1").droppedMedia.sort()).toEqual([shared, own]);
+    expect(textOf(store)).not.toContain("ebrafish");
+  });
+
+  it("is not finished when the file could not be rewritten", () => {
+    const store = open();
+    fill(store, "n1");
+    const real = DatabaseSync.prototype.exec;
+    let rewrites = 0;
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (sql === "VACUUM" && ++rewrites === 1) throw new Error("disk full");
+      return real.call(this, sql);
+    });
+    try {
+      expect(() => store.removeNumber("n1")).toThrow("disk full");
+      expect(store.removeNumber("n1")).toEqual({ droppedMedia: [shared] });
+      expect(rewrites).toBe(2);
+    } finally {
+      exec.mockRestore();
+    }
+  });
+
+  it("rewrites the file again only when a later try deleted more rows", () => {
+    const store = open();
+    fill(store, "n1");
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    const rewrites = () => exec.mock.calls.filter(([sql]) => sql === "VACUUM").length;
+    const other = new DatabaseSync(store.file);
+    try {
+      other.exec("BEGIN; SELECT COUNT(*) FROM wa_message");
+      expect(() => store.removeNumber("n1")).toThrow("in use");
+      expect(() => store.removeNumber("n1")).toThrow("in use");
+      expect(rewrites()).toBe(1);
+      other.exec("COMMIT; INSERT INTO wa_contact (number_id, jid, name) VALUES ('n1', 'late', 'Example')");
+      store.removeNumber("n1");
+      expect(rewrites()).toBe(2);
+    } finally {
+      other.close();
+      exec.mockRestore();
+    }
   });
 
   it("writes nothing for a removed number, also when an import still runs", async () => {

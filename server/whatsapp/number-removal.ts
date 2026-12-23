@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { encodeWaCommand } from "../../shared/whatsapp-wire.ts";
 import { writeFileDurably } from "../atomic.ts";
 import { ensurePrivateDir } from "../data-dir.ts";
 import type { ChatStore } from "./chat-store.ts";
@@ -24,7 +25,8 @@ export type NumberRemovalsOptions = {
 export interface NumberRemovals {
   /**
    * Removes a number for good. When it returns, the removal is on disk, the driver has forgotten the number, and its
-   * records, chats and files are deleted. The linked device is signed out after that, as soon as the engine can do it.
+   * records, chats and files are deleted. What fails is tried again. The linked device is signed out after that, as soon as
+   * the engine can do it. A removed id is never used again: a new link of the same phone needs a new id.
    * It throws only when the removal could not be written down: then nothing was removed.
    */
   remove(numberId: string): void;
@@ -86,6 +88,8 @@ export function openNumberRemovals(options: NumberRemovalsOptions): NumberRemova
 
   /** A logout is safe to repeat: the second one answers `not_linked`. */
   async function signOut(numberId: string): Promise<boolean> {
+    // The engine never got an id that the wire format refuses, so it has no device for it.
+    if (!encodeWaCommand({ type: "logout", id: "check", number: numberId }).ok) return true;
     try {
       const result = await driver.request({ type: "logout", number: numberId });
       return result.ok || result.error === "not_linked";
