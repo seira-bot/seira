@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.234 and its Antigravity sign-in fix", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.234");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["antigravityBackground", "roomThreadSteps", "clearHistory", "linkedServersManage", "ownEstates", "codexLateRefusal", "browserSteadyView", "usageCapDeleted", "chromeCopyEnds"]);
+  it("starts with 0.1.235 and its documents and Command Code accounts", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.235");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["documents", "commandCodeAccounts", "inboxNeedsYou", "boardComingUp", "panelPhoneActions", "cloneServer", "chatCleanup", "roomThreadFiles", "backupPasskeys", "formatToolbar", "deskStrip", "annoyedMessages"]);
+  });
+  it("keeps the Antigravity sign-in fix for 0.1.234", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.234")!.items.map(item => item.id)).toEqual(["antigravityBackground", "roomThreadSteps", "clearHistory", "linkedServersManage", "ownEstates", "codexLateRefusal", "browserSteadyView", "usageCapDeleted", "chromeCopyEnds"]);
   });
   it("keeps the file and browser fixes for 0.1.233", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.233")!.items.map(item => item.id)).toEqual(["appUploads", "selfHostedBrowser", "computerFacts", "savedLoginBrowser", "moveInServer", "elevenLabsImages", "antigravitySignOut", "updateHoldEnds", "linkedAgentEdit", "errorReference", "panelStatusContrast"]);

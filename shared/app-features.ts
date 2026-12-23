@@ -75,7 +75,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Thread actions in Panel",
     place: "Panel view, the thread list next to the sidebar: a thread's ••• button or right-click, its pin and archive buttons, and Sort and Select under Search threads. On a phone: tap ••• or touch and hold a thread, a bot or a group chat, and its actions open as a sheet from the bottom",
     does: "Rename, pin, mark read or unread, snooze, archive, move to a folder (bots) or delete a thread; sort or select several. Delete asks first and offers Archive instead. Archive and snooze offer Undo (Ctrl/Cmd + Z).",
-    releaseNotes: ["panelThreadActions", "threadUnreadSnooze"],
+    releaseNotes: ["panelPhoneActions", "panelThreadActions", "threadUnreadSnooze"],
   },
   {
     id: "panel-thread-keys",
@@ -123,6 +123,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Clear old conversations automatically",
     place: "Settings → Data → Space used by bots",
     does: "Off by default. Once a person turns it on, conversations not used for 30, 90, 180 or 365 days are removed for good. Pinned, unread, snoozed, running and trashed ones stay, and on a Team Cloud each person's private ones.",
+    releaseNotes: ["chatCleanup"],
   },
   {
     id: "create-server-at-hetzner",
@@ -210,6 +211,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document; New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A document of one chat in blocks (headings, text, lists, to-dos, code, tables) that the person and the bot edit together beside the chat. Downloads as Markdown. Each bot change shows as a card; a person's newer edit is never overwritten.",
     tools: ["document"],
+    releaseNotes: ["documents"],
   },
   {
     id: "waits",
@@ -251,6 +253,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Formatting",
     place: "the Aa button of the message box, next to the + button; on a phone, the + button, then Formatting",
     does: "Opens buttons for bold, italic, code, code block, quote, list and link. They write Markdown at the selection, and a second press removes it. Off by default; this device remembers it. Your own message shows the Markdown marks.",
+    releaseNotes: ["formatToolbar"],
   },
   {
     id: "bots",
@@ -338,7 +341,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Thread in a group chat",
     place: "A group chat: the replies count under a message opens its thread at the right of the chat",
     does: "The message on top, its replies below and a reply box at the bottom, which takes files (+ button, paste or drop) and has the @ list. Enter sends and Shift+Enter adds a line. The close button or Esc closes it.",
-    releaseNotes: ["roomThreadSteps", "roomThreadPanel"],
+    releaseNotes: ["roomThreadFiles", "roomThreadSteps", "roomThreadPanel"],
   },
   {
     id: "room-message-replies",
@@ -441,6 +444,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Pinned bots above other apps",
     place: "Settings → Appearance → Look, the Pinned bots above other apps switch (desktop app; not on Linux Wayland)",
     does: "Off by default. While Seira is in the background, a small strip at the right edge of the screen shows your pinned bots, with a mark for work, waiting or unread. A click opens the chat. It shows no messages and never takes the keyboard.",
+    releaseNotes: ["deskStrip"],
   },
   {
     id: "turn-ruler",
@@ -454,7 +458,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude, ChatGPT or Command Code account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
+    releaseNotes: ["commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
@@ -504,7 +508,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Spending",
     place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
     does: "Overview: plan limits and past weeks, totals against the days before, runs that need a look, tokens per day, who started it, caps, budget. Details: where it went, top chats, the owner's annoyed messages per bot and model, every run, CSV.",
-    releaseNotes: ["usageCapDeleted", "spendingOverview"],
+    releaseNotes: ["annoyedMessages", "usageCapDeleted", "spendingOverview"],
   },
   {
     id: "run-review",
@@ -589,6 +593,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Clone to another server",
     place: "Settings → Import & export → Clone to another server in Advanced mode, for an admin of a self-hosted server who signed in with a browser",
     does: "Copies everything on a self-hosted server to a new, empty one, which then works in its place. Only one of the two works at a time, and it can be undone. Starting and undoing need the person's passkey, so a bot can't do it.",
+    releaseNotes: ["cloneServer"],
   },
   {
     id: "estates-connection",
@@ -701,7 +706,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
     does: "Bot work in To do, Working, Needs you and Done, by column or bot. Coming up lists routines running now or in the next 24 hours. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop, finish or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
+    releaseNotes: ["boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
   {
     id: "inbox",
@@ -709,7 +714,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Your inbox under People in the sidebar",
     does: "Where a bot leaves news for the person, or a message for a teammate. Its number counts only what needs the person. Inbox options picks who sums it up; Show every event there adds the last 500 events, with a bot filter.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
-    releaseNotes: ["inboxFirst", "inboxKeepsThreads"],
+    releaseNotes: ["inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
   },
   {
     id: "bug-reports",
@@ -731,7 +736,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Backups",
     place: "Settings → Import & export → Take things out → Export full backup",
     does: "A full backup of chats, bots and settings, saved as a .seirabackup file. Older backup files still open. On a server with an https address, the export can make a move code instead, and a new server pulls the backup with it.",
-    releaseNotes: ["moveInServer", "backupName", "backupParts", "backupCheck", "backupSizes", "restoreChecklist"],
+    releaseNotes: ["backupPasskeys", "moveInServer", "backupName", "backupParts", "backupCheck", "backupSizes", "restoreChecklist"],
   },
   {
     id: "whats-new",
