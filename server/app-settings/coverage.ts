@@ -99,7 +99,7 @@ export const PLACE_EXCLUSIONS: Record<string, string> = {
   "bring-in": FILES,
   "take-out": FILES,
   storage: "The person chooses which attachments to delete.",
-  "storage-report": "Clearing conversations, and an automatic cleanup of old ones, removes them for good, so only the person does it.",
+  "storage-report": "Clearing conversations, an automatic cleanup of old ones, and freeing up space remove files for good, so only the person does it.",
   trash: "Restoring a conversation or removing it for good is the person's own choice, and no setting changes there.",
   activity: "The activity log is read only; there is nothing to change.",
   "bot-access": "A grant of bot access is made only by an admin, so a bot must not do it.",

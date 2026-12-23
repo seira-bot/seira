@@ -562,6 +562,8 @@ const bridge = {
     way: () => ipcRenderer.invoke("update:way-for-server-page"),
   },
 
+  // The old update downloads on this computer; this app's own page only, and the page names no path.
+  updateDownloads: desktopRemoteClient ? undefined : { free: () => ipcRenderer.invoke("update:free-downloads") },
   updater: {
     check: () => ipcRenderer.invoke("update:check"),
     install: () => isLocalPage || navigator.userActivation?.isActive === true

@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+// @ts-expect-error the desktop app's module has no types
+import { updateDownloadsDir } from "../electron/update-downloads.mjs";
 import { insertMessage } from "./message-db.ts";
 import { bytesUnder, measureStorage, storageBot, updaterCacheDir, uploadsByThread, type StorageBot } from "./storage-report.ts";
 
@@ -110,5 +112,11 @@ describe("updaterCacheDir", () => {
     expect(updaterCacheDir("darwin", {}, "/h")).toBe(join("/h", "Library", "Caches", "seira-updater"));
     expect(updaterCacheDir("linux", { XDG_CACHE_HOME: "/c" }, "/h")).toBe(join("/c", "seira-updater"));
     expect(updaterCacheDir("linux", {}, "/h")).toBe(join("/h", ".cache", "seira-updater"));
+  });
+
+  it("is the folder that the desktop app empties", () => {
+    for (const [platform, env] of [["win32", { LOCALAPPDATA: "C:/L" }], ["win32", {}], ["darwin", {}], ["linux", {}], ["linux", { XDG_CACHE_HOME: "/c" }]] as const) {
+      expect(updateDownloadsDir(platform, env, "/h")).toBe(updaterCacheDir(platform, env, "/h"));
+    }
   });
 });

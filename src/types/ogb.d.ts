@@ -571,6 +571,8 @@ const __APP_VERSION__: string;
        * download by themselves. On this computer's page and the person's own
        * Cloud page; any other server's page gets no state. onState fires
        * with the current state, then on transitions. */
+      /** Deletes the old update downloads (this app's own page only); `waiting` when an update still needs the folder. */
+      updateDownloads?: { free(): Promise<import("../../shared/storage-report").SpaceFreed | { waiting: true }> };
       updater?: {
         check(): Promise<void>;
         /** apply the download: quit-and-install, or copy the command and open

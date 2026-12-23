@@ -17,6 +17,7 @@ import { canInstallElevated, installPackageElevated } from "./elevated-install.m
 import { releaseSingleInstanceLock } from "./single-instance.mjs";
 import { openBlankTerminal } from "./terminal-launch.mjs";
 import { UPDATE_TEXT } from "./update-errors.mjs";
+import { freeUpdateDownloads } from "./update-downloads.mjs";
 import { createUpdaterCoordinator } from "./updater-coordinator.mjs";
 import { createQuietInstall, installFailed, launchAfter, LOOK_EVERY_MS, updateSeen } from "./update-when-quiet.mjs";
 
@@ -161,10 +162,13 @@ export function updateForServerPage(confirmRestart, server = "", now = Date.now)
   return ask.answer;
 }
 
+const refuseAll = (channel) => () => { throw new Error(`${channel} is not available here`); };
+
 /** `serverPage`: the address of the page this app's window shows when it may ask for this app's update
  * (`update:for-server-page`), a server from the Server menu newer than the app; null for any other sender. Nothing restarts
- * until `confirmRestart`, this app's own dialog naming that address, says so. */
-export function registerUpdaterIpc({ pageAllowed: allowed, serverPage = () => null, confirmRestart = async () => false }) {
+ * until `confirmRestart`, this app's own dialog naming that address, says so. `localOnly`: the guard for this app's own
+ * page, the only one that may delete the old downloads on this computer. */
+export function registerUpdaterIpc({ pageAllowed: allowed, serverPage = () => null, confirmRestart = async () => false, localOnly = refuseAll }) {
   pageAllowed = allowed;
   const guarded = (channel, handler) => (event) => {
     if (!pageAllowed(event)) throw new Error(`${channel} is only available in this app's window`);
@@ -183,6 +187,10 @@ export function registerUpdaterIpc({ pageAllowed: allowed, serverPage = () => nu
     if (!serverPage(event)) throw new Error("update:way-for-server-page is only available to the page this app's window shows");
     return appUpdateWay();
   });
+  ipcMain.handle("update:free-downloads", localOnly("update:free-downloads", async () => {
+    const free = () => freeUpdateDownloads({ version: app.getVersion() });
+    return await (updaterCoordinator ? updaterCoordinator.whileIdle(free) : free()) ?? { waiting: true };
+  }));
   ipcMain.handle("update:seen", guarded("update:seen", () => {
     if (!launch?.updated) return;
     updateSeen(quietRecord());

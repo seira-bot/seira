@@ -245,7 +245,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "take-out", page: "transfer", anchor: "take-out", labelKey: "settings.data.takeOut", synonyms: ["export", "backup"] },
   { id: "move", page: "transfer", anchor: "move", labelKey: "settings.data.move", when: hereOnly, topFor: ["keep here", "move back", "bring back", "move to cloud"] },
   { id: "storage", page: "data", anchor: "storage", labelKey: "settings.data.storage", when: adminPage, synonyms: ["attachments", "clear attachments"] },
-  { id: "storage-report", page: "data", anchor: "storage-report", labelKey: "settings.storage.title", when: adminPage, synonyms: ["disk space", "space used", "storage per bot", "bot size", "clear chat history", "old conversations", "automatic cleanup"] },
+  { id: "storage-report", page: "data", anchor: "storage-report", labelKey: "settings.storage.title", when: adminPage, synonyms: ["disk space", "space used", "storage per bot", "bot size", "clear chat history", "old conversations", "automatic cleanup", "free up space", "update downloads", "temporary files"] },
   { id: "cleanup", page: "data", anchor: "cleanup", labelKey: "settings.threadCleanup.title", when: adminPage, synonyms: ["event log", "cleanup", "retention"] },
   { id: "approval-history", page: "data", anchor: "approval-history", labelKey: "settings.data.approvalHistory.title", when: (ctx) => adminPage(ctx) && ctx.approvalHistory === true, synonyms: ["approval history", "decision log"] },
   { id: "trash", page: "data", anchor: "trash", labelKey: "settings.trash.title", topFor: ["trash", "bin", "recycle bin"], synonyms: ["deleted", "deleted threads", "deleted conversations", "restore", "undelete", "recover"] },

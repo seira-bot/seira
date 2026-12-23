@@ -14,6 +14,7 @@ import { z } from "zod";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { RouteContext } from "./routes/table.ts";
+import { removeStaleFiles } from "./stale-files.ts";
 import { omittedFromWorkspaceBackup } from "./workspace-backup-policy.ts";
 import { generatedBackupFolderAsync } from "./workspace-backup-folders.ts";
 import { validRelative } from "./workspace-backup-paths.ts";
@@ -21,7 +22,6 @@ import { validRelative } from "./workspace-backup-paths.ts";
 /** A part of a file, well under My Cloud's request limits. */
 export const FILE_PART_BYTES = 8 * 1024 * 1024;
 const MAX_FILES = 200_000;
-const PARTIAL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const SHA = /^[a-f0-9]{64}$/u;
 /** A bot's own folder or one of its conversations' folders, and a path below it. */
 const PLACE = /^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]{1,200})\/./u;
@@ -97,14 +97,12 @@ function space(dataDir: string): { freeBytes: number; volumeBytes: number } | nu
 const staging = (dataDir: string) => join(dataDir, "tmp", "move-files");
 const partialPath = (dataDir: string, sha256: string, size: number) => join(staging(dataDir), `${sha256}-${size}.partial`);
 
+/** Partial files that a request adds to right now, by data folder path. */
+const receiving = new Map<string, number>();
+
 /** Partial files a move left more than a day ago. */
-async function tidyPartials(dataDir: string, now = Date.now()): Promise<void> {
-  const folder = staging(dataDir);
-  for (const name of await readdir(folder).catch(() => [] as string[])) {
-    if (!name.endsWith(".partial")) continue;
-    const info = await stat(join(folder, name)).catch(() => null);
-    if (info && now - info.mtimeMs > PARTIAL_MAX_AGE_MS) await unlink(join(folder, name)).catch(() => {});
-  }
+export function tidyPartials(dataDir: string): Promise<void> {
+  return removeStaleFiles(dataDir, join("tmp", "move-files"), /\.(?:partial|placing)$/, { inUse: (name) => receiving.has(join(staging(dataDir), name)) });
 }
 
 /** The request's bytes, or null past `limit` (read to the end either way, so the answer still reaches the sender). */
@@ -163,6 +161,15 @@ async function readPart(dataDir: string, { path, offset, length }: z.infer<typeo
 /** One part of a file: 200 `{ received }` until the last, then 201 `{ stored }`, or 409 `{ conflict }` when the path holds a
  * file the move may not replace; 409 `{ received }` when the part does not start where My Cloud's copy ends. */
 async function takePart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infer<typeof putSchema>): Promise<{ status: number; body: Record<string, unknown> }> {
+  const partial = partialPath(deps.dataDir, query.sha256, query.size);
+  receiving.set(partial, (receiving.get(partial) ?? 0) + 1);
+  try { return await addPart(deps, req, query); } finally {
+    const others = receiving.get(partial)! - 1;
+    if (others) receiving.set(partial, others); else receiving.delete(partial);
+  }
+}
+
+async function addPart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infer<typeof putSchema>): Promise<{ status: number; body: Record<string, unknown> }> {
   const { path, size, sha256, offset, mode, expect } = query;
   const botId = /^(?:workspaces|task-workspaces)\/([\w-]{1,128})\//u.exec(path)?.[1];
   if (!movedFilePath(path) || !botId) return { status: 400, body: { error: "not a bot file a move carries" } };

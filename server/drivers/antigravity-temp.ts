@@ -299,6 +299,8 @@ export interface LeftoverOptions extends AntigravityTempOptions {
   platform?: NodeJS.Platform;
   now?: number;
   budgetMs?: number;
+  /** Leave the system temp folder alone. */
+  appOnly?: boolean;
 }
 
 async function leftoverCandidates(options: LeftoverOptions): Promise<Array<{ path: string; where: "app" | "system" }>> {
@@ -307,7 +309,7 @@ async function leftoverCandidates(options: LeftoverOptions): Promise<Array<{ pat
   for (const directory of await ownedTempDirectories(options.dataDir ?? DATA_DIR)) {
     for (const path of await abandonedIn(directory, isAlive)) candidates.push({ path, where: "app" });
   }
-  if ((options.platform ?? process.platform) === "win32") {
+  if (!options.appOnly && (options.platform ?? process.platform) === "win32") {
     // TEMP itself may legitimately be a junction; what is inside it may not.
     const systemTemp = await realpath(resolve(options.systemTemp ?? tmpdir())).catch(() => null);
     if (systemTemp && await realDirectory(systemTemp)) {

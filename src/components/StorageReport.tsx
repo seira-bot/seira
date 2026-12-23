@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 
 import { t } from "@/lib/i18n";
 import { api } from "@/state/store";
 import type { BotStorage, StorageReport } from "../../shared/storage-report";
 import { ChatCleanupSetting } from "./ChatCleanupSetting";
 import { ClearBotButton, ClearHistoryButton } from "./ClearHistory";
+import { FreeSpaceButton, freeTmp, freeUpdates } from "./FreeSpace";
 import { storageSize } from "./storage-size";
 import { SettingRow, SettingsEmptyRow, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 
@@ -24,12 +25,31 @@ function useRead<T>(path: string, round: number): T | null | false {
   return value;
 }
 
-const Size = ({ bytes }: { bytes: number }) => <span className="shrink-0 text-[14px] tabular-nums text-ink">{storageSize(bytes)}</span>;
+/** A size that belongs to no bot, with a way to free it. The button stays after it freed all, for what it says. */
+function OtherSize({ kind, bytes, measuring, free, onFreed }: { kind: "updater" | "tmp"; bytes: number; measuring: boolean; free?: ComponentProps<typeof FreeSpaceButton>["free"]; onFreed: () => void }) {
+  const [offered, setOffered] = useState(false);
+  if (bytes > 0 && !offered) setOffered(true);
+  return (
+    <div data-storage-other={kind}>
+      <SettingRow title={t(`settings.storage.${kind}`)}>
+        <Size bytes={bytes} measuring={measuring} />
+        {free && offered && <FreeSpaceButton kind={kind} free={free} onFreed={onFreed} />}
+      </SettingRow>
+    </div>
+  );
+}
+
+const Size = ({ bytes, measuring }: { bytes: number; measuring: boolean }) => <span className="shrink-0 text-[14px] tabular-nums text-ink">{measuring ? t("settings.storage.measuring") : storageSize(bytes)}</span>;
 
 /** Settings → Data: the disk space of each bot the viewer manages, biggest first, and a clear of their chat history. */
 export function StorageReportSettings() {
   const [round, setRound] = useState(0);
-  const report = useRead<StorageReport>("/api/storage", round);
+  const read = useRead<StorageReport>("/api/storage", round);
+  // The rows stay while the sizes are measured again, or what a button just said would go with them.
+  const [last, setLast] = useState<StorageReport | null>(null);
+  if (read && read !== last) setLast(read);
+  const report = read ?? last, measuring = read === null;
+  const again = () => setRound((current) => current + 1);
   if (report === false) return null;
   return (
     <SettingsGroup label={t("settings.storage.title")} block="storage-report" description={t("settings.storage.help")}>
@@ -37,14 +57,14 @@ export function StorageReportSettings() {
         {report === null ? <SettingsEmptyRow>{t("settings.storage.measuring")}</SettingsEmptyRow> : <>
           {report.bots.map((bot) => (
             <div key={bot.botId} data-storage-bot={bot.botId}>
-              <SettingRow title={bot.name} subtitle={storageSplit(bot)}><Size bytes={bot.totalBytes} /></SettingRow>
+              <SettingRow title={bot.name} subtitle={storageSplit(bot)}><Size bytes={bot.totalBytes} measuring={measuring} /></SettingRow>
             </div>
           ))}
-          <div data-storage-other="updater"><SettingRow title={t("settings.storage.updater")}><Size bytes={report.updaterBytes} /></SettingRow></div>
-          <div data-storage-other="tmp"><SettingRow title={t("settings.storage.tmp")}><Size bytes={report.tmpBytes} /></SettingRow></div>
+          <OtherSize kind="updater" bytes={report.updaterBytes} measuring={measuring} free={freeUpdates()} onFreed={again} />
+          <OtherSize kind="tmp" bytes={report.tmpBytes} measuring={measuring} free={freeTmp} onFreed={again} />
         </>}
         <SettingRow title={t("settings.clearHistory.title")} subtitle={t("settings.clearHistory.help")}>
-          <ClearHistoryButton bot={null} onCleared={() => setRound((current) => current + 1)} />
+          <ClearHistoryButton bot={null} onCleared={again} />
         </SettingRow>
         <ChatCleanupSetting />
       </SettingsRows>

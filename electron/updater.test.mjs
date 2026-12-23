@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
@@ -366,11 +366,11 @@ it("downloads an update by itself: the first check after launch starts it, and n
 it("My Cloud's page reads and drives the update channels, and another server's page is refused", async () => {
   const rule = mainRule();
   const { handlers } = await load(rule.pageAllowed);
-  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:get-state", "update:install", "update:open-store", "update:seen", "update:way-for-server-page"]);
+  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:free-downloads", "update:get-state", "update:install", "update:open-store", "update:seen", "update:way-for-server-page"]);
 
   const cloud = page(CLOUD);
   rule.show(cloud, "cloud");
-  const channels = [...handlers.keys()].filter((channel) => channel !== "update:for-server-page" && channel !== "update:way-for-server-page");
+  const channels = [...handlers.keys()].filter((channel) => !["update:for-server-page", "update:way-for-server-page", "update:free-downloads"].includes(channel));
   for (const channel of channels) expect(() => handlers.get(channel)(cloud.event), channel).not.toThrow();
   rule.context.cloudAccount = { homeTarget: () => null, state: () => ({ status: "unavailable", account: { id: "a1" } }), isOwnCloud: () => false };
   rule.context.rememberedHome = { accountId: "a1", origin: CLOUD };
@@ -393,6 +393,34 @@ it("My Cloud's page reads and drives the update channels, and another server's p
   const local = page(LOCAL);
   rule.show(local);
   for (const channel of channels) expect(() => handlers.get(channel)(local.event), channel).not.toThrow();
+});
+
+it("only this app's own page frees the old downloads, and never while one waits", async () => {
+  const cache = join(fixture.home, "cache");
+  for (const name of ["XDG_CACHE_HOME", "LOCALAPPDATA", "HOME"]) vi.stubEnv(name, cache);
+  try {
+    const { updateDownloadsDir } = await import("./update-downloads.mjs");
+    const old = join(updateDownloadsDir(), "installer.exe");
+    const fill = () => { mkdirSync(updateDownloadsDir(), { recursive: true }); writeFileSync(old, "12345"); };
+    expect(old.startsWith(cache)).toBe(true);
+    const { handlers, updater, autoUpdater } = await load(() => true);
+    const cloud = page(CLOUD), local = page(LOCAL);
+    expect(() => handlers.get("update:free-downloads")(local.event)).toThrow(/not available here/);
+    localOriginModule.setLocalOrigin(LOCAL);
+    updater.registerUpdaterIpc({ pageAllowed: () => true, localOnly: localOriginModule.localOnly });
+    fill();
+    expect(() => handlers.get("update:free-downloads")(cloud.event)).toThrow(/only available/);
+    expect(existsSync(old)).toBe(true);
+    expect(await handlers.get("update:free-downloads")(local.event)).toEqual({ freedBytes: 5, leftBytes: 0 });
+
+    fill();
+    updater.startUpdater();
+    autoUpdater.checkForUpdates.mockClear();
+    await handlers.get("update:check")(local.event);
+    await settle();
+    expect(await handlers.get("update:free-downloads")(local.event)).toEqual({ waiting: true });
+    expect(existsSync(old)).toBe(true);
+  } finally { localOriginModule.setLocalOrigin(null); vi.unstubAllEnvs(); }
 });
 
 it("sends update news only to a page allowed to read it", async () => {

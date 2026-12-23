@@ -102,7 +102,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "storage-report",
     name: "Space used by bots",
     place: "Settings → Data → Space used by bots; one bot's size is also under Usage in its advanced settings",
-    does: "Disk space per bot, biggest first: its folder (memory, skills), its thread files and its engine sessions, plus old update downloads and temporary files. Only the owner or an admin sees it.",
+    does: "Disk space per bot, biggest first: folder (memory, skills), thread files and engine sessions. Free up deletes old update downloads (desktop app) and unused temporary files. Only the owner or an admin sees it.",
     releaseNotes: ["botStorage"],
   },
   {

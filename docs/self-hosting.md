@@ -1829,6 +1829,22 @@ tunnel carries it too. A video or audio file over 25 MB does not play inside
 the chat, but it still downloads, and so does a file a bot links to, up to
 500 MB.
 
+## Free up space
+
+**Settings → Data → Space used by bots** also shows the space that belongs to no
+bot, each with **Free up…** for the owner or an admin:
+
+- **Temporary files** (`tmp/` in the data folder). Seira deletes only what it
+  knows to be left over: what a clear took away, uploads to Team files and files
+  of a move to My Cloud that nothing wrote to for a day, and what a stopped
+  Antigravity left. Anything else stays, and the result says how much.
+- **Old update downloads**, only in the desktop app's own window. While an
+  update downloads or waits to be installed, nothing is deleted. The next update
+  may then download in full.
+
+A program on the machine that counts as the owner (see below) can free up the
+temporary files too, never the update downloads.
+
 ## Clear chat history
 
 **Clear chat history…** in **Settings → Data → Space used by bots** removes the

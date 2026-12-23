@@ -8,8 +8,9 @@ import { setLocale } from "@/lib/i18n";
 const fixture = vi.hoisted(() => ({ answers: new Map<string, unknown>(), read: [] as string[] }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
-  api: async (path: string) => {
-    fixture.read.push(path);
+  api: async (path: string, init?: RequestInit) => {
+    fixture.read.push(init?.method ? `${init.method} ${path}` : path);
+    if (init?.method) path = `${init.method} ${path}`;
     const answer = fixture.answers.get(path);
     if (answer instanceof Error) throw answer;
     return answer;
@@ -48,7 +49,49 @@ describe("StorageReportSettings", () => {
     expect(host.querySelector("[data-storage-bot=alpha]")!.textContent).toContain("Bot folder 314 MB · Thread files 1.5 GB · Engine sessions 2 MB");
     expect(host.querySelector("[data-storage-bot=alpha]")!.textContent).toContain("1.9 GB");
     expect(host.querySelector("[data-storage-other=updater]")!.textContent).toBe("Old update downloads540 MB");
+    expect(host.querySelector("[data-free-space]")).toBeNull();
     expect(host.querySelector("[data-storage-other=tmp]")!.textContent).toBe("Temporary files0 B");
+  });
+
+  const report = (updaterBytes: number, tmpBytes: number) => ({ bots: [alpha], updaterBytes, tmpBytes, measuredAt: updaterBytes + tmpBytes });
+  const press = async (kind: string) => { host.querySelector<HTMLButtonElement>(`[data-free-space=${kind}]`)!.click(); await settle(); };
+  const confirm = async (label: string) => { [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((button) => button.textContent === label)!.click(); await settle(); };
+
+  it("frees temporary files after a question, then measures again and says what went and what stays", async () => {
+    fixture.answers.set("/api/storage", report(0, 540 * MB));
+    fixture.answers.set("POST /api/storage/tmp/clear", { freedBytes: 500 * MB, leftBytes: 40 * MB });
+    await mount(createElement(StorageReportSettings));
+    await press("tmp");
+    expect(fixture.read).toEqual(["/api/storage"]);
+    await confirm("Cancel");
+    expect(fixture.read).toEqual(["/api/storage"]);
+    fixture.answers.set("/api/storage", report(0, 40 * MB));
+    await press("tmp");
+    await confirm("Free up");
+    expect(fixture.read).toEqual(["/api/storage", "POST /api/storage/tmp/clear", "/api/storage"]);
+    const row = host.querySelector("[data-storage-other=tmp]")!;
+    expect(row.textContent).toContain("40 MBFree up…");
+    expect(row.querySelector("[role=status]")!.textContent).toBe("500 MB freed. 40 MB stays, because something may still use it.");
+  });
+
+  it("frees update downloads only through this app's own window, and says when one still waits", async () => {
+    const free = vi.fn().mockResolvedValueOnce({ waiting: true }).mockRejectedValueOnce(new Error("Error invoking remote method")).mockResolvedValueOnce({ freedBytes: 540 * MB, leftBytes: 0 });
+    vi.stubGlobal("ogb", { updateDownloads: { free } });
+    try {
+      fixture.answers.set("/api/storage", report(540 * MB, 0));
+      await mount(createElement(StorageReportSettings));
+      expect(host.querySelector("[data-free-space=tmp]")).toBeNull();
+      for (const text of ["An update is on its way or waits to be installed, and needs these files. Install it first.", "That did not work. Try again."]) {
+        await press("updater");
+        await confirm("Free up");
+        expect(host.querySelector("[data-storage-other=updater] [role=alert]")!.textContent).toBe(text);
+      }
+      fixture.answers.set("/api/storage", report(0, 0));
+      await press("updater");
+      await confirm("Free up");
+      expect(host.querySelector("[data-storage-other=updater]")!.textContent).toBe("Old update downloads0 BFree up…540 MB freed.");
+      expect(free).toHaveBeenCalledTimes(3);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("shows nothing when the server refuses the report", async () => {

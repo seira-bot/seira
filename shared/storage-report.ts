@@ -21,6 +21,12 @@ export interface StorageReport {
   measuredAt: number;
 }
 
+/** POST /api/storage/tmp/clear, and the desktop app's answer for its update downloads: what went, and what is still there. */
+export interface SpaceFreed {
+  freedBytes: number;
+  leftBytes: number;
+}
+
 export const HISTORY_AGES = [7, 30, 90] as const;
 export type HistoryAge = typeof HISTORY_AGES[number];
 

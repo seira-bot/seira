@@ -27,6 +27,7 @@ function setup() {
     deleteRefusal: (_auth, botId) => (botId === "views" ? "Only an admin can delete a bot that is shared." : null),
     mayLayer: () => () => true,
     record: (_auth, row) => { recorded.push(row); },
+    freeTmp: async () => { asked.push({ kind: "tmp", botIds: [], before: 0 }); return { freedBytes: 7, leftBytes: 1 }; },
     everything: {
       preview: async ({ botId, before }) => { asked.push({ kind: "bot", botIds: [botId], before }); return { threads: 1, running: 0, bytes: 9, before }; },
       clear: async ({ botId, before }) => { asked.push({ kind: "clear bot", botIds: [botId], before }); return before === 1 ? { refused: "It is working." } : { cleared: 1, running: 0, filesLeft: 0, pending: 0, freedBytes: 9, memory: "cleared" }; },
@@ -191,5 +192,19 @@ describe("clear everything routes", () => {
     for (const auth of [MEMBER, SERVICE]) expect((await call("/api/storage/cleanup?days=90", auth)).status).toBe(403);
     expect((await call("/api/storage/cleanup?days=90", OWNER, "POST")).status).toBe(405);
     expect(asked).toEqual([{ kind: "cleanup", botIds: [], before: 90 }]);
+  });
+});
+
+describe("freeing up temporary files", () => {
+  const path = "/api/storage/tmp/clear";
+
+  it("is for the owner or an admin only, and says what went", async () => {
+    const { call, asked } = setup();
+    expect(requiredScope("POST", path)).toBe("admin");
+    for (const auth of [MEMBER, SERVICE]) expect((await call(path, auth, "POST")).status).toBe(403);
+    expect((await call(path, OWNER, "GET")).status).toBe(405);
+    expect(asked).toEqual([]);
+    const { status, body } = await call(path, OWNER, "POST");
+    expect([status, body]).toEqual([200, { freedBytes: 7, leftBytes: 1 }]);
   });
 });

@@ -30,7 +30,11 @@ const STAGING = join("tmp", "team-files-uploads");
 
 import type { TeamFileAction } from "../../shared/team-files.ts";
 import { PUBLIC_ERROR_MARK } from "../public-error.ts";
+import { removeStaleFiles } from "../stale-files.ts";
 export type { TeamFileAction };
+
+/** Uploads that a stop left behind more than a day ago. */
+export const tidyTeamUploads = (dataDir: string): Promise<void> => removeStaleFiles(dataDir, STAGING, /^[0-9a-f]{16}\.part$/);
 
 /** One change: who (a person, a bot working for a person, or a bot alone), what and when. */
 export interface TeamFileChange {

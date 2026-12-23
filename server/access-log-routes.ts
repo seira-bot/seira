@@ -530,6 +530,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/storage/cleanup
 /api/storage/history
 /api/storage/history/clear
+/api/storage/tmp/clear
 /api/sync
 /api/sync/changes
 /api/sync/folders

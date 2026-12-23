@@ -1,7 +1,7 @@
 // Security: sizes of a bot go only to someone who may manage it (the owner, an admin, or on a Team Cloud a member who
 // can edit it) and who sees it; the report names bots and byte counts, never a path. The same people clear a bot's chat
 // history, each only the conversations they may delete one by one. A caller of service trust (a bot's process there) never does.
-import { CLEANUP_AGES, HISTORY_AGES, type StorageReport } from "../../shared/storage-report.ts";
+import { CLEANUP_AGES, HISTORY_AGES, type SpaceFreed, type StorageReport } from "../../shared/storage-report.ts";
 import type { AdminActionRow } from "../admin-activity.ts";
 import type { ClearBotRequest, createClearBot } from "../clear-bot.ts";
 import { DAY_MS, type createClearHistory, type MayClear } from "../clear-history.ts";
@@ -10,7 +10,7 @@ import type { StorageBot } from "../storage-report.ts";
 import { userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
-const HISTORY = "/api/storage/history", CLEAR = "/api/storage/history/clear", CLEANUP = "/api/storage/cleanup", BOT = "/api/storage/bot", CLEAR_BOT = "/api/storage/bot/clear";
+const HISTORY = "/api/storage/history", CLEAR = "/api/storage/history/clear", CLEANUP = "/api/storage/cleanup", BOT = "/api/storage/bot", CLEAR_BOT = "/api/storage/bot/clear", CLEAR_TMP = "/api/storage/tmp/clear";
 const ONE_BOT = /^\/api\/bots\/([\w-]+)\/storage$/;
 
 export interface StorageRouteDeps {
@@ -28,6 +28,8 @@ export interface StorageRouteDeps {
   mayLayer(auth: RequestAuth): (layer: string) => boolean;
   asOwner?(auth: RequestAuth, botId: string): ClearBotRequest["asOwner"];
   record?(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
+  /** Deletes the temporary files that no running work uses. */
+  freeTmp(): Promise<SpaceFreed>;
   now?(): number;
 }
 
@@ -35,7 +37,7 @@ export interface StorageRouteDeps {
  *
  * (`bot`, `days`: what a clear would remove) and POST /api/storage/history/clear (`{bot, before}`), GET /api/storage/cleanup
  * (`days`: what the automatic cleanup would take now), GET /api/storage/bot (`bot`) and POST /api/storage/bot/clear
- * (`{bot, before, name}`): everything of one bot, memory and skills too. */
+ * (`{bot, before, name}`): everything of one bot, memory and skills too. POST /api/storage/tmp/clear: old temporary files. */
 export function createStorageRoutes(deps: StorageRouteDeps): RouteHandler {
   const running = new Map<string, Promise<StorageReport>>();
   const measure = (bots: readonly StorageBot[]) => {
@@ -121,6 +123,11 @@ export function createStorageRoutes(deps: StorageRouteDeps): RouteHandler {
       if ("refused" in cleared) return json(res, 409, { error: cleared.refused });
       record(["conversations", ...(cleared.memory === "kept" ? [] : ["memory", "skills"])]);
       return json(res, 200, cleared);
+    }
+    if (path === CLEAR_TMP) {
+      if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+      if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can free up temporary files." });
+      return json(res, 200, await deps.freeTmp());
     }
     const one = ONE_BOT.exec(path);
     if (path !== "/api/storage" && !one) return PASS;
