@@ -130,6 +130,8 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
   const stopGraceMs = options.stopGraceMs ?? 5_000;
 
   const numbers = new Map<string, WhatsAppNumberStatus>();
+  // The real status of each number that shows `updating`. The old program can still serve it while an update downloads.
+  const underUpdate = new Map<string, WhatsAppNumberStatus>();
   const pending = new Map<string, Pending>();
   const eventListeners = new Set<(event: WhatsAppDriverEvent) => void>();
   const statusListeners = new Set<(numberId: string, status: WhatsAppNumberStatus | undefined) => void>();
@@ -143,7 +145,16 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
   let failures = 0;
   let restartTimer: NodeJS.Timeout | undefined;
 
+  const realStatus = (numberId: string): WhatsAppNumberStatus | undefined => underUpdate.get(numberId) ?? numbers.get(numberId);
+
+  /** Waiting for a connection is part of an update, so a number that shows `updating` goes on showing it. */
+  function setReconnecting(numberId: string): void {
+    if (underUpdate.has(numberId)) underUpdate.set(numberId, { state: "reconnecting" });
+    else setStatus(numberId, { state: "reconnecting" });
+  }
+
   function setStatus(numberId: string, status: WhatsAppNumberStatus | undefined): void {
+    underUpdate.delete(numberId);
     if (status) numbers.set(numberId, status);
     else numbers.delete(numberId);
     for (const listener of statusListeners) {
@@ -177,8 +188,8 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
 
   // A connected number stays connected in the UI only while the child runs.
   function markDown(): void {
-    for (const [numberId, status] of numbers) {
-      if (status.state === "connected") setStatus(numberId, { state: "reconnecting" });
+    for (const numberId of numbers.keys()) {
+      if (realStatus(numberId)?.state === "connected") setReconnecting(numberId);
     }
   }
 
@@ -299,8 +310,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       }
       case "status": {
         const next = numberStatusFromWire(event);
-        if (next.state === "reconnecting" && numbers.get(event.number)?.state === "updating") return;
-        return setStatus(event.number, next);
+        return next.state === "reconnecting" ? setReconnecting(event.number) : setStatus(event.number, next);
       }
       case "msg":
       case "history":
@@ -465,7 +475,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       if (stopped) return refuse("shutting_down");
       const run = current;
       if (!run || !run.ready) return refuse("unavailable");
-      const known = numbers.get(command.number);
+      const known = realStatus(command.number);
       if (!known) return refuse("unknown_number");
       if (LINK_TYPES.has(command.type)) {
         if (known.state !== "linking" && known.state !== "signed_out") return refuse("not_allowed");
@@ -510,9 +520,14 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     },
 
     setUpdating(updating) {
+      if (!updating) {
+        for (const [numberId, status] of underUpdate) setStatus(numberId, status);
+        return;
+      }
       for (const [numberId, status] of numbers) {
-        if (updating && status.state !== "signed_out" && status.state !== "linking") setStatus(numberId, { state: "updating" });
-        else if (!updating && status.state === "updating") setStatus(numberId, { state: "reconnecting" });
+        if (underUpdate.has(numberId) || status.state === "signed_out" || status.state === "linking") continue;
+        setStatus(numberId, { state: "updating" });
+        underUpdate.set(numberId, status);
       }
     },
 

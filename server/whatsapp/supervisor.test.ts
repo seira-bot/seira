@@ -452,7 +452,26 @@ describe("numbers", () => {
     expect(driver.status("n1")).toEqual({ state: "updating" });
     expect(driver.status("out")).toEqual({ state: "signed_out" });
     driver.setUpdating(false);
+    expect(driver.status("n1")).toEqual({ state: "connected" });
+  });
+
+  it("keeps the real status under the mark: a connected number can send, and a number that went down shows it later", async () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    driver.register("held");
+    child.say({ type: "status", number: "held", state: "paused", until: 1_700_000_000_000 });
+    const held = driver.status("held");
+    expect(held?.state).toBe("paused");
+    driver.setUpdating(true);
+    driver.setUpdating(true);
+    expect(driver.status("held")).toEqual({ state: "updating" });
+    void driver.request({ type: "send", number: "n1", chat, text: "x" });
+    expect(child.frames().at(-1)).toMatchObject({ type: "send", number: "n1" });
+    child.end();
+    await expect(driver.request({ type: "send", number: "n1", chat, text: "x" })).resolves.toMatchObject({ ok: false });
+    driver.setUpdating(false);
     expect(driver.status("n1")).toEqual({ state: "reconnecting" });
+    expect(driver.status("held")).toEqual(held);
   });
 
   it("keeps showing updating until the number is connected, and leaves a number that is still linking", () => {

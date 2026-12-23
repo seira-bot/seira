@@ -414,6 +414,19 @@ describe("a newer pinned build", () => {
     expect(readdirSync(root)).toEqual(["1.2.0"]);
   });
 
+  it("is not an update any more once an uninstall begins", async () => {
+    const dataDir = folder();
+    await setup({ dataDir, release: releaseOf(OLD, { version: "1.1.0" }), fetchImpl: answer(OLD) }).installer.install();
+    const newer: boolean[] = [];
+    const { installer } = setup({
+      dataDir, release: releaseOf(GOOD, { previous: [{ version: "1.1.0", bytes: OLD }] }), stopEngine: async () => { newer.push(installer.newerThanStarted()); },
+    });
+    installer.verifiedExecutable();
+    newer.push(installer.newerThanStarted());
+    await installer.uninstall();
+    expect(newer).toEqual([true, false]);
+  });
+
   it("clears what an interrupted install left", async () => {
     const { installer, root } = setup();
     mkdirSync(join(root, "0.9.0"), { recursive: true });

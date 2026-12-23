@@ -4,6 +4,7 @@
 import { setImmediate } from "node:timers/promises";
 
 import type { AdminActionRow } from "../admin-activity.ts";
+import { rawBodyRefusal } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { WhatsAppInstallError, WHATSAPP_INSTALL_FAILED, type WhatsAppInstaller, type WhatsAppInstallProblem } from "../whatsapp/install.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -41,7 +42,9 @@ export function createWhatsAppInstallRoutes({ enabled, installer, record }: What
     if (path === ROOT && method === "POST") {
       if (contentType !== "application/json") return refuse(415, "content-type must be application/json", "bad_type");
       req.resume();
-      const install = installer.install().then(() => done("whatsapp.install"));
+      // A second request joins the run of the first, which writes the row.
+      const joined = installer.state().phase === "installing";
+      const install = installer.install().then(() => { if (!joined) done("whatsapp.install"); });
       // A refusal is known at once. The download goes on after this answer, and GET shows how it ends.
       try {
         const answered = await Promise.race([install.then(() => true), setImmediate(false)]);
@@ -53,10 +56,18 @@ export function createWhatsAppInstallRoutes({ enabled, installer, record }: What
 
     if (path === `${ROOT}/file` && method === "POST") {
       if (contentType !== "application/octet-stream") return refuse(415, "content-type must be application/octet-stream", "bad_type");
+      let ended: ReturnType<typeof rawBodyRefusal> = null;
+      // The session may end while a slow client sends the file. The check comes before the file gets its name.
+      const bytes = async function* () {
+        yield* req.iterator({ destroyOnReturn: false }) as AsyncIterable<Uint8Array>;
+        ended = rawBodyRefusal(req);
+        if (ended) throw new Error("session_ended");
+      };
       try {
-        await installer.installFromFile(req.iterator({ destroyOnReturn: false }));
+        await installer.installFromFile(bytes());
       } catch (error) {
-        return problem(error);
+        const refused = ended as ReturnType<typeof rawBodyRefusal>;
+        return refused ? refuse(refused.status, refused.error, "session_ended") : problem(error);
       }
       done("whatsapp.install");
       return void json(res, 200, installer.state());

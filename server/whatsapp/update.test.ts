@@ -50,19 +50,39 @@ describe.runIf(process.platform !== "win32")("a version that WhatsApp refuses", 
     await expect.poll(() => readdirSync(join(dataDir, "tools", "whatsapp"))).toEqual(["1.2.0"]);
     expect(fetchImpl).toHaveBeenCalledOnce();
   }, 20_000);
+
+  it("shows the real status again when WhatsApp refuses the new build too", async () => {
+    const refused = `--emit=${JSON.stringify([{ type: "outdated" }])}`;
+    const OLD = programWith("--numbers=n1", refused);
+    const NEW = programWith("--numbers=", refused);
+    const dataDir = mkdtempSync(join(tmpdir(), "seira-wa-update-"));
+    cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
+    const target = "linux-x64";
+    await createWhatsAppInstaller({ dataDir, target, release: releaseOf(OLD, { version: "1.1.0" }), fetchImpl: async () => new Response(OLD) }).install();
+    const installer = createWhatsAppInstaller({ dataDir, target, fetchImpl: async () => new Response(NEW), release: releaseOf(NEW, { previous: [{ version: "1.1.0", bytes: OLD }] }) });
+    const driver = createWhatsAppSupervisor({ executable: installer.verifiedExecutable, dataDir });
+    cleanup.push(() => driver.stop());
+    const problems: string[] = [];
+    cleanup.push(keepWhatsAppUpdated({ driver, installer, onProblem: (code) => problems.push(code) }));
+    driver.register("n1");
+    driver.start();
+    await expect.poll(() => problems, { timeout: 10_000 }).toEqual(["no_newer_build"]);
+    expect(driver.status("n1")).toEqual({ state: "reconnecting" });
+  }, 20_000);
 });
 
 function setup({ newer = true, install = async () => {} }: { newer?: boolean; install?: () => Promise<void> } = {}) {
   const calls: string[] = [];
   const problems: string[] = [];
   let outdated: () => void = () => {};
+  let stopping: () => void = () => {};
   const driver = {
     onEvent: (listener: (event: WhatsAppDriverEvent) => void) => {
       outdated = () => listener({ type: "outdated" });
       return () => { outdated = () => {}; };
     },
     setUpdating: (updating: boolean) => void calls.push(updating ? "updating" : "not updating"),
-    stop: async () => void calls.push("stop"),
+    stop: async () => { calls.push("stop"); stopping(); },
     start: () => void calls.push("start"),
   } as unknown as WhatsAppDriver;
   const state = { newer };
@@ -71,9 +91,9 @@ function setup({ newer = true, install = async () => {} }: { newer?: boolean; in
     newerThanStarted: () => state.newer,
     removeOldBuilds: async () => void calls.push("remove old"),
   };
-  const stop = keepWhatsAppUpdated({ driver, installer, retryMs: 1_000, onProblem: (code) => problems.push(code) });
+  const stop = keepWhatsAppUpdated({ driver, installer, retryMs: 1_000, shownMs: 5_000, onProblem: (code) => problems.push(code) });
   cleanup.push(stop);
-  return { calls, problems, state, stop, outdated: () => outdated() };
+  return { calls, problems, state, stop, outdated: () => outdated(), onStop: (run: () => void) => { stopping = run; } };
 }
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -84,11 +104,31 @@ describe("the update", () => {
     const { calls, problems, outdated } = setup({ newer: false });
     outdated();
     await settle();
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["not updating"]);
     expect(problems).toEqual(["no_newer_build"]);
   });
 
-  it("goes back to reconnecting when the install fails, leaves the program running, and tries again later", async () => {
+  it("stops showing the update when the new build does not connect", async () => {
+    vi.useFakeTimers();
+    const { calls, outdated } = setup();
+    outdated();
+    await settle();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(calls).toEqual(["updating", "install", "updating", "stop", "start", "remove old"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls.at(-1)).toBe("not updating");
+  });
+
+  it("does not start WhatsApp again when it was uninstalled while the old program ended", async () => {
+    vi.useFakeTimers();
+    const { calls, state, onStop, outdated } = setup();
+    onStop(() => { state.newer = false; });
+    outdated();
+    await settle();
+    expect(calls).toEqual(["updating", "install", "updating", "stop", "not updating"]);
+  });
+
+  it("clears the mark when the install fails, leaves the program running, and tries again later", async () => {
     vi.useFakeTimers();
     const install = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("offline")).mockResolvedValue();
     const { calls, problems, outdated } = setup({ install });
@@ -111,7 +151,7 @@ describe("the update", () => {
     state.newer = false;
     calls.length = 0;
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["not updating"]);
   });
 
   it("does not start WhatsApp again when it was stopped for good during the install", async () => {

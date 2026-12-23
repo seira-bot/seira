@@ -28,6 +28,11 @@ export function onParsedBody(req: IncomingMessage, check: (body: unknown) => { s
   bodyChecks.set(req, previous ? (body) => previous(body) ?? check(body) : check);
 }
 
+/** For a route that reads the bytes of a body itself: call it after the last byte and before the bytes change anything. */
+export function rawBodyRefusal(req: IncomingMessage): { status: number; error: string } | null {
+  return bodyChecks.get(req)?.({}) ?? null;
+}
+
 export function json(res: ServerResponse, status: number, body: unknown) {
   const hook = jsonHooks.get(res);
   const data = JSON.stringify(hook ? hook(body) : body);

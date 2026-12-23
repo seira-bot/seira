@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminActionRow } from "../admin-activity.ts";
-import { json, readBody } from "../harness/http.ts";
+import { json, onParsedBody, readBody } from "../harness/http.ts";
 import { runHeadless } from "../headless/main.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { releaseOf } from "../testing/whatsapp-build.ts";
@@ -32,7 +32,7 @@ const folder = () => {
   return dir;
 };
 
-async function setup({ enabled = true, auth = ADMIN, ...options }: Partial<WhatsAppInstallerOptions> & { enabled?: boolean; auth?: RequestAuth } = {}) {
+async function setup({ enabled = true, auth = ADMIN, sessionLive = () => true, ...options }: Partial<WhatsAppInstallerOptions> & { enabled?: boolean; auth?: RequestAuth; sessionLive?: () => boolean } = {}) {
   const dataDir = folder();
   const fetchImpl = vi.fn<typeof fetch>(async () => new Response(GOOD));
   const installer = createWhatsAppInstaller({ dataDir, target: "linux-x64", release: releaseOf(GOOD), storeEdition: false, fetchImpl, ...options });
@@ -40,6 +40,7 @@ async function setup({ enabled = true, auth = ADMIN, ...options }: Partial<Whats
   const routes = [createWhatsAppInstallRoutes({ enabled: () => enabled, installer, record: (_auth, row) => void rows.push(row) })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    onParsedBody(req, () => (sessionLive() ? null : { status: 401, error: "Your session ended." }));
     try {
       if (!(await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody }))) json(res, 404, { passed: true });
     } catch (error) {
@@ -85,6 +86,7 @@ describe("WhatsApp install routes", () => {
     expect((await call("GET")).body).toMatchObject({ phase: "installing" });
     expect((await call("POST", "/file", GOOD, "application/octet-stream"))).toMatchObject({ status: 409, body: { code: "busy" } });
     await expect.poll(() => fetchImpl.mock.calls.length).toBe(1);
+    expect((await call("POST")).status).toBe(202);
     deliver();
     await expect.poll(async () => (await call("GET")).body).toEqual({ phase: "installed" });
     expect(rows).toEqual([{ category: "engine", action: "whatsapp.install", target: { kind: "app", name: "WhatsApp" } }]);
@@ -108,6 +110,13 @@ describe("WhatsApp install routes", () => {
     expect(rows).toEqual([]);
     expect(await upload(GOOD)).toEqual({ status: 200, body: { phase: "installed" } });
     expect(readFileSync(program, "utf8")).toBe(GOOD);
+  });
+
+  it("installs nothing when the session ended while the file was sent", async () => {
+    const { upload, rows, program } = await setup({ sessionLive: () => false });
+    expect(await upload(GOOD)).toEqual({ status: 401, body: { error: "Your session ended.", code: "session_ended" } });
+    expect(existsSync(program)).toBe(false);
+    expect(rows).toEqual([]);
   });
 
   it("refuses content types that a form can send", async () => {

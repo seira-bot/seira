@@ -84,7 +84,8 @@ export interface WhatsAppDriver {
   acknowledge(token: WhatsAppEventToken, outcome: WhatsAppStoredOutcome): WhatsAppAckResult;
   /**
    * Marks every linked number as updating, or clears the mark. A marked number keeps the mark until it is connected,
-   * paused or signed out, so the person does not see "reconnecting" in the middle of an update.
+   * paused or signed out, so the person does not see "reconnecting" in the middle of an update. The mark changes only
+   * what is shown: a number that is still connected can send, and it shows its real status when the mark is cleared.
    */
   setUpdating(updating: boolean): void;
   onEvent(listener: (event: WhatsAppDriverEvent) => void): () => void;

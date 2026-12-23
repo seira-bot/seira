@@ -271,7 +271,8 @@ export function createWhatsAppInstaller(options: WhatsAppInstallerOptions): What
       return found?.path ?? null;
     },
 
-    newerThanStarted: () => build !== null && started !== null && started !== build.version,
+    // After an uninstall begins there is nothing to update, and nothing may start the program again.
+    newerThanStarted: () => operation?.kind !== "uninstall" && build !== null && started !== null && started !== build.version,
 
     async removeOldBuilds() {
       if (operation || !build || findInstalled()?.version !== build.version) return;
