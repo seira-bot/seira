@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { launchVerificationServer, runControlSeira, type VerificationServer } from "../../scripts/control-seira.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
 import { launchRestartableServer, type RestartableServer } from "../testing/restartable-server.ts";
+import { chatId } from "./agent-tools.ts";
 import { openChatStore } from "./chat-store.ts";
 
 const ANN = "1555010001@s.whatsapp.net", SELF = "1555010009@s.whatsapp.net";
@@ -48,7 +49,7 @@ function program(): { path: string; bytes: Buffer } {
   folder = mkdtempSync(join(tmpdir(), "seira-wa-program-"));
   const live = (id: string, more: object) => ({ type: "msg", number: "n1", eid: id, source: "live", message: { chat: ANN, id, sender: ANN, from_me: false, at: Date.now(), kind: "text", text: "whatsapp-words-marker", ...more } });
   const emit = [live("e1", {})];
-  const args = [fileURLToPath(new URL("../testing/fake-seira-wa.mjs", import.meta.url)), "--numbers=n1", `--account=${SELF}`, `--unconfirmed=${join(folder, "unconfirmed.json")}`];
+  const args = [fileURLToPath(new URL("../testing/fake-seira-wa.mjs", import.meta.url)), "--numbers=n1", `--account=${SELF}`, "--echo=before", `--log=${join(folder, "received.jsonl")}`, `--unconfirmed=${join(folder, "unconfirmed.json")}`];
   writeFileSync(join(folder, "unconfirmed.json"), JSON.stringify(emit));
   const path = join(folder, "seira-wa");
   writeFileSync(path, `#!/bin/sh\necho $$ > '${join(folder, "pid")}'\nexec ${[process.execPath, ...args].map((arg) => `'${arg}'`).join(" ")}\n`);
@@ -63,7 +64,23 @@ async function install(url: string, bytes: Buffer): Promise<void> {
 // The stand-in is a shell script.
 it.skipIf(process.platform === "win32")("a WhatsApp message gets one fenced turn, and a person who writes in that conversation gets the same fence", async () => {
   const { path, bytes } = program();
-  fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", SEIRA_TEST_WHATSAPP_PROGRAM: path });
+  const routes = join(folder!, "calls.json");
+  // The engine calls the tools through the real tool server, as the model would.
+  const agents = (name: string, input: object) => ({ name, server: "agents", input });
+  writeFileSync(routes, JSON.stringify({
+    "UNTRUSTED WHATSAPP": [
+      agents("whatsapp_read", { action: "search", query: "whatsapp-words-marker" }),
+      agents("whatsapp_send", { to: "+1555010002", text: "elsewhere-words-marker" }),
+      agents("session_search", { query: "elsewhere-words-marker" }),
+      agents("whatsapp_reply", { text: "reply-words-marker" }),
+    ],
+    "own-conversation-request": [
+      agents("whatsapp_read", { action: "read", chat: chatId("n1", ANN) }),
+      agents("whatsapp_send", { to: chatId("n1", ANN), text: "sent-words-marker" }),
+      agents("whatsapp_send", { to: "+1555010002", text: "elsewhere-words-marker" }),
+    ],
+  }));
+  fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_HOOKS: "1", FAKE_CLAUDE_TOOL_ROUTES: routes, SEIRA_TEST_WHATSAPP_PROGRAM: path });
   const { url, dataDir } = fixture.info;
   const api = appApi(url);
   const project = join(dataDir, "the-persons-project");
@@ -86,7 +103,8 @@ it.skipIf(process.platform === "win32")("a WhatsApp message gets one fenced turn
     for (const hidden of ["about-the-person-marker", "coordinate_bots", "session_search", "the-persons-project"]) expect(told, hidden).not.toContain(hidden);
     expect(realpathSync(launch.cwd)).not.toBe(realpathSync(project));
     expect(launch.argv[launch.argv.indexOf("--permission-mode") + 1]).toBe("default");
-    expect(Object.keys(launch.mcpConfig?.mcpServers ?? {}).filter((name) => name !== "ogb")).toEqual([]);
+    expect(Object.keys(launch.mcpConfig?.mcpServers ?? {}).filter((name) => name !== "ogb")).toEqual(["agents"]);
+    expect(JSON.stringify(launch.mcpConfig.mcpServers.agents)).toContain('"SEIRA_WHATSAPP":"chat"');
     return told;
   };
   await has("whatsapp-words-marker");
@@ -101,9 +119,34 @@ it.skipIf(process.platform === "win32")("a WhatsApp message gets one fenced turn
   const { messages } = await api("GET", `/api/threads/${task.threadId}/messages`);
   expect(messages.filter((line: any) => line.role === "user").map((line: any) => line.text)).toEqual(["New message in WhatsApp"]);
 
-  // The runtime record, the engine log and the event log keep none of the words.
-  expect(filesWith(dataDir, "whatsapp-words-marker")).toEqual([]);
-  expect(JSON.stringify(await api("GET", `/api/threads/${task.threadId}/events`))).not.toContain("whatsapp-words-marker");
+  const stored = () => { const chats = openChatStore({ dir: join(dataDir, "wa") }); try { return { chats: chats.outbox.chats("n1"), messages: chats.messages("n1", ANN), state: chats.delivery.chat("n1", ANN) }; } finally { chats.close(); } };
+  const WORDS = ["whatsapp-words-marker", "reply-words-marker", "sent-words-marker", "elsewhere-words-marker"];
+  // The runtime record, the engine log, the event log and the saved tool results keep none of the words.
+  const recordsHaveNone = async (thread: string) => {
+    const events = JSON.stringify(await api("GET", `/api/threads/${thread}/events`)), rows = JSON.stringify(await api("GET", `/api/threads/${thread}/messages`));
+    expect(rows).toContain("whatsapp_");
+    for (const words of WORDS) {
+      expect(filesWith(dataDir, words), words).toEqual([]);
+      expect(events + rows, words).not.toContain(words);
+    }
+  };
+  const calls = (rows: any[]) => rows.filter((line) => line.tool?.name?.includes("whatsapp_") || line.tool?.name?.includes("session_search")).map((line) => [line.tool.name.replace(/^.*__/u, ""), line.tool.ok]);
+  expect(calls(messages)).toEqual([["whatsapp_read", true], ["whatsapp_send", false], ["session_search", false], ["whatsapp_reply", true]]);
+  // The answer came back before the engine said that it left: one message, by the bot, and no quiet period.
+  expect(stored()).toMatchObject({ chats: [ANN], messages: [{ id: "e1" }, { text: "reply-words-marker", fromMe: true, by: bot.id }], state: { waiting: false, owner: { bot: bot.id } } });
+  expect(stored().state.quietUntil).toBeUndefined();
+  await recordsHaveNone(task.threadId);
+
+  // In the bot's own conversation the person asks, and the bot writes only in the chat that it read.
+  const own = (await mine()).threadId;
+  // At Ask no question comes up for these tools, and Claude refuses Full access to an administrator account.
+  await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask", applyToAllThreads: true });
+  await api("POST", `/api/bots/${bot.id}/messages`, { text: "own-conversation-request", threadId: own });
+  const ownRows = async () => (await api("GET", `/api/threads/${own}/messages`)).messages as any[];
+  await expect.poll(async () => calls(await ownRows()), { timeout: hostTimeout(40_000) }).toEqual([["whatsapp_read", true], ["whatsapp_send", true], ["whatsapp_send", false]]);
+  await expect.poll(async () => (await mine()).busy, { timeout: hostTimeout(20_000) }).toBeFalsy();
+  expect(stored()).toMatchObject({ chats: [ANN], messages: [{}, {}, { text: "sent-words-marker", by: bot.id }] });
+  await recordsHaveNone(own);
 
   await api("POST", `/api/bots/${bot.id}/messages`, { text: "persons-line-marker", threadId: task.threadId });
   await has("persons-line-marker");
@@ -146,6 +189,9 @@ it.skipIf(process.platform === "win32")("starts with the server, and a restart i
   await expect.poll(async () => (await thread()).busy, { timeout: hostTimeout(15_000) }).toBe(false);
   await new Promise((done) => setTimeout(done, 3_000));
   expect(existsSync(dump)).toBe(false);
+  // The person learns it in the conversation, once.
+  const rows = (await api("GET", `/api/threads/${(await thread()).threadId}/messages`)).messages as any[];
+  expect(rows.filter((row) => row.tool?.nameCode === "chat.notice.whatsappCutByRestart")).toHaveLength(1);
   await restartable.stop();
   const chats = openChatStore({ dir: wa });
   try {

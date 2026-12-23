@@ -18,7 +18,7 @@ import { SUGGEST_TASKS_TOOL_DEFINITION } from "./agents-suggest-tasks-tool.ts";
 import { TASK_MARK_TOOL_DEFINITION } from "./agents-task-mark-tool.ts";
 import { WAIT_TOOL_DEFINITIONS, WAIT_TOOL_NAMES } from "./agents-wait-tools.ts";
 import { COMPUTER_ASK_TOOL_DEFINITIONS, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-ask-tool.ts";
-import { IMAGE_TOOL_DEFINITIONS, IMAGE_TOOL_NAMES } from "./agents-image-tools.ts";
+import { IMAGE_TOOL_DEFINITIONS, IMAGE_TOOL_NAMES } from "./agents-image-tools.ts"; import { whatsappToolDefinitions } from "./agents-whatsapp-tools.ts";
 import { HOSTING_TOOL_DEFINITIONS, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { MEETING_TOOL_DEFINITIONS, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
 import { SEIRA_TOOL_DEFINITIONS } from "./agents-seira-tools.ts";
@@ -926,7 +926,7 @@ export function availableTools(profile: CatalogProfile) {
   return placed.map((tool) => ({ ...tool, inputSchema: advertisedSchema(tool.inputSchema, tool.description) }));
 }
 
-const FULL_INPUT_SCHEMAS = new Map<string, unknown>([...TOOL_DEFINITIONS, ...SEIRA_TOOL_DEFINITIONS].map((tool) => [tool.name, tool.inputSchema]));
+const FULL_INPUT_SCHEMAS = new Map<string, unknown>([...TOOL_DEFINITIONS, ...SEIRA_TOOL_DEFINITIONS, ...whatsappToolDefinitions("chat"), ...whatsappToolDefinitions("holder")].map((tool) => [tool.name, tool.inputSchema]));
 
 /** A tool's input schema as the catalog writes it, before tools/list leaves anything out: what every call is held to. */
 export function fullInputSchema(name: string): unknown {
@@ -934,6 +934,7 @@ export function fullInputSchema(name: string): unknown {
 }
 
 function catalogTools(profile: CatalogProfile) {
+  if (profile.whatsapp === "chat") return whatsappToolDefinitions("chat");
   const BOT_SCOPED_TOOLS = TOOL_DEFINITIONS.filter((tool) =>
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
@@ -960,5 +961,5 @@ function catalogTools(profile: CatalogProfile) {
       const properties = Object.fromEntries(Object.entries(tool.inputSchema.properties).filter(([key]) => !CHIEF_TARGET_FIELDS.has(key)));
       return { ...tool, description: tool.description.replace(CHIEF_PROFILE_TARGET, ""), inputSchema: { ...tool.inputSchema, properties } };
     });
-  return [...ROLE_TOOLS, ...(profile.seira === true ? SEIRA_TOOL_DEFINITIONS : [])];
+  return [...ROLE_TOOLS, ...(profile.seira === true ? SEIRA_TOOL_DEFINITIONS : []), ...whatsappToolDefinitions(profile.whatsapp)];
 }

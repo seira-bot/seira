@@ -9,13 +9,14 @@ import { routeWhatsAppMessage, type WaRoute } from "./router.ts";
  *
  * Rules that this file keeps:
  * - Security: the words of a chat come from an outside person, so the turn runs in a conversation that is marked
- *   `whatsapp`. There the bot works confined and at Ask, with no tool and no saved allowance (`bot-api-fence.ts`), and a
- *   bot whose AI cannot be confined gets no chat.
+ *   `whatsapp`. There the bot works confined and at Ask, with only the WhatsApp tools for this one chat and no saved
+ *   allowance (`bot-api-fence.ts`), and a bot whose AI cannot be confined gets no chat.
  * - A message is due in the chat store until its turn started or was refused. A bot that is busy gets the messages of
  *   the chat together when it is free, so nothing waits in a second queue.
  * - The conversation keeps one fixed line for each turn, not what the person wrote. A message that is deleted, that
  *   disappears or that goes to Keep private therefore leaves no copy there.
- * - When no bot can answer, the chat waits for the person.
+ * - When no bot can answer, the chat waits for the person. A turn that ends without an answer in the chat leaves it
+ *   waiting too, because nobody else would know.
  * - The log gets fixed labels only.
  */
 
@@ -56,6 +57,8 @@ export interface WhatsAppDeliveryDeps {
   runningTurns(): ReadonlyMap<string, number>;
   /** The bots of each department, by the id that `wa/numbers.json` uses. */
   departments(): ReadonlyMap<string, ReadonlySet<string>>;
+  /** Tells the person in the conversation that a restart cut the turn. */
+  cutByRestart?(threadId: string): void;
   /** A conversation that was just made: whose it is on a Cloud. */
   opened?(threadId: string): void;
   words(): { title: string; newMessage: string };
@@ -67,6 +70,8 @@ export interface WhatsAppDeliveryDeps {
 export interface WhatsAppDelivery {
   /** Looks at every chat that has a due message. */
   run(): void;
+  /** What the bot of a chat did with it: it answered, or its answer did not go out. */
+  answered(numberId: string, chat: string, ok: boolean): void;
   stop(): void;
 }
 
@@ -88,6 +93,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
   const written = new Map<string, Message>();
   /** Chats that were left to the person after their last turn started. */
   const left = new Set<string>();
+  /** The chats of the turns that run, and if the bot answered there. */
+  const answers = new Map<string, boolean>();
   let stopped = false;
   let running = false;
   let asked = false;
@@ -168,7 +175,10 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
         // The server stopped after the line was written. If the bot did not answer, the person has to look. What came
         // after that line was in no turn yet.
         delivery.settle(numberId, chat, Number(rows[before]!.sendId!.slice(LINE_ID.length)));
-        delivery.setWaiting(numberId, chat, !rows.slice(before + 1).some((row) => row.role === "bot"));
+        const answeredBefore = rows.slice(before + 1).some((row) => row.role === "bot" && row.kind === "text");
+        if (!answeredBefore) deps.cutByRestart?.(threadId);
+        // A turn that ran leaves the mark as it is: only an answer in the chat ends it.
+        if (!answeredBefore) delivery.setWaiting(numberId, chat, true);
         return run();
       }
       line = deps.store.appendMessage(threadId, { role: "user", kind: "text", text: deps.words().newMessage, via: "api", sendId: `${LINE_ID}${last.seq}` });
@@ -178,10 +188,18 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     const prompt = whatsappPrompt(delivery.context(numberId, chat, group ? chosen.seq : last.seq, WA_CONTEXT_MESSAGES), group);
     const ended = (ok: boolean): void => {
       if (stopped) return;
-      delivery.setOwner(numberId, chat, bot, now());
-      if (ok && !left.has(key)) delivery.setWaiting(numberId, chat, false);
+      const answered = answers.get(key) === true;
+      // A bot that gave the chat to another one has no more to say about it.
+      if (delivery.chat(numberId, chat).owner?.bot === bot) {
+        answers.delete(key);
+        delivery.setOwner(numberId, chat, bot, now());
+        if (ok && answered && !left.has(key)) delivery.setWaiting(numberId, chat, false);
+      }
       run();
     };
+    // The bot has the chat before its turn starts: its tools work only in a chat that is its own.
+    delivery.setOwner(numberId, chat, bot, now());
+    answers.set(key, false);
     // Until the turn ends well the chat counts as waiting, so a turn that a stop cuts is not forgotten.
     delivery.setWaiting(numberId, chat, true);
     left.delete(key);
@@ -198,6 +216,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       if (stopped) return;
       const code = codeOf(error);
       delivery.setWaiting(numberId, chat, state.waiting);
+      delivery.setOwner(numberId, chat, state.owner?.bot, state.owner?.activeAt ?? 0);
+      answers.delete(key);
       if (LATER.has(code)) return later();
       const failed = (tries.get(key) ?? 0) + 1;
       if (!REFUSED.has(code) && failed < MAX_TRIES) {
@@ -211,7 +231,6 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     written.delete(threadId);
     if (stopped) return;
     finish(false);
-    delivery.setOwner(numberId, chat, bot, now());
     if (by !== "owner") delivery.setLastPicked(numberId, holder, bot);
   }
 
@@ -252,6 +271,12 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
 
   return {
     run,
+    answered(numberId, chat, ok) {
+      const key = `${numberId} ${chat}`;
+      if (answers.has(key)) answers.set(key, ok);
+      // A person asked for it in the conversation, or in another one: no turn of this module ends here.
+      else delivery.setWaiting(numberId, chat, !ok);
+    },
     stop() {
       stopped = true;
       clearTimeout(timer);

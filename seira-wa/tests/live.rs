@@ -323,9 +323,10 @@ async fn no_file_and_no_log_has_the_text_of_a_message() {
     assert!(!rig.holds(received));
     helper.answer(&first, "failed");
     let answer = helper
-        .run(json!({ "type": "send", "chat": ANN, "text": sent }))
+        .run(json!({ "type": "send", "chat": ANN, "text": sent, "message": "3EB0AB12" }))
         .await;
     assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["message"], "3EB0AB12");
     assert_eq!(rig.rows("sent_messages"), 1);
     assert!(!rig.holds(sent));
     helper.shutdown().await;

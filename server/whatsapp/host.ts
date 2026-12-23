@@ -1,12 +1,16 @@
 import { join } from "node:path";
 
+import { createWhatsAppTools, type ToolAnswer, type WhatsAppCaller, type WhatsAppTools } from "./agent-tools.ts";
 import { openChatStore, type ChatStore } from "./chat-store.ts";
 import { createWhatsAppDelivery, type WhatsAppDelivery, type WhatsAppDeliveryDeps } from "./deliver.ts";
 import type { WhatsAppDriver } from "./driver.ts";
 import { startExpiryPurge } from "./expiry.ts";
 import type { WhatsAppInstaller } from "./install.ts";
-import { openNumbersConfig } from "./numbers-config.ts";
+import { type NumbersConfigStore, openNumbersConfig } from "./numbers-config.ts";
+import { recordsOf } from "./access.ts";
+import { createWhatsAppSender } from "./send.ts";
 import { attachChatStore } from "./store-events.ts";
+import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
 import { createWhatsAppSupervisor, type WhatsAppSupervisorOptions } from "./supervisor.ts";
 import { keepWhatsAppUpdated } from "./update.ts";
 
@@ -26,11 +30,15 @@ export interface WhatsAppHostDeps extends Omit<WhatsAppDeliveryDeps, "mayStart">
   available(): boolean;
   /** No bot may start a turn now. */
   turnHeld(): boolean;
+  botName(bot: string): string | undefined;
   installer: Pick<WhatsAppInstaller, "state" | "verifiedExecutable" | "install" | "newerThanStarted" | "removeOldBuilds">;
   /** Tests replace these. */
   supervise?: (options: WhatsAppSupervisorOptions) => WhatsAppDriver;
   openStore?: typeof openChatStore;
+  sleep?: (ms: number) => Promise<void>;
 }
+
+export type UnsendResult = "unsent" | "no_message" | "too_late" | "failed" | "not_running";
 
 export interface WhatsAppHost {
   /** Starts everything, if this server may and the program is installed. Does nothing when it runs. */
@@ -42,6 +50,12 @@ export interface WhatsAppHost {
   running(): boolean;
   /** Let bots answer now: ends the quiet period of a chat. */
   endQuiet(numberId: string, chat: string): "ended" | "no_chat" | "not_running";
+  /** A bot calls one of its WhatsApp tools. */
+  tool(name: string, caller: WhatsAppCaller, args: Record<string, unknown>): Promise<ToolAnswer>;
+  /** The bot handles chats of a number, so its own conversations have the WhatsApp tools. */
+  handles(bot: string): boolean;
+  /** Deletes a message that a bot sent, for everyone. */
+  unsend(numberId: string, chat: string, message: string): Promise<UnsendResult>;
 }
 
 /** The program starts as soon as an install put it there, and again when an uninstall that stopped it failed. */
@@ -54,7 +68,7 @@ export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | 
   };
 }
 
-type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; detach: (() => void)[] };
+type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; addresses: ReadonlyMap<string, readonly string[]>; numbers: NumbersConfigStore; detach: (() => void)[] };
 
 export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   const log = deps.log ?? ((line: string) => console.warn(`whatsapp: ${line}`));
@@ -63,6 +77,8 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   let closing: Promise<void> | undefined;
   let wanted = false;
   let closed = false;
+
+  const available = (): boolean => deps.enabled() && deps.available();
 
   function open(): Running {
     const numbers = openNumbersConfig(dir);
@@ -75,8 +91,23 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       const addresses = new Map<string, readonly string[]>();
       const delivery = createWhatsAppDelivery(
         { chats, number: numbers.number, ownAddresses: (id) => addresses.get(id) },
-        { ...deps, log, mayStart: () => deps.enabled() && deps.available() && !deps.turnHeld() },
+        { ...deps, log, mayStart: () => available() && !deps.turnHeld() },
       );
+      let open = true;
+      const tools = createWhatsAppTools({
+        chats,
+        delivery,
+        sender: createWhatsAppSender({ driver, chats, ...(deps.sleep ? { sleep: deps.sleep } : {}) }),
+        numbers: () => numbers.read().numbers,
+        ownAddresses: (id) => addresses.get(id),
+        available: () => open && available(),
+        departments: deps.departments,
+        runningTurns: deps.runningTurns,
+        canConfine: deps.canConfine,
+        botName: deps.botName,
+        ...(deps.now ? { now: deps.now } : {}),
+      });
+      detach.push(() => void (open = false));
       detach.push(() => delivery.stop());
       detach.push(driver.onEvent((event) => {
         if (event.type !== "account") return;
@@ -97,7 +128,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       }
       driver.start();
       delivery.run();
-      return { driver, chats, delivery, detach };
+      return { driver, chats, delivery, tools, addresses, numbers, detach };
     } catch (error) {
       for (const run of detach) run();
       chats.close();
@@ -142,6 +173,37 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     endQuiet(numberId, chat) {
       if (!current) return "not_running";
       return current.chats.delivery.endQuiet(numberId, chat) ? "ended" : "no_chat";
+    },
+    async tool(name, caller, args) {
+      if (!current) return { ok: false, error: "WhatsApp isn't running now." };
+      try {
+        return await current.tools.call(name, caller, args);
+      } catch {
+        // The error can come from the chat store, so it does not go to the log or to the bot.
+        log("a tool failed");
+        return { ok: false, error: "WhatsApp had a problem. Tell the person to look at the chat, and don't send again." };
+      }
+    },
+    handles(bot) {
+      if (!current || !available()) return false;
+      try {
+        return current.numbers.read().numbers.some((number) => recordsOf(number, bot, deps.departments()).length > 0);
+      } catch {
+        return false;
+      }
+    },
+    async unsend(numberId, chat, message) {
+      const running = current;
+      if (!running || !available()) return "not_running";
+      const sent = running.chats.outbox.sent(numberId, chat, message);
+      if (!sent) return "no_message";
+      if ((deps.now ?? Date.now)() - sent.at >= WHATSAPP_UNSEND_WINDOW_MS) return "too_late";
+      const result = await running.driver.request({ type: "revoke", number: numberId, chat, message });
+      if (!result.ok) return "failed";
+      if (current !== running) return "not_running";
+      running.chats.store(numberId, { chat, id: message, sender: running.addresses.get(numberId)?.[0] ?? "self@s.whatsapp.net", from_me: true, at: sent.at, kind: "text", change: "delete" }, "live");
+      running.chats.outbox.note(numberId, "unsent", sent.bot);
+      return "unsent";
     },
   };
 }

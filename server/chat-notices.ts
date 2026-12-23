@@ -8,6 +8,7 @@ export const CHAT_NOTICE = {
   ...DRIVER_NOTICE,
   "chat.notice.restartInterrupted": "turn interrupted — Seira restarted",
   "chat.notice.resumingAfterRestart": "Resuming after a restart",
+  "chat.notice.whatsappCutByRestart": "Seira restarted and this turn ended. The WhatsApp chat waits for you.",
   "chat.notice.cutOffByRestart": "{name} was cut off by a restart; resuming",
   "chat.notice.stalled": "no activity for {minutes} minutes — the turn was stopped",
   "chat.notice.stalledCommand": "the command `{command}` ran for {minutes} minutes without finishing and looks stuck — the turn was stopped",

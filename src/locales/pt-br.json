@@ -9756,6 +9756,7 @@
   "common.emailPlaceholder": "voce@example.com",
   "chat.notice.restartInterrupted": "Sessão interrompida: o Seira reiniciou.",
   "chat.notice.resumingAfterRestart": "Retomando após uma reinicialização",
+  "chat.notice.whatsappCutByRestart": "O Seira reiniciou e este turno terminou. A conversa do WhatsApp espera por você.",
   "chat.notice.cutOffByRestart": "Uma reinicialização interrompeu {name}. Retomando.",
   "chat.notice.stalled": "Sem atividade por {minutes} min. A sessão foi interrompida.",
   "chat.notice.stalledCommand": "O comando `{command}` rodou por {minutes} min sem terminar e parece travado. A sessão foi interrompida.",

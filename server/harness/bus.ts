@@ -72,12 +72,15 @@ export class EventBus {
   });
 
   private readonly gate?: (event: RuntimeEvent) => boolean;
+  /** Security: takes out what no record and no listener may get. It runs before everything else. */
+  private readonly clean: (event: RuntimeEvent) => RuntimeEvent;
   private readonly textItems = new TextItems();
 
   /** `gate` sees each adapter event first; true means it took the event and publishes what it chooses. */
-  constructor(appendLog: EventLogAppend = defaultAppend, gate?: (event: RuntimeEvent) => boolean) {
+  constructor(appendLog: EventLogAppend = defaultAppend, gate?: (event: RuntimeEvent) => boolean, clean: (event: RuntimeEvent) => RuntimeEvent = (event) => event) {
     this.appendLog = appendLog;
     this.gate = gate;
+    this.clean = clean;
   }
 
   attach(instances: ProviderInstance[]) {
@@ -99,7 +102,7 @@ export class EventBus {
 
   publish(unstamped: RuntimeEvent) {
     // Reply text is keyed by its message from here on: the delta merge below and every listener see the same id.
-    const raw = this.textItems.stamp(unstamped);
+    const raw = this.textItems.stamp(this.clean(unstamped));
     if (!raw) return;
     if (raw.type === "turn.progress") {
       this.progress.offer(this.steps.progress(raw));

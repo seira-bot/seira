@@ -838,6 +838,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
     does: "After the person writes from the phone, a banner says bots stay quiet for 30 minutes, with Let bots answer now and Hand to…. Unsend removes a bot message for everyone, after a question.",
   },
+  {
+    id: "whatsapp-bot-tools",
+    name: "Bots in WhatsApp",
+    place: "Ask a bot that handles a WhatsApp number, in its own chat (only while the WhatsApp preview is on)",
+    does: "A bot answers in the WhatsApp chats it handles, and there it reaches only that chat. When you ask in its own chat, it can also list, read and search its chats, send one message and hand a chat to another bot. New chats have a daily limit.",
+    tools: ["whatsapp_reply", "whatsapp_send", "whatsapp_read", "whatsapp_handoff"],
+  },
 ];
 
 const FILLER = new Set(["seira", "the", "and", "for", "how", "what", "where", "does", "do", "is", "are", "my", "in", "of", "to", "me", "can", "you", "about", "mean", "meant"]);

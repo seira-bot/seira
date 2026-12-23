@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { WaMessage, WaPollVote, WaReaction } from "../../shared/whatsapp-wire.ts";
 import { ensurePrivateDir } from "../data-dir.ts";
 import { type DeliveryState, openDeliveryState } from "./delivery-state.ts";
+import { type Outbox, openOutbox } from "./outbox.ts";
 
 /**
  * The store of WhatsApp chats: `wa/chats.db`, owned by the server.
@@ -112,6 +113,8 @@ export type StoredMessage = {
   deleted: boolean;
   /** The reaction counts of a channel post. Empty for every other message. */
   reactions: ReactionCount[];
+  /** The bot that sent it. Missing when a person did. */
+  by?: string;
 };
 
 /** Names one stored message. Two people can use the same message id in a chat. */
@@ -135,6 +138,10 @@ export type StoredChat = {
   title: string | null;
   parent: string | null;
   lastAt: number | null;
+  /** The number is an admin of the group or the channel. Undefined when WhatsApp did not say. */
+  weAdmin?: boolean;
+  /** Messages in the chat disappear after this time. */
+  ephemeralSecs?: number;
 };
 
 export interface ChatStore {
@@ -144,6 +151,8 @@ export interface ChatStore {
   readonly mediaDir: string;
   /** Which messages still have to go to a bot, and which bot has a chat. */
   readonly delivery: DeliveryState;
+  /** What bots send. */
+  readonly outbox: Outbox;
   store(numberId: string, message: WaMessage, source: MessageSource): StoreResult;
   /**
    * Stores up to `HISTORY_BATCH_MESSAGES` messages in one transaction, with the same rules as `store`. The outcome is
@@ -199,7 +208,8 @@ export interface ChatStore {
   media(message: MessageKey): StoredMedia | undefined;
   /** If any stored message has this file. */
   usesMedia(sha256: string): boolean;
-  search(numberId: string, query: string, limit?: number): StoredMessage[];
+  /** `inChat` leaves out the messages of other chats before the limit counts. */
+  search(numberId: string, query: string, limit?: number, inChat?: (chat: string) => boolean): StoredMessage[];
   close(): void;
 }
 
@@ -343,6 +353,7 @@ function toMessage(row: Row): StoredMessage {
     edited: row.edited === 1,
     deleted: row.deleted === 1,
     reactions: typeof row.reactions === "string" ? (JSON.parse(row.reactions) as ReactionCount[]) : [],
+    ...(typeof row.by === "string" ? { by: row.by } : {}),
   };
 }
 
@@ -519,12 +530,14 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     });
   }
 
-  function storeInTransaction(numberId: string, message: WaMessage, source: MessageSource): StoreResult {
+  /** `by` is the bot that is about to send the message. */
+  function storeInTransaction(numberId: string, message: WaMessage, source: MessageSource, by?: string): StoreResult {
     const chat = message.chat;
     if (removedNumbers.has(numberId)) return discarded(numberId, "removed");
     if (isStatusUpdate(chat)) return discarded(numberId, "status");
     const known = chatKind.get(numberId, chat) as { kind: string } | undefined;
     if (known?.kind === "community") return discarded(numberId, "community");
+    const sentBy = by ?? (message.from_me ? outbox.cameBack(numberId, message) : undefined);
     // A chat in Keep private keeps its row and `last_at`. Nothing else of it is written.
     upsertChat.run(numberId, chat, known ? (known.kind as ChatKind) : kindOfJid(chat), message.at);
     if (!known) delivery.chatAdded(numberId, chat, source === "live");
@@ -569,6 +582,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         return { outcome: "stored", droppedMedia: dropped };
       }
     } else if (existing) {
+      // The stored message of a bot learns here that it disappears.
+      if (sentBy !== undefined && existing.expires_at === null && existing.deleted !== 1 && message.expires_at !== undefined) setExpiry.run(message.expires_at, existing.seq as number);
       // Also a copy that arrives late, after the message was deleted for everyone: it must not bring the text back.
       return { outcome: "duplicate", droppedMedia: dropped };
     }
@@ -602,15 +617,33 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       0,
     );
     if (message.text) insertFts.run(Number(result.lastInsertRowid), message.text);
-    if (source === "live") delivery.messageAdded(numberId, message, Number(result.lastInsertRowid));
+    if (sentBy !== undefined) setBy.run(sentBy, Number(result.lastInsertRowid));
+    // What a bot sent starts no quiet period.
+    else if (source === "live") delivery.messageAdded(numberId, message, Number(result.lastInsertRowid));
     log.run(now(), numberId, "stored", source);
     return { outcome: "stored", droppedMedia: dropped };
   }
+
+  const outbox = openOutbox({
+    db,
+    now,
+    keepPrivate,
+    inTransaction,
+    store: (numberId, bot, message) => storeInTransaction(numberId, message, "live", bot).outcome === "stored",
+    remove(seq) {
+      deleteFts.run(seq);
+      deleteMessage.run(seq);
+    },
+    removed: (numberId) => removedNumbers.has(numberId),
+  });
+  const setBy = db.prepare(`UPDATE wa_message SET "by" = ? WHERE seq = ?`);
+  const setExpiry = db.prepare("UPDATE wa_message SET expires_at = ? WHERE seq = ?");
 
   return {
     file,
     mediaDir,
     delivery,
+    outbox,
     store(numberId, message, source) {
       return inTransaction(() => storeInTransaction(numberId, message, source));
     },
@@ -739,6 +772,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         title: row.title === null ? null : String(row.title),
         parent: row.parent_jid === null ? null : String(row.parent_jid),
         lastAt: row.last_at === null ? null : Number(row.last_at),
+        ...(row.we_admin === null ? {} : { weAdmin: row.we_admin === 1 }),
+        ...(row.ephemeral_secs === null ? {} : { ephemeralSecs: Number(row.ephemeral_secs) }),
       };
     },
     messages(numberId, chat) {
@@ -757,7 +792,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     usesMedia(sha256) {
       return mediaInUse.get(sha256) !== undefined;
     },
-    search(numberId, query, limit = 20) {
+    search(numberId, query, limit = 20, inChat = () => true) {
       // The phrase is quoted, so a search word cannot act as an FTS operator.
       const phrase = `"${query.replace(/"/g, '""')}"`;
       const wanted = Math.max(1, Math.min(limit, 200));
@@ -771,7 +806,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       for (let offset = 0; found.length < wanted; offset += wanted) {
         const rows = page.all(phrase, numberId, now(), wanted, offset) as Row[];
         for (const row of rows) {
-          if (found.length < wanted && !keepPrivate(numberId, String(row.chat_jid))) found.push(toMessage(row));
+          if (found.length < wanted && !keepPrivate(numberId, String(row.chat_jid)) && inChat(String(row.chat_jid))) found.push(toMessage(row));
         }
         if (rows.length < wanted) break;
       }

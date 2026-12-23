@@ -127,6 +127,9 @@ pub struct Send {
     pub id: OpaqueId,
     pub number: OpaqueId,
     pub chat: Jid,
+    /// The id that the new message gets. Without it the client chooses one.
+    #[serde(default, deserialize_with = "not_null")]
+    pub message: Option<MessageId>,
     #[serde(default, deserialize_with = "not_null")]
     pub text: Option<Text>,
     #[serde(default, deserialize_with = "not_null")]

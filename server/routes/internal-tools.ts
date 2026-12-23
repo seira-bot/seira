@@ -9,11 +9,12 @@ import { createHelperToolRoutes, type HelperToolContext, type HelperToolDeps } f
 import { createSeiraNotificationRoutes, type LiveNotificationsDeps } from "./seira-notifications.ts";
 import { PASS } from "./table.ts";
 import { createRhythmInternalRoutes, type RhythmToolDeps } from "./rhythm-internal.ts";
+import { createWhatsAppToolRoutes, type WhatsAppToolRouteContext } from "./whatsapp-tools.ts";
 import { createXResearchInternalRoutes, type XResearchDeps } from "./x-research.ts";
 
-export function createInternalToolRoutes(deps: { helpers: HelperToolDeps; xResearch: XResearchDeps; notifications: LiveNotificationsDeps; engineLimits: EngineLimitsDeps; appPublisher: AppPublisher; machineBudget?: MachineBudgetOptions; rhythm?: RhythmToolDeps }) {
-  const routes = [createXResearchInternalRoutes(deps.xResearch), createHelperToolRoutes(deps.helpers), createSeiraNotificationRoutes(deps.notifications), createEngineLimitsRoutes(deps.engineLimits), createMachineBudgetRoutes(deps.machineBudget), createAppHostingInternalRoutes(deps.appPublisher), createRhythmInternalRoutes(deps.rhythm)];
-  return async (ctx: HelperToolContext & { threadId: string; query?: URLSearchParams }): Promise<typeof PASS | void> => {
+export function createInternalToolRoutes(deps: { helpers: HelperToolDeps; xResearch: XResearchDeps; notifications: LiveNotificationsDeps; engineLimits: EngineLimitsDeps; appPublisher: AppPublisher; machineBudget?: MachineBudgetOptions; rhythm?: RhythmToolDeps; whatsapp: Parameters<typeof createWhatsAppToolRoutes>[0] }) {
+  const routes = [createXResearchInternalRoutes(deps.xResearch), createHelperToolRoutes(deps.helpers), createSeiraNotificationRoutes(deps.notifications), createEngineLimitsRoutes(deps.engineLimits), createMachineBudgetRoutes(deps.machineBudget), createAppHostingInternalRoutes(deps.appPublisher), createRhythmInternalRoutes(deps.rhythm), createWhatsAppToolRoutes(deps.whatsapp)];
+  return async (ctx: HelperToolContext & { threadId: string; query?: URLSearchParams } & Pick<WhatsAppToolRouteContext, "caller">): Promise<typeof PASS | void> => {
     for (const route of routes) if (await route(ctx) !== PASS) return;
     return PASS;
   };

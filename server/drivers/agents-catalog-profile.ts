@@ -1,4 +1,5 @@
 import { toolsOffFromEnv, type ToolGroup } from "../../shared/tool-groups.ts";
+import { WHATSAPP_ENV, type WhatsAppToolProfile, whatsappProfileFromEnv } from "./agents-whatsapp-tools.ts";
 
 // The SEIRA_* switches the harness gives the agents proxy, read into the profile agents-catalog.ts lists tools for.
 
@@ -37,6 +38,8 @@ export interface CatalogProfile {
   meetings?: boolean;
   /** The plan's included app hosting reaches this server: publish_app is mounted. */
   appHosting?: boolean;
+  /** The WhatsApp tools: `chat` lists nothing but the tools for that one chat. */
+  whatsapp?: WhatsAppToolProfile;
   /** The tool groups this bot's person turned off: none of their tools is mounted. */
   toolsOff?: readonly ToolGroup[];
 }
@@ -61,6 +64,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     imageGeneration: env.SEIRA_IMAGE_GENERATION === "1",
     meetings: env.SEIRA_MEETINGS === "1",
     appHosting: env.SEIRA_APP_HOSTING === "1",
+    whatsapp: whatsappProfileFromEnv(env[WHATSAPP_ENV]),
     toolsOff: toolsOffFromEnv(env.SEIRA_TOOLS_OFF),
   };
 }
