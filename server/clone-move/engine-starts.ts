@@ -7,6 +7,7 @@ type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<str
 export function withStartGate(instance: ProviderInstance, enter: () => () => void): ProviderInstance {
   const adapter = instance.adapter;
   const turns = new Map<string, Set<() => void>>();
+  const started = new WeakSet<() => void>();
   const during = async <T>(work: () => Promise<T>): Promise<T> => {
     const end = enter();
     try { return await work(); } finally { end(); }
@@ -26,7 +27,9 @@ export function withStartGate(instance: ProviderInstance, enter: () => () => voi
       const open = turns.get(input.threadId) ?? new Set();
       turns.set(input.threadId, open.add(end));
       try {
-        return await adapter.sendTurn(input);
+        const result = await adapter.sendTurn(input);
+        started.add(end);
+        return result;
       } catch (error) {
         open.delete(end);
         end();
@@ -51,11 +54,14 @@ export function withStartGate(instance: ProviderInstance, enter: () => () => voi
   };
   open.adapter = gated;
   const dispose = instance.dispose.bind(instance);
-  // A driver may drop its listeners before a turn it cuts off reports its end. One that failed to dispose may still run.
+  // A driver may drop its listeners before a turn it cuts off reports its end. A turn that is still starting stays
+  // counted, because a driver may launch its engine after it was disposed; so does every turn when disposing fails.
   open.dispose = async () => {
     await dispose();
-    for (const ending of turns.values()) for (const end of ending) end();
-    turns.clear();
+    for (const [threadId, open] of turns) {
+      for (const end of open) if (started.has(end)) { open.delete(end); end(); }
+      if (!open.size) turns.delete(threadId);
+    }
   };
   for (const name of ["generateText", "generateMemoryText"] as const) {
     const call = instance[name]?.bind(instance);

@@ -6,11 +6,11 @@ import { withStartGate } from "./engine-starts.ts";
 function engine() {
   const ran: string[] = [];
   const listeners = new Set<(event: RuntimeEvent) => void>();
-  const running = { count: 0, held: false, stuck: false, ended: 0 };
+  const running = { count: 0, held: false, stuck: false, ended: 0, go: () => {} };
   let voiceEvent: (event: EngineLiveVoiceEvent) => void = () => {};
   const instance = withStartGate({
     adapter: {
-      sendTurn: async ({ text }: { text: string }) => { if (text === "fails") throw new Error("no engine"); ran.push(`turn ${text}`); return { turnId: "u" }; },
+      sendTurn: async ({ text }: { text: string }) => { if (text === "fails") throw new Error("no engine"); if (text === "waits") await new Promise<void>((go) => { running.go = go; }); ran.push(`turn ${text}`); return { turnId: "u" }; },
       onEvent: (listener: (event: RuntimeEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
       cacheKeepWarm: { ping: async () => { ran.push("ping"); return { ok: false, reason: "x" }; }, hold: () => true, compact: async () => { ran.push("compact"); return { ok: false, reason: "x" }; } },
     },
@@ -68,6 +68,17 @@ describe("the check at an engine's start", () => {
     running.stuck = false;
     await instance.dispose();
     expect(running.count).toBe(0);
+  });
+
+  it("keeps counting a turn that is still starting when its engine is disposed", async () => {
+    const { instance, running, turn } = engine();
+    await turn("t1");
+    const starting = turn("t2", "waits");
+    await instance.dispose();
+    expect(running.count).toBe(1);
+    running.go();
+    await starting;
+    expect(running.count, "its engine may run now, and nothing reports its end").toBe(1);
   });
 
   it("counts a one-off call until it answers, and a voice call until it closes", async () => {
