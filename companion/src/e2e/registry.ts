@@ -77,6 +77,7 @@ export class E2ERegistry {
   /** Admission hashes kept a moment after their device lost the relay, so what the computer says inside the session
    * reaches the phone before the relay closes it. */
   readonly #held = new Map<string, number>();
+  readonly #heldGuests = new Set<string>();
 
   constructor(devices: E2EDevices, guests: E2EGuests = () => []) {
     this.#devices = devices;
@@ -133,9 +134,28 @@ export class E2ERegistry {
   }
 
   /** What the relay may admit: every device not restricted to Wi-Fi and Tailscale, each open pairing window, and guests
-   * in the room that is left. */
+   * in the room that is left. A guest with a live session comes before one without: a new or replaced value waits for
+   * room, and never takes that of a session in use. */
   admissionSet(): string[] {
-    if (!this.#relay) return [];
+    const { phones, guests } = this.#admissions();
+    return [...phones, ...guests.slice(0, Math.max(0, MAX_ADMISSIONS - phones.length))].sort();
+  }
+
+  /** How many more guests the relay can admit now. A guest's value may be replaced only while there is room for both. */
+  guestRoom(): number {
+    const { phones, guests } = this.#admissions();
+    return Math.max(0, MAX_ADMISSIONS - phones.length - guests.length);
+  }
+
+  /** The guests with a live session that `set` has no room for: the relay ends their sessions once it gets that set. */
+  leftOut(set: readonly string[]): string[] {
+    const admitted = new Set(set), out = new Set<string>();
+    for (const { context: { peer } } of this.#live) if (peer.kind === "guest" && !admitted.has(peer.admHash)) out.add(peer.id);
+    return [...out];
+  }
+
+  #admissions(): { phones: string[]; guests: string[] } {
+    if (!this.#relay) return { phones: [], guests: [] };
     const hostId = this.#relay.hostId;
     const out: string[] = [];
     for (const device of this.#devices.records()) {
@@ -152,10 +172,11 @@ export class E2ERegistry {
     const phones = new Set(out);
     const guests = new Set<string>();
     if (this.#key) {
-      for (const live of this.#live) if (live.pairingAdmission && live.context.peer.kind === "guest") guests.add(live.pairingAdmission);
+      for (const live of this.#live) if (live.context.peer.kind === "guest") guests.add(live.context.peer.admHash);
+      for (const held of this.#heldGuests) guests.add(held);
       for (const guest of this.#guests(keyId(this.#key.publicKey), hostId)) guests.add(guest.admHash);
     }
-    return [...phones, ...[...guests].filter((one) => !phones.has(one)).slice(0, Math.max(0, MAX_ADMISSIONS - phones.size))].sort();
+    return { phones: [...phones], guests: [...guests].filter((one) => !phones.has(one)) };
   }
 
   /** Keeps this device admitted at the relay for `ms` whatever its routes now say, then lets the set shrink. */
@@ -255,6 +276,21 @@ export class E2ERegistry {
   /** Ends the relay sessions of every guest that `gone` names. */
   closeGuests(gone: (id: string) => boolean): void {
     for (const live of this.#live) if (live.context.peer.kind === "guest" && gone(live.context.peer.id)) live.session.shutdown();
+  }
+
+  /** Removal: the guest hears inside its sessions that it was removed, and stays admitted for `ms`, so the relay does not
+   * end a session before that has reached it. */
+  removeGuest(id: string, ms: number): void {
+    for (const live of this.#live) {
+      const { peer } = live.context;
+      if (peer.kind !== "guest" || peer.id !== id) continue;
+      this.#heldGuests.add(peer.admHash);
+      setTimeout(() => {
+        this.#heldGuests.delete(peer.admHash);
+        for (const listener of this.#admissionListeners) listener();
+      }, ms).unref?.();
+      live.session.remove();
+    }
   }
 
   /** The best live route per device, for "Connected · Wi-Fi". */

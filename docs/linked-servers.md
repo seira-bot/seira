@@ -12,7 +12,8 @@ page do the same, with the same sign-in as the rest of the API (`Authorization: 
 - **The side that makes the invite** needs a secure public address: an `https://` custom domain saved in
   [Settings](self-hosting.md#connect-a-custom-domain-in-settings), or `SEIRA_PUBLIC_URL` set to an `https://` address.
   Without one, a new invite is refused with "Another Seira cannot reach this one. Give it a secure public address
-  first."
+  first." A server with no public address can make the invite [through Seira Relay](#link-two-servers-through-seira-relay)
+  instead.
 - **The side that uses the invite** only calls out, so it needs no public address. It must be able to reach the other
   server's address over https.
 - Seira dials another server only at an `https://` address that is not a local or private address, never through a
@@ -48,6 +49,58 @@ server**. The routes do the same:
 A wrong or used invite code counts as a failed try of its sender, the same as a wrong sign-in code. Too many tries get
 "Too many tries. Wait a minute and try again."
 
+## Link two servers through Seira Relay
+
+When neither server has a public address, for example when both are behind a home router, the link can go through Seira
+Relay. Both servers only call out, on port 443. The relay passes on sealed bytes that it cannot open.
+
+- **The server that makes the invite** must run the relay connection: `seira login --relay` once, then
+  `seira serve --relay`. This needs an account service, set with `SEIRA_CONTROL_PLANE_URL`, whose tokens the relay
+  accepts: the relay operator adds its public key to the relay. It also needs a machine that holds no tunnel address. See [Phones through Seira Relay](phone-relay-server.md), which uses the same
+  connection.
+- **The server that uses the invite** needs no account and no setting. It uses the invite as any other.
+
+Only the route makes such an invite:
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"relay":true}' http://127.0.0.1:8799/api/linked-servers/invites
+```
+
+Seira Relay is off for an invite unless you ask for it. A link keeps the way that its invite gave it: a link over
+`https://` never moves to the relay, and a link through the relay never moves to `https://`.
+
+**What protects the link.** The two servers encrypt everything between them. The invite holds the public key of the
+server that made it, so the other server knows that it talks to the right one. The code of an open invite opens a
+session that can only accept the invite. After that, only the link's own credential opens a session, and that session
+reaches only the link's exchange and file paths.
+
+**What the relay operator can see.** The relay sees which server connects and how many links it has, the IP address of
+each side, and when and how much each side sends. It never sees names, hand-offs, files, the invite or the link's
+credential.
+
+The relay software keeps IP addresses in memory only. Its log has a line for each connection: a short hash that stands
+for the server that made the invite, the time, the duration, the size and how it closed. An error line of the web server
+in front of it can have an IP address. The [relay deploy files](../relay/deploy/README.md) set the machine to keep log
+lines for at most 14 days. These are rules that the operator follows. The encryption does not enforce them, so an
+operator could record more, for longer. If you do not accept this, give one server a public address and link over
+`https://`.
+
+**Limits.** Besides [the limits of every link](#limits):
+
+- At most 8 links through the relay on the server that made the invites. A new invite past that gets "This Seira already
+  carries as many links through Seira Relay as it can. Remove one first, or use a public address." The answer is the same when
+  the server's phones leave no room on the relay.
+- One open invite through the relay at a time. Another one gets "An invite through Seira Relay is still open. Use it, or
+  wait until it expires."
+- Five wrong codes or credentials in 5 minutes lock that invite or link out of the relay for 5 minutes.
+
+**When the relay or the other server cannot be reached,** the link shows `offline`, and work for the other server waits.
+Work that the other server has not taken after 24 hours fails with "The other side could not be reached in time." and
+is not sent later. The relay cannot tell a server that a link has ended: only the other server can, inside the
+encrypted connection. A link that has not connected for 30 days ends on the server that made the invite, and you must
+make it again. A relay that blocks a link for that long causes this too.
+
 ## See your links
 
 ```sh
@@ -64,6 +117,7 @@ curl -H "Authorization: Bearer $TOKEN" https://seira.example.com/api/linked-serv
 | `state` | `online`, `offline`, or `ended`: the other server ended the link, so it carries nothing until you remove it. |
 | `exposed` | The ids of this server's bots that the other server can see and hand work to. |
 | `cap` | The highest approval level that the other server's work runs at here. |
+| `route` | `relay`: the link goes through Seira Relay. Not there for a link over `https://`. |
 | `bots` | The other server's bots that this server can hand work to, each by its address here (`link-<8 hex>-<bot id>`). |
 
 ## Choose what the other server sees
@@ -130,7 +184,8 @@ Each link has its own limits, so one busy link cannot slow the others:
 Each change and each crossing writes a row to the server's [admin activity](self-hosting.md#admin-activity) record,
 with the category `linked-server`: an invite made (`linked-server.invite`), an invite used here (`linked-server.join`)
 or accepted by the other side (`linked-server.accept`), a change of `exposed` or `cap` with the values before and after
-(`linked-server.update`), a removal (`linked-server.remove`), and each hand-off that crosses (`linked-server.handoff`)
+(`linked-server.update`), a removal (`linked-server.remove`), a connection through Seira Relay that this server ended to
+make room (`linked-server.relay-evict`), and each hand-off that crosses (`linked-server.handoff`)
 or is refused (`linked-server.refused`). A row names who acted (an admin, or the other server by its name) and which
 hand-off, never its words. A hand-off row holds the two bots by id and by name.
 
@@ -156,8 +211,8 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" https://seira.example.com/api/l
 
 Removing a link ends it on both sides. All work that the other server started here stops, also what bots here took on
 from that work. The link's credential stops working at once, and the link's folder is deleted. The other server shows
-the link as `ended` (or `offline` until it learns of the end); its admin removes it there too. To link again, make a new
-invite.
+the link as `ended`, or `offline` until it learns of the end. Over Seira Relay it stays `offline` when it was not
+connected at that moment. Its admin removes it there too. To link again, make a new invite.
 
 ## Links to A2A agents
 
@@ -288,7 +343,7 @@ token at once and stops the work the agent started here.
 | Action | Route |
 |---|---|
 | List the links | `GET /api/linked-servers` |
-| Make an invite | `POST /api/linked-servers/invites` |
+| Make an invite | `POST /api/linked-servers/invites`, with `{"relay": true}` for a link through Seira Relay |
 | Use another server's invite | `POST /api/linked-servers/join` with `{"invite": "..."}` |
 | Choose the exposed bots, set the cap | `PATCH /api/linked-servers/<link id>` with `exposed`, `cap` or both |
 | Remove a link | `DELETE /api/linked-servers/<link id>` |

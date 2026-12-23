@@ -5442,6 +5442,7 @@
   "activity.action.linked-server.a2a-add": "Added a linked agent",
   "activity.action.linked-server.update": "Changed a link",
   "activity.action.linked-server.token-rotate": "Replaced a linked agent's token",
+  "activity.action.linked-server.relay-evict": "Ended a relay connection of a link to make room",
   "activity.action.linked-server.remove": "Removed a link",
   "activity.crossing.line": "Hand-off from {from} to {to}",
   "activity.crossing.started": "Started",

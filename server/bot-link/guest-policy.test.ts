@@ -56,7 +56,7 @@ const open: Array<{ close(): void }> = [];
 afterEach(() => { for (const one of open.splice(0).reverse()) one.close(); });
 
 /** `given`: the data folder of a server that stopped, to start again over it. */
-function server(label: string, bots: Bot[], guest: { key: string; exposed: string[] } | null, given?: string) {
+function server(label: string, bots: Bot[], guest: { key: string; exposed: string[]; unsentMs?: number } | null, given?: string) {
   const dir = given ?? mkdtempSync(join(tmpdir(), `guest-link-${label}-`));
   const threads = new Set<string>();
   const runs: Array<{ botId: string; text: string; origin: unknown; composed: string }> = [];
@@ -65,8 +65,8 @@ function server(label: string, bots: Bot[], guest: { key: string; exposed: strin
   const openedThreads: Array<{ id: string; opener: { botId: string; name: string; threadId: string; serverName?: string } }> = [];
   const pulls: string[] = [], landed: string[] = [], stored: string[] = [], discarded: string[] = [];
   const exposed = new Set(guest?.exposed ?? []);
-  const knobs: { limit: string | null; refusal: string | null; notMine(botId: string): boolean; run: Run; pull: Promise<void> } = {
-    limit: null, refusal: null, notMine: () => false, run: async (node) => ({ ok: true, text: `${node.botId} did: ${node.text}` }), pull: Promise.resolve(),
+  const knobs: { limit: string | null; refusal: string | null; skewMs: number; notMine(botId: string): boolean; run: Run; pull: Promise<void> } = {
+    limit: null, refusal: null, skewMs: 0, notMine: () => false, run: async (node) => ({ ok: true, text: `${node.botId} did: ${node.text}` }), pull: Promise.resolve(),
   };
   const transfer: FileTransfer = {
     holds: async () => false, push: async () => {},
@@ -77,6 +77,7 @@ function server(label: string, bots: Bot[], guest: { key: string; exposed: strin
     admit: (peer, count) => { admitted.push([peer, count]); return knobs.limit; },
     failText: (text) => { failed.push(text); return FAIL; },
     record: (event) => { events.push(event); },
+    ...(guest.unsentMs === undefined ? {} : { unsentMs: guest.unsentMs }),
   } : undefined;
   let real!: Coordinator, opened = 0, turns = 0;
   const watched = new Proxy({} as Coordinator, {
@@ -89,7 +90,7 @@ function server(label: string, bots: Bot[], guest: { key: string; exposed: strin
   });
   const link = createBotLink({
     dataDir: dir, coordinator: () => watched, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full", model: () => "gpt-test",
-    refusal: () => knobs.refusal,
+    refusal: () => knobs.refusal, now: () => Date.now() + knobs.skewMs,
     openThread: (bot, _title, opener) => { const id = `${bot.id}-work-${++opened}`; threads.add(id); openedThreads.push({ id, opener }); return id; },
     hasThread: (_botId, threadId) => threads.has(threadId), personName: () => "Sam",
     sentRow: () => {},
@@ -541,6 +542,116 @@ describe("a guest link", () => {
     await until(() => here.results.length === 1, "the requester hears");
     expect(here.results[0]!.result).toContain(WORDS.otherSide);
     expect(here.results[0]!.result).not.toContain("other place");
+  });
+
+  describe("with a time limit for unsent work", () => {
+    const DAY_MS = 24 * 60 * 60_000, LATE = "The other side could not be reached in time.";
+    const hello = { t: "hello", place: { id: "cloud-environment", name: "Far Cloud" }, bots: [{ id: "far-bot", name: "Far" }] };
+    async function waiting(exposing: { unsentMs?: number } = { unsentMs: DAY_MS }) {
+      const near = server("near", [scout], { key: KEY_1, exposed: [], ...exposing }), peer = near.dial();
+      near.link.receive(peer, [hello]);
+      const { receipts } = await near.handOff("scout", call([linkedId(peer, "far-bot")], "Look it up"));
+      const sent = () => near.frames(peer).filter((frame) => frame.t === "handoff");
+      const connected = () => { near.link.setOnline(peer, true); near.link.sessionStarted(peer); };
+      return { near, peer, id: receipts[0]!.requestId!, sent, connected };
+    }
+
+    it("fails a hand-off that waited for a peer out of reach, and never sends it", async () => {
+      const { near, peer, id, sent, connected } = await waiting();
+      near.knobs.skewMs = DAY_MS - 60_000;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(near.results).toEqual([]);
+      near.knobs.skewMs = DAY_MS;
+      connected();
+      await until(() => near.results.length === 1, "the failure");
+      expect(near.results[0]).toMatchObject({ status: "failed", result: expect.stringContaining(LATE) });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(sent()).toEqual([]);
+      expect(near.events.filter((event) => event.kind === "sent")).toEqual([]);
+      near.link.receive(peer, [{ t: "result", id, ok: true, text: "Late" }]);
+      expect(near.results).toHaveLength(1);
+    });
+
+    it("fails one that went out and was never taken, drops it from what waits, and tells the peer to stop", async () => {
+      const { near, peer, id, sent, connected } = await waiting();
+      connected();
+      await until(() => sent().length === 1, "the hand-off");
+      near.knobs.skewMs = DAY_MS;
+      await until(() => near.results.length === 1, "the failure");
+      expect(near.results[0]).toMatchObject({ status: "failed", result: expect.stringContaining(LATE) });
+      expect(sent()).toEqual([]);
+      expect(near.frames(peer)).toContainEqual({ t: "cancel", id });
+      near.link.sessionStarted(peer);
+      expect(sent()).toEqual([]);
+      const cancels = () => near.frames(peer).filter((frame) => frame.t === "cancel");
+      expect(cancels()).toHaveLength(1);
+      near.link.outgoing(peer, near.link.outgoing(peer, 0).at(-1)!.seq);
+      near.link.sessionStarted(peer);
+      expect(cancels()).toEqual([]);
+      near.link.receive(peer, [{ t: "result", id, ok: false, text: "Late" }]);
+      expect(near.frames(peer)).toContainEqual({ t: "done", id });
+      expect(near.results).toHaveLength(1);
+    });
+
+    it("counts the time from the update for one sent by a version that did not note what the peer took", async () => {
+      const { near, peer, sent, connected } = await waiting();
+      connected();
+      await until(() => sent().length === 1, "the hand-off");
+      near.stop();
+      const path = join(near.dir, "bot-link.json"), kept = JSON.parse(readFileSync(path, "utf8")) as { taken?: object };
+      delete kept.taken;
+      writeFileSync(path, JSON.stringify(kept));
+      const restarted = (skewMs: number) => {
+        const next = server("near", [scout], { key: KEY_1, exposed: [], unsentMs: DAY_MS }, near.dir);
+        next.knobs.skewMs = skewMs;
+        next.link.tidy();
+        return next;
+      };
+      const updated = restarted(2 * DAY_MS);
+      expect((JSON.parse(readFileSync(path, "utf8")) as { taken?: object }).taken).toEqual({});
+      updated.stop();
+      const again = restarted(2 * DAY_MS + 60_000);
+      again.link.setOnline(peer, true);
+      again.link.sessionStarted(peer);
+      await until(() => again.frames(peer).some((frame) => frame.t === "handoff"), "the hand-off sent again");
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(again.results).toEqual([]);
+      again.knobs.skewMs = 3 * DAY_MS + 1_000;
+      await until(() => again.results.length === 1, "the failure");
+      expect(again.results[0]).toMatchObject({ status: "failed", result: expect.stringContaining(LATE) });
+    });
+
+    it("lets one that the peer took run on, also after a restart", async () => {
+      const { near, peer, id, sent, connected } = await waiting();
+      connected();
+      await until(() => sent().length === 1, "the hand-off");
+      near.link.outgoing(peer, near.link.outgoing(peer, 0).at(-1)!.seq);
+      near.knobs.skewMs = 2 * DAY_MS;
+      near.link.sessionStarted(peer);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect([near.results, sent().length]).toEqual([[], 1]);
+
+      near.stop();
+      const again = server("near", [scout], { key: KEY_1, exposed: [], unsentMs: DAY_MS }, near.dir);
+      again.knobs.skewMs = 3 * DAY_MS;
+      again.link.setOnline(peer, true);
+      again.link.sessionStarted(peer);
+      await until(() => again.frames(peer).some((frame) => frame.t === "handoff"), "the hand-off sent again");
+      again.link.receive(peer, [{ t: "result", id, ok: true, text: "Found it" }]);
+      await until(() => again.results.length === 1, "the result");
+      expect(again.results[0]).toMatchObject({ status: "completed", result: "Found it" });
+      again.link.sessionStarted(peer);
+      expect((JSON.parse(readFileSync(join(near.dir, "bot-link.json"), "utf8")) as { taken?: object }).taken).toEqual({});
+    });
+
+    it("sets no limit on a link without one", async () => {
+      const { near, sent, connected } = await waiting({});
+      near.knobs.skewMs = 5 * DAY_MS;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      connected();
+      await until(() => sent().length === 1, "the hand-off");
+      expect(near.results).toEqual([]);
+    });
   });
 
   it("writes its record once for all the frames of a batch, as the side that invited and as the side that joined", async () => {

@@ -234,7 +234,9 @@ that opened the session works in it. Five wrong tokens or codes in 5 minutes
 lock that link or invite out of the relay for 5 minutes. Phones come first: at
 most 8 links and one open invite use the relay, they take only the admission
 room that phones leave, and they hold at most 2 live sessions each and 10
-together.
+together. A session that ends to keep these bounds, or to make room for a phone,
+is in the activity record as `linked-server.relay-evict`. When an admin removes
+a link, the other server hears it inside the session, as a removed phone does.
 
 **Rate limits.** The relay: 60 new sockets a minute and 256 open per IP; per
 server one control socket, 16 phone sessions and 32 admission values. The
