@@ -1,16 +1,19 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import type { WhatsAppInstall } from "../../shared/whatsapp-app";
+import type { WhatsAppInstall, WhatsAppInstallView } from "../../shared/whatsapp-app";
 
 const advanced = vi.hoisted(() => ({ on: false }));
+const admin = vi.hoisted(() => ({ value: true as boolean | null }));
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => admin.value }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => advanced.on }));
 
-const { WhatsAppCard } = await import("./WhatsAppCard");
+const { WhatsAppAppsCard, WhatsAppCard } = await import("./WhatsAppCard");
+const { WHATSAPP_INSTALL_POLL_MS, WHATSAPP_INSTALL_RETRY_MS } = await import("@/lib/whatsapp-install");
 
 let host: HTMLDivElement;
 let root: Root;
@@ -18,7 +21,7 @@ const $ = <T extends Element = HTMLElement>(selector: string) => host.querySelec
 const text = () => host.textContent ?? "";
 const buttons = () => [...host.querySelectorAll("button")].map((button) => button.textContent);
 
-function show(state: WhatsAppInstall, handlers: { onInstall?: () => void; onInstallFromFile?: () => void; onLink?: () => void; onOpenNumbers?: () => void } = {}) {
+function show(state: WhatsAppInstall, handlers: { onInstall?: () => void; onInstallFromFile?: (file: File) => void; onLink?: () => void; onOpenNumbers?: () => void } = {}) {
   flushSync(() => root.render(createElement(WhatsAppCard, { state, advanced: advanced.on, onInstall: handlers.onInstall ?? (() => {}), onInstallFromFile: handlers.onInstallFromFile ?? (() => {}), ...(handlers.onLink ? { onLink: handlers.onLink } : {}), ...(handlers.onOpenNumbers ? { onOpenNumbers: handlers.onOpenNumbers } : {}) })));
 }
 
@@ -88,9 +91,10 @@ describe("the WhatsApp card in Apps", () => {
     expect(input).not.toBeNull();
     input?.dispatchEvent(new Event("change", { bubbles: true }));
     expect(onInstallFromFile).not.toHaveBeenCalled();
-    Object.defineProperty(input, "files", { value: [new File(["x"], "a.bin")], configurable: true });
+    const file = new File(["x"], "a.bin");
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
     input?.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(onInstallFromFile).toHaveBeenCalledTimes(1);
+    expect(onInstallFromFile.mock.calls).toEqual([[file]]);
   });
 
   it("uses the shorter error when the check fails", () => {
@@ -138,5 +142,213 @@ describe("the WhatsApp card in Apps", () => {
       show(state);
       expect(text()).not.toMatch(/engine|sidecar|binary|process|session|\bJID\b|device id|\bport\b|server|whatsmeow|seira-wa/i);
     }
+  });
+});
+
+describe("the WhatsApp card on the install routes", () => {
+  type Answer = { status: number; body: unknown };
+  /** What the test server says next: `view` answers a read, `post` answers a request that starts an install. */
+  let view: WhatsAppInstallView | Error | Answer;
+  let post: () => Promise<Answer>;
+  let requests: { method: string; path: string; init: RequestInit }[];
+  const onShown = vi.fn();
+
+  const reads = () => requests.filter((request) => request.method === "GET").length;
+  const posts = () => requests.filter((request) => request.method === "POST");
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const click = (label: string) => act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent === label)!.click(); });
+  const open = () => act(async () => { root.render(createElement(WhatsAppAppsCard, { onShown })); });
+  const choose = (file: File) => act(async () => {
+    const input = $<HTMLInputElement>("input[type=file]")!;
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const failedDownload: WhatsAppInstallView = { phase: "failed", reason: "download", totalMb: 21.5 };
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers();
+    admin.value = true;
+    requests = [];
+    onShown.mockReset();
+    post = async () => { throw new Error("this test starts no install"); };
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      requests.push({ method, path, init });
+      const answer = method === "POST" ? await post() : view;
+      if (answer instanceof Error) throw answer;
+      const { status, body } = "status" in answer ? answer : { status: 200, body: answer };
+      return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    });
+  });
+  afterEach(() => {
+    act(() => root.render(null));
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the size that was reported, then the progress, then the installed card, and reads no more", async () => {
+    view = { phase: "idle", totalMb: 21.5 };
+    await open();
+    expect(buttons()).toEqual(["Install · 21.5 MB"]);
+    expect(onShown).toHaveBeenLastCalledWith(true);
+    await pass(60_000);
+    expect(reads()).toBe(1);
+
+    view = { phase: "installing", step: "download", doneMb: 0, totalMb: 21.5 };
+    post = async () => ({ status: 202, body: view });
+    await click("Install · 21.5 MB");
+    expect(posts().map((request) => request.path)).toEqual(["/api/whatsapp/install"]);
+    expect(new Headers(posts()[0]!.init.headers).get("content-type")).toBe("application/json");
+
+    view = { phase: "installing", step: "download", doneMb: 8.2, totalMb: 21.5 };
+    await pass(WHATSAPP_INSTALL_POLL_MS);
+    expect(text()).toContain("Installing… 8.2 of 21.5 MB");
+    view = { phase: "installing", step: "check", doneMb: 21.5, totalMb: 21.5 };
+    await pass(WHATSAPP_INSTALL_POLL_MS);
+    expect(text()).toContain("Checking…");
+    view = { phase: "installed" };
+    await pass(WHATSAPP_INSTALL_POLL_MS);
+    expect(buttons()).toEqual(["Numbers", "Link a number"]);
+    const ended = reads();
+    await pass(60_000);
+    expect(reads()).toBe(ended);
+  });
+
+  it("shows progress at once, before the start has an answer, and reads nothing in that time", async () => {
+    view = { phase: "idle", totalMb: 21.5 };
+    await open();
+    post = () => new Promise(() => {});
+    await click("Install · 21.5 MB");
+    expect(text()).toContain("Installing… 0 of 21.5 MB");
+    await pass(60_000);
+    expect(reads()).toBe(1);
+  });
+
+  it("shows a failed download inline with Try again, which starts a new install", async () => {
+    view = { phase: "installing", step: "download", doneMb: 3, totalMb: 21.5 };
+    await open();
+    view = failedDownload;
+    await pass(WHATSAPP_INSTALL_POLL_MS);
+    expect($("[role=alert]")?.textContent).toBe("Couldn't download WhatsApp. Check that this computer is online, then try again.");
+    expect(buttons()).toEqual(["Try again"]);
+    view = { phase: "installing", step: "download", doneMb: 1, totalMb: 21.5 };
+    post = async () => ({ status: 202, body: view });
+    await click("Try again");
+    expect(text()).toContain("Installing… 1 of 21.5 MB");
+    expect($("[role=alert]")).toBeNull();
+  });
+
+  it("offers Install from a file in Advanced after a failed download, and sends the chosen file", async () => {
+    advanced.on = true;
+    view = failedDownload;
+    await open();
+    expect(buttons()).toEqual(["Try again", "Install from a file…"]);
+    let answer: (answer: Answer) => void = () => {};
+    post = () => new Promise((resolve) => { answer = resolve; });
+    const file = new File(["synthetic"], "build.bin");
+    await choose(file);
+    expect(text()).toContain("Checking…");
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]).toMatchObject({ path: "/api/whatsapp/install/file", init: { body: file } });
+    expect(new Headers(posts()[0]!.init.headers).get("content-type")).toBe("application/octet-stream");
+    view = { phase: "installed" };
+    await act(async () => answer({ status: 200, body: view }));
+    expect(text()).toContain("Installed on This computer");
+  });
+
+  it("shows the check error for a file that is refused", async () => {
+    advanced.on = true;
+    view = failedDownload;
+    await open();
+    view = { phase: "failed", reason: "check", totalMb: 21.5 };
+    post = async () => ({ status: 422, body: { error: "Couldn't install WhatsApp. Try again.", code: "check" } });
+    await choose(new File(["wrong"], "wrong.bin"));
+    expect($("[role=alert]")?.textContent).toBe("Couldn't install WhatsApp. Try again.");
+    expect(buttons()).toEqual(["Try again", "Install from a file…"]);
+  });
+
+  it("shows an error when the request to install never arrives", async () => {
+    view = { phase: "idle", totalMb: 21.5 };
+    await open();
+    post = async () => { throw new TypeError("offline"); };
+    await click("Install · 21.5 MB");
+    expect($("[role=alert]")?.textContent).toBe("Couldn't install WhatsApp. Try again.");
+    expect(buttons()).toEqual(["Try again"]);
+  });
+
+  it("shows the run of another window when a second start is refused", async () => {
+    view = { phase: "idle", totalMb: 21.5 };
+    await open();
+    view = { phase: "installing", step: "check", doneMb: 21.5, totalMb: 21.5 };
+    post = async () => ({ status: 409, body: { error: "busy", code: "busy" } });
+    await click("Install · 21.5 MB");
+    expect(text()).toContain("Checking…");
+    expect($("[role=alert]")).toBeNull();
+  });
+
+  it("shows no card when this computer has no build", async () => {
+    view = { phase: "unavailable" };
+    await open();
+    expect(reads()).toBe(1);
+    expect(host.innerHTML).toBe("");
+    expect(onShown).toHaveBeenLastCalledWith(false);
+    await pass(60_000);
+    expect(reads()).toBe(1);
+  });
+
+  it.each([false, null])("shows no Install button and asks for nothing when the person is not known to be an admin (%s)", async (value) => {
+    admin.value = value;
+    view = { phase: "idle", totalMb: 21.5 };
+    await open();
+    expect(buttons()).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it("shows no card when the read is refused, and does not ask again", async () => {
+    view = { status: 403, body: { error: "Only an admin can change WhatsApp.", code: "forbidden" } };
+    await open();
+    await pass(60_000);
+    expect(host.innerHTML).toBe("");
+    expect(requests.filter((request) => request.path === "/api/whatsapp/install")).toHaveLength(1);
+  });
+
+  it("shows the progress of an install that already runs when the card opens", async () => {
+    view = { phase: "installing", step: "download", doneMb: 6.4, totalMb: 21.5 };
+    await open();
+    expect(text()).toContain("Installing… 6.4 of 21.5 MB");
+    expect(posts()).toEqual([]);
+    view = { phase: "installed" };
+    await pass(WHATSAPP_INSTALL_POLL_MS);
+    expect(text()).toContain("Installed on This computer");
+  });
+
+  it("finds an install from another window when this window gets the focus", async () => {
+    view = { phase: "idle", totalMb: 21.5 };
+    await open();
+    view = { phase: "installing", step: "download", doneMb: 2, totalMb: 21.5 };
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(text()).toContain("Installing… 2 of 21.5 MB");
+  });
+
+  it("keeps the progress through a read that fails, and tries again", async () => {
+    view = { phase: "installing", step: "download", doneMb: 6.4, totalMb: 21.5 };
+    await open();
+    view = new TypeError("offline");
+    await pass(WHATSAPP_INSTALL_POLL_MS);
+    expect(text()).toContain("Installing… 6.4 of 21.5 MB");
+    view = { phase: "installed" };
+    await pass(WHATSAPP_INSTALL_RETRY_MS);
+    expect(text()).toContain("Installed on This computer");
+  });
+
+  it("stops reading when the card leaves the screen", async () => {
+    view = { phase: "installing", step: "download", doneMb: 6.4, totalMb: 21.5 };
+    await open();
+    const before = reads();
+    await act(async () => { root.render(null); });
+    await pass(60_000);
+    window.dispatchEvent(new Event("focus"));
+    expect(reads()).toBe(before);
   });
 });
