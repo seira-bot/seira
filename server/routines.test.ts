@@ -3534,6 +3534,13 @@ describe("RoutineManager", () => {
       expect(h.manager.listRoutines().map((routine) => routine.id)).toEqual([kept.id]);
     });
 
+    it("says that a routine has run only while the routine exists", async () => {
+      const { h, doomed, kept } = await history();
+      expect([doomed.id, kept.id].map((id) => h.manager.everStarted(id))).toEqual([true, true]);
+      h.manager.remove(doomed.id);
+      expect([doomed.id, kept.id].map((id) => h.manager.everStarted(id))).toEqual([false, true]);
+    });
+
     it("keeps its runs unseen when the delete cannot be saved", async () => {
       const { h, doomed } = await history();
       h.emitted.length = 0;

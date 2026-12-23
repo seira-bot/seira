@@ -467,7 +467,7 @@ export class RoutineManager {
   }
 
   /** One run by id, or null; unlike listRuns it copies only the run it finds. */
-  findRun(id: string): RoutineRun | null { return runById(this.runs, id); } everStarted(routineId: string): boolean { return everStarted(this.runs, routineId); }
+  findRun(id: string): RoutineRun | null { return runById(this.runs, id); } everStarted(routineId: string): boolean { return this.routines.some((routine) => routine.id === routineId) && everStarted(this.runs, routineId); }
 
   activeRunForBot(botId: string): RoutineRun | null { return activeRunOf(this.runs, botId); }
 

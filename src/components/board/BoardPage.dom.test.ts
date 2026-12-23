@@ -310,6 +310,15 @@ describe("Coming up on the Board", () => {
     expect(strip()).not.toBeNull();
   });
 
+  it("gives its room to an open card on a narrow window", async () => {
+    media(true);
+    server.strip = { comingUp, comingUpMore: 0, runsNow: [] };
+    await mount(); await settle();
+    await click($("[data-board-card='thread:n']"));
+    expect($("[data-board-panel]")).not.toBeNull();
+    expect(strip()).toBeNull();
+  });
+
   it("reads the Board again when the next planned time has passed", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {

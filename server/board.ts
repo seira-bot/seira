@@ -67,7 +67,7 @@ export interface BoardSources {
   todos?: () => { todos: ReadonlyArray<Todo & { audience?: Audience }>; picker: string | null };
   /** The routines, for Coming up. Absent: the view has no Coming up. */
   routines?: () => readonly RoutineRow[];
-  /** Whether a run of this routine ever started. Absent: only the runs in the Board's window tell. */
+  /** Whether this routine still exists and a run of it ever started. Absent: only the runs in the Board's window tell. */
   routineRan?: (routineId: string) => boolean;
 }
 
@@ -141,7 +141,15 @@ function threadCards(sources: BoardSources["threads"], taken: ReadonlySet<string
   return cards;
 }
 
-function runCards<Run extends RunRow>(runs: readonly Run[], viewer: { routine(run: Run): boolean }): BoardCard[] {
+/** The conversation where the person answers a waiting run: a workflow step of another bot asks in one of its own. */
+function askingThread(run: RunRow, waiting: ReadonlyMap<string, string>): { threadId: string; botId: string } | undefined {
+  const steps = run.stepThreads && typeof run.stepThreads === "object" ? Object.keys(run.stepThreads) : [];
+  const threadId = [...(run.threadId ? [run.threadId] : []), ...steps].find((id) => waiting.has(id));
+  return threadId === undefined ? undefined : { threadId, botId: waiting.get(threadId)! };
+}
+
+/** `waiting` names the bot of each conversation that waits on the person. */
+function runCards<Run extends RunRow>(runs: readonly Run[], viewer: { routine(run: Run): boolean }, waiting: ReadonlyMap<string, string> = new Map()): BoardCard[] {
   const cards: BoardCard[] = [];
   for (const run of runs) {
     const waits = runWaitsOnPerson(run);
@@ -151,7 +159,7 @@ function runCards<Run extends RunRow>(runs: readonly Run[], viewer: { routine(ru
       ...(run.threadId ? { threadId: run.threadId } : {}), ...(run.groupId ? { groupId: run.groupId } : {}),
       createdAt: run.scheduledFor, updatedAt: (waits ? run.waitingSince : run.finishedAt) ?? run.startedAt ?? run.scheduledFor,
     };
-    if (waits) { cards.push({ ...base, column: "needs-you", state: "waiting-on-you" }); continue; }
+    if (waits) { cards.push({ ...base, ...askingThread(run, waiting), column: "needs-you", state: "waiting-on-you" }); continue; }
     const error = plain(run.error ?? "", TEXT_CHARS);
     cards.push({ ...base, column: "needs-you", state: "failed", ...(error ? { error } : {}) });
   }
@@ -271,13 +279,14 @@ export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date
   const runs = sources.runs(now - BOARD_DONE_WINDOW_MS);
   const handoffs = handoffCards(sources.handoffs(now - BOARD_DONE_WINDOW_MS), viewer);
   const routineRan = (routineId: string) => sources.routineRan?.(routineId) ?? runs.some((run) => run.routineId === routineId && run.startedAt !== undefined);
+  const waiting = new Map(sources.threads.filter(({ task }) => task.activity === "waiting-on-you").map(({ botId, task }) => [task.threadId, botId]));
   const taken = new Set<string>();
   for (const card of handoffs) if (card.threadId) taken.add(card.threadId);
   for (const run of runs) if (run.threadId) taken.add(run.threadId);
   const todos = sources.todos ? todoCards(sources.todos, viewer, now, routineRan) : [];
   for (const card of todos) if (card.threadId) taken.add(card.threadId);
   const cutoff = now - BOARD_DONE_WINDOW_MS;
-  const recent = [...handoffs, ...threadCards(sources.threads, taken, viewer), ...runCards(runs, viewer)]
+  const recent = [...handoffs, ...threadCards(sources.threads, taken, viewer), ...runCards(runs, viewer, waiting)]
     .map((card) => withClosure(card, sources.closed))
     .concat(todos)
     .filter((card) => (card.column !== "done" && card.state !== "failed") || card.updatedAt >= cutoff);
