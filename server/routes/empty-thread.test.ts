@@ -26,6 +26,7 @@ describe("threadIsDisposable", () => {
     ["is the shared chat", { ...fresh, sharedChat: true as const }, idle],
     ["got outside work", { ...fresh, outside: true as const }, idle],
     ["was opened through the bot API", { ...fresh, botApi: true as const }, idle],
+    ["belongs to a WhatsApp chat", { ...fresh, whatsapp: true as const }, idle],
   ])("refuses a thread that %s", (_name, thread, state) => {
     expect(threadIsDisposable(thread, state)).toBe(false);
   });

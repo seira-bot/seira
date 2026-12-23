@@ -101,6 +101,7 @@ describe("WhatsApp wire events", () => {
       vote,
       { ...vote, options: [] },
       { type: "outdated" },
+      { type: "account", number: "n1", addresses: ["15550000001@s.whatsapp.net", "20000000001@lid"] },
     ];
     for (const frame of frames) expect(parseWaEvent(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(true);
   });
@@ -127,6 +128,8 @@ describe("WhatsApp wire events", () => {
     const { eid: _eid, ...noEid } = vote;
     const hash = (digit: number) => digit.toString(16).padStart(64, "0");
     const bad = [
+      { type: "account", number: "n1", addresses: [] },
+      { type: "account", number: "n1", addresses: ["not an address"] },
       noEmoji,
       { ...reaction, emoji: "" },
       { ...reaction, emoji: "x".repeat(33) },
@@ -155,6 +158,6 @@ describe("WhatsApp wire events", () => {
       expect(parsed.ok, frame.slice(0, 200)).toBe(true);
       return parsed.ok ? parsed.value.type : "";
     });
-    expect([...new Set(types)].sort()).toEqual(["call", "group", "history", "msg", "newsletter", "outdated", "poll_vote", "reaction", "receipt", "status"]);
+    expect([...new Set(types)].sort()).toEqual(["account", "call", "group", "history", "msg", "newsletter", "outdated", "poll_vote", "reaction", "receipt", "status"]);
   });
 });

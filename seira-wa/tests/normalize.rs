@@ -1775,6 +1775,10 @@ fn the_events_for_the_contract_test_are_up_to_date() {
             vote: &opened(info(TEAM, ANN), content).unwrap(),
         });
     }
+    add(Event::Account {
+        number,
+        addresses: &account().own_addresses(),
+    });
     for event in [
         ClientEvent::Connected(Connected::builder().build()),
         logged_out(ConnectFailureReason::LoggedOut),

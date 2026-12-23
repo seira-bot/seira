@@ -7,12 +7,14 @@
 //   --numbers=a,b           numbers that it reports as connected after `hello`
 //   --no-hello              never sends `hello`
 //   --emit=<json array>     frames to send right after `hello`
+//   --account=a,b           the addresses of the number itself, sent before `connected`
+//   --unconfirmed=<path>    keeps the `--emit` events in this file until they are stored, and sends them again at the next start
 //   --exit-after=<ms>       exits with code 1 this long after `hello`
 //   --link=fail             answers link commands with an error
 //   --send=silent           never answers `send`
 //   --download=<error>      answers `download` with this error, or never with `silent`
 //   --log=<path>            appends one JSON line per received frame: its type and ids, never its content
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 import { parseWaCommand } from "../../shared/whatsapp-wire.ts";
@@ -29,9 +31,15 @@ let sent = 0;
 
 if (!options.has("no-hello")) send({ type: "hello", version: 1 });
 for (const number of String(options.get("numbers") ?? "").split(",").filter(Boolean)) {
+  if (options.has("account")) send({ type: "account", number, addresses: String(options.get("account")).split(",") });
   send({ type: "status", number, state: "connected" });
 }
-if (options.has("emit")) for (const frame of JSON.parse(options.get("emit"))) send(frame);
+// Like WhatsApp, `--unconfirmed` keeps each event until the server answers `stored`, also after a restart.
+const unconfirmedPath = options.get("unconfirmed");
+const readUnconfirmed = () => JSON.parse(readFileSync(unconfirmedPath, "utf8"));
+if (unconfirmedPath && !existsSync(unconfirmedPath)) writeFileSync(unconfirmedPath, options.get("emit") ?? "[]");
+const first = unconfirmedPath ? readUnconfirmed() : JSON.parse(options.get("emit") ?? "[]");
+for (const frame of first) send(frame);
 if (options.has("exit-after")) setTimeout(() => process.exit(1), Number(options.get("exit-after")));
 
 const lines = createInterface({ input: process.stdin });
@@ -43,7 +51,10 @@ lines.on("line", (line) => {
     appendFileSync(logPath, `${JSON.stringify({ type: command.type, id: command.id, event: command.event, outcome: command.outcome })}\n`);
   }
   if (command.type === "shutdown") process.exit(0);
-  if (command.type === "stored") return;
+  if (command.type === "stored") {
+    if (unconfirmedPath && command.outcome !== "failed") writeFileSync(unconfirmedPath, JSON.stringify(readUnconfirmed().filter((frame) => frame.eid !== command.event)));
+    return;
+  }
 
   const { id, number } = command;
   const done = (extra = {}) => send({ type: "result", id, number, ok: true, ...extra });

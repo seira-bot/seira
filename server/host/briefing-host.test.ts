@@ -446,13 +446,14 @@ describe("the proof that the owner wrote in a conversation", () => {
 });
 
 describe("conversations the bot API made", () => {
-  const store = (task: { botApi?: boolean; botApiAsOwner?: boolean } | undefined) => ({
+  const store = (task: { botApi?: boolean; botApiAsOwner?: boolean; whatsapp?: boolean } | undefined) => ({
     botByThread: (id: string) => (id === "t" ? { id: "bot" } : null),
     taskByThread: (botId: string, id: string) => (botId === "bot" && id === "t" ? task : undefined),
   });
   it("is true for a task the API made, also when its key acts as the owner", () => {
     expect(apiMade(store({ botApi: true, botApiAsOwner: true }))("t")).toBe(true);
     expect(apiMade(store({ botApi: true }))("t")).toBe(true);
+    expect(apiMade(store({ whatsapp: true }))("t")).toBe(true);
   });
   it("is false for a task the API did not make, and for an unknown thread", () => {
     expect(apiMade(store({}))("t")).toBe(false);

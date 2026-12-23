@@ -94,9 +94,9 @@ it("keeps the source thread's effective permissions without inheriting a pending
   const store = await freshStore();
   const bot = store.createBot();
   const anchor = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Restricted work" });
-  store.patchTask(bot.id, bot.threadId, { approvalMode: "custom", autoApprove: false, alwaysAllow: ["provider-tool:example"], outside: true, botApi: true });
+  store.patchTask(bot.id, bot.threadId, { approvalMode: "custom", autoApprove: false, alwaysAllow: ["provider-tool:example"], outside: true, botApi: true, whatsapp: true });
   const restricted = store.forkTask(bot.id, bot.threadId, anchor.id)!;
-  expect(restricted).toMatchObject({ approvalMode: "custom", autoApprove: false, alwaysAllow: ["provider-tool:example"], outside: true, botApi: true });
+  expect(restricted).toMatchObject({ approvalMode: "custom", autoApprove: false, alwaysAllow: ["provider-tool:example"], outside: true, botApi: true, whatsapp: true });
   expect(restricted.alwaysAllow).not.toBe(store.taskByThread(bot.id, bot.threadId)?.alwaysAllow);
 
   store.bot(bot.id)!.approvalGrant = {

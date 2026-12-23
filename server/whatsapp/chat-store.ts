@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import type { WaMessage, WaPollVote, WaReaction } from "../../shared/whatsapp-wire.ts";
 import { ensurePrivateDir } from "../data-dir.ts";
+import { type DeliveryState, openDeliveryState } from "./delivery-state.ts";
 
 /**
  * The store of WhatsApp chats: `wa/chats.db`, owned by the server.
@@ -136,6 +137,8 @@ export interface ChatStore {
   readonly file: string;
   /** The folder of the media cache. */
   readonly mediaDir: string;
+  /** Which messages still have to go to a bot, and which bot has a chat. */
+  readonly delivery: DeliveryState;
   store(numberId: string, message: WaMessage, source: MessageSource): StoreResult;
   /**
    * Stores up to `HISTORY_BATCH_MESSAGES` messages in one transaction, with the same rules as `store`. The outcome is
@@ -344,6 +347,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     if (!columns.some(({ name }) => name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
   }
+  const delivery = openDeliveryState(db, { keepPrivate, now });
   for (const sidecar of [`${file}-wal`, `${file}-shm`]) if (existsSync(sidecar)) secureFile(sidecar);
 
   const chatKind = db.prepare("SELECT kind FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
@@ -491,6 +495,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     if (known?.kind === "community") return discarded(numberId, "community");
     // A chat in Keep private keeps its row and `last_at`. Nothing else of it is written.
     upsertChat.run(numberId, chat, known ? (known.kind as ChatKind) : kindOfJid(chat), message.at);
+    if (!known) delivery.chatAdded(numberId, chat, source === "live");
+    else if (source === "history") delivery.chatIsOld(numberId, chat);
     if (keepPrivate(numberId, chat)) return discarded(numberId, "private");
 
     const dropped: string[] = [];
@@ -564,6 +570,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       0,
     );
     if (message.text) insertFts.run(Number(result.lastInsertRowid), message.text);
+    if (source === "live") delivery.messageAdded(numberId, message, Number(result.lastInsertRowid));
     log.run(now(), numberId, "stored", source);
     return { outcome: "stored", droppedMedia: dropped };
   }
@@ -571,6 +578,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   return {
     file,
     mediaDir,
+    delivery,
     store(numberId, message, source) {
       return inTransaction(() => storeInTransaction(numberId, message, source));
     },

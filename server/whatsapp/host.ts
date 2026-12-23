@@ -1,0 +1,139 @@
+import { join } from "node:path";
+
+import { openChatStore, type ChatStore } from "./chat-store.ts";
+import { createWhatsAppDelivery, type WhatsAppDelivery, type WhatsAppDeliveryDeps } from "./deliver.ts";
+import type { WhatsAppDriver } from "./driver.ts";
+import { startExpiryPurge } from "./expiry.ts";
+import type { WhatsAppInstaller } from "./install.ts";
+import { openNumbersConfig } from "./numbers-config.ts";
+import { attachChatStore } from "./store-events.ts";
+import { createWhatsAppSupervisor, type WhatsAppSupervisorOptions } from "./supervisor.ts";
+import { keepWhatsAppUpdated } from "./update.ts";
+
+/**
+ * Runs the native WhatsApp of this server: the program, the chat store, the purge of expired messages, and the delivery
+ * of new messages to bots. All of them start and stop together.
+ *
+ * Nothing starts, and no `wa/` folder is made, without the preview variable, on a server that more than one person uses,
+ * or before the person installed the program. Security: everyone who can see a bot can read its conversations, so on a
+ * shared server the chats of one person would be open to the others.
+ */
+export interface WhatsAppHostDeps extends Omit<WhatsAppDeliveryDeps, "mayStart"> {
+  dataDir: string;
+  /** The preview variable. */
+  enabled(): boolean;
+  /** Only one person uses this server. Asked at each start and before each delivery. */
+  available(): boolean;
+  /** No bot may start a turn now. */
+  turnHeld(): boolean;
+  installer: Pick<WhatsAppInstaller, "state" | "verifiedExecutable" | "install" | "newerThanStarted" | "removeOldBuilds">;
+  /** Tests replace these. */
+  supervise?: (options: WhatsAppSupervisorOptions) => WhatsAppDriver;
+  openStore?: typeof openChatStore;
+}
+
+export interface WhatsAppHost {
+  /** Starts everything, if this server may and the program is installed. Does nothing when it runs. */
+  start(): void;
+  /** Stops everything. It resolves when the program has ended and every file in `wa/` is closed. */
+  stop(): Promise<void>;
+  running(): boolean;
+  /** Let bots answer now: ends the quiet period of a chat. */
+  endQuiet(numberId: string, chat: string): "ended" | "no_chat" | "not_running";
+}
+
+/** The program starts as soon as an install put it there, and again when an uninstall that stopped it failed. */
+export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | "installFromFile" | "uninstall">>(installer: T, start: () => void): T {
+  return {
+    ...installer,
+    install: () => installer.install().finally(start),
+    installFromFile: (source: AsyncIterable<Uint8Array>) => installer.installFromFile(source).finally(start),
+    uninstall: () => installer.uninstall().finally(start),
+  };
+}
+
+type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; detach: (() => void)[] };
+
+export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
+  const log = deps.log ?? ((line: string) => console.warn(`whatsapp: ${line}`));
+  const dir = join(deps.dataDir, "wa");
+  let current: Running | undefined;
+  let closing: Promise<void> | undefined;
+  let wanted = false;
+
+  function open(): Running {
+    const numbers = openNumbersConfig(dir);
+    // A file that does not parse stops the start here, before anything runs without the Keep private list.
+    const known = numbers.read().numbers;
+    const chats = (deps.openStore ?? openChatStore)({ dir, keepPrivate: numbers.keepPrivate, ...(deps.now ? { now: deps.now } : {}) });
+    const detach: (() => void)[] = [];
+    try {
+      const driver = (deps.supervise ?? createWhatsAppSupervisor)({ executable: () => deps.installer.verifiedExecutable(), dataDir: dir, onProblem: log });
+      const addresses = new Map<string, readonly string[]>();
+      const delivery = createWhatsAppDelivery(
+        { chats, number: numbers.number, ownAddresses: (id) => addresses.get(id) },
+        { ...deps, log, mayStart: () => deps.enabled() && deps.available() && !deps.turnHeld() },
+      );
+      detach.push(() => delivery.stop());
+      detach.push(driver.onEvent((event) => {
+        if (event.type !== "account") return;
+        addresses.set(event.number, event.addresses);
+        delivery.run();
+      }));
+      detach.push(attachChatStore(driver, chats, {
+        onStored: () => delivery.run(),
+        onHistoryProgress: (numberId, _progress, last, requested) => {
+          if (last && !requested) chats.delivery.historyDone(numberId);
+        },
+      }));
+      detach.push(startExpiryPurge(chats));
+      detach.push(keepWhatsAppUpdated({ driver, installer: deps.installer, onProblem: log }));
+      for (const { id } of known) {
+        chats.delivery.numberSeen(id);
+        driver.register(id);
+      }
+      driver.start();
+      delivery.run();
+      return { driver, chats, delivery, detach };
+    } catch (error) {
+      for (const run of detach) run();
+      chats.close();
+      throw error;
+    }
+  }
+
+  function start(): void {
+    wanted = true;
+    if (current || closing || !deps.enabled() || !deps.available() || deps.installer.state().phase !== "installed") return;
+    try {
+      current = open();
+    } catch {
+      log("could not start");
+    }
+  }
+
+  function stop(): Promise<void> {
+    wanted = false;
+    const old = current;
+    if (!old) return closing ?? Promise.resolve();
+    current = undefined;
+    for (const run of old.detach) run();
+    closing = old.driver.stop().finally(() => {
+      old.chats.close();
+      closing = undefined;
+      // A start that came while the old program ended.
+      if (wanted) start();
+    });
+    return closing;
+  }
+
+  return {
+    start,
+    stop,
+    running: () => current !== undefined,
+    endQuiet(numberId, chat) {
+      if (!current) return "not_running";
+      return current.chats.delivery.endQuiet(numberId, chat) ? "ended" : "no_chat";
+    },
+  };
+}

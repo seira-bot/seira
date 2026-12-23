@@ -57,8 +57,8 @@ export function agentsServerEnv(conversation: AgentsConversation, turn: AgentsTu
 }
 
 /** A conversation a bot opened, the Bot API's, or a routine's run: a fact of the conversation, so its tool list stays the same turn to turn. */
-export function botDrivenConversation(task: { openedBy?: unknown; botApi?: boolean; routineRunId?: string } | undefined): boolean {
-  return Boolean(task && (task.openedBy || task.botApi || task.routineRunId));
+export function botDrivenConversation(task: { openedBy?: unknown; botApi?: boolean; whatsapp?: boolean; routineRunId?: string } | undefined): boolean {
+  return Boolean(task && (task.openedBy || task.botApi || task.whatsapp || task.routineRunId));
 }
 
 /** What started a direct turn, in the words a refusal uses. */

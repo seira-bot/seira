@@ -1,0 +1,139 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { WaMessage } from "../../shared/whatsapp-wire.ts";
+import { openChatStore, type ChatStore } from "./chat-store.ts";
+import { WA_QUIET_MS } from "./delivery-state.ts";
+
+const NOW = 1_800_000_000_000;
+const ANN = "1555010001@s.whatsapp.net", ANN_LID = "2555010001@lid", SELF = "1555010009@s.whatsapp.net";
+const cleanup: (() => void)[] = [];
+afterEach(() => { for (const run of cleanup.splice(0).reverse()) run(); });
+
+function setup() {
+  const root = mkdtempSync(join(tmpdir(), "seira-wa-delivery-"));
+  const dir = join(root, "wa"), clock = { now: NOW }, hidden = new Set<string>();
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const open = (): ChatStore => {
+    const chats = openChatStore({ dir, now: () => clock.now, keepPrivate: (_number, chat) => hidden.has(chat) });
+    cleanup.push(() => { try { chats.close(); } catch {} });
+    return chats;
+  };
+  return { chats: open(), open, dir, clock, hidden };
+}
+const msg = (id: string, more: Partial<WaMessage> = {}): WaMessage => ({ chat: ANN, id, sender: ANN, from_me: false, at: NOW - 1_000, kind: "text", text: id, ...more });
+const ids = (chats: ChatStore) => chats.delivery.due("n1", ANN).map((row) => row.message.id);
+
+describe("messages that no bot has got", () => {
+  it("are due from the moment they are stored until they are settled, also over a restart", () => {
+    const { chats, open } = setup();
+    for (const id of ["A", "B", "C"]) chats.store("n1", msg(id), "live");
+    chats.close();
+    const again = open();
+    expect(ids(again)).toEqual(["A", "B", "C"]);
+    again.delivery.settle("n1", ANN, again.delivery.due("n1", ANN)[1]!.seq);
+    expect(ids(again)).toEqual(["C"]);
+    expect(again.delivery.dueChats()).toEqual([{ numberId: "n1", chat: ANN }]);
+    // A message that WhatsApp sends once more does not become due again.
+    again.store("n1", msg("A"), "live");
+    expect(ids(again)).toEqual(["C"]);
+  });
+
+  it("are only live messages of other people", () => {
+    const { chats } = setup();
+    chats.store("n1", msg("mine", { from_me: true, sender: SELF }), "live");
+    chats.store("n1", msg("old"), "history");
+    expect(chats.delivery.dueChats()).toEqual([]);
+  });
+
+  it("are not due and in no context after a deletion, after they expire, and in a chat in Keep private", () => {
+    const { chats, clock, hidden } = setup();
+    chats.store("n1", msg("gone"), "live");
+    chats.store("n1", msg("short", { expires_at: NOW + 10 }), "live");
+    chats.store("n1", msg("stays"), "live");
+    chats.store("n1", msg("gone", { text: undefined, change: "delete" }), "live");
+    const last = 1_000_000;
+    expect(ids(chats)).toEqual(["short", "stays"]);
+    clock.now += 11;
+    expect(ids(chats)).toEqual(["stays"]);
+    expect(chats.delivery.context("n1", ANN, last, 30).map((line) => line.text)).toEqual(["stays"]);
+    hidden.add(ANN);
+    expect(ids(chats)).toEqual([]);
+    expect(chats.delivery.dueChats()).toEqual([]);
+    expect(chats.delivery.context("n1", ANN, last, 30)).toEqual([]);
+  });
+
+  it("have a context that ends with them and is limited", () => {
+    const { chats } = setup();
+    for (let at = 0; at < 5; at += 1) chats.store("n1", msg(`M${at}`, { at: NOW - 100 + at }), "live");
+    const due = chats.delivery.due("n1", ANN);
+    expect(chats.delivery.context("n1", ANN, due[3]!.seq, 2).map((line) => line.text)).toEqual(["M2", "M3"]);
+  });
+});
+
+describe("the quiet period", () => {
+  it("runs 30 minutes from the last message of the person's own phone, and only starts for words", () => {
+    const { chats } = setup();
+    chats.store("n1", msg("A"), "live");
+    const quiet = () => chats.delivery.chat("n1", ANN).quietUntil;
+    for (const [id, more] of [["S", { kind: "system" }], ["C", { kind: "call" }]] as const) chats.store("n1", msg(id, { from_me: true, sender: SELF, ...more }), "live");
+    chats.store("n1", msg("H", { from_me: true, sender: SELF }), "history");
+    expect(quiet()).toBeUndefined();
+    chats.delivery.setWaiting("n1", ANN, true);
+    chats.store("n1", msg("X", { from_me: true, sender: SELF, at: NOW - 60_000 }), "live");
+    expect(chats.delivery.chat("n1", ANN)).toMatchObject({ quietUntil: NOW - 60_000 + WA_QUIET_MS, waiting: false });
+    // An older message that arrives later does not make it shorter.
+    chats.store("n1", msg("Y", { from_me: true, sender: SELF, at: NOW - 600_000 }), "live");
+    expect(quiet()).toBe(NOW - 60_000 + WA_QUIET_MS);
+    chats.store("n1", msg("Z", { from_me: true, sender: SELF, at: NOW + 9_000_000 }), "live");
+    expect(quiet()).toBe(NOW + WA_QUIET_MS);
+    expect(chats.delivery.endQuiet("n1", ANN)).toBe(true);
+    expect(quiet()).toBeUndefined();
+    expect(chats.delivery.endQuiet("n1", "nobody@lid")).toBe(false);
+    expect(chats.delivery.endQuiet("n2", ANN)).toBe(false);
+  });
+});
+
+describe("what it knows of a chat", () => {
+  it("keeps the owner, the conversation per bot and the last turn-taker per number", () => {
+    const { chats, open } = setup();
+    chats.store("n1", msg("A", { sender_alt: ANN_LID }), "live");
+    chats.delivery.setOwner("n1", ANN, "b1", NOW);
+    chats.delivery.setThread("n1", ANN, "b1", "t1");
+    chats.delivery.setLastPicked("n1", "sales", "b1");
+    chats.close();
+    const { delivery } = open();
+    expect(delivery.chat("n1", ANN)).toMatchObject({ owner: { bot: "b1", activeAt: NOW }, otherAddresses: [ANN, ANN_LID] });
+    expect([delivery.thread("n1", ANN, "b1"), delivery.thread("n1", ANN, "b2"), delivery.thread("n2", ANN, "b1")]).toEqual(["t1", undefined, undefined]);
+    expect([...delivery.lastPicked("n1")]).toEqual([["sales", "b1"]]);
+    expect(delivery.lastPicked("n2").size).toBe(0);
+  });
+
+  it("opens a store that an earlier version made, where no stored message is due", () => {
+    const { chats, open, dir } = setup();
+    chats.store("n1", msg("A"), "live");
+    chats.close();
+    const raw = new DatabaseSync(join(dir, "chats.db"));
+    raw.exec("DROP INDEX wa_message_due; ALTER TABLE wa_message DROP COLUMN due; DROP TABLE wa_thread; DROP TABLE wa_pick; DROP TABLE wa_number");
+    for (const column of ["is_new", "owner_bot", "owner_at", "quiet_until", "waiting"]) raw.exec(`ALTER TABLE wa_chat DROP COLUMN ${column}`);
+    raw.close();
+    const again = open();
+    expect(again.messages("n1", ANN)).toHaveLength(1);
+    expect(again.delivery.dueChats()).toEqual([]);
+    again.store("n1", msg("B"), "live");
+    expect(ids(again)).toEqual(["B"]);
+  });
+
+  it("names a number in every table, so that the removal of a number finds all its rows", () => {
+    const { chats, dir } = setup();
+    chats.close();
+    const raw = new DatabaseSync(join(dir, "chats.db"), { readOnly: true });
+    const tables = (raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'wa\\_%' ESCAPE '\\'").all() as { name: string }[]).map((row) => row.name);
+    expect(tables).toEqual(expect.arrayContaining(["wa_thread", "wa_pick", "wa_number"]));
+    for (const table of ["wa_thread", "wa_pick", "wa_number"]) expect((raw.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((row) => row.name)).toContain("number_id");
+    raw.close();
+  });
+});

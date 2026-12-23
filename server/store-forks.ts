@@ -58,6 +58,7 @@ export function createBotFork(bot: BotRecord, source: TaskRecord, path: Message[
   task.alwaysAllow = structuredClone(approval.alwaysAllow);
   task.outside = source.outside;
   task.botApi = source.botApi;
+  task.whatsapp = source.whatsapp;
   if (source.botApiAsOwner) task.botApiAsOwner = true;
   task.origin = { threadId: source.threadId, messageId };
   task.lastReadMessageId = messageId;

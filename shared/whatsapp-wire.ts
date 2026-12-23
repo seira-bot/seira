@@ -260,6 +260,12 @@ const status = z.strictObject({
 });
 
 /**
+ * The addresses of the number itself: its phone-number address and its LID, when it has both. The child sends it
+ * before each `connected`. A mention of the number in a group uses either one.
+ */
+const account = z.strictObject({ type: z.literal("account"), number: opaqueId, addresses: z.array(jid).min(1).max(4) });
+
+/**
  * A message that arrived or changed. `eid` names this event: the server answers it with `stored`.
  * `history` messages are older messages that the phone sent after linking.
  */
@@ -375,7 +381,7 @@ const pollVote = z.strictObject({
 const outdated = z.strictObject({ type: z.literal("outdated") });
 
 /** Every frame that the child may send. */
-export const waEventSchema = z.discriminatedUnion("type", [hello, result, qr, pairCode, status, msg, receipt, history, group, newsletter, call, reaction, pollVote, outdated]);
+export const waEventSchema = z.discriminatedUnion("type", [hello, result, qr, pairCode, status, account, msg, receipt, history, group, newsletter, call, reaction, pollVote, outdated]);
 
 export type WaCommand = z.infer<typeof waCommandSchema>;
 export type WaEvent = z.infer<typeof waEventSchema>;

@@ -10,8 +10,13 @@ const BUSY_RETRIES = 50;
 export type ChatStoreEventsOptions = {
   /** Gets one fixed-label line when an answer does not reach the engine. The line has no message content. */
   log?: (line: string) => void;
-  /** Gets the progress (0 to 1) of a history import, after the batch that carries it is stored. */
-  onHistoryProgress?: (numberId: string, progress: number, last: boolean) => void;
+  /**
+   * Gets the progress (0 to 1) of a history import, after the batch that carries it is stored. `requested` is true for
+   * older messages that a `history_request` asked for, and not for the chats that the phone sends after linking.
+   */
+  onHistoryProgress?: (numberId: string, progress: number, last: boolean, requested: boolean) => void;
+  /** Runs after each event that was stored for the first time. */
+  onStored?: (event: WhatsAppDriverEvent) => void;
   /** Lets other work run between two batches of an import. Tests replace it. */
   yieldToLoop?: () => Promise<void>;
 };
@@ -102,7 +107,7 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
       }
       if (outcome !== "failed" && event.progress !== undefined) {
         try {
-          options.onHistoryProgress?.(event.number, event.progress, event.last);
+          options.onHistoryProgress?.(event.number, event.progress, event.last, event.id !== undefined);
         } catch {
           // A broken listener must not stop the import.
         }
@@ -143,6 +148,7 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
       outcome = "failed";
     }
     answer(event.ackToken, outcome);
+    if (outcome === "stored") options.onStored?.(event);
   });
 
   return () => {

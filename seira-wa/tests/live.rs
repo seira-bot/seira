@@ -221,6 +221,14 @@ async fn a_number_is_connected_again_after_a_break() {
     let rig = Rig::linked().await;
     let ann = rig.server.person(ANN).await;
     let mut helper = Helper::start(&rig).await;
+    let account = helper.event("account").await;
+    let own: Vec<_> = account["addresses"].as_array().unwrap().iter().collect();
+    assert!(
+        !own.is_empty()
+            && own
+                .iter()
+                .all(|address| !address.as_str().unwrap().contains(':'))
+    );
     helper.status("connected").await;
     for id in ["A1", "A2"] {
         let before = rig.server.connections();

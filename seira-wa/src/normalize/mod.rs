@@ -73,6 +73,12 @@ impl Account {
         distinct([Some(first), Some(&self.phone), self.lid.as_ref()])
     }
 
+    /// The addresses of the account as a mention names them.
+    pub fn own_addresses(&self) -> Vec<Jid> {
+        let own = [Some(&self.phone), self.lid.as_ref()];
+        distinct(own).iter().filter_map(address).collect()
+    }
+
     /// The address that the account has in `chat`.
     fn sender_in(&self, chat: &ClientJid) -> &ClientJid {
         match &self.lid {

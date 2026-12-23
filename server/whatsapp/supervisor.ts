@@ -335,6 +335,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
         run.outstanding.set(ackToken, { key, number: event.number, eid: event.eid, registration });
         return emit({ ...event, ackToken });
       }
+      case "account":
       case "receipt":
       case "group":
         return emit(event);

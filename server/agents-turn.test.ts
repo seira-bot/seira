@@ -61,6 +61,7 @@ describe("one conversation's agents tools", () => {
     expect(await names({ ...CHAT, botDriven: true })).not.toContain("select_computer");
     expect(botDrivenConversation({ openedBy: { botId: "b" } })).toBe(true);
     expect(botDrivenConversation({ botApi: true })).toBe(true);
+    expect(botDrivenConversation({ whatsapp: true })).toBe(true);
     expect(botDrivenConversation({ routineRunId: "r1" })).toBe(true);
     expect(botDrivenConversation({})).toBe(false);
     expect(botDrivenConversation(undefined)).toBe(false);

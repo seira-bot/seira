@@ -42,6 +42,11 @@ pub enum Event<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         until: Option<i64>,
     },
+    /// The addresses of the number itself. It comes before each `connected`.
+    Account {
+        number: &'a str,
+        addresses: &'a [Jid],
+    },
     Msg {
         number: &'a str,
         eid: &'a str,

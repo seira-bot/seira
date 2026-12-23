@@ -80,6 +80,17 @@ impl Feed {
         })
     }
 
+    /// Tells the server the addresses of the number, so it finds a mention of the number in a group.
+    pub fn introduce(&self, client: &Client) {
+        let Some(account) = self.account(client) else {
+            return;
+        };
+        self.emit(&Event::Account {
+            number: &self.number,
+            addresses: &account.own_addresses(),
+        });
+    }
+
     pub fn emit(&self, event: &Event<'_>) {
         self.events.emit(event);
     }

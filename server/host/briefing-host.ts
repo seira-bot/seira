@@ -94,10 +94,11 @@ export const ownerConversation = (fences: ConversationFences) => (threadId: stri
   !fences.botApi(threadId) && !fences.outsideDriven(threadId) && !fences.outsideStaysHere(threadId) && !fences.confined(threadId)
   && !fences.guestDriven(threadId) && !fences.othersWrote(threadId) && (!fences.cloud || fences.cloudOwnerOnly(threadId));
 
-/** A conversation the bot API made never learns and never gets the rhythm, whether or not its key acts as the owner. */
-export const apiMade = (store: { botByThread(id: string): { id: string } | null | undefined; taskByThread(botId: string, threadId: string): { botApi?: boolean } | undefined }) => (threadId: string): boolean => {
+/** A conversation the bot API made, or a WhatsApp chat, never learns and never gets the rhythm, whether or not its key acts as the owner. */
+export const apiMade = (store: { botByThread(id: string): { id: string } | null | undefined; taskByThread(botId: string, threadId: string): { botApi?: boolean; whatsapp?: boolean } | undefined }) => (threadId: string): boolean => {
   const bot = store.botByThread(threadId);
-  return Boolean(bot && store.taskByThread(bot.id, threadId)?.botApi === true);
+  const task = bot && store.taskByThread(bot.id, threadId);
+  return task?.botApi === true || task?.whatsapp === true;
 };
 
 /** A conversation anyone besides the owner started or wrote in, a member or a script token, is never the owner's. */
