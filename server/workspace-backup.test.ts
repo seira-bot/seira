@@ -18,6 +18,7 @@ import {
   readLastWorkspaceRestore, readPendingWorkspaceRestoreMetadata, readStagedWorkspaceBackup,
   omittedFromWorkspaceBackup, removeWorkspaceBackupJob, stageWorkspaceBackup,
 } from "./workspace-backup.ts";
+import { BINDING } from "./testing/provider-binding.ts";
 
 const PASSWORD = "correct horse battery staple";
 const AVATAR_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -31,7 +32,7 @@ const RUNTIME_ROW: Assignment = {
 };
 const GROUP_LIMITS = { group: 3, taskMs: 3_600_000, groupMs: 14_400_000 };
 const GROUP_TASK: PlannedTask = { id: "a", title: "A", instructions: "Look.", job: "research", access: "read", writes: [], after: [],
-  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [] };
+  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", provider: BINDING, skipped: [] };
 const RUNTIME_LIVE_ROW: Assignment = {
   ...RUNTIME_ROW, id: "live", rootId: "live", status: "running", executions: 1, restarts: 0, restart: "rerun", result: "",
   question: undefined, createdAt: 3_000, lastActivityAt: 3_000, startedAt: 3_000,
@@ -67,6 +68,7 @@ function fixture(root: string): DatabaseSync {
     runtime.insert(RUNTIME_ROW, { kind: "enqueued", at: RUNTIME_ROW.createdAt });
     runtime.insert(RUNTIME_LIVE_ROW, { kind: "started", at: RUNTIME_LIVE_ROW.createdAt });
     runtime.groups.grants.set("p_ada", [{ instanceId: "claude" }]);
+    runtime.groups.providers.set({ instanceId: "claude", model: "opus" }, { endpoint: { id: BINDING.endpoint, salt: "s", hash: "h" }, account: { id: BINDING.account, salt: "s", hash: "h" } });
     runtime.groups.insert({ version: 1, id: "group", chat: { botId: "bot", threadId: "thread" }, phase: "running", limits: GROUP_LIMITS, digest: planDigest([GROUP_TASK], GROUP_LIMITS), createdAt: 1, approvedBy: "p_ada", deadlineAt: 9e15,
       tasks: [{ plan: GROUP_TASK, status: "running", starts: 1 }] });
   } finally { runtime.close(); }
@@ -298,6 +300,7 @@ describe("encrypted full workspace backups", () => {
         expect(rows[1]).not.toHaveProperty("restart");
         expect(restoredRuntime.prepare("SELECT status FROM assignments WHERE id = 'live'").get()).toEqual({ status: "failed" });
         expect(restoredRuntime.prepare("SELECT person FROM subagent_group_grants").all()).toEqual([]);
+        expect(restoredRuntime.prepare("SELECT model FROM subagent_group_providers").all()).toEqual([]);
         expect(JSON.parse(String(restoredRuntime.prepare("SELECT json FROM subagent_groups WHERE phase = 'done'").get()!.json)).tasks[0])
           .toMatchObject({ status: "failed", outcome: "interrupted", text: "Not resumed after workspace restore." });
         expect(restoredRuntime.prepare("SELECT kind FROM assignment_events ORDER BY id").all().map((row) => row.kind)).toEqual(["enqueued", "started", "settled"]);

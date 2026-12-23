@@ -7,7 +7,9 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlSeira, type VerificationServer } from "../scripts/control-seira.ts";
 import { LOCAL_APPROVER } from "./subagent-groups/store.ts";
+import type { PlannedTask } from "./subagent-groups/plan.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { BINDING } from "./testing/provider-binding.ts";
 import { runningGroups } from "./testing/running-group.ts";
 import { openSse } from "./testing/sse.ts";
 
@@ -22,7 +24,7 @@ beforeAll(async () => {
   layer = mkdtempSync(join(tmpdir(), "seira-fake-layer-groups-"));
   mkdirSync(join(layer, "server"));
   writeFileSync(join(layer, "server", "index.js"), 'export async function register() { return { customer: "Fixture Co", features: ["budgets"], expiresAt: "2099-01-01" }; }\n');
-  fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.400" }, undefined, undefined, undefined, { dir: layer, licenseKey: "fixture-key" });
+  fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.400", FAKE_CLAUDE_AUTH_EMAIL: "ada@example.test" }, undefined, undefined, undefined, { dir: layer, licenseKey: "fixture-key" });
   await firstLook(await newBot("First"), LOCAL_APPROVER);
 }, 120_000);
 afterAll(async () => { await fixture?.close(); if (layer) await removeTempDir(layer); });
@@ -34,8 +36,8 @@ const call = async (method: string, path: string, body?: unknown) => {
   return answer;
 };
 /** The end of one group makes the server look at the others. */
-async function runs(at: { botId: string; threadId: string }): Promise<string> {
-  const decoy = await newBot("Decoy"), id = running(at, LOCAL_APPROVER, { selection: MODEL }, null);
+async function runs(at: { botId: string; threadId: string }, more: Partial<PlannedTask> = {}): Promise<string> {
+  const decoy = await newBot("Decoy"), id = running(at, LOCAL_APPROVER, { selection: MODEL, ...more }, null);
   running(decoy, LOCAL_APPROVER, {}, null);
   await call("POST", `/api/bots/${decoy.botId}/interrupt`, { threadId: decoy.threadId });
   await expect.poll(() => outcome(id), { timeout: 20_000 }).not.toBe("running");
@@ -52,6 +54,10 @@ it("counts the task for its chat, shows nothing of its thread, and starts no oth
   await call("PUT", "/api/subagent-groups/models", { models: [] });
   expect(await runs(at), "no model is allowed yet").toBe("refused");
   expect(await call("PUT", "/api/subagent-groups/models", { models: [MODEL] })).toEqual({ models: [MODEL] });
+  const first = await newBot("Bound");
+  expect(await runs(first, { provider: BINDING }), "the plan names another account than the server's").toBe("refused");
+  expect((await said(first.threadId))[0]!.text).toContain("Not started: the address of its AI provider is not the approved one.");
+  expect(rows(first.threadId)).toEqual([]);
   const stream = await openSse(`${fixture.info.url}/api/events`);
   try {
     expect(await runs(at), JSON.stringify(await said(at.threadId))).toBe("done");

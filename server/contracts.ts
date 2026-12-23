@@ -682,6 +682,13 @@ export class EngineLiveVoiceError extends Error {
   }
 }
 
+/** What a turn reaches and as whom, each as a text that is the same exactly while that stays the same. Security: either
+ * can hold a key, so nobody stores, logs, shows or sends one. */
+export interface ProviderIdentity {
+  endpoint: string;
+  account: string;
+}
+
 export interface ProviderInstance {
   readonly instanceId: InstanceId;
   readonly driverKind: DriverKind;
@@ -717,6 +724,9 @@ export interface ProviderInstance {
   /** False where a conversation ran on another account of this instance: none of its text may be in a prompt here. */
   mayRead?(threadId: string): boolean;
   snapshot(): Promise<ProviderSnapshot>;
+  /** What a turn on this model would reach now, and as whom, read afresh on every call. `cwd` is the turn's folder, whose
+   * own settings some CLIs follow. Null when that cannot be told for certain; left out by a driver that never can. */
+  identity?(turn: { model: string; cwd?: string }): Promise<ProviderIdentity | null>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */
   generateText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
   /** One-shot text for background steps only, on engines whose turns are whole agent processes; never for titles or compaction. */

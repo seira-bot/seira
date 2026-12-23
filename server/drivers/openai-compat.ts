@@ -388,6 +388,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ...(servedModel ? { servedModel } : {}),
       apiKey,
       apiUrl: config.url,
+      upstream: config.provider,
       tools: macAppStore() ? false : config.tools,
       computerUse: true,
       nudgeAnnouncedAction: true,

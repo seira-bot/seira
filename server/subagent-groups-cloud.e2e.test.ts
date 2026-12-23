@@ -31,7 +31,7 @@ afterAll(async () => { await fx?.close(); });
 it("counts a task that the owner approved for the same person as a message of theirs", async () => {
   const owner = `p_${createHash("sha256").update(`cloud-owner:${fx.cloudMachineId}`).digest("base64url").slice(0, 22)}`;
   const at = await newBot("Ada"), chat = await newBot("Bo");
-  await firstLook(at, owner);
+  await firstLook(at, owner, { selection: MODEL });
   await api("PUT", "/api/subagent-groups/models", { models: [MODEL] });
   expect(allowed(owner), "the key that this owner's choice is stored under").toEqual([MODEL]);
   await api("POST", `/api/bots/${chat.botId}/messages`, { text: "Hello", threadId: chat.threadId });

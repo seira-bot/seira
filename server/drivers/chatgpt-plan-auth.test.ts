@@ -246,6 +246,19 @@ describe("official ChatGPT plan OAuth", () => {
     expect(authorization.searchParams.get("client_id")).toBe("dynamic_agent_client");
     expect(authorization.searchParams.get("ext_agent_host_id")).toBe(before.hostId);
   });
+  it("names the signed-in account the same way over a renewal of its tokens, by no token, and not at all when signed out", async () => {
+    const controller = create();
+    expect(controller.turnIdentity()).toBeNull();
+    await callback(controller);
+    const identity = controller.turnIdentity()!;
+    expect(identity.account).toContain(stored().subject);
+    expect(JSON.stringify(identity)).not.toContain("private");
+    expire(); await controller.accessToken();
+    expect(stored().tokens.refresh).toBe("fixture-refresh-rotated");
+    expect(controller.turnIdentity()).toEqual(identity);
+    await controller.signOut();
+    expect(controller.turnIdentity()).toBeNull();
+  });
   it("never replaces a returning account with a different verified identity or callback client", async () => {
     const controller = create(); await callback(controller);
     const before = stored(); mode = "subject";

@@ -20,13 +20,20 @@ import { appendUsage, flushUsageLedger, readUsage, type UsageRow } from "../usag
 import { createGroupSpending, type GroupSpendingDeps } from "./subagent-group-spending.ts";
 import { createSubagentGroupsHost, type SubagentGroupsHost } from "./subagent-groups-host.ts";
 import { createUsageCapGate } from "./usage-cap-gate.ts";
+import type { ProviderRegistry } from "../harness/registry.ts";
+import { BINDING } from "../testing/provider-binding.ts";
+
+vi.mock("../subagent-groups/provider-binding.ts", async (actual) => ({
+  ...await actual<typeof import("../subagent-groups/provider-binding.ts")>(),
+  createProviderBinder: (_records: unknown, registry: Pick<ProviderRegistry, "get">) => ({ bind: async (route: { instanceId: string }) => ({ instance: registry.get(route.instanceId), binding: BINDING }) }),
+}));
 
 type Said = Partial<RuntimeEvent> & { type: RuntimeEvent["type"] };
 type Play = (say: (event: Said) => void, turn: SendTurnInput) => void;
 
 const task = (id: string, more: Partial<PlannedTask> = {}): PlannedTask => ({
   id, title: `Task ${id}`, instructions: id, job: "research", access: "none", writes: [], after: [],
-  selection: { instanceId: "one", model: "claude-opus-5-6" }, approvalMode: "ask", skipped: [], ...more,
+  selection: { instanceId: "one", model: "claude-opus-5-6" }, approvalMode: "ask", provider: BINDING, skipped: [], ...more,
 });
 const engine: SubagentEngine = { instanceId: "one", driverKind: "claudeAgent", displayName: "One", enabled: true, snapshot: { state: "available", authenticated: true },
   models: { default: "claude-opus-5-6", options: [{ id: "claude-opus-5-6", label: "Opus" }] }, guestTurns: "confined" };
@@ -75,7 +82,7 @@ function boot(over: Partial<GroupSpendingDeps> = {}) {
   const gate = createUsageCapGate({ dataDir: DATA_DIR, caps: () => caps, botName: (id) => store.bot(id)?.name, notice: () => {}, log: () => {}, env: {} });
   const instance = { driverKind: "claudeAgent", adapter: adapter() } as unknown as ProviderInstance;
   const host = createSubagentGroupsHost({
-    groups: runtime.groups, store, onChange: (listener) => store.onChange(listener), registry: { get: () => instance },
+    groups: runtime.groups, store, onChange: (listener) => store.onChange(listener), registry: { get: () => instance, onReplaced: () => {} },
     engines: async () => [engine], standing: () => ({ approvalMode: "full", mayWrite: true }), known: () => true, keysOf: () => "several", proposer: () => personKey(ada.session),
     folder: () => DATA_DIR, held: () => false, paused: () => false, language: () => "en", log: () => {}, limits: { group: 1 },
     approver: (auth) => (auth.kind === "session" ? personKey(auth.session) : LOCAL_APPROVER),
@@ -95,12 +102,12 @@ function boot(over: Partial<GroupSpendingDeps> = {}) {
   host.start();
   const bot = store.createBot({ name: "Scout" });
   const at = { botId: bot.id, threadId: store.createTask(bot.id, "Launch", false)!.threadId };
-  const approve = (auth: RequestAuth, ...tasks: PlannedTask[]) => {
+  const approve = async (auth: RequestAuth, ...tasks: PlannedTask[]) => {
     // Stored as it is: the planner would choose the level and the model itself.
     const limits = { group: 1, taskMs: 3_600_000, groupMs: 3_600_000 }, id = randomUUID(), digest = planDigest(tasks, limits);
     host.grants.set(auth.kind === "session" ? personKey(auth.session) : LOCAL_APPROVER, [{ instanceId: "one" }]);
     runtime.groups.insert({ version: 1, id, chat: at, phase: "proposed", limits, digest, createdAt: Date.now(), tasks: tasks.map((plan) => ({ plan, status: "queued", starts: 0 })) });
-    expect(host.approve(id, digest, auth)).toMatchObject({ ok: true });
+    expect(await host.approve(id, digest, auth)).toMatchObject({ ok: true });
     return id;
   };
   const isOver = (id: string) => vi.waitFor(() => expect(host.get(id)).toMatchObject({ phase: "delivered" }), { timeout: 5_000 });
@@ -118,7 +125,7 @@ it("counts a task's turn once, for the group's chat and the person who approved"
   plays.a = done(0.25);
   const { store, at, approve, over, usage } = boot();
   store.addTaskUsage(at.botId, at.threadId, { input: 10, output: 5, costUsd: 0.5, context: { tokens: 15, window: 100 } });
-  await over(approve(ada, task("a")));
+  await over(await approve(ada, task("a")));
   expect(await rows()).toEqual([expect.objectContaining({
     botId: at.botId, botName: "Scout", threadId: at.threadId, instanceId: "one", driverKind: "claudeAgent", model: "claude-opus-5-6",
     input: 1_000, output: 200, cachedInput: 400, costUsd: 0.25, costSource: "reported", trigger: { kind: "user", email: "Ada@acme.test", label: "Laptop" }, outcome: { status: "ok" },
@@ -133,7 +140,7 @@ it("counts what a failed and a stopped turn used, the latter by what the engine 
     say({ type: "thread.token-usage.updated", itemId: "two", input: 200_000, output: 20 });
   };
   const { host, at, approve, over } = boot();
-  const id = approve(local, task("a"), task("b"));
+  const id = await approve(local, task("a"), task("b"));
   await vi.waitFor(() => expect(started).toEqual(["a", "b"]));
   host.stopChat(at.threadId);
   await over(id);
@@ -148,7 +155,7 @@ it("starts no task once the one before reached a limit, says so, and skips what 
   plays = { a: done(0.6), b: done(0.6), c: done(0.6), d: done(0.6) };
   const { at, approve, over, said } = boot();
   caps = { stops: "everything", bots: { [at.botId]: { dailyUsd: 1 } } };
-  await over(approve(ada, task("a"), task("b"), task("c"), task("d", { after: ["c"] })));
+  await over(await approve(ada, task("a"), task("b"), task("c"), task("d", { after: ["c"] })));
   expect(started).toEqual(["a", "b"]);
   expect(await rows()).toHaveLength(2);
   expect(said()).toEqual([expect.stringMatching(/\*\*Task c\*\*: did not finish \(Not started: Scout’s daily usage cap \(\$1\.00\) is reached\.[^]*\*\*Task d\*\*: did not start, because "Task c" did not finish/)]);
@@ -158,7 +165,7 @@ it("lets a cap that stops only unattended work pass, as the person waits for the
   plays = { a: done(2), b: done(2) };
   const { at, approve, over } = boot();
   caps = { stops: "unattended", bots: { [at.botId]: { dailyUsd: 1 } } };
-  await over(approve(ada, task("a"), task("b")));
+  await over(await approve(ada, task("a"), task("b")));
   expect(started).toEqual(["a", "b"]);
 });
 
@@ -167,7 +174,7 @@ it.each<[string, Partial<GroupSpendingDeps>, string]>([
   ["the limits cannot be read", { capRefusal: () => { throw new Error("EIO /private/place"); } }, "Not started: the spending limits could not be checked."],
 ])("starts nothing when %s", async (_name, limits, text) => {
   const { approve, over, said } = boot(limits);
-  await over(approve(ada, task("a")));
+  await over(await approve(ada, task("a")));
   expect(started).toEqual([]);
   expect(said()[0]).toContain(text);
   expect(await rows()).toEqual([]);
@@ -191,6 +198,6 @@ it("marks a turn whose engine reported nothing as one without a known price", ()
 it("keeps the result of a task whose usage could not be stored", async () => {
   plays.a = done(0.1);
   const { approve, over, said } = boot({ book: () => { throw new Error("disk full"); } });
-  await over(approve(ada, task("a")));
+  await over(await approve(ada, task("a")));
   expect(said()[0]).toContain("Found it.");
 });
