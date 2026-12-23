@@ -3,11 +3,14 @@
 // - a source that froze runs work again only after the target's signed proof that it stopped for good.
 // A lost reply, a timeout or an unreadable record never counts as either. Every check and its write happen in one
 // synchronous step, which is the lock: one server process owns a data folder, and it creates this once.
-// Open risk: a record that is gone reads as a server that never took part in a clone.
+// While this server may not work, the data folder's format marker says so too: a version without this check refuses the
+// folder, and a record that is gone doesn't read as a server that never took part in a clone.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { dataFormatHeld, holdDataFormat } from "../data-format.ts";
+import { serverVersion } from "../environment.ts";
 import { PublicError } from "../public-error.ts";
 import { type CloneMessage, type CloneMessageKind, type CloneParties, type InstallationIdentity, installationIdentity, newIdentityKey, operationId, signMessage, usableKey, verifiedMessage } from "./messages.ts";
 import { CLONE_MOVE_FILE, type CloneRecord, readCloneRecord, type SourceRecord, type TargetRecord, writeCloneRecord } from "./record.ts";
@@ -49,7 +52,7 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
 }) {
   const path = join(dataDir, CLONE_MOVE_FILE);
   const read = readCloneRecord(path, installation);
-  let unreadable = read === "unreadable";
+  let unreadable = read === "unreadable" || (read === null && dataFormatHeld(dataDir));
   let record: CloneRecord | null = read === "unreadable" ? null : read;
   let running = 0;
   let quiet: Array<() => void> = [];
@@ -64,7 +67,14 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
     }
   };
 
+  const mark = (held: boolean) => holdDataFormat(dataDir, held, serverVersion());
+  const markLater = (held: boolean) => {
+    try { mark(held); } catch (error) { console.warn(`clone move: could not mark the data folder as ${held ? "held" : "free"} (${(error as Error).message}); the next start tries again`); }
+  };
+
   const save = (next: CloneRecord) => {
+    const holds = refusalOf(next) !== null;
+    if (holds) mark(true);
     try {
       write(path, next);
     } catch (error) {
@@ -74,6 +84,7 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
       throw error;
     }
     record = next;
+    if (!holds) markLater(false);
     settle();
   };
   const known = (): CloneRecord | null => {
@@ -112,15 +123,16 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
     if (!operationId.safeParse(operation).success || kept().used.includes(operation)) throw refuse("over");
   };
 
-  const sourceRuns = () => !record?.source || ["reserved", "cancelled", "resumed"].includes(record.source.state);
-  const targetRuns = () => !record?.target || record.target.state === "committed";
-  const refusal = (): string | null => {
-    if (unreadable) return TEXT.unreadable;
-    if (!targetRuns()) return record?.target?.state === "staged" ? TEXT.targetHeld : TEXT.ended;
-    return sourceRuns() ? null : TEXT.sourceHeld;
+  const sourceRuns = (of = record) => !of?.source || ["reserved", "cancelled", "resumed"].includes(of.source.state);
+  const targetRuns = (of = record) => !of?.target || of.target.state === "committed";
+  const refusalOf = (of: CloneRecord | null): string | null => {
+    if (!targetRuns(of)) return of?.target?.state === "staged" ? TEXT.targetHeld : TEXT.ended;
+    return sourceRuns(of) ? null : TEXT.sourceHeld;
   };
+  const refusal = (): string | null => unreadable ? TEXT.unreadable : refusalOf(record);
 
   stopped = refusal() !== null;
+  markLater(stopped);
 
   const signed = (kind: CloneMessageKind, parties: CloneParties, freeze: string | null) => signMessage(kind, parties, freeze, kept().self.secret);
   const untilQuiet = () => running === 0 ? Promise.resolve() : new Promise<void>((done, fail) => {

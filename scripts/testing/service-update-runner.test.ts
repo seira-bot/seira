@@ -99,7 +99,8 @@ case "$1" in
   start)
     version=$(sed -n 's/.*"version":"\\([0-9.]*\\)".*/\\1/p' "${join(pkg, "package.json")}")
     echo "$version" > "${root}/active"
-    echo "$version" > "${data}/seen-$version" ;;
+    echo "$version" > "${data}/seen-$version"
+    if [ -f "${root}/record-$version" ]; then cp "${root}/record-$version" "${data}/clone-move.json"; fi ;;
 esac
 exit 0
 `);
@@ -172,6 +173,7 @@ printf '{"name":"${PACKAGE}","version":"%s"}\\n' "$spec" > "$prefix/lib/node_mod
     blocked: () => read(join(state, "blocked")),
     tarList: (name: string) => spawnSync("tar", ["-tzf", join(backups, name)], { encoding: "utf8" }).stdout.trim().split("\n").sort(),
     stickVersion: (version: string) => writeFileSync(join(root, `stuck-${version}`), ""),
+    changeRecordAt: (version: string, text: string) => writeFileSync(join(root, `record-${version}`), text),
     breakVersion: (version: string) => writeFileSync(join(root, `broken-${version}`), ""),
     file: (name: string) => join(root, name),
   };
@@ -540,6 +542,49 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(readFileSync(join(box.data, "cache"), "utf8")).toBe("regular file");
     expect(readFileSync(join(box.data, ".cache", "big"), "utf8")).toBe("kept out of the copy\n");
     expect(box.blocked()).toBe(`installed=${OLD}\ntarget=${NEW}\n`);
+  });
+
+  it("goes back only with the clone record as it is now", () => {
+    for (const [before, after] of [["frozen", "frozen"], ["staged", "revoked"], [null, "frozen"], ["frozen", ""]] as const) {
+      const box = host();
+      const record = join(box.data, "clone-move.json");
+      if (before) writeFileSync(record, before);
+      expect(box.run(["--now"]).status).toBe(0);
+      writeFileSync(record, after);
+      const back = box.run(["--rollback", "--yes"]);
+      const same = before === after;
+      expect(back.status, back.stdout).toBe(same ? 0 : 2);
+      expect([box.installed(), box.active()]).toEqual(same ? [OLD, OLD] : [NEW, NEW]);
+      expect(readFileSync(record, "utf8")).toBe(after);
+      expect(existsSync(join(box.state, "journal"))).toBe(false);
+      if (!same) expect(back.stdout).toContain("would let both servers work");
+    }
+  });
+
+  it("refuses a clone record that is a link", () => {
+    const box = host();
+    const record = join(box.data, "clone-move.json");
+    writeFileSync(record, "frozen");
+    expect(box.run(["--now"]).status).toBe(0);
+    rmSync(record);
+    writeFileSync(join(box.data, "elsewhere"), "frozen");
+    symlinkSync("elsewhere", record);
+    expect(box.run(["--rollback", "--yes"]).status).toBe(2);
+    expect(box.installed()).toBe(NEW);
+  });
+
+  it("keeps the new version when it fails after the clone record changed, and settles once it answers", () => {
+    const box = host();
+    writeFileSync(join(box.data, "clone-move.json"), "staged");
+    box.breakVersion(NEW);
+    box.changeRecordAt(NEW, "revoked");
+    box.ask();
+    expect(box.last()).toMatchObject({ result: "rollback-failed" });
+    expect([box.installed(), box.active()]).toEqual([NEW, NEW]);
+    expect(readFileSync(join(box.data, "clone-move.json"), "utf8")).toBe("revoked");
+    rmSync(box.file(`broken-${NEW}`));
+    expect(box.run(["--now"]).status).toBe(0);
+    expect(existsSync(join(box.state, "journal"))).toBe(false);
   });
 
   it("installs the units, root's copy and the request folder, and refuses a host whose button updates Docker", () => {

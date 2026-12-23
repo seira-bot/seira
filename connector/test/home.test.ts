@@ -512,6 +512,57 @@ describe("the home on an own server", () => {
     expect(await back.home.recover()).toBeNull();
   });
 
+  describe("a clone record that changed since the copy", () => {
+    const RECORD = ".seira/clone-move.json";
+
+    it("keeps the new version and its data when an update fails, also after the connector restarted", async () => {
+      for (const cutOff of [false, true]) {
+        const f = fixture();
+        await started(f);
+        f.write(RECORD, "staged");
+        f.healthy.delete(B);
+        f.docker.onHomeStart = (container) => { if (container.spec.Image === B) f.write(RECORD, "revoked"); };
+        if (cutOff) {
+          await failure(f.home.update("update-1", B));
+          f.docker.volume("seira-snapshot").files.set(RECORD, "staged");
+          f.state.saveHome({ ...f.state.home(), operation: { jobId: "update-9", type: "update", phase: "wait", previousImage: A, nextImage: B, target: null, dataAtRisk: true, wasRunning: true, startedAt: 1 } });
+          expect(await f.home.recover()).toMatchObject({ ok: false, error: { image: B, message: expect.stringContaining("the data was left as it is") } });
+        } else {
+          const failed = await failure(f.home.update("update-1", B));
+          expect(failed.toJobError()).toMatchObject({ code: "rollback_failed", image: B });
+          expect(failed.message).toContain("took part in a move");
+        }
+        expect(f.data()[RECORD]).toBe("revoked");
+        expect(f.docker.container("seira-home")).toMatchObject({ status: "running", spec: { Image: B } });
+        expect(f.state.home()).toMatchObject({ image: B, operation: null });
+      }
+    });
+
+    it("rolls back when the record is the same", async () => {
+      const f = fixture();
+      await started(f);
+      f.write(RECORD, "staged");
+      f.healthy.delete(B);
+      expect((await failure(f.home.update("update-1", B))).code).toBe("update_rolled_back");
+      expect(f.data()[RECORD]).toBe("staged");
+    });
+
+    it("restores no backup and takes no archive with another record", async () => {
+      const f = fixture();
+      await started(f);
+      const { backup } = await f.home.backup("backup-1");
+      f.write(RECORD, "frozen");
+      f.write("n.txt", "now");
+      const refused = await failure(f.home.restore("restore-1", backup.id));
+      expect(refused.message).toContain("nothing was changed");
+      const admin = { origin: "https://cloud.example.test", authorization: () => "Box token" };
+      expect((await failure(f.home.importDisk("import-1", "https://storage.example.test/disk.tgz", admin))).message).toContain("took part in a move");
+      expect(f.data()).toEqual({ [RECORD]: "frozen", "n.txt": "now" });
+      expect(f.docker.container("seira-home")?.status).toBe("running");
+      expect(f.state.home().operation).toBeNull();
+    });
+  });
+
   it("never puts a secret in a job's error, even when Docker's own message carries one", async () => {
     registerSecret(SECRET);
     const f = fixture();

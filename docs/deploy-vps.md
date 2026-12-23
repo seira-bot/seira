@@ -786,13 +786,22 @@ settings) is replaced by the copy; `--yes` answers for you. The copy is kept
 until the next update has made and checked its own. The script's own log is
 `deploy/.update/update.log`.
 
+The data folder also records whether this server may work after it was cloned to
+or from another server. An old copy of that record could let both servers work.
+So `--rollback`, and the way back after a failed update, stop when the record
+has changed since the copy was made: the version and the data stay as they are,
+and the server is started again. `seira-service-update` does the same. While a
+clone holds a server, Seira v0.1.153 and newer that don't know about clones
+refuse to start on its data. Older versions don't check, so never start one on
+that folder.
+
 | The script ends with | Meaning |
 | --- | --- |
 | `0` | Updated, or already on that version |
 | `1` | The update failed; the old version and its data are back |
 | `2` | The old version or its data could not be brought back; read the last lines it printed, then `./update.sh --rollback` |
 | `3` | Another update is running |
-| `4` | Nothing was changed (could not download, not enough disk, the folder cannot be written, a question not answered `yes`, refused) |
+| `4` | Nothing was changed (could not download, not enough disk, the folder cannot be written, a question not answered `yes`, the server was cloned after the copy was made, refused) |
 | `5` | Nothing was changed: the version asked for is older than the one running, or one of the two versions cannot be told; `--allow-older` goes ahead |
 | `130` | Interrupted with Ctrl-C before the new version started: nothing was changed, and the server was started again |
 

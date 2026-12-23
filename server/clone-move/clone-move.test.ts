@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { DATA_FORMAT_FILE, dataFormatHeld, holdDataFormat } from "../data-format.ts";
 import { type CloneDrain, type CloneMove, createCloneMove, STAGE_MAX_MS } from "./clone-move.ts";
 import { newIdentityKey, signMessage } from "./messages.ts";
 import { CLONE_MOVE_FILE, writeCloneRecord } from "./record.ts";
@@ -400,6 +401,49 @@ describe("the record", () => {
       }
       expect(() => source.move.source.cancel(operation)).toThrow("can't read its record");
     }
+  });
+
+  it("marks the data folder as held exactly while this server may not work, before the record says so", async () => {
+    const { source, target, operation } = staged();
+    const held = () => [source, target].map(({ dataDir }) => dataFormatHeld(dataDir));
+    expect(held()).toEqual([false, true]);
+    let atWrite: boolean | undefined;
+    source.restart((path, record) => { atWrite = dataFormatHeld(source.dataDir); writeCloneRecord(path, record); });
+    const confirmation = freeze(source, target, operation);
+    expect(atWrite).toBe(true);
+    expect(held()).toEqual([true, true]);
+    target.move.target.commit(operation, confirmation);
+    expect(held()).toEqual([true, false]);
+    const proof = await target.move.target.revoke(operation, source.move.source.undo(operation), calm);
+    source.move.source.resume(operation, proof);
+    expect(held()).toEqual([true, true]);
+    source.move.source.resumed(operation);
+    expect(held()).toEqual([false, true]);
+  });
+
+  it("puts the mark right at a start", () => {
+    const { source, target } = committed();
+    rmSync(join(source.dataDir, DATA_FORMAT_FILE));
+    holdDataFormat(target.dataDir, true, "1.0.0");
+    source.restart();
+    target.restart();
+    expect([source, target].map(({ dataDir }) => dataFormatHeld(dataDir))).toEqual([true, false]);
+  });
+
+  it("doesn't freeze when the data folder can't be marked", () => {
+    const { source, target, operation } = staged();
+    mkdirSync(join(source.dataDir, DATA_FORMAT_FILE));
+    expect(() => freeze(source, target, operation)).toThrow();
+    expect(source.move.source.state(operation)).toBe("reserved");
+    expect(runs(source.move)).toBe(true);
+  });
+
+  it("runs nothing when a held server's record is gone", () => {
+    const { source } = committed();
+    rmSync(join(source.dataDir, CLONE_MOVE_FILE));
+    expect(runs(source.restart())).toBe(false);
+    expect(runs(source.restart())).toBe(false);
+    expect(() => source.move.identity()).toThrow("can't read its record");
   });
 
   it("is refused by an installation it doesn't belong to", () => {

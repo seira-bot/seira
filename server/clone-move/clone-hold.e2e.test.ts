@@ -9,6 +9,7 @@ import { afterEach, expect, it } from "vitest";
 import { launchVerificationServer, verificationServerArgs, verificationServerEnvironment, type VerificationServer } from "../../scripts/control-seira.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
+import { DATA_FORMAT_FILE } from "../data-format.ts";
 import { type CloneDrain, createCloneMove } from "./clone-move.ts";
 import { CLONE_MOVE_FILE } from "./record.ts";
 
@@ -30,7 +31,7 @@ type State = typeof STATES[number] | "committed" | "resumed";
 
 /** Leaves this server's record in one state of a clone with another synthetic installation. */
 async function record(dataDir: string, state: State): Promise<void> {
-  rmSync(join(dataDir, CLONE_MOVE_FILE), { force: true });
+  for (const name of [CLONE_MOVE_FILE, DATA_FORMAT_FILE]) rmSync(join(dataDir, name), { force: true });
   if (otherDir) rmSync(otherDir, { recursive: true, force: true });
   otherDir = mkdtempSync(join(tmpdir(), "seira-clone-other-"));
   const here = createCloneMove({ dataDir, installation: readFileSync(join(dataDir, "environment-id"), "utf8").trim() });

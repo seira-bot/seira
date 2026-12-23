@@ -537,6 +537,54 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     expect(box.run(["--rollback", "--yes"]).stdout).toContain("There is no earlier update to go back from.");
   });
 
+  describe("after a clone to or from another server", () => {
+    const record = (box: ReturnType<typeof install>) => join(box.data, ".seira", "clone-move.json");
+
+    it("goes back when the clone's record is the same in the copy, and refuses when it changed since", () => {
+      for (const [before, after] of [["frozen", "frozen"], ["staged", "revoked"], [null, "frozen"]] as const) {
+        const box = install();
+        if (before) writeFileSync(record(box), before);
+        expect(box.run().status).toBe(0);
+        writeFileSync(record(box), after);
+        const left = tree(box.data), env = box.env();
+        const back = box.run(["--rollback", "--yes"]);
+        if (before === after) {
+          expect(back.status, back.stdout).toBe(0);
+          expect(box.state().containers.seira.image).toBe(OLD.id);
+          continue;
+        }
+        expect(back.status, back.stdout).toBe(4);
+        expect(back.said.at(-1)).toContain("would let both servers work");
+        expect(tree(box.data)).toEqual({ ...left, "started-by.txt": "0.1.150\n0.1.151\n0.1.151\n" });
+        expect(box.env()).toBe(env);
+        expect(box.state().containers.seira).toMatchObject({ image: NEW.id, status: "running" });
+        expect(box.copies()).toHaveLength(1);
+        expect([box.journal(), box.last()]).toEqual([false, true]);
+      }
+    });
+
+    it("refuses a record that is a link", () => {
+      const box = install();
+      writeFileSync(record(box), "frozen");
+      expect(box.run().status).toBe(0);
+      renameSync(record(box), `${record(box)}.real`);
+      symlinkSync("clone-move.json.real", record(box));
+      expect(box.run(["--rollback", "--yes"]).status).toBe(4);
+    });
+
+    it("keeps an unfinished update recorded when it can't go back", () => {
+      const box = install({ behaviour: "silent" }, { failRestore: true });
+      expect(box.run().status).toBe(2);
+      box.setState({ failRestore: false });
+      writeFileSync(record(box), "frozen");
+      const back = box.run(["--rollback", "--yes"]);
+      expect(back.status, back.stdout).toBe(2);
+      expect(readFileSync(record(box), "utf8")).toBe("frozen");
+      expect(box.state().containers.seira.image).toBe(NEW.id);
+      expect(box.journal()).toBe(true);
+    });
+  });
+
   it("treats an image of another repository as built on this machine", () => {
     const FOREIGN = "ghcr.io/otherapp/otherapp";
     const foreign = { ...OLD, refs: [`${FOREIGN}:latest`, `${FOREIGN}@${id("1")}`] };

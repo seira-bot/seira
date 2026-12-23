@@ -3,7 +3,7 @@
 // read refuses to start before it touches a file.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeFileAtomic } from "./atomic.ts";
+import { writeFileAtomic, writeFileDurably } from "./atomic.ts";
 
 /**
  * `writes`: the format this version leaves the data folder in. `reads`: the newest format it can read, which may be
@@ -14,12 +14,24 @@ export const DATA_FORMAT = { writes: 1, reads: 1 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
 
+/**
+ * The `format` in the marker while a clone holds this server (clone-move/record.ts): above anything a version reads, so a
+ * version that doesn't know the hold refuses the folder. `dataFormat` beside it says what the data is in.
+ */
+export const HELD_FORMAT = 1_000_000_000;
+
 export interface DataFormatMarker {
   /** The newest format a server has left this folder in. A folder without the file is format 1. */
   format: number;
   /** The version that wrote it. */
   writtenBy: string;
   writtenAt: string;
+  /** True while a clone holds this server. */
+  held: boolean;
+}
+
+function markerText({ format, writtenBy, writtenAt, held }: DataFormatMarker): string {
+  return `${JSON.stringify(held ? { format: HELD_FORMAT, dataFormat: format, writtenBy, writtenAt } : { format, writtenBy, writtenAt }, null, 2)}\n`;
 }
 
 /** `message` is whole sentences for the server's owner, and the only line the server prints before it exits. */
@@ -33,9 +45,11 @@ function markerIn(dataDir: string): DataFormatMarker | null | "unreadable" {
   if (!existsSync(file)) return null;
   try {
     // A byte-order mark is what some editors put in front of JSON; the format behind it is still readable.
-    const marker = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as Partial<DataFormatMarker> | null;
-    if (marker && typeof marker.format === "number" && Number.isInteger(marker.format) && marker.format >= 1) {
-      return { format: marker.format, writtenBy: typeof marker.writtenBy === "string" ? marker.writtenBy : "unknown", writtenAt: typeof marker.writtenAt === "string" ? marker.writtenAt : "" };
+    const marker = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as Partial<DataFormatMarker & { dataFormat: number }> | null;
+    const held = marker?.format === HELD_FORMAT;
+    const format = held ? marker.dataFormat : marker?.format;
+    if (marker && typeof format === "number" && Number.isInteger(format) && format >= 1) {
+      return { format, held, writtenBy: typeof marker.writtenBy === "string" ? marker.writtenBy : "unknown", writtenAt: typeof marker.writtenAt === "string" ? marker.writtenAt : "" };
     }
   } catch {
   }
@@ -87,12 +101,23 @@ export function stampDataFormat(
   if (marker && marker.format > format.reads) throw newerData(dataDir, version, marker);
   if (marker && marker.format >= format.writes) return;
   const file = join(dataDir, DATA_FORMAT_FILE);
-  const next: DataFormatMarker = { format: format.writes, writtenBy: version, writtenAt: new Date().toISOString() };
   try {
-    write(file, `${JSON.stringify(next, null, 2)}\n`);
+    write(file, markerText({ format: format.writes, writtenBy: version, writtenAt: new Date().toISOString(), held: marker?.held ?? false }));
   } catch (error) {
     console.warn(`[data-format] could not write ${file} (${error instanceof Error ? error.message : String(error)}); starting without it.`);
   }
+}
+
+export function dataFormatHeld(dataDir: string): boolean {
+  const marker = markerIn(dataDir);
+  return marker !== null && marker !== "unreadable" && marker.held;
+}
+
+/** Marks the folder as held by a clone, or no longer held. Throws when that isn't safely on disk. */
+export function holdDataFormat(dataDir: string, held: boolean, version: string): void {
+  const marker = readDataFormat(dataDir);
+  if ((marker?.held ?? false) === held) return;
+  writeFileDurably(join(dataDir, DATA_FORMAT_FILE), markerText({ format: marker?.format ?? DATA_FORMAT.writes, writtenBy: version, writtenAt: new Date().toISOString(), held }));
 }
 
 export interface ReleasedDataFormat {

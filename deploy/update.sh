@@ -430,6 +430,14 @@ drop_older_copies() {
     [ "$volume" = "$J_backup" ] || docker volume rm -f "$volume" >>"$LOG" 2>&1
   done
 }
+# Which of two servers may run after a clone is in clone-move.json. Going back to another state of it would let both run,
+# so the data goes back only with the record as it is now. 0: it may; 3: the record has changed; else it can't be told.
+clone_record_kept() { # backup data image
+  helper "$3" "$1:/from:ro" "$2:/to:ro" -- 'live=/to/.seira/clone-move.json copy=/from/.seira/clone-move.json
+[ -e "$live" ] || [ -L "$live" ] || exit 0
+for file in "$live" "$copy"; do [ -f "$file" ] && [ ! -L "$file" ] || exit 3; done
+cmp -s "$live" "$copy" || exit 3'
+}
 # Puts the copy back. The copy goes into a new folder in the data first and is checked there; only then are the data's
 # entries swapped for it, by renames on one filesystem. A restore that fails before the swap leaves the data as it was.
 put_back() { # backup data image
@@ -989,7 +997,7 @@ refresh_scripts() { # the release that runs
 # Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
 # stays until the data is back, so a rollback that could not finish is tried again, never forgotten.
 roll_back() { # why, exit code when the old version is back
-  local why=$1 code=$2 helper_image=$J_previous_id back=no
+  local why=$1 code=$2 helper_image=$J_previous_id back=no kept
   trap '' INT TERM
   phase rollback
   say "$why"
@@ -1007,8 +1015,17 @@ roll_back() { # why, exit code when the old version is back
     refresh_scripts "$J_previous_version"
     exit 2
   fi
+  clone_record_kept "$J_backup" "$J_data" "$helper_image" >>"$LOG" 2>&1
+  kept=$?
+  if [ "$kept" = 3 ]; then
+    compose up -d --no-build >>"$LOG" 2>&1
+    say "This server took part in a move to or from another server after that copy of its data was made. Going back would let both servers work, so the version and the data were left as they are and the server was started again. The $STORE volume $J_backup still holds the copy."
+    # After a finished update there is nothing to resume; an unfinished one stays recorded.
+    if [ -f "$LAST" ]; then rm -f "$JOURNAL"; exit 4; fi
+    exit 2
+  fi
   # The settings go back with the data, never before it: an old version is not started on data a newer one left.
-  if ! put_back "$J_backup" "$J_data" "$helper_image" >>"$LOG" 2>&1; then
+  if [ "$kept" != 0 ] || ! put_back "$J_backup" "$J_data" "$helper_image" >>"$LOG" 2>&1; then
     say "The data could not be put back from the $STORE volume $J_backup (see $LOG). Neither was changed: the data is as $(new_name) left it, and the volume still holds the copy. The server is stopped."
     say "Once the cause is fixed (often disk space), ./update.sh --rollback tries again. To run the server on the data as it is instead: $START_HINT (that starts $(new_name) again)."
     exit 2

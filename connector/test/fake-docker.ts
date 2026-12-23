@@ -281,6 +281,10 @@ export class FakeDocker implements Docker {
       for (const path of deleted) data.files.delete(path);
       return finish(0, deleted.map((path) => `/data/${path}`).join("\n"));
     }
+    if (command[0] === "sh" && line.includes("clone-move.json")) {
+      const [copy, live] = ["/from", "/to"].map((target) => mounted(target).volume.files.get(".seira/clone-move.json"));
+      return finish(live === undefined || live === copy ? 0 : 3);
+    }
     if (line === "du -sk /data") {
       const bytes = [...mounted("/data").volume.files.values()].reduce((sum, content) => sum + content.length, 0);
       return finish(0, `${Math.ceil(bytes / 1024)}\t/data\n`);

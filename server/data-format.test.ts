@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  checkDataFormat, DATA_FORMAT, DATA_FORMAT_FILE, DataFormatError, dataFormatStepProblem, readDataFormat, stampDataFormat, type ReleasedDataFormat,
+  checkDataFormat, DATA_FORMAT, DATA_FORMAT_FILE, DataFormatError, dataFormatHeld, dataFormatStepProblem, HELD_FORMAT, holdDataFormat, readDataFormat, stampDataFormat, type ReleasedDataFormat,
 } from "./data-format.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
@@ -67,6 +67,22 @@ describe("the data folder's format marker", () => {
     // The rollback the rule exists for: 0.1.152 reads format 2, and does not pretend the data is format 1 again.
     expect(() => stampDataFormat(dir, "0.1.152", { writes: 1, reads: 2 })).not.toThrow();
     expect(readDataFormat(dir)).toMatchObject({ format: 2, writtenBy: "0.1.153" });
+  });
+
+  it("stops a version that doesn't know a clone's hold, and keeps the data's own format for one that does", () => {
+    const dir = dataDir();
+    stampDataFormat(dir, "0.1.300", { writes: 2, reads: 2 });
+    holdDataFormat(dir, true, "0.1.301");
+    // What every version since the marker began reads: a whole number in `format`, higher than it knows.
+    expect(JSON.parse(readFileSync(join(dir, DATA_FORMAT_FILE), "utf8"))).toMatchObject({ format: HELD_FORMAT, writtenBy: "0.1.301" });
+    expect(readDataFormat(dir)).toMatchObject({ format: 2, held: true });
+    expect(() => checkDataFormat(dir, "0.1.301", 2)).not.toThrow();
+    expect(() => checkDataFormat(dir, "0.1.301", 1)).toThrow(DataFormatError);
+    stampDataFormat(dir, "0.1.302", { writes: 3, reads: 3 });
+    expect(readDataFormat(dir)).toMatchObject({ format: 3, held: true });
+    holdDataFormat(dir, false, "0.1.302");
+    expect(JSON.parse(readFileSync(join(dir, DATA_FORMAT_FILE), "utf8"))).toMatchObject({ format: 3, writtenBy: "0.1.302" });
+    expect(dataFormatHeld(dir)).toBe(false);
   });
 
   it("refuses data a newer version left in a format it cannot read, in plain words, and changes nothing", () => {

@@ -156,8 +156,12 @@ sessions into `engine-homes/`, the old data folder's rename). They stay as
 they are. The marker does not replace them; it adds the one thing they cannot
 do, which is to stop an older version at the door.
 
-**What the marker protects today: nothing yet.** Both numbers are 1 and no
-version writes format 2, so the marker has never stopped a server, and a
+While a clone to another server holds this one, the marker's `format` is
+`HELD_FORMAT`, far above any `reads`, and `dataFormat` keeps the real number. A
+version that doesn't know the hold then refuses the folder.
+
+**What the marker protects today: only that hold.** Both numbers are 1 and no
+version writes format 2, so the marker stops no other rollback, and a
 rollback of one release can still lose data without it noticing:
 
 - Many JSON stores accept only `"version": 1` and throw, or start empty, on

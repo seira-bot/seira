@@ -407,6 +407,15 @@ copy_data() { # file
   fi
   chmod 600 "$part" && mv -f "$part" "$1"
 }
+# Which of two servers may run after a clone is in clone-move.json. Going back to another state of it would let both run,
+# so the data goes back only with the record as it is now.
+clone_record_kept() { # file
+  local live="$DATA/clone-move.json" now
+  if as_user test ! -e "$live" && as_user test ! -L "$live"; then return 0; fi
+  as_user test -f "$live" && as_user test ! -L "$live" || return 1
+  now=$(as_user timeout 30 cat -- "$live" 2>/dev/null) && [ -n "$now" ] || return 1
+  [ "$now" = "$(gzip -dc "$1" 2>/dev/null | tar -xOf - ./clone-move.json 2>/dev/null)" ]
+}
 # Puts the data back from `file`: what the newer version wrote is moved aside first, then removed once the copy is back.
 restore_data() { # file
   aside="$DATA/.seira-update-replaced"
@@ -524,9 +533,16 @@ update_to() { # by
 # Puts the version set aside and the data from `copy` back: 1 when that version is healthy again, else 2.
 roll_back() { # version copy
   parent=$(dirname "$PKG")
+  earlier=$(cat "$JOURNAL" 2>/dev/null)
   journal step=rolling-back "from=$1" "copy=$2"
   if ! stop_server; then
     say "The server did not stop, so nothing was put back. The data from before is in $2. Run sudo $RUNNER --rollback when the server is stopped."
+    return 2
+  fi
+  if ! clone_record_kept "$2"; then
+    if [ -n "$earlier" ]; then journal "$earlier"; else rm -f "$JOURNAL"; fi
+    start_server
+    say "This server took part in a move to or from another server after that copy of its data was made. Going back would let both servers work, so the version and the data were left as they are. The copy is in $2."
     return 2
   fi
   if ! as_user test -d "$parent/.seira-previous"; then
