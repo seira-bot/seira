@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import { json, readBody } from "../harness/http.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
-import { createTraceRecorder } from "./recorder.ts";
+import { createTraceRecorder, tracedFields } from "./recorder.ts";
 import { daysBetween, flushSpans, readSpans } from "./spans.ts";
 
 const T0 = Date.UTC(2026, 9, 22, 9, 0, 0);
@@ -40,6 +40,14 @@ function deferred() {
 }
 
 describe("trace recorder", () => {
+  it("leaves the trace of a chat's own turn to that turn's row, whatever else is counted for the chat", () => {
+    const recorder = createTraceRecorder({ dataDir: dataDir() });
+    recorder.observe(started("chat", "own", 0));
+    recorder.observe(completed("chat", "own", 1_000));
+    expect(tracedFields(recorder, { threadId: "chat", turnId: "task" })).toEqual({});
+    expect(tracedFields(recorder, { threadId: "chat" })).toMatchObject({ turnId: "own", outcome: { status: "ok" } });
+  });
+
   it("times each AI step and tool from the engine's own events and hands the turn to its usage row", async () => {
     const dir = dataDir();
     const recorder = createTraceRecorder({ dataDir: dir });

@@ -1,5 +1,4 @@
 // What subagent groups use: who and what it is counted for, and the limits that are asked before each task.
-import { personKey } from "../person-key.ts";
 import { PublicError } from "../public-error.ts";
 import type { Store } from "../store.ts";
 import type { TaskSpending } from "../subagent-groups/spending.ts";
@@ -12,8 +11,10 @@ export interface GroupSpendingDeps {
   assertWithinBudget(): void;
   /** Why a reached usage cap keeps this bot's work from starting while a person waits for it, or null. */
   capRefusal(botId: string, threadId: string): string | null;
-  /** Everyone known by an address or a device. */
-  people(): ReadonlyArray<{ id?: string; email?: string; label?: string }>;
+  /** Everyone known by an address or a device, under the key that an approval of theirs is stored with. */
+  people(): ReadonlyArray<{ key: string; email?: string; label?: string; lastSeenAt?: number }>;
+  /** The one key that all devices of a personal Cloud's owner share. */
+  ownerKey: string | null;
   driverKind(instanceId: string): string | undefined;
   book(row: Omit<UsageRow, "at" | "costSource">, tokensReported: boolean): void;
   log?(line: string): void;
@@ -33,7 +34,10 @@ export function createGroupSpending({ log = (line) => console.error("subagent gr
 
   function payer(approvedBy: string): UsageTrigger {
     if (approvedBy === LOCAL_APPROVER) return { kind: "owner" };
-    const known = deps.people().find(({ id = "", email }) => personKey({ id, ...(email ? { email } : {}) }) === approvedBy);
+    // Devices of one person share a key: the one with an address names them best, then the one in use.
+    const [known] = deps.people().filter(({ key }) => key === approvedBy)
+      .sort((one, other) => Number(Boolean(other.email)) - Number(Boolean(one.email)) || (other.lastSeenAt ?? 0) - (one.lastSeenAt ?? 0));
+    if (!known && approvedBy === deps.ownerKey) return { kind: "owner" };
     return { kind: "user", ...(known?.email ? { email: known.email } : {}), ...(known?.label ? { label: known.label } : {}) };
   }
 

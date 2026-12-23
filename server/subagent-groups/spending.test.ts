@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { ProviderAdapter, RuntimeEvent, RuntimeEventListener } from "../contracts.ts";
+import { claudeCallUsage } from "../drivers/claude-billing.ts";
 import { countTurns, type CountedTurn } from "./spending.ts";
 
 function counted(play: (say: (event: Partial<RuntimeEvent> & { type: RuntimeEvent["type"] }) => void, abort: () => void) => void, close = true) {
@@ -29,6 +30,21 @@ it("adds up the calls of a stopped turn, each by its last report", () => {
     abort();
     say({ type: "turn.completed", ok: false, stopReason: "interrupted", cost: null });
   })).toEqual([{ status: "interrupted", tokens: { input: 300, output: 37, cachedInput: 40 }, costUsd: null }]);
+});
+
+it("counts what Claude wrote to its cache in a stopped turn, though its report leaves that out of the input", () => {
+  const session = {};
+  const stream = (id: string, usage: Record<string, number>, output: number) => {
+    claudeCallUsage(session, { type: "message_start", message: { id, usage } });
+    return claudeCallUsage(session, { type: "message_delta", usage: { output_tokens: output } })!;
+  };
+  expect(counted((say, abort) => {
+    say(stream("one", { input_tokens: 3, cache_creation_input_tokens: 20_000, cache_read_input_tokens: 0, output_tokens: 1 }, 50));
+    say(stream("two", { input_tokens: 5, cache_creation_input_tokens: 400, cache_read_input_tokens: 20_000, output_tokens: 1 }, 70));
+    say(stream("three", { input_tokens: 0, cache_creation_input_tokens: 900, cache_read_input_tokens: 0, output_tokens: 0 }, 0));
+    abort();
+    say({ type: "turn.completed", ok: false, stopReason: "interrupted", cost: null });
+  })).toEqual([{ status: "interrupted", tokens: { input: 20_003 + 20_405 + 900, output: 120, cachedInput: 20_000 }, costUsd: null }]);
 });
 
 it("takes the last running total, and no report of the window alone", () => {

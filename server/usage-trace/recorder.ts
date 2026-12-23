@@ -126,6 +126,11 @@ function difference(now: TraceTokens, before: TraceTokens): TraceTokens | null {
 
 export type TraceRecorder = ReturnType<typeof createTraceRecorder>;
 
+/** What a row takes from the turn that just ended on its thread. A row that names its turn already ran elsewhere and is only
+ * counted for this thread, whose own turn may still wait for its row. */
+export const tracedFields = (recorder: Pick<TraceRecorder, "settle">, row: { threadId: string; turnId?: string }) =>
+  row.turnId === undefined ? recorder.settle(row.threadId) : {};
+
 export function createTraceRecorder(options: { dataDir: string; now?: () => number }) {
   const now = options.now ?? Date.now;
   const live = new Map<string, Turn>();

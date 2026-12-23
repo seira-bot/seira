@@ -12,8 +12,8 @@ export function runningGroups(dataDir: () => string) {
     const db = new DatabaseSync(join(dataDir(), "runtime.db"));
     try { db.exec("PRAGMA busy_timeout = 5000"); return use(groupStore(db, (run) => run())); } finally { db.close(); }
   }
-  function running(chat: SubagentGroup["chat"], approvedBy: string): string {
-    const plan: PlannedTask = { id: "a", title: "Task a", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [] };
+  function running(chat: SubagentGroup["chat"], approvedBy: string, more: Partial<PlannedTask> = {}): string {
+    const plan: PlannedTask = { id: "a", title: "Task a", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [], ...more };
     const limits = { group: 1, taskMs: 3_600_000, groupMs: 3_600_000 }, now = Date.now(), id = randomUUID();
     groups((store) => store.insert({ version: 1, id, chat, phase: "running", limits, digest: planDigest([plan], limits), createdAt: now, approvedAt: now, approvedBy, deadlineAt: now + limits.groupMs, tasks: [{ plan, status: "queued", starts: 0 }] }));
     return id;

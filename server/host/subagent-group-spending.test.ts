@@ -11,6 +11,7 @@ import { openRuntimeStore, type RuntimeStore } from "../runtime/store.ts";
 import { assertWithinBudget } from "../spend.ts";
 import { Store } from "../store.ts";
 import type { PlannedTask, SubagentEngine } from "../subagent-groups/plan.ts";
+import type { CountedTurn } from "../subagent-groups/spending.ts";
 import { LOCAL_APPROVER } from "../subagent-groups/store.ts";
 import { createGroupWorkspaces } from "../subagent-groups/workspaces.ts";
 import { noteUsage, resetUsageTotalsForTests, type UsageCapsConfig } from "../usage-caps.ts";
@@ -81,7 +82,7 @@ function boot(over: Partial<GroupSpendingDeps> = {}) {
     notice: { route: (notification) => notification, announce: () => {} },
     spending: createGroupSpending({
       store, assertWithinBudget: () => {}, capRefusal: (botId) => gate.refusal(botId, true, "en"), driverKind: () => "claudeAgent", log: () => {},
-      people: () => [{ id: "s1", label: "Phone" }, { id: "s2", email: "Ada@acme.test", label: "Laptop" }],
+      ownerKey: null, people: () => [{ key: personKey(ada.session), email: "Ada@acme.test", label: "Laptop" }],
       book(row, tokensReported) {
         const booked: UsageRow = { ...row, ...(tokensReported || row.costUsd !== null ? ledgerCost(row, null) : { costUsd: null }), at: new Date().toISOString() };
         noteUsage(DATA_DIR, booked, appendUsage(DATA_DIR, booked));
@@ -102,7 +103,7 @@ function boot(over: Partial<GroupSpendingDeps> = {}) {
   const said = () => store.messagesFor(at.threadId).filter((message) => message.kind === "text" && message.from).map((message) => message.text ?? "");
   return { store, host, at, approve, over: isOver, said, usage: () => store.taskByThread(at.botId, at.threadId)?.usage };
 }
-const ada = { kind: "session", scopes: [], session: { id: "s2", email: "ada@acme.test" } } as unknown as RequestAuth;
+const ada = { kind: "session", scopes: [], session: { id: "s2", email: "ada@acme.test" } } as unknown as RequestAuth & { kind: "session" };
 const local: RequestAuth = { kind: "loopback", scopes: [] };
 async function rows(): Promise<UsageRow[]> {
   await flushUsageLedger(DATA_DIR);
@@ -168,13 +169,38 @@ it.each<[string, Partial<GroupSpendingDeps>, string]>([
   expect(await rows()).toEqual([]);
 });
 
+/** What one turn of a task that this person approved is booked as. */
+function booked(approvedBy: string, more: Partial<GroupSpendingDeps>, turn: Partial<CountedTurn> = {}) {
+  const calls: Array<Parameters<GroupSpendingDeps["book"]>> = [];
+  const spending = createGroupSpending({ store: { bot: () => null, addTaskUsage: () => null } as unknown as GroupSpendingDeps["store"], assertWithinBudget: () => {}, capRefusal: () => null, ownerKey: null,
+    people: () => [], driverKind: () => undefined, book: (...call) => { calls.push(call); }, log: () => {}, ...more });
+  const start = spending.start({ chat: { botId: "b", threadId: "t" }, approvedBy, task: task("a") });
+  if (start.ok) start.count({ turnId: "t", startedAt: 0, endedAt: 1, status: "ok", tokens: { input: 1, output: 1 }, costUsd: 1, ...turn });
+  return calls;
+}
+
 it("names a device without an address by its label, and somebody unknown as a person, never as the owner", () => {
-  const triggers: unknown[] = [];
-  const spending = createGroupSpending({ store: { bot: () => null, addTaskUsage: () => null } as unknown as GroupSpendingDeps["store"], assertWithinBudget: () => {}, capRefusal: () => null,
-    people: () => [{ id: "s1", label: "Phone" }], driverKind: () => undefined, book: (row) => { triggers.push(row.trigger); } });
-  for (const approvedBy of [personKey({ id: "s1" }), "p_gone"]) {
-    const start = spending.start({ chat: { botId: "b", threadId: "t" }, approvedBy, task: task("a") });
-    if (start.ok) start.count({ turnId: "t", startedAt: 0, endedAt: 1, status: "ok", tokens: null, costUsd: 1 });
-  }
-  expect(triggers).toEqual([{ kind: "user", label: "Phone" }, { kind: "user" }]);
+  const people = () => [{ key: "p_phone", label: "Phone" }];
+  expect(booked("p_phone", { people })[0]![0].trigger).toEqual({ kind: "user", label: "Phone" });
+  expect(booked("p_gone", { people, ownerKey: "p_owner" })[0]![0].trigger).toEqual({ kind: "user" });
+});
+
+it("names the owner of a personal Cloud, whose devices share one key, as a turn from the device in use does", () => {
+  const ownerKey = "p_owner", old = { key: ownerKey, label: "Old phone", lastSeenAt: 9 }, laptop = { key: ownerKey, email: "ada@acme.test", label: "Laptop", lastSeenAt: 1 }, tablet = { ...laptop, label: "Tablet", lastSeenAt: 5 };
+  const trigger = (...people: ReturnType<GroupSpendingDeps["people"]>) => booked(ownerKey, { ownerKey, people: () => [{ key: "p_guest", email: "bo@acme.test", lastSeenAt: 99 }, ...people] })[0]![0].trigger;
+  expect(trigger(old, laptop, tablet)).toEqual({ kind: "user", email: "ada@acme.test", label: "Tablet" });
+  expect(trigger(old)).toEqual({ kind: "user", label: "Old phone" });
+  expect(trigger()).toEqual({ kind: "owner" });
+});
+
+it("marks a turn whose engine reported nothing as one without a known price", () => {
+  expect(booked("p_a", {}, { tokens: null, costUsd: null })).toEqual([[expect.objectContaining({ input: 0, output: 0, costUsd: null, usageStatus: "unavailable" }), false]]);
+  expect(booked("p_a", {})[0]![1]).toBe(true);
+});
+
+it("keeps the result of a task whose usage could not be stored", async () => {
+  plays.a = done(0.1);
+  const { approve, over, said } = boot({ book: () => { throw new Error("disk full"); } });
+  await over(approve(ada, task("a")));
+  expect(said()[0]).toContain("Found it.");
 });

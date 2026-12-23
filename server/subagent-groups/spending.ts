@@ -46,7 +46,9 @@ export function countTurns(adapter: ProviderAdapter, threadId: string, signal: A
   function hear(event: RuntimeEvent): void {
     if (event.threadId !== threadId) return;
     if (event.type === "thread.token-usage.updated") {
-      const { input, output, cachedInput, itemId } = event;
+      const { output, cachedInput, itemId } = event;
+      // Claude leaves what a call wrote to the cache out of its input, and in the size of its prompt.
+      const input = itemId ? Math.max(event.input, event.contextTokens ?? 0) : event.input;
       // Some engines report only how full the model's window is.
       if (input <= 0 && output <= 0) return;
       const said: Tokens = { input, output, ...(cachedInput !== undefined ? { cachedInput } : {}) };

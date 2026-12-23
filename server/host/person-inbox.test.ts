@@ -203,10 +203,21 @@ describe("asks routed to a person", () => {
     expect(f.team.inbox.home(key(BEN.email)) && f.lines(f.inboxOf(BEN).threadId)).toEqual([]);
   });
 
+  it("sends a result only to the person it names when they have no inbox", () => {
+    const f = fixture();
+    f.bots.splice(0, f.bots.length, ...f.bots.filter((bot) => bot.id === "reporter"));
+    expect(f.team.inbox.home(key(CLEO.email))).toBeNull();
+    const result: Notification = { kind: "done", botId: "reporter", botName: "Reporter", threadId: "rep-main", title: "Reporter finished", body: "2 of 2 tasks are done." };
+    expect(f.team.route(result, { routine: true, person: key(CLEO.email) })).toEqual({ ...result, forPerson: key(CLEO.email) });
+    expect(f.notified).toEqual([]);
+  });
+
   it("does nothing off a team", () => {
     const f = fixture({ team: false });
     const one = ask("reporter", "Reporter", "rep-main");
     expect(f.team.route(one)).toBe(one);
+    const result: Notification = { ...one, kind: "done" };
+    expect(f.team.route(result, { routine: true, person: "p_owner" })).toBe(result);
   });
 });
 
