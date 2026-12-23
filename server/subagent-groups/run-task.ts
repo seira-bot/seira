@@ -20,8 +20,9 @@ const INTERRUPT_AGAIN_MS = 500;
 
 export interface TaskRunnerOptions {
   registry: { get(instanceId: string): ProviderInstance | null };
-  /** The providers as they are now, and what the person allows the group's chat now. Null when the chat or its bot is gone, or the bot is paused. */
-  current(chat: TaskRun["chat"]): Promise<{ engines: readonly SubagentEngine[]; authority: GroupAuthority } | null>;
+  /** The providers as they are now, and what the person who approved the group allows now. Null when the chat or its bot is
+   * gone, the bot is paused, or that person may no longer use the chat. */
+  current(chat: TaskRun["chat"], approvedBy: string): Promise<{ engines: readonly SubagentEngine[]; authority: GroupAuthority } | null>;
   /** The folder the group's chat works in. */
   folder(chat: TaskRun["chat"]): string;
   workspaces: Pick<GroupWorkspaces, "freeze" | "openReader" | "openEmpty" | "openWriter" | "holds" | "collect" | "discard">;
@@ -42,6 +43,7 @@ const NOT_STARTED: Record<StartProblem["reason"], string> = {
   variant_unsupported: "its AI provider does not offer the model variant",
   access_unsupported: "its AI provider cannot be kept to the files that the task may use",
   level_unsupported: "its AI provider does not offer the approval level",
+  writes_not_allowed: "tasks in this chat may not change files",
   level_not_allowed: "the approval level is no longer allowed in this chat",
 };
 
@@ -137,11 +139,11 @@ export function createTaskRunner({ registry, current, folder, workspaces, log = 
   }
 
   async function turn(run: TaskRun, workspace: OpenWorkspace): Promise<TaskRunResult> {
-    const { groupId, chat, task, signal } = run;
+    const { groupId, chat, approvedBy, task, signal } = run;
     const { cwd, folders } = workspace, writes = task.access === "write";
     // Asked last, right before the turn: opening the folder can take minutes.
-    const now = await current(chat);
-    if (!now) return refused("Not started: its chat is gone, or its bot is paused.");
+    const now = await current(chat, approvedBy);
+    if (!now) return refused("Not started: its chat is gone, its bot is paused, or the person who approved it may no longer use the chat.");
     const problem = startProblem(task, now.engines, now.authority);
     if (problem) return refused(`Not started: ${NOT_STARTED[problem.reason]}.${problem.detail ? ` ${problem.detail}` : ""}`);
     const adapter = registry.get(task.selection.instanceId)?.adapter;

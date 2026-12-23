@@ -137,6 +137,49 @@ it("a routine run that is cancelled ends the groups in its own chat that the per
   expect(outcome(later)).not.toBe("stopped");
 }, hostTimeout(90_000));
 
+it("a model that Priya takes back ends her group, and only her own action does", async () => {
+  const hers = group(PRIYA), adas = group(ADA);
+  const save = (models: unknown[]) => team.as(priya, "PUT", "/api/subagent-groups/models", { models });
+  const saved = await save([{ instanceId: "claude" }]);
+  expect([saved.status, saved.body]).toEqual([200, { models: [{ instanceId: "claude" }] }]);
+  expect((await team.as(tom, "PUT", "/api/subagent-groups/models", { models: [] })).body).toEqual({ models: [] });
+  expect(outcome(hers)).not.toBe("stopped");
+  expect((await save([])).status).toBe(200);
+  expect((await team.as(priya, "GET", "/api/subagent-groups/models")).body).toEqual({ models: [] });
+  // The server may have looked at it, and refused its model, before.
+  expect(["stopped", "refused"]).toContain(outcome(hers));
+  expect(outcome(adas)).not.toBe("stopped");
+}, hostTimeout(60_000));
+
+it("the cancel of a routine run that is over ends no group", async () => {
+  const routine = await team.as(ada, "POST", "/api/routines", { name: "Short check", prompt: "Check.", botId, resultsThreadId: null, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
+  const ran = await team.as(ada, "POST", `/api/routines/${routine.body.routine.id}/run`);
+  expect(ran.status, JSON.stringify(ran.body)).toBe(201);
+  const run = async () => ((await team.as(ada, "GET", "/api/routines")).body.runs as Array<{ id: string; threadId?: string; status: string }>).find((one) => one.id === ran.body.run.id);
+  await expect.poll(async () => (await run())?.status, { timeout: hostTimeout(60_000), interval: 100 }).toBe("completed");
+  const adas = group(ADA, (await run())!.threadId!);
+  await team.as(ada, "POST", `/api/routine-runs/${ran.body.run.id}/cancel`);
+  expect(outcome(adas)).not.toBe("stopped");
+}, hostTimeout(90_000));
+
+it("the groups of someone whose access to the bot is lowered to viewing end", async () => {
+  const his = group(TOM), adas = group(ADA);
+  const share = async (access: object) => { const saved = await team.as(ada, "PUT", `/api/bots/${botId}/access`, access); expect(saved.status, JSON.stringify(saved.body)).toBe(200); };
+  await share({ everyone: "view", people: { "priya@acme.test": "chat" } });
+  await expect.poll(() => outcome(his), { timeout: hostTimeout(20_000), interval: 100 }).toBe("stopped");
+  expect(outcome(adas)).not.toBe("stopped");
+  await share({ everyone: "chat", people: {} });
+}, hostTimeout(60_000));
+
+it("the roster check asks about an approver who has no session, and ends the groups of one who is not listed", async () => {
+  const uma = (await team.pair({ email: "uma@acme.test", role: "member" })).token!;
+  expect((await team.as(uma, "POST", "/api/auth/logout")).status).toBeLessThan(300);
+  const hers = group(keyOf("uma"));
+  team.unlist("uma@acme.test");
+  expect((await team.pair({ email: "max@acme.test", role: "member" })).token).toBeTruthy();
+  await expect.poll(() => outcome(hers), { timeout: hostTimeout(40_000), interval: 250 }).toBe("stopped");
+}, hostTimeout(90_000));
+
 it("the roster check ends the groups of someone whom the Admin no longer lists", async () => {
   const hers = group(PRIYA), adas = group(ADA);
   team.unlist("priya@acme.test");

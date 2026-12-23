@@ -45,9 +45,9 @@ export interface TeamRosterOptions {
   /** The Admin answered that this address is not in the team: the directory records that they left, and what the person
    * made here stops working. */
   notInTeam?: (email: string) => void;
-  /** The addresses of the people whose Bot API keys still work. The check asks about them too, in a request of its own,
-   * whether or not they have a session, so a role change or a removal reaches their keys. */
-  keyMakers?: () => readonly string[];
+  /** The addresses of the people whose Bot API keys still work or whose subagent groups run. The check asks about them
+   * too, in a request of its own, whether or not they have a session, so a role change or a removal reaches those. */
+  alsoAsk?: () => readonly string[];
   fetchImpl?: typeof fetch;
   log?: (line: string) => void;
   now?: () => number;
@@ -71,18 +71,18 @@ export function startTeamRoster(options: TeamRosterOptions): TeamRoster {
   const fetcher = options.fetchImpl ?? globalThis.fetch;
   const setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
   const clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
-  let timer: Timer | null = null, soonTimer: Timer | null = null, stopped = false, running: Promise<void> | null = null, again = false, makerTurn = 0;
+  let timer: Timer | null = null, soonTimer: Timer | null = null, stopped = false, running: Promise<void> | null = null, again = false, othersTurn = 0;
   let lastStart = -Infinity;
   /** Addresses the Admin said are not in the team whose removal is not written yet: each check asks about them again, and
    * the Admin's answer then decides, so a person it adds back keeps their new sessions. */
   const unwritten = new Set<string>();
 
-  /** The key makers to ask about this time, besides `asked`: all of them, or the next TEAM_ROSTER_MAX in turn. */
-  const makersToAsk = (asked: readonly string[]): string[] => {
-    const rest = [...new Set((options.keyMakers?.() ?? []).map((email) => email.trim().toLowerCase()))].filter((email) => email && !asked.includes(email));
+  /** The people without a recent session to ask about this time, besides `asked`: all of them, or the next TEAM_ROSTER_MAX in turn. */
+  const othersToAsk = (asked: readonly string[]): string[] => {
+    const rest = [...new Set((options.alsoAsk?.() ?? []).map((email) => email.trim().toLowerCase()))].filter((email) => email && !asked.includes(email));
     if (rest.length <= TEAM_ROSTER_MAX) return rest;
-    const start = makerTurn % rest.length;
-    makerTurn = start + TEAM_ROSTER_MAX;
+    const start = othersTurn % rest.length;
+    othersTurn = start + TEAM_ROSTER_MAX;
     return [...rest.slice(start), ...rest.slice(0, start)].slice(0, TEAM_ROSTER_MAX);
   };
 
@@ -95,8 +95,8 @@ export function startTeamRoster(options: TeamRosterOptions): TeamRoster {
     if (recent.length) await askAbout(recent);
     const retry = [...unwritten].filter((email) => !recent.includes(email)).slice(0, TEAM_ROSTER_MAX);
     if (retry.length) await askAbout(retry);
-    const makers = listOf(() => makersToAsk([...recent, ...retry]));
-    if (makers.length) await askAbout(makers);
+    const others = listOf(() => othersToAsk([...recent, ...retry]));
+    if (others.length) await askAbout(others);
   };
 
   const askAbout = async (emails: string[]): Promise<void> => {
@@ -179,11 +179,11 @@ export function startTeamRoster(options: TeamRosterOptions): TeamRoster {
 let cloudTeam: TeamRoster | null = null;
 
 /** A Team Cloud only: a My Cloud is one person's, and its sessions are its owner's. */
-export function startCloudTeamRoster(input: { cloudHome: CloudHomeConfig | null } & Pick<TeamRosterOptions, "sessions" | "vouched" | "notInTeam" | "keyMakers">): void {
+export function startCloudTeamRoster(input: { cloudHome: CloudHomeConfig | null } & Pick<TeamRosterOptions, "sessions" | "vouched" | "notInTeam" | "alsoAsk">): void {
   const { cloudHome } = input;
   if (!cloudHome?.team || cloudTeam) return;
   cloudTeam = startTeamRoster({ machineId: cloudHome.machineId, adminOrigin: cloudHome.adminOrigin, secret: cloudHome.bootstrapSecret, sessions: input.sessions,
-    ...(input.vouched ? { vouched: input.vouched } : {}), ...(input.notInTeam ? { notInTeam: input.notInTeam } : {}), ...(input.keyMakers ? { keyMakers: input.keyMakers } : {}),
+    ...(input.vouched ? { vouched: input.vouched } : {}), ...(input.notInTeam ? { notInTeam: input.notInTeam } : {}), ...(input.alsoAsk ? { alsoAsk: input.alsoAsk } : {}),
     log: (line) => console.log(`team cloud: ${line}`) });
 }
 

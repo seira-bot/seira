@@ -16,7 +16,7 @@ const deepseek = engine("deepseek", "deepseekAgent", ["ds-chat"], {
 const endpoint = engine("endpoint", "openai-compat", ["llama"], { access: "custom", guestTurns: "confined", snapshot: { state: "available", authenticated: false } });
 const engines = [claude, codex, deepseek, endpoint];
 
-const everything: GroupAuthority = { models: engines.map(({ instanceId }) => ({ instanceId })), approvalMode: "full" };
+const everything: GroupAuthority = { models: engines.map(({ instanceId }) => ({ instanceId })), approvalMode: "full", mayWrite: true };
 const task = (id: string, models: unknown[], more: Record<string, unknown> = {}) => ({ id, title: id, instructions: "Do it.", job: "research", models, ...more });
 const writer = (id: string, models: unknown[], more: Record<string, unknown> = {}) => task(id, models, { job: "write", writes: [id], ...more });
 const plan = (tasks: unknown[], authority: Partial<GroupAuthority> = {}, list: SubagentEngine[] = engines) => planGroup({ tasks }, list, { ...everything, ...authority });
@@ -170,4 +170,12 @@ describe("a task that starts long after its approval", () => {
     expect(startProblem(api!, engines, everything)).toBeNull();
     expect(startProblem(api!, engines, { ...everything, approvalMode: "ask" })).toEqual({ reason: "level_not_allowed" });
   });
+});
+
+it("plans and starts no task that changes files where the chat may not", () => {
+  const raw = [writer("w", [{ provider: "codex", model: "gpt" }], { approvalMode: "full" })];
+  const made = plan(raw);
+  if (!made.ok) throw new Error("no plan");
+  expect(plan(raw, { mayWrite: false })).toEqual({ ok: false, problems: [{ code: "writes_not_allowed", taskId: "w" }] });
+  expect(startProblem(made.tasks[0]!, engines, { ...everything, mayWrite: false })).toEqual({ reason: "writes_not_allowed" });
 });
