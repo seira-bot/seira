@@ -60,7 +60,7 @@ import { ConnectedInstallLine } from "./ConnectedInstallLine";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval"; import { PanelNeedsYou } from "./panel/PanelNeedsYou";
 import { CallButton } from "./CallView";
 import { GroupCallButton } from "./GroupCallView";
-import { ApprovalChip, AttachButton, ComposerPlusMenu, GoalToggle, TeachTaskButton, WhiteboardButton } from "./ComposerPlusMenu";
+import { ApprovalChip, AttachButton, ComposerPlusMenu, DocumentButton, GoalToggle, TeachTaskButton, WhiteboardButton } from "./ComposerPlusMenu";
 import { PhonePlus } from "./PhonePlus";
 import { useThreadApproval } from "./thread-approval";
 import { useTallPill } from "./composer-wrap";
@@ -543,6 +543,7 @@ export function Composer({
       <FormatToolbarButton controls={formatId} />
       {advanced && canLearn && <TeachTaskButton onClick={teachTask} />}
       {advanced && !group?.dm && threadId && <WhiteboardButton threadId={threadId} />}
+      {advanced && !group?.dm && threadId && <DocumentButton threadId={threadId} />}
       {/* Simple mode shows a mode's chip only while it is on, so a choice made in the + menu or the bot panel stays in view. */}
       {goal && (advanced || goal.on) && <GoalToggle {...goal} compact={simpleDock} />}
       {modelPicker}

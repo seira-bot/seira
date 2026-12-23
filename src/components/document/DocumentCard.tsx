@@ -14,8 +14,8 @@ export function documentCountsLine(card: Pick<DocumentCardData, "added" | "chang
   return parts.length > 0 ? parts.join(", ") : t("document.card.new");
 }
 
-/** A bot's change to a document, as a line in the chat: its title, what changed, and Open. A room has no pane to open it in. */
-export function DocumentCard({ threadId, message, room }: { threadId?: string; message: Message; room?: boolean }) {
+/** A bot's change to a document, as a line in the chat: its title, what changed, and Open. */
+export function DocumentCard({ threadId, message }: { threadId?: string; message: Message }) {
   const card = message.documentCard;
   if (!card) return null;
   return (
@@ -26,7 +26,7 @@ export function DocumentCard({ threadId, message, room }: { threadId?: string; m
           <div className="truncate text-[14px] font-semibold text-ink"><bdi dir="auto">{card.title}</bdi></div>
           <div className="text-[13px] leading-[18px] text-ink-secondary">{documentCountsLine(card)}</div>
         </div>
-        {threadId && !room && (
+        {threadId && (
           <button type="button" className="ui-button ui-button-sm shrink-0" onClick={() => openDocument(threadId, card.documentId)}>
             <PanelRight size={16} aria-hidden />{t("document.card.open")}
           </button>

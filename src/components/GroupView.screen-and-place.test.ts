@@ -91,6 +91,13 @@ describe("GroupView: computer/browser session visibility", () => {
   });
 });
 
+describe("GroupView: the page pane", () => {
+  it("gives a room the slot a chat opens documents and whiteboards in, sized above its composer", () => {
+    const markup = render([bot()], group());
+    expect(markup).toMatch(/<div data-page-pane-slot="true" class="contents" style="--page-pane-bottom:\d+px"><\/div>/);
+  });
+});
+
 describe("GroupView: the transcript", () => {
   it("holds every row's positioned parts inside it, as ChatView does, so nothing in it can make the window scroll", () => {
     const markup = render([bot()], group());
