@@ -11,7 +11,3 @@ it("a page takes its hold on the copies before it reads the session, and ends th
   expect(show).toBeGreaterThan(session);
   expect(main).toMatch(/session\.kind === "unauthenticated"\) \{\n\s+await Promise\.all\(\[pageLanguage, endSavedCopies\(\)\]\)/);
 });
-
-it("Sign out ends the copies before it asks the server", () => {
-  expect(read("../components/settings/pages/AccountPages.tsx")).toMatch(/endSavedCopies\(\)\.then\(\(\) => api\("\/api\/auth\/logout"/);
-});

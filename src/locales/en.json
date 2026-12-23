@@ -9019,7 +9019,7 @@
   "app.loading.startServer": "Start it with",
   "savedCopy.syncing": "Syncing…",
   "savedCopy.whenConnected": "Available when connected",
-  "savedCopy.savedAt": "Saved at {time}",
+  "savedCopy.savedAt": "Saved {time}",
   "savedCopy.messages": "Saved messages",
   "savedCopy.failed": "Failed",
   "history.loading": "Loading…",

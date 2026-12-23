@@ -28,10 +28,13 @@ export function keepSavedCopy(source: Pick<StoreSource, "getState" | "subscribe"
     if (timer) clearTimeout(timer);
     timer = null;
     const state = source.getState(), owner = savedCopyOwner();
-    if (!dirty || !owner || !state.hydrated || !servedForOwner(state.servedFor, owner) || !openChatLoaded(state)) return;
+    if (!dirty || !owner || !state.hydrated || !servedForOwner(state.servedFor, owner)) return;
+    const loaded = openChatLoaded(state);
+    if (!loaded && !(last && lostSince(last, state))) return;
     dirty = false;
     lastAt = Date.now();
-    last = buildSavedCopy(state, owner, savedCopyOpenedAt(), lastAt);
+    const copy = buildSavedCopy(state, owner, savedCopyOpenedAt(), lastAt);
+    last = loaded ? copy : { ...copy, chat: null };
     void writeSavedCopy(last);
   };
 

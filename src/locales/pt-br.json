@@ -8515,7 +8515,7 @@
   "app.loading.startServer": "Para iniciar, use",
   "savedCopy.syncing": "Sincronizando…",
   "savedCopy.whenConnected": "Disponível quando conectado",
-  "savedCopy.savedAt": "Salvo às {time}",
+  "savedCopy.savedAt": "Salvo em {time}",
   "savedCopy.messages": "Mensagens salvas",
   "savedCopy.failed": "Falhou",
   "history.loading": "Carregando…",

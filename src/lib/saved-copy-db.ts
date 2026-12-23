@@ -1,3 +1,4 @@
+import { randomUuid } from "./random-uuid";
 import { LOCAL_PERSON, readSavedCopy, savedCopyKey, type SavedCopy, type SavedOwner } from "./saved-copy";
 
 export const SAVED_COPY_DB = "seira-saved-copy";
@@ -39,7 +40,7 @@ function open(factory: IDBFactory, onLost: () => void = () => {}): Promise<IDBDa
 
 /** Await this before the session is read. The other way round, a sign-out between the two would hand its new epoch to a
  * page that still counts as signed in, and that page could save again. `onLost`: the copies went from outside this page. */
-export async function holdSavedCopies(factory: IDBFactory, onLost: () => void = () => {}, newEpoch: () => string = () => crypto.randomUUID()): Promise<SavedCopyHold> {
+export async function holdSavedCopies(factory: IDBFactory, onLost: () => void = () => {}, newEpoch: () => string = randomUuid): Promise<SavedCopyHold> {
   const db = await open(factory, onLost);
   let mine = "";
   const begin = db.transaction(META, "readwrite"), kept = begin.objectStore(META).get(EPOCH);
@@ -91,7 +92,7 @@ export async function holdSavedCopies(factory: IDBFactory, onLost: () => void = 
 }
 
 /** Deletes every saved copy this address holds. */
-export async function wipeSavedCopies(factory: IDBFactory, newEpoch: () => string = () => crypto.randomUUID()): Promise<void> {
+export async function wipeSavedCopies(factory: IDBFactory, newEpoch: () => string = randomUuid): Promise<void> {
   try {
     const db = await open(factory);
     try {

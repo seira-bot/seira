@@ -64,8 +64,8 @@ export const servedForOwner = (servedFor: ServedFor | undefined, owner: SavedOwn
 /** Text only: a picture leaves its description, embedded data goes, and what is unmistakably a secret is masked. */
 export function savedText(text: string): string {
   return redactSecretsInText(text)
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/!\[/g, "[")
     .replace(/data:[a-z0-9.+/-]*(?:;[a-z0-9=.-]+)*;base64,[A-Za-z0-9+/=]*/gi, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/!+\[/g, "[")
     .slice(0, SAVED_TEXT_MAX);
 }
 

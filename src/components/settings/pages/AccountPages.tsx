@@ -1,4 +1,3 @@
-import { endSavedCopies } from "@/lib/saved-copy-page";
 import { ArrowUpRight } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { CLOUD_PLAN_URL } from "@/lib/app-links";
@@ -66,7 +65,7 @@ export function AccountPage() {
             </SettingRow>
           )}
         </SettingsRows>
-        {signingOut && <SignOutConfirm browser here={place.name} onConfirm={() => endSavedCopies().then(() => api("/api/auth/logout", { method: "POST" })).finally(() => location.reload())} onClose={() => setSigningOut(false)} />}
+        {signingOut && <SignOutConfirm browser here={place.name} onConfirm={() => api("/api/auth/logout", { method: "POST" }).finally(() => location.reload())} onClose={() => setSigningOut(false)} />}
       </SettingsGroup>
     )}
     {ctx.organization ? (

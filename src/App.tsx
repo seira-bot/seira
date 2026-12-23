@@ -114,6 +114,7 @@ import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { useThreadLocation } from "@/hooks/use-thread-location"; import { usePanelStepFocus } from "@/hooks/use-panel-step-focus";
 import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 import { LastThreadRecorder } from "@/state/last-thread-recorder";
+import { SidebarAccountRow } from "@/components/SidebarFooter";
 import { SavedCopyKeeper } from "@/state/saved-copy-keeper";
 import { SavedServerView } from "@/components/SavedServerView";
 import { useSavedCopy } from "@/lib/saved-copy-page";
@@ -438,7 +439,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <PanelThreadsSlot owner={panelOwner} threadId={panelOwner.threadId} paneOpen={panelPaneOpen}>{panelActivityOpen ? <PanelActivityPane recent={inboxRecent} /> : <ThreadListPane key={`thread-list:${panelOwner.id}`} owner={panelOwner} />}</PanelThreadsSlot>
       ))}
       {saved ? (
-        <SavedServerView copy={saved} notice={state.notice} />
+        <SavedServerView copy={saved} notice={state.notice} account={<SidebarAccountRow />} />
       ) : pane === "threads" && threadOwner ? (
         <ThreadListPane key={`thread-list:${threadOwner.id}`} owner={threadOwner} onBack={threadHistory.back} onOpen={threadHistory.openChat} />
       ) : pane === "owners" ? null : state.activeView === "team-map" ? (

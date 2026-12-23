@@ -1061,8 +1061,9 @@ holds attachments, pictures, files or settings, and text that is clearly an API
 key or a password is masked. The app keeps the copies of at most five servers
 on this device, each for one server and one sign-in. **Sign out** and **Remove
 from list** delete the copy. When a server ends your session while the app is
-closed, the copy goes the next time you open that server. A browser keeps no
-copy.
+closed, the copy goes the next time you open that server. If you lost access to
+a bot or a room since your last visit, its name and your saved messages from it
+still show until the live list arrives. A browser keeps no copy.
 
 **Let your server use this computer.** When the desktop pairs with a code for
 everything (the server's owner), it asks once: **Let <server> use this

@@ -90,6 +90,7 @@ describe("a repeat open", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     const { host, text } = (await openPage(A)).painted();
     expect(host.querySelector("[data-saved-syncing]")?.textContent).toBe("Syncing…");
+    expect(host.querySelector("[data-saved-at]")?.textContent).toMatch(/^Saved [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}/);
     expect(host.querySelector("textarea")?.disabled).toBe(true);
     expect(host.querySelector("textarea")?.placeholder).toBe("Available when connected");
     expect(host.querySelectorAll("button:not(:disabled), input:not(:disabled), a[href]")).toHaveLength(0);
@@ -139,6 +140,24 @@ describe("what may be saved", () => {
     page.live(bot("A", []), servedBy(A));
     await settle();
     expect(copies()[0]?.chat?.messages).toEqual([]);
+  });
+
+  it("saves the rows alone when the open bot is deleted and the next chat has not loaded, and that chat once it has", async () => {
+    const page = await openPage(A);
+    const next = { ...bot("B", [line("newest", "Newest line")]), hasMore: true };
+    page.set({ hydrated: true, bots: [bot("A"), next], selectedId: "bot-A", servedFor: servedBy(A) });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(copies()[0]?.chat?.ownerId).toBe("bot-A");
+    page.set({ bots: [next], selectedId: "bot-B" });
+    window.dispatchEvent(new Event("pagehide"));
+    await settle();
+    expect(JSON.stringify(copies())).not.toContain("of A");
+    expect(copies()[0]?.sections[0]?.bots.map((row) => row.id)).toEqual(["bot-B"]);
+    expect(copies()[0]?.chat).toBeNull();
+    page.set({ bots: [bot("B", [line("older", "Older line"), line("newest", "Newest line")])] });
+    window.dispatchEvent(new Event("pagehide"));
+    await settle();
+    expect(copies()[0]?.chat?.messages.map((message) => message.id)).toEqual(["older", "newest"]);
   });
 
   it("does nothing in a browser", async () => {

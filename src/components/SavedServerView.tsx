@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef, type MouseEvent } from "react";
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import { ArrowUp, RefreshCw } from "lucide-react";
 import type { SavedBotRow, SavedCopy, SavedMessage, SavedRoomRow, SavedRowStatus } from "@/lib/saved-copy";
 import type { AppState } from "@/state/store";
 import { cn } from "@/lib/cn";
-import { formatTime } from "@/lib/format-time";
+import { formatDateTime, formatTime } from "@/lib/clock-time";
 import { t } from "@/lib/i18n";
 import { loadSidebarWidth } from "@/lib/sidebar-preferences";
+import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { BotAvatar } from "./Avatar";
 import { SIMPLE_USER_BUBBLE } from "./chat-bubble";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -35,16 +36,19 @@ function Row({ row, open }: { row: SavedBotRow | SavedRoomRow; open: boolean }) 
   );
 }
 
-function SavedList({ copy }: { copy: SavedCopy }) {
+function SavedList({ copy, account }: { copy: SavedCopy; account: ReactNode }) {
   return (
     <aside data-saved-sidebar aria-label={t("sidebar.section.bots")} style={{ width: loadSidebarWidth() ?? 320 }}
-      className="flex h-full max-w-[40%] shrink-0 flex-col overflow-y-auto border-e-[0.5px] border-edge bg-panel px-2 pb-3 pt-[52px] max-md:hidden">
-      {copy.sections.map((section, index) => (
-        <section key={section.name ?? `main-${index}`} className="mb-3">
-          <h2 dir="auto" className="truncate px-2 pb-1 text-[12px] font-medium leading-4 text-ink-tertiary">{section.name ?? t(section.bots.length ? "sidebar.section.bots" : "sidebar.section.channels")}</h2>
-          <ul>{[...section.bots, ...section.rooms].map((row) => <Row key={row.id} row={row} open={row.id === copy.chat?.ownerId} />)}</ul>
-        </section>
-      ))}
+      className="flex h-full max-w-[40%] shrink-0 flex-col border-e-[0.5px] border-edge bg-panel pt-[52px] max-md:hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {copy.sections.map((section, index) => (
+          <section key={section.name ?? `main-${index}`} className="mb-3">
+            <h2 dir="auto" className="truncate px-2 pb-1 text-[12px] font-medium leading-4 text-ink-tertiary">{section.name ?? t(section.bots.length ? "sidebar.section.bots" : "sidebar.section.channels")}</h2>
+            <ul>{[...section.bots, ...section.rooms].map((row) => <Row key={row.id} row={row} open={row.id === copy.chat?.ownerId} />)}</ul>
+          </section>
+        ))}
+      </div>
+      {account && <div className="mx-3 shrink-0 border-t-[0.5px] border-edge pb-2 pt-1.5">{account}</div>}
     </aside>
   );
 }
@@ -68,8 +72,9 @@ function Line({ message, chatName }: { message: SavedMessage; chatName: string }
 }
 
 /** The server's saved copy, to read while the live data loads. It takes only the copy and never the store, so nothing
- * saved can reach a live list, and nothing here can act on the server. */
-export function SavedServerView({ copy, notice }: { copy: SavedCopy; notice: AppState["notice"] }) {
+ * saved can reach a live list, and nothing saved here can act on the server. `account` is the app's own You and Settings. */
+export function SavedServerView({ copy, notice, account }: { copy: SavedCopy; notice: AppState["notice"]; account?: ReactNode }) {
+  const narrow = useMediaQuery(PHONE_LAYOUT);
   const log = useRef<HTMLDivElement>(null);
   const chat = copy.chat;
   useLayoutEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [chat]);
@@ -82,15 +87,16 @@ export function SavedServerView({ copy, notice }: { copy: SavedCopy; notice: App
   const row = copy.sections.flatMap((section) => [...section.bots, ...section.rooms]).find((entry) => entry.id === chat?.ownerId);
   return (
     <>
-      <SavedList copy={copy} />
+      <SavedList copy={copy} account={narrow ? null : account} />
       <main data-saved-copy className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
         <WindowDragStrip />
         <header className="flex h-[52px] shrink-0 items-center gap-2 px-4">
           {row?.kind === "bot" && <BotAvatar bot={{ name: row.name, color: row.color, mascotBody: row.body }} size={24} />}
           <h1 dir="auto" className="min-w-0 truncate text-[13px] font-medium text-ink">{chat?.name}</h1>
-          <span role="status" data-saved-syncing title={t("savedCopy.savedAt", { time: formatTime(copy.savedAt) })} className="ui-chip shrink-0 border border-hairline text-ink-secondary">
+          <span role="status" data-saved-syncing className="ui-chip shrink-0 border border-hairline text-ink-secondary">
             <RefreshCw size={14} aria-hidden="true" className="shrink-0" />{t("savedCopy.syncing")}
           </span>
+          <span data-saved-at className="min-w-0 truncate text-[12px] text-ink-tertiary">{t("savedCopy.savedAt", { time: formatDateTime(copy.savedAt) })}</span>
         </header>
         <ChatNotice notice={notice} />
         <div ref={log} tabIndex={0} aria-label={t("savedCopy.messages")} role="region" onClickCapture={waits} className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
@@ -104,6 +110,7 @@ export function SavedServerView({ copy, notice }: { copy: SavedCopy; notice: App
             </div>
           </div>
         </div>
+        {narrow && account && <div className="shrink-0 border-t-[0.5px] border-edge px-3 pb-2 pt-1.5">{account}</div>}
       </main>
     </>
   );
