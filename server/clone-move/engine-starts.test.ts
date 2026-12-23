@@ -6,7 +6,7 @@ import { withStartGate } from "./engine-starts.ts";
 function engine() {
   const ran: string[] = [];
   const listeners = new Set<(event: RuntimeEvent) => void>();
-  const running = { count: 0, held: false, stuck: false, ended: 0, go: () => {} };
+  const running = { count: 0, held: false, stuck: false, ended: 0, go: () => {}, closing: Promise.resolve() };
   let voiceEvent: (event: EngineLiveVoiceEvent) => void = () => {};
   const instance = withStartGate({
     adapter: {
@@ -14,7 +14,7 @@ function engine() {
       onEvent: (listener: (event: RuntimeEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
       cacheKeepWarm: { ping: async () => { ran.push("ping"); return { ok: false, reason: "x" }; }, hold: () => true, compact: async () => { ran.push("compact"); return { ok: false, reason: "x" }; } },
     },
-    dispose: async () => { if (running.stuck) throw new Error("still open"); listeners.clear(); },
+    dispose: async () => { if (running.stuck) throw new Error("still open"); await running.closing; listeners.clear(); },
     generateText: async (prompt: string) => { ran.push(`text ${prompt}`); return prompt; },
     generateMemoryText: async (prompt: string) => { ran.push(`memory ${prompt}`); return prompt; },
     reviewPermission: async () => { ran.push("review"); return "ok"; },
@@ -25,8 +25,8 @@ function engine() {
     let open = true;
     return () => { if (open) { open = false; running.count -= 1; running.ended += 1; } };
   });
-  const completed = async (threadId: string) => {
-    for (const listener of listeners) listener({ type: "turn.completed", threadId, turnId: "u", ok: true } as RuntimeEvent);
+  const completed = async (threadId: string, turnId = "u") => {
+    for (const listener of listeners) listener({ type: "turn.completed", threadId, turnId, ok: true } as RuntimeEvent);
     await Promise.resolve();
   };
   const turn = (threadId: string, text = "hi") => instance.adapter.sendTurn({ threadId, text } as never);
@@ -85,6 +85,43 @@ describe("the check at an engine's start", () => {
     running.go();
     await starting;
     expect(running.count, "its engine may run now, and nothing reports its end").toBe(1);
+  });
+
+  it("keeps counting a turn that starts while its engine is still closing", async () => {
+    const { instance, running, turn } = engine();
+    await turn("t1");
+    const starting = turn("t2", "waits");
+    let closed = () => {};
+    running.closing = new Promise<void>((go) => { closed = go; });
+    const disposing = instance.dispose();
+    running.go();
+    await starting;
+    closed();
+    await disposing;
+    expect(running.count).toBe(1);
+  });
+
+  it("keeps counting a new turn that waits while the stopped one before it ends", async () => {
+    const { running, completed, turn } = engine();
+    await turn("t");
+    const next = turn("t", "waits");
+    expect(running.count).toBe(2);
+    await completed("t", "stopped");
+    expect(running.count).toBe(1);
+    running.go();
+    await next;
+    expect(running.count).toBe(1);
+    await completed("t");
+    expect(running.count).toBe(0);
+  });
+
+  it("ends the count of a turn that completes before its start returns", async () => {
+    const { running, completed, turn } = engine();
+    const quick = turn("t", "waits");
+    await completed("t");
+    running.go();
+    await quick;
+    expect(running.count).toBe(0);
   });
 
   it("counts a one-off call until it answers, and a voice call until it closes", async () => {

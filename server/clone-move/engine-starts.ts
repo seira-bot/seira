@@ -6,18 +6,28 @@ type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<str
  * admitted earlier and waited (for memory, a sign-in, a tool) is refused here when this copy may no longer run. */
 export function withStartGate(instance: ProviderInstance, enter: () => () => void): ProviderInstance {
   const adapter = instance.adapter;
-  const turns = new Map<string, Set<() => void>>();
-  const started = new WeakSet<() => void>();
+  /** `began`: the engine's start returned. `endedEarly`: turns that completed on the thread while it had not. */
+  type Turn = { end: () => void; began: boolean; endedEarly: Set<string | undefined> };
+  const turns = new Map<string, Set<Turn>>();
+  const drop = (threadId: string, turn: Turn) => {
+    const open = turns.get(threadId);
+    if (open?.delete(turn) && !open.size) turns.delete(threadId);
+    turn.end();
+  };
   const during = async <T>(work: () => Promise<T>): Promise<T> => {
     const end = enter();
     try { return await work(); } finally { end(); }
   };
   adapter.onEvent((event) => {
     if (event.type !== "turn.completed") return;
-    const ending = turns.get(event.threadId);
-    turns.delete(event.threadId);
+    const ending: Turn[] = [];
+    for (const turn of turns.get(event.threadId) ?? []) {
+      if (turn.began) ending.push(turn);
+      // A new turn may wait for the stopped one before it to close, so this end can belong to either.
+      else turn.endedEarly.add(event.turnId);
+    }
     // Listeners after this one may start follow-up work; it is counted before this turn's count ends.
-    if (ending) queueMicrotask(() => { for (const end of ending) end(); });
+    if (ending.length) queueMicrotask(() => { for (const turn of ending) drop(event.threadId, turn); });
   });
   const warm = adapter.cacheKeepWarm;
   const gated: ProviderAdapter = {
@@ -27,12 +37,15 @@ export function withStartGate(instance: ProviderInstance, enter: () => () => voi
     sendTurn(input) {
       let end: () => void;
       try { end = enter(); } catch (error) { return Promise.reject(error); }
-      const open = turns.get(input.threadId) ?? new Set();
-      turns.set(input.threadId, open.add(end));
-      const cancel = () => { open.delete(end); end(); };
+      const turn: Turn = { end, began: false, endedEarly: new Set() };
+      const cancel = () => drop(input.threadId, turn);
+      turns.set(input.threadId, (turns.get(input.threadId) ?? new Set()).add(turn));
       try {
         const sent = adapter.sendTurn(input);
-        void sent.then(() => { started.add(end); }, cancel);
+        void sent.then(({ turnId }) => {
+          turn.began = true;
+          if (turn.endedEarly.has(turnId)) cancel();
+        }, cancel);
         return sent;
       } catch (error) {
         cancel();
@@ -57,14 +70,12 @@ export function withStartGate(instance: ProviderInstance, enter: () => () => voi
   };
   open.adapter = gated;
   const dispose = instance.dispose.bind(instance);
-  // A driver may drop its listeners before a turn it cuts off reports its end. A turn that is still starting stays
-  // counted, because a driver may launch its engine after it was disposed; so does every turn when disposing fails.
+  // A driver may drop its listeners before a turn it cuts off reports its end. A turn whose start had not returned when
+  // disposing began stays counted, because a driver may launch its engine after that; so does every turn when disposing fails.
   open.dispose = async () => {
+    const cut = [...turns].flatMap(([threadId, open]) => [...open].filter((turn) => turn.began).map((turn) => ({ threadId, turn })));
     await dispose();
-    for (const [threadId, open] of turns) {
-      for (const end of open) if (started.has(end)) { open.delete(end); end(); }
-      if (!open.size) turns.delete(threadId);
-    }
+    for (const { threadId, turn } of cut) drop(threadId, turn);
   };
   for (const name of ["generateText", "generateMemoryText"] as const) {
     const call = instance[name]?.bind(instance);
