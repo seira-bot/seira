@@ -22,9 +22,9 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
-async function serve(store: Store, hidden: string): Promise<string> {
+async function serve(store: Store, hidden: string, auth = { kind: "loopback", scopes: ["admin"] } as RequestAuth): Promise<string> {
   const deps = {
-    store, viewerFor: () => ({}),
+    store, environmentId: "server-one", viewerFor: () => ({}),
     visibleTo: () => ({ everything: true, bot: (id: string) => id !== hidden, group: () => true, thread: () => true, sections: () => [] }),
     workspaceAccess: () => null, desktopMutationToken: () => undefined, companionMutationToken: () => undefined, cliOwnerToken: () => undefined,
     groupUsageReader: { refresh: () => {} },
@@ -38,7 +38,6 @@ async function serve(store: Store, hidden: string): Promise<string> {
   const routes = [createThreadRoutes(deps)];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const auth = { kind: "loopback", scopes: ["admin"] } as RequestAuth;
     const handled = await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody });
     if (!handled) json(res, 404, { from: "inline routes" });
   });
@@ -68,6 +67,14 @@ describe("GET /api/bots/:id", () => {
     expect(await get(`/api/bots/${hidden.id}`)).toEqual({ status: 404, body: { error: NO_SUCH_BOT } });
     expect(await get("/api/bots/no-such-bot")).toEqual({ status: 404, body: { error: NO_SUCH_BOT } });
     expect((await get(`/api/bots/${scout.id}?messages=-1`)).status).toBe(400);
+  });
+
+  it("the list names its server and the session it was made for, so a client can file a copy under both", async () => {
+    const store = new Store(() => sonnet);
+    const servedFor = async (auth?: RequestAuth) => (await (await fetch(`${await serve(store, "", auth)}/api/bots?messages=1`)).json() as { servedFor: unknown }).servedFor;
+    expect(await servedFor()).toEqual({ environmentId: "server-one", sessionId: null });
+    const session = { kind: "session", scopes: ["client"], session: { id: "session-one", scopes: ["client"] } } as unknown as RequestAuth;
+    expect(await servedFor(session)).toEqual({ environmentId: "server-one", sessionId: "session-one" });
   });
 
   it("is a read a client session may make, like the list", () => {

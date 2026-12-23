@@ -99,6 +99,9 @@ export interface BotsResponse<Message = WireMessage> {
   computerControl: Record<string, WireComputerControl>;
   /** What this place's page does when the person's other place asks: `newBot`, it makes a new bot. */
   together?: { newBot: true };
+  /** Whose answer this is: the server's environment id and the signed-in session, null for the server's own computer.
+   * A client that keeps a copy files it under these, never under the address it asked. */
+  servedFor?: { environmentId: string; sessionId: string | null };
 }
 
 /** One match in GET /api/search, in a bot's conversation (`botId`) or a room's (`groupId`). */
