@@ -667,6 +667,8 @@ async fn a_file_is_downloaded_into_a_file_that_exists() {
         (410, Bytes::new(), "not_found"),
         (500, Bytes::new(), "failed"),
         (200, changed.into(), "failed"),
+        // More bytes than the sender said, and than the limit.
+        (200, vec![7; (17 << 20) + 10].into(), "too_large"),
     ] {
         fs::write(&path, b"").unwrap();
         serve(status, &bytes);

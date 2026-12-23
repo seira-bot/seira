@@ -77,13 +77,17 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
   let free = MAX_DOWNLOADS;
   let closed = false;
 
-  function remove(path: string): void {
+  function attempt(deletion: () => void): boolean {
     try {
-      rmSync(path, { force: true });
+      deletion();
+      return true;
     } catch {
       log("a file could not be deleted");
+      return false;
     }
   }
+
+  const remove = (path: string) => attempt(() => rmSync(path, { force: true }));
 
   /** `keep` is in use now, so it stays also when it alone is above the limit. */
   function trim(keep?: string): void {
@@ -94,8 +98,7 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
       for (const file of files.sort((a, b) => a.usedAt - b.usedAt)) {
         if (total < lowBytes) return;
         if (file.sha256 === keep) continue;
-        rmSync(join(mediaDir, file.sha256), { force: true });
-        total -= file.size;
+        if (remove(join(mediaDir, file.sha256))) total -= file.size;
       }
     } catch {
       log("the folder could not be trimmed");
@@ -186,8 +189,8 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
     return { ok: true, path: join(mediaDir, sha256), mime: media.mime, name: media.name };
   }
 
-  deleteUnfinishedDownloads(mediaDir);
-  deleteMediaFiles(mediaDir, listMediaFiles(mediaDir).flatMap(({ sha256 }) => (store.usesMedia(sha256) ? [] : [sha256])));
+  attempt(() => deleteUnfinishedDownloads(mediaDir));
+  attempt(() => deleteMediaFiles(mediaDir, listMediaFiles(mediaDir).flatMap(({ sha256 }) => (store.usesMedia(sha256) ? [] : [sha256]))));
   trim();
 
   return {

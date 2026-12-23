@@ -235,6 +235,7 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS wa_message_chat_at ON wa_message (number_id, chat_jid, at);
   CREATE INDEX IF NOT EXISTS wa_message_expires ON wa_message (expires_at) WHERE expires_at IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS wa_message_media ON wa_message (media_sha256) WHERE media_sha256 IS NOT NULL;
   CREATE TABLE IF NOT EXISTS wa_reaction (
     number_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,

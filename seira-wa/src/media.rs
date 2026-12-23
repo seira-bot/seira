@@ -171,7 +171,7 @@ fn place<'a>(number: &'a [&'a str; 1]) -> Place<'a> {
 }
 
 /// Downloads a file into `path`, which must exist. So the server decides who can read the file, and a server
-/// that deleted it gets nothing back. After an error the file is there but empty.
+/// that deleted it gets nothing back. After an error or a cancellation the file can hold anything.
 pub async fn save(client: &Client, file: &RemoteFile, path: PathBuf) -> Result<(), BackendError> {
     if file.size > MAX_DOWNLOAD_BYTES {
         return Err(BackendError::TooLarge);

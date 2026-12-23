@@ -328,7 +328,9 @@ async fn a_file_is_read_as_it_comes() {
 
     let (status, end) = read(&trusted, get("/large-file")).await.unwrap();
     assert_eq!(status, 200);
-    assert!(end.is_err());
+    // The error of the library stays out, because it can hold the address.
+    let hidden = io::Error::from(io::ErrorKind::Other).to_string();
+    assert_eq!(end, Err(hidden));
 
     let refused = Err("the request failed".to_owned());
     assert_eq!(read(&system(), get("/file")).await, refused);

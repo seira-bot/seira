@@ -322,6 +322,17 @@ describe("the file of a message", () => {
     }
   });
 
+  it("is looked up through an index, because each cached file is looked up at a start", () => {
+    const { dir } = open();
+    const raw = new DatabaseSync(join(dir, "chats.db"), { readOnly: true });
+    try {
+      const plan = raw.prepare("EXPLAIN QUERY PLAN SELECT 1 FROM wa_message WHERE media_sha256 = ? LIMIT 1").all(rice);
+      expect(JSON.stringify(plan)).toContain("wa_message_media");
+    } finally {
+      raw.close();
+    }
+  });
+
   it("is hidden when the message expired, is deleted, or is in Keep private", () => {
     let time = 1_000;
     let isPrivate = false;

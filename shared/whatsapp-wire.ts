@@ -177,7 +177,7 @@ const historyRequest = z.strictObject({
 /**
  * Download the file of a message into `path`. `ref` is the handle that came with the message, for the same number.
  * The server makes the empty file first, and the child never creates one. `result` comes when all bytes are in the
- * file; after an error the file is empty. The errors are `too_large` above `WA_MAX_DOWNLOAD_BYTES` and `not_found`
+ * file. After an error the file can hold anything, and the server deletes it. The errors are `too_large` above `WA_MAX_DOWNLOAD_BYTES` and `not_found`
  * when WhatsApp no longer has the file or the child cannot open the handle any more.
  */
 const download = z.strictObject({

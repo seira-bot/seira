@@ -8,9 +8,23 @@ const DOWNLOAD = /^[0-9a-f]{32}\.part$/;
 /**
  * Deletes cached media files. A file in `wa/media/` is named by the SHA-256 of its bytes, so a name that is not 64
  * lowercase hex characters is ignored and a name can never point outside the folder.
+ *
+ * Windows does not delete a file that another program has open. Then this deletes the others and throws at the end.
  */
 export function deleteMediaFiles(mediaDir: string, hashes: readonly string[]): void {
-  for (const sha256 of hashes) if (SHA256.test(sha256)) rmSync(join(mediaDir, sha256), { force: true });
+  deleteAll(mediaDir, hashes.filter((sha256) => SHA256.test(sha256)));
+}
+
+function deleteAll(mediaDir: string, names: readonly string[]): void {
+  const errors: unknown[] = [];
+  for (const name of names) {
+    try {
+      rmSync(join(mediaDir, name), { force: true });
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length > 0) throw errors[0];
 }
 
 export type MediaFile = { sha256: string; size: number; usedAt: number };
@@ -26,9 +40,9 @@ export function listMediaFiles(mediaDir: string): MediaFile[] {
   return files;
 }
 
-/** Deletes the files of downloads that never ended. */
+/** Deletes the files of downloads that never ended. Throws at the end when one of them stays. */
 export function deleteUnfinishedDownloads(mediaDir: string): void {
-  for (const name of readdirSync(mediaDir)) if (DOWNLOAD.test(name)) rmSync(join(mediaDir, name), { force: true });
+  deleteAll(mediaDir, readdirSync(mediaDir).filter((name) => DOWNLOAD.test(name)));
 }
 
 export type FileCheck = "ok" | "missing" | "too_large" | "wrong_hash";

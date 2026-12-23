@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
 import { type ChatStore, type MessageKey, openChatStore } from "./chat-store.ts";
 import type { WhatsAppRequest, WhatsAppRequestResult } from "./driver.ts";
-import { type MediaCache, type MediaCacheOptions, openMediaCache } from "./media-cache.ts";
+import { MEDIA_CACHE_HIGH_BYTES, MEDIA_CACHE_LOW_BYTES, type MediaCache, type MediaCacheOptions, openMediaCache } from "./media-cache.ts";
+import { deleteMediaFiles } from "./media-files.ts";
 
 type Download = Extract<WhatsAppRequest, { type: "download" }>;
 
@@ -123,6 +124,28 @@ describe("a file is downloaded on demand", () => {
     expect(requests).toHaveLength(2);
   });
 
+  it("deletes a cached file whose bytes have changed, also when it cannot be downloaded again", async () => {
+    const { state, store, openCache, receive, files } = setup();
+    const key = receive("M1", "garden");
+    const cache = openCache();
+    writeFileSync(join(store.mediaDir, sha("garden")), "broken");
+    state.answer = () => refused("not_found");
+    await expect(cache.file(key)).resolves.toEqual({ ok: false, error: "not_found" });
+    expect(files()).toEqual([]);
+  });
+
+  it.runIf(posix)("does not give a link in the place of a cached file", async () => {
+    const { store, requests, openCache, receive } = setup();
+    const key = receive("M1", "garden");
+    const outside = join(store.mediaDir, "..", "outside");
+    writeFileSync(outside, "garden");
+    const path = join(store.mediaDir, sha("garden"));
+    symlinkSync(outside, path);
+    await expect(openCache().file(key)).resolves.toMatchObject({ ok: true });
+    expect(requests).toHaveLength(1);
+    expect(lstatSync(path).isFile()).toBe(true);
+  });
+
   it("does not follow a folder in the place of a file", async () => {
     const { store, openCache, receive } = setup();
     const key = receive("M1", "garden");
@@ -221,6 +244,28 @@ describe("a download that fails leaves nothing behind", () => {
   });
 });
 
+describe("a file that cannot be deleted", () => {
+  // A folder stands for a file that Windows does not delete.
+  it("does not stop the cache from opening, or from deleting the other files", async () => {
+    const { store, lines, openCache, receive, files } = setup();
+    const stuck = [`${"0".repeat(32)}.part`, "0".repeat(64)];
+    for (const name of stuck) mkdirSync(join(store.mediaDir, name));
+    for (const name of [`${"a".repeat(32)}.part`, "a".repeat(64)]) writeFileSync(join(store.mediaDir, name), "x");
+    const cache = openCache();
+    expect(files()).toEqual(stuck.toSorted());
+    expect(lines).toEqual(["a file could not be deleted"]);
+    await expect(cache.file(receive("M1", "garden"))).resolves.toMatchObject({ ok: true });
+  });
+
+  it("does not keep the other files of the same messages", () => {
+    const { store, files } = setup();
+    mkdirSync(join(store.mediaDir, "0".repeat(64)));
+    writeFileSync(join(store.mediaDir, "a".repeat(64)), "x");
+    expect(() => deleteMediaFiles(store.mediaDir, ["0".repeat(64), "a".repeat(64)])).toThrow();
+    expect(files()).toEqual(["0".repeat(64)]);
+  });
+});
+
 describe("requests that run together", () => {
   it("shares one download between two requests for the same file", async () => {
     const { requests, openCache, receive } = setup();
@@ -295,6 +340,19 @@ describe("a message that goes away during its download", () => {
     expect(rig.files()).toEqual([sha("garden")]);
   });
 
+  it("gives nothing to a second request whose own message goes away while it shares the download", async () => {
+    const rig = setup();
+    const { answer } = rig.state;
+    rig.state.answer = (request) => {
+      rig.erase("M2");
+      return answer(request);
+    };
+    const cache = rig.openCache();
+    const results = await Promise.all([cache.file(rig.receive("M1", "garden")), cache.file(rig.receive("M2", "garden"))]);
+    expect(results).toMatchObject([{ ok: true }, { ok: false, error: "not_found" }]);
+    expect(rig.requests).toHaveLength(1);
+  });
+
   it("starts no download for a message that went away while it waited for its turn", async () => {
     const rig = setup();
     const { answer } = rig.state;
@@ -316,6 +374,14 @@ describe("a message that goes away during its download", () => {
 });
 
 describe("the size of the cache (AC-42)", () => {
+  it("has a high limit of 2 GB, a low one of 1.5 GB, and 16 MB for each file", async () => {
+    expect([MEDIA_CACHE_HIGH_BYTES, MEDIA_CACHE_LOW_BYTES]).toEqual([2_147_483_648, 1_610_612_736]);
+    const { openCache, receive } = setup();
+    const cache = openCache();
+    await expect(cache.file(receive("M1", "a", {}, { size: 16_777_217 }))).resolves.toEqual({ ok: false, error: "too_large" });
+    await expect(cache.file(receive("M2", "b", {}, { size: 16_777_216 }))).resolves.toMatchObject({ ok: true });
+  });
+
   it("deletes the least recently used files when the folder is above the high limit, until it is below the low one", async () => {
     const { state, openCache, receive, files } = setup({ highBytes: 40, lowBytes: 30 });
     const cache = openCache();
