@@ -91,6 +91,10 @@ impl Envelope<'_> {
             return None;
         }
         let Body { kind, text, .. } = body(edited.content)?;
+        // The new text is unknown, and an edit without one would erase the old text.
+        if matches!(kind, Kind::Unsupported) {
+            return None;
+        }
         let mut result = self.of(id)?;
         result.kind = kind;
         result.text = text;

@@ -441,7 +441,7 @@ fn a_view_once_message_is_only_a_notice_in_every_wrapper() {
             // An edit never brings the content back.
             let edit = json!(from_ann(change_of("OLD1", wrap(once.clone()))));
             assert!(!edit.to_string().contains("SECRET"), "{outer}");
-            assert!(edit.is_null() || CLOSED.contains(&outer), "{outer}");
+            assert!(edit.is_null(), "{outer}");
         }
     }
     for (name, wrap) in wrappers() {
