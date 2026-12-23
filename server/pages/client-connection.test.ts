@@ -11,7 +11,7 @@ const GRANT_URL = `${FAKE_ESTATES}${ESTATE_GRANT_PATH}`;
 
 /** A hosted service behind a self-hosted server's connection: the grant route takes the connection's credential and,
  * like the real one, starts every new page open to its owner only. */
-function setup(options: { lend?: boolean; grantStatus?: number } = {}) {
+function setup(options: { lend?: boolean; grantStatus?: number; createAs?: string | null } = {}) {
   const service = fakePagesService({ access: ["invited", "link"] });
   const seen: Array<{ url: string; authorization: string | null }> = [];
   const lent = vi.fn();
@@ -30,7 +30,7 @@ function setup(options: { lend?: boolean; grantStatus?: number } = {}) {
     if (request.headers.get("authorization") !== `Bearer ${CREDENTIAL}`) return Response.json({ error: "ended" }, { status: 401 });
     const body = JSON.parse(await request.text()) as Record<string, unknown>;
     return service.fetch(FAKE_TOKEN_URL, { method: "POST", headers: { authorization: `Bearer ${FAKE_DESKTOP_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify(body.action === "create" ? { access: "invited", ...body } : body) });
+      body: JSON.stringify(body.action === "create" && options.createAs !== null ? { access: options.createAs ?? "invited", ...body } : body) });
   };
   return { service, seen, lent, connection, fetch };
 }
@@ -47,6 +47,18 @@ describe("publishing from a self-hosted server over its Estates connection", () 
     expect(seen.slice(1).every((call) => call.authorization !== `Bearer ${CREDENTIAL}`)).toBe(true);
     expect(service.pages.size).toBe(1);
     expect(beforeUpload).toHaveBeenCalledOnce();
+  });
+
+  it("uploads nothing when the service would make the new page open to anyone with the link", async () => {
+    for (const createAs of ["link", null]) {
+      const { service, seen, connection, fetch } = setup({ createAs });
+      const client = createPagesClient({ access: () => null, connection: () => connection, selfHosted: true, fetch });
+      const beforeUpload = vi.fn();
+      expect(await client.publish({ title: "Bake sale", files, beforeUpload })).toMatchObject({ ok: false, reason: "refused" });
+      expect(seen).toHaveLength(1);
+      expect(service.pages.size).toBe(0);
+      expect(beforeUpload).not.toHaveBeenCalled();
+    }
   });
 
   it("publishes nothing without a connection to use, or when the service ended it", async () => {

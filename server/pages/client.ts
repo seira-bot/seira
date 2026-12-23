@@ -42,6 +42,7 @@ const accessRefused = (access: EstateAccess | undefined) => access && access !==
 const ACCESS_UNCONFIRMED = "The page was uploaded, but who can open it couldn't be confirmed. Unpublish it to remove it.";
 /** A server with no desktop app to sign in through and no Cloud home (`seira serve`): no Settings sign-in can help. */
 export const SELF_HOSTED_MESSAGE = "This server publishes no pages yet. The person who runs it can turn that on: start it with `seira serve --tailscale --estates` or `seira serve --domain HOST --estates`.";
+const NOT_PRIVATE = "The Estates service didn't confirm that the new page opens only for its owner, so nothing was published.";
 const CONNECTION_ENDED = "This server's connection to Seira Estates has ended, so nothing was published. An admin can connect again in Settings → Overview → Estates.";
 const ELSEWHERE_MESSAGE = "This server can't take down a page at a Seira link, so the page may still open. Take it down where it was published: in the Seira app or the Cloud you moved from.";
 const TOKEN_TIMEOUT_MS = 15_000, UPLOAD_TIMEOUT_MS = 60_000;
@@ -129,6 +130,8 @@ export function createPagesClient(options: { access: () => PagesAccess | null; c
     }
     const granted = action === "delete" ? "link" : readEstateAccess(answer.access);
     if (!granted || (wanted && granted !== wanted)) return fail("refused", accessRefused(wanted));
+    // Security: a page a self-hosted server creates over its connection starts open to its owner only.
+    if (access.kind === "connection" && action === "create" && granted !== "invited") return fail("refused", NOT_PRIVATE);
     const limit = answer.limit as Minted["limit"];
     return { token: answer.token, pageId: answer.pageId, uploadUrl, pageUrl, access: granted, limits: answer.limits as Minted["limits"], ...(typeof answer.plan === "string" ? { plan: answer.plan } : {}),
       ...(limit && typeof limit.message === "string" ? { limit: { message: limit.message, upgrade: limit.upgrade === true } } : {}) };
