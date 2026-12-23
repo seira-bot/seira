@@ -41,6 +41,7 @@ settings() {
   SECCOMP=seccomp-seira-home.json
   APPARMOR_PROFILE=seira-home-narrow
   PROJECT=seira
+  DEFAULT_PORT=8799
   MIN_DOCKER=24
   MIN_CPUS=2
   MIN_MEMORY_MB=3500
@@ -103,6 +104,9 @@ settings() {
   UNDO_POLICY=no
 
   MODE=install
+  # The id of the app's attempt that asked for a computer with no Seira on it. NEW_MARK keeps it in the install's folder.
+  NEW_ONLY=""
+  NEW_MARK=.new-install
   DOMAIN=""
   TUNNEL=no
   ACCOUNT_EMAIL=""
@@ -220,6 +224,7 @@ usage() {
   say "  --claim TOKEN      older form of that command: the token is in the process list while this runs, so the Seira app no longer uses it"
   say "  --events           print one machine-readable ::seira line per check, step and question, for an app that runs this installer; its output holds a one-time sign-in link, so do not send it to a log"
   say "  --email ADDRESS    the first admin's email, so they can sign in with an emailed code (needs a mail server: SEIRA_SIGNIN_SMTP_URL in .env)"
+  say "  --new-only ID      install only where no Seira is yet; ID (32 of 0-9 and a-f) is kept in the install's folder, so the app that asked knows its own install"
   say "  --install-docker   install Docker with Docker's official script when it is missing, without asking"
   say "  --install-apparmor install AppArmor's tools with apt-get when the kernel has AppArmor but its tools are missing"
   say "  --allow-untested-os  go on on an operating system the installer is not tested on"
@@ -269,7 +274,7 @@ parse() {
       --no-sandbox) SANDBOX=no ;;
       --tunnel) TUNNEL=yes ;;
       --events) EVENTS=yes ;;
-      --domain | --email | --dir | --account-email | --claim)
+      --domain | --email | --dir | --account-email | --claim | --new-only)
         [ $# -ge 2 ] || fail "$1 needs a value. $(usage)"
         case "$1" in
           --claim)
@@ -278,6 +283,11 @@ parse() {
             ;;
           --domain) DOMAIN=$2 ;;
           --email) EMAIL=$2 ;;
+          --new-only)
+            case "$2" in *[!0-9a-f]*) fail "--new-only needs an id of 32 characters, 0-9 and a-f." ;; esac
+            [ "${#2}" = 32 ] || fail "--new-only needs an id of 32 characters, 0-9 and a-f."
+            NEW_ONLY=$2
+            ;;
           --account-email) ACCOUNT_EMAIL=$2 ;;
           --dir)
             INSTALL_DIR=$2
@@ -959,7 +969,7 @@ find_legacy() {
   elif [ "$DIR_GIVEN" = no ] && legacy_install "$SYSROOT$LEGACY_DEFAULT_DIR"; then
     LEGACY_DIR=$SYSROOT$LEGACY_DEFAULT_DIR
   fi
-  if [ -n "$LEGACY_DIR" ] && [ "$TUNNEL" = yes ] && [ "$MODE" != uninstall ]; then
+  if [ -n "$LEGACY_DIR" ] && [ "$TUNNEL" = yes ] && [ "$MODE" != uninstall ] && [ -z "$NEW_ONLY" ]; then
     fail "The earlier Seira in $LEGACY_DIR serves its own domain, so it moves only to an install with a domain. Run this again with --domain $(legacy_env DOMAIN) in place of --tunnel."
   fi
 }
@@ -1069,6 +1079,55 @@ check_legacy() {
   fi
 }
 
+# Where a Seira is on this computer already, in words, or nothing: an install of this script, one from a copy of the
+# repository, any container of its image, a service, a Podman unit, or whatever answers on the usual port.
+seira_here() {
+  if [ -n "$LEGACY_DIR" ]; then
+    printf '%s' "in $LEGACY_DIR"
+    return
+  fi
+  if [ -e "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ]; then
+    printf '%s' "in $INSTALL_DIR"
+    return
+  fi
+  if command -v docker >/dev/null 2>&1; then
+    for service in "$PROJECT" "$LEGACY_SERVICE"; do
+      if [ -n "$(docker ps -aq --filter "label=com.docker.compose.service=$service" 2>/dev/null | head -n 1)" ]; then
+        printf '%s' "in a Docker container"
+        return
+      fi
+    done
+    if docker ps -a --format '{{.Image}}' 2>/dev/null | grep -q -e "$IMAGE_REPO" -e "$LEGACY_PROJECT"; then
+      printf '%s' "in a Docker container"
+      return
+    fi
+  fi
+  for name in "$PROJECT" "$LEGACY_PROJECT"; do
+    for unit in "$SYSROOT$SYSTEMD_DIR/$name.service" "$SYSROOT/etc/containers/systemd/$name.container" \
+      "$SYSROOT"/root/.config/systemd/user/"$name.service" "$SYSROOT"/home/*/.config/systemd/user/"$name.service" \
+      "$SYSROOT"/root/.config/containers/systemd/"$name.container" "$SYSROOT"/home/*/.config/containers/systemd/"$name.container"; do
+      if [ -e "$unit" ]; then
+        printf '%s' "as a service ($unit)"
+        return
+      fi
+    done
+  done
+  if curl -fsS --max-time 5 "http://127.0.0.1:$DEFAULT_PORT/api/health" 2>/dev/null | grep -q -e "$PROJECT" -e "$LEGACY_PROJECT"; then
+    printf '%s' "on port $DEFAULT_PORT"
+  fi
+}
+
+check_new() {
+  here=$(seira_here)
+  if [ -z "$here" ]; then
+    ok "no other Seira is on this computer"
+  elif [ -f "$INSTALL_DIR/$NEW_MARK" ]; then
+    fix "$INSTALL_DIR holds an install that the app didn't finish. Check first that nobody uses it: open its address, or look for people's data in $INSTALL_DIR/data. To delete it yourself: cd $INSTALL_DIR && sudo docker compose down; cd / && sudo rm -rf $INSTALL_DIR  and then run this again."
+  else
+    fix "Seira is on this computer already, $here. A clone needs a computer without Seira. Choose another one."
+  fi
+}
+
 end_checks() {
   CHECKING=no
   if [ "$FAILED" = 0 ]; then event checks ok; else event checks fix; fi
@@ -1077,6 +1136,13 @@ end_checks() {
 preflight() {
   say "Checking this server..."
   CHECKING=yes
+  if [ -n "$NEW_ONLY" ]; then
+    step_check occupied check_new
+    if [ "$FAILED" != 0 ]; then
+      end_checks
+      return
+    fi
+  fi
   step_check outbound check_tools
   step_check os check_os
   step_check arch check_arch
@@ -1730,6 +1796,14 @@ install_server() {
   say ""
   say "Installing Seira in $INSTALL_DIR..."
   step files
+  if [ -n "$NEW_ONLY" ]; then
+    mkdir -p "$(dirname "$INSTALL_DIR")"
+    # Made here and by nobody else: mkdir refuses a folder that came after the check. A stop is ignored until the mark is in it.
+    trap '' HUP INT TERM
+    mkdir -m 755 "$INSTALL_DIR" 2>/dev/null || fail "Seira is on this computer already, in $INSTALL_DIR. Choose another computer."
+    printf '%s\n' "$NEW_ONLY" | write_file "$INSTALL_DIR/$NEW_MARK" 600
+    trap - HUP INT TERM
+  fi
   if [ -d "$INSTALL_DIR/data" ]; then close_to_others "$INSTALL_DIR/data"; fi
   if [ "$TUNNEL" = yes ]; then
     make_folders "$INSTALL_DIR"

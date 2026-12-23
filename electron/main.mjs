@@ -2567,7 +2567,7 @@ const savedWorkspace = id => {
   return env;
 };
 const serverInstallGuard = handler => (event, ...args) => (chromeRail.owns(event) ? handler(event, ...args) : localWorkspaceOnly("server-install", handler)(event, ...args));
-installVpsInstall({ ipcMain, dialog, guard: serverInstallGuard, add: url => serverConnect.connect(url, ""), dataDir: desktopDataDir(), resourcesPath: process.resourcesPath, packaged: app.isPackaged, fetchImpl: (url, init) => net.fetch(url, init) });
+installVpsInstall({ ipcMain, dialog, guard: serverInstallGuard, add: url => serverConnect.connect(url, ""), dataDir: desktopDataDir(), resourcesPath: process.resourcesPath, packaged: app.isPackaged, fetchImpl: (url, init) => net.fetch(url, init), clones: { fetch: (...args) => session.defaultSession.fetch(...args), environments: () => environmentsState.environments } });
 installInstallClaim({ ipcMain, guard: serverInstallGuard, add: url => serverConnect.connect(url, ""), account: () => { try { return ensureCloudAccount(); } catch { return null; } } });
 // The buying sheet (cloud-buy.mjs): its channels, and the Cloud's name and colour (Servers entry once listed).
 const cloudLook = createCloudLook({ store: lookFile(() => path.join(app.getPath("userData"), cloudTarget(process.env).look), fs), accountId: () => cloudAccount?.state().account?.id ?? null,
