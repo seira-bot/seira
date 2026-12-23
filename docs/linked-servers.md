@@ -55,8 +55,8 @@ When neither server has a public address, for example when both are behind a hom
 Relay. Both servers only call out, on port 443. The relay passes on sealed bytes that it cannot open.
 
 - **The server that makes the invite** must run the relay connection: `seira login --relay` once, then
-  `seira serve --relay`. This needs an account service that you run yourself, set with `SEIRA_CONTROL_PLANE_URL`, and a
-  machine that holds no tunnel address. See [Phones through Seira Relay](phone-relay-server.md), which uses the same
+  `seira serve --relay`. This needs an account service, set with `SEIRA_CONTROL_PLANE_URL`, whose tokens the relay
+  accepts: the relay operator adds its public key to the relay. It also needs a machine that holds no tunnel address. See [Phones through Seira Relay](phone-relay-server.md), which uses the same
   connection.
 - **The server that uses the invite** needs no account and no setting. It uses the invite as any other.
 
@@ -71,14 +71,20 @@ Seira Relay is off for an invite unless you ask for it. A link keeps the way tha
 `https://` never moves to the relay, and a link through the relay never moves to `https://`.
 
 **What protects the link.** The two servers encrypt everything between them. The invite holds the public key of the
-server that made it, so the other server knows that it talks to the right one. Only the link's own credential opens a
-session, and a session reaches only that link's exchange and file paths.
+server that made it, so the other server knows that it talks to the right one. The code of an
+open invite opens a session that can only accept the invite. After that, only the link's own credential opens a session,
+and that session reaches only the link's exchange and file paths.
 
 **What the relay operator can see.** The relay sees which server connects and how many links it has, the IP address of
-each side, and when and how much each side sends. It never sees names, hand-offs, files, invites or credentials. It
-keeps this in memory only. The relay's own log has no IP addresses. An error line of the web server in front of it can
-have one. The [relay deploy files](../relay/deploy/README.md) keep both for at most 14 days. If you do not accept this,
-give one server a public address and link over `https://`.
+each side, and when and how much each side sends. It never sees names, hand-offs, files, the
+invite or the link's credential.
+
+The relay software keeps IP addresses in memory only. Its log has a line for each connection: a short hash that stands
+for the server that made the invite, the time, the duration, the size and how it closed. An error line of the web server
+in front of it can have an IP address. The [relay deploy files](../relay/deploy/README.md) set the machine to keep log
+lines for at most 14 days. These are rules that the operator follows. The encryption does not enforce them, so an
+operator could record more, for longer. If you do not accept this, give one server a public address and link over
+`https://`.
 
 **Limits.** Besides [the limits of every link](#limits):
 
@@ -91,7 +97,9 @@ give one server a public address and link over `https://`.
 
 **When the relay or the other server cannot be reached,** the link shows `offline`, and work for the other server waits.
 Work that the other server has not taken after 24 hours fails with "The other side could not be reached in time." and
-is not sent later. Only the other server can end a link, inside the encrypted connection. The relay cannot.
+is not sent later. The relay cannot tell a server that a link has ended: only the other server can, inside the
+encrypted connection. A link that has not connected for 30 days ends on the server that made the invite, and you must
+make it again. A relay that blocks a link for that long causes this too.
 
 ## See your links
 
@@ -203,8 +211,8 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" https://seira.example.com/api/l
 
 Removing a link ends it on both sides. All work that the other server started here stops, also what bots here took on
 from that work. The link's credential stops working at once, and the link's folder is deleted. The other server shows
-the link as `ended` (or `offline` until it learns of the end); its admin removes it there too. To link again, make a new
-invite.
+the link as `ended`, or `offline` until it learns of the end. Over Seira Relay it stays `offline` when it was not
+connected at that moment. Its admin removes it there too. To link again, make a new invite.
 
 ## Links to A2A agents
 

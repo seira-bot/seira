@@ -21,7 +21,7 @@ The server that makes the invite needs a public `https://` address. The other se
 
 The link can go through Seira Relay. Both servers only call out, and the relay passes on sealed bytes that it cannot open.
 
-The server that makes the invite must run `seira serve --relay`. That needs an account service that you run yourself (`SEIRA_CONTROL_PLANE_URL`) and a sign-in with `seira login --relay`. Then make the invite with the API:
+The server that makes the invite must run `seira serve --relay`. That needs an account service whose tokens the relay accepts (`SEIRA_CONTROL_PLANE_URL`; the relay operator adds its public key) and a sign-in with `seira login --relay`. Then make the invite with the API:
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
@@ -30,12 +30,13 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/jso
 
 The other server uses the invite as usual, with no account and no setting.
 
-- **What the relay operator sees:** which server connects, how many links it has, the IP address of each side, and the time and size of what they send. It never sees names, work, files or credentials. The relay's own log has no IP addresses; an error line of the web server in front of it can have one. The [relay deploy files](https://github.com/seira-bot/seira/blob/main/relay/deploy/README.md) keep both for at most 14 days.
-- **When the other server cannot be reached:** the link shows `offline` and work waits. Work that the other server has not taken after 24 hours fails, and is not sent later.
-- **Limits:** at most 8 links through the relay on one server, and one open invite through the relay at a time.
+- **What the relay operator sees:** which server connects, how many links it has, the IP address of each side, and the time and size of what they send. It never sees names, work, files, the invite or the link's credential.
+- **What the relay logs:** a line for each connection, with a short hash that stands for the server that made the invite, the time, the duration, the size and how it closed. An error line of the web server in front of the relay can have an IP address. The [relay deploy files](https://github.com/seira-bot/seira/blob/main/relay/deploy/README.md) set the machine to keep log lines for at most 14 days. The operator follows these rules; the encryption does not enforce them.
+- **When the other server cannot be reached:** the link shows `offline` and work waits. Work that the other server has not taken after 24 hours fails, and is not sent later. A link that has not connected for 30 days ends, and you must make it again.
+- **Limits:** at most 8 links through the relay on the server that made the invites, and one open invite through the relay at a time.
 
 ## Remove a link
 
-Select **Remove** in the link's row, then **Remove server**. The work that the other server started on yours stops, and the link ends on both sides. To link again, make a new invite.
+Select **Remove** in the link's row, then **Remove server**. The work that the other server started on yours stops, and the link ends on both sides. Through Seira Relay, a server that was not connected at that moment can keep showing `offline`; its admin removes the link there too. To link again, make a new invite.
 
 The full guide, with every route, limit and activity record, is [`docs/linked-servers.md`](https://github.com/seira-bot/seira/blob/main/docs/linked-servers.md) in the repository.
