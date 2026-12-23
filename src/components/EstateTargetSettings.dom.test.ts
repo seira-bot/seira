@@ -7,7 +7,7 @@ import type { EstateTargetStatus } from "../../shared/estate-target";
 import { describeEntry, type ActivityEntry } from "@/lib/activity";
 import { setLocale, t } from "@/lib/i18n";
 import { ApiError } from "@/state/api";
-import { EstateTargetSettings } from "./EstateTargetSettings";
+import { EstatesSettings, EstateTargetSettings } from "./EstateTargetSettings";
 
 const fixture = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@/state/store", async (original) => ({ ...(await original<typeof import("@/state/store")>()), api: fixture.api }));
@@ -110,6 +110,22 @@ it("reads again once the server is connected", async () => {
   await show();
   await show("connected");
   expect(chosen()).toBe("On this server");
+});
+
+it("offers the choice as soon as the connection on the same page is approved", async () => {
+  vi.useFakeTimers();
+  let approved = false;
+  fixture.api.mockImplementation(async (path: string) => (path === PATH ? approved ? both : status({ server, target: "server" })
+    : approved ? { state: "connected", approvedAt: Date.now(), endsAt: Date.now() } : { state: "pending", expiresAt: Date.now() + 600_000 }));
+  try {
+    await act(async () => { root.render(createElement(EstatesSettings)); });
+    expect(host.querySelector('[role="radiogroup"]')).toBeNull();
+    approved = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(chosen()).toBe("On this server");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("shows nothing to a member or on a server without the route, and offers another try otherwise", async () => {

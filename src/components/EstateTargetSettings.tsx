@@ -31,7 +31,7 @@ export function EstateTargetSettings({ connection }: { connection: EstateConnect
     } catch (cause) {
       if (!alive.current || mine !== asked.current) return;
       const code = cause instanceof ApiError ? cause.status : 0;
-      // The connection below says who may use this section; an older server has no such route.
+      // The connection above says who may use this section; an older server has no such route.
       setBlocked(code === 403 || code === 404 ? "hidden" : "unread");
     }
   };
