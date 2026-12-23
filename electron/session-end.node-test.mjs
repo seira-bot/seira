@@ -8,11 +8,12 @@ function harness({ platform = "win32", pid = 42, diesAfter = 300 } = {}) {
   const app = new EventEmitter();
   const calls = [];
   let time = 0;
+  let running = pid;
   stopServerOnSessionEnd({
     app, platform,
-    quit: () => calls.push("quit"),
-    serverPid: () => pid,
-    alive: () => { assert.deepEqual(calls, ["quit"], "the server is asked to stop before the wait"); return time < diesAfter; },
+    quit: () => { calls.push("quit"); running = null; }, // the app forgets its server as soon as it quits
+    serverPid: () => running,
+    alive: (asked) => { assert.equal(asked, pid); assert.deepEqual(calls, ["quit"], "the server is asked to stop before the wait"); return time < diesAfter; },
     wait: (ms) => { time += ms; },
     now: () => time,
   });
