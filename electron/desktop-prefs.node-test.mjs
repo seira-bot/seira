@@ -636,3 +636,17 @@ test("the spot the Glance visor was dragged to survives a restart, and Reset for
   assert.equal(prefs.glancePosition(), null, "a spot that is not valid is not saved");
   assert.equal(createDesktopPrefs({ read: () => ({ glancePosition: { display: 7, side: "left", x: -5, end: "top", y: 8 } }), write() {} }).glancePosition(), null, "a broken saved spot is ignored");
 });
+
+test("the strip above other apps is off until the person turns it on, apart from Glance, and the choice survives a restart", () => {
+  let saved = { seen: [POPUP], glanceHidden: true };
+  const again = () => createDesktopPrefs({ read: () => saved, write: (value) => { saved = structuredClone(value); } });
+  assert.equal(again().deskStripOn(), false);
+  again().setDeskStripOn(true);
+  assert.equal(again().deskStripOn(), true);
+  assert.equal(saved.glanceHidden, true, "Glance keeps its own choice");
+  again().setGlanceHidden(false);
+  assert.equal(again().deskStripOn(), true, "and the strip keeps its own");
+  again().setDeskStripOn(false);
+  assert.equal(again().deskStripOn(), false);
+  assert.equal(createDesktopPrefs({ read: () => ({ deskStripOn: "yes" }), write() {} }).deskStripOn(), false, "a value that is not a boolean is ignored");
+});

@@ -92,7 +92,7 @@ function railKeepsItsSize() {
 if (typeof window !== "undefined") {
   for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, () => { leaveRailRoom(); railKeepsItsSize(); });
 }
-const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "glance", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "textSize", "softwareRendering", "appUpdate", "openSignInPage", "openCleanSignInPage"]);
+const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "glance", "deskStrip", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "textSize", "softwareRendering", "appUpdate", "openSignInPage", "openCleanSignInPage"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
 const HOME_PAGE = ["remoteOnly", "home", "onChatLink", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
 function updaterOffered() {
@@ -891,6 +891,19 @@ const bridge = {
       };
       ipcRenderer.on("glance:act", listener);
       return () => { ipcRenderer.removeListener("glance:act", listener); };
+    },
+  },
+  // The strip of pinned bots above other apps: the page tells main who is in it. As with Glance, a server's page turns it on
+  // or off only just after the person clicked or pressed a key on it.
+  deskStrip: {
+    feed: (feed) => { try { ipcRenderer.send("desk-strip:feed", feed); } catch {} },
+    state: () => ipcRenderer.invoke("desk-strip:state"),
+    set: (on) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("desk-strip:set", on === true) : Promise.reject(new Error("Choose to turn the strip on or off.")),
+    onChange: (cb) => {
+      const handler = (_event, state) => cb({ on: state?.on === true, supported: state?.supported === true });
+      ipcRenderer.on("desk-strip:changed", handler);
+      return () => ipcRenderer.removeListener("desk-strip:changed", handler);
     },
   },
   desktopAnalytics: {

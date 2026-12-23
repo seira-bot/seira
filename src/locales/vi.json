@@ -975,6 +975,7 @@
   "settings.runCard.show": "Hiển thị thẻ lần chạy",
   "settings.pinnedCircles.title": "Bot đã ghim dưới dạng hình tròn",
   "settings.botDock.title": "Bot đã ghim ở bên phải",
+  "settings.deskStrip.title": "Bot đã ghim nằm trên ứng dụng khác",
   "settings.botDock.short": "Hiện các bot bạn đã ghim ở thanh bên dọc theo cạnh phải. Hãy ghim một bot để thấy nó ở đây. Cần cửa sổ rộng.",
   "botDock.aria": "Bot đã ghim",
   "settings.pinnedCircles.subtitle": "Hiển thị các bot đã ghim dưới dạng ảnh đại diện lớn, như Grok Bot. Mở rộng thanh bên sẽ chứa được nhiều bot hơn trên mỗi hàng.",

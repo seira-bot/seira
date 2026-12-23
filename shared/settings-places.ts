@@ -112,6 +112,7 @@ export const SETTINGS_PLACES = [
   {"id":"analytics","path":"Settings → General → Privacy","words":["analytics","usage analytics","privacy","telemetry"]},
   {"id":"advanced-mode","path":"Settings → Appearance → View","words":["view","simple","advanced","panel","simple mode","advanced mode","panel mode","tampilan","compare views","more settings","chat preview","interface mode"]},
   {"id":"glance","path":"Settings → Appearance → Look → Glance","words":["glance","tray","bot activity"],"only":"the desktop app"},
+  {"id":"desk-strip","path":"Settings → Appearance → Look → Pinned bots above other apps","words":["always on top","agent dock","strip","floating bots"],"only":"the desktop app"},
   {"id":"light-dark","path":"Settings → Appearance → Light or dark","words":["dark mode","night mode","light mode","dark","light","system"]},
   {"id":"theme","path":"Settings → Appearance → Theme","words":["skin","looks","themes"]},
   {"id":"bubbles","path":"Settings → Appearance → Use the bot's color for my messages","words":["message color","my messages","bubbles"]},

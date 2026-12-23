@@ -146,6 +146,10 @@ tray icon on Linux Wayland) by hand on a packaged side-by-side build; the
 control surface cannot drive window placement, focus or the system tray, so it
 is not in the map above.
 
+The [desk strip recipe](desk-strip.md) checks the strip of pinned bots above
+other apps by hand; the control surface cannot drive window placement or focus,
+so it is not in the map above.
+
 The [move to My Cloud fixture](cloud-send.md) runs this computer's server and a
 Cloud home with the desktop's own wiring between them, and runs and checks the
 one-time move as main does.

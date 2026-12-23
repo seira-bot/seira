@@ -238,6 +238,11 @@ describe("search", () => {
     expect(find("glance", fullContext({ desktop: false }))).toHaveLength(0);
   });
 
+  it("finds the strip above other apps only on desktops that have its switch", () => {
+    expect(first("always on top")?.anchor).toBe("desk-strip");
+    expect(find("always on top", fullContext({ deskStrip: false }))).toHaveLength(0);
+  });
+
   it.each(["diagnostics", "logs", "start over", "factory reset", "environments"])("limits %s to desktop controls", (query) => {
     expect(first(query)?.page).toBe("app");
     for (const ctx of [fullContext({ client: true }), PEOPLE["My Cloud in a browser (owner)"]]) {

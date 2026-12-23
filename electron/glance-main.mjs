@@ -1,16 +1,14 @@
+import { createAvatarPictures } from "./avatar-pictures.mjs";
 import { actAllowed, cleanAct, initialState, step, validFeed } from "./glance-model.mjs";
 import { createGlanceTray } from "./glance-tray.mjs";
 import { validInset } from "./glance-top-inset.mjs";
 import { createGlanceWindow } from "./glance-window.mjs";
+import { pageSender } from "./page-sender.mjs";
 
 /** The page answers an act within this time, or the answer counts as not sent. */
 export const ACT_WAIT_MS = 10_000;
 /** After this many helper failures in one run, Glance stays in the tray. */
 const HELPER_FAILURES = 3;
-const AVATAR_PX = 64, AVATAR_CACHE = 32, AVATAR_WAIT_MS = 1_500;
-
-const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
-
 /** Electron/Linux: Wayland gives an app no window position and no always-on-top, so Glance uses a tray icon there. */
 export function isWaylandSession({ platform, env, switches = {} }) {
   if (platform !== "linux") return false;
@@ -47,62 +45,22 @@ export function glanceMenuTemplate({ minimized, t, onMinimize, onRestore, onHide
  * The window's page reads and sets the choice on `glance:state` and `glance:set`, and hears it on `glance:changed`.
  */
 export function installGlance({ ipcMain, screen, BrowserWindow, Tray, Menu, nativeImage, fetch, getMainWindow, prefs, t, revealChat, hides = () => false, onHiddenChange = () => {}, onMinimizedChange = () => {}, onPositionChange = () => {}, notify = () => {}, trayHint = () => false, platform = process.platform, isWayland = false, x11Available = false, createHelperVisor = null, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, resolveInset = null, createVisor = createGlanceWindow, createTray = createGlanceTray }) {
-  let model = initialState(), feed = null, view = null, pageOrigin = null, hidden = prefs.glanceHidden() === true;
+  let model = initialState(), feed = null, view = null, hidden = prefs.glanceHidden() === true;
   let minimized = prefs.glanceMinimized?.() === true;
   let visor = null, helper = false, failures = 0, helperOff = false, tray = null, timer = null, openToken = null, nextAct = 1, drawn = null;
   let inset = 0, insetReady = false, hideCount = 0, probing = null;
-  const watched = new WeakSet(), waiting = new Map(), avatars = new Map(), loading = new Set();
+  const watched = new WeakSet(), waiting = new Map(), avatars = createAvatarPictures({ fetch, nativeImage, onLoaded: () => draw() });
 
-  const page = () => { const win = getMainWindow(); return win && !win.isDestroyed() ? win : null; };
-  const contentsOf = () => page()?.webContents ?? null;
-  const fromMainFrame = (event) => {
-    const contents = contentsOf(), frame = event.senderFrame;
-    return Boolean(contents && frame && event.sender === contents && frame === contents.mainFrame);
-  };
-  /** The window's own page, in its main frame, on the origin the window shows: never a frame inside it or a page on its way elsewhere. */
-  const askingOrigin = (event) => {
-    if (!fromMainFrame(event)) return null;
-    const contents = event.sender, origin = originOf(event.senderFrame.url);
-    return origin && !contents.isLoadingMainFrame() && originOf(contents.getURL()) === origin ? origin : null;
-  };
+  const { page, contentsOf, askingOrigin, fromPage } = pageSender(getMainWindow);
   const fromVisor = (event) => {
     const contents = visor?.contents();
     return Boolean(contents && event.sender === contents && event.senderFrame && event.senderFrame === contents.mainFrame);
   };
 
-  function avatarFor(url) {
-    if (!url || !pageOrigin) return null;
-    const href = new URL(url, pageOrigin).href;
-    if (avatars.has(href)) {
-      const found = avatars.get(href);
-      avatars.delete(href);
-      avatars.set(href, found);
-      return found;
-    }
-    if (!loading.has(href)) {
-      loading.add(href);
-      const origin = pageOrigin;
-      void (async () => {
-        let picture = null;
-        try {
-          const answer = await fetch(href, { signal: AbortSignal.timeout(AVATAR_WAIT_MS) });
-          const image = answer.ok ? nativeImage.createFromBuffer(Buffer.from(await answer.arrayBuffer())) : null;
-          if (image && !image.isEmpty()) picture = image.resize({ width: AVATAR_PX, height: AVATAR_PX, quality: "best" }).toDataURL();
-        } catch { picture = null; }
-        loading.delete(href);
-        if (origin !== pageOrigin) return;
-        avatars.set(href, picture);
-        while (avatars.size > AVATAR_CACHE) avatars.delete(avatars.keys().next().value);
-        if (picture) draw();
-      })();
-    }
-    return null;
-  }
-
   const payloadOf = () => ({
     entries: view.entries.map((entry) => ({
       key: entry.key, botId: entry.botId, threadId: entry.threadId, name: entry.name, color: entry.color, state: entry.state,
-      line: entry.line, ask: entry.ask, avatar: avatarFor(entry.avatarUrl),
+      line: entry.line, ask: entry.ask, avatar: avatars.find(entry.avatarUrl),
     })),
     done: view.done, openOn: openToken ? { key: openToken.key, id: openToken.requestId } : null, labels: view.labels, attached: platform === "darwin",
     mini: minimized ? { label: t("native.glance.restore") } : null,
@@ -198,7 +156,7 @@ export function installGlance({ ipcMain, screen, BrowserWindow, Tray, Menu, nati
     if (hides(origin)) { if (feed) forget(); return; }
     const clean = validFeed(raw);
     if (!clean) return;
-    if (origin !== pageOrigin) { pageOrigin = origin; avatars.clear(); loading.clear(); }
+    avatars.reset(origin);
     watch(event.sender);
     feed = clean;
     run();
@@ -293,10 +251,6 @@ export function installGlance({ ipcMain, screen, BrowserWindow, Tray, Menu, nati
     Menu.buildFromTemplate(template).popup({ window: win });
   }
 
-  const fromPage = (channel, handler) => (event, ...args) => {
-    if (!fromMainFrame(event)) throw new Error(`${channel} is only available in this app's window`);
-    return handler(...args);
-  };
   ipcMain.handle("glance:state", fromPage("glance:state", () => ({ on: !hidden })));
   ipcMain.handle("glance:set", fromPage("glance:set", (on) => {
     if (typeof on === "boolean" && on === hidden) setHidden(!on);

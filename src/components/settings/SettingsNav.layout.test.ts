@@ -24,7 +24,7 @@ describe("the View link in Settings", () => {
       ctx: {
         desktop: true, here: true, home: true, admin: true, advanced: true, cloud: false,
         team: false, client: false, places: false, plan: false, organization: false, environments: false,
-        installations: false, skills: false, updatesConsent: false, weeklyUsage: false, glance: false,
+        installations: false, skills: false, updatesConsent: false, weeklyUsage: false, glance: false, deskStrip: false,
       },
     };
     try {

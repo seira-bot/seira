@@ -1788,6 +1788,7 @@
   "settings.runCard.show": "显示运行卡片",
   "settings.pinnedCircles.title": "以圆形显示置顶的机器人",
   "settings.botDock.title": "在右侧显示固定的机器人",
+  "settings.deskStrip.title": "在其他应用上方显示固定的机器人",
   "settings.botDock.short": "在右边缘显示你在侧边栏固定的机器人。固定一个机器人，它就会出现在这里。需要较宽的窗口。",
   "botDock.aria": "固定的机器人",
   "settings.pinnedCircles.subtitle": "把置顶的机器人显示为大头像，就像 Grok Bot 一样。加宽侧栏可让每行容纳更多。",

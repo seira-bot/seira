@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,10 +11,11 @@ import { json, readBody } from "../harness/http.ts";
 import { PASS } from "../routes/table.ts";
 import type { BotRecord } from "../store.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { readA2aPeers, writeA2aPeers } from "./a2a-peers-store.ts";
 import { createBotLinkHost, type BotLinkHostDeps } from "./bot-link-host.ts";
-import { taking } from "./linked-a2a.ts";
+import { createLinkedA2a, taking, type LinkedA2aDeps } from "./linked-a2a.ts";
 import { CHAINED, LINKS_MAX, type A2aPeerView, type LinkedServerView } from "./linked-servers.ts";
-import { hashSecret } from "./linked-servers-store.ts";
+import { hashSecret, linkedServersDir } from "./linked-servers-store.ts";
 
 process.env.SEIRA_TEST_LINKED_LOOPBACK = "1";
 
@@ -233,6 +234,45 @@ async function writerAtWork(head: Server, token: string) {
   await until(() => head.runs.some((node) => node.botId === "writer"), "the writer works");
   return { held, work: head.runs.find((node) => node.botId === "writer")! };
 }
+
+describe("retrying work of removed A2A agents", () => {
+  function removedPeer() {
+    const dataDir = mkdtempSync(join(tmpdir(), "linked-a2a-ended-"));
+    cleanups.push(() => removeTempDir(dataDir));
+    const ended = [{ key: "deadbeef", cap: "ask" as const, at: 1 }];
+    writeA2aPeers(dataDir, { v: 1, peers: [], ended });
+    const log = vi.fn(), cancelUnder = vi.fn();
+    const peers = createLinkedA2a({ dataDir, now: Date.now, log, cancelUnder } as unknown as LinkedA2aDeps);
+    return { peers, dataDir, log, cancelUnder, ended };
+  }
+
+  it("continues with other roots and retries a failed cancellation on the next pass", () => {
+    const { peers, cancelUnder, log, ended } = removedPeer();
+    cancelUnder.mockImplementationOnce(() => { throw new Error("private failure detail"); });
+    peers.settle(new Map([["deadbeef", ["first", "second"]]]));
+    expect(cancelUnder.mock.calls.map(([root]) => root)).toEqual(["first", "second"]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("did not stop"));
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private failure detail");
+    expect(peers.ended()).toEqual(ended);
+    peers.settle(new Map([["deadbeef", ["first"]]]));
+    expect(cancelUnder.mock.calls.map(([root]) => root)).toEqual(["first", "second", "first"]);
+  });
+
+  it("keeps the record until a later pass can save the cleanup", () => {
+    const { peers, dataDir, log, ended } = removedPeer();
+    const dir = linkedServersDir(dataDir);
+    renameSync(dir, `${dir}.saved`);
+    writeFileSync(dir, "not a directory");
+    peers.settle(new Map());
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("could not save"));
+    expect(peers.ended()).toEqual(ended);
+    renameSync(dir, `${dir}.blocked`);
+    renameSync(`${dir}.saved`, dir);
+    peers.settle(new Map());
+    expect(peers.ended()).toEqual([]);
+    expect(readA2aPeers(dataDir, log).ended ?? []).toEqual([]);
+  });
+});
 
 describe("adding an A2A agent (AC-01, AC-05)", () => {
   it("makes an inbound token once, keeps only its hash, and gives one card address for each exposed bot", async () => {

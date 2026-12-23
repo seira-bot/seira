@@ -96,7 +96,9 @@ where they belong instead of adding new places.
   **Always keep** (0, 1 or 2) under it while it is on. It is off by default, because a used Codex reset can't be given
   back. On, a bot uses one only when no backup AI carries on and the wait is over an hour. Only the owner or an
   admin changes it; a bot can read it but not change it. The group shows it only when Codex is set up.
-- **Glance is the one place outside the window** (2026-11-23). It is a small
+  A thirteenth (2026-12-23): **Pinned bots above other apps** in Settings → Appearance → Look, in the desktop app.
+  It is off by default and is the only control of that strip. It is separate from Glance and from **Pinned bots on the right**.
+- **Two places outside the window, and no more.** Glance (2026-11-23) is a small
   visor at the top centre of the screen in the desktop app. On Linux Wayland
   the visor shows through a small X11 (XWayland) helper process, because a
   Wayland app cannot place a window; a tray icon shows only when no X11
@@ -107,8 +109,13 @@ where they belong instead of adding new places.
   and answers through the chat card's own path. It offers Allow only while
   the whole text of what the approval covers, as the Inbox shows it, is in
   view without scrolling. It is not
-  a new ask: it shows the same card. Don't add other surfaces outside the
-  window.
+  a new ask: it shows the same card.
+  The strip of pinned bots (2026-12-23) is the other one, for a person who turned
+  it on. It is at the right edge of the screen, only while Seira is in the
+  background. It shows names, pictures and marks (working, needs you, unread),
+  never a message, a command or an ask. It never takes keyboard focus and it
+  answers nothing: a click opens the chat, and its × turns it off. It is not
+  offered on Linux Wayland. Don't add other surfaces outside the window.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.

@@ -60,6 +60,9 @@ export interface DesktopPrefs {
   /** False until the person hides the window's rail of places. */
   railHidden(): boolean;
   setRailHidden(hidden: boolean): void;
+  /** False until the person turns on the strip of pinned bots above other apps. */
+  deskStripOn(): boolean;
+  setDeskStripOn(on: boolean): void;
   /** False until the person turns Glance off. */
   glanceHidden(): boolean;
   setGlanceHidden(hidden: boolean): void;

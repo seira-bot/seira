@@ -1382,6 +1382,7 @@
   "settings.runCard.show": "Mostra la scheda dell'esecuzione",
   "settings.pinnedCircles.title": "Bot fissati come cerchi",
   "settings.botDock.title": "Bot fissati a destra",
+  "settings.deskStrip.title": "Bot fissati sopra le altre app",
   "settings.botDock.short": "Mostra sul bordo destro i bot che hai fissato nella barra laterale. Fissa un bot per vederlo qui. Serve una finestra larga.",
   "botDock.aria": "Bot fissati",
   "settings.pinnedCircles.subtitle": "Mostra i bot fissati come avatar grandi, come Grok Bot. Allargando la barra laterale ne entrano di più in ogni riga.",

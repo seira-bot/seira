@@ -1473,6 +1473,7 @@
   "settings.runCard.show": "실행 카드 표시",
   "settings.pinnedCircles.title": "고정된 봇을 동그라미로",
   "settings.botDock.title": "고정된 봇을 오른쪽에",
+  "settings.deskStrip.title": "고정된 봇을 다른 앱 위에",
   "settings.botDock.short": "사이드바에서 고정한 봇을 오른쪽 가장자리에 보여줘요. 여기에 보려면 봇을 고정하세요. 넓은 창이 필요해요.",
   "botDock.aria": "고정된 봇",
   "settings.pinnedCircles.subtitle": "고정된 봇을 Grok Bot처럼 큰 아바타로 보여 줘요. 사이드바를 넓히면 한 줄에 더 많이 들어가요.",
