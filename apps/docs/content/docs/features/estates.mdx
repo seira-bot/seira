@@ -15,13 +15,14 @@ icon: Landmark
 
 ## What shows up there
 
-An Estate is anything a bot published for you. Today there are three kinds:
+An Estate is anything a bot published for you. Today there are these kinds:
 
 | Kind | Where it lives | Label on the card |
 | --- | --- | --- |
 | **Seira page:** a page, report or dashboard the bot shared from the chat | A Seira link | Anyone with the link |
 | **Your Netlify:** a site or app the bot published to [your own Netlify account](/docs/features/publish-to-netlify) | Your Netlify account | Public, or Only your Netlify team |
 | **Included hosting:** a site or app on the hosting your Cloud plan includes | Seira's hosting | Public |
+| **Seira page on your own server:** the same, when a self-hosted server [serves its own Estates](/docs/self-hosting/networking#serve-estates-from-your-own-server) | Your server, at its own address | Anyone on your tailnet, or Anyone with the link |
 
 A bot publishes only when you ask it to: "put this online", "share this page", "publish the site". When it has, the bot replies with the link, and the Estate appears on the page.
 
@@ -51,7 +52,7 @@ With included hosting, the top of the page shows how many of your plan's apps ar
 
 ## Connect a self-hosted server
 
-On a server you run yourself, an admin connects it to the Estates service in **Settings → Overview → Estates**, in Advanced or Panel mode. The connection publishes nothing yet: it is the first step for pages and apps published from your own server.
+On a server you run yourself, an admin connects it to the Estates service in **Settings → Overview → Estates**, in Advanced or Panel mode. The connection publishes nothing yet. To put pages online from the server itself, without this service, [start it with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server).
 
 The service is not open yet, so the section says **Not available yet** and has no Connect button. When it is available:
 
@@ -63,4 +64,4 @@ The service is not open yet, so the section says **Not available yet** and has n
 
 ## Coming next
 
-Estates is growing into one home for everything bots make: designs, slides, and new Sheets and Words documents, shared with chosen people, your team or anyone with the link, to view or to edit. These are being built in small steps. Until a step ships, the page lists only the three kinds above and whiteboard drafts.
+Estates is growing into one home for everything bots make: designs, slides, and new Sheets and Words documents, shared with chosen people, your team or anyone with the link, to view or to edit. These are being built in small steps. Until a step ships, the page lists only the kinds above and whiteboard drafts.

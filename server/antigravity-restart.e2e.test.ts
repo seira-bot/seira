@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,8 +14,9 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /** The real server, started and stopped as the app starts and stops it, on a data folder of its own. */
 async function withServer(failDispose: string | null, run: (api: {
-  start: () => Promise<void>;
+  start: (browserClose?: "fail" | "stall") => Promise<void>;
   stopOrderly: () => Promise<number | null>;
+  killWhileStopping: () => Promise<void>;
   kill: () => Promise<void>;
   signedIn: () => Promise<boolean>;
   signIn: () => Promise<void>;
@@ -59,12 +60,13 @@ async function withServer(failDispose: string | null, run: (api: {
     const token = antigravityTokenPath("antigravity", dataDir);
     const request = async (path: string, init?: RequestInit) => await fetch(url + path, { ...init, headers: { "content-type": "application/json", origin: url } });
     await run({
-      start: async () => {
+      start: async (browserClose) => {
         const log = openSync(logPath, "a", 0o600);
         const hook = failDispose ? ["--import", pathToFileURL(join(ROOT, "server/testing/fail-provider-dispose.mjs")).href] : [];
+        if (browserClose) hook.push("--import", pathToFileURL(join(ROOT, "server/testing/break-browser-close.mjs")).href);
         server = spawn(process.execPath, ["--experimental-strip-types", ...hook, join(ROOT, "server/index.ts")], {
           cwd: ROOT,
-          env: { ...verificationServerEnvironment({}, dataDir, port), ...(failDispose ? { SEIRA_TEST_FAIL_DISPOSE: failDispose } : {}) },
+          env: { ...verificationServerEnvironment({}, dataDir, port), ...(failDispose ? { SEIRA_TEST_FAIL_DISPOSE: failDispose } : {}), ...(browserClose ? { SEIRA_TEST_BROWSER_CLOSE: browserClose } : {}) },
           stdio: ["ignore", log, log],
         });
         closeSync(log);
@@ -77,6 +79,16 @@ async function withServer(failDispose: string | null, run: (api: {
         const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
         child.kill("SIGTERM");
         return await exited;
+      },
+      killWhileStopping: async () => {
+        const child = server!;
+        const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+        child.kill("SIGTERM");
+        const state = join(dirname(dirname(token)), "seira-sign-in.json");
+        await expect.poll(() => (JSON.parse(readFileSync(state, "utf8")) as { run?: { clean?: boolean } }).run?.clean, { timeout: 7_000, interval: 50 }).toBe(true);
+        expect(child.exitCode).toBe(null);
+        child.kill("SIGKILL");
+        await exited;
       },
       kill: async () => {
         const child = server!;
@@ -167,5 +179,27 @@ it("reads a signed-in account as signed out when another provider cannot stop at
     expect(await stopOrderly()).toBe(0);
     await start();
     expect(await signedIn()).toBe(false);
+  });
+}, 600_000);
+
+it.each(["fail", "stall"] as const)("keeps an account signed in when a job outside the engines does not finish at shutdown: %s", async (browserClose) => {
+  await withServer(null, async ({ start, stopOrderly, signedIn, signIn }) => {
+    await start(browserClose);
+    await signIn();
+    expect(await signedIn()).toBe(true);
+    expect(await stopOrderly()).toBe(0);
+    await start();
+    expect(await signedIn()).toBe(true);
+  });
+}, 600_000);
+
+it.skipIf(process.platform === "win32")("keeps an account signed in when the process is ended after its engines stopped, while another job still runs", async () => {
+  await withServer(null, async ({ start, killWhileStopping, signedIn, signIn }) => {
+    await start("stall");
+    await signIn();
+    expect(await signedIn()).toBe(true);
+    await killWhileStopping();
+    await start();
+    expect(await signedIn()).toBe(true);
   });
 }, 600_000);

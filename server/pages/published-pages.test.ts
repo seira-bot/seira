@@ -63,11 +63,11 @@ describe("publishing a page", () => {
     expect(f.cards).toEqual([]);
   });
 
-  it("says publishing isn't available on a self-hosted server, never \"sign in\", since it has no Settings sign-in to hand over", async () => {
+  it("says how to turn publishing on at a self-hosted server that serves no Estates, never \"sign in\", since it has no Settings sign-in to hand over", async () => {
     const f = setup({ selfHosted: true });
     writeSite(join(f.work, "site"));
     const outcome = await f.publish({ path: "site" });
-    expect(outcome).toEqual({ status: 503, text: "Publishing pages isn't available on self-hosted servers.", reason: "unavailable" });
+    expect(outcome).toEqual({ status: 503, text: expect.stringContaining("`seira serve --tailscale --estates`"), reason: "unavailable" });
     expect(f.service.minted).toEqual([]);
     expect(f.cards).toEqual([]);
   });

@@ -248,6 +248,13 @@ export function fromOwnPage(req: IncomingMessage): boolean {
   return isSameOrigin(req) && (site === undefined || site === "same-origin" || site === "none");
 }
 
+/** A part of another site's page, or of a sandboxed page on this server's own host, whose origin is opaque: a request that
+ * names no Origin still says so here. SameSite=Lax keeps the cookie off it; this holds where a browser reads that
+ * differently. Opening a link from another site (`document`) is not one. */
+function crossSitePart(req: IncomingMessage): boolean {
+  return headerValue(req.headers["sec-fetch-site"])?.trim().toLowerCase() === "cross-site" && headerValue(req.headers["sec-fetch-dest"])?.trim().toLowerCase() !== "document";
+}
+
 /** Unlike isSameOrigin, a request with neither Origin nor Sec-Fetch-Site fails. */
 export function provesSameOrigin(req: IncomingMessage): boolean {
   if (headerValue(req.headers.origin)) return isSameOrigin(req);
@@ -790,7 +797,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
   }
 
   if (session && via) {
-    if (via === "cookie" && !isSameOrigin(req)) return deny(403, "forbidden: cross-origin request");
+    if (via === "cookie" && (!isSameOrigin(req) || crossSitePart(req))) return deny(403, "forbidden: cross-origin request");
     // A browser sign-in's session is its cookie, never a bearer token.
     if (via === "bearer" && session.cookieOnly) return deny(401, "unauthorized: this session belongs to a browser; sign in with a pairing code");
     if (via === "cookie" && session.cookieOnly && (!["GET", "HEAD", "OPTIONS"].includes(method) || mutatingPublicRoute(method, path)) &&

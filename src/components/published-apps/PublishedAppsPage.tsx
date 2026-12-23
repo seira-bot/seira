@@ -19,7 +19,7 @@ import { PublishedAppCard, type DeleteProblem } from "./PublishedAppCard";
 
 const DELETE_PROBLEMS: Record<PublishedAppDeleteRefusal, LocaleKey> = {
   gone: "publishedApps.delete.failed", failed: "publishedApps.delete.failed", forbidden: "publishedApps.delete.forbidden",
-  no_token: "publishedApps.delete.noToken", token_refused: "publishedApps.delete.tokenRefused",
+  no_token: "publishedApps.delete.noToken", token_refused: "publishedApps.delete.tokenRefused", elsewhere: "publishedApps.delete.elsewhere",
 };
 
 /** Where the bot's chat about this app opens: the conversation it was published in when the bot still has it, else

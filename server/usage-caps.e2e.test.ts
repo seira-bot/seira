@@ -127,6 +127,11 @@ it("stops unattended work at a reached cap with one line each and one notice, ke
   expect(usage.caps.caps).toEqual([expect.objectContaining({ id: `bot:${scout.id}:day:usd`, limit: 5, reached: false })]);
   expect(usage.total).toMatchObject({ unpriced: 0 });
   expect(usage.notBilled).toEqual({ usd: expect.any(Number), turns: expect.any(Number) });
+
+  // Deleting the bot takes its cap with it, and the next save of the caps works.
+  await ok("DELETE", `/api/bots/${scout.id}`);
+  expect((await ok("GET", "/api/usage/caps")).bots).toEqual({});
+  expect((await ok("PUT", "/api/usage/caps", { bots: { [other.id]: { dailyUsd: 3 } } })).bots).toEqual({ [other.id]: { dailyUsd: 3 } });
 }, hostTimeout(300_000));
 
 it("takes a headless server's caps from the environment, and they win over the saved ones", async () => {

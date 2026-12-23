@@ -44,6 +44,9 @@ const RETRY_MS = 60_000;
 /** Names this run in every state it writes. A state whose run never wrote `clean: true` was cut short: a crash, a kill, a
  * refused final write or a transition still pending. */
 let runEpoch = randomUUID();
+/** Accounts whose stored state says, or may say, that this run ended clean: a write that reports a failure can have
+ * replaced the file already. */
+const markedClean = new Set<string>();
 let retryTimer: ReturnType<typeof setInterval> | undefined;
 const refuseToken = (tokenPath: string, stamp: string) => addStamp(refusedTokens, tokenPath, stamp);
 const usableTokenEntry = (info: Stats) => info.isFile() && info.size > 0 && info.size <= 1024 * 1024;
@@ -156,6 +159,7 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
   const confirmed = confirmedSignIns.get(tokenPath);
   const grant = acceptedGrants.get(tokenPath)?.grant;
   accountsWithState.add(tokenPath);
+  if (clean) markedClean.add(tokenPath);
   const saved = writeSignInState(tokenPath, {
     accepted: acceptedTokens.get(tokenPath) ?? null,
     ...(grant ? { grant } : {}),
@@ -167,9 +171,16 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
     confirmed: confirmed ? { runtime: confirmed.runtime } : null,
     run: { epoch: runEpoch, clean },
   });
-  if (saved) leaseFailed.delete(tokenPath);
-  else console.warn("antigravity: could not store the sign-in state of an account");
-  return saved;
+  if (saved) {
+    leaseFailed.delete(tokenPath);
+    if (!clean) markedClean.delete(tokenPath);
+    return true;
+  }
+  // Security: the stored state says clean and lacks this change, so the next start would trust it. Setting it aside needs
+  // no free space.
+  if (!clean && markedClean.has(tokenPath) && revokeSignInState(tokenPath)) markedClean.delete(tokenPath);
+  console.warn("antigravity: could not store the sign-in state of an account");
+  return false;
 }
 
 /** Forgets what this process holds about every account, as a restart does. The stored state stays. */
@@ -181,6 +192,7 @@ export function dropAntigravitySignInMemory(): void {
   accountsWithState.clear();
   uncertainAccounts.clear();
   leaseFailed.clear();
+  markedClean.clear();
   pendingTransitions.clear();
   runEpoch = randomUUID();
   if (retryTimer) clearInterval(retryTimer);
@@ -415,10 +427,16 @@ function runPendingTransition(tokenPath: string): boolean {
   return true;
 }
 
-/** The server calls this at the end of its orderly shutdown, after it stopped accepting turns and drained its drivers,
- * and nowhere else: a process exit alone does not confirm one. It retries every pending transition, then marks this run
- * clean in each account whose state it wrote and that has nothing pending. A write that fails changes nothing, and the
- * next start finds the run cut short. */
+/** The server calls this in a graceful shutdown once every provider was disposed without an error, and again right
+ * before it exits, and nowhere else: a process exit alone does not confirm that disposal. No other shutdown job counts. It retries
+ * every pending transition, then marks this run clean in each account whose state it wrote and that has nothing pending.
+ * A write that fails changes nothing, and the next start finds the run cut short. Any later write of the state marks the
+ * run unclean again until the next call, and one that fails sets the stored state aside.
+ *
+ * Security: a run that ended in a crash, a kill or a power loss stays unclean, and its token is refused at the next
+ * start. Recording on disk that a refusal or sign-out begins, and refusing only then, would not do: the disk that cannot
+ * store the refusal cannot store its beginning either, and the next start could not tell such a run from one in which
+ * nothing was refused. A new sign-in costs less than a token used after its owner signed out. */
 export function finishAntigravityRun(): void {
   retryAntigravityPendingTransitions();
   for (const tokenPath of accountsWithState) {

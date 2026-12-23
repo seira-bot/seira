@@ -24,6 +24,7 @@ import {
   type AntigravityProfile,
 } from "./antigravity-acp.ts";
 import type { AntigravityRuntime } from "./antigravity-runtime.ts";
+import { signOutAntigravity } from "./antigravity-sign-in-ledger.ts";
 import { readSignInState, writeSignInState, type SignInState } from "./antigravity-sign-in-state.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -630,6 +631,59 @@ describe("an authentication transition that cannot be stored", () => {
       recoverStorage();
       crash();
       expect(await antigravityProfileAuthenticated(handle.profile, runtime)).toBe(false);
+    });
+
+    it("keeps the account signed out when a sign-out after the clean mark cannot be stored and its token stays", async () => {
+      const handle = account("run-marked-sign-out");
+      signIn(handle.tokenPath);
+      finishAntigravityRun();
+      expect(storedRaw(handle.tokenPath).run?.clean).toBe(true);
+      failing("write", "ENOSPC");
+      vi.mocked(fs.unlinkSync).mockImplementation(() => { throw errno("EACCES"); });
+      expect(signOutAntigravity(handle.tokenPath)).toBe(false);
+      crash();
+      recoverStorage();
+      expect(existsSync(handle.tokenPath)).toBe(true);
+      expect(await antigravityProfileAuthenticated(handle.profile, runtime)).toBe(false);
+    });
+
+    it("keeps a refreshed token unusable when its lookup is refused after the clean mark and the disk is full", async () => {
+      const handle = account("run-marked-refused");
+      signIn(handle.tokenPath, '{"client_id":"c","refresh_token":"r","v":1}');
+      const seen = antigravitySignInSeen(handle.tokenPath);
+      finishAntigravityRun();
+      writeFileSync(handle.tokenPath, '{"client_id":"c","refresh_token":"r","v":22}');
+      failing("write", "ENOSPC");
+      noteAntigravitySignInRequired(handle.tokenPath, runtime, seen);
+      crash();
+      recoverStorage();
+      expect(await antigravityProfileAuthenticated(handle.profile, runtime)).toBe(false);
+    });
+
+    it("keeps the account signed out when the clean mark reached the disk but reported a failure, and a refusal after it cannot be stored", async () => {
+      const handle = account("run-marked-half");
+      signIn(handle.tokenPath, '{"client_id":"c","refresh_token":"r","v":1}');
+      const seen = antigravitySignInSeen(handle.tokenPath);
+      failing("folder sync");
+      finishAntigravityRun();
+      recoverStorage();
+      expect(storedRaw(handle.tokenPath).run?.clean).toBe(true);
+      writeFileSync(handle.tokenPath, '{"client_id":"c","refresh_token":"r","v":22}');
+      failing("write", "ENOSPC");
+      noteAntigravitySignInRequired(handle.tokenPath, runtime, seen);
+      crash();
+      recoverStorage();
+      expect(await antigravityProfileAuthenticated(handle.profile, runtime)).toBe(false);
+    });
+
+    it("marks the run clean again after a write that followed the first mark", async () => {
+      const handle = account("run-marked-twice");
+      signIn(handle.tokenPath);
+      finishAntigravityRun();
+      signIn(handle.tokenPath, '{"again":true}');
+      expect(storedRaw(handle.tokenPath).run?.clean).toBe(false);
+      restart();
+      expect(await antigravityProfileAuthenticated(handle.profile, runtime)).toBe(true);
     });
 
     it("keeps a legacy install with no state file usable after the first start", async () => {

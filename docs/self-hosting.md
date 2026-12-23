@@ -425,6 +425,65 @@ plain foreground process. For unattended use, run `service install` (above)
 or follow the [systemd example](deploy-vps.md#keep-it-running). Restarting a
 service never downloads a new release on its own.
 
+## Serve Estates from this server
+
+A bot can put a page online at a link. On a server you run yourself this is off
+until you add `--estates` to `--domain` or `--tailscale`:
+
+```sh
+npx @seira-bot/seira serve --domain seira.example.com --estates
+npx @seira-bot/seira serve --tailscale --estates
+```
+
+`service install` takes the same option. `--public-url`, `--lan` and `--tunnel`
+do not serve Estates.
+
+| Started with | Link | Who can open it |
+|---|---|---|
+| `--domain` | `https://seira.example.com/e/<id>/` | Anyone with the link, on the open internet, without a sign-in |
+| `--tailscale` | `https://<machine>.<tailnet>.ts.net/e/<id>/` | Anyone on your tailnet who has the link. Tailscale Funnel stays refused |
+
+The files stay on this server, in `estates` in its data folder. A page can be at
+most 5 MB and 200 files, and one server holds at most 200 Estates.
+
+**What a page can and can't do.** A page is untrusted HTML on the same address as
+your Seira, so the server sends it with a `sandbox` policy that gives it no
+origin. It has no cookies and no storage, it can't read your session or an answer
+from Seira's API, and it can't read another Estate. It loads scripts, styles and
+images from its own folder and from cdnjs, jsDelivr and unpkg, and fonts from
+Google Fonts; images, frames and requests to other sites are blocked. It also
+can't `fetch` its own data files, or load its own fonts or JavaScript modules: put
+the data in the HTML or in a plain script file.
+
+The address bar shows your server's address on every Estate, so don't type a
+password or a code into one.
+
+**Who can publish.** On a server whose sign-in list names other people, a bot
+publishes or takes down a page only in a conversation of an admin, or of a user
+an admin trusts ([Always allow](#always-allow-a-trusted-user)). A conversation
+that another user opened or wrote in can do neither. Without a sign-in list,
+everyone you pair can publish through a bot, a chat-only device included. The
+Share and Unpublish buttons always need an admin.
+
+**Live pages.** A page asked to stay live is published again when its folder
+changes. On a server whose sign-in list names other people that is off: they can
+change files in a conversation they join, so an Estate changes only when someone
+who may publish asks. A page that was live stops updating once you add the first
+person, keeps its link, and stays that way after they leave.
+
+**A workspace you moved here.** A page at a Seira link stays listed, but this
+server can't update it or take it down: do that where it was published. Publish
+the same folder here and it gets a link of its own on this server.
+
+**Take one down.** Use Delete on the Estates page or Unpublish in the chat, or ask
+the bot. The link then answers exactly like one that never existed. A backup does
+not hold the served files, so a restore brings no page back.
+
+**Change the address.** An Estate opens only at the address it was published for.
+After a move from Tailscale to a domain, or to another name, nothing opens by
+itself: ask the bot to publish the page again. Without `--estates` no link opens,
+and you can still delete each Estate.
+
 ## Connect ChatGPT from the browser
 
 A browser paired with Full access can connect an installed Codex CLI without opening a
