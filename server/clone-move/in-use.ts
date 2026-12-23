@@ -25,7 +25,7 @@ const WORK_TABLES: Readonly<Record<string, readonly string[]>> = {
   "runtime.db": ["assignments", "inbox", "subagent_groups"],
   "workflows.db": ["workflows", "workflow_proposals", "workflow_runs"],
   "whiteboards.db": ["boards"],
-  "documents.db": ["documents"],
+  "documents.db": ["documents", "sheets"],
   "bursts.db": ["bursts"],
   "ai-import/import.db": ["jobs", "receipts"],
 };

@@ -4356,7 +4356,9 @@
       "cloneServer.title": "b93fd77389d69c398aa9db6923e1d371f223ccb1373bef2522adbe70577617b9",
       "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c",
       "server.document.started": "7bd67a143c125f779935f5000d1b2801471f0ca6bb875a378073550f8ad8ce67",
-      "server.document.updated": "7e0724630a40886fc19da58adff72a6ab183c3f612a414c65799608be1045a2c"
+      "server.document.updated": "7e0724630a40886fc19da58adff72a6ab183c3f612a414c65799608be1045a2c",
+      "server.sheet.started": "8aa67777f78c64cc50419e49a286d9649294e084a35614daf5fbf475ef1c77b1",
+      "server.sheet.updated": "2060d156e41dcf5c661a208cbc57081a0141cd381e61117554c5f203f6867880"
     },
     "es": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
@@ -41671,6 +41673,8 @@
       "publishedApps.preview.seiraSignInBody": "314b0d9b64270733ffa1bcfc22cb910eae7673318731e6a1018d774f26a8aa3c",
       "server.document.started": "7bd67a143c125f779935f5000d1b2801471f0ca6bb875a378073550f8ad8ce67",
       "server.document.updated": "7e0724630a40886fc19da58adff72a6ab183c3f612a414c65799608be1045a2c",
+      "server.sheet.started": "8aa67777f78c64cc50419e49a286d9649294e084a35614daf5fbf475ef1c77b1",
+      "server.sheet.updated": "2060d156e41dcf5c661a208cbc57081a0141cd381e61117554c5f203f6867880",
       "document.title": "d6bd8c0aeee80fedb2dbf05c973100c3db04be90c072a88572533f2684131a36",
       "document.rename": "02c6aae53dd99385dc3736f104ffc2613c7937bab6b0ceedc05e3c1ad7b3c14e",
       "document.close": "9e0dfdc1e5317f80cd1be80a6ec0f0fe1aa0be4887356d0818ab6b1ac992cd2b",
@@ -41714,6 +41718,7 @@
       "document.card.changed": "db3cb1c116f0a410592fe8556a43513156ce84faa3b69de7e68635474b2f6a10",
       "document.card.removed": "f3bb0351b940d5371ba0b5722f15483895a7520121845d3c72e1bf082bd7220c",
       "activity.tool.team.document": "d6bd8c0aeee80fedb2dbf05c973100c3db04be90c072a88572533f2684131a36",
+      "activity.tool.team.sheet": "54bf0ebbfb3e0e37f0176d95b0419f19c437e15cd2730ae68ab20e47dd553369",
       "botPanel.library.documents": "b4e929d8bcfe04189801a8ed61496d177d9e30d1b2826f4c9c4d00b3e705fa8b",
       "botPanel.library.newDocument": "1b26844054631e28dfa22ad9be21f455586054f6336616dc1d1abe38c002e0a6",
       "botPanel.library.newDocumentFailed": "b40e578728aa830766101ae1c4e5bab3b38594f8ef22518dff4bff882d57c4f5",

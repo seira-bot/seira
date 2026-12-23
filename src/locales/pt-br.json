@@ -13841,6 +13841,7 @@
   "activity.tool.team.workflow": "Fluxo de trabalho",
   "activity.tool.team.whiteboard": "Quadro branco",
   "activity.tool.team.document": "Documento",
+  "activity.tool.team.sheet": "Planilha",
   "folderAccess.title": "Outras pastas",
   "folderAccess.description": "Quais outras pastas este bot pode usar e se ele pode alterar arquivos nelas.",
   "folderAccess.department.description": "Todos os bots deste departamento podem usar estas pastas. Cada bot pode adicionar as suas nas configurações dele.",
@@ -14842,5 +14843,7 @@
   "attach.zoomFit": "Ajustar imagem à janela",
   "attach.zoomFitShort": "Ajustar",
   "server.document.started": "Comecei o documento “{title}”.",
-  "server.document.updated": "Atualizei o documento “{title}”: {added} adicionados, {changed} alterados, {removed} removidos."
+  "server.document.updated": "Atualizei o documento “{title}”: {added} adicionados, {changed} alterados, {removed} removidos.",
+  "server.sheet.started": "Comecei a planilha “{title}”.",
+  "server.sheet.updated": "Atualizei a planilha “{title}”: {cells} células alteradas."
 }

@@ -14038,6 +14038,7 @@
   "activity.tool.team.workflow": "Workflow",
   "activity.tool.team.whiteboard": "Whiteboard",
   "activity.tool.team.document": "Document",
+  "activity.tool.team.sheet": "Sheet",
   "folderAccess.title": "Other folders",
   "folderAccess.description": "Which other folders this bot may use, and whether it may change files in them.",
   "folderAccess.department.description": "Every bot in this department may use these folders. A bot can add its own folders in its settings.",
@@ -14842,5 +14843,7 @@
   "attach.zoomFit": "Fit image to window",
   "attach.zoomFitShort": "Fit",
   "server.document.started": "Started the document “{title}”.",
-  "server.document.updated": "Updated the document “{title}”: {added} added, {changed} changed, {removed} removed."
+  "server.document.updated": "Updated the document “{title}”: {added} added, {changed} changed, {removed} removed.",
+  "server.sheet.started": "Started the sheet “{title}”.",
+  "server.sheet.updated": "Updated the sheet “{title}”: {cells} cells changed."
 }

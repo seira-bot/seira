@@ -208,7 +208,7 @@ export function stripTeamPrivate(snapshot: { messages: string; runtime: string; 
     for (const table of ["elements", "board_attachments", "tombstones", "writes"]) deleteWhereIn(db, table, "board_id", boards);
     deleteWhereIn(db, "boards", "id", boards);
   });
-  if (snapshot.documents) strip(snapshot.documents, (db) => deleteWhereIn(db, "documents", "thread_id", threads));
+  if (snapshot.documents) strip(snapshot.documents, (db) => { deleteWhereIn(db, "documents", "thread_id", threads); deleteWhereIn(db, "sheets", "thread_id", threads); });
   const removed = new Set<string>();
   if (snapshot.workflows) strip(snapshot.workflows, (db) => { for (const id of stripWorkflows(db, privacy)) removed.add(id); });
   return removed;
