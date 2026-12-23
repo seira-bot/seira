@@ -78,6 +78,11 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
       return { status: response.status, body: await response.json() as any };
     };
     expect((await owner("POST", `/api/bots/${bot.id}/messages`, { text: "carry on", threadId: mainThread })).status).toBe(202);
+    // A capability minted while that turn runs ends with it, so mint once the turn is over.
+    await expect.poll(async () => {
+      const started = readdirSync(dumps).some((name) => name.endsWith(".json") && readFileSync(join(dumps, name), "utf8").includes("carry on"));
+      return started && !(await owner("GET", "/api/bots")).body.bots.find((candidate: any) => candidate.id === bot.id).busy;
+    }, { timeout: hostTimeout(30_000) }).toBe(true);
     const capability = async (botId: string, threadId: string) =>
       (await owner("POST", "/api/testing/internal-capability", { botId, threadId }, { "x-seira-test-capability": CAPABILITY_KEY })).body.token as string;
     const before = new Set(((await owner("GET", "/api/bots")).body.bots.find((candidate: any) => candidate.id === peer.id).tasks as { threadId: string }[]).map((task) => task.threadId));

@@ -11344,7 +11344,7 @@ describe("harness HTTP API", () => {
       expect(saved.status).toBe(200);
       expect(saved.body.imageGen).toEqual({ provider: "custom", configured: true, model: "local/image",
         primary: { provider: "custom", model: "local/image", configured: true }, fallback: null, ready: true, maxPerTurn: 4,
-        customUrl: "http://127.0.0.1:4321/v1", customModel: "local/image",
+        customUrl: "http://127.0.0.1:4321/v1", customEdits: false, customModel: "local/image",
         openaiConfigured: true, openaiShared: false, codexSignedIn: false, codexPlan: null, xaiConfigured: false, customKeyConfigured: true,
         geminiConfigured: false, openrouterConfigured: false, elevenlabsConfigured: false });
       for (const secret of ["openai-avatar-fixture", "custom-avatar-fixture"]) {
