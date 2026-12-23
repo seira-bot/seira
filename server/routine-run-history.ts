@@ -2,6 +2,10 @@ import type { RoutineRun } from "./routines.ts";
 
 const ACTIVE = new Set<RoutineRun["status"]>(["queued", "running", "waiting"]);
 
+/** Whether a run of the routine ever started: a run that was skipped, or stopped in the queue, does not count. */
+export const everStarted = (runs: readonly RoutineRun[], routineId: string): boolean =>
+  runs.some((run) => run.routineId === routineId && run.startedAt !== undefined);
+
 /** Keeps at most `max` run rows. A row that has not ended is never dropped: it owns its run's stop, limit and events.
  * Each row dropped is the oldest ended one of the routine holding the most of them, so a routine that runs every few
  * minutes uses up its own history and not the others'. */

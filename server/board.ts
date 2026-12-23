@@ -5,9 +5,10 @@ import type { Routine } from "./routines.ts";
 import type { Todo } from "../shared/todo.ts";
 import { readyQueue, todoVisible } from "./todos.ts";
 import { upcomingRunsOf } from "./routine-due.ts";
+import { runWaitsOnPerson } from "./routine-person-wait.ts";
 import {
   BOARD_COMING_UP_MAX, BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_TITLE_CHARS,
-  type BoardCard, type BoardColumn, type BoardComingUp, type BoardView,
+  type BoardCard, type BoardColumn, type BoardComingUp, type BoardRunNow, type BoardView,
 } from "../shared/board.ts";
 
 interface HandoffRow {
@@ -51,6 +52,9 @@ interface RunRow extends RoutineRunRef {
   scheduledFor: number;
   startedAt?: number;
   finishedAt?: number;
+  retryAt?: number;
+  waitingSince?: number;
+  attention?: string;
   error?: string;
 }
 
@@ -63,6 +67,8 @@ export interface BoardSources {
   todos?: () => { todos: ReadonlyArray<Todo & { audience?: Audience }>; picker: string | null };
   /** The routines, for Coming up. Absent: the view has no Coming up. */
   routines?: () => readonly RoutineRow[];
+  /** Whether a run of this routine ever started. Absent: only the runs in the Board's window tell. */
+  routineRan?: (routineId: string) => boolean;
 }
 
 type RoutineRow = RoutineRunRef & Pick<Routine, "id" | "name" | "botId" | "enabled" | "schedule" | "nextRunAt" | "createdAt"> &
@@ -138,24 +144,36 @@ function threadCards(sources: BoardSources["threads"], taken: ReadonlySet<string
 function runCards<Run extends RunRow>(runs: readonly Run[], viewer: { routine(run: Run): boolean }): BoardCard[] {
   const cards: BoardCard[] = [];
   for (const run of runs) {
-    if (run.status === "cancelled" || run.status === "missed") continue;
-    if (!viewer.routine(run)) continue;
+    const waits = runWaitsOnPerson(run);
+    if ((!waits && run.status !== "failed") || !viewer.routine(run)) continue;
     const base = {
       id: `routine:${run.id}`, kind: "routine" as const, title: plainTitle(run.routineName), botId: run.botId, routineId: run.routineId,
       ...(run.threadId ? { threadId: run.threadId } : {}), ...(run.groupId ? { groupId: run.groupId } : {}),
-      createdAt: run.scheduledFor, updatedAt: run.finishedAt ?? run.startedAt ?? run.scheduledFor,
+      createdAt: run.scheduledFor, updatedAt: (waits ? run.waitingSince : run.finishedAt) ?? run.startedAt ?? run.scheduledFor,
     };
-    if (run.status === "queued") cards.push({ ...base, column: "todo", state: "queued", group: "next" });
-    else if (run.status === "running" || run.status === "waiting") cards.push({ ...base, column: "working", state: "running" });
-    else if (run.status === "failed") {
-      const error = plain(run.error ?? "", TEXT_CHARS);
-      cards.push({ ...base, column: "needs-you", state: "failed", ...(error ? { error } : {}) });
-    } else cards.push({ ...base, column: "done", state: "completed" });
+    if (waits) { cards.push({ ...base, column: "needs-you", state: "waiting-on-you" }); continue; }
+    const error = plain(run.error ?? "", TEXT_CHARS);
+    cards.push({ ...base, column: "needs-you", state: "failed", ...(error ? { error } : {}) });
   }
   return cards;
 }
 
-function todoCards(source: NonNullable<BoardSources["todos"]>, viewer: BoardViewer, now: number): BoardCard[] {
+function runsNow(runs: readonly RunRow[], viewer: Pick<BoardViewer, "routine">): BoardRunNow[] {
+  const going: BoardRunNow[] = [];
+  for (const run of runs) {
+    const queued = run.status === "queued";
+    if (!queued && run.status !== "running" && !(run.status === "waiting" && !runWaitsOnPerson(run))) continue;
+    if (!viewer.routine(run)) continue;
+    going.push({
+      runId: run.id, routineId: run.routineId, name: plainTitle(run.routineName), botId: run.botId,
+      ...(run.groupId ? { groupId: run.groupId } : {}), ...(run.threadId ? { threadId: run.threadId } : {}),
+      state: queued ? "queued" : "running", at: (queued ? run.retryAt : run.startedAt) ?? run.scheduledFor,
+    });
+  }
+  return going.sort((a, b) => Number(a.state === "queued") - Number(b.state === "queued") || a.at - b.at || (a.runId < b.runId ? -1 : 1));
+}
+
+function todoCards(source: NonNullable<BoardSources["todos"]>, viewer: BoardViewer, now: number, routineRan: (routineId: string) => boolean): BoardCard[] {
   const { picker, ...all } = source();
   const shown = (todo: Todo & { audience?: Audience }) => todoVisible(todo, viewer) && (!viewer.todo || viewer.todo(todo.id));
   const todos = all.todos.filter(shown);
@@ -167,6 +185,7 @@ function todoCards(source: NonNullable<BoardSources["todos"]>, viewer: BoardView
   }
   const cards: BoardCard[] = [];
   for (const todo of todos) {
+    if (todo.routineId && todo.status === "queued" && routineRan(todo.routineId)) continue;
     const base = {
       id: `todo:${todo.id}`, kind: "todo" as const, todoId: todo.id, title: plainTitle(todo.title), botId: todo.botId ?? "",
       ...(todo.madeBy.kind === "bot" && viewer.bot(todo.madeBy.botId) ? { fromBotId: todo.madeBy.botId } : {}),
@@ -243,17 +262,19 @@ export function failedWork<Run extends RunRow>(
     .filter((card) => card.state === "failed" && card.updatedAt >= cutoff);
 }
 
-/** The conversations and todos in the Needs you column. Its other cards, hand-offs and failed runs, have lists of their own. */
+/** The conversations, todos and routine runs that wait on the person in the Needs you column. Its other cards, failed
+ * hand-offs and failed runs, have lists of their own. */
 export const waitingCards = (view: BoardView): BoardCard[] =>
-  view.cards.filter((card) => card.column === "needs-you" && (card.kind === "thread" || card.kind === "todo"));
+  view.cards.filter((card) => card.column === "needs-you" && (card.kind === "thread" || card.kind === "todo" || (card.kind === "routine" && card.state === "waiting-on-you")));
 
 export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date.now()): BoardView {
   const runs = sources.runs(now - BOARD_DONE_WINDOW_MS);
   const handoffs = handoffCards(sources.handoffs(now - BOARD_DONE_WINDOW_MS), viewer);
+  const routineRan = (routineId: string) => sources.routineRan?.(routineId) ?? runs.some((run) => run.routineId === routineId && run.startedAt !== undefined);
   const taken = new Set<string>();
   for (const card of handoffs) if (card.threadId) taken.add(card.threadId);
   for (const run of runs) if (run.threadId) taken.add(run.threadId);
-  const todos = sources.todos ? todoCards(sources.todos, viewer, now) : [];
+  const todos = sources.todos ? todoCards(sources.todos, viewer, now, routineRan) : [];
   for (const card of todos) if (card.threadId) taken.add(card.threadId);
   const cutoff = now - BOARD_DONE_WINDOW_MS;
   const recent = [...handoffs, ...threadCards(sources.threads, taken, viewer), ...runCards(runs, viewer)]
@@ -272,5 +293,5 @@ export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date
       cards.push(card);
     }
   }
-  return { cards, ...(sources.routines ? comingUp(sources.routines(), runs, viewer, now) : {}) };
+  return { cards, runsNow: runsNow(runs, viewer), ...(sources.routines ? comingUp(sources.routines(), runs, viewer, now) : {}) };
 }

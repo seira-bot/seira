@@ -372,7 +372,11 @@ Allowed in the first release:
   50 at most. An approval names its tool, never the command or its input. A card
   of any other kind (a sign-in, a setting, a proposal, the use of your own
   computer) is left out.
-- Read the Board and move a card by hand (`POST /api/board/move` with `cardId`,
+- Read the Board. `cards` holds a routine run only when it failed or waits on the
+  person. `runsNow` lists the runs that are going, `comingUp` the next three
+  planned ones within 24 hours, and `comingUpMore` counts the rest. An older
+  computer sends none of the three.
+- Move a card on the Board by hand (`POST /api/board/move` with `cardId`,
   `column` and, for Done, a `reason`, which a todo does not keep). A card in
   Needs you goes to Done. A todo in To do starts now with `working`. A finished
   todo goes back to its bot's queue with `todo`: its result is cleared and its
