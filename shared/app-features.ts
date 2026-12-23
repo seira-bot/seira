@@ -574,7 +574,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "pages-apps",
     name: "Estates (pages and apps)",
     place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
-    does: "Pages and apps a bot put online, each with its link, who can open it, a preview and Delete. Drafts lists each chat whiteboard once, and show_html pages (slides, mockups). Publishing needs the person's request; app hosting is in Cloud plans.",
+    does: "Pages and apps a bot put online, each with its link, who can open it, a preview and Delete. Drafts lists chat whiteboards, documents and show_html pages. Publishing needs the person's request; app hosting is in Cloud plans.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
     releaseNotes: ["estates", "estatesDrafts", "chatDrafts"],
   },

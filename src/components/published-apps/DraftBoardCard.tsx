@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
-import { AppWindow, MessageSquare, PanelRight, Presentation } from "lucide-react";
+import { AppWindow, FileText, MessageSquare, PanelRight, Presentation } from "lucide-react";
 
+import type { DocumentSummary } from "../../../shared/document";
 import type { DraftPage } from "../../../shared/published-apps";
 import type { WhiteboardSummary } from "../../../shared/whiteboard";
 import { t } from "@/lib/i18n";
@@ -52,6 +53,36 @@ export function DraftBoardCard({ board, place, onOpen }: { board: WhiteboardSumm
         {onOpen && (
           <div className="mt-auto flex items-center gap-2">
             <button type="button" className="ui-button ui-button-md" onClick={onOpen} aria-label={t("publishedApps.drafts.openOf", { name: board.title })}>
+              <PanelRight size={14} aria-hidden="true" />{t("whiteboard.card.open")}
+            </button>
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** A document of a chat: its title, where it is, and Open beside that chat. */
+export function DraftDocumentCard({ doc, place, onOpen }: { doc: DocumentSummary; place?: string; onOpen?: () => void }) {
+  const pill = "inline-block rounded-full bg-inset px-2 py-0.5 text-[12px] text-ink-secondary";
+  const facts = [place, relativeTime(doc.updatedAt)].filter(Boolean).join(" · ");
+  return (
+    <li data-draft-document={doc.id} className="flex flex-col overflow-hidden rounded-2xl border border-hairline/40 bg-card">
+      <div className="flex aspect-[16/10] w-full items-center justify-center border-b border-hairline/30 bg-raised">
+        <FileText size={28} aria-hidden className="text-ink-tertiary" />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-2 p-3.5">
+        <div className="min-w-0">
+          <h3 dir="auto" className="truncate text-[15px] font-semibold text-ink" title={doc.title}>{doc.title}</h3>
+          <p dir="auto" className="mt-0.5 truncate text-[13px] text-ink-secondary">{facts}</p>
+          <p className="mt-1.5 flex flex-wrap gap-1.5">
+            <span className={pill}>{t("publishedApps.drafts.document")}</span>
+            <span data-draft-badge className={pill}>{t("publishedApps.drafts.badge")}</span>
+          </p>
+        </div>
+        {onOpen && (
+          <div className="mt-auto flex items-center gap-2">
+            <button type="button" className="ui-button ui-button-md" onClick={onOpen} aria-label={t("publishedApps.drafts.openOf", { name: doc.title })}>
               <PanelRight size={14} aria-hidden="true" />{t("whiteboard.card.open")}
             </button>
           </div>

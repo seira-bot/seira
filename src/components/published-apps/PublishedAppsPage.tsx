@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { opensWithLogin, type DraftPage, type PublishedApp, type PublishedAppDeleteRefusal, type PublishedAppsList } from "../../../shared/published-apps";
+import type { DocumentSummary } from "../../../shared/document";
 import type { WhiteboardSummary } from "../../../shared/whiteboard";
 import { openExternalLink } from "@/lib/app-links";
 import { landOnSearchHit } from "@/lib/focus-message";
@@ -8,13 +9,14 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { showAppBesideChat } from "@/lib/page-open";
+import { openDocument } from "@/lib/document-open";
 import { openWhiteboard } from "@/lib/whiteboard-open";
 import { rememberPublishedApps } from "@/lib/published-apps";
 import { api, ApiError } from "@/state/api";
 import { useStore, type AppState } from "@/state/store";
 import { SeiraCharacter } from "../seira-character";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "../ToolPageShell";
-import { chatForThread, DraftBoardCard, DraftPageCard } from "./DraftBoardCard";
+import { chatForThread, DraftBoardCard, DraftDocumentCard, DraftPageCard } from "./DraftBoardCard";
 import { PublishedAppCard, type DeleteProblem } from "./PublishedAppCard";
 
 const DELETE_PROBLEMS: Record<PublishedAppDeleteRefusal, LocaleKey> = {
@@ -32,14 +34,16 @@ export function chatFor(app: PublishedApp, state: Pick<AppState, "bots" | "group
   return room ? { type: "select", id: room.id } : bot ? { type: "select", id: bot.id } : null;
 }
 
-type DraftKind = "all" | "whiteboards" | "apps";
-type Draft = { kind: "whiteboard" | "app"; at: number } & ({ board: WhiteboardSummary } | { page: DraftPage });
+type DraftKind = "all" | "whiteboards" | "documents" | "apps";
+type Draft = { kind: "whiteboard" | "document" | "app"; at: number } & ({ board: WhiteboardSummary } | { page: DraftPage } | { doc: DocumentSummary });
+const KIND_OF: Record<Exclude<DraftKind, "all">, Draft["kind"]> = { whiteboards: "whiteboard", documents: "document", apps: "app" };
 
-/** Whiteboards and pages from chats as one list, the latest change first, without a page that is listed as an Estate. */
-export function draftList(boards: readonly WhiteboardSummary[], pages: readonly DraftPage[], online: readonly PublishedApp[]): Draft[] {
+/** Whiteboards, documents and pages from chats as one list, the latest change first, without a page that is listed as an Estate. */
+export function draftList(boards: readonly WhiteboardSummary[], pages: readonly DraftPage[], online: readonly PublishedApp[], docs: readonly DocumentSummary[] = []): Draft[] {
   const links = new Set(online.map((app) => app.url).filter(Boolean));
   return [
     ...boards.map((board): Draft => ({ kind: "whiteboard", at: board.updatedAt, board })),
+    ...docs.map((doc): Draft => ({ kind: "document", at: doc.updatedAt, doc })),
     ...pages.filter((page) => !page.publishedUrl || !links.has(page.publishedUrl)).map((page): Draft => ({ kind: page.whiteboard ? "whiteboard" : "app", at: page.at, page })),
   ].sort((a, b) => b.at - a.at);
 }
@@ -52,6 +56,7 @@ export function PublishedAppsPage() {
   const [failed, setFailed] = useState(false);
   const [boards, setBoards] = useState<WhiteboardSummary[]>([]);
   const [pages, setPages] = useState<DraftPage[]>([]);
+  const [docs, setDocs] = useState<DocumentSummary[]>([]);
   const [shown, setShown] = useState<DraftKind>("all");
   const showThreads = useShowThreads();
   const back = useRef<HTMLButtonElement>(null);
@@ -80,6 +85,8 @@ export function PublishedAppsPage() {
       .then((list) => { if (!controller.signal.aborted) setBoards(list.whiteboards); }, () => undefined);
     api<{ pages: DraftPage[] }>("/api/draft-pages", { signal: controller.signal })
       .then((list) => { if (!controller.signal.aborted) setPages(list.pages); }, () => undefined);
+    api<{ documents: DocumentSummary[] }>("/api/documents?recent=1", { signal: controller.signal })
+      .then((list) => { if (!controller.signal.aborted) setDocs(list.documents); }, () => undefined);
     return () => controller.abort();
   }, []);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
@@ -100,17 +107,22 @@ export function PublishedAppsPage() {
     dispatch(chat.action);
     openWhiteboard(board.threadId, { boardId: board.id });
   };
+  const openDoc = (doc: DocumentSummary) => {
+    const chat = chatForThread(doc.threadId, state);
+    if (!chat) return;
+    dispatch(chat.action);
+    openDocument(doc.threadId, doc.id);
+  };
   const showPage = (page: DraftPage) => {
     const hit = { ...page, role: "bot", kind: "app", snippet: "", matchStart: 0, matchLength: 0, onActivePath: true };
     void landOnSearchHit(hit, state, dispatch, showThreads).catch(() => dispatch({ type: "error", message: t("chat.conversationGone") }));
   };
-  const drafts = draftList(boards, pages, apps ?? []);
-  const boardCount = drafts.filter((draft) => draft.kind === "whiteboard").length;
-  const appCount = drafts.length - boardCount;
-  // The kinds can be picked only while both are listed; otherwise every draft shows.
-  const mixed = boardCount > 0 && appCount > 0;
-  const filter: DraftKind = mixed ? shown : "all";
-  const listed = drafts.filter((draft) => filter === "all" || (filter === "whiteboards" ? draft.kind === "whiteboard" : draft.kind === "app"));
+  const drafts = draftList(boards, pages, apps ?? [], docs);
+  const kinds = (["whiteboards", "documents", "apps"] as const).map((kind) => [kind, drafts.filter((draft) => draft.kind === KIND_OF[kind]).length] as const).filter(([, count]) => count > 0);
+  // The kinds can be picked only while two or more are listed; otherwise every draft shows.
+  const mixed = kinds.length > 1;
+  const filter: DraftKind = mixed && kinds.some(([kind]) => kind === shown) ? shown : "all";
+  const listed = drafts.filter((draft) => filter === "all" || draft.kind === KIND_OF[filter]);
   const remove = async (app: PublishedApp): Promise<DeleteProblem | null> => {
     try {
       await api("/api/published-apps/delete", { method: "POST", body: JSON.stringify({ id: app.id }) });
@@ -158,8 +170,7 @@ export function PublishedAppsPage() {
               <p className="mt-1 mb-3 text-[13px] leading-relaxed text-ink-secondary">{t("publishedApps.drafts.body")}</p>
               {mixed && (
                 <div role="group" aria-label={t("publishedApps.drafts.filterLabel")} className="mb-3 flex flex-wrap gap-1.5">
-                  {([["all", "publishedApps.drafts.filter.all", drafts.length], ["whiteboards", "publishedApps.drafts.filter.whiteboards", boardCount],
-                    ["apps", "publishedApps.drafts.filter.apps", appCount]] as const).map(([kind, label, count]) => (
+                  {([["all", drafts.length] as const, ...kinds]).map(([kind, count]) => [kind, `publishedApps.drafts.filter.${kind}` as const, count] as const).map(([kind, label, count]) => (
                     <button key={kind} type="button" data-draft-filter={kind} aria-pressed={filter === kind} onClick={() => setShown(kind)}
                       className={`rounded-full px-3 py-1 text-[13px] transition-colors ${filter === kind ? "bg-ink text-panel" : "bg-raised/70 text-ink-secondary hover:text-ink"}`}>
                       {t(label, { count })}
@@ -169,6 +180,11 @@ export function PublishedAppsPage() {
               )}
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-4">
                 {listed.map((draft) => {
+                  if ("doc" in draft) {
+                    const { doc } = draft;
+                    const chat = chatForThread(doc.threadId, state);
+                    return <DraftDocumentCard key={doc.id} doc={doc} place={chat?.name} onOpen={chat ? () => openDoc(doc) : undefined} />;
+                  }
                   if ("page" in draft) {
                     const { page } = draft;
                     const here = page.botId ? state.bots.some((bot) => bot.id === page.botId) : state.groups.some((room) => room.id === page.groupId);

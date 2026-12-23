@@ -41354,7 +41354,7 @@
       "publishedApps.subtitle": "e64d2413785e366ddc65fb4ad9f5f93fa908f61471fcd5f8ad9563f1db3244dd",
       "onboarding.tour.estates": "3e91a72a2259dd3e81d83c4ca5d2881fee7caaff3726afe72797c39addd22094",
       "publishedApps.drafts.title": "f592e6a4db3c6638e1c6ce47797d4919cfb9ede30ae233939e44de189f6a5347",
-      "publishedApps.drafts.body": "3ce7107822fcc6e633b824db437bd84abb3c3eaac5df274ece8bd39cdd914f29",
+      "publishedApps.drafts.body": "dee93aca32eca7b0c4fb24663a50a4087b8a5b41107a43a62457f184b2eeebc9",
       "publishedApps.drafts.badge": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
       "publishedApps.drafts.whiteboard": "40295e7054aafca3b6c4ff5c5235252caac11319a283dc6c730e931831288e68",
       "publishedApps.drafts.openOf": "b2b365541e1bd54d52cffb6b13558927e7fe2795d9638be97df093ca5dc1bb82",
@@ -41736,7 +41736,9 @@
       "botPanel.library.newDocument": "1b26844054631e28dfa22ad9be21f455586054f6336616dc1d1abe38c002e0a6",
       "botPanel.library.newDocumentFailed": "b40e578728aa830766101ae1c4e5bab3b38594f8ef22518dff4bff882d57c4f5",
       "composer.document": "d6bd8c0aeee80fedb2dbf05c973100c3db04be90c072a88572533f2684131a36",
-      "onboarding.tour.make": "d4f94867dfebc8174b1f32c57456173e1cd07e7862fc98d4192833526652a093"
+      "onboarding.tour.make": "d4f94867dfebc8174b1f32c57456173e1cd07e7862fc98d4192833526652a093",
+      "publishedApps.drafts.document": "d6bd8c0aeee80fedb2dbf05c973100c3db04be90c072a88572533f2684131a36",
+      "publishedApps.drafts.filter.documents": "c04fb2fd36599bbce4503bad28823b625076cf1396fdc51516230645128455c9"
     },
     "zh": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",

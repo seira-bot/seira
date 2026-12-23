@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DraftPage, PublishedApp } from "../../../shared/published-apps";
+import type { DocumentSummary } from "../../../shared/document";
 import type { WhiteboardSummary } from "../../../shared/whiteboard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,6 +28,7 @@ class FakeApiError extends Error {
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api, ApiError: FakeApiError }));
 vi.mock("@/lib/app-links", () => ({ openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
+vi.mock("@/lib/document-open", () => ({ openDocument: (threadId: string, documentId: string) => { fixture.boardsOpened.push({ threadId, documentId }); } }));
 vi.mock("@/lib/whiteboard-open", () => ({ openWhiteboard: (threadId: string, ref: unknown) => { fixture.boardsOpened.push({ threadId, ref }); } }));
 vi.mock("@/lib/focus-message", () => ({ landOnSearchHit: async (hit: unknown) => { fixture.landed.push(hit); } }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
@@ -53,6 +55,7 @@ let included: { used: number; max: number } | undefined;
 let deleteAnswer: () => Promise<unknown>;
 let boards: WhiteboardSummary[];
 let pages: DraftPage[];
+let docs: DocumentSummary[];
 const draftPage = (messageId: string, title: string, ago: number, owner: { botId: string } | { groupId: string } = { botId: "mira" }, name = "Mira"): DraftPage => ({
   threadId: "botId" in owner ? "ada-chat" : "room-thread", messageId, title, at: NOW - ago, name, ...owner,
 });
@@ -68,6 +71,7 @@ beforeEach(() => {
   included = undefined;
   boards = [];
   pages = [];
+  docs = [];
   fixture.boardsOpened.length = 0;
   fixture.landed.length = 0;
   deleteAnswer = async () => ({ ok: true });
@@ -88,6 +92,7 @@ beforeEach(() => {
     if (path.startsWith("/api/published-apps/framing")) return { framing: "allowed" };
     if (path === "/api/whiteboards?recent=1") return { whiteboards: boards };
     if (path === "/api/draft-pages") return { pages };
+    if (path === "/api/documents?recent=1") return { documents: docs };
     throw new Error(`unexpected ${path}`);
   });
   host = document.createElement("div");
@@ -373,6 +378,20 @@ describe("drafts on the Estates page", () => {
     expect(order()).toEqual(["m-new", "m-old"]);
     await act(async () => chips[1]!.click());
     expect(order()).toEqual(["b-task"]);
+  });
+
+  it("lists documents as drafts with their own filter, and opens one beside its chat", async () => {
+    boards = [board("b-task", "ada-chat", "Launch plan")];
+    docs = [{ id: "doc_0000000000000001", threadId: "ada-chat", title: "Launch brief", seq: 4, blockCount: 6, createdBy: { kind: "bot", id: "mira" }, createdAt: NOW - 86_400_000, updatedAt: NOW - 60_000 }];
+    await show();
+    const doc = host.querySelector<HTMLElement>('[data-draft-document="doc_0000000000000001"]')!;
+    expect(doc.textContent).toContain("Launch brief");
+    expect(doc.textContent).toContain("Document");
+    expect([...host.querySelectorAll("[data-draft-filter]")].map((chip) => chip.textContent)).toEqual(["All (2)", "Whiteboards (1)", "Documents (1)"]);
+    act(() => host.querySelector<HTMLButtonElement>('[data-draft-filter="documents"]')!.click());
+    expect(host.querySelectorAll("[data-draft-board], [data-draft-document]")).toHaveLength(1);
+    await act(async () => button(doc, "Open Launch brief beside its chat").click());
+    expect(fixture.boardsOpened).toEqual([{ threadId: "ada-chat", documentId: "doc_0000000000000001" }]);
   });
 
   it("lists a whiteboard a bot made as a page as a Whiteboard, counted and filtered with the others", async () => {
