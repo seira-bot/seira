@@ -91,4 +91,40 @@ describe("usage ledger through real turns", () => {
     expect((await api("/api/plan-usage/history", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
     expect((await api("/api/usage/flags", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
   }, 120_000);
+
+  it("counts annoyance only in what the owner's own device typed, and shows it to nobody else", async () => {
+    const created = await control(["new-bot", "--name", "Tone probe"]);
+    const botId = created.bot.id as string;
+    const settled = async () => expect(JSON.stringify(await control(["wait", "--bot", botId, "--timeout", "30"]))).toContain("settled");
+    await control(["send", "--bot", botId, "--text", "hello, wtf"]);
+    await settled();
+
+    const owner = await pair("Owner's phone");
+    const send = async (text: string, token?: string, over: Record<string, unknown> = { typed: true }) => {
+      expect([200, 201, 202]).toContain((await api(`/api/bots/${encodeURIComponent(botId)}/messages`, jsonRequest({ text, ...over }, token))).status);
+      await settled();
+    };
+    await send("ugh. that's wrong", owner);
+    await send("wtf from a script on this machine");
+    const client = await pair("Client phone", ["client"]);
+    await send("wtf from someone else's phone", client);
+    await send("wtf from an MCP client with the owner's sign-in", owner, {});
+    await send("wtf from a job nobody watches", owner, { typed: true, unwatched: true });
+    await send("thanks", owner, { typed: true, sendId: "0b6c2f8e-6d0c-4d5e-9a53-6f1f0a7c1e11" });
+    await send("thanks", owner, { typed: true, sendId: "0b6c2f8e-6d0c-4d5e-9a53-6f1f0a7c1e11" });
+    expect((await api(`/api/bots/${encodeURIComponent(botId)}/messages`, jsonRequest({ text: "ugh", typed: "yes" }, owner))).status).toBe(400);
+
+    const as = (token?: string) => api("/api/usage/annoyance", token ? { headers: { authorization: `Bearer ${token}` } } : {});
+    const seen = await as(owner);
+    expect(seen.status).toBe(200);
+    const view = (await seen.json()) as any;
+    expect(view).toMatchObject({ messages: 2, annoyed: 1, bots: [{ key: `bot:${botId}`, label: "Tone probe", messages: 2, annoyed: 1 }] });
+    expect(view.models).toHaveLength(1);
+    const month = new Date().toISOString().slice(0, 7);
+    const kept = readFileSync(join(session.info.dataDir, "usage", "annoyance", `${month}.jsonl`), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(kept.map(({ at: _at, threadId: _threadId, ...row }) => row)).toEqual([{ signals: { exasperation: 1, correction: 1 } }, {}]);
+    expect((await as(client)).status).toBe(403);
+    expect((await as()).status, "a headless loopback, where a bot's own shell can reach the server").toBe(403);
+    expect((await api("/api/usage/annoyance?from=2026-13-01", { headers: { authorization: `Bearer ${owner}` } })).status).toBe(400);
+  }, 120_000);
 });
