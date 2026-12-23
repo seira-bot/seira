@@ -1648,13 +1648,13 @@ the Trash go too. These stay:
 
 - Bots, with their folders (memory and skills), routines, workflows, keys and
   settings.
-- A conversation that is running, waits for a teammate or has a message
-  waiting, and one in a channel.
+- A conversation that is running, waits for a teammate or for your answer, or
+  has a message waiting, and one in a channel.
 - A folder of your own that a conversation worked in. Only Seira's checkpoints
   of it go, once no other conversation of the bot works there.
 - A work folder that another conversation still works in, or that an MCP
-  server, a routine or a workflow names; and an attachment or engine session
-  that something else still uses.
+  server, a routine, a workflow, a webhook, an app trigger or a planned call
+  names; and an attachment or engine session that something else still uses.
 - A folder you mounted inside a work folder.
 
 An app that a conversation published stays online, but if its site record was
@@ -1669,9 +1669,9 @@ everywhere else; `SEIRA_LOOPBACK_TRUST=service` turns that off.
 
 A stop or a restart in the middle loses nothing: Seira finishes the removal at
 its next start. A file that Seira may not delete, such as one a container wrote
-as another user, stays in the work folder while everything else goes. The
-result says so and the server's log names the conversation, so that you can
-delete the folder yourself.
+as another user, stays in the work folder while everything else goes (on macOS
+and Windows, more of that folder can stay). The result says so and the server's
+log names the conversation, so that you can delete the folder yourself.
 
 ## Putting a proxy in front
 

@@ -62,11 +62,17 @@ async function removeThroughFolders(root: string, parts: string[], errors: unkno
 }
 
 async function holdsMount(path: string, device: number): Promise<boolean> {
-  const stat = await lstat(path);
-  if (!stat.isDirectory()) return false;
-  if (stat.dev !== device) return true;
-  for (const name of await readdir(path)) if (await holdsMount(join(path, name), device)) return true;
-  return false;
+  try {
+    const stat = await lstat(path);
+    if (!stat.isDirectory()) return false;
+    if (stat.dev !== device) return true;
+    for (const name of await readdir(path)) if (await holdsMount(join(path, name), device)) return true;
+    return false;
+  } catch (error) {
+    // What this process may not list, the removal cannot empty either.
+    if (gone(error) || ["EACCES", "EPERM"].includes(codeOf(error))) return false;
+    throw error;
+  }
 }
 
 /** Removes `path`, which must be plainly under `root`: every folder between them a real folder. A link is removed, never

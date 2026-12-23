@@ -60,8 +60,8 @@ export function ClearHistoryButton({ bot, onCleared }: { bot: { id: string; name
       title={bot ? t("settings.clearHistory.titleBot", { name: bot.name }) : t("settings.clearHistory.titleAll")}
       confirmLabel={clearing ? t("settings.clearHistory.clearing") : t("settings.clearHistory.confirm")}
       onCancel={() => { if (!clearing) setOpen(false); }} onConfirm={() => void clear()}
-      body={<div className="flex flex-col gap-3">
-        <p>{t("settings.clearHistory.body")}</p>
+      body={<span className="flex flex-col gap-3">
+        <span>{t("settings.clearHistory.body")}</span>
         <label className="flex flex-col gap-1 text-ink">
           {t("settings.clearHistory.age")}
           <Select value={age ?? ""} disabled={clearing} onChange={(event) => setAge(HISTORY_AGES.find((days) => String(days) === event.target.value) ?? null)}>
@@ -69,11 +69,11 @@ export function ClearHistoryButton({ bot, onCleared }: { bot: { id: string; name
             {HISTORY_AGES.map((days) => <option key={days} value={days}>{t("settings.clearHistory.olderThan", { days })}</option>)}
           </Select>
         </label>
-        {error ? <p role="alert" className="text-danger">{error}</p>
-          : <p role="status" data-clear-history-preview className="text-ink">
+        {error ? <span role="alert" className="text-danger">{error}</span>
+          : <span role="status" data-clear-history-preview className="text-ink">
             {!preview ? t("settings.storage.measuring") : preview.threads === 0 ? t("settings.clearHistory.none") : t("settings.clearHistory.frees", { found: conversations("found", preview.threads), size: storageSize(preview.bytes) })}
             {preview && preview.running > 0 && ` ${conversations("running", preview.running)}`}
-          </p>}
-      </div>} />
+          </span>}
+      </span>} />
   </>;
 }
