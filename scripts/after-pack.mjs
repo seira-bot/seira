@@ -10,6 +10,7 @@ import {
 import { fileURLToPath } from "node:url";
 import { verifyBrowserBundle } from "./prepare-browser.mjs";
 import { pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion, verifyDuckdbTree } from "./prepare-duckdb.mjs";
+import { assertNoWhatsAppHelper } from "./no-whatsapp-helper.mjs";
 import { LIPO_ARCH, isMachO, writeThinMachO } from "./mac-thin.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -148,6 +149,7 @@ export default async function afterPack(context) {
     await rm(path.join(resources, "app-update.yml"), { force: true });
   }
   await assertNoSourceMaps(resources);
+  assertNoWhatsAppHelper(context.appOutDir);
   await validateCloudflared(resources, context.electronPlatformName, Boolean(context.packager));
   const browserRoot = path.join(resources, "browser-engine");
   const hasBrowser = await lstat(browserRoot).then(() => true, (error) => {

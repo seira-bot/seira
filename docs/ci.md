@@ -230,6 +230,22 @@ holds these rules for every `package-*.yml` file:
   script in `package.json` ends with `electron-builder ... --publish never`.
 - It has one `actions/upload-artifact` step with `if-no-files-found: error`.
 
+## WhatsApp helper workflows
+
+`whatsapp-helper-release.yml` builds `seira-wa` for eight targets and publishes
+the builds as the release `seira-wa-v<version>`. `whatsapp-helper-install.yml`
+installs a build on each target with the installer of Seira, starts it, and
+removes it. [Releasing](releasing.md#the-whatsapp-program) has the steps.
+
+- A pull request runs the builds only when it changes the version, a dependency,
+  the pinned Rust, or a build script. It runs the install of the published builds
+  when it changes the pins or the installer.
+- The jobs that run pull request code hold no secret, no permission, and no cache.
+- The `publish` job runs only from a manual start on `main`, after the release
+  gate, and only when every target was built and installed. It is behind the
+  `release` environment and runs only scripts of the workflow commit.
+- `seira-wa/ci/rust-release.sha256` pins Rust for every system.
+
 ## Release workflow
 
 `.github/workflows/release.yml` turns a merged version bump into a published

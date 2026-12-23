@@ -1,0 +1,201 @@
+# Builds the WhatsApp program `seira-wa` for every target and publishes the builds as one release (docs/releasing.md).
+# The release has its own tag, `seira-wa-v<version>`, and is never the Latest release.
+#
+# - `build` and `install` hold no secret, no write token and no cache. A pull request that changes the build runs only these.
+# - `publish` runs only from a manual start on `main`, and only when every target was built, installed and started.
+#   It runs only scripts from the workflow commit. A target that fails publishes nothing.
+# - Rust comes from the archives that seira-wa/ci/rust-release.sha256 pins.
+# - Nothing here changes the app. A pull request pins the published builds in server/whatsapp/release-manifest.json.
+# scripts/ci-workflow.test.ts holds these rules.
+name: WhatsApp helper release
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/whatsapp-helper-install.yml
+      - .github/workflows/whatsapp-helper-release.yml
+      - scripts/build-whatsapp-helper.mjs
+      - scripts/check-whatsapp-install.ts
+      - scripts/whatsapp-helper-release.mjs
+      - seira-wa/Cargo.lock
+      - seira-wa/Cargo.toml
+      - seira-wa/ci/rust-release.sha256
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whatsapp-helper-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The older Ubuntu decides the oldest glibc that the program starts on.
+        include:
+          - { target: linux-x64, runner: ubuntu-22.04, host: x86_64-unknown-linux-gnu, triple: x86_64-unknown-linux-gnu }
+          - { target: linux-arm64, runner: ubuntu-22.04-arm, host: aarch64-unknown-linux-gnu, triple: aarch64-unknown-linux-gnu }
+          - { target: linux-x64-musl, runner: ubuntu-22.04, host: x86_64-unknown-linux-gnu, triple: x86_64-unknown-linux-musl }
+          - { target: linux-arm64-musl, runner: ubuntu-22.04-arm, host: aarch64-unknown-linux-gnu, triple: aarch64-unknown-linux-musl }
+          - { target: darwin-x64, runner: macos-15-intel, host: x86_64-apple-darwin, triple: x86_64-apple-darwin }
+          - { target: darwin-arm64, runner: macos-15, host: aarch64-apple-darwin, triple: aarch64-apple-darwin }
+          - { target: win32-x64, runner: windows-2025, host: x86_64-pc-windows-msvc, triple: x86_64-pc-windows-msvc }
+          - { target: win32-arm64, runner: windows-11-arm, host: aarch64-pc-windows-msvc, triple: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Rust
+        working-directory: ${{ runner.temp }}
+        env:
+          HOST: ${{ matrix.host }}
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          set -euo pipefail
+          mkdir rust
+          pins=$(tr -d '\r' < "$GITHUB_WORKSPACE/seira-wa/ci/rust-release.sha256" | grep -E "  (rustc|cargo)-[0-9.]+-$HOST\.tar\.gz$|  rust-std-[0-9.]+-($HOST|$TRIPLE)\.tar\.gz$")
+          while read -r sha256 archive; do
+            curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$archive" "https://static.rust-lang.org/dist/$archive"
+            echo "$sha256  $archive" | shasum -a 256 -c -
+            tar -xzf "$archive"
+            for component in rustc cargo "rust-std-$HOST" "rust-std-$TRIPLE"; do
+              if [ -d "${archive%.tar.gz}/$component" ]; then cp -R "${archive%.tar.gz}/$component/." rust/; fi
+            done
+            rm -r "$archive" "${archive%.tar.gz}"
+          done <<< "$pins"
+          echo "$RUNNER_TEMP/rust/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
+      - name: Install the C compiler for musl
+        if: ${{ endsWith(matrix.target, '-musl') }}
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          set -euo pipefail
+          [ "$(command -v cargo)" -ef "$RUNNER_TEMP/rust/bin/cargo" ] || [ "$(command -v cargo)" -ef "$RUNNER_TEMP/rust/bin/cargo.exe" ] || { echo "::error::cargo is not the pinned one."; exit 1; }
+          cargo --version
+          node scripts/build-whatsapp-helper.mjs "$TARGET" whatsapp-build
+          shasum -a 256 whatsapp-build/* | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: seira-wa-${{ matrix.target }}
+          path: whatsapp-build/
+          if-no-files-found: error
+          retention-days: 14
+
+  install:
+    name: check
+    needs: build
+    uses: ./.github/workflows/whatsapp-helper-install.yml
+    with:
+      built: true
+
+  gate:
+    name: release gate
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pass: ${{ steps.gate.outputs.pass }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Run the release gate
+        id: gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_HUMAN_REVIEWERS: ${{ vars.RELEASE_HUMAN_REVIEWERS }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          node scripts/release-gate.mjs --sha "$SHA" && status=0 || status=$?
+          case "$status" in
+            0) echo "pass=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "pass=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
+  approval:
+    name: approval for a run that the gate flagged
+    needs: gate
+    if: ${{ needs.gate.outputs.pass == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release-approval
+    permissions: {}
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - run: echo "The wait of the release-approval environment ended."
+
+  publish:
+    name: publish the builds
+    needs: [build, install, gate, approval]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.install.result == 'success' && github.ref == 'refs/heads/main' && needs.gate.result == 'success' && (needs.gate.outputs.pass == 'true' || (needs.approval.result == 'success' && needs.approval.outputs.attempt == github.run_attempt)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/publish-browser-engine-release.mjs
+            scripts/release-assets.mjs
+            scripts/whatsapp-helper-release.mjs
+            seira-wa/Cargo.toml
+            third_party/seira-wa/THIRD_PARTY_LICENSES.txt
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: seira-wa-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/whatsapp-helper
+      - name: Add the licences of the packages in the program
+        shell: bash
+        run: cp third_party/seira-wa/THIRD_PARTY_LICENSES.txt "$RUNNER_TEMP/whatsapp-helper/"
+      - name: Record where the builds come from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/whatsapp-helper/seira-wa-*
+      - name: Publish the release of the program
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: node scripts/whatsapp-helper-release.mjs publish "$RUNNER_TEMP/whatsapp-helper" --commit "$SHA"

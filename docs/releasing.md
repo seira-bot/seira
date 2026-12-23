@@ -942,6 +942,61 @@ packaging. See [browser packaging](browser-packaging.md) for update ownership,
 license provenance, and Linux sandbox limits. A build with missing browser
 resources must fail. Do not ship a package that downloads them on first use.
 
+## The WhatsApp program
+
+`seira-wa` runs WhatsApp in its own process. No package of the app and no server
+image contains it: Seira downloads it when a person installs WhatsApp. The packing
+hooks, the npm workflow, and the image check fail when a package contains it.
+
+The builds have their own release, with the tag `seira-wa-v<version>`. It is not
+part of an app release, for one reason: the app ships the SHA-256 of each build in
+`server/whatsapp/release-manifest.json`, and that file must be in the release
+commit. The desktop packages, the npm package, the Flatpak, the snap, and the
+server image all come from that commit. A hash that is only known during the
+release run would be missing from it.
+
+To publish a new version:
+
+1. Raise `version` in `seira-wa/Cargo.toml` (and in `seira-wa/Cargo.lock`) in a
+   pull request. The pull request builds, installs, and starts every target.
+2. After the merge, start the `WhatsApp helper release` workflow on `main`:
+
+   ```sh
+   gh workflow run whatsapp-helper-release.yml --ref main
+   ```
+
+   It builds the eight targets, installs each one with the installer of Seira on
+   its own system, and starts it. The release becomes public only when every
+   target passed and GitHub holds exactly the files that were built. It is never
+   marked Latest. When a target fails, nothing is published.
+3. Write the pins, and open a pull request with the changed file:
+
+   ```sh
+   node scripts/whatsapp-helper-release.mjs pin <version>
+   ```
+
+   The command downloads each public file and hashes it again. The hashes of the
+   earlier version move to `previous`, so an installed copy can run until its
+   update. The `WhatsApp helper install` workflow then installs every target from
+   the pinned address.
+
+A person gets the new version with the next app release.
+
+To check a build:
+
+- `gh attestation verify seira-wa-linux-x64 --repo seira-bot/seira` shows the
+  workflow run and the commit that made the file.
+- On Linux, build the commit again and compare the SHA-256. Use the Ubuntu
+  version, the C compiler, and the Rust version of the workflow, because each of
+  them changes the bytes:
+
+  ```sh
+  node scripts/build-whatsapp-helper.mjs linux-x64 <folder>
+  ```
+
+The macOS and Windows files have no Apple or Microsoft signature. A signature
+changes the file, so if one is added, add it before the hash is taken.
+
 ## Milestones
 
 Each release has a milestone with the name of its tag, for example `v0.1.189`.
