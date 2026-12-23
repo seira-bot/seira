@@ -208,6 +208,7 @@ describe("running a task that changes files", () => {
       ["command", { tool: "terminal", command: { command: "rm -rf /", cwd: "/copy" } }, "deny"],
       ["line-first", { tool: "shell", commandLine: "rm -rf /", command: { command: "ls", cwd: "/copy" } }, "deny"],
       ["no-line", { tool: "shell" }, "deny"], ["blank", { tool: "Bash", commandLine: " " }, "deny"],
+      ["title", { tool: "other", summary: "rm -rf /" }, "deny"], ["words", { tool: "other", summary: "Update the page's title" }, "allow"],
     ];
     const run = async () => {
       const one = played(inBox((turn, say) => {

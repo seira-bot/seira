@@ -941,7 +941,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         return session;
       };
 
-      const sendTurn = async (turn: SendTurnInput, retryOf?: { turnId: string; goOn(): void }) => {
+      const sendTurn = async (turn: SendTurnInput, retryOf?: { turnId: string; goOn(): void; release(): void }) => {
         requireRunning();
         if (startupModelRefresh) await startupModelRefresh;
         requireRunning();
@@ -969,7 +969,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         ) {
           const authenticated = await support.isAuthenticated(env, turnConfig, instanceId, instanceEnvNames(input.environment, env));
           requireRunning();
-          if (!authenticated) {
+          if (!authenticated) { retryOf?.release();
             emit({ ...base(threadId, turnId), type: "turn.started" });
             emit({ ...base(threadId, turnId), type: "runtime.error", message: support.loginNoteOf?.(instanceId) ?? support.loginNote, setup: true });
             emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "auth_required", cost: null });
@@ -994,7 +994,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             ? await support.resolveCommand(env, turnConfig, instanceId, turn)
             : { command: turnConfig.cli };
         } catch (error) {
-          requireRunning(); if (error instanceof AcpLaunchRefused) closeSession(threadId, "account");
+          requireRunning(); if (error instanceof AcpLaunchRefused) closeSession(threadId, "account"); retryOf?.release();
           emit({ ...base(threadId, turnId), type: "turn.started" });
           emit({
             ...base(threadId, turnId),
@@ -1035,8 +1035,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const sessionKey = JSON.stringify([mcpServers, turn.toolScope ?? null, inheritedScopeFingerprint]);
 
         if (turn.sessionReset) {
-          closeSession(threadId, "reset");
-          sessionAllows.delete(threadId);
+          closeSession(threadId, "reset"); sessionAllows.delete(threadId);
         }
         const pooled = sessions.get(threadId);
         let session: AcpSession;
@@ -1460,7 +1459,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
               if (untouched && retryUnderToolLimit(e, { key: toolLimitKey, model: resolvedModel, engine: DRIVER_KIND, retry: () => {
                 acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.(); const halt = () => { state.stopped = true; }, waiting = { stop: halt, interrupt: halt, turnId, asks }; active.set(threadId, waiting); // a stop meanwhile must reach the launch
-                return sendTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: session.sessionId ?? turn.resumeCursor }, { turnId, goOn: () => { if (state.stopped) throw new Error("Stopped."); } }).finally(() => { if (active.get(threadId) === waiting) active.delete(threadId); });
+                const goOn = () => { if (state.stopped) throw new Error("Stopped."); }, drop = () => { if (active.get(threadId) === waiting) active.delete(threadId); }; // before the turn's last event: its listener may start the next turn
+                return sendTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: session.sessionId ?? turn.resumeCursor }, { turnId, goOn, release: () => { goOn(); drop(); } }).finally(drop);
               }, failed: (error) => { acknowledge(); if (!state.stopped) emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) });
                 emit({ ...base(threadId, turnId), type: "turn.completed", ok: state.stopped, stopReason: state.stopped ? "cancelled" : "rpc_error", cost: null }); } })) return;
               const message = e instanceof Error ? e.message : String(e);

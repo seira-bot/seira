@@ -435,12 +435,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
         return null;
       };
-      let completed = false;
       /** A launch that threw started no process of its own; `active` may still hold the one it was to replace. */
       const launchFailed = async (error: unknown) => {
         authBridge?.close();
-        if (completed) return;
-        completed = true;
         const left = active.get(threadId);
         if (left?.turnId === turnId) {
           if (!(await left.stop())) unstopped.set(threadId, left.stop);
@@ -698,7 +695,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         rpcPending.clear();
         const complete = () => {
           if (active.get(threadId)?.stop !== stop) return;
-          active.delete(threadId); completed = true;
+          active.delete(threadId);
           emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}) });
         };
         completeStoppedTurn = complete;

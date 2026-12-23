@@ -1334,7 +1334,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         cleanupUnownedLaunch();
         throw error;
       }
-      if (turn.guestConfined || turn.heldBox) warmContracts.delete(threadId);
+      if (turn.guestConfined) warmContracts.delete(threadId);
       else {
         warmContracts.set(threadId, {
           args: [...args], env: { ...env }, cwd, ...(accountHome ? { instanceHome: accountHome } : {}), system: launchSystem ?? null,

@@ -13,7 +13,7 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { forgetToolCountLimits } from "../../tool-count-limit.ts";
 import * as procs from "../../procs.ts";
-import { createAcpDriver } from "./core.ts";
+import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { GrokAgentDriver } from "./grok.ts";
 import { createOpenCodeDriver, resetOpenCodeModelCache } from "./opencode-go.ts";
 
@@ -125,29 +125,72 @@ describe("a model that takes a limited number of tools", () => {
     expect(prompts(f.scratch)).toHaveLength(4);
   });
 
-  it.each(["endSession", "interruptTurn"] as const)("starts no process when %s comes before the retry's launch", async (way) => {
-    let commands = 0, goOn!: () => void;
-    const held = new Promise<void>((resolve) => { goOn = resolve; });
+  /** An agent whose first turn is refused for its 40 tools, so that it is sent again. */
+  const retrying = async (support: Partial<AcpSupport>) => {
     const driver = createAcpDriver({
       driverKind: "retryStopTest", displayName: "Retry Stop", models: { default: "m", options: [{ id: "m", label: "M" }] }, defaultCli: FAKE_CLI, nativeSource: "retry-stop.acp", loginNote: "never reached",
-      spawnArgs: () => [], pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true,
-      resolveCommand: async (_env, config) => { if (++commands === 2) await held; return { command: config.cli }; },
+      spawnArgs: () => [], pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true, ...support,
     });
     const f = await open(driver as unknown as ReturnType<typeof createOpenCodeDriver>, "retry-stop", (scratch) => ({ FAKE_ACP_TOOL_LIMIT: "30", FAKE_ACP_RPC_APPEND_FILE: join(scratch, "rpc.jsonl") }));
-    const { adapter } = fixtures.at(-1)!.instance;
-    const spawned = vi.spyOn(procs, "spawnCli");
-    const run = f.run("t-stop", { integrations: { custom: { big: toolsFile(f.scratch, "big", 40) } } });
-    await vi.waitFor(() => expect(commands).toBe(2), { timeout: 10_000 });
-    expect(adapter.hasSession("t-stop")).toBe(true);
-    if (way === "endSession") expect(await adapter.endSession!("t-stop")).toBe(false);
-    else await adapter.interruptTurn("t-stop");
+    const run = (more: Record<string, unknown> = {}) => f.run("t-stop", { integrations: { custom: { big: toolsFile(f.scratch, "big", 40) } }, ...more });
+    return { ...f, run, adapter: fixtures.at(-1)!.instance.adapter, recorder: fixtures.at(-1)!.recorder, spawned: vi.spyOn(procs, "spawnCli") };
+  };
+  /** A step that goes on at once the first time, and the second time once `goOn` is called. */
+  const secondWaits = () => {
+    let calls = 0, goOn!: () => void;
+    const held = new Promise<void>((resolve) => { goOn = resolve; });
+    return { step: async () => { if (++calls === 2) await held; }, reached: () => vi.waitFor(() => expect(calls).toBe(2), { timeout: 10_000 }), goOn };
+  };
+
+  it.each([
+    ["endSession", "launch command"], ["interruptTurn", "launch command"], ["endSession", "admission"], ["interruptTurn", "admission"],
+  ] as const)("starts no process when %s comes while the retry waits for its %s", async (way, at) => {
+    const { step, reached, goOn } = secondWaits();
+    const f = await retrying(at === "admission" ? { restartOnMcpChange: true } : { resolveCommand: async (_env, config) => { await step(); return { command: config.cli }; } });
+    const run = f.run(at === "admission" ? { engineAdmission: step } : {});
+    await reached();
+    expect(f.adapter.hasSession("t-stop")).toBe(true);
+    if (way === "endSession") expect(await f.adapter.endSession!("t-stop")).toBe(false);
+    else await f.adapter.interruptTurn("t-stop");
     goOn();
     const { done, events } = await run;
     expect(done).toMatchObject({ ok: true, stopReason: "cancelled" });
     expect(events.filter((event) => event.type === "turn.completed" || event.type === "runtime.error")).toHaveLength(1);
-    expect(await adapter.endSession!("t-stop")).toBe(true);
-    expect(spawned).toHaveBeenCalledTimes(1);
+    expect(await f.adapter.endSession!("t-stop")).toBe(true);
+    expect(f.spawned).toHaveBeenCalledTimes(1);
     expect(prompts(f.scratch).filter((method) => method === "session/prompt")).toHaveLength(1);
+  });
+
+  describe.each(["auth_required", "setup_required", "rpc_error"] as const)("a retry that ends in %s", (reason) => {
+    /** Only the second check fails, once `step` lets it. */
+    const failing = (step: () => Promise<void>) => {
+      let calls = 0;
+      const second = async () => { const failed = ++calls === 2; await step(); return failed; };
+      return retrying(reason === "auth_required" ? { requireAuthenticationBeforeSpawn: true, isAuthenticated: async () => !(await second()) }
+        : reason === "setup_required" ? { resolveCommand: async (_env, config) => { if (await second()) throw new Error("Set it up."); return { command: config.cli }; } }
+          : { applyTurnEnv: () => { if (++calls === 2) throw new Error("Broken."); } });
+    };
+
+    it("lets the listener of its end start the next turn at once", async () => {
+      const f = await failing(async () => {});
+      let next: Promise<unknown> | undefined;
+      f.adapter.onEvent((event) => { if (event.type === "turn.completed") next ??= f.adapter.sendTurn({ threadId: "t-stop", text: "next" }); });
+      expect((await f.run()).done).toMatchObject({ ok: false, stopReason: reason });
+      const { turnId } = await next as { turnId: string };
+      expect(await f.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    });
+
+    it.skipIf(reason === "rpc_error")("is cancelled when it was stopped before", async () => {
+      const { step, reached, goOn } = secondWaits();
+      const f = await failing(step);
+      const run = f.run();
+      await reached();
+      await f.adapter.interruptTurn("t-stop");
+      goOn();
+      const { done, events } = await run;
+      expect(done).toMatchObject({ ok: true, stopReason: "cancelled" });
+      expect(events.some((event) => event.type === "runtime.error")).toBe(false);
+    });
   });
 
   it("retries only once, then says in plain words what to turn off", async () => {
