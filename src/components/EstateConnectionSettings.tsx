@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { Check, Copy } from "lucide-react";
 import type { EstateConnectionStatus, EstateEnded } from "../../shared/estate-connection";
 import { formatDateTime, formatTime, namesLocale } from "@/lib/clock-time";
@@ -28,15 +28,17 @@ const ENDED: Record<EstateEnded, LocaleKey> = {
 type Pending = Extract<EstateConnectionStatus, { state: "pending" }>;
 type Code = NonNullable<Pending["code"]>;
 
+/** A newer server can send a reason that this page does not know. */
+const endedText = (reason: EstateEnded) => t(Object.hasOwn(ENDED, reason) ? ENDED[reason] : "estateConnection.none");
 const day = (at: number) => new Date(at).toLocaleDateString(namesLocale(), { year: "numeric", month: "short", day: "numeric" });
 const until = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? formatTime(at) : formatDateTime(at));
 const webAddress = (url: string) => /^https?:\/\//i.test(url);
 const statusOf = (cause: unknown) => (cause instanceof ApiError ? cause.status : 0);
 
-function CodeCard({ code, expiresAt }: { code: Code; expiresAt: number }) {
+function CodeCard({ code, expiresAt, ref }: { code: Code; expiresAt: number; ref: Ref<HTMLDivElement> }) {
   const { state, copy } = useCopyFeedback(code.userCode);
   return (
-    <div data-estate-code="" className="flex flex-col gap-2 px-4 py-3">
+    <div ref={ref} data-estate-code="" role="group" tabIndex={-1} aria-label={t("estateConnection.enterCode")} className="flex flex-col gap-2 px-4 py-3 outline-none">
       <p className="text-[13px] leading-[18px] text-ink">{t("estateConnection.enterCode")}</p>
       {webAddress(code.verificationUrl)
         ? <a href={code.verificationUrl} target="_blank" rel="noreferrer" className="self-start break-all text-[13px] leading-[18px] text-accent-text hover:underline focus-visible:underline">{code.verificationUrl}</a>
@@ -64,20 +66,30 @@ export function EstateConnectionSettings() {
   const [notice, setNotice] = useState<string | null>(null);
   /** Counts what this page asked for. An answer to an older question is not shown. */
   const asked = useRef(0);
+  /** A change of the state that comes by itself, for a screen reader. */
+  const [said, setSaid] = useState("");
+  const shown = useRef<EstateConnectionStatus["state"] | null>(null);
   const main = useRef<HTMLButtonElement>(null);
-  const focusMain = useRef(false);
+  const card = useRef<HTMLDivElement>(null);
+  const focusNext = useRef<"main" | "code" | null>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
-    if (!focusMain.current || busy) return;
-    focusMain.current = false;
-    main.current?.focus();
+    const next = focusNext.current;
+    if (!next || busy) return;
+    focusNext.current = null;
+    (next === "code" ? card : main).current?.focus();
   });
 
   const show = (next: EstateConnectionStatus) => {
     setStatus(next);
     setBlocked(null);
     if (next.state !== "connected") setAsking(false);
+    if (shown.current !== null && shown.current !== next.state) {
+      setError(null);
+      setSaid(next.state === "connected" ? t("estateConnection.connected") : next.state === "ended" ? endedText(next.reason) : "");
+    }
+    shown.current = next.state;
   };
   const read = async () => {
     const mine = ++asked.current;
@@ -117,17 +129,18 @@ export function EstateConnectionSettings() {
       const answer: EstateConnectionStatus & { revoked?: boolean } = await api(PATH, { method: what === "start" ? "POST" : "DELETE" });
       if (!alive.current || mine !== asked.current) return;
       show(answer);
-      if (what === "stop") {
-        focusMain.current = true;
-        const heard = answer.revoked !== false;
+      if (what === "start") focusNext.current = "code";
+      else {
+        focusNext.current = "main";
+        const heard = answer.revoked === true;
         setNotice(t(wasPending ? heard ? "estateConnection.stopped" : "estateConnection.stoppedUnheard"
           : heard ? "estateConnection.disconnected" : "estateConnection.disconnectedUnheard"));
       }
     } catch (cause) {
       if (!alive.current || mine !== asked.current) return;
       const code = statusOf(cause);
-      setError(t(code === 403 ? "estateConnection.adminOnly" : code === 409 ? "estateConnection.changed" : code === 503 ? "estateConnection.noAnswer" : "estateConnection.failed"));
       await read();
+      if (alive.current) setError(t(code === 403 ? "estateConnection.adminOnly" : code === 409 ? "estateConnection.changed" : code === 503 ? "estateConnection.noAnswer" : "estateConnection.failed"));
     } finally {
       if (alive.current) setBusy(null);
     }
@@ -143,19 +156,20 @@ export function EstateConnectionSettings() {
   const stop = <button type="button" disabled={busy !== null} onClick={() => void change("stop")} className="ui-button">{t(busy === "stop" ? "estateConnection.stopping" : "estateConnection.stop")}</button>;
   return (
     <SettingsGroup label={t("estateConnection.title")} block="estates" description={t("estateConnection.description")}>
+      <span role="status" data-estate-said="" className="sr-only">{said}</span>
       <SettingsRows>
         {!status && !blocked && <SettingsSkeletonRows />}
         {blocked === "refused" && <SettingsEmptyRow>{t("estateConnection.adminOnly")}</SettingsEmptyRow>}
         {blocked === "unread" && (
           <SettingRow title={t("estateConnection.unread")}>
-            <button type="button" onClick={() => void read()} className="ui-button">{t("common.tryAgain")}</button>
+            <button type="button" disabled={busy !== null} onClick={() => void read()} className="ui-button">{t("common.tryAgain")}</button>
           </SettingRow>
         )}
         {status?.state === "unavailable" && <SettingRow title={t("estateConnection.unavailable")} subtitle={t("estateConnection.unavailableLine")}>{null}</SettingRow>}
         {status?.state === "none" && <SettingRow title={t("estateConnection.none")} subtitle={t("estateConnection.noneLine")}>{connect("estateConnection.connect")}</SettingRow>}
-        {status?.state === "ended" && <SettingRow title={t("estateConnection.none")} subtitle={t(ENDED[status.reason] ?? "estateConnection.ended.failed")}>{connect("estateConnection.connectAgain")}</SettingRow>}
+        {status?.state === "ended" && <SettingRow title={t("estateConnection.none")} subtitle={endedText(status.reason)}>{connect("estateConnection.connectAgain")}</SettingRow>}
         {status?.state === "pending" && <>
-          {status.code && <CodeCard code={status.code} expiresAt={status.expiresAt} />}
+          {status.code && <CodeCard ref={card} code={status.code} expiresAt={status.expiresAt} />}
           {status.code
             ? <SettingRow title={t("estateConnection.waiting")}>{stop}</SettingRow>
             : <SettingRow title={t("estateConnection.waiting")} subtitle={t("estateConnection.otherCode", { time: until(status.expiresAt) })}>{stop}{connect("estateConnection.newCode")}</SettingRow>}
@@ -166,7 +180,7 @@ export function EstateConnectionSettings() {
             message={asking ? t("estateConnection.disconnectAsk") : t("estateConnection.endsOn", { date: day(status.endsAt) })}>
             {asking ? <>
               <button type="button" disabled={busy !== null} data-danger="" onClick={() => void change("stop")} className="ui-button">{t(busy === "stop" ? "estateConnection.disconnecting" : "estateConnection.disconnect")}</button>
-              <button key="cancel" type="button" autoFocus disabled={busy !== null} onClick={() => { focusMain.current = true; setAsking(false); }} className="ui-button">{t("common.cancel")}</button>
+              <button key="cancel" type="button" autoFocus disabled={busy !== null} onClick={() => { focusNext.current = "main"; setAsking(false); }} className="ui-button">{t("common.cancel")}</button>
             </> : <button key="ask" ref={main} type="button" disabled={busy !== null} onClick={ask} className="ui-button">{t("estateConnection.disconnect")}</button>}
           </SettingRow>
         )}

@@ -84,6 +84,7 @@ describe("each state", () => {
     await click("Connect");
     expect(sent().at(-1)).toBe(`POST ${PATH}`);
     expect(host.querySelector("code")?.textContent).toBe("ABCD-1234");
+    expect(document.activeElement).toBe(host.querySelector("[data-estate-code]"));
     expect(text()).toContain("The code works until");
     expect(text()).toContain("Enter this code only if you started this connection yourself.");
     const links = [...host.querySelectorAll("a")];
@@ -111,6 +112,7 @@ describe("each state", () => {
     await poll(new TypeError("fetch failed"));
     expect(host.querySelector("code")?.textContent).toBe("ABCD-1234");
     await poll(connected);
+    expect(host.querySelector("[data-estate-said]")?.textContent).toBe("Connected");
     expect(text()).toContain("Since Jan 5, 2026");
     expect(text()).toContain("Ends on Feb 4, 2026.");
     expect(text()).not.toContain("could not be read");
@@ -161,7 +163,7 @@ describe("disconnect", () => {
     await click("Disconnect");
     answer({ state: "none", revoked: true });
     await click("Disconnect");
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("Disconnected.");
+    expect([...host.querySelectorAll('[role="status"]')].at(-1)?.textContent).toBe("Disconnected.");
   });
 
   it("stops an open request without a question", async () => {
@@ -169,11 +171,39 @@ describe("disconnect", () => {
     answer({ state: "none", revoked: true });
     await click("Stop");
     expect(host.querySelector("code")).toBeNull();
-    expect(text()).toContain("The code no longer works.");
+    expect(text()).toContain("the code no longer works.");
   });
 });
 
 describe("an answer that is late or refused", () => {
+  it("says that a connection can remain when the service did not hear Stop", async () => {
+    await open(mine);
+    answer({ state: "none", revoked: false });
+    await click("Stop");
+    expect(text()).toContain("If the code was already approved, the connection there ends by itself after 30 days.");
+  });
+
+  it("lets no other read drop the answer to Stop", async () => {
+    await open(mine);
+    await poll(new TypeError("fetch failed"));
+    let late!: (value: unknown) => void;
+    fixture.api.mockReturnValueOnce(new Promise((resolve) => { late = resolve; }));
+    await click("Stop");
+    await click("Try again");
+    await act(async () => { late({ state: "none", revoked: false }); await vi.advanceTimersByTimeAsync(0); });
+    expect(text()).toContain("did not hear it");
+  });
+
+  it("drops an old error once the state moves on", async () => {
+    await open(mine);
+    answer(refused(500));
+    answer(mine);
+    await click("Stop");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("did not work");
+    await poll(connected);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("drops a read that began before Stop", async () => {
     await open(mine);
     let late!: (value: unknown) => void;
