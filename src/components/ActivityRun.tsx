@@ -42,6 +42,7 @@ export function ActivityRun({
   durationMs,
   status,
   trace,
+  flush = false,
   children,
 }: {
   messages: Message[];
@@ -56,6 +57,8 @@ export function ActivityRun({
   status?: RunStatus;
   /** Advanced mode: the recorded trace of this turn, reached from the foot of the open card. */
   trace?: { id: string; at: number; durationMs?: number };
+  /** Without the room a chat leaves for the bot's face: a thread's pane has no such column. */
+  flush?: boolean;
   children: React.ReactNode;
 }) {
   // Panel draws one collapsed line per turn, Simple's, that opens in place; every step is in pane 4's Run log.
@@ -72,7 +75,7 @@ export function ActivityRun({
     if (forceOpen) setOpen(true);
   }, [forceOpen]);
   return (
-    <div data-activity-run data-run-status={advanced || panel ? state : undefined} data-panel-activity={panel ? "" : undefined} className={cn("flex min-w-0 justify-start", BOT_TURN_INDENT)}>
+    <div data-activity-run data-run-status={advanced || panel ? state : undefined} data-panel-activity={panel ? "" : undefined} className={cn("flex min-w-0 justify-start", !flush && BOT_TURN_INDENT)}>
       <div className="min-w-0 max-w-[44rem] flex-1 overflow-hidden rounded-xl border border-hairline">
         <button
           type="button"

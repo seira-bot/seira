@@ -1,14 +1,15 @@
 import { CornerDownRight, MessagesSquare } from "lucide-react";
 import { useReactor } from "@/lib/cloud-guest";
 import { t } from "@/lib/i18n";
+import { isThreadLine } from "@/lib/room-thread-lines";
 import { otherSpeaker } from "@/lib/own-profile";
 import { replyAuthor } from "@/lib/replies";
 import type { Action, Message } from "@/state/store";
 
 /** The thread replies on this page, per root: a reply that arrives after the page loaded counts at once. */
-export function loadedThreadReplies(messages: readonly Pick<Message, "threadRootId">[]): Map<string, number> {
+export function loadedThreadReplies(messages: readonly Pick<Message, "kind" | "threadRootId">[]): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const { threadRootId } of messages) if (threadRootId) counts.set(threadRootId, (counts.get(threadRootId) ?? 0) + 1);
+  for (const { kind, threadRootId } of messages) if (threadRootId && isThreadLine({ kind })) counts.set(threadRootId, (counts.get(threadRootId) ?? 0) + 1);
   return counts;
 }
 

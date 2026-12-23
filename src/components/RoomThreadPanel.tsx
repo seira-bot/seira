@@ -5,24 +5,39 @@ import { prependComposerDraft, useDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { otherSpeaker } from "@/lib/own-profile";
 import { useReactor } from "@/lib/cloud-guest";
-import { formatTime, type Action, type Group, type Message } from "@/state/store";
+import { formatTime, useStore, type Action, type Group, type Message } from "@/state/store";
+import { useLiveToolIds } from "@/hooks/use-live-tool-ids";
+import { groupActivityRuns } from "@/lib/activity-runs";
+import { showToolCallsEnabled } from "@/lib/feature-flags";
+import { useAdvancedMode } from "@/lib/interface-mode";
+import { roomActivityVisible } from "@/lib/room-activity";
+import { roomRunTraces } from "@/lib/room-run-traces";
+import { isThreadLine } from "@/lib/room-thread-lines";
+import { roomThreadWorking } from "@/lib/room-threads";
+import { useRoomRetry } from "@/lib/use-room-retry";
+import { isCancelledTranscriptRow } from "../../shared/client-cancel";
+import { ActivityRun } from "./ActivityRun";
+import { CancelledTurnRow } from "./CancelledTurnRow";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { DigestChip } from "./DigestChip";
+import { RoomActivityRow } from "./RoomToolChip";
 import { sidePanelCls } from "./bot-panel/side-panel";
 import { useGroupTagConfirm } from "./GroupTagConfirm";
 
-const THREAD_LINE_KINDS = new Set<Message["kind"]>(["text", "widget", "app"]);
-
-/** The thread's first message and its replies, in the order they were said. Only lines this page has loaded count. */
-export function roomThreadLines(messages: readonly Message[], rootId: string): { root: Message | undefined; replies: Message[] } {
+/** The thread's first message, its replies, and its rows: the replies with the tool steps and digests of the turns that
+ * gave them, in the order they came. Only lines this page has loaded count. */
+export function roomThreadLines(messages: readonly Message[], rootId: string): { root: Message | undefined; replies: Message[]; rows: Message[] } {
+  const rows = messages.filter((message) => message.threadRootId === rootId && (isThreadLine(message) || message.kind === "activity" || message.kind === "digest"));
   return {
     root: messages.find((message) => message.id === rootId),
-    replies: messages.filter((message) => message.threadRootId === rootId && THREAD_LINE_KINDS.has(message.kind)),
+    replies: rows.filter(isThreadLine),
+    rows,
   };
 }
 
 /** A message a thread can start from or continue: the kinds the server accepts as a thread's first message, with words, and already saved. */
 export function canReplyInThread(message: Pick<Message, "id" | "kind" | "text">): boolean {
-  return THREAD_LINE_KINDS.has(message.kind) && Boolean(message.text?.trim()) && !message.id.startsWith("optimistic-");
+  return isThreadLine(message) && Boolean(message.text?.trim()) && !message.id.startsWith("optimistic-");
 }
 
 /** Opens a message's thread in the panel and puts the cursor in its reply box. A reply line opens the thread it is in. */
@@ -31,7 +46,7 @@ export function replyInThread(dispatch: (action: Action) => void, threadId: stri
 }
 
 export function RoomThreadPanel({ group, rootId, focusRequest, dispatch }: { group: Group; rootId: string; focusRequest?: number; dispatch: (action: Action) => void }) {
-  const { root, replies } = useMemo(() => roomThreadLines(group.messages, rootId), [group.messages, rootId]);
+  const { root, replies, rows } = useMemo(() => roomThreadLines(group.messages, rootId), [group.messages, rootId]);
   const draftId = `room-thread:${group.threadId}:${rootId}`;
   const [draft, setDraft] = useDraft(draftId);
   const [alsoInRoom, setAlsoInRoom] = useState(false);
@@ -49,7 +64,7 @@ export function RoomThreadPanel({ group, rootId, focusRequest, dispatch }: { gro
     const text = draft.trim();
     if (!text || !root) return;
     if (!confirmed && groupTag.asks(text)) return;
-    dispatch({ type: "sendGroup", groupId: group.id, threadId, text, threadRootId: rootId, ...(alsoInRoom ? { alsoInRoom: true } : {}), onError: () => prependComposerDraft(draftId, text) });
+    dispatch({ type: "sendGroup", groupId: group.id, threadId, text, threadRootId: rootId, ...(alsoInRoom ? { alsoInRoom: true } : {}), onError: () => { prependComposerDraft(draftId, text); if (alsoInRoom) setAlsoInRoom(true); } });
     setDraft("");
     setAlsoInRoom(false);
   };
@@ -78,7 +93,7 @@ export function RoomThreadPanel({ group, rootId, focusRequest, dispatch }: { gro
           <span className="h-px flex-1 bg-hairline" />
         </div>
         <ol className="flex flex-col gap-3" aria-label={t("room.thread.replies")}>
-          {replies.map((reply) => <li key={reply.id}><ThreadLine group={group} message={reply} /></li>)}
+          <ThreadRows group={group} rows={rows} dispatch={dispatch} />
         </ol>
       </div>
       <form onSubmit={send} className="flex shrink-0 flex-wrap items-end gap-2 border-t border-hairline/40 p-3">
@@ -100,6 +115,35 @@ export function RoomThreadPanel({ group, rootId, focusRequest, dispatch }: { gro
     {groupTag.dialog(() => send(undefined, true), boxRef)}
     </>
   );
+}
+
+function ThreadRows({ group, rows, dispatch }: { group: Group; rows: Message[]; dispatch: (action: Action) => void }) {
+  const { state } = useStore();
+  const advanced = useAdvancedMode();
+  const showToolCalls = showToolCallsEnabled(state.config, advanced);
+  const busy = roomThreadWorking(group, group.threadId);
+  const liveTools = useLiveToolIds(group.messages, { busy, turnStartedAt: group.turnStartedAt });
+  const retryOf = useRoomRetry(group, group.messages, busy, dispatch);
+  const items = useMemo(() => groupActivityRuns(rows.filter((row) =>
+    row.kind === "activity" ? roomActivityVisible(row, showToolCalls) : row.kind !== "digest" || showToolCalls)), [rows, showToolCalls]);
+  const traces = useMemo(() => advanced && showToolCalls ? roomRunTraces(items, rows) : null, [advanced, showToolCalls, items, rows]);
+  const step = (message: Message) => <RoomActivityRow message={message} roomId={group.id} threadId={group.threadId} live={liveTools.has(message.id)} />;
+  return items.map((item) => {
+    if (item.kind === "run") {
+      return (
+        <li key={item.id} data-room-thread-step={item.id}>
+          <ActivityRun flush messages={item.messages} trace={traces?.byRun.get(item.id)}>
+            {item.messages.map((message) => <div key={message.id} className="contents">{step(message)}</div>)}
+          </ActivityRun>
+        </li>
+      );
+    }
+    const { message } = item;
+    if (isCancelledTranscriptRow(message)) return <li key={message.id} data-room-thread-step={message.id}><CancelledTurnRow onRetry={retryOf(message)} /></li>;
+    if (message.kind === "activity") return <li key={message.id} data-room-thread-step={message.id}>{step(message)}</li>;
+    if (message.kind === "digest") return traces?.absorbed.has(message.id) ? null : <li key={message.id} data-room-thread-step={message.id}><DigestChip message={message} /></li>;
+    return <li key={message.id}><ThreadLine group={group} message={message} /></li>;
+  });
 }
 
 function ThreadLine({ group, message, pinned = false }: { group: Group; message: Message; pinned?: boolean }) {

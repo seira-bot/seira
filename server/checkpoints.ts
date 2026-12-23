@@ -179,9 +179,11 @@ export function refusalReason(cwd: string): string | null {
   return null;
 }
 
+/** The folder name under checkpoints/<bot>/ for a working folder, given by its real path. */
+export const checkpointKey = (worktree: string): string => createHash("sha256").update(resolve(worktree)).digest("hex").slice(0, 16);
+
 function shadowDir(botId: string, cwd: string): string {
-  const key = createHash("sha256").update(resolve(cwd)).digest("hex").slice(0, 16);
-  return join(CHECKPOINTS_DIR, botId, key);
+  return join(CHECKPOINTS_DIR, botId, checkpointKey(cwd));
 }
 
 function gitEnv(shadow: string, cwd: string): NodeJS.ProcessEnv {

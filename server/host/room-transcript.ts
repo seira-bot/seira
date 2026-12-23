@@ -155,7 +155,9 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
         const replies = byRoot.get(m.threadRootId);
         if (replies) replies.push(m); else byRoot.set(m.threadRootId, [m]);
       }
-      return [...byRoot].flatMap(([parentId, replies]) => {
+      return [...byRoot].flatMap(([parentId, lines]) => {
+        const replies = lines.filter((m) => m.kind !== "digest");
+        if (!replies.length) return [];
         const parent = readableById.get(parentId);
         // The latest reply that has words: a digest or a teammate's result may come after it.
         const latest = replies.findLast(spoken);

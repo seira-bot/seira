@@ -8,7 +8,6 @@ import { Square } from "lucide-react";
 import {
   useStore,
   formatTime,
-  openRoomThread,
   openThread,
   type Bot,
   type Group,
@@ -19,18 +18,16 @@ import { RoomPicture } from "./RoomPicture";
 import { TurnFace } from "./BotCharacter";
 import { ScreenFrame } from "./ScreenFrame";
 import { RoomHoldsBanner } from "./RoomHoldsBanner";
-import { ThreadChip } from "./ThreadChip";
-import { ToolActivity } from "./ToolActivity";
 import { ThreadRefText } from "./ThreadRefs";
 import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { CompactionChip, DigestChip } from "./DigestChip";
 import { roomActivityVisible } from "@/lib/room-activity";
-import { StatusActivityRow } from "@/components/StatusActivityRow"; import { BugReportNote } from "@/components/BugReportNote"; import { BugOfferLine } from "./BugOffer";
+import { BugReportNote } from "@/components/BugReportNote"; import { BugOfferLine } from "./BugOffer";
 import { botTextShowsSpeaker, laterTextOf, laterTextOwns, runShowsSpeaker } from "@/lib/room-speaker"; import { roomRunTraces } from "@/lib/room-run-traces"; import { roomAddressees } from "@/lib/room-addressees";
 import { defaultResponderName, groupResponseHint, jevRoomRoutingOn } from "@/lib/group-routing";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { FailedTurnRow, MessageBoundary } from "./ChatView";
+import { MessageBoundary } from "./ChatView";
 import { BOT_TURN_INDENT, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_USER_BUBBLE, SIMPLE_USER_MAX } from "./chat-bubble";
 import { ReplyBlocks } from "./ReplyBlocks";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -39,6 +36,7 @@ import { ReactAction, ReactionChips, useCanReact } from "./Reactions";
 import { loadedThreadReplies, RoomThreadCopyLink, RoomThreadPill, shownInRoom } from "./RoomThreadPill";
 import { canReplyInThread, replyInThread, RoomThreadPanel } from "./RoomThreadPanel";
 import { RoomThreadSummaries } from "./RoomThreadSummaries";
+import { RoomActivityRow, RoomToolChip } from "./RoomToolChip";
 import { ClusterLabel } from "./RoomClusterLabel";
 import { copyItem, replyAndCopy, replyInThreadItem, roomPin, useBotMessageMenu, userMessageMenu, userSaveItems } from "./message-menu";
 import { forkMessageItem, ForkLinks } from "./ForkMessage";
@@ -49,8 +47,8 @@ import { useSpeech } from "@/lib/tts/useSpeech";
 import { localSystemVoiceActive } from "@/lib/local-voice";
 import { CancelledTurnRow } from "./CancelledTurnRow";
 import { isCancelledTranscriptRow } from "../../shared/client-cancel";
-import { roomRetryRequest } from "@/lib/room-retry";
-import { botEngine, failedTurnCause } from "@/lib/failed-turn";
+import { useRoomRetry } from "@/lib/use-room-retry";
+import { failedTurnCause } from "@/lib/failed-turn";
 import { CitationSelectionToolbar, SentCitations } from "./CitationUI";
 import { RoomComposer } from "./bot-access/RoomComposer";
 import { ChatErrorBanner, ChatNotice } from "./ChatErrorBanner";
@@ -72,7 +70,7 @@ import { CallSurface } from "./CallSurface";
 import { ApprovalCard } from "./ApprovalCard";
 import { isQuestionCard, QuestionCard } from "./QuestionCard";
 import { ManageMembersPanel } from "./ManageMembersPanel";
-import { groupActivityRuns, isStatusActivity, roomTurnFolds } from "@/lib/activity-runs";
+import { groupActivityRuns, roomTurnFolds } from "@/lib/activity-runs";
 import { TurnNarrationRun } from "./TurnNarrationRun";
 import { ActivityRun } from "./ActivityRun";
 import { cn } from "@/lib/cn";
@@ -93,13 +91,13 @@ import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citatio
 import { highlightCitationSource } from "@/lib/citations-dom";
 import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
 import { pendingApprovals } from "./PendingApproval";
-import { DataResultChip } from "./DataResultChip"; import { PublishedPageCard } from "./PublishedPageCard"; import { TemplateChatCard } from "./TemplateCard"; import { RoomRichRow, UserLineNote } from "./RichMessageRow"; import { TodoChips, useTodoChips } from "./todo/TodoChips"; import { TodoBatchCard } from "./todo/TodoBatchCard";
+import { PublishedPageCard } from "./PublishedPageCard"; import { TemplateChatCard } from "./TemplateCard"; import { RoomRichRow, UserLineNote } from "./RichMessageRow"; import { TodoChips, useTodoChips } from "./todo/TodoChips"; import { TodoBatchCard } from "./todo/TodoBatchCard";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
 import { dayLabel, localDay } from "@/lib/transcript-derivations";
 import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { RoomQueueList, RoutedByLine } from "./RoomQueueList";
 import { JumpToLatestButton } from "./JumpToLatestButton";
-import { HandoffChip } from "./HandoffReply"; import { TeammateChip } from "./TeammateChip"; import { useTeammates } from "@/state/team-people";
+import { useTeammates } from "@/state/team-people";
 import { RoomWorkingFolder } from "./RoomWorkingFolder";
 import { RoomBulletin } from "./RoomBulletin";
 import { RoomHeader } from "./RoomHeader";
@@ -107,34 +105,6 @@ import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { advancedRoomHeader, simpleRoomHeader } from "@/lib/room-panel";
 import { AdvancedRoomHeader } from "./AdvancedRoomHeader";
 import { roomDepartments } from "../../shared/room-mentions";
-
-export function RoomToolChip({ message, roomId, threadId, live = false }: { message: Message; roomId?: string; threadId?: string; live?: boolean }) {
-  const { state, dispatch } = useStore();
-  const tool = message.tool;
-  if (!tool) return null;
-  if (message.threadRef) return <ThreadChip message={message} threadId={threadId} />; if (message.relay) return <TeammateChip message={message} />;
-  if (failedTurnCause(tool.name) !== null) {
-    return <FailedTurnRow tool={tool} engine={botEngine(state.bots.find((b) => b.id === message.from?.botId), state.instances)} botId={message.from?.botId} messageAt={message.at} offer={message.bugOffer} />;
-  }
-  const comm = message.comm;
-  if (comm && comm.groupId !== roomId) {
-    return <HandoffChip message={message} bots={state.bots} threadId={threadId} title={t("room.openBot", { name: comm.withName })} onClick={() => openRoomThread(dispatch, comm, state.groups)} />;
-  }
-  if (!comm) return <ToolActivity tool={tool} live={live} source={threadId ? { threadId, messageId: message.id } : undefined} />;
-  return (
-    <div className="flex justify-start">
-      <div
-        className={cn(
-          "ui-pill",
-          tool.ok === false && "text-danger",
-        )}
-      >
-        {comm && <BotAvatar bot={state.bots.find(b => b.id === comm.withBotId) ?? { name: comm.withName, color: comm.withColor }} state="happy" size={16} animated={false} />}
-        <span className={cn("max-w-[480px] truncate", !comm && "font-mono")}>{tool.name}</span>
-      </div>
-    </div>
-  );
-}
 
 const USER_COLLAPSE_CHARS = 600;
 const USER_COLLAPSE_LINES = 8;
@@ -364,33 +334,9 @@ export const Transcript = memo(function Transcript({
   const headFirst = advanced ? { showToolCalls } : undefined;
   const roleOf = (id?: string) => advanced ? memberOf(id)?.title.trim() || undefined : undefined;
   const openMember = (id: string) => memberOf(id) ? () => dispatch({ type: "toggleSettings", open: true, botId: id }) : undefined;
-  let retryableId: string | undefined;
-  let retryableIndex = -1;
-  for (let index = transcript.length - 1; index >= 0; index -= 1) {
-    const candidate = transcript[index];
-    if (candidate && candidate.kind !== "digest" && candidate.kind !== "compaction") {
-      retryableId = candidate.id;
-      retryableIndex = index;
-      break;
-    }
-  }
-  const retryRequest = useMemo(() => {
-    const newest = transcript[retryableIndex];
-    return newest && isCancelledTranscriptRow(newest) ? roomRetryRequest(transcript, retryableIndex) : null;
-  }, [transcript, retryableIndex]);
+  const retryOf = useRoomRetry(group, transcript, roomBusy, dispatch);
   const liveTools = useLiveToolIds(transcript, { busy: roomBusy, turnStartedAt: group.turnStartedAt });
   const todoChips = useTodoChips();
-  const retryRoom = useCallback(() => {
-    if (!retryRequest || roomBusy) return;
-    dispatch({
-      type: "sendGroup",
-      groupId: group.id,
-      text: retryRequest.text,
-      threadId: group.threadId,
-      mode: retryRequest.mode,
-      ...(retryRequest.replyToId ? { replyToId: retryRequest.replyToId } : {}), ...(retryRequest.threadRootId ? { threadRootId: retryRequest.threadRootId, ...(retryRequest.alsoInRoom ? { alsoInRoom: true } : {}) } : {}),
-    });
-  }, [dispatch, group.id, group.threadId, retryRequest, roomBusy]);
   const focus = state.focusMessage;
   const focusedId = focus && !focus.consumed && focus.threadId === group.threadId ? focus.messageId : null;
   const unreadIds = useMemo(() => unreadMessageIds(messages, unreadDividerId), [messages, unreadDividerId]);
@@ -450,9 +396,8 @@ export const Transcript = memo(function Transcript({
         const routineTarget = routineOwner && hasRoutineExecutionTask(routineOwner.tasks, routineExecutionThreadId)
           ? { botId: routineOwner.id, threadId: routineExecutionThreadId }
           : undefined;
-        const canRetryRoom = m.id === retryableId && retryRequest !== null && !roomBusy;
         const row = isCancelledTranscriptRow(m) ? (
-          <CancelledTurnRow onRetry={canRetryRoom ? retryRoom : undefined} />
+          <CancelledTurnRow onRetry={retryOf(m)} />
         ) :
           m.kind === "secret" && m.secret && m.from?.botId ? (
             <SecretRequestCard botId={m.from.botId} color={m.from.color} threadId={group.threadId} message={m} />
@@ -493,7 +438,7 @@ export const Transcript = memo(function Transcript({
             </div>
           ) : m.kind === "activity" && m.tool ? (
             roomActivityVisible(m, showToolCalls) ? (
-              m.dataResult ? <DataResultChip message={m} /> : isStatusActivity(m) ? <StatusActivityRow message={m} /> : <RoomToolChip message={m} roomId={group.id} threadId={group.threadId} live={liveTools.has(m.id)} />
+              <RoomActivityRow message={m} roomId={group.id} threadId={group.threadId} live={liveTools.has(m.id)} />
             ) : null
           ) : m.kind === "screen" ? (
             <ScreenFrame threadId={group.threadId} message={m} />

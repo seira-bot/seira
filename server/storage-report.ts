@@ -72,7 +72,7 @@ export function updaterCacheDir(platform: NodeJS.Platform = process.platform, en
   return join(base, "seira-updater");
 }
 
-const toolResultFolders = (threadId: string) => [
+export const toolResultFolders = (threadId: string) => [
   threadId.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 80) || "thread",
   threadId.replace(/[^\w.-]/g, "_"),
 ];
@@ -90,14 +90,14 @@ export function uploadsByThread(): Map<string, Set<string>> {
   return found;
 }
 
-/** Bytes per engine session id (lower case) among `wanted`, in every engine folder. */
-async function engineSessionBytes(folders: EngineSessionFolders, wanted: ReadonlySet<string>): Promise<Map<string, number>> {
-  const bytes = new Map<string, number>();
-  const add = async (id: string, path: string) => bytes.set(id, (bytes.get(id) ?? 0) + await bytesUnder(path));
+/** What each engine session id (lower case) among `wanted` keeps on disk, in every engine folder. */
+async function engineSessionPaths(folders: EngineSessionFolders, wanted: ReadonlySet<string>): Promise<Map<string, string[]>> {
+  const paths = new Map<string, string[]>();
+  const add = (id: string, path: string) => { paths.set(id, [...paths.get(id) ?? [], path]); };
   const sweep = async (dir: string) => {
     for (const name of await entries(dir)) {
       const id = sessionIdIn(name);
-      if (id && wanted.has(id)) await add(id, join(dir, name));
+      if (id && wanted.has(id)) add(id, join(dir, name));
     }
   };
   const walk = async (dir: string, depth: number): Promise<void> => {
@@ -106,22 +106,25 @@ async function engineSessionBytes(folders: EngineSessionFolders, wanted: Readonl
       const path = join(dir, name);
       if (await isRealFolder(path)) { await walk(path, depth + 1); continue; }
       const id = sessionIdIn(name);
-      if (id && wanted.has(id)) await add(id, path);
+      if (id && wanted.has(id)) add(id, path);
     }
   };
-  if (!wanted.size) return bytes;
+  if (!wanted.size) return paths;
   for (const root of folders.claude) {
     const projects = join(root, "projects");
     if (await isRealFolder(projects)) for (const folder of await entries(projects)) if (await isRealFolder(join(projects, folder))) await sweep(join(projects, folder));
     for (const folder of CLAUDE_SESSION_FOLDERS) if (await isRealFolder(join(root, folder))) await sweep(join(root, folder));
   }
   for (const root of folders.codex) for (const folder of CODEX_SESSION_FOLDERS) await walk(join(root, folder), 0);
-  return bytes;
+  return paths;
 }
 
-async function piSessionBytes(roots: readonly string[], file: string): Promise<number> {
-  if (!file.endsWith(".jsonl") || !roots.some((root) => plainlyUnder(root, file))) return 0;
-  return bytesUnder(file);
+const isPiSession = (roots: readonly string[], file: string): boolean => file.endsWith(".jsonl") && roots.some((root) => plainlyUnder(root, file));
+
+/** The files and folders these engine sessions (ids, and Pi sessions by path) keep. */
+export async function sessionPaths(folders: EngineSessionFolders, sessions: readonly string[]): Promise<string[]> {
+  const ids = new Set(sessions.filter((session) => !isAbsolute(session)).map((session) => sessionIdIn(session)).filter((id): id is string => Boolean(id)));
+  return [...sessions.filter((session) => isAbsolute(session) && isPiSession(folders.pi, session)), ...[...(await engineSessionPaths(folders, ids)).values()].flat()];
 }
 
 /** How much disk each bot uses, biggest first, and the space no bot owns. */
@@ -130,7 +133,8 @@ export async function measureStorage(deps: StorageReportDeps, bots: readonly Sto
   const uploads = (deps.uploadsByThread ?? uploadsByThread)();
   const folders = deps.engineFolders();
   const ids = new Set(bots.flatMap((bot) => bot.sessions.map((session) => sessionIdIn(session)).filter((id): id is string => Boolean(id))));
-  const sessionBytes = await engineSessionBytes(folders, ids);
+  const sessionBytes = new Map<string, number>();
+  for (const [id, paths] of await engineSessionPaths(folders, ids)) for (const path of paths) sessionBytes.set(id, (sessionBytes.get(id) ?? 0) + await bytesUnder(path));
   const layers = (await entries(join(data, "workspaces"))).filter(isLayerId);
 
   const measured: BotStorage[] = [];
@@ -149,7 +153,7 @@ export async function measureStorage(deps: StorageReportDeps, bots: readonly Sto
     let engineSessionsBytes = 0;
     const seen = new Set<string>();
     for (const session of bot.sessions) {
-      if (isAbsolute(session)) { if (!seen.has(session)) { seen.add(session); engineSessionsBytes += await piSessionBytes(folders.pi, session); } continue; }
+      if (isAbsolute(session)) { if (!seen.has(session)) { seen.add(session); if (isPiSession(folders.pi, session)) engineSessionsBytes += await bytesUnder(session); } continue; }
       const id = sessionIdIn(session);
       if (id && !seen.has(id)) { seen.add(id); engineSessionsBytes += sessionBytes.get(id) ?? 0; }
     }

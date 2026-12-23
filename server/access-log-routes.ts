@@ -522,6 +522,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/starter/awake
 /api/stop-line
 /api/storage
+/api/storage/history
+/api/storage/history/clear
 /api/sync
 /api/sync/changes
 /api/sync/folders

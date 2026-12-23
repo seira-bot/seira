@@ -176,3 +176,41 @@ it("puts a reply the server refused back in the box", async () => {
   expect(host.querySelector<HTMLTextAreaElement>("[data-room-thread-box]")!.value).toBe("Do not lose me");
   expect(panel()!.querySelector("[data-room-thread-line^=optimistic-]:last-of-type")?.textContent ?? "").not.toContain("Do not lose me");
 });
+
+it("keeps Also send to group chat on when the reply fails, so the next try goes to both places again", async () => {
+  const also = () => host.querySelector<HTMLInputElement>("[data-room-thread-also-room]")!;
+  const box = () => host.querySelector<HTMLTextAreaElement>("[data-room-thread-box]")!;
+  posted.length = 0;
+  refuse = true;
+  await act(async () => { also().click(); });
+  await type("For both places");
+  await act(async () => { host.querySelector<HTMLButtonElement>("[data-room-thread-send]")!.click(); });
+  await settle();
+  refuse = false;
+  expect(box().value).toBe("For both places");
+  expect(also().checked).toBe(true);
+  await act(async () => { host.querySelector<HTMLButtonElement>("[data-room-thread-send]")!.click(); });
+  await settle();
+  expect(posted).toHaveLength(2);
+  expect(posted[1]).toMatchObject({ text: "For both places", threadRootId: "root", alsoInRoom: true });
+});
+
+it("shows a failed turn and a stopped turn of the thread in the pane, with Retry, and counts neither as a reply", async () => {
+  const from = { botId: "mira", name: "Mira", color: "blue" } as const;
+  const { roomThreadLines } = await import("./RoomThreadPanel");
+  const failed = { id: "failed", role: "bot", kind: "activity", at: 3, threadRootId: "root", from, tool: { name: "error: The model is unavailable", ok: false } } as Message;
+  const stopped = { id: "stopped", role: "bot", kind: "text", at: 5, text: "The request was cancelled by the client.", threadRootId: "root", from } as Message;
+  const group = { ...room, messages: [room.messages[0]!, line("ask", "Check again", { threadRootId: "root", at: 2 }), failed, line("again", "Once more", { threadRootId: "root", at: 4 }), stopped] } as Group;
+  expect(roomThreadLines(group.messages, "root").replies.map(({ id }) => id)).not.toContain("failed");
+  const sent: Action[] = [];
+  const other = document.createElement("div");
+  document.body.append(other);
+  const otherRoot = createRoot(other);
+  await act(async () => { otherRoot.render(createElement(StoreProvider, null, createElement(RoomThreadPanel, { group, rootId: "root", dispatch: (action: Action) => { sent.push(action); } }))); });
+  expect(other.querySelector('[data-room-thread-step="failed"]')?.textContent).toContain("The model is unavailable");
+  const retry = [...other.querySelectorAll('[data-room-thread-step="stopped"] button')].find((button) => button.textContent?.includes("Retry")) as HTMLButtonElement;
+  await act(async () => { retry.click(); });
+  expect(sent).toEqual([expect.objectContaining({ type: "sendGroup", text: "Once more", threadRootId: "root" })]);
+  act(() => otherRoot.unmount());
+  other.remove();
+});

@@ -4,15 +4,17 @@ import type { RequestThread } from "./runtime/types.ts";
 import type { Message } from "./store.ts";
 
 const THREAD_KINDS = new Set<Message["kind"]>(["text", "widget", "app"]);
+/** The record of a turn's work. It stays with the answer, but nobody can reply to it and it is not a reply. */
+const WORK_KINDS = new Set<Message["kind"]>(["activity", "digest"]);
 
 const speakerThreads = new WeakMap<object, string>();
 /** Keeps the thread a room turn answers in on the turn's speaker object, so the lines the bot says join that thread. */
 export function rememberSpeakerThread(speaker: object, rootId: string | undefined): void {
   if (rootId) speakerThreads.set(speaker, rootId);
 }
-/** The thread a bot line joins: only the kinds a person can reply to, and only for a speaker that answers in a thread. */
+/** The thread a bot line joins: what the bot says and the record of its work, and only for a speaker that answers in a thread. */
 export function speakerThreadFor(speaker: object | undefined, kind: Message["kind"]): { threadRootId?: string } {
-  const threadRootId = speaker && THREAD_KINDS.has(kind) ? speakerThreads.get(speaker) : undefined;
+  const threadRootId = speaker && (THREAD_KINDS.has(kind) || WORK_KINDS.has(kind)) ? speakerThreads.get(speaker) : undefined;
   return threadRootId ? { threadRootId } : {};
 }
 
@@ -39,10 +41,10 @@ export function threadRootFor(messages: readonly Message[], value: unknown, repl
   return target.threadRootId ?? target.id;
 }
 
-/** Lines per thread root in one conversation, counted over the whole log (a page may hold only some of a thread). */
+/** Replies per thread root in one conversation, without tool steps and digests, counted over the whole log (a page may hold only some of a thread). */
 export function threadReplyCounts(threadId: string, rootIds: readonly string[]): Map<string, number> {
   if (rootIds.length === 0) return new Map();
-  const rows = prepared("SELECT json_extract(json, '$.threadRootId') AS root, count(*) AS n FROM messages WHERE thread_id = ?1 AND json_extract(json, '$.threadRootId') IS NOT NULL AND json_extract(json, '$.threadRootId') IN (SELECT value FROM json_each(?2)) GROUP BY root")
+  const rows = prepared("SELECT json_extract(json, '$.threadRootId') AS root, count(*) AS n FROM messages WHERE thread_id = ?1 AND json_extract(json, '$.threadRootId') IS NOT NULL AND json_extract(json, '$.threadRootId') IN (SELECT value FROM json_each(?2)) AND kind NOT IN ('activity', 'digest') GROUP BY root")
     .all(threadId, JSON.stringify(rootIds)) as Array<{ root: string; n: number }>;
   return new Map(rows.map((row) => [row.root, row.n]));
 }

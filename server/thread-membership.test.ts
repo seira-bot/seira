@@ -112,6 +112,13 @@ describe("thread membership in a stored conversation", () => {
     expect(store.messagesFor(threadId).find((message) => message.id === root.id)).not.toHaveProperty("replyCount");
   });
 
+  it("does not count a turn's tool steps and digest as replies", () => {
+    const { store, threadId, root, pages } = seeded();
+    store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: "Bash", ok: true }, threadRootId: root.id });
+    store.appendMessage(threadId, { role: "bot", kind: "digest", text: "[digest]", threadRootId: root.id });
+    expect((pages.messagePage(threadId, 50).messages as Message[]).find((message) => message.id === root.id)?.replyCount).toBe(2);
+  });
+
   it("loads old rows and quote-replies unchanged", () => {
     const { threadId, quote, later, pages } = seeded();
     const byId = new Map((pages.messagePage(threadId, 50).messages as Message[]).map((message) => [message.id, message]));
@@ -125,12 +132,15 @@ describe("thread membership in a stored conversation", () => {
 });
 
 describe("speakerThreadFor", () => {
-  it("joins the lines of a speaker that answers in a thread, for the kinds a person can reply to", () => {
+  it("joins the lines of a speaker that answers in a thread, with its tool steps and digest, and leaves its cards in the room", () => {
     const speaker = { botId: "a" }, other = { botId: "b" };
     rememberSpeakerThread(speaker, "root");
     rememberSpeakerThread(other, undefined);
     expect(speakerThreadFor(speaker, "text")).toEqual({ threadRootId: "root" });
-    expect(speakerThreadFor(speaker, "activity")).toEqual({});
+    expect(speakerThreadFor(speaker, "activity")).toEqual({ threadRootId: "root" });
+    expect(speakerThreadFor(speaker, "digest")).toEqual({ threadRootId: "root" });
+    expect(speakerThreadFor(speaker, "options")).toEqual({});
+    expect(speakerThreadFor(other, "activity")).toEqual({});
     expect(speakerThreadFor(other, "text")).toEqual({});
     expect(speakerThreadFor(undefined, "text")).toEqual({});
   });

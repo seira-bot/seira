@@ -31,7 +31,7 @@ vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.owne
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 
 const { FailedTurnRow } = await import("./ChatView");
-const { RoomToolChip } = await import("./GroupView");
+const { RoomToolChip } = await import("./RoomToolChip");
 
 
 const note: PlaceRow = { state: "cc-not-set-up", params: { bot: "Scout" }, source: "works-on" };

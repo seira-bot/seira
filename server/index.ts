@@ -634,7 +634,7 @@ import { createStatusRoutes } from "./routes/status.ts";
 import { findAntigravityLeftovers, removeAntigravityLeftovers } from "./drivers/antigravity-temp.ts"; import { finishAntigravityRun } from "./drivers/antigravity-sign-in-ledger.ts";
 import { createLiveRoutes } from "./routes/live.ts";
 import { createNotificationRoutes, notificationListedFor } from "./routes/notifications.ts";
-import { createAppUsageRoutes } from "./routes/app-usage.ts"; import { createStorageRoutes } from "./routes/storage.ts"; import { measureStorage, storageBot, updaterCacheDir } from "./storage-report.ts"; import { createTodayRoutes } from "./routes/today.ts"; import { createBoardRoutes } from "./routes/board.ts"; import { createBoardClosures } from "./board-closed.ts"; import { boardCloseAnswer } from "./host/board-close.ts"; import type { BoardSources } from "./board.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts"; import { createDepartmentFolderRoutes } from "./routes/department-folders.ts"; import { DepartmentFolders } from "./department-folders.ts"; import { createBotFolders } from "./bot-folders.ts"; import { DepartmentAccess } from "./department-access.ts"; import { createDepartmentAccessHost } from "./host/department-access-host.ts"; import { keyMakerMay, keyMakerRoster } from "./host/key-maker.ts"; import { readersFrom } from "./host/access-turns.ts"; import { createTurnReaders } from "./host/turn-readers.ts"; import { createBotAudience } from "./host/bot-audience.ts"; import { createDepartmentAccessRoutes } from "./routes/department-access.ts";
+import { createAppUsageRoutes } from "./routes/app-usage.ts"; import { createClearHistory } from "./clear-history.ts"; import { createStorageRoutes } from "./routes/storage.ts"; import { measureStorage, storageBot, updaterCacheDir } from "./storage-report.ts"; import { createTodayRoutes } from "./routes/today.ts"; import { createBoardRoutes } from "./routes/board.ts"; import { createBoardClosures } from "./board-closed.ts"; import { boardCloseAnswer } from "./host/board-close.ts"; import type { BoardSources } from "./board.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts"; import { createDepartmentFolderRoutes } from "./routes/department-folders.ts"; import { DepartmentFolders } from "./department-folders.ts"; import { createBotFolders } from "./bot-folders.ts"; import { DepartmentAccess } from "./department-access.ts"; import { createDepartmentAccessHost } from "./host/department-access-host.ts"; import { keyMakerMay, keyMakerRoster } from "./host/key-maker.ts"; import { readersFrom } from "./host/access-turns.ts"; import { createTurnReaders } from "./host/turn-readers.ts"; import { createBotAudience } from "./host/bot-audience.ts"; import { createDepartmentAccessRoutes } from "./routes/department-access.ts";
 import { hostFileGate } from "./host-file-gate.ts";
 import { hostFileRoots, hostFilesIntegration } from "./host-files-roots.ts";
 import { createToolTimingRoute, createUsageRoutes, type UsageRouteDeps } from "./routes/usage.ts"; import { usageChat } from "./usage-chats.ts"; import { createPrivateRecords } from "./host/private-records.ts"; import { createPublishedApps } from "./host/published-apps.ts"; import { savedNetlifyToken } from "./host/netlify-sites.ts"; import { createIncludedHosting } from "./host/included-hosting.ts"; import { createAppPublisher } from "./host/app-publisher.ts"; import { createPublishedAppsRoutes } from "./routes/published-apps.ts"; import { createRunReview } from "./run-review.ts"; import { createRunCauses, runCauseFacts, type RunCauses } from "./run-causes.ts"; import { createTraceService } from "./usage-trace/service.ts";
@@ -5522,7 +5522,7 @@ async function scheduleTurnDigest(input: {
         turnId: input.turnId,
         requestMessageId: activities.find(message => message.turnId === input.turnId && message.requestMessageId)?.requestMessageId,
         turnSucceeded: input.succeeded,
-        ...(input.from ? { from: input.from } : {}),
+        ...(input.from ? { from: input.from, ...speakerThreadFor(input.from, "digest") } : {}),
       }, { kind: "digest.append", key: `${input.threadId}:${input.turnId}` });
     if (input.instanceId && !input.from) {
       const handed = store.taskByThread(input.botId, input.threadId)?.handedMessages?.[input.instanceId];
@@ -9420,7 +9420,7 @@ async function runClaimedGroupMemberTurn(
     store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
-      from: { botId: bot.id, name: bot.name, color: bot.color },
+      from: { botId: bot.id, name: bot.name, color: bot.color }, threadRootId: operation?.threadRootId,
       tool: failedTurnTool(message),
     });
     onDispatchError?.(message);
@@ -9436,7 +9436,7 @@ async function runClaimedGroupMemberTurn(
     store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
-      from: { botId: bot.id, name: bot.name, color: bot.color },
+      from: { botId: bot.id, name: bot.name, color: bot.color }, threadRootId: operation?.threadRootId,
       tool: { name: serverLine(threadLanguage(threadId), "server.rooms.busyElsewhere", { bot: bot.name }), ok: false },
     });
     onDispatchError?.(message);
@@ -9556,7 +9556,7 @@ async function runClaimedGroupMemberTurn(
     store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
-      from: { botId: bot.id, name: bot.name, color: bot.color },
+      from: { botId: bot.id, name: bot.name, color: bot.color }, ...turnScope,
       tool: failedTurnTool(message),
     });
     reportDispatchError(message);
@@ -9611,7 +9611,7 @@ async function runClaimedGroupMemberTurn(
     store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
-      from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color },
+      from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color }, ...turnScope,
       tool: { name: serverLine(threadLanguage(threadId), "server.rooms.settingsChanged", { bot: readyBot.name }), ok: false },
     });
     reportDispatchError(message);
@@ -9627,7 +9627,7 @@ async function runClaimedGroupMemberTurn(
     store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
-      from: { botId: bot.id, name: bot.name, color: bot.color },
+      from: { botId: bot.id, name: bot.name, color: bot.color }, ...turnScope,
       tool: { name: serverLine(threadLanguage(threadId), "server.rooms.providerUpdating", { bot: bot.name }), ok: false },
     });
     reportDispatchError(message);
@@ -9642,7 +9642,7 @@ async function runClaimedGroupMemberTurn(
     store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
-      from: { botId: bot.id, name: bot.name, color: bot.color },
+      from: { botId: bot.id, name: bot.name, color: bot.color }, ...turnScope,
       tool: { name: serverLine(threadLanguage(threadId), "server.rooms.cloudComputerChanging", { bot: bot.name }), ok: false },
     });
     reportDispatchError(message);
@@ -9657,7 +9657,7 @@ async function runClaimedGroupMemberTurn(
     store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
-      from: { botId: bot.id, name: bot.name, color: bot.color },
+      from: { botId: bot.id, name: bot.name, color: bot.color }, ...turnScope,
       tool: { name: serverLine(threadLanguage(threadId), "server.rooms.becameBusy", { bot: bot.name }), ok: false },
     });
     reportDispatchError(message);
@@ -9750,7 +9750,7 @@ async function runClaimedGroupMemberTurn(
       roomClaimFailure = { parked: false, message };
       store.appendMessage(threadId, {
         role: "bot", kind: "activity",
-        from: { botId: bot.id, name: bot.name, color: bot.color },
+        from: { botId: bot.id, name: bot.name, color: bot.color }, ...turnScope,
         tool: failedTurnTool(message, placeFailure ? { place: placeFailure.row } : {}),
       });
       reportDispatchError(message);
@@ -9899,7 +9899,7 @@ async function runClaimedGroupMemberTurn(
       store.appendMessage(threadId, {
         role: "bot",
         kind: "activity",
-        from: { botId: bot.id, name: bot.name, color: bot.color },
+        from: { botId: bot.id, name: bot.name, color: bot.color }, ...turnScope,
         tool: { name: briefCrossingLabel(bot.name, crossing.count, threadLanguage(threadId)), ok: true },
       });
     }
@@ -9993,7 +9993,7 @@ async function runClaimedGroupMemberTurn(
       store.appendMessage(threadId, {
         role: "bot",
         kind: "activity",
-        from: { botId: bot.id, name: bot.name, color: bot.color },
+        from: { botId: bot.id, name: bot.name, color: bot.color }, ...turnScope,
         tool: { name: roomTurnTimeoutMessage(bot.name, timeoutMinutes, threadLanguage(threadId)), ok: false },
       });
       finish("timed_out");
@@ -10048,7 +10048,7 @@ async function runClaimedGroupMemberTurn(
     const { reset: roomReset, displaced } = roomMemberContexts.dispatch(threadId, readyBot.id, instance.instanceId, cfg.context);
     if (roomReset) {
       store.appendMessage(threadId, {
-        role: "bot", kind: "activity", from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color },
+        role: "bot", kind: "activity", from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color }, ...turnScope,
         tool: { name: roomResetNote(readyBot.name, roomReset, threadLanguage(threadId)), ok: true },
       });
     }
@@ -10114,7 +10114,7 @@ async function runClaimedGroupMemberTurn(
         store.appendMessage(threadId, {
           role: "bot",
           kind: "activity",
-          from: { botId: bot.id, name: bot.name, color: bot.color },
+          from: { botId: bot.id, name: bot.name, color: bot.color }, ...turnScope,
           tool: failedTurnTool(message),
         });
         reportDispatchError(message);
@@ -10213,7 +10213,7 @@ async function runClaimedGroupMemberTurn(
     store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
-      from: { botId: bot.id, name: bot.name, color: bot.color },
+      from: { botId: bot.id, name: bot.name, color: bot.color }, ...turnScope,
       tool: { name: finishedWithoutSummaryLine(bot.name, reasking, threadLanguage(threadId)), ok: false },
     });
     if (!reasking) return true;
@@ -11929,7 +11929,7 @@ const { react } = createReactions({
 });
 const publishedPages = createPublishedPages({ dataDir: DATA_DIR, cloudHome: CLOUD_HOME, selfHosted: !CLOUD_HOME && !HOSTED_WORKSPACE && utilityParentPort === undefined, ownAddress: OWN_ESTATES, patch: (threadId, messageId, text, publishedPage) => void store.patchMessage(threadId, messageId, { text, publishedPage }), liveRoots: (botId, threadId) => liveRoots(threadId, botId), paused: () => workspaceMaintenance.active || moveFreeze.frozen(), apps: { chat: chatApps, store } }); ROUTES.push(createReactionRoutes({ react, reactorFor, cloudGuestSendRefusal }), publishedPages.routes, savedSteps.routes, createPlacesElsewhereRoutes({ elsewhere: placesElsewhere, owner: (auth) => !sharedMembership() && !HOSTED_WORKSPACE && (auth.kind === "loopback" || ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth))) })); const estatesOrigin = estateServiceOrigin(process.env); ROUTES.push(createEstateConnectionRoutes({ connection: !CLOUD_HOME && !HOSTED_WORKSPACE && utilityParentPort === undefined ? createEstateConnection({ dataDir: DATA_DIR, service: estatesOrigin ? createEstateService(estatesOrigin) : null, log: (line) => console.log(line) }) : null, adminSession: (id) => sessions.record(id)?.scopes.includes("admin") === true, audit: (auth, req, row) => appendAdminAction(DATA_DIR, { ...row, actor: adminActorFor(auth, req) }) }));
 // `let` slots are read per request.
-const engineFolders = () => engineSessionFolders(DATA_DIR, [process.env, ...Object.values(providerConfigs()).map((instance) => instanceEnvironment(process.env, instance))].flatMap((env) => engineHomes.everyHome(env))); const keptAttachments = () => { const routineFiles = routines?.attachmentPaths(); return routineFiles && calendarCalls ? keptAttachmentNames([...store.bots.map((bot) => bot.avatarUrl), cfg.profile?.avatarUrl], [workspaceBannerStore.current()?.name, ...routineFiles, ...calendarCalls.list().flatMap((call) => call.attachments?.map((file) => file.path) ?? []), ...[...turnAttachmentsByTurn.values()].flat().map((file) => file.path), ...whiteboards.attachments()]) : null; }; createDeleteLeftovers({ dataDir: DATA_DIR, store, dropThreadSkills: workshop.dropThread, threadsReferencing, keptAttachments, deleteAttachment: (name) => deleteAttachment(join(ATTACHMENTS_DIR, name)), engineFolders, layers: memoryLayerRecords });
+const engineFolders = () => engineSessionFolders(DATA_DIR, [process.env, ...Object.values(providerConfigs()).map((instance) => instanceEnvironment(process.env, instance))].flatMap((env) => engineHomes.everyHome(env))); const keptAttachments = () => { const routineFiles = routines?.attachmentPaths(); return routineFiles && calendarCalls ? keptAttachmentNames([...store.bots.map((bot) => bot.avatarUrl), cfg.profile?.avatarUrl], [workspaceBannerStore.current()?.name, ...routineFiles, ...calendarCalls.list().flatMap((call) => call.attachments?.map((file) => file.path) ?? []), ...[...turnAttachmentsByTurn.values()].flat().map((file) => file.path), ...whiteboards.attachments()]) : null; }; createDeleteLeftovers({ dataDir: DATA_DIR, store, dropThreadSkills: workshop.dropThread, threadsReferencing, keptAttachments, deleteAttachment: (name) => deleteAttachment(join(ATTACHMENTS_DIR, name)), engineFolders, layers: memoryLayerRecords }); const clearHistory = createClearHistory({ dataDir: DATA_DIR, store, trash: (botId, threadIds) => taskRoutes.trashTasks(botId, threadIds), keptAttachments, engineFolders, references: () => JSON.stringify([cfg.mcpServers, routines?.listRoutines(), workflows?.list(), webhooks.list(), appTriggers.manager.list(), calendarCalls?.list()]), lease: () => workspaceMaintenance.request(), paused: () => workspaceMaintenance.active || moveFreeze.frozen() }); /** Work of this conversation that goes on though no turn runs in it now: teammates it waits for, or messages that wait for their turn. */ const threadWorkOpen = (botId: string, threadId: string) => coordinator.awaitingTeammateThreads().has(threadId) || runtimeWorkPending(threadId) || coordinator.active().some((node) => node.threadId === threadId) || hasQueuedSteeredMessages(botId, threadId);
 ROUTES.push(createThreadRoutes({
   groupFor: personRooms.groupForAuth, ...(botOrders ? { botOrderFor: (auth: RequestAuth, bots: readonly BotRecord[]) => { const person = botOrders.personOf(auth); return person ? botOrders.ordered(person, bots) : bots; } } : {}),
   store, userName: userNameFor, sessions, groupUsageReader, lendingEnabled,
@@ -11961,7 +11961,7 @@ ROUTES.push(createBotSettingsRoutes({
   requestedTaskBot, threadBusy, activeGroupTurnForBot, checkedModelSelection, engineSwitchNeedsAsk, readCursor,
   canManageCommandAllowlist, commandAllowlistResponse, cardAnswerRefusal, threadRead: teamMessages.seen, levelOf, personMarkThread: personRooms.personMarkThread,
 }));
-const botOrderRoutes = createBotOrderRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)), ...(botOrders ? { own: { person: botOrders.personOf, order: botOrders, told: (person, botIds) => broadcast({ kind: "bots.order", botIds }, { person }) } } : {}) }); ROUTES.push(createGroupOrderRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)) }), botOrderRoutes, createStorageRoutes({ bots: () => store.bots.map((bot) => storageBot(bot)), sees: (auth, botId) => visibleTo(viewerFor(auth)).bot(botId), mayManage: (auth, botId) => ownerOrAdmin(auth) || (Boolean(CLOUD_TEAM) && levelOf(auth, botId) === "edit"), measure: (bots) => measureStorage({ dataDir: DATA_DIR, engineFolders, updaterDir: DESKTOP_MANAGED ? updaterCacheDir() : null }, bots) }), createBotAccessRoutes({ team: CLOUD_TEAM, people: teamOwners.people, store, levelOf, wireBot, publicGroupState, broadcast, audienceChanged, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }), shared: createShareNotice({ people: () => teamOwners.people?.list() ?? [], profileName: (email) => teamHost.people.profile(personKey({ id: "", email })).name, sees: (email, botId) => visibleTo({ kind: "member", email }).bot(botId), store: () => store, inbox: () => teamMessages.inbox }) }), accessRequests.routes);
+const botOrderRoutes = createBotOrderRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)), ...(botOrders ? { own: { person: botOrders.personOf, order: botOrders, told: (person, botIds) => broadcast({ kind: "bots.order", botIds }, { person }) } } : {}) }); ROUTES.push(createGroupOrderRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)) }), botOrderRoutes, createStorageRoutes({ bots: () => store.bots.map((bot) => storageBot(bot)), sees: (auth, botId) => visibleTo(viewerFor(auth)).bot(botId), mayManage: (auth, botId) => ownerOrAdmin(auth) || (Boolean(CLOUD_TEAM) && levelOf(auth, botId) === "edit"), measure: (bots) => measureStorage({ dataDir: DATA_DIR, engineFolders, updaterDir: DESKTOP_MANAGED ? updaterCacheDir() : null }, bots), history: clearHistory, mayClear: (auth) => { const visible = visibleTo(viewerFor(auth)); return (botId, threadId, trashed) => { if (!visible.thread(threadId) || cloudThreadRefusal(auth, threadId)) return "no"; const refusal = trashed ? null : taskRoutes.deleteRefusal(auth, botId, threadId); return refusal ? (refusal.status === 409 ? "running" : "no") : !trashed && threadWorkOpen(botId, threadId) ? "running" : "yes"; }; } }), createBotAccessRoutes({ team: CLOUD_TEAM, people: teamOwners.people, store, levelOf, wireBot, publicGroupState, broadcast, audienceChanged, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }), shared: createShareNotice({ people: () => teamOwners.people?.list() ?? [], profileName: (email) => teamHost.people.profile(personKey({ id: "", email })).name, sees: (email, botId) => visibleTo({ kind: "member", email }).bot(botId), store: () => store, inbox: () => teamMessages.inbox }) }), accessRequests.routes);
 const githubStore = createGithubStore(DATA_DIR); const githubBroker = createGithubBrokerClient();
 const githubHost = createGithubHost({ store: githubStore, broker: githubBroker, dataDir: DATA_DIR, cfg: () => cfg, bot: (id) => store.bot(id), markOutside: (threadId) => outsideLineage.mark(threadId), appAllowed: () => managedPolicy.appAllowed("github_app"),
   ask: ({ botId, threadId, tool, arguments: args, review, active }) => { const bot = store.bot(botId); return bot ? outboundHold.hold({ bot, threadId, tool, calls: [{ slug: tool, arguments: args, ...(review ? { review: review.text } : {}) }], opaque: false, fullAccess: false, always: true, ...(review?.publicRepo ? { publicRepo: review.publicRepo } : {}), active }) : Promise.resolve({ ok: false, text: "This bot no longer exists." }); } });
@@ -12230,7 +12230,7 @@ const taskRoutes = createTaskRoutes({
 }); ROUTES.push(taskRoutes);
 ROUTES.push(createThreadTrashRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)), cloudThreadRefusal, publicBot, wireTask: (task, botModel) => wireTask(task, botModel),
   groupState: (group, auth) => personRooms.groupForAuth(auth, publicGroupState(group)) }));
-const threadTrash = createThreadTrash({ store, log: (line) => console.log(`[trash] ${line}`) }); threadTrash.start();
+const threadTrash = createThreadTrash({ store, log: (line) => console.log(`[trash] ${line}`) }); threadTrash.start(); clearHistory.start();
 const leaveTeam = CLOUD_TEAM ? createTeamMemberLeft({ dataDir: DATA_DIR, store, openedBy: (person) => threadStarters.threadsOf(person, 50_000), privateTo: teamHost.privateTo, sharesLeft: conversationSharing.personLeft, revokeSessions: (email) => sessions.revokeMember(email), busy: threadBusy, stop: (botId, threadId) => interruptDirectThread(botId, threadId, "The person left the team"), deleteTasks: taskRoutes.deleteTasks, stopBot: (botId) => memberOwnBot.stopWork(botId, "The person left the team"), deleteBot: memberOwnBot.remove, threadsReferencing, deleteAttachment: (name) => deleteAttachment(join(ATTACHMENTS_DIR, name)), eraseBrowsers: eraseAudienceBrowsers, forgetConnections: (person) => { connectionHealth.forgetPerson(person); personRooms.reads?.forgetPerson(person); return teamConnections.forgetPerson(person); }, forgetSecrets: (person) => { logins.forgetPerson(person); }, ...teamRoutines.leaving, forgetOnBots: (email) => forgetMember(store, email, (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access)).length, ownerOf: (botId) => { const bot = store.bot(botId); return bot ? botOwner(bot) : null; }, record: (row) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: "Seira Cloud" } }) }) : null; const teamSlack = createTeamSlackHost({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, ...(personalSlackMessages ? { messages: personalSlackMessages } : {}), owner: (auth) => (cloudOwnerSession(auth) ? CLOUD_OWNER_KEY : null), store, visibleFor: (auth) => visibleTo(viewerFor(auth)), sender: messageSender, trigger: usageTriggerFor, actor: runActor, audienceOf: teamHost.audienceOf, starters: threadStarters, shareFromSlack: (threadId, person) => void conversationShares.share(threadId, person, "team", Date.now(), "slack"), discard: (botId, threadId) => void taskRoutes.deleteTasks(botId, [threadId]), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, request: (threadId) => directRequestOwners.get(threadId), stopRefusal: (threadId, by) => runOwners.stopRefusal(threadId, by), removeRefusal: (threadId, sender, by) => runOwners.removeRefusal(threadId, sender, by), stopThread: stopThreadForPerson, language: personLanguages.forLine }); ROUTES.push(createTeamSlackRoutes({ host: teamSlack }));
 ROUTES.push(createTeamRoutes({
   store,
@@ -15302,7 +15302,7 @@ function noteTurnsCutByShutdown(): void {
     for (const threadId of group.dm ? [group.threadId] : store.groupTasks(group.id).map((task) => task.threadId)) {
       if (!groupThreadIsWorking(group.id, threadId) || !cut(threadId)) continue;
       const speaker = groupSpeakers.get(threadId);
-      store.appendMessage(threadId, { role: "bot", kind: "activity", ...(speaker ? { from: speaker } : {}), tool: failedNoticeTool("chat.notice.restartInterrupted") });
+      store.appendMessage(threadId, { role: "bot", kind: "activity", ...(speaker ? { from: speaker, ...speakerThreadFor(speaker, "activity") } : {}), tool: failedNoticeTool("chat.notice.restartInterrupted") });
     }
   }
 }

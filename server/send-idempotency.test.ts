@@ -34,6 +34,15 @@ describe("send idempotency", () => {
     expect(sendFingerprint("ship it", undefined, "chat")).toBe(JSON.stringify(["ship it", null, "chat"]));
   });
 
+  it("treats a thread reply that is also sent to the room as a different send", () => {
+    const sendId = "send_1234567890123456";
+    const shared = userMessage({ threadRootId: "root-1", alsoInRoom: true }), quiet = userMessage({ threadRootId: "root-1" });
+    const match = (message: Message, alsoInRoom?: boolean) => acceptedSendMatch([message], sendId, "ship it", undefined, undefined, "root-1", alsoInRoom).kind;
+    expect([match(shared, true), match(quiet)]).toEqual(["match", "match"]);
+    expect([match(shared), match(quiet, true)]).toEqual(["conflict", "conflict"]);
+    expect(sendFingerprint("ship it", undefined, "chat", "root-1", true)).not.toBe(sendFingerprint("ship it", undefined, "chat", "root-1"));
+  });
+
   it("returns only an exact canonical user-message receipt", () => {
     const sendId = "send_1234567890123456";
     const message = userMessage({ replyToId: "reply-1" });

@@ -464,13 +464,13 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const receipt = await sendSequencer.run(
         sendId ? `group:${group.id}:${threadId}:${sendId}` : undefined,
-        sendFingerprint(text, replyTo?.id, channelMode, threadRootId),
+        sendFingerprint(text, replyTo?.id, channelMode, threadRootId, alsoInRoom),
         async () => {
           if (sendId) {
             if (cancelledChatFollowup("channel", group.id, threadId, sendId)) {
               throw new PublicError("this queued sendId was cancelled; send a new message to try again", 409);
             }
-            const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id, channelMode, threadRootId);
+            const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id, channelMode, threadRootId, alsoInRoom);
             if (accepted.kind === "conflict") {
               throw new PublicError("sendId already belongs to another message", 409);
             }
@@ -483,6 +483,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
                 queued.text !== text ||
                 queued.replyToId !== replyTo?.id ||
                 queued.threadRootId !== threadRootId ||
+                queued.alsoInRoom !== alsoInRoom ||
                 queued.mode !== channelMode
               ) {
                 throw new PublicError("sendId already belongs to another message", 409);
@@ -653,7 +654,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           kind: "text",
           text: item.text,
           replyToId: item.replyToId,
-          threadRootId: item.threadRootId,
+          threadRootId: item.threadRootId, alsoInRoom: item.alsoInRoom,
           sendId: item.sendId,
           channelMode: item.mode,
           queueId: item.id,

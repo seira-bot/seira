@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Action, Group, Message } from "@/state/store";
+import { loadedThreadReplies } from "./RoomThreadPill";
 import { RoomThreadSummaries, roomThreadSummaries } from "./RoomThreadSummaries";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -83,4 +84,11 @@ it("counts a live reply the root's count does not have yet, and skips a thread w
 it("shows the date as well when the last reply is from another day", async () => {
   await render(roomOf([line("root", "Plan", today - 86_400_000 * 3), line("r1", "Yes", today - 86_400_000 * 3 + 1, { threadRootId: "root" })]));
   expect(host.querySelector("[data-room-thread-summary]")!.textContent).toMatch(/Dec 18/);
+});
+
+it("counts replies only, not the tool steps and digests of the turns that gave them", () => {
+  const step = (id: string, kind: Message["kind"], at: number): Message => ({ id, role: "bot", kind, at, threadRootId: "root" });
+  const messages = [line("root", "Start", today), line("r1", "Go", today + 1, { threadRootId: "root" }), step("tool", "activity", today + 2), step("digest", "digest", today + 3)];
+  expect(roomThreadSummaries(messages)).toEqual([{ rootId: "root", excerpt: "Start", replies: 1, lastReplyAt: today + 1 }]);
+  expect(loadedThreadReplies(messages)).toEqual(new Map([["root", 1]]));
 });

@@ -24,6 +24,7 @@ export function acceptedSendMatch(
   replyToId?: string,
   channelMode?: "chat" | "goal",
   threadRootId?: string,
+  alsoInRoom?: boolean,
 ): AcceptedSendMatch {
   const message = messages.find((candidate) => candidate.sendId === sendId);
   if (!message) return { kind: "none" };
@@ -33,6 +34,7 @@ export function acceptedSendMatch(
     message.text !== text ||
     message.replyToId !== replyToId ||
     message.threadRootId !== threadRootId ||
+    (message.alsoInRoom ?? false) !== (alsoInRoom ?? false) ||
     (message.channelMode ?? "chat") !== (channelMode ?? "chat")
   ) {
     return { kind: "conflict" };
@@ -68,8 +70,8 @@ export class SendSequencer {
   }
 }
 
-export function sendFingerprint(text: string, replyToId?: string, channelMode?: "chat" | "goal", threadRootId?: string): string {
-  return JSON.stringify(threadRootId ? [text, replyToId ?? null, channelMode ?? null, threadRootId] : [text, replyToId ?? null, channelMode ?? null]);
+export function sendFingerprint(text: string, replyToId?: string, channelMode?: "chat" | "goal", threadRootId?: string, alsoInRoom?: boolean): string {
+  return JSON.stringify(threadRootId ? [text, replyToId ?? null, channelMode ?? null, threadRootId, ...(alsoInRoom ? [true] : [])] : [text, replyToId ?? null, channelMode ?? null]);
 }
 
 /** A Stop's `stopId`: the same client-generated form as a `sendId`. Null when one is sent but malformed. */

@@ -239,12 +239,12 @@ describe("the window by scope", () => {
     expect(inRoom).toContain("[replying to Omkar: “Plan the launch.”]\nAnswering the plan again.");
   });
 
-  it("puts the thread in the summary when its latest reply has no words, using the latest reply that has", () => {
+  it("puts the thread in the summary when its latest line has no words, using the latest reply that has, and does not count a digest", () => {
     const digest = row("digest", { role: "bot", kind: "digest", text: "[digest] · tools: Write ×1", from: writer, threadRootId: "root",
       digest: { turnId: "t0", botId: "writer", threadId: "room", at: 1, durationMs: 100, tools: [], memory: [], reply: "Saved.", hookCoverage: "full" } });
     const result = row("result", { role: "bot", kind: "activity", threadRootId: "root", roomRequest: { id: "request-1", phase: "result" } });
     const summary = lines([row("root", { text: "Which date works?" }), row("r1", { text: "The 5th works.", threadRootId: "root" }), digest, result], {}).threads.split("\n");
-    expect(summary.slice(1)).toEqual(['- "Which date works?" (Omkar): 3 replies, latest from Omkar: "The 5th works."']);
+    expect(summary.slice(1)).toEqual(['- "Which date works?" (Omkar): 2 replies, latest from Omkar: "The 5th works."']);
     const bare = lines([row("root", { text: "Which date works?" }), { ...result, id: "result2" }], {}).threads.split("\n");
     expect(bare.slice(1)).toEqual(['- "Which date works?" (Omkar): 1 reply']);
   });

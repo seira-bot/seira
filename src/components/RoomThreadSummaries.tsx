@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { MessagesSquare } from "lucide-react";
 import { formatDateTime, formatTime } from "@/lib/clock-time";
 import { t } from "@/lib/i18n";
+import { isThreadLine } from "@/lib/room-thread-lines";
 import type { Action, Group, Message } from "@/state/store";
 
 const SHOWN = 3;
@@ -15,10 +16,10 @@ export interface RoomThreadSummary {
 
 /** One entry per thread with at least one reply, newest reply first. A thread whose first message this page has not
  * loaded is left out, since its panel could not show that message. */
-export function roomThreadSummaries(messages: readonly Pick<Message, "id" | "text" | "at" | "threadRootId" | "replyCount">[]): RoomThreadSummary[] {
+export function roomThreadSummaries(messages: readonly Pick<Message, "id" | "kind" | "text" | "at" | "threadRootId" | "replyCount">[]): RoomThreadSummary[] {
   const loaded = new Map<string, { count: number; lastAt: number }>();
   for (const message of messages) {
-    if (!message.threadRootId) continue;
+    if (!message.threadRootId || !isThreadLine(message)) continue;
     const entry = loaded.get(message.threadRootId);
     if (entry) { entry.count += 1; entry.lastAt = Math.max(entry.lastAt, message.at); }
     else loaded.set(message.threadRootId, { count: 1, lastAt: message.at });
