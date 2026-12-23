@@ -112,6 +112,9 @@ inside it:
 | `h` and `r` (account change, new nodes) | The inviter sends its current `h` and `r` in the `sync` answer. The joiner keeps the last one that came inside a session. A joiner with no session when `h` changes does not hear of it. | None for a joiner with a session; another one must be linked again. A relay or a control plane cannot move a link, because these values never come from them. |
 | Transport key `k` | Never replaced on its own: phones and links pinned it. A key that may have leaked means a new key, and every phone and relay link pairs or links again. | The link must be made again. |
 
+A new credential goes to whoever holds a live session with the current one. It ends a copy that nobody uses during the
+change. It does not end one that is in use: the link of a credential that someone else may have is removed.
+
 **When the admission set is full.** The relay admits 32 values per host. The server fills them in this order: phones,
 links and invites with a live session, then the other links and invites. A new or replaced value therefore never takes
 the place of a value in use. The inviter replaces the token of one link at a time, because the old and the new value

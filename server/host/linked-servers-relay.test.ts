@@ -250,7 +250,7 @@ describe("a guest of the relay host", () => {
 
   it("passes on only the headers that a link's requests need", async () => {
     let seen: IncomingMessage["headers"] = {};
-    const { guests } = createRelayGuests({ file: { v: 1, links: [], invites: [] }, now: Date.now, live: () => true, tooMany: "", accept: async () => {}, evicted: () => {}, moved: () => {}, exchange: async ({ req }) => { seen = req.headers; } });
+    const { guests } = createRelayGuests({ file: { v: 1, links: [], invites: [] }, now: Date.now, live: () => true, tooMany: "", replaced: "", accept: async () => {}, evicted: () => {}, moved: () => {}, exchange: async ({ req }) => { seen = req.headers; } });
     const kept = { authorization: "Bearer lsk_x", "content-type": "application/json", "content-length": "2", "transfer-encoding": "chunked", "x-seira-bot-link": "2" };
     const headers: Record<string, string> = { ...kept, host: "127.0.0.1", cookie: "seira_session=x", origin: "https://a.example", "x-forwarded-for": "127.0.0.1", "x-seira-cli-owner": "x", "accept-encoding": "gzip" };
     await guests.serve("link:0123456789abcdef", { method: "POST", url: "/api/linked-servers/sync", headers, resume: () => {} } as unknown as IncomingMessage, {} as ServerResponse);
@@ -831,8 +831,28 @@ describe("a new credential for a link through Seira Relay", () => {
     expect(await sync(session, token)).toBe(200);
     expect(link.session.state).toBe("open");
     await expect(openAs(relay, head, link.e2e, "link", link.token)).rejects.toMatchObject({ code: expect.toBeOneOf([4001, 4404]) });
+    // What still comes in the older session is refused, and does not lock the link out.
+    for (let n = 0; n < 6; n += 1) expect(await sync(link.session, n % 2 ? "lsk_wrong" : link.token)).toBe(401);
+    expect(await sync(session, token)).toBe(200);
     await link.session.closed;
     expect([session.state, await sync(session, token)]).toEqual(["open", 200]);
+  }, 30_000);
+
+  it("gives a second change its whole window when the first one's is not over", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay, { timing: { renewMs: 2_000 } }), link = await linked(relay, head);
+    head.made.renew(link.id, CLI);
+    const first = (await askAs(link.session, link.token, "3")).refresh!.token!, began = Date.now();
+    const session = await until(() => openAs(relay, head, link.e2e, "link", first).catch(() => null), "a session with the new credential");
+    expect(await sync(session, first)).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 1_400 - (Date.now() - began)));
+    head.made.renew(link.id, CLI);
+    const second = (await askAs(session, first, "3")).refresh!.token!;
+    await link.session.closed;
+    expect(session.state).toBe("open");
+    expect((await askAs(session, first, "3")).refresh?.token).toBe(second);
+    expect(recordOf(head)).toMatchObject({ tokenHash: hashSecret(first), nextHash: hashSecret(second) });
+    await session.closed;
+    expect(Date.now() - began).toBeGreaterThan(3_300);
   }, 30_000);
 
   it("waits for a joiner that can read it, and for room on the relay", async () => {

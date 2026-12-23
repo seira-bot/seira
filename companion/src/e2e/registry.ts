@@ -11,7 +11,7 @@ import { switchProofSigner, type SwitchProofSigner } from "./switch-proof.ts";
 export type LiveRoute = "wifi" | "tailscale" | "relay";
 /** A pairing peer carries the admission value its window had, so a relay session stays admitted after pairing. A guest is
  * no phone: it has no session or pairing window here, and what it may reach is up to whoever named it in `E2EGuests`. */
-export type Peer = { kind: "device"; id: string } | { kind: "pairing"; admHash: string | null } | { kind: "guest"; id: string; admHash: string; once: boolean };
+export type Peer = { kind: "device"; id: string } | { kind: "pairing"; admHash: string | null } | { kind: "guest"; id: string; admHash: string; once: boolean; key?: string | undefined };
 
 export interface E2EGuest {
   id: string;
@@ -20,6 +20,8 @@ export interface E2EGuest {
   admHash: string;
   /** Its session ends within PAIRING_SESSION_MS, and stays admitted until then also when the guest is named no more. */
   once: boolean;
+  /** Which of the guest's secrets this is, when it can have more than one: its sessions carry it. */
+  key?: string;
 }
 
 /** Who besides phones may open a relay session now, read at each handshake and for each admission set, the first ones first. */
@@ -128,7 +130,7 @@ export class E2ERegistry {
       out.push({ id: { kind: "pairing", admHash }, psk: psk(hash, id) });
     }
     if (transport === TRANSPORT_RELAY && this.#relay) {
-      for (const guest of this.#guests(id, this.#relay.hostId)) out.push({ id: { kind: "guest", id: guest.id, admHash: guest.admHash, once: guest.once }, psk: guest.psk });
+      for (const guest of this.#guests(id, this.#relay.hostId)) out.push({ id: { kind: "guest", id: guest.id, admHash: guest.admHash, once: guest.once, key: guest.key }, psk: guest.psk });
     }
     return out;
   }
@@ -274,8 +276,8 @@ export class E2ERegistry {
   }
 
   /** Ends the relay sessions of every guest that `gone` names. */
-  closeGuests(gone: (id: string, admHash: string) => boolean): void {
-    for (const { context: { peer }, session } of this.#live) if (peer.kind === "guest" && gone(peer.id, peer.admHash)) session.shutdown();
+  closeGuests(gone: (id: string, key: string | undefined) => boolean): void {
+    for (const { context: { peer }, session } of this.#live) if (peer.kind === "guest" && gone(peer.id, peer.key)) session.shutdown();
   }
 
   /** Removal: the guest hears inside its sessions that it was removed, and stays admitted for `ms`, so the relay does not

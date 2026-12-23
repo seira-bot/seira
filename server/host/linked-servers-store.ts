@@ -70,6 +70,9 @@ const fileSchema = z.object({ v: z.literal(1), links: z.array(linkSchema).max(LI
 export type StoredLink = z.infer<typeof linkSchema>;
 export type LinksFile = z.infer<typeof fileSchema>;
 
+/** The hashes of the credentials that are good for this link here now: two while one is being replaced. */
+export const linkSecrets = (link: StoredLink): string[] => [link.tokenHash, link.nextHash].filter((one) => one !== undefined);
+
 const empty = (): LinksFile => ({ v: 1, links: [], invites: [] });
 
 export const linkedServersDir = (dataDir: string): string => join(dataDir, DIR);

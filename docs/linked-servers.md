@@ -97,8 +97,7 @@ operator could record more, for longer. If you do not accept this, give one serv
 - Five wrong codes or credentials in 5 minutes lock that invite or link out of the relay for 5 minutes.
 
 **A new credential.** The server that made the invite gives each link through the relay a new credential every 90 days.
-It sends it inside the encrypted connection, and nobody has to do anything. Hand-offs that run go on. To replace it now,
-for example because a backup of the other server got into the wrong hands:
+It sends it inside the encrypted connection, and nobody has to do anything. Hand-offs that run go on. To replace it now:
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8799/api/linked-servers/<link id>/token
@@ -106,13 +105,18 @@ curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8799/api/linked-
 
 The change starts when the other server is connected and the relay has room for one more value. Until then the old
 credential stays valid. The old one stops when the other server has used the new one, and at the latest 10 minutes after
-the change began. If the other server never got the new one in that time, for example because its connection broke at
-that moment, its link stays `offline`: remove the link and make it again. A version of Seira from before this change
+the change began. If the other server did not get or could not save the new one in that time, for example because its
+connection broke at that moment, its link stays `offline`: remove the link and make it again. An older version of Seira
 keeps its credential until it is updated.
 
+A copy of the old credential, for example in a backup, stops working after the change. But whoever uses a copy while the
+credential changes can get the new one in place of the other server. So if someone else may have the credential, do not
+replace it: [remove the link](#remove-a-link) and make it again. A link that goes `offline` on the other server right
+after a change and stays so can be a sign of this.
+
 **Another account or relay.** When the server that made the invite moves to another account or another relay address, it
-tells the other server so inside the encrypted connection. A server that is not connected at that moment does not hear
-it, and its link must be made again if the old address no longer works. The relay itself cannot move a link.
+tells the other server so inside the encrypted connection. A server that is not connected at that moment, or runs an older
+version of Seira, does not hear it, and its link must be made again if the old address no longer works. The relay itself cannot move a link.
 
 **When the relay or the other server cannot be reached,** the link shows `offline`, and work for the other server waits.
 Work that the other server has not taken after 24 hours fails with "The other side could not be reached in time." and
@@ -205,7 +209,7 @@ with the category `linked-server`: an invite made (`linked-server.invite`), an i
 or accepted by the other side (`linked-server.accept`), a change of `exposed` or `cap` with the values before and after
 (`linked-server.update`), a removal (`linked-server.remove`), a connection through Seira Relay that this server ended to
 make room (`linked-server.relay-evict`), a new credential that an admin asked for (`linked-server.renew`) and one that
-replaced the old one (`linked-server.renewed`, with `used`: whether the other server took it in time), and each hand-off that crosses (`linked-server.handoff`)
+replaced the old one (`linked-server.renewed`, with `used`: whether it was used before the old one stopped), and each hand-off that crosses (`linked-server.handoff`)
 or is refused (`linked-server.refused`). A row names who acted (an admin, or the other server by its name) and which
 hand-off, never its words. A hand-off row holds the two bots by id and by name.
 

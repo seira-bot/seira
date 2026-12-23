@@ -356,7 +356,7 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     if (peer.kind === "guest") {
       const links = options.links;
       if (!links) return reply(res, 404, { error: "not found" });
-      return void links.serve(peer.id, req, res).catch(() => {
+      return void links.serve(peer.id, req, res, peer.key).catch(() => {
         if (!res.headersSent) reply(res, 500, { error: "request failed" });
         else res.destroy();
       });
@@ -408,7 +408,6 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
   e2e.onAdmissionChange(() => relay?.refreshAdmission());
   /** Guests an admin removed that may not have been told yet. No other close may reach them first. */
   const leaving = new Set<string>();
-  const namedGuests = () => (e2e.relay && options.links?.named(keyId(key.publicKey), e2e.relay.hostId)) || [];
   options.links?.attach({
     descriptor,
     room: () => e2e.guestRoom(),
@@ -421,13 +420,13 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
         relay?.refreshAdmission();
       }, ADMISSION_SETTLE_MS).unref();
     },
-    outdated: (id) => {
-      const own = new Set(namedGuests().filter((guest) => guest.id === id).map((guest) => guest.admHash));
-      e2e.closeGuests((one, admHash) => one === id && own.size > 0 && !own.has(admHash));
+    outdated: (id, keys) => {
+      e2e.closeGuests((one, key) => one === id && key !== undefined && !keys.includes(key));
       setTimeout(() => relay?.refreshAdmission(), ADMISSION_SETTLE_MS).unref();
     },
     dropped: () => void setTimeout(() => {
-      const named = new Set(namedGuests().map((guest) => guest.id));
+      const identity = e2e.relay;
+      const named = new Set(identity ? options.links?.named(keyId(key.publicKey), identity.hostId).map((guest) => guest.id) : []);
       e2e.closeGuests((id) => !named.has(id) && !leaving.has(id));
       relay?.refreshAdmission();
     }, ADMISSION_SETTLE_MS).unref(),

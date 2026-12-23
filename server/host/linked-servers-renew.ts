@@ -7,7 +7,7 @@
 // - The old one stops as soon as the joiner has used the new one, and in any case RENEW_WINDOW_MS after the change began.
 //   A restart begins that time again. Then this server also ends the relay sessions that the old one opened.
 // - One link changes at a time, and only while the relay's admission set has room for one more value.
-import { hashSecret, newToken, sameHash, type LinksFile, type StoredLink } from "./linked-servers-store.ts";
+import { hashSecret, newToken, linkSecrets, sameHash, type LinksFile, type StoredLink } from "./linked-servers-store.ts";
 
 export const RENEW_EVERY_MS = 90 * 24 * 60 * 60_000;
 export const RENEW_WINDOW_MS = 10 * 60_000;
@@ -20,8 +20,8 @@ export interface LinkRenewalDeps {
   room(): number;
   /** The values that may open a session changed: the relay hears of it now. */
   changed(): void;
-  /** Ends this link's relay sessions that a value no longer good opened. */
-  outdated(id: string): void;
+  /** Ends this link's relay sessions that another credential than one of these (by hash) opened. */
+  outdated(id: string, good: readonly string[]): void;
   /** The change is over. `used`: the joiner has used the new credential. */
   done(record: StoredLink, used: boolean): void;
   log(line: string): void;
@@ -34,26 +34,36 @@ export function createLinkRenewal({ file, now, save, room, changed, outdated, do
   /** The new credentials that this process made and the joiner has not used yet, by link id. */
   const made = new Map<string, string>();
   const timers = new Set<NodeJS.Timeout>();
+  /** The change that is open for a link. The timer of one that is over must not end a later one. */
+  const changes = new Map<string, object>();
 
   function finish(record: StoredLink, used: boolean): void {
-    const before = { ...record };
-    Object.assign(record, { tokenHash: record.nextHash, renewedAt: now() });
+    const { tokenHash, nextHash, renewedAt } = record;
+    record.tokenHash = nextHash;
+    record.renewedAt = now();
     delete record.nextHash;
     try { save(); } catch (error) {
       // The old credential must stop also when the record cannot be written: the next write has it.
-      if (used) { Object.assign(record, before); throw error; }
+      if (used) {
+        Object.assign(record, { tokenHash, nextHash });
+        if (renewedAt === undefined) delete record.renewedAt; else record.renewedAt = renewedAt;
+        throw error;
+      }
     }
     made.delete(record.id);
+    changes.delete(record.id);
     changed();
     done(record, used);
   }
 
   function arm(record: StoredLink): void {
+    const change = {};
+    changes.set(record.id, change);
     const timer = setTimeout(() => {
       timers.delete(timer);
       if (!file.links.includes(record)) return;
-      if (record.nextHash !== undefined) finish(record, false);
-      outdated(record.id);
+      if (changes.get(record.id) === change) finish(record, false);
+      outdated(record.id, linkSecrets(record));
     }, windowMs);
     timer.unref?.();
     timers.add(timer);
@@ -98,7 +108,7 @@ export function createLinkRenewal({ file, now, save, room, changed, outdated, do
     },
     /** At start: a change that a restart cut short gets its whole time again. */
     resume(): void { for (const record of file.links) if (record.nextHash !== undefined) arm(record); },
-    forget(id: string): void { made.delete(id); },
+    forget(id: string): void { made.delete(id); changes.delete(id); },
     close(): void { for (const timer of timers) clearTimeout(timer); timers.clear(); },
   };
 }

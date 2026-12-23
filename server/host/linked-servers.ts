@@ -248,9 +248,9 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   const evictions = createRefusalRecord(now);
   const pace = createPace(now, { exchanges: deps.limits?.exchanges, sessions: deps.limits?.sessions });
   const outboxMax = deps.limits?.outbox ?? ADMIT.outbox;
-  const relay = createRelayGuests({ file, now, live: (id) => live(instances.get(id)), tooMany: TOO_MANY, accept: (ctx, peer) => accept(ctx, peer), exchange: (ctx, peer) => exchange(ctx, peer), evicted: (peer, reason) => evicted(peer, reason),
+  const relay = createRelayGuests({ file, now, live: (id) => live(instances.get(id)), tooMany: TOO_MANY, replaced: LINK_OFF, accept: (ctx, peer) => accept(ctx, peer), exchange: (ctx, peer) => exchange(ctx, peer), evicted: (peer, reason) => evicted(peer, reason),
     moved: () => { for (const entry of instances.values()) if (recordOf(entry.id)?.relayed) entry.exchange?.release(entry.key); } });
-  const renewal = createLinkRenewal({ file, now, log, save: () => save(), room: relay.room, changed: relay.added, outdated: relay.outdated, windowMs: deps.timing?.renewMs,
+  const renewal = createLinkRenewal({ file, now, log: limitLog(log, now), save: () => save(), room: relay.room, changed: relay.added, outdated: relay.outdated, windowMs: deps.timing?.renewMs,
     done: (record, used) => deps.audit({ category: "linked-server", action: "linked-server.renewed", target: targetOf(record), actor: { kind: "worker" }, after: { used } }) });
   let upkeep: NodeJS.Timeout | undefined;
 
