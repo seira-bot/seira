@@ -107,6 +107,7 @@ describe("seira serve --relay", () => {
     expect(applyStartupPreferences(start(["start"]), { access: "tunnel" })).toMatchObject({ tunnel: true });
     expect(serviceServeArgs({ port: 8799, dataDir: "/d", relay: true })).toEqual(["--port", "8799", "--data-dir", "/d", "--relay"]);
     expect(serviceServeArgs({ port: 8799, dataDir: "/d", domain: "seira.example.com", relay: true })).toEqual(["--port", "8799", "--data-dir", "/d", "--domain", "seira.example.com", "--relay"]);
+    expect(serviceServeArgs({ port: 8799, dataDir: "/d", tailscale: true, estates: true })).toEqual(["--port", "8799", "--data-dir", "/d", "--tailscale", "--estates"]);
     expect(serviceServeArgs({ port: 8799, dataDir: "/d" })).toEqual(["--port", "8799", "--data-dir", "/d"]);
   });
 });

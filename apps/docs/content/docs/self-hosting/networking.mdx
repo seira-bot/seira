@@ -26,6 +26,25 @@ Each prints one pairing link; paste it into the desktop app under **＋ → Conn
 
 A loopback request counts as the owner only when it really comes from this machine; a LAN client that writes `Host: 127.0.0.1` is still a stranger. For webhook delivery, proxy only the dedicated webhook receiver. Never forward the main harness port to the public internet.
 
+## Serve Estates from your own server
+
+Add `--estates` to `--domain` or `--tailscale`, and the pages your bots publish open at your server's own address, under `/e/<id>/`. It is off by default.
+
+```sh
+npx @seira-bot/seira serve --domain seira.example.com --estates
+npx @seira-bot/seira serve --tailscale --estates
+```
+
+- With `--domain`, **anyone with the link** can open the page, on the open internet and without a sign-in.
+- With `--tailscale`, **anyone on your tailnet** who has the link can open it. Tailscale Funnel stays refused.
+- Each page is sent sandboxed: it has no cookies or storage, and it can't read your Seira session, use Seira's API with it, or read another Estate. It also can't `fetch` its own data files or load its own fonts or JavaScript modules, so put data in the HTML or in a plain script file. Images, frames and requests to other sites are blocked.
+- The address bar shows your server's address on every Estate, so don't type a password or a code into one.
+- When your sign-in list names other people, a bot publishes or takes down a page only in a conversation of an admin, or of a user an admin trusts. Without a sign-in list, everyone you pair can publish through a bot, a chat-only device included.
+- When your sign-in list names other people, no page on your server is live: it changes only when someone who may publish asks. A page that was live stops updating and keeps its link.
+- After you move a workspace here, a page at a Seira link stays listed, but this server can't update it or take it down. Do that where it was published. Publishing the same folder again makes a new link on your server.
+- A page that is taken down answers like one that never existed. Backups don't hold the served pages.
+- A page opens only at the address it was published for. After you change the address, ask the bot to publish it again.
+
 ## See which requests reach the server
 
 When you debug a tunnel, a tailnet address or a port, turn on the access log. The server then writes one line for each request it answers, to its normal log:

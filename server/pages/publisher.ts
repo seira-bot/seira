@@ -3,7 +3,8 @@ import { redactSecretsInText } from "../../shared/redact.ts";
 import { PageBundleError, pageSignature, pageSource, readPageBundle, skippedNote, stillReadable, type PageBundle } from "./bundle.ts";
 import { liveFiles } from "./live.ts";
 import type { PagesCall, PagesClient, PagesFailure, PageUsage } from "./client.ts";
-import type { PublishedPagesStore } from "./store.ts";
+import { AUDIENCE_WORDS, type OwnEstates } from "./own-estates.ts";
+import type { PublishedPageRecord, PublishedPagesStore } from "./store.ts";
 
 /** What a publish or unpublish comes to: the sentence for the bot (or the person's card), and whether it failed. */
 export interface PageOutcome { status: number; text: string; card?: PublishedPageCard; reason?: PagesFailure["reason"] }
@@ -29,6 +30,8 @@ export interface PublishInput {
 const TITLE_MAX = 200;
 const TITLE_REQUIRED: PageOutcome = { status: 400, text: "title is required: a short name for the page." };
 const pageTitle = (raw: string) => redactSecretsInText(raw.trim()).slice(0, TITLE_MAX);
+/** What an opaque origin cannot load, even from its own folder. */
+const NEEDS_ORIGIN = /\.(?:json|csv|tsv|ndjson|geojson|topojson|parquet|arrow|mjs|woff2?|ttf|otf)$/i;
 const usageWords = (usage: PageUsage) => `${usage.pages} of ${usage.limit} pages`;
 
 /** The message text every client shows, the card's own words for one that doesn't draw it. */
@@ -47,11 +50,16 @@ const LIVE_MIN_MS = 60_000;
 /** A live page whose folder can't be published as it is (no index.html, over a limit) waits this long before another try. */
 const LIVE_BROKEN_MS = 10 * 60_000;
 
-const failureStatus: Record<PagesFailure["reason"], number> = { sign_in: 403, limit: 402, rate_limited: 429, gone: 410, refused: 400, unavailable: 503 };
+const failureStatus: Record<PagesFailure["reason"], number> = { sign_in: 403, limit: 402, rate_limited: 429, gone: 410, refused: 400, unavailable: 503, elsewhere: 409 };
 
 export function createPagePublisher(deps: {
   client: PagesClient;
   store: PublishedPagesStore;
+  /** The pages this server serves itself; absent where it never does. */
+  own?: Pick<OwnEstates, "on" | "takes" | "serves">;
+  /** Security: other people sign in to this server. Their turns write in the folders of the conversations they join, so a
+   * page it serves itself is then never live: only a turn or a person who may publish changes what its link shows. */
+  shared?(): boolean;
   /** Re-draws a card already in a conversation (an unpublished page's). */
   patch: (threadId: string, messageId: string, text: string, card: PublishedPageCard) => void;
   /** The folders the bot may read in the conversation of the page's latest card; null once the bot is gone. */
@@ -75,6 +83,20 @@ export function createPagePublisher(deps: {
     return run;
   };
 
+  /** The page this file or folder was published to. A workspace that moved to its own server may know two: the one it
+   * serves itself, which is the one to change, and one at a Seira link, which it can't reach. */
+  const fromSource = (botId: string, source: string): PublishedPageRecord | null =>
+    (deps.own && store.list().find((record) => record.audience && record.botId === botId && record.source === source)) || store.fromSource(botId, source);
+  /** At a Seira link, while this server publishes its own: listed, and never updated from here. */
+  const outOfReach = (record: PublishedPageRecord | null) => (deps.own?.on && record && !record.audience ? record : null);
+  /** The page a publish updates, and the one out of reach that it can't. */
+  const targetOf = (input: Pick<LivePublish, "botId" | "pageId">, source: string): { target?: string; left: PublishedPageRecord | null } => {
+    const named = input.pageId ? store.get(input.pageId) : null;
+    if (input.pageId && !outOfReach(named)) return { target: input.pageId, left: null };
+    const known = fromSource(input.botId, source), left = outOfReach(known);
+    return { ...(known && !left ? { target: known.pageId } : {}), left: outOfReach(named) ?? left };
+  };
+
   const markUnpublished = (pageId: string, usage: PageUsage | null): PublishedPageCard | null => {
     const record = store.forget(pageId);
     if (!record) return null;
@@ -93,7 +115,7 @@ export function createPagePublisher(deps: {
       try {
         // A live page's fingerprint is taken before its files are read, so a change made during the read is published next.
         const source = await pageSource(input.path, input.roots);
-        const remembered = input.pageId ? store.get(input.pageId) : store.fromSource(input.botId, source);
+        const { target } = targetOf(input, source), remembered = target ? store.get(target) : null;
         if (input.live ?? remembered?.live === true) signature = await pageSignature(source);
         bundle = await readPageBundle(input.path, input.roots);
       } catch (error) {
@@ -113,28 +135,35 @@ export function createPagePublisher(deps: {
 
   // A live republish names its page, so it takes only the page's queue.
   function publishBundle(input: LivePublish, bundle: PageBundle): Promise<PageOutcome> {
+    // A page out of reach is not the one to update, so the publish goes on as if no page was named.
+    const named = targetOf(input, bundle.source).target === input.pageId ? input.pageId : undefined;
     const onPage = () => {
-      const target = input.pageId ?? store.fromSource(input.botId, bundle.source)?.pageId;
-      return target ? serially(pageKey(target), () => publishNow(input, bundle, target)) : publishNow(input, bundle);
+      const { target, left } = targetOf(input, bundle.source), wanted = { ...input, pageId: named };
+      return target ? serially(pageKey(target), () => publishNow(wanted, bundle, left, target)) : publishNow(wanted, bundle, left);
     };
-    return input.pageId ? onPage() : serially(JSON.stringify([input.botId, bundle.source]), onPage);
+    return named ? onPage() : serially(JSON.stringify([input.botId, bundle.source]), onPage);
   }
 
-  async function publishNow(input: LivePublish, bundle: PageBundle, target?: string): Promise<PageOutcome> {
+  async function publishNow(input: LivePublish, bundle: PageBundle, left: PublishedPageRecord | null, target?: string): Promise<PageOutcome> {
     const title = pageTitle(input.title);
     if (!title) return TITLE_REQUIRED;
-    // A republish that waited its turn behind an unpublish, or a publish that turned live off, is no longer wanted.
+    // A republish that waited its turn behind an unpublish, or a publish that turned live off, is no longer wanted. One of a
+    // page out of reach has no page left to name here, so it makes no Estate by itself.
     if (input.refresh && !(input.pageId && store.get(input.pageId)?.live)) return { status: 409, text: "The page is no longer live." };
     const remembered = target ? store.get(target) : null;
-    const live = input.live ?? remembered?.live === true;
+    // Security: a page published for the tailnet never opens at a new address by itself, only when a person asks again.
+    if (input.refresh && remembered?.audience && !deps.own?.serves(remembered)) return { status: 409, text: "This server no longer serves the page at its link." };
+    const here = deps.own?.takes(target) === true;
+    const wanted = input.live ?? remembered?.live === true, held = wanted && here && deps.shared?.() === true, live = wanted && !held;
+    if (input.refresh && held) return { status: 409, text: "A page this server serves is not live while other people sign in to it." };
     const signature = live ? input.signature ?? null : null;
-    const files = live ? liveFiles(bundle.files) : bundle.files;
+    const files = live && !here ? liveFiles(bundle.files) : bundle.files;
     // A page that may be public is recorded before its upload, so it can always be taken down. Its old fingerprint
     // stays, so a live page whose upload is uncertain is published again.
-    const uncertainRecord = (page: { pageId: string; url: string }, card: { threadId: string; messageId: string } | null) => store.published({
+    const uncertainRecord = (page: Parameters<Parameters<PagesClient["publish"]>[0]["beforeUpload"]>[0], card: { threadId: string; messageId: string } | null) => store.published({
       ...page, title, botId: remembered?.botId ?? input.botId, source: bundle.source, card, uncertain: true, live, signature: remembered?.signature ?? null });
     let pending: string | undefined;
-    const beforeUpload = (page: { pageId: string; url: string }) => {
+    const beforeUpload = (page: Parameters<typeof uncertainRecord>[0]) => {
       if (store.get(page.pageId)) return;
       uncertainRecord(page, null);
       pending = page.pageId;
@@ -161,16 +190,20 @@ export function createPagePublisher(deps: {
       }
       return { status: failureStatus[result.reason], text: result.message, reason: result.reason };
     }
-    const card: PublishedPageCard = { state: "live", title, pageId: result.pageId, url: result.url, usage: result.usage };
-    const messageId = input.post(cardText(card), card, bundle);
+    const card: PublishedPageCard = { state: "live", title, pageId: result.pageId, url: result.url, ...(result.audience ? {} : { usage: result.usage }) };
+    const messageId = input.post(`${cardText(card)}${result.audience ? `. ${AUDIENCE_WORDS[result.audience]} can open it.` : ""}`, card, bundle);
     store.published({ pageId: result.pageId, url: result.url, title, botId: remembered?.botId ?? input.botId, source: bundle.source,
-      card: messageId ? { threadId: input.threadId, messageId } : null, live, signature });
+      card: messageId ? { threadId: input.threadId, messageId } : null, live, signature, audience: result.audience });
     const updated = Boolean(target) && result.pageId === target;
     const lines = [
       updated ? `Updated “${title}” at the same link: ${result.url}` : `Published “${title}” at ${result.url}`,
-      `Page id ${result.pageId}. This account now has ${usageWords(result.usage)}.`,
+      result.audience ? `Page id ${result.pageId}. This server serves the page itself. ${AUDIENCE_WORDS[result.audience]} can open it; say so in your reply.`
+        : `Page id ${result.pageId}. This account now has ${usageWords(result.usage)}.`,
       "A card with the link, Copy link and Unpublish is in the chat. Publishing the same file or folder again updates this same link.",
-      ...(live ? ["It is live: when a file in its folder changes, it is published again by itself (at most once a minute) and open copies reload."] : []),
+      ...(live ? [`It is live: when a file in its folder changes, it is published again by itself (at most once a minute)${result.audience ? "; open copies show it after a reload" : " and open copies reload"}.`] : []),
+      ...(held ? ["It is not live, and does not update by itself: other people sign in to this server and can change files here, so its link changes only when someone who may publish asks. After a change, publish it again. Tell the person."] : []),
+      ...(left ? [`An earlier page from before this server, ${left.url}, is not updated and may still open. This server can't change it or take it down; that is done where it was published. It stays on the Estates page.`] : []),
+      ...(result.audience && files.some((file) => NEEDS_ORIGIN.test(file.path)) ? ["On this server a page can't fetch its own data files, or load its own fonts or JavaScript modules. Put data in the HTML or in a plain script file, then publish again."] : []),
       ...(result.badge ? ["Free pages carry a small “Made with Seira” badge."] : []),
       skippedNote(bundle.skipped),
     ];
@@ -200,6 +233,8 @@ export function createPagePublisher(deps: {
       refreshing = true;
       let changed = 0;
       try {
+        // For good, not only while they are shared: what a person wrote meanwhile must not go out once they leave.
+        if (deps.shared?.()) for (const record of store.list().filter((each) => each.live && each.audience)) store.published({ ...record, card: null, live: false }, record.updatedAt);
         for (const record of store.list().filter((each) => each.live)) {
           if (now < Math.max(record.updatedAt + LIVE_MIN_MS, nextTry.get(record.pageId) ?? 0)) continue;
           // The bot is gone or no longer has the folder: the page stays at its link as it is, and stops being republished.
@@ -251,7 +286,7 @@ export function createPagePublisher(deps: {
           return notFound;
         }
         return serially(JSON.stringify([botId, source]), async () => {
-          const record = store.fromSource(botId, source);
+          const record = fromSource(botId, source);
           return record ? takeDown(record.pageId) : notFound;
         });
       }

@@ -1,12 +1,14 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { PublishedPageCard } from "../../shared/published-page.ts";
 import type { ChatApps } from "../chat-apps.ts";
 import { createPagesInternalRoutes, createPublishedPageRoutes } from "../routes/published-pages.ts";
 import type { Store } from "../store.ts";
 import { applyIncludedPagesMessage, pagesAccess, pagesNotOffered } from "./access.ts";
-import { createPagesClient } from "./client.ts";
+import { createPagesClient, type PagesClient } from "./client.ts";
+import { createOwnEstates, type OwnEstatesAddress } from "./own-estates.ts";
 import { createPagePublisher } from "./publisher.ts";
-import { PublishedPagesStore } from "./store.ts";
+import { PublishedPagesStore, type PublishedPageRecord } from "./store.ts";
 
 /** How often live published pages' folders are checked for changes. */
 const LIVE_EVERY_MS = 15_000;
@@ -19,6 +21,10 @@ export function createPublishedPages(options: {
   cloudHome: { adminOrigin: string; machineId: string; bootstrapSecret: string } | null;
   /** True for `seira serve`: no desktop app hands over a Seira sign-in and there is no Cloud home. */
   selfHosted?: boolean;
+  /** Where a self-hosted server serves its own Estates; null while that is off. */
+  ownAddress?: OwnEstatesAddress | null;
+  /** Other people sign in to this server: an Estate it serves itself is then never live. */
+  shared?(): boolean;
   patch: (threadId: string, messageId: string, text: string, card: PublishedPageCard) => void;
   /** Live pages stop when their bot can no longer read the folder, and wait while the workspace is backed up or moved. */
   liveRoots?(botId: string, threadId: string): readonly string[] | null;
@@ -30,9 +36,12 @@ export function createPublishedPages(options: {
   };
 }) {
   const store = new PublishedPagesStore(join(options.dataDir, "published-pages.json"));
-  const client = createPagesClient({ access: () => pagesAccess(options.cloudHome), notOffered: () => pagesNotOffered(options.cloudHome),
+  const hosted = createPagesClient({ access: () => pagesAccess(options.cloudHome), notOffered: () => pagesNotOffered(options.cloudHome),
     selfHosted: options.selfHosted === true,
     ...(options.fetch ? { fetch: options.fetch } : {}) });
+  const own = options.selfHosted ? createOwnEstates({ dir: join(options.dataDir, "estates"), address: options.ownAddress ?? null, records: store }) : undefined;
+  if (store.whole) own?.sweep();
+  const client: PagesClient = { publish: (input, call) => (own?.takes(input.pageId) ? own.client : hosted).publish(input, call), unpublish: (pageId, call) => (own?.holds(pageId) ? own.client : hosted).unpublish(pageId, call) };
   const apps = options.apps;
   const pageRow = (threadId: string, messageId: string) => apps?.store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "app");
   // A page card keeps its own text, the page's: only the card's link changes.
@@ -40,7 +49,7 @@ export function createPublishedPages(options: {
     if (pageRow(threadId, messageId)) apps!.store.patchMessage(threadId, messageId, { publishedPage: card });
     else options.patch(threadId, messageId, text, card);
   };
-  const publisher = createPagePublisher({ client, store, patch, liveRoots: options.liveRoots, paused: options.paused });
+  const publisher = createPagePublisher({ client, store, ...(own ? { own } : {}), shared: options.shared, patch, liveRoots: options.liveRoots, paused: options.paused });
   // Live pages whose folders changed are published again; each at most once a minute (the publisher's own limit).
   const liveTimer = setInterval(() => { void publisher.refreshLive(); }, LIVE_EVERY_MS);
   liveTimer.unref?.();
@@ -56,6 +65,10 @@ export function createPublishedPages(options: {
   } : undefined;
   return {
     store, publisher, internal: createPagesInternalRoutes(publisher), routes: createPublishedPageRoutes(publisher, appPages), receive: applyIncludedPagesMessage,
+    /** Whether the page opens at its link, as far as this server knows. */
+    online: (record: PublishedPageRecord) => !record.audience || own?.serves(record) === true,
+    /** An Estate's own request; true when it was one. */
+    serve: (req: IncomingMessage, res: ServerResponse, path: string) => own?.serve(req, res, path) === true,
     /** publish_page's card as the page itself, inline; null when it can't be shown so (the caller posts the link). */
     show: (args: Parameters<ChatApps["showPublishedPage"]>[0]) => apps?.chat.showPublishedPage(args) ?? null,
   };

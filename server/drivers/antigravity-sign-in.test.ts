@@ -1276,6 +1276,22 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
   /** A stored token: a refresh keeps its Google sign-in's refresh token, another sign-in brings its own. */
   const stored = (refreshToken: string, access: string) => JSON.stringify({ client_id: "fixture", client_secret: "fixture", refresh_token: refreshToken, access });
 
+  it("keeps the account signed in after a background text call refreshed the stored token", async () => {
+    const instanceId = "background-text-refresh";
+    const tokenPath = antigravityTokenPath(instanceId);
+    const fake = fakeRuntime(runtimeSource(`if (existsSync(${JSON.stringify(tokenPath)}) && existsSync(new URL("refresh", import.meta.url))) writeFileSync(${JSON.stringify(tokenPath)}, ${JSON.stringify(stored("own", "refreshed by the call"))}); reply(message.id, { result: {} });`)
+      .replace("import { createInterface }", "import { existsSync, writeFileSync } from 'node:fs';\nimport { createInterface }"));
+    mkdirSync(dirname(tokenPath), { recursive: true });
+    writeFileSync(tokenPath, stored("own", "first"));
+    const instance = await create(instanceId, fake.executable);
+    await instance.startupModelRefresh?.catch(() => {});
+    expect((await instance.snapshot()).authenticated).toBe(true);
+    writeFileSync(join(fake.directory, "refresh"), "");
+    await instance.generateMemoryText!("hello").catch(() => {});
+    expect(readFileSync(tokenPath, "utf8")).toBe(stored("own", "refreshed by the call"));
+    expect((await instance.snapshot()).authenticated).toBe(true);
+  }, 60_000);
+
   /** A lookup runtime that rewrites the token when it authenticates, given one, and answers `session/new` with `onSessionNew`. */
   async function lookupBesideTurn(instanceId: string, onSessionNew: string, rewritten?: string) {
     const fake = fakeRuntime();

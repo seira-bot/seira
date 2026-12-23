@@ -65,6 +65,8 @@ export interface CliOptions {
   publicUrl?: string;
   /** `serve --domain host`: HTTPS on your own domain through a managed Caddy. */
   domain?: string;
+  /** `serve --estates`: pages bots publish are served by this server itself, on its tailnet or its own domain. */
+  estates?: boolean;
   tailscale: boolean;
   tunnel: boolean;
   relay?: boolean;
@@ -154,6 +156,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
       else if (arg === "--tailscale") options.tailscale = true;
       else if (arg === "--lan") options.lan = true;
       else if (arg === "--access-log") options.accessLog = true;
+      else if (arg === "--estates") options.estates = true;
       else if (arg === "--domain") {
         const domain = normalizeDomainOption(value());
         if (typeof domain !== "string") return domain;
@@ -218,6 +221,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   if (options.command === "access" && !options.accessAction) return { error: "access needs one of: list, add EMAIL [--chat-only], remove EMAIL" };
   if (options.command === "service" && !options.serviceAction) return { error: "service needs one of: install [the same options as serve], uninstall" };
   if (options.domain && (options.tailscale || options.tunnel || options.publicUrl)) return { error: "--domain already gives the server its address; drop --tailscale, --tunnel and --public-url" };
+  if (options.estates && !options.domain && !options.tailscale) return { error: "--estates serves your Estates from this server: add --domain HOST or --tailscale" };
   if (options.local && (options.tailscale || options.tunnel || options.publicUrl || options.lan || options.relay)) return { error: "--local cannot be combined with a remote-access option" };
   if (options.events && !options.email && !options.claim) return { error: "--events needs --email" };
   if (options.claim && (options.email || options.relay)) return { error: "--claim signs in with the install command of the Seira app: drop --email and --relay" };
@@ -708,6 +712,11 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     }
     if (startupCancelled) throw new SetupCancelled();
     if (publicUrl) env.SEIRA_PUBLIC_URL = publicUrl;
+    const estatesAt = options.estates ? options.domain ? publicUrl : tailscaleShare?.origin : undefined;
+    if (estatesAt) {
+      env.SEIRA_OWN_ESTATES_URL = estatesAt;
+      log(`estates: pages your bots publish open at ${estatesAt}/e/… for ${options.domain ? "anyone with the link, on the open internet" : "anyone on your tailnet who has the link"}`);
+    }
     child = spawn(entry.command, entry.args, { env, stdio: [ownerToken ? "pipe" : "ignore", logFd ?? "inherit", logFd ?? "inherit"] });
     if (ownerToken) {
       child.stdin?.on("error", () => {});
@@ -971,7 +980,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     case "service":
       return runServiceCommand({
         action: options.serviceAction ?? "install", dataDir: options.dataDir, port: options.port, domain: options.domain, tunnel: options.tunnel,
-        tailscale: options.tailscale, publicUrl: options.publicUrl, lan: options.lan, relay: options.relay, label: options.label, sentinel: options.sentinel, script: process.argv[1] ?? "", node: process.execPath,
+        tailscale: options.tailscale, publicUrl: options.publicUrl, lan: options.lan, relay: options.relay, estates: options.estates, label: options.label, sentinel: options.sentinel, script: process.argv[1] ?? "", node: process.execPath,
       }, { log: (line) => console.log(line), error: (line) => console.error(line) });
     case "fleet":
       if (options.fleetAction === "agent") {

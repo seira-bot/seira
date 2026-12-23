@@ -57,7 +57,7 @@ export const USAGE = `seira — your team of AI bots, ready in a few steps
   seira setup [--data-dir DIR]
   seira start [the same options as serve]
   seira serve [--port 8799] [--data-dir DIR] [--label NAME]
-                    [--public-url https://host | --domain HOST | --tailscale] [--tunnel] [--lan] [--relay] [--access-log]
+                    [--public-url https://host | --domain HOST | --tailscale] [--tunnel] [--lan] [--relay] [--estates] [--access-log]
   seira pair  [--label NAME] [--phone [ios|android] | --computer] [--ttl 24h] [--public-url https://host]
   seira devices [revoke ID]
   seira status
@@ -140,6 +140,11 @@ Ways in (pick one; --lan can join any):
              downloaded once and run alongside the server, and gets the
              certificate itself. Point the domain's DNS at this machine and
              open ports 80 and 443.
+
+--estates    with --domain or --tailscale: the pages your bots publish are
+             served by this server, at ADDRESS/e/ID/. With --domain, anyone
+             with the link can open them; with --tailscale, anyone on your
+             tailnet who has the link. Off by default.
 ${TUNNEL_OWN}
 
 --relay      phones only, and it can join any of the ways in above except
