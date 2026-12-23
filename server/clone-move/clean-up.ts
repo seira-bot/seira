@@ -55,10 +55,10 @@ export function cleanUpEndedClone(dataDir: string, { now = Date.now(), log = con
       writeCloneRecord(path, record);
     }
     if (record.target?.state !== "expired" || record.target.cleaned) return false;
+    // Halfway through a restore this server's own settings lie in its safety copy.
+    if (existsSync(join(dataDir, BACKUPS))) undoInterruptedWorkspaceRestore(dataDir);
     // Only the first try finds this server's own files there. A backup made since then holds what the clone brought.
     if (existsSync(join(dataDir, BACKUPS)) && !existsSync(join(dataDir, DROPPED))) {
-      // Halfway through a restore this server's own settings lie in its safety copy.
-      undoInterruptedWorkspaceRestore(dataDir);
       takeBackOwn(dataDir);
       // In one step: a copy that outlived a later crash without the first one would be read as this server's own.
       renameSync(join(dataDir, BACKUPS), join(dataDir, DROPPED));

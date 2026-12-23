@@ -95,6 +95,27 @@ it("frees the new server from a cancelled clone before it asks for another one",
   expect([target.target.state(operation), stages]).toEqual(["expired", 1]);
 });
 
+it("tells the first new server again when the owner goes to another one", async () => {
+  const first = installation("new"), second = installation("third");
+  let at = first, lost = 1;
+  const { source, move } = old({
+    open: () => says(200, { identity: at.identity(), grant: "g".repeat(43) }),
+    stage: ({ operation, source: from }) => says(200, { staged: at.target.stage({ operation, source: from, expiresAt: Date.now() + 60_000, busy: () => false }) }),
+    status: () => says(200, { state: "staged" }),
+    cancel: ({ operation, cancel }) => {
+      if (lost-- > 0) return new Error("connection refused");
+      first.target.cancel(operation, cancel);
+      return says(200, { state: "expired" });
+    },
+  });
+  const { operation } = await source.reserve("https://new.example.com", "code");
+  await source.undo(operation);
+  at = second;
+  const next = await source.reserve("https://third.example.com", "code");
+  expect([first.target.state(operation), second.target.state(next.operation)]).toEqual(["expired", "staged"]);
+  expect(move.source.state(next.operation)).toBe("reserved");
+});
+
 it("lets an owner without a settled passkey cancel, but not start a stopped server again", async () => {
   const target = installation("new");
   const { source, move } = old({

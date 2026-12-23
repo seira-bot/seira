@@ -23,7 +23,7 @@ const TEXT = {
   notAsked: "This server knows no such clone.",
   gone: "The new server doesn't wait for this clone any more. Cancel it and start again.",
   odd: "The new server gave an answer that this server can't use. Update both servers, then try again.",
-  letGo: "The new server still waited for the clone that you cancelled. It starts again now. Make a new pairing code there in a moment, then try again.",
+  letGo: "The new server still waited for the clone that you cancelled. It ends that now. Make a new pairing code there in a moment, then try again.",
   notSaved: "The new server couldn't save how far the clone is. Look for a full disk there, then try again.",
 } as const;
 /** An address that this server doesn't ask, in the clone's own words. */
@@ -150,7 +150,11 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     if (before && !["reserved", "cancelled", "resumed"].includes(before.state)) throw new PublicError("This server is being cloned already. Undo that first.", 409);
     if (move.refusal()) throw new PublicError(move.refusal()!, 409);
     const { identity, grant: value } = wanted(await call(address, "open", { code }), z.object({ identity: installationIdentity, grant: z.string().min(20).max(200) }));
-    if (before?.state === "cancelled" && before.target.installation === identity.installation && before.target.key === identity.key) await letGo(address, before.operation);
+    if (before?.state === "cancelled") {
+      if (before.target.installation === identity.installation && before.target.key === identity.key) await letGo(address, before.operation);
+      // Another new server: the first one hears it once more, and otherwise ends it by itself in half a day.
+      else if (before.address) await call(before.address, "cancel", { operation: before.operation, cancel: move.source.cancel(before.operation) });
+    }
     // The same clone goes on after a lost answer or a restart. Another one needs this one cancelled first.
     const same = before?.state === "reserved" && before.address === address && before.target.installation === identity.installation && before.target.key === identity.key;
     const operation = same ? before.operation : move.source.reserve(identity, address).operation;

@@ -90,11 +90,17 @@ it("goes on after a first try that failed, though a backup was made since then",
   put(".backups/safety-a/data/setup-code.json", OWN);
   giveUp();
   expect(cleanUp()).toBe(false);
-  put("config.json", {});
+  // Someone restores a backup on the held server meanwhile, and a crash cuts that off too.
+  rmSync(join(dataDir, "config.json"));
+  put(`.backups/safety-${ID}/data/config.json`, { signIn: { admins: ["owner@example.test"] } });
+  put(`.backups/safety-${ID}/manifest.json`, { id: ID, createdAt: "2026-12-23T03:00:00.000Z", originalEntries: ["config.json"] });
+  mkdirSync(join(dataDir, `.backups/${ID}/apply/data`), { recursive: true });
+  put(".backups/restore-journal.json", { id: ID, phase: "applying", existing: ["config.json"], incoming: ["config.json"] });
   put(".backups/safety-z/manifest.json", { createdAt: "2026-12-23T00:00:00.000Z", originalEntries: ["setup-code.json"] });
   put(".backups/safety-z/data/setup-code.json", COPIED);
   expect(cleanUp()).toBe(true);
   expect(read("setup-code.json")).toEqual(OWN);
+  expect(read("config.json")).toEqual({ signIn: { admins: ["owner@example.test"] } });
   expect(readdirSync(dataDir).filter((name) => name.startsWith(".backups"))).toEqual([]);
 });
 
