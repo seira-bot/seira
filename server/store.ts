@@ -269,6 +269,8 @@ export class Store {
   /** How a new bot is shared; a Team Cloud sets its own rule. */
   newBotSharing: NewBotSharingRule = sharedUnlessRestricted;
   private listeners = new Set<(change: StoreChange) => void>();
+  /** False when no saved bot list was found at start, so a missing bot does not mean a deleted one. */
+  readonly botsLoaded: boolean;
   private registeringInitialSections = true;
   /** Where bots, rooms and their threads are saved (server/registry-store.ts). */
   private readonly registry: RegistryStore = new JsonRegistry();
@@ -294,7 +296,7 @@ export class Store {
     removeDeadTempFiles(DATA_DIR, ["bots.json", "groups.json"]); // what a crash during a save left: a whole copy of the file
     // An unreadable bots.json must never read as "every member was deleted", and no save may replace it.
     const loadedBots = loadBotsOrRefuse<BotRecord>(() => this.registry.loadBots());
-    const botsLoaded = loadedBots !== undefined; this.bots = loadedBots ?? [];
+    const botsLoaded = loadedBots !== undefined; this.botsLoaded = botsLoaded; this.bots = loadedBots ?? [];
     try {
       this.groups = this.registry.loadGroups();
     } catch (error) {

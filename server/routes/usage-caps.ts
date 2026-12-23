@@ -8,6 +8,8 @@ import { PASS, type RouteHandler } from "./table.ts";
 export interface UsageCapRouteDeps {
   view(): UsageCapView;
   botExists(botId: string): boolean;
+  /** A bot that is gone but was here: its row is dropped instead of refused. */
+  knewBot(botId: string): boolean;
   save(caps: UsageCapsConfig): void;
 }
 
@@ -31,9 +33,10 @@ export function createUsageCapRoutes(deps: UsageCapRouteDeps): RouteHandler {
     if (method === "GET") return void json(res, 200, deps.view());
     const parsed = usageCapsSchema.safeParse(await readBody(req, 65_536).catch(() => null));
     if (!parsed.success) return void json(res, 400, { error: schemaIssue(parsed.error, "Send stops (unattended or everything), server and bots, each cap a number of dollars or tokens.") });
-    const unknown = Object.keys(parsed.data.bots ?? {}).find((botId) => !deps.botExists(botId));
+    const rows = Object.entries(parsed.data.bots ?? {});
+    const unknown = rows.find(([botId]) => !deps.botExists(botId) && !deps.knewBot(botId))?.[0];
     if (unknown) return void json(res, 404, { error: `No such bot: ${unknown}` });
-    const bots = Object.fromEntries(Object.entries(parsed.data.bots ?? {}).map(([botId, limits]) => [botId, setLimits(limits)] as const).filter(([, limits]) => Object.keys(limits).length));
+    const bots = Object.fromEntries(rows.filter(([botId]) => deps.botExists(botId)).map(([botId, limits]) => [botId, setLimits(limits)] as const).filter(([, limits]) => Object.keys(limits).length));
     deps.save({ stops: parsed.data.stops ?? "unattended", server: setLimits(parsed.data.server), bots });
     json(res, 200, deps.view());
   };
