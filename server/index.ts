@@ -11545,7 +11545,7 @@ function configStatus() {
     live: liveSettingsFor(cfg, { codexAvailable: codexInstalled() }),
     profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}), ...(cfg.profile?.look ? { look: cfg.profile.look } : {}) },
     managedPolicy: managedPolicy.summary(),
-    ...(boxMissingForEveryBot(botBox.report(), process.env) ? { boxMissing: "no-bwrap" as const } : {}),
+    ...(boxMissingForEveryBot(botBox.report(), process.env) ? { boxMissing: "no-bwrap" as const } : {}), ...(botBox.enabled() ? { botsBoxed: true as const } : {}),
     ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", everyBotRules: cfg.everyBotRules ?? "",
     rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg) },

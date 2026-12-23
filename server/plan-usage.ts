@@ -6,11 +6,11 @@ import { join } from "node:path";
 import type { InstanceConfigMap } from "./contracts.ts";
 import { resolveClaudeConfigDir } from "./drivers/claude.ts";
 import { codexHome } from "./drivers/codex-identity.ts";
-import { antigravityPlanUsage } from "./drivers/antigravity-usage-limits.ts";
+import { antigravityPlanUsage } from "./drivers/antigravity-usage-limits.ts"; import { commandCodePlanUsage } from "./drivers/acp/command-code-usage.ts";
 import { usesAntigravityCli } from "./drivers/antigravity-runtime.ts";
 import { harnessHome, sealedFixture, userHome } from "./env-path.ts";
 
-export type PlanDriver = "claude" | "codex" | "grok" | "opencode" | "antigravity";
+export type PlanDriver = "claude" | "codex" | "grok" | "opencode" | "antigravity" | "commandCode";
 
 export interface PlanWindow {
   available: boolean;
@@ -137,11 +137,9 @@ const WEEK_MAX_SECONDS = 9 * 86400;
 const MONTH_MIN_SECONDS = 27 * 86400;
 const MONTH_MAX_SECONDS = 32 * 86400;
 
-const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", grokAgent: "grok", opencodeGo: "opencode", antigravityAgent: "antigravity" };
+const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", grokAgent: "grok", opencodeGo: "opencode", antigravityAgent: "antigravity", commandCodeAgent: "commandCode" };
 
-const PRODUCT_NAME: Record<PlanDriver, string> = {
-  claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode", antigravity: "Antigravity",
-};
+const PRODUCT_NAME: Record<PlanDriver, string> = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode", antigravity: "Antigravity", commandCode: "Command Code" };
 
 export function planAccountsFromInstances(instances: InstanceConfigMap): PlanAccount[] {
   const accounts: PlanAccount[] = [];
@@ -920,6 +918,7 @@ function okRow(account: PlanAccount, windows: PlanWindows): PlanProviderRow {
 async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise<PlanProviderRow | null> { // null: OpenCode, in every fleet, with no key of its own
   let credential: PlanCredential;
   if (account.driver === "antigravity") { const windows = await antigravityPlanUsage(account.id, deps); return windows && okRow(account, windows); } // null: no sign-in, or Google gave nothing
+  if (account.driver === "commandCode") { const usage = await commandCodePlanUsage(account, deps); return typeof usage === "string" ? errorRow(account, { refused: signInAgain, unreachable: couldNotReach, unexpected: unexpectedUsage }[usage](account.driver)) : usage && okRow(account, usage); }
   try {
     credential = await deps.credentials.read(account);
   } catch {

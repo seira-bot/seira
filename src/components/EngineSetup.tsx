@@ -598,7 +598,7 @@ export function EngineSetup({
       : deviceSignIn
       ? t(DEVICE_SIGN_IN_COPY[provider].description)
       : pasteSignIn
-      ? t("engineSetup.claude.description")
+      ? t(instance.driverKind === "commandCodeAgent" ? "engineSetup.commandCode.description" : "engineSetup.claude.description")
       : install?.managed
       ? t("engineSetup.managedSignIn")
       : t("engineSetup.terminalSignInCheck")
@@ -687,7 +687,7 @@ export function EngineSetup({
           )}
         </>
       ) : pasteSignIn ? (
-        <ClaudeSignIn key={instance.instanceId} instanceId={instance.instanceId} />
+        <ClaudeSignIn key={instance.instanceId} instanceId={instance.instanceId} service={instance.driverKind === "commandCodeAgent" ? "command-code" : "claude"} />
       ) : install.server && !signInOnly ? (
         <ServerEngineInstall instance={instance} mode="install" command={installCommand} />
       ) : install.managed ? (

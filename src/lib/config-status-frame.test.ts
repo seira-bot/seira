@@ -48,6 +48,7 @@ it("keeps every status field a config broadcast sends, without the stream's kind
     routinesUnreadable: true as const,
     computerName: "Studio",
     boxMissing: "no-bwrap" as const,
+    botsBoxed: true as const,
   };
   const config = configStatusFromFrame({ kind: "config", seq: 42, ...status });
   expect(config).toEqual(status);

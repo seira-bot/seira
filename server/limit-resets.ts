@@ -18,7 +18,7 @@ const SOON_AFTER_REFUSAL_MS = 5_000;
 type Driver = EngineLimit["driver"];
 
 /** The drivers whose plan usage gives a limit to show and to route around. */
-const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "grok", "opencode", "antigravity"]);
+const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "grok", "opencode", "antigravity", "commandCode"]);
 
 interface WindowReading { window: LimitWindowName; used: number; resetsAt: number | null; decides: boolean }
 
@@ -50,8 +50,9 @@ export function engineLimitFromUsage(row: PlanProviderRow): EngineLimit | null {
   const full = deciding.filter((line) => line.used >= 100);
   if (full.length) {
     const latest = full.reduce((left, right) => (right.resetsAt ?? 0) > (left.resetsAt ?? 0) ? right : left);
-    // Claude goes on past a full window on its paid extra usage while that has room; its own refusal still holds it.
-    return { ...base, window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt, blocked: !claudeHasExtraUsageRoom(row) };
+    // Claude goes on past a full window on its paid extra usage while that has room, and Command Code on bought credits,
+    // which its row does not count; their own refusal still holds them.
+    return { ...base, window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt, blocked: row.driver !== "commandCode" && !claudeHasExtraUsageRoom(row) };
   }
   const fullest = [...deciding].sort((left, right) => right.used - left.used || (left.resetsAt ?? Infinity) - (right.resetsAt ?? Infinity))[0]!;
   return { ...base, window: fullest.window, usedPercent: fullest.used, resetsAt: fullest.resetsAt, blocked: false };
@@ -91,6 +92,7 @@ const PRODUCT_NAMES: Record<string, string> = {
   grokAgent: "Grok",
   opencodeGo: "OpenCode",
   antigravityAgent: "Antigravity",
+  commandCodeAgent: "Command Code",
 };
 
 /** "Claude", "Codex", or the name the person gave that engine. */

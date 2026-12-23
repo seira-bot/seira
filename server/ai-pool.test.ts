@@ -217,6 +217,7 @@ describe("samePlanPair", () => {
   it("refuses two OpenCode Go plan sign-ins and two Antigravity plan sign-ins", () => {
     expect(samePlanPair([plan("a", "opencodeGo"), plan("b", "opencodeGo")])).toEqual([0, 1]);
     expect(samePlanPair([plan("a", "antigravityAgent"), plan("b", "antigravityAgent")])).toEqual([0, 1]);
+    expect(samePlanPair([plan("a", "commandCodeAgent"), plan("b", "commandCodeAgent")])).toEqual([0, 1]);
     expect(samePlanPair([plan("a", "opencodeGo"), plan("b", "opencodeGo", true)])).toBeNull();
   });
   it("allows different AIs", () => {
