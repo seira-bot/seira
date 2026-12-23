@@ -9,7 +9,7 @@ use std::time::Duration;
 use seira_wa::event::{Event, HistoryBatch, Message, Newsletter, Source};
 use seira_wa::normalize::{
     Account, Arrived, History, Unreadable, connection, group, incoming_call, message, missed_call,
-    newsletter, receipts, view_once_notice,
+    newsletter, receipts, unavailable_notice,
 };
 use seira_wa::stdio::MAX_FRAME_BYTES;
 use serde_json::{Value, json};
@@ -26,11 +26,12 @@ use whatsapp_rust::types::events::{
 };
 use whatsapp_rust::types::message::{EditAttribute, MessageInfo, MsgMetaInfo};
 use whatsapp_rust::types::presence::ReceiptType;
-use whatsapp_rust::wacore::iq::groups::ParticipantType;
+use whatsapp_rust::wacore::iq::groups::{GroupEphemeralSettings, ParticipantType};
 use whatsapp_rust::wacore::net::DisconnectReason;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::waproto::whatsapp::message::HistorySyncType;
 use whatsapp_rust::waproto::whatsapp::message::protocol_message::Type;
+use whatsapp_rust::waproto::whatsapp::web_message_info::StubType;
 use whatsapp_rust::{Jid, Timestamp};
 
 const ME: &str = "10000000001@s.whatsapp.net";
@@ -40,6 +41,7 @@ const BEN: &str = "10000000003@s.whatsapp.net";
 const TEAM: &str = "120363000000000001@g.us";
 const NEWS: &str = "120363000000000002@newsletter";
 const STATUS: &str = "status@broadcast";
+const LIST: &str = "1700000000@broadcast";
 const AT: i64 = 1_700_000_000;
 
 fn jid(address: &str) -> Jid {
@@ -325,52 +327,176 @@ fn every_kind_of_the_contract_is_told_apart() {
     }
 }
 
-#[test]
-fn a_view_once_message_is_only_a_notice() {
-    let mut once = image();
-    once.view_once = Some(true);
-    once.context_info = Some(wa::ContextInfo::default()).into();
-    let marked = content(|message| message.image_message = Some(once).into());
-    let inside = content(|message| {
-        message.view_once_message_v2 = Some(wrapped(picture())).into();
-    });
-    let fading =
-        content(|message| message.ephemeral_message = Some(wrapped(inside.clone())).into());
-    for message in [marked, inside, fading] {
-        assert_eq!(
-            from_ann(message).unwrap(),
-            json!({
-                "chat": ANN, "id": "MSG1", "sender": ANN, "from_me": false,
-                "at": AT * 1000, "kind": "image"
-            })
-        );
+type Wrap = fn(wa::Message) -> wa::Message;
+
+/// Every field of a message that is a `FutureProofMessage`, and the copy of a message that another
+/// device of the account sent.
+fn wrappers() -> Vec<(&'static str, Wrap)> {
+    macro_rules! wrappers {
+        ($($wrapper:ident)*) => {
+            vec![
+                ("device_sent_message", |inner| {
+                    let mut sent = wa::message::DeviceSentMessage::default();
+                    sent.message = Some(inner).into();
+                    content(|message| message.device_sent_message = Some(sent).into())
+                }),
+                $((stringify!($wrapper), |inner| {
+                    content(|message| message.$wrapper = Some(wrapped(inner)).into())
+                })),*
+            ]
+        };
     }
-    let edited = content(|message| message.view_once_message = Some(wrapped(picture())).into());
-    let edit = protocol(
-        Type::MESSAGE_EDIT,
-        key("OLD1", Some(true), None),
-        Some(edited),
-    );
-    assert_eq!(from_ann(edit), None);
+    wrappers!(
+        ephemeral_message view_once_message view_once_message_v2 view_once_message_v2_extension
+        document_with_caption_message group_mentioned_message bot_invoke_message
+        associated_child_message poll_creation_option_image_message event_cover_image
+        group_status_message group_status_message_v2 group_status_mention_message status_add_yours
+        status_mention_message question_message question_reply_message spoiler_message
+        lottie_sticker_message audio_sticker_message limit_sharing_message
+        newsletter_admin_profile_message newsletter_admin_profile_message_v2
+        poll_creation_message_v4 bot_forwarded_message edited_message
+        bot_task_message newsletter_admin_profile_status_message
+        bot_platform_registration_success_message newsletter_scheduled_message acp2_setting_message
+        bot_group_participant_message
+    )
+}
+
+/// The wrappers that the client does not open either, so what they hold stays unknown.
+const CLOSED: [&str; 6] = [
+    "bot_task_message",
+    "newsletter_admin_profile_status_message",
+    "bot_platform_registration_success_message",
+    "newsletter_scheduled_message",
+    "acp2_setting_message",
+    "bot_group_participant_message",
+];
+
+/// View-once in each way that a sender can say it.
+fn seen_once() -> Vec<(&'static str, wa::Message)> {
+    macro_rules! marked {
+        ($kind:literal, $field:ident, $file:ident, $caption:ident) => {{
+            let mut file = wa::message::$file::default();
+            file.view_once = Some(true);
+            file.$caption = Some("SECRET".into());
+            ($kind, content(|message| message.$field = Some(file).into()))
+        }};
+    }
+    let mut secret = image();
+    secret.caption = Some("SECRET".into());
+    let secret = content(|message| message.image_message = Some(secret).into());
+    let mut once: Vec<_> = wrappers()
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("view_once"))
+        .map(|(_, wrap)| ("image", wrap(secret.clone())))
+        .collect();
+    assert_eq!(once.len(), 3);
+    once.extend([
+        marked!("image", image_message, ImageMessage, caption),
+        marked!("video", video_message, VideoMessage, caption),
+        marked!("video", ptv_message, VideoMessage, caption),
+        marked!("audio", audio_message, AudioMessage, mimetype),
+        marked!("text", extended_text_message, ExtendedTextMessage, text),
+    ]);
+    once
+}
+
+fn change_of(id: &str, edited: wa::Message) -> wa::Message {
+    protocol(Type::MESSAGE_EDIT, key(id, Some(true), None), Some(edited))
 }
 
 #[test]
-fn only_a_view_once_notice_replaces_a_message_that_the_client_cannot_read() {
-    let notice = |unavailable, kind| {
+fn a_view_once_message_is_only_a_notice_in_every_wrapper() {
+    let bare = |id: &str, kind: &str| {
+        json!({
+            "chat": ANN, "id": id, "sender": ANN, "from_me": false, "at": AT * 1000, "kind": kind
+        })
+    };
+    for (kind, once) in seen_once() {
+        assert_eq!(from_ann(once.clone()).unwrap(), bare("MSG1", kind));
+        assert_eq!(from_ann(change_of("OLD1", once.clone())), None);
+
+        for (outer, wrap) in wrappers() {
+            let kind = if CLOSED.contains(&outer) {
+                "unsupported"
+            } else {
+                kind
+            };
+            let deep = content(|message| {
+                message.ephemeral_message = Some(wrapped(wrap(once.clone()))).into();
+            });
+            let past = part(
+                HistorySyncType::RECENT,
+                1,
+                vec![past(ANN, vec![stored("MSG1", None, wrap(once.clone()))])],
+            );
+            let past = &batches(&past)[0].messages;
+            if outer.starts_with("group_status_message") {
+                assert_eq!(from_ann(wrap(once.clone())), None);
+                assert!(past.is_empty());
+            } else {
+                assert_eq!(from_ann(wrap(once.clone())).unwrap(), bare("MSG1", kind));
+                assert_eq!(from_ann(deep).unwrap(), bare("MSG1", kind), "{outer}");
+                assert_eq!(json!(past), json!([bare("MSG1", kind)]), "{outer}");
+            }
+            // An edit never brings the content back.
+            let edit = json!(from_ann(change_of("OLD1", wrap(once.clone()))));
+            assert!(!edit.to_string().contains("SECRET"), "{outer}");
+            assert!(edit.is_null() || CLOSED.contains(&outer), "{outer}");
+        }
+    }
+    for (name, wrap) in wrappers() {
+        if name.starts_with("view_once") {
+            assert_eq!(from_ann(wrap(change_of("OLD1", picture()))), None);
+            let empty = from_ann(wrap(wa::Message::default())).unwrap();
+            assert_eq!(empty, bare("MSG1", "unsupported"));
+        }
+    }
+}
+
+#[test]
+fn a_wrapper_does_not_hide_an_ordinary_message() {
+    for (name, wrap) in wrappers() {
+        let message = from_ann(wrap(picture()));
+        if name.starts_with("group_status_message") {
+            assert_eq!(message, None);
+            continue;
+        }
+        let message = message.unwrap();
+        let shown = !CLOSED.contains(&name) && !name.starts_with("view_once");
+        assert_eq!(message.get("text").is_some(), shown, "{name}");
+        assert_eq!(message.get("media").is_some(), shown, "{name}");
+    }
+}
+
+#[test]
+fn a_notice_replaces_a_message_that_a_linked_device_never_gets() {
+    let notice = |info, unavailable, kind| {
         let notice = UndecryptableMessage::builder()
-            .info(Arc::new(info(ANN, ANN)))
+            .info(Arc::new(info))
             .is_unavailable(unavailable)
             .unavailable_type(kind)
             .decrypt_fail_mode(DecryptFailMode::Show)
             .build();
-        view_once_notice(&notice).map(|message| json!(message)["kind"].clone())
+        unavailable_notice(&notice).map(|message| json!(message))
     };
-    assert_eq!(
-        notice(true, UnavailableType::ViewOnce),
-        Some(json!("unsupported"))
-    );
-    assert_eq!(notice(true, UnavailableType::Unknown), None);
-    assert_eq!(notice(false, UnavailableType::ViewOnce), None);
+    let bare = json!({
+        "chat": ANN, "id": "MSG1", "sender": ANN, "from_me": false, "at": AT * 1000,
+        "kind": "unsupported"
+    });
+    for kind in [
+        UnavailableType::ViewOnce,
+        UnavailableType::Hosted,
+        UnavailableType::Bot,
+    ] {
+        assert_eq!(notice(info(ANN, ANN), true, kind), Some(bare.clone()));
+        assert_eq!(notice(info(ANN, ANN), false, kind), None);
+        assert_eq!(notice(info(LIST, ANN), true, kind), Some(bare.clone()));
+        for status in statuses() {
+            assert_eq!(notice(status, true, kind), None);
+        }
+    }
+    // The phone can still send this one.
+    assert_eq!(notice(info(ANN, ANN), true, UnavailableType::Unknown), None);
 }
 
 #[test]
@@ -403,7 +529,7 @@ fn a_person_deletes_only_their_own_message() {
     );
     assert_eq!(from_ann(delete(key("OLD1", Some(false), None))), None);
 
-    // The admin of a group. The mark comes from WhatsApp and not from the sender.
+    // The admin of a group. The mark is on the envelope and not in the content.
     let by_admin = |chat, author| {
         let mut info = info(chat, ANN);
         info.edit = EditAttribute::AdminRevoke;
@@ -419,31 +545,85 @@ fn a_person_deletes_only_their_own_message() {
 }
 
 #[test]
-fn status_updates_are_ignored() {
-    assert!(chat_message(info(STATUS, ANN), words("hi")).is_none());
+fn a_message_of_an_unknown_type_about_another_one_deletes_nothing() {
+    // `ProtocolMessage { key: { id: "OLD1", from_me: true }, type: 999 }` in a message. The client
+    // gives it no type, as if the sender had left the type out.
+    let bytes = [
+        0x62, 13, 0x0A, 8, 0x10, 1, 0x1A, 4, b'O', b'L', b'D', b'1', 0x10, 0xE7, 0x07,
+    ];
+    let newer = wa::Message::decode_from_slice(&bytes).unwrap();
+    let protocol = newer.protocol_message.as_option().unwrap();
+    assert_eq!(protocol.r#type, None);
+    let key = protocol.key.as_option().unwrap();
+    assert_eq!((key.id.as_deref(), key.from_me), (Some("OLD1"), Some(true)));
+    assert_eq!(from_ann(newer), None);
+}
+
+/// The ways in which the envelope of a message says that it is a status update.
+fn statuses() -> [MessageInfo; 3] {
     let mut stanza = info(ANN, ANN);
     stanza.is_status_stanza = true;
-    assert!(chat_message(stanza, words("hi")).is_none());
-
     let mut meta = MsgMetaInfo::default();
     meta.is_group_status = true;
     let mut in_group = info(TEAM, ANN);
     in_group.meta_info = Some(Box::new(meta));
-    assert!(chat_message(in_group, words("hi")).is_none());
+    [info(STATUS, ANN), stanza, in_group]
+}
+
+#[test]
+fn status_updates_are_ignored() {
+    for status in statuses() {
+        assert!(chat_message(status, words("hi")).is_none());
+    }
     let posted = content(|message| {
         message.group_status_message_v2 = Some(wrapped(words("hi"))).into();
     });
-    assert!(chat_message(info(TEAM, ANN), posted).is_none());
+    let older = content(|message| {
+        message.group_status_message = Some(wrapped(words("hi"))).into();
+    });
     let marked = context(|context| context.is_group_status = Some(true));
-    assert!(chat_message(info(TEAM, ANN), marked).is_none());
+    for status in [posted, older, marked] {
+        for (name, wrap) in wrappers() {
+            if !CLOSED.contains(&name) {
+                let message = chat_message(info(TEAM, ANN), wrap(status.clone()));
+                assert!(message.is_none(), "{name}");
+            }
+        }
+        assert_eq!(from_ann(change_of("OLD1", status.clone())), None);
+        assert!(chat_message(info(TEAM, ANN), status).is_none());
+    }
+}
+
+#[test]
+fn a_message_to_a_broadcast_list_is_in_the_chat_with_its_sender() {
+    let message = json!(chat_message(info(LIST, ANN), words("hi")));
+    assert_eq!(
+        json!([message["chat"], message["sender"]]),
+        json!([ANN, ANN])
+    );
+    // A list of the account itself is many chats and not one.
+    assert!(chat_message(info(LIST, ME), words("hi")).is_none());
+    let list = part(
+        HistorySyncType::RECENT,
+        1,
+        vec![past(LIST, vec![stored("H1", Some(ME), words("hi"))])],
+    );
+    assert!(batches(&list)[0].messages.is_empty());
 }
 
 #[test]
 fn signals_and_changes_without_a_place_in_the_contract_give_nothing() {
     let key_share = || Some(wa::message::SenderKeyDistributionMessage::default()).into();
     for signal in [
-        wa::Message::default(),
         content(|message| message.sender_key_distribution_message = key_share()),
+        content(|message| {
+            message.fast_ratchet_key_sender_key_distribution_message = key_share();
+        }),
+        // Facts about a message are not a message.
+        content(|message| {
+            message.sender_key_distribution_message = key_share();
+            message.message_context_info = Some(facts()).into();
+        }),
         content(|message| message.reaction_message = Some(Default::default()).into()),
         content(|message| message.poll_update_message = Some(Default::default()).into()),
         content(|message| message.secret_encrypted_message = Some(Default::default()).into()),
@@ -455,6 +635,86 @@ fn signals_and_changes_without_a_place_in_the_contract_give_nothing() {
     let mut first = words("hi");
     first.sender_key_distribution_message = key_share();
     assert_eq!(field(first, "text"), "hi");
+}
+
+fn facts() -> wa::MessageContextInfo {
+    let mut facts = wa::MessageContextInfo::default();
+    facts.message_secret = Some(vec![7; 32]);
+    facts
+}
+
+#[test]
+fn a_live_message_of_an_unknown_kind_is_not_lost() {
+    // Field 9999, which no version of the client has yet.
+    let newer = wa::Message::decode_from_slice(&[0xFA, 0xF0, 0x04, 0x02, 0x0A, 0x00]).unwrap();
+    assert_eq!(newer.encoded_len(), 0);
+    let mut with_facts = newer.clone();
+    with_facts.message_context_info = Some(facts()).into();
+    for message in [newer.clone(), with_facts] {
+        assert_eq!(field(message, "kind"), "unsupported");
+    }
+    // It has nothing to replace the text of another message with.
+    assert_eq!(from_ann(change_of("OLD1", newer.clone())), None);
+    // The phone also keeps empty lines, such as one that says who joined.
+    let past = part(
+        HistorySyncType::RECENT,
+        1,
+        vec![past(ANN, vec![stored("H1", None, newer)])],
+    );
+    assert!(batches(&past)[0].messages.is_empty());
+}
+
+#[test]
+fn empty_text_does_not_hide_other_content() {
+    let mut message = picture();
+    message.conversation = Some(String::new());
+    let message = from_ann(message).unwrap();
+    assert_eq!(message["kind"], "image");
+    assert_eq!(message["text"], "the garden");
+    let empty = from_ann(words("")).unwrap();
+    assert_eq!(empty["kind"], "text");
+    assert!(empty.get("text").is_none());
+}
+
+#[test]
+fn an_expiry_needs_a_duration_and_a_delete_has_none() {
+    let after = |seconds, content| {
+        let message = InboundMessage::builder()
+            .message(Arc::new(content))
+            .info(Arc::new(info(ANN, ANN)))
+            .ephemeral_expiration(seconds)
+            .build();
+        let Some(Arrived::Message(message)) = message_of(&message) else {
+            panic!("no message");
+        };
+        message.expires_at
+    };
+    assert_eq!(after(60, words("hi")), Some((AT + 60) * 1000));
+    assert_eq!(after(0, words("hi")), None);
+    let delete = protocol(Type::REVOKE, key("OLD1", Some(true), None), None);
+    assert_eq!(after(60, delete), None);
+}
+
+fn message_of(arrived: &InboundMessage) -> Option<Arrived> {
+    message(arrived, &account())
+}
+
+#[test]
+fn a_comment_answers_the_message_that_the_client_names() {
+    let answer = |content| {
+        let message = InboundMessage::builder()
+            .message(Arc::new(content))
+            .info(Arc::new(info(TEAM, ANN)))
+            .comment_target(Box::new(key("PARENT", None, None)))
+            .build();
+        let Some(Arrived::Message(message)) = message_of(&message) else {
+            panic!("no message");
+        };
+        json!(message)["quoted"].clone()
+    };
+    assert_eq!(answer(words("hi")), "PARENT");
+    let quoting = context(|context| context.stanza_id = Some("QUOTED".into()));
+    assert_eq!(answer(quoting), "QUOTED");
 }
 
 #[test]
@@ -478,6 +738,48 @@ fn a_channel_post_is_not_a_chat_message() {
     assert_eq!(post["post"]["sender"], NEWS);
 }
 
+/// A post whose envelope says that it changes the post with the same id.
+fn channel_change(edit: EditAttribute, content: wa::Message) -> Option<Newsletter> {
+    let mut info = info(NEWS, NEWS);
+    info.edit = edit;
+    match message(&arrived(info, content), &account())? {
+        Arrived::Post(post) => Some(post),
+        Arrived::Message(_) => panic!("a chat message"),
+    }
+}
+
+#[test]
+fn a_channel_edits_and_deletes_a_post_in_the_envelope() {
+    let mut new = json!(channel_change(EditAttribute::AdminEdit, words("fixed")));
+    assert_eq!(
+        new["post"].take(),
+        json!({
+            "chat": NEWS, "id": "MSG1", "sender": NEWS, "from_me": false, "at": AT * 1000,
+            "kind": "text", "text": "fixed", "change": "edit"
+        })
+    );
+    let mut gone = json!(channel_change(
+        EditAttribute::AdminRevoke,
+        wa::Message::default()
+    ));
+    assert_eq!(
+        gone["post"].take(),
+        json!({
+            "chat": NEWS, "id": "MSG1", "sender": NEWS, "from_me": false, "at": AT * 1000,
+            "kind": "unsupported", "change": "delete"
+        })
+    );
+    for (_, once) in seen_once() {
+        assert!(channel_change(EditAttribute::AdminEdit, once).is_none());
+    }
+    // The same mark in a group is about the message that the content names.
+    let mut in_group = info(TEAM, ANN);
+    in_group.edit = EditAttribute::AdminEdit;
+    let message = json!(chat_message(in_group, words("hi")));
+    assert_eq!(message["text"], "hi");
+    assert!(message.get("change").is_none());
+}
+
 fn receipt(chat: &str, sender: &str, kind: ReceiptType, ids: usize) -> Receipt {
     let source = info(chat, sender).source;
     Receipt::builder()
@@ -496,12 +798,19 @@ fn a_receipt_reports_what_one_person_did() {
     assert_eq!(sizes, [100, 100, 50]);
     assert_eq!(json!(read[0])["status"], "read");
 
+    let mut in_group = receipt(ANN, ANN, ReceiptType::Read, 1);
+    in_group.source.is_group = true;
+    let mut unmarked = receipt(TEAM, ANN, ReceiptType::Read, 1);
+    unmarked.source.is_group = false;
     for ignored in [
         receipt(ANN, ANN, ReceiptType::Retry, 1),
         receipt(ANN, ME, ReceiptType::Read, 1),
         receipt(ANN, ANN, ReceiptType::ReadSelf, 1),
         receipt(TEAM, ANN, ReceiptType::Read, 1),
         receipt(STATUS, ANN, ReceiptType::Read, 1),
+        receipt(LIST, ANN, ReceiptType::Read, 1),
+        in_group,
+        unmarked,
         receipt(ANN, ANN, ReceiptType::Read, 0),
     ] {
         assert!(receipts(&ignored).is_empty());
@@ -662,6 +971,35 @@ fn a_list_of_members_that_is_not_complete_is_left_out() {
     assert!(crowd.get("members").is_none());
 }
 
+#[test]
+fn the_details_of_a_group_and_a_channel_stay_inside_the_contract() {
+    let mut huge = team();
+    huge.subject = Some("t".repeat(257));
+    huge.participant_count = Some(u32::MAX);
+    huge.ephemeral = Some(GroupEphemeralSettings {
+        expiration: Some(u32::MAX),
+        trigger: None,
+    });
+    let huge = json!(group(&huge, &account()));
+    assert_eq!(huge["title"], "t".repeat(256));
+    assert_eq!(huge["member_count"], 1_000_000_000);
+    assert_eq!(huge["ephemeral_secs"], 31_536_000);
+
+    let channel = json!(newsletter(&channel(&"t".repeat(257))));
+    assert_eq!(channel["title"], "t".repeat(256));
+}
+
+fn channel(name: &str) -> NewsletterMetadata {
+    NewsletterMetadata::builder()
+        .jid(jid(NEWS))
+        .name(name.into())
+        .subscriber_count(3)
+        .verification(NewsletterVerification::Unverified)
+        .state(NewsletterState::Active)
+        .role(NewsletterRole::Subscriber)
+        .build()
+}
+
 /// Zlib data without compression, which every reader of zlib accepts.
 fn zlib(data: &[u8]) -> Vec<u8> {
     let mut packed = vec![0x78, 0x01];
@@ -726,7 +1064,7 @@ fn garden() -> LazyHistorySync {
     message.ephemeral_start_timestamp = Some(AT as u64 + 5);
     let mut deleted = stored("H4", Some(BEN), wa::Message::default());
     let message = deleted.message.as_option_mut().unwrap();
-    message.message_stub_type = Some(wa::web_message_info::StubType::REVOKE);
+    message.message_stub_type = Some(StubType::REVOKE);
     part(
         HistorySyncType::RECENT,
         40,
@@ -776,6 +1114,69 @@ fn history_keeps_the_author_and_the_time_of_each_message() {
     // The group message without an author is not there.
     assert_eq!(row(4), json!(["H6", BEN, false, "poll"]));
     assert_eq!(messages.as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn history_without_a_sender_or_an_expiry_of_its_own_takes_it_from_the_chat_or_the_content() {
+    let one = |chat, entry| {
+        let batch = batches(&part(
+            HistorySyncType::RECENT,
+            1,
+            vec![past(chat, vec![entry])],
+        ));
+        json!(batch[0].messages)[0].clone()
+    };
+    let lid_chat = "20000000002@lid";
+    assert_eq!(
+        one(lid_chat, stored("H1", Some(ME), words("hi")))["sender"],
+        MY_LID
+    );
+    // Only a group has more than one other person.
+    assert_eq!(
+        one(ANN, stored("H1", Some(BEN), words("hi")))["sender"],
+        ANN
+    );
+
+    let fading = context(|context| context.expiration = Some(60));
+    let end = |entry| one(ANN, entry).get("expires_at").cloned();
+    assert_eq!(
+        end(stored("H1", None, fading)),
+        Some(json!((AT + 60) * 1000))
+    );
+
+    for stub in [StubType::REVOKE, StubType::ADMIN_REVOKE] {
+        let mut gone = stored("H1", Some(BEN), words("still here"));
+        let message = gone.message.as_option_mut().unwrap();
+        message.message_stub_type = Some(stub);
+        message.ephemeral_duration = Some(60);
+        assert_eq!(
+            one(TEAM, gone),
+            json!({
+                "chat": TEAM, "id": "H1", "sender": BEN, "from_me": false, "at": AT * 1000,
+                "kind": "unsupported", "change": "delete"
+            })
+        );
+    }
+}
+
+#[test]
+fn history_is_read_only_as_far_as_the_next_batch_needs() {
+    let long = "\u{1}".repeat(65_536);
+    let chats = (0..20).map(|id| past(ANN, vec![stored(&format!("H{id}"), None, words(&long))]));
+    let whole = part(HistorySyncType::RECENT, 100, chats.collect());
+    let half = whole.compressed_bytes().len() / 2;
+    let damaged = LazyHistorySync::new(
+        whole.compressed_bytes().slice(..half),
+        whole.decompressed_size(),
+        whole.sync_type(),
+        None,
+        Some(100),
+    );
+    let account = account();
+    let mut history = History::new(&damaged, &account).unwrap();
+    // The damage is far behind the first batch.
+    assert!(!history.next().unwrap().unwrap().messages.is_empty());
+    assert!(history.any(|batch| batch.is_err()));
 }
 
 #[test]
@@ -915,19 +1316,16 @@ fn the_events_for_the_contract_test_are_up_to_date() {
         number,
         group: &team,
     });
-    let channel = NewsletterMetadata::builder()
-        .jid(jid(NEWS))
-        .name("Garden news".into())
-        .subscriber_count(3)
-        .verification(NewsletterVerification::Unverified)
-        .state(NewsletterState::Active)
-        .role(NewsletterRole::Subscriber)
-        .build();
     let Some(Arrived::Post(post)) = message(&arrived(info(NEWS, NEWS), picture()), &account())
     else {
         panic!("no post");
     };
-    let channels: [Newsletter; 2] = [newsletter(&channel).unwrap(), post];
+    let channels: [Newsletter; 4] = [
+        newsletter(&channel("Garden news")).unwrap(),
+        post,
+        channel_change(EditAttribute::AdminEdit, words("fixed")).unwrap(),
+        channel_change(EditAttribute::AdminRevoke, wa::Message::default()).unwrap(),
+    ];
     for (at, newsletter) in channels.iter().enumerate() {
         add(Event::Newsletter {
             number,

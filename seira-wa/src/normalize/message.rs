@@ -1,12 +1,12 @@
 //! The content of one message.
 
 use whatsapp_rust::Jid as ClientJid;
-use whatsapp_rust::protobuf::Message as _;
+use whatsapp_rust::protobuf::{Message as _, RECURSION_LIMIT};
 use whatsapp_rust::wacore::proto_helpers::MessageExt as _;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::waproto::whatsapp::message::protocol_message::Type;
 
-use super::{Account, address, cut, is_status, message_id};
+use super::{Account, address, cut, is_broadcast, message_id};
 use crate::command::MAX_TEXT_UTF16_UNITS;
 use crate::event::{Change, Kind, Media, Message};
 
@@ -27,29 +27,43 @@ pub(super) struct Envelope<'a> {
     pub expires_at: Option<i64>,
     /// The message that this one answers, when its content does not say so.
     pub answers: Option<&'a str>,
+    /// It arrived now, so nothing brings it again. In a history, an empty message is a line of the phone.
+    pub live: bool,
 }
 
 impl Envelope<'_> {
     pub fn message(&self, message: &wa::Message, account: &Account) -> Option<Message> {
-        if is_status(self.chat) || is_group_status(message) {
+        let Opened {
+            content,
+            view_once,
+            group_status,
+        } = open(message)?;
+        if is_broadcast(self.chat) || group_status {
             return None;
         }
-        let content = message.get_base_message();
         if let Some(protocol) = content.protocol_message.as_option() {
+            // A type that is newer than the client looks like no type, so no type cannot mean a delete.
             return match protocol.r#type? {
                 Type::REVOKE => self.delete(protocol.key.as_option()?, account),
-                Type::MESSAGE_EDIT => self.edit(protocol),
+                Type::MESSAGE_EDIT if !view_once => self.edited(
+                    protocol.key.as_option()?.id.as_deref()?,
+                    protocol.edited_message.as_option()?,
+                ),
                 _ => None,
             };
         }
-        let context = message.context_info();
         let mut result = self.of(&self.id)?;
-        if message.is_view_once() {
+        let Body { kind, text, media } = match body(content) {
+            Some(body) => body,
+            None if self.live && is_unknown(content) => return Some(result),
+            None => return None,
+        };
+        if view_once {
             // Its content must not reach a store. The kind alone tells the person what to open.
-            result.kind = body(content)?.kind;
+            result.kind = kind;
             return Some(result);
         }
-        let Body { kind, text, media } = body(content)?;
+        let context = content.context_info();
         result.kind = kind;
         result.text = text;
         result.media = media;
@@ -61,7 +75,7 @@ impl Envelope<'_> {
         Some(result)
     }
 
-    /// The phone can delete a message on its own copy of a chat without a message about it.
+    /// The message itself is gone: the phone deleted its own copy, or a channel deleted a post.
     pub fn deleted(&self) -> Option<Message> {
         let mut result = self.of(&self.id)?;
         result.change = Some(Change::Delete);
@@ -69,17 +83,18 @@ impl Envelope<'_> {
         Some(result)
     }
 
-    /// The sender of the edit is the author, so an edit cannot reach the message of another person.
-    fn edit(&self, protocol: &wa::message::ProtocolMessage) -> Option<Message> {
-        let edited = protocol.edited_message.as_option()?;
-        if edited.is_view_once() {
+    /// Message `id` has new content. The sender of the edit is the author, so an edit cannot reach the
+    /// message of another person.
+    pub fn edited(&self, id: &str, message: &wa::Message) -> Option<Message> {
+        let edited = open(message)?;
+        if edited.view_once || edited.group_status {
             return None;
         }
-        let Body { kind, text, .. } = body(edited.get_base_message())?;
-        let mut result = self.of(protocol.key.as_option()?.id.as_deref()?)?;
+        let Body { kind, text, .. } = body(edited.content)?;
+        let mut result = self.of(id)?;
         result.kind = kind;
         result.text = text;
-        result.mentions = mentions(edited.context_info());
+        result.mentions = mentions(edited.content.context_info());
         result.change = Some(Change::Edit);
         Some(result)
     }
@@ -122,18 +137,83 @@ impl Envelope<'_> {
     }
 }
 
-/// A status update that a person posted to a group.
-fn is_group_status(message: &wa::Message) -> bool {
-    let sent = message
-        .device_sent_message
-        .as_option()
-        .and_then(|sent| sent.message.as_option())
-        .unwrap_or(message);
-    sent.group_status_message.is_set()
-        || sent.group_status_message_v2.is_set()
-        || message
-            .context_info()
-            .is_some_and(|context| context.is_group_status == Some(true))
+/// A message without its wrappers, and what they and the content say about it.
+struct Opened<'a> {
+    content: &'a wa::Message,
+    /// The sender allows it to be seen once.
+    view_once: bool,
+    /// A status update that a person posted to a group.
+    group_status: bool,
+}
+
+/// Opens the same wrappers as `get_base_message` of the client. That one does not say which wrappers it
+/// opened, and `is_view_once` of the client looks into only two of them.
+///
+/// `None` for more levels than the client can decode.
+fn open(mut message: &wa::Message) -> Option<Opened<'_>> {
+    let mut view_once = false;
+    let mut group_status = false;
+    'levels: for _ in 0..RECURSION_LIMIT {
+        macro_rules! marked {
+            ($($file:ident)*) => {
+                $(message.$file.as_option().is_some_and(|file| file.view_once == Some(true)))||*
+            };
+        }
+        view_once |= message.view_once_message.is_set()
+            || message.view_once_message_v2.is_set()
+            || message.view_once_message_v2_extension.is_set()
+            || marked!(image_message video_message ptv_message audio_message extended_text_message);
+        group_status |=
+            message.group_status_message.is_set() || message.group_status_message_v2.is_set();
+
+        macro_rules! unwrap {
+            ($($wrapper:ident)*) => {
+                $(if let Some(wrapper) = message.$wrapper.as_option()
+                    && let Some(inside) = wrapper.message.as_option()
+                {
+                    message = inside;
+                    continue 'levels;
+                })*
+            };
+        }
+        unwrap!(
+            device_sent_message
+            ephemeral_message
+            view_once_message
+            view_once_message_v2
+            view_once_message_v2_extension
+            document_with_caption_message
+            group_mentioned_message
+            bot_invoke_message
+            associated_child_message
+            poll_creation_option_image_message
+            event_cover_image
+            group_status_message
+            group_status_message_v2
+            group_status_mention_message
+            status_add_yours
+            status_mention_message
+            question_message
+            question_reply_message
+            spoiler_message
+            lottie_sticker_message
+            audio_sticker_message
+            limit_sharing_message
+            newsletter_admin_profile_message
+            newsletter_admin_profile_message_v2
+            poll_creation_message_v4
+            bot_forwarded_message
+            edited_message
+        );
+        let context = message.context_info();
+        return Some(Opened {
+            content: message,
+            view_once,
+            group_status: group_status
+                || context.is_some_and(|context| context.is_group_status == Some(true)),
+        });
+    }
+    None
 }
 
 struct Body {
@@ -142,8 +222,8 @@ struct Body {
     media: Option<Media>,
 }
 
-/// `None` when the message is only a signal between devices, or a change that the wire contract has no
-/// place for. A kind of message that is newer than the client also looks like an empty one.
+/// `None` when the message changes another one in a way that the wire contract has no place for, or when
+/// it has no content.
 fn body(content: &wa::Message) -> Option<Body> {
     macro_rules! file {
         ($kind:expr, $file:expr, $text:expr, $name:expr) => {
@@ -169,58 +249,66 @@ fn body(content: &wa::Message) -> Option<Body> {
         media: None,
     };
 
-    Some(if let Some(words) = &content.conversation {
-        plain(Kind::Text, text(words))
-    } else if let Some(extended) = content.extended_text_message.as_option() {
-        plain(Kind::Text, extended.text.as_deref().and_then(text))
-    } else if let Some(image) = content.image_message.as_option() {
-        file!(Kind::Image, image, image.caption, None)
-    } else if let Some(video) = content.video_message.as_option() {
-        file!(Kind::Video, video, video.caption, None)
-    } else if let Some(video) = content.ptv_message.as_option() {
-        file!(Kind::Video, video, video.caption, None)
-    } else if let Some(audio) = content.audio_message.as_option() {
-        let kind = match audio.ptt {
-            Some(true) => Kind::Voice,
-            _ => Kind::Audio,
-        };
-        file!(kind, audio, None::<String>, None)
-    } else if let Some(document) = content.document_message.as_option() {
-        let name = document.file_name.as_deref().or(document.title.as_deref());
-        file!(Kind::Document, document, document.caption, name)
-    } else if let Some(sticker) = content.sticker_message.as_option() {
-        file!(Kind::Sticker, sticker, None::<String>, None)
-    } else if let Some(place) = content.location_message.as_option() {
-        let spot = spot(place.degrees_latitude, place.degrees_longitude);
-        let lines = [place.name.as_deref(), place.address.as_deref(), Some(&spot)];
-        plain(Kind::Location, joined(lines.into_iter().flatten()))
-    } else if let Some(place) = content.live_location_message.as_option() {
-        let spot = spot(place.degrees_latitude, place.degrees_longitude);
-        let lines = [place.caption.as_deref(), Some(&spot)];
-        plain(Kind::Location, joined(lines.into_iter().flatten()))
-    } else if let Some(contact) = content.contact_message.as_option() {
-        plain(
-            Kind::Contact,
-            contact.display_name.as_deref().and_then(text),
-        )
-    } else if let Some(contacts) = content.contacts_array_message.as_option() {
-        let names = contacts.contacts.iter();
-        let names = names.filter_map(|contact| contact.display_name.as_deref());
-        plain(Kind::Contact, joined(names))
-    } else if let Some(poll) = poll(content) {
-        let options = poll.options.iter();
-        let options = options.filter_map(|option| option.option_name.as_deref());
-        plain(
-            Kind::Poll,
-            joined(poll.name.as_deref().into_iter().chain(options)),
-        )
-    } else if content.call.is_set() || content.call_log_messsage.is_set() {
-        plain(Kind::Call, None)
-    } else if is_signal(content) {
-        return None;
-    } else {
-        plain(Kind::Unsupported, None)
-    })
+    Some(
+        if let Some(words) = content
+            .conversation
+            .as_ref()
+            .filter(|words| !words.is_empty())
+        {
+            plain(Kind::Text, text(words))
+        } else if let Some(extended) = content.extended_text_message.as_option() {
+            plain(Kind::Text, extended.text.as_deref().and_then(text))
+        } else if let Some(image) = content.image_message.as_option() {
+            file!(Kind::Image, image, image.caption, None)
+        } else if let Some(video) = content.video_message.as_option() {
+            file!(Kind::Video, video, video.caption, None)
+        } else if let Some(video) = content.ptv_message.as_option() {
+            file!(Kind::Video, video, video.caption, None)
+        } else if let Some(audio) = content.audio_message.as_option() {
+            let kind = match audio.ptt {
+                Some(true) => Kind::Voice,
+                _ => Kind::Audio,
+            };
+            file!(kind, audio, None::<String>, None)
+        } else if let Some(document) = content.document_message.as_option() {
+            let name = document.file_name.as_deref().or(document.title.as_deref());
+            file!(Kind::Document, document, document.caption, name)
+        } else if let Some(sticker) = content.sticker_message.as_option() {
+            file!(Kind::Sticker, sticker, None::<String>, None)
+        } else if let Some(place) = content.location_message.as_option() {
+            let spot = spot(place.degrees_latitude, place.degrees_longitude);
+            let lines = [place.name.as_deref(), place.address.as_deref(), Some(&spot)];
+            plain(Kind::Location, joined(lines.into_iter().flatten()))
+        } else if let Some(place) = content.live_location_message.as_option() {
+            let spot = spot(place.degrees_latitude, place.degrees_longitude);
+            let lines = [place.caption.as_deref(), Some(&spot)];
+            plain(Kind::Location, joined(lines.into_iter().flatten()))
+        } else if let Some(contact) = content.contact_message.as_option() {
+            plain(
+                Kind::Contact,
+                contact.display_name.as_deref().and_then(text),
+            )
+        } else if let Some(contacts) = content.contacts_array_message.as_option() {
+            let names = contacts.contacts.iter();
+            let names = names.filter_map(|contact| contact.display_name.as_deref());
+            plain(Kind::Contact, joined(names))
+        } else if let Some(poll) = poll(content) {
+            let options = poll.options.iter();
+            let options = options.filter_map(|option| option.option_name.as_deref());
+            plain(
+                Kind::Poll,
+                joined(poll.name.as_deref().into_iter().chain(options)),
+            )
+        } else if content.call.is_set() || content.call_log_messsage.is_set() {
+            plain(Kind::Call, None)
+        } else if content.conversation.is_some() {
+            plain(Kind::Text, None)
+        } else if changes_another(content) || is_empty(content) {
+            return None;
+        } else {
+            plain(Kind::Unsupported, None)
+        },
+    )
 }
 
 fn poll(content: &wa::Message) -> Option<&wa::message::PollCreationMessage> {
@@ -235,8 +323,9 @@ fn poll(content: &wa::Message) -> Option<&wa::message::PollCreationMessage> {
     .find_map(|poll| poll.as_option())
 }
 
-fn is_signal(content: &wa::Message) -> bool {
-    let changes_another = content.reaction_message.is_set()
+fn changes_another(content: &wa::Message) -> bool {
+    content.protocol_message.is_set()
+        || content.reaction_message.is_set()
         || content.enc_reaction_message.is_set()
         || content.poll_update_message.is_set()
         || content.poll_add_option_message.is_set()
@@ -245,10 +334,11 @@ fn is_signal(content: &wa::Message) -> bool {
         || content.keep_in_chat_message.is_set()
         || content.scheduled_call_edit_message.is_set()
         // The client decrypts an edit that it has the key of. This one it could not read.
-        || content.secret_encrypted_message.is_set();
-    if changes_another {
-        return true;
-    }
+        || content.secret_encrypted_message.is_set()
+}
+
+/// It has at most keys for the devices of the chat, and facts about the message itself.
+fn is_empty(content: &wa::Message) -> bool {
     let mut rest = content.clone();
     rest.sender_key_distribution_message.take();
     rest.fast_ratchet_key_sender_key_distribution_message.take();
@@ -257,6 +347,18 @@ fn is_signal(content: &wa::Message) -> bool {
     rest.root_secret_distribute_message.take();
     // `==` treats an empty message of a kind like no message.
     rest.encoded_len() == 0
+}
+
+/// The client drops the fields that it does not know, so a kind of message that is newer than the client
+/// looks empty. A message that brings a key is empty for a good reason.
+fn is_unknown(content: &wa::Message) -> bool {
+    !changes_another(content)
+        && !content.sender_key_distribution_message.is_set()
+        && !content
+            .fast_ratchet_key_sender_key_distribution_message
+            .is_set()
+        && !content.group_root_key_share.is_set()
+        && !content.root_secret_distribute_message.is_set()
 }
 
 fn text(text: &str) -> Option<String> {

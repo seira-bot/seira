@@ -15,7 +15,7 @@ use whatsapp_rust::waproto::whatsapp::web_message_info::StubType;
 use whatsapp_rust::{Jid as ClientJid, Timestamp};
 
 use super::message::Envelope;
-use super::{Account, expiry, is_status, moment};
+use super::{Account, expiry, is_broadcast, moment};
 use crate::event::{HistoryBatch, Message};
 use crate::stdio::MAX_FRAME_BYTES;
 
@@ -127,7 +127,7 @@ fn messages(chat: &wa::Conversation, account: &Account) -> Vec<Message> {
     let Ok(address) = chat.id.parse::<ClientJid>() else {
         return Vec::new();
     };
-    if is_status(&address) {
+    if is_broadcast(&address) {
         return Vec::new();
     }
     let messages = chat.messages.iter();
@@ -167,8 +167,9 @@ fn message(chat: &ClientJid, stored: &wa::WebMessageInfo, account: &Account) -> 
                 .and_then(|duration| expiry(at, duration)),
         },
         answers: None,
+        live: false,
     };
-    if stored.message_stub_type == Some(StubType::REVOKE) {
+    if let Some(StubType::REVOKE | StubType::ADMIN_REVOKE) = stored.message_stub_type {
         return envelope.deleted();
     }
     envelope.message(content?, account)

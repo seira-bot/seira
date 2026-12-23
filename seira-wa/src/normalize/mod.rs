@@ -11,9 +11,8 @@ mod message;
 
 use std::time::Duration;
 
-use whatsapp_rust::types::events::{
-    Event as ClientEvent, InboundMessage, UnavailableType, UndecryptableMessage,
-};
+use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, UndecryptableMessage};
+use whatsapp_rust::types::message::{EditAttribute, MessageSource};
 use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::{Jid as ClientJid, Timestamp};
 
@@ -66,6 +65,9 @@ pub enum Arrived {
 ///
 /// The client acknowledges a channel post before it gives it to anyone, so a post cannot wait for the store
 /// like a chat message. One that is lost must be read from the channel again.
+///
+/// A message to a broadcast list belongs to the chat with its sender. One that the account sent to a list
+/// of its own has no single chat and gives `None`.
 pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
     let info = &arrived.info;
     let source = &info.source;
@@ -73,20 +75,20 @@ pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
         return None;
     }
     let at = moment(info.timestamp)?;
-    let post = source.chat.is_newsletter();
+    let chat = chat_of(source)?;
+    let post = chat.is_newsletter();
     let envelope = Envelope {
-        chat: &source.chat,
+        chat,
         // A channel post can have only the number that the server gave it.
         id: match info.newsletter_server_id {
             Some(server_id) if info.id.is_empty() => server_id.to_string(),
             _ => info.id.to_string(),
         },
         // A channel does not say who wrote a post.
-        sender: if post { &source.chat } else { &source.sender },
+        sender: if post { chat } else { &source.sender },
         from_me: source.is_from_me,
         at,
-        by_admin: source.chat.is_group()
-            && info.edit == whatsapp_rust::types::message::EditAttribute::AdminRevoke,
+        by_admin: chat.is_group() && info.edit == EditAttribute::AdminRevoke,
         expires_at: arrived
             .ephemeral_expiration
             .and_then(|seconds| expiry(at, seconds)),
@@ -94,8 +96,14 @@ pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
             .comment_target
             .as_ref()
             .and_then(|parent| parent.id.as_deref()),
+        live: true,
     };
-    let message = envelope.message(&arrived.message, account)?;
+    // A channel names the post in the envelope, and its new content is not inside a protocol message.
+    let message = match info.edit {
+        EditAttribute::AdminRevoke if post => envelope.deleted(),
+        EditAttribute::AdminEdit if post => envelope.edited(&envelope.id, &arrived.message),
+        _ => envelope.message(&arrived.message, account),
+    }?;
     Some(if post {
         Arrived::Post(Newsletter {
             chat: message.chat.clone(),
@@ -108,23 +116,23 @@ pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
     })
 }
 
-/// WhatsApp never gives a linked device the content of a view-once message, only a notice of it.
+/// The notice of a message that WhatsApp never gives to a linked device: a view-once message, and one
+/// from a bot or from a business that hosts its chats elsewhere. The client confirms these itself.
 ///
-/// `None` for every other message that the client cannot decrypt: WhatsApp can still send that one
-/// again, so it must not be confirmed because of this result.
-pub fn view_once_notice(notice: &UndecryptableMessage) -> Option<Message> {
+/// `None` for every other message that the client cannot decrypt: WhatsApp or the phone can still send
+/// that one, so it must not be confirmed because of this result.
+pub fn unavailable_notice(notice: &UndecryptableMessage) -> Option<Message> {
     let info = &notice.info;
     let source = &info.source;
     if !notice.is_unavailable
-        || notice.unavailable_type != UnavailableType::ViewOnce
+        || !notice.unavailable_type.is_unrecoverable_fanout()
         || info.is_status_stanza
         || info.meta().is_group_status
-        || is_status(&source.chat)
     {
         return None;
     }
     Some(Message {
-        chat: address(&source.chat)?,
+        chat: address(chat_of(source)?)?,
         id: message_id(&info.id)?,
         sender: address(&source.sender)?,
         from_me: source.is_from_me,
@@ -164,9 +172,17 @@ pub fn connection<'a>(number: &'a str, event: &ClientEvent, now: Timestamp) -> O
     })
 }
 
-/// The chat that holds status updates. Seira never stores one.
-fn is_status(chat: &ClientJid) -> bool {
-    chat.is_status_broadcast()
+/// The status updates, or a list that sends one message to many chats. Neither is a chat.
+fn is_broadcast(chat: &ClientJid) -> bool {
+    chat.is_status_broadcast() || chat.is_broadcast_list()
+}
+
+/// The chat in which a person sees a message.
+fn chat_of(source: &MessageSource) -> Option<&ClientJid> {
+    if !is_broadcast(&source.chat) {
+        return Some(&source.chat);
+    }
+    (source.chat.is_broadcast_list() && !source.is_from_me).then_some(&source.sender)
 }
 
 /// An address without the device, so that all devices of a person are one sender.

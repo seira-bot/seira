@@ -8,7 +8,7 @@ use whatsapp_rust::wacore::iq::groups::ParticipantType;
 use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::{GroupHierarchy, Jid as ClientJid, SubgroupKind, Timestamp};
 
-use super::{Account, address, cut, is_status, message_id, moment};
+use super::{Account, address, cut, is_broadcast, message_id, moment};
 use crate::event::{
     Call, CallEvent, ChannelRole, Delivery, Group, GroupKind, Member, MemberRole, Newsletter,
     Receipt,
@@ -17,6 +17,7 @@ use crate::event::{
 const MAX_IDS: usize = 100;
 const MAX_TITLE: usize = 256;
 const MAX_MEMBERS: usize = 1024;
+const MAX_MEMBER_COUNT: u32 = 1_000_000_000;
 const MAX_EPHEMERAL_SECS: u32 = 31_536_000;
 
 /// What happened to messages that the number sent to one person.
@@ -31,7 +32,8 @@ pub fn receipts(receipt: &ClientReceipt) -> Vec<Receipt> {
         ReceiptType::Played => Delivery::Played,
         _ => return Vec::new(),
     };
-    if source.is_from_me || source.is_group || source.chat.is_group() || is_status(&source.chat) {
+    if source.is_from_me || source.is_group || source.chat.is_group() || is_broadcast(&source.chat)
+    {
         return Vec::new();
     }
     let (Some(chat), Some(at)) = (address(&source.chat), moment(receipt.timestamp)) else {
@@ -104,6 +106,7 @@ pub fn group(group: &GroupMetadata, account: &Account) -> Option<Group> {
     let people = &group.participants;
     let count = group
         .participant_count
+        .map(|count| count.min(MAX_MEMBER_COUNT))
         .or_else(|| u32::try_from(people.len()).ok().filter(|&count| count > 0));
     let me = people.iter().find(|person| {
         let addresses = [
