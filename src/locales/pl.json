@@ -6775,6 +6775,7 @@
   "settings.people.activityIn": "Aktywność jest w sekcji Dane.",
   "settings.people.members": "Członkowie",
   "ownerHandoff.title": "Otwieranie z panelu",
+  "cloneServer.title": "Klonuj na inny serwer",
   "estateConnection.title": "Estates",
   "linkedServers.title": "Połączone serwery",
   "linkedServers.empty": "Nie ma jeszcze połączonych serwerów.",

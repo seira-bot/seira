@@ -4,6 +4,7 @@ import { AdminOnly } from "../../AdminOnly";
 import { ApprovalHistorySetting } from "../../ApprovalHistorySetting";
 import { AttachmentStorageSettings } from "../../AttachmentStorageSettings";
 import { AccessOverview } from "../../bot-access/AccessOverview";
+import { CloneServerSettings } from "../../CloneServerSettings";
 import { CompanyBackupSettings } from "../../CompanyBackupSettings";
 import { ImportSettings } from "../../ImportSettings";
 import { LinkedAgentsSettings } from "../../LinkedAgentsSettings";
@@ -29,6 +30,7 @@ export function SpendingPage() {
 }
 
 export function ImportExportPage() {
+  const { ctx, place, anchor } = useSettingsShell();
   return <AdminOnly>
     <WorkspaceBackupSettings layout={({ importRow, exportRow, checklist }) => <>
       <SettingsGroup label={t("settings.data.bringIn")} block="bring-in">
@@ -40,6 +42,7 @@ export function ImportExportPage() {
         <CompanyBackupSettings />
       </SettingsGroup>
       <MoveSection />
+      {place.kind === "server" && ctx.admin && !ctx.client && <CloneServerSettings sought={anchor === "clone"} quiet={!ctx.advanced} />}
     </>} />
   </AdminOnly>;
 }

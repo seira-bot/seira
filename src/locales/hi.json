@@ -3341,6 +3341,7 @@
   "settings.people.activityIn": "गतिविधि डेटा में है।",
   "settings.people.members": "सदस्य",
   "ownerHandoff.title": "डैशबोर्ड से खोलें",
+  "cloneServer.title": "दूसरे सर्वर पर क्लोन करें",
   "estateConnection.title": "Estates",
   "linkedServers.title": "लिंक किए गए सर्वर",
   "linkedServers.empty": "अभी कोई सर्वर लिंक नहीं है।",

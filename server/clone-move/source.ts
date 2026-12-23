@@ -7,9 +7,8 @@ import { PublicError } from "../public-error.ts";
 import { MoveInAddressError, type MoveInAddressRule, moveInFetch, moveInSourceOrigin } from "../workspace-backup-move-in-address.ts";
 import type { CloneMove } from "./clone-move.ts";
 import { cloneMessage, installationIdentity, verifiedMessage } from "./messages.ts";
-import { type Answer, createOutgoingCopy, type OutgoingCopyDeps, type OutgoingView } from "./outgoing.ts";
-import type { SourceRecord } from "./record.ts";
-import type { WorkspaceNeedsAction } from "../../shared/workspace-backup.ts";
+import { type Answer, createOutgoingCopy, type OutgoingCopyDeps } from "./outgoing.ts";
+import type { CloneSourceView } from "../../shared/clone.ts";
 import { NEEDS_ACTION_KINDS } from "../../shared/workspace-backup.ts";
 import { isNewerVersion } from "../update-check.ts";
 
@@ -43,22 +42,6 @@ const ADDRESS_TEXT: Readonly<Record<MoveInAddressRule, string>> = {
   "resolves-private": "The new server's name points to a private or local address. It needs a public one.",
   redirect: "The new server sends its visitors to another address. Enter that address.",
 };
-
-export interface CloneSourceView {
-  operation: string;
-  state: SourceRecord["state"];
-  address: string | null;
-  /** What the new server says of itself; `unreachable` when it doesn't answer. Null once nothing depends on it. */
-  target: string | null;
-  /** Why the last step didn't reach its end, in a sentence. */
-  problem?: string;
-  /** What this server must finish before it can stop. */
-  waitsFor: string[];
-  /** How far the copy of the data is, while this server stands still for it. */
-  copy: OutgoingView | null;
-  /** What a person must see to on the new server, as counts, once the data is there. */
-  needs: WorkspaceNeedsAction[];
-}
 
 export interface CloneSourceDeps {
   move: Pick<CloneMove, "source" | "refusal">;
@@ -145,7 +128,9 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
     const wrong = (said && why(said)) ?? (now.state === "frozen" ? sending.problem : null);
     return {
       operation: now.operation, state: now.state, address: now.address ?? null, target,
+      ...(now.state === "frozen" && now.undoing ? { undoing: true as const } : {}),
       ...(wrong ? { problem: wrong } : {}),
+      ...(now.state === "frozen" && !now.undoing && sending.canLeaveOut ? { canLeaveOut: true as const } : {}),
       waitsFor: now.state === "reserved" ? host.waitsFor() : [],
       copy: now.state === "frozen" && target !== "committed" ? sending.copy : null, needs: read?.needs ?? [],
     };
@@ -190,7 +175,8 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
     return (await view())!;
   });
 
-  const confirm = (operation: string) => inTurn(async () => {
+  /** `leaveOut`: go on without the files that can't be exported. */
+  const confirm = (operation: string, leaveOut = false) => inTurn(async () => {
     const source = known(operation);
     if (source.state === "frozen" && source.undoing) throw new PublicError(TEXT.undoing, 409);
     if (source.state !== "frozen") {
@@ -205,7 +191,7 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
         move.source.freeze(operation, { staged, busy: host.busy, automations: host.automations });
       });
     }
-    outgoing.start(operation, source.address);
+    outgoing.start(operation, source.address, leaveOut);
     return (await view())!;
   });
   /** Goes on with a copy that a restart cut off. The owner confirmed it, and until its end neither server works. */

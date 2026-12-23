@@ -7662,6 +7662,7 @@
   "settings.people.activityIn": "アクティビティはデータにあります。",
   "settings.people.members": "メンバー",
   "ownerHandoff.title": "ダッシュボードから開く",
+  "cloneServer.title": "別のサーバーに複製",
   "estateConnection.title": "Estates",
   "linkedServers.title": "連携済みのサーバー",
   "linkedServers.empty": "連携済みのサーバーはまだありません。",

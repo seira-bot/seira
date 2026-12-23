@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackupSnapshot, stageWorkspaceBackup } from "./workspace-backup.ts";
+import { applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup, createWorkspaceBackupSnapshot, stageWorkspaceBackup } from "./workspace-backup.ts";
 
 const unreadable = new Set<string>();
 vi.mock("./workspace-backup-stream.ts", async (importOriginal) => {
@@ -50,6 +50,11 @@ it("fails and lists every problem when skipping is off", async () => {
   await expect(failure).rejects.toThrow(/dangling symbolic link: workspaces\/bot\/gone-too/);
   await expect(failure).rejects.toThrow(/protected authentication or runtime path: vm-home\/\.Browser-Profiles/);
   expect(readdirSync(join(root, ".backups"))).toEqual([]);
+});
+
+it("says, also from its worker, whether skipping would be enough", async () => {
+  await expect(createWorkspaceBackup(twoDanglingLinks(), { password: PASSWORD })).rejects.toMatchObject({ onlySkippable: true });
+  await expect(createWorkspaceBackup(withProtectedPath(twoDanglingLinks()), { password: PASSWORD })).rejects.toMatchObject({ onlySkippable: false });
 });
 
 it("never skips a protected path, even when skipping is on", async () => {

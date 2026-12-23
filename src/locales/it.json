@@ -6646,6 +6646,7 @@
   "settings.people.activityIn": "L'attività è in Dati.",
   "settings.people.members": "Membri",
   "ownerHandoff.title": "Apri da una dashboard",
+  "cloneServer.title": "Clona su un altro server",
   "estateConnection.title": "Estates",
   "linkedServers.title": "Server collegati",
   "linkedServers.empty": "Non ci sono ancora server collegati.",

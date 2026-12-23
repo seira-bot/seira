@@ -7341,6 +7341,7 @@
   "settings.people.activityIn": "활동은 데이터에 있어요.",
   "settings.people.members": "멤버",
   "ownerHandoff.title": "대시보드에서 열기",
+  "cloneServer.title": "다른 서버로 복제",
   "estateConnection.title": "Estates",
   "linkedServers.title": "연결된 서버",
   "linkedServers.empty": "아직 연결된 서버가 없습니다.",

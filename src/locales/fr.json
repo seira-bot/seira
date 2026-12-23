@@ -3462,6 +3462,7 @@
   "settings.people.activityIn": "L'activité est dans Données.",
   "settings.people.members": "Membres",
   "ownerHandoff.title": "Ouvrir depuis un tableau de bord",
+  "cloneServer.title": "Cloner vers un autre serveur",
   "estateConnection.title": "Estates",
   "linkedServers.title": "Serveurs liés",
   "linkedServers.empty": "Aucun serveur lié pour le moment.",

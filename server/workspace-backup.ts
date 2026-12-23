@@ -236,9 +236,9 @@ export async function createWorkspaceBackup(dataDir: string, options: CreateWork
     });
     const result = await new Promise<CreatedWorkspaceBackup>((resolveBackup, reject) => {
       const failed = () => reject(new Error("The backup worker stopped before completing. Try again."));
-      worker!.once("message", (reply: { result?: CreatedWorkspaceBackup; error?: string } & ReturnType<typeof userErrorFields>) => {
+      worker!.once("message", (reply: { result?: CreatedWorkspaceBackup; error?: string; onlySkippable?: boolean } & ReturnType<typeof userErrorFields>) => {
         if (reply.result) resolveBackup(reply.result);
-        else if (reply.error) reject(Object.assign(new Error(reply.error), userErrorFields(reply)));
+        else if (reply.error) reject(Object.assign(new Error(reply.error), { onlySkippable: reply.onlySkippable }, userErrorFields(reply)));
         else failed();
       });
       worker!.once("error", failed);

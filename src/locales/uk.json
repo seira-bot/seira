@@ -3779,6 +3779,7 @@
   "settings.people.activityIn": "Активність — у розділі «Дані».",
   "settings.people.members": "Учасники",
   "ownerHandoff.title": "Відкриття з панелі керування",
+  "cloneServer.title": "Клонування на інший сервер",
   "estateConnection.title": "Estates",
   "linkedServers.title": "Пов’язані сервери",
   "linkedServers.empty": "Пов’язаних серверів ще немає.",

@@ -103,6 +103,7 @@ export const PLACE_EXCLUSIONS: Record<string, string> = {
   trash: "Restoring a conversation or removing it for good is the person's own choice, and no setting changes there.",
   activity: "The activity log is read only; there is nothing to change.",
   "bot-access": "A grant of bot access is made only by an admin, so a bot must not do it.",
+  clone: "It stops this server and starts another one in its place, so only the person does it, with their passkey.",
   dashboard: "It decides who can sign in as an admin without a code, so only the owner turns it on.",
   estates: "An admin approves this connection with a code in their own browser, so a bot must not start or end it, nor choose where new Estates go.",
   "linked-servers": "Only an admin can see this list. It has no settings a bot can change.",
