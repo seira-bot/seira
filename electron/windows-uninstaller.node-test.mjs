@@ -42,7 +42,7 @@ test("the question defaults to No and always shows", () => {
 
 test("only the default folders and the two Run entries are removed", () => {
   const folders = [...body.matchAll(/!insertmacro seiraDeleteFolder "([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(folders, ["$PROFILE\\.seira", "$APPDATA\\Seira", "$LOCALAPPDATA\\seira-updater"]);
+  assert.deepEqual(folders, ["$PROFILE\\.seira", "$APPDATA\\Seira", "$LOCALAPPDATA\\seira-updater", "$LOCALAPPDATA\\seira-updater.removing"]);
   const entries = [...body.matchAll(/DeleteRegValue HKCU "([^"]+)" "([^"]+)"/g)].map((match) => match.slice(1));
   assert.deepEqual(entries, [
     ["Software\\Microsoft\\Windows\\CurrentVersion\\Run", "bot.seira.app"],

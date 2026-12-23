@@ -184,6 +184,7 @@ FunctionEnd
       !insertmacro seiraDeleteFolder "$PROFILE\.seira"
       !insertmacro seiraDeleteFolder "$APPDATA\Seira"
       !insertmacro seiraDeleteFolder "$LOCALAPPDATA\seira-updater"
+      !insertmacro seiraDeleteFolder "$LOCALAPPDATA\seira-updater.removing"
       ${If} $R6 == 1
         !insertmacro seiraDeleteTemplateFolder "$APPDATA\${APP_FILENAME}"
         !ifdef APP_PRODUCT_FILENAME
