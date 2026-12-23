@@ -2,7 +2,7 @@
 // `cmd login`, or COMMAND_CODE_API_KEY, which it never writes. Either way the CLI gets the key Seira checked, in its
 // environment, where command-code 1.100 reads it before its login file: a login that changes meanwhile is never used.
 // Each conversation is bound to the credential its first turn ran on, and a turn on another one sends nothing.
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -133,7 +133,7 @@ export function commandCodeCredential(env: Env, instanceId: string): CommandCode
       facts = [source, ...API_TARGET_ENV.map((name) => env[name] ?? null)];
     }
     if (!key) return null;
-    return { key, digest: createHmac("sha256", digestSecret()).update(JSON.stringify([instanceId, ...facts, key])).digest("hex") };
+    return { key, digest: digestOf(JSON.stringify([instanceId, ...facts, key])) };
   } catch {
     return null;
   }
@@ -171,6 +171,18 @@ function digestSecret(): string {
   }
   if (!secret || !/^[0-9a-f]{64}$/.test(secret)) throw new Error("The Command Code binding key cannot be read.");
   return secret;
+}
+
+/** A slow hash, as for a password, so each credential's is kept in memory. */
+const digests = new Map<string, string>();
+function digestOf(credential: string): string {
+  const secret = digestSecret(), known = `${secret}${credential}`;
+  let digest = digests.get(known);
+  if (digest === undefined) {
+    if (digests.size >= 64) digests.clear();
+    digests.set(known, digest = scryptSync(credential, secret, 32).toString("hex"));
+  }
+  return digest;
 }
 
 /** One conversation's accounts on one instance, by the Start fresh divider its messages follow ("" before any). Each part
