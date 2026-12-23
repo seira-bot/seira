@@ -190,6 +190,7 @@ describe("the scheduler", () => {
       busy: false,
       prompts: [] as string[],
       timeouts: [] as Array<number | undefined>,
+      conversations: [] as unknown[],
       applied: [] as Array<{ threadId: string; change: ReviewChange }>,
       sha: new Map<string, string>([["weekly-report", "a".repeat(64)]]),
     };
@@ -203,6 +204,7 @@ describe("the scheduler", () => {
         generateText: async (prompt, options) => {
           state.prompts.push(prompt);
           state.timeouts.push(options?.timeoutMs);
+          state.conversations.push(options?.conversations);
           called();
           return overrides.answer ? await overrides.answer() : createAnswer;
         },
@@ -390,6 +392,7 @@ describe("the scheduler", () => {
     await second.review.idle();
     expect(second.state.prompts).toHaveLength(1);
     expect(second.state.prompts[0]).toContain("Person: make me a chart");
+    expect(second.state.conversations, "so an engine can keep it from another account").toEqual([["thread-a"]]);
     expect(second.state.applied).toEqual([{ threadId: "thread-a", change: expect.objectContaining({ action: "create", name: "chart-making" }) }]);
     expect(second.review.status(BOT.id, "thread-a").steps).toBe(0);
   });

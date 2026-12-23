@@ -9,7 +9,7 @@ import type { CalendarEvent, EmailHeader } from "../connected-reads.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineRun } from "../routines.ts";
 import { Store, type Message } from "../store.ts";
-import { AWAY_MS, createBrief } from "./brief.ts";
+import { AWAY_MS, createBrief, type BriefDeps } from "./brief.ts";
 import { briefCard } from "./brief-cards.ts";
 import { ENGLISH_BRIEF } from "./brief-words.ts";
 
@@ -25,7 +25,7 @@ const standup: CalendarEvent = {
   attendees: [{ email: "me@x.test", self: true, organizer: true }, { email: "ada@x.test", name: "Ada", self: false, organizer: false }],
 };
 
-function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?: string; ideas?: string[]; review?: boolean; meetings?: Array<{ start: number; end: number }> } = {}) {
+function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?: string; ideas?: string[]; review?: boolean; meetings?: Array<{ start: number; end: number }>; reader?: BriefDeps["reader"] } = {}) {
   let watching = true;
   const dir = mkdtempSync(join(tmpdir(), "seira-brief-"));
   dirs.push(dir);
@@ -45,6 +45,7 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
     hostTimeZone: () => "UTC", language: () => options.language, session: () => null, address: () => "me@x.test",
     failRun: (id, why) => failed.push([id, why]), keep: (key) => kept.push(key), items: (key) => items.get(key) ?? null,
     ideas: (botId) => (botId === chief.id && options.ideas ? { ideas: options.ideas, conversations: 3 } : { ideas: [], conversations: 0 }),
+    ...(options.reader ? { reader: options.reader } : {}),
     ...(options.review ? { review: () => true } : {}),
     ...(options.meetings ? { rhythm: { meetings: (list: ReadonlyArray<{ start: number; end: number }>) => { options.meetings!.push(...list); } } } : {}),
   });
@@ -257,6 +258,28 @@ describe("the brief", () => {
     expect(s.notified).toEqual(["Prep ready: Standup, Today, 9:00 AM to 9:30 AM", "Your brief: 1 needs you"]);
     await s.brief.refresh();
     expect(s.notified).toHaveLength(2);
+  });
+
+  it("quotes only what the AI account of its chat may read, and ties the chat to that", async () => {
+    const day = async (unreadable: boolean) => {
+      const carried: string[] = [];
+      const s = setup({ needsYou: [{ kind: "question", id: "q", at: 0, botId: "gone", threadId: "asking", text: "Which penguin?" }, { kind: "failed-handoff", id: "h", at: 0, botId: "gone", threadId: "handing", text: "Count penguins" }],
+        reader: () => ({ mayRead: () => !unreadable, carried: (source) => { carried.push(source.threadId!); } }) });
+      s.runs.push({ id: "r", routineId: "r", routineName: "Rookery", target: "bot", botId: s.chief.id, runOn: "seira", scheduledFor: s.now(), status: "completed", manual: false,
+        createdAt: s.now(), finishedAt: s.now(), threadId: "reporting", output: "Nine penguins." });
+      s.items.set("chk-1", { mail: [ada], prep: [{ key: "uid-1", event: { ...standup, start: s.now() + 60 * MINUTE, end: s.now() + 90 * MINUTE } }] });
+      const run = s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Ada counts penguins.", "needsReply": true}], "prep": [{"id": "uid-1", "brief": "Bring penguins."}]}');
+      await s.brief.consume(run, "turn-1");
+      return { carried: new Set(carried), said: JSON.stringify(s.rows()), shown: s.shown(), watch: run.threadId };
+    };
+    const open = await day(false);
+    for (const words of ["Which penguin?", "Count penguins", "Nine penguins.", "Ada counts penguins.", "Bring penguins."]) expect(open.said).toContain(words);
+    expect(open.carried).toEqual(new Set(["asking", "handing", "reporting", open.watch]));
+    const closed = await day(true);
+    expect(closed.shown).toContain("Ada: Q3 numbers");
+    expect(closed.shown).toContain("Rookery");
+    expect(closed.said).not.toMatch(/penguin/i);
+    expect(closed.carried).toEqual(new Set());
   });
 
   it("an answer that is not the JSON asked for fails the run and posts nothing", async () => {

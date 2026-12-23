@@ -328,6 +328,8 @@ export interface TodosRuntimeDeps {
   levelFor: TodosHostDeps["levelFor"];
   openTask: TodoLauncherDeps["openTask"];
   pickerMayRead?: TodoRunnerDeps["pickerMayRead"];
+  /** Whether the bot's AI account may go on in this conversation; a new one is opened where it may not. */
+  mayRead?(botId: string, threadId: string): boolean;
   /** Security invariant: a todo that must never run on this computer's own turns (one a member of a shared desktop
    * wrote). The picker never reads it and nothing starts it. */
   foreign?(todo: TodoRecord): boolean;
@@ -383,7 +385,7 @@ export function createTodosRuntime(deps: TodosRuntimeDeps) {
     mayStart: (todo) => deps.foreign?.(todo) !== true && host.personMayGive(todo, todo.botId!),
     startsTodosOf: (botId) => deps.store.bots.find((bot) => bot.id === botId)?.startsTodos,
     askPicker: async ({ botId, threadId, text, onThread }) => {
-      const id = threadId && deps.store.taskByThread(botId, threadId) ? threadId : deps.store.createTask(botId, PICKER_THREAD_TITLE, false)?.threadId;
+      const id = threadId && deps.store.taskByThread(botId, threadId) && deps.mayRead?.(botId, threadId) !== false ? threadId : deps.store.createTask(botId, PICKER_THREAD_TITLE, false)?.threadId;
       if (!id) throw new Error("The picker bot is gone.");
       onThread(id);
       const line = deps.store.appendMessage(id, { role: "user", kind: "text", text, automated: true });

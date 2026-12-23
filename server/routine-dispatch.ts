@@ -11,7 +11,7 @@ export interface WorkflowRoutineOptions {
 }
 
 export interface RoutineDispatchDeps {
-  options: Pick<RoutineManagerOptions, "startGoal" | "startTurn" | "promptSaid" | "startWorkflow">;
+  options: Pick<RoutineManagerOptions, "startGoal" | "startTurn" | "promptSaid" | "startWorkflow" | "reportReader">;
   routines: readonly Routine[];
   runs: readonly RoutineRun[];
   failThread: (threadId: string, message: string, facts?: RoutineFailureFacts) => void;
@@ -46,7 +46,7 @@ export async function startRoutineWork(deps: RoutineDispatchDeps, run: RoutineRu
     await options.startTurn(
       run.botId,
       threadId,
-      startPrompt(run, prompt, composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "seira" }, prompt, run.attachments, continuityCarry(run, deps.routines, deps.runs)), (first) => options.promptSaid?.(threadId, first) === true),
+      startPrompt(run, prompt, composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "seira" }, prompt, run.attachments, continuityCarry(run, deps.routines, deps.runs, options.reportReader?.(run.botId, threadId))), (first) => options.promptSaid?.(threadId, first) === true),
       run.runOn ?? "seira",
       triggerSource,
       (message) => failThread(threadId, message, { cause: "refused" }), run.id,

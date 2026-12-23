@@ -18,7 +18,7 @@ import { isPublicError, PublicError } from "../public-error.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import type { RoutineAccess } from "../../shared/routines.ts";
-import { continuityCarry } from "../routine-execution.ts";
+import { continuityCarry, type ReportReader } from "../routine-execution.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
 import { botIdsOf, outgoing, reachable, runnable, startSteps, stepById, stepLabel, stepOrder } from "./graph.ts";
 import { WORKFLOW_DELIVERY_WAIT, WORKFLOW_TIME_WAIT, workflowBotWait } from "./rest-text.ts";
@@ -65,7 +65,11 @@ export interface WorkflowRunnerDeps {
   boardTodo?(run: RoutineRun, stepId: string, title: string): string;
   /** Keeps `text` as the cause of the run that the event names; returns that run's id. */
   spendingNote?(run: RoutineRun, event: string | undefined, text: string): string;
-  post(run: RoutineRun, stepId: string, text: string, onWritten: (messageId: string) => void): void;
+  /** `fromThreadId`: the chat the text was said in. */
+  post(run: RoutineRun, stepId: string, text: string, onWritten: (messageId: string) => void, fromThreadId?: string): void;
+  /** A step's prompt in `threadId` holds text said in `fromThreadId`, whose AI account that chat then has to stay with. */
+  takesFrom?(fromThreadId: string, threadId: string): void;
+  reportReader?(botId: string, threadId: string): ReportReader;
   /** The run ended well: its last bot step's chat holds the result the briefing reads. */
   brief?(run: RoutineRun, threadId: string): void;
   runState(runId: string, state: WorkflowRunState, detail?: string): RoutineRun | null;
@@ -200,6 +204,26 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     const from = step.fromStepId === undefined ? undefined : stepById(run.graph, step.fromStepId);
     if (output && from) return { label: stepLabel(from, deps.botName), output };
     return output && step.stepId === run.startStepId && run.event !== undefined && !run.input ? { label: "event", output } : undefined;
+  };
+
+  /** The chat a step's output was said in: its own, or that of the nearest step before it with one. */
+  const saidIn = (run: WorkflowRun, stepRun: WorkflowStepRun | undefined): string | undefined => {
+    const seen = new Set<string>();
+    let one = stepRun;
+    while (one && !seen.has(one.stepId)) {
+      if (one.threadId) return one.threadId;
+      seen.add(one.stepId);
+      const before = one.fromStepId;
+      if (one.stepId === run.startStepId && run.input) return run.input.threadId;
+      one = before === undefined ? undefined : run.stepRuns.find((candidate) => candidate.stepId === before);
+    }
+    return undefined;
+  };
+  /** Before a turn whose prompt holds the output of the step before it. */
+  const takePrevious = (run: WorkflowRun, stepRun: WorkflowStepRun, threadId: string) => {
+    if (!previousOutput(run, stepRun)) return;
+    const from = saidIn(run, { ...stepRun, threadId: undefined });
+    if (from !== undefined) deps.takesFrom?.(from, threadId);
   };
 
   const settleUnreached = (run: WorkflowRun, status: "skipped" | "not_run") => {
@@ -411,8 +435,9 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     const first = isFirstTurn(run, stepRun);
     const began = beginTurn(run, stepRun, step, step.botId, step);
     if (!began) return;
-    const carry = first ? continuityCarry(began.routineRun, deps.routines(), deps.runs()) : null;
+    const carry = first ? continuityCarry(began.routineRun, deps.routines(), deps.runs(), deps.reportReader?.(step.botId, began.threadId)) : null;
     const previous = previousOf(run, stepRun);
+    takePrevious(run, stepRun, began.threadId);
     const prompt = botStepPrompt({ run: began.routineRun, instruction: step.instruction, first, carry, ...(previous ? { previous } : {}), restarted });
     launch(run, began.routineRun, stepRun, step.botId, began.threadId, prompt, !first || (stepRun.attempts ?? 0) > 1, began, (current, result) => {
       const currentStep = stepRunOf(current, step.id, from);
@@ -457,6 +482,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     const began = beginTurn(run, stepRun, step, botId, before?.kind === "bot" ? before : undefined);
     if (!began) return;
     const input = previousOutput(run, stepRun) ?? "";
+    takePrevious(run, stepRun, began.threadId);
     launch(run, began.routineRun, stepRun, botId, began.threadId, checkPrompt(run.workflowName, step.question, input), !first || (stepRun.attempts ?? 0) > 1, began, (current, result) => {
       const currentStep = stepRunOf(current, step.id, from);
       if (!holdsTurn(currentStep)) return;
@@ -561,7 +587,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
         try {
           if (board) receive(i, deps.boardTodo!(routineRun!, key, items[i]!));
           else if (spending) receive(i, deps.spendingNote!(routineRun!, run.event, items[i]!));
-          else deps.post(routineRun!, key, items[i]!, (id) => receive(i, id));
+          else deps.post(routineRun!, key, items[i]!, (id) => receive(i, id), saidIn(run, stepRun));
         } catch (error) {
           if (current()) return failed(isPublicError(error) ? error.message : "The destination refused this action.");
           throw error;
@@ -648,6 +674,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       if (!start || !runnable(start)) throw new PublicError("That step is no longer in the workflow.", 409);
       const old = from.stepRuns.find((candidate) => candidate.stepId === stepId);
       const giver = old?.fromStepId === undefined ? undefined : from.stepRuns.find((candidate) => candidate.stepId === old.fromStepId);
+      const givenIn = saidIn(from, giver);
       const downstream = reachable(graph, stepId);
       const carried = from.stepRuns
         .filter((candidate) => (candidate.status === "done" || candidate.status === "skipped") && !downstream.has(candidate.stepId) && stepById(graph, candidate.stepId) !== undefined)
@@ -671,7 +698,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
         botIds: botIdsOf(graph), startStepId: stepId, fromRunId: from.runId,
         ...(from.start === undefined ? {} : { start: from.start }),
         ...(from.event !== undefined && stepId === from.startStepId ? { event: from.event } : {}),
-        ...(old?.fromStepId === undefined ? {} : { input: { fromStepId: old.fromStepId, output: giver?.output ?? "" } }),
+        ...(old?.fromStepId === undefined ? {} : { input: { fromStepId: old.fromStepId, output: giver?.output ?? "", ...(givenIn === undefined ? {} : { threadId: givenIn }) } }),
         threads: {}, stepRuns: carried, createdAt: now, updatedAt: now,
       };
       store.putRun(run);

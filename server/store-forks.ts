@@ -1,5 +1,6 @@
 import type { GroupTask as GroupTaskRecord } from "../shared/wire.ts";
 import { newId } from "./contracts.ts";
+import { carryCommandCodeAccounts } from "./drivers/acp/command-code-accounts.ts";
 import * as mdb from "./message-db.ts";
 import type { BotRecord, Message, TaskRecord } from "./store.ts";
 import { buildTask } from "./task-record.ts";
@@ -39,6 +40,7 @@ export function createGroupFork(source: GroupTaskRecord, path: Message[], messag
     lastReadMessageId: messageId,
     ...(source.pinnedCwd !== undefined ? { pinnedCwd: source.pinnedCwd } : {}),
   };
+  carryCommandCodeAccounts(source.threadId, task.threadId);
   registerImportedFork(task, history, messageId, register);
   return task;
 }
@@ -59,6 +61,7 @@ export function createBotFork(bot: BotRecord, source: TaskRecord, path: Message[
   if (source.botApiAsOwner) task.botApiAsOwner = true;
   task.origin = { threadId: source.threadId, messageId };
   task.lastReadMessageId = messageId;
+  carryCommandCodeAccounts(source.threadId, task.threadId);
   registerImportedFork(task, history, messageId, register);
   return task;
 }

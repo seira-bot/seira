@@ -40,7 +40,7 @@ export function helperSelection(cfg: HelperConfig, env: Record<string, string | 
  * "theme-ideas": colour recipes for Settings → Appearance, written while the person waits; the bot's own engine, any kind. */
 export type SideJob = "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "inbox-summary" | "theme-ideas";
 
-export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "models" | "quickModelsUsable"> & {
+export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "mayRead" | "models" | "quickModelsUsable"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
 };
 
@@ -56,11 +56,12 @@ export interface SideJobBot {
 export interface SideJobText {
   via: "engine" | "helper";
   generateText: (prompt: string, options?: SideJobTextOptions) => Promise<string>;
+  mayRead?: (threadId: string) => boolean;
 }
 
 /** `waiting`: the call has to wait for a free slot (other bots' background calls); `started`: it starts now, after waiting
  * or at once. A call that is never queued calls neither. */
-export type SideJobTextOptions = Pick<TextGenerationOptions, "signal" | "timeoutMs"> & { waiting?(): void; started?(): void };
+export type SideJobTextOptions = Pick<TextGenerationOptions, "signal" | "timeoutMs" | "conversations"> & { waiting?(): void; started?(): void };
 
 export interface SideJobsDeps {
   bot: (botId: string) => SideJobBot | null | undefined;
@@ -200,7 +201,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
 
   const slots = deps.slots ?? backgroundTextSlots;
   const queued = (job: SideJob, found: SideJobText | null): SideJobText | null => found && !NEVER_QUEUED.has(job)
-    ? { via: found.via, generateText: (prompt, { waiting, started, ...options } = {}) => slots.run(() => {
+    ? { ...found, generateText: (prompt, { waiting, started, ...options } = {}) => slots.run(() => {
       started?.();
       return found.generateText(prompt, options);
     }, { signal: options.signal, interactive: SEEN_SOON.has(job), onWait: waiting }) }
@@ -221,7 +222,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
         const write = booked(job, bot, own, call, { kind: "bot", botId: bot.id }, () => ({ fallback: ownFallback(bot, own), ...quick }));
         return { via: "engine", generateText: quick.model ? rememberRefusal(write, own, quick.model) : write };
       }
-      return { via: "engine", generateText: booked(job, bot, own, call, { kind: "bot", botId: bot.id }, () => ({ fallback: ownFallback(bot, own) })) };
+      return { via: "engine", ...(own.mayRead ? { mayRead: own.mayRead.bind(own) } : {}), generateText: booked(job, bot, own, call, { kind: "bot", botId: bot.id }, () => ({ fallback: ownFallback(bot, own) })) };
     }
     if (!helperModelAllowed(bot)) return null;
     const helper = usableHelper();

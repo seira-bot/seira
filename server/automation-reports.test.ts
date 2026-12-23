@@ -1,4 +1,5 @@
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
@@ -7,6 +8,7 @@ import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview } from "./automation-reports.ts";
 import { DATA_DIR } from "./config.ts";
+import { bindCommandCodeAccount } from "./drivers/acp/command-code-accounts.ts";
 import { createRoomAccess } from "./host/room-access.ts";
 import { createRoomTranscript } from "./host/room-transcript.ts";
 import { webhookPostNote } from "./peer-provenance.ts";
@@ -756,6 +758,15 @@ describe("a workflow's Post results step", () => {
     expect(f.runs.get(run.id)!.report).toBeUndefined();
     f.reports.runFailed(run, "Writer failed");
     expect(f.lines().map((line) => line.automation?.failed === true)).toEqual([false, true]);
+  });
+
+  it("ties the results chat to the AI account of the step's chat, not of the run's", () => {
+    const f = fixture();
+    const run = f.finished("", "Weekly report");
+    bindCommandCodeAccount("commandCode", "step-chat", "", "account-b");
+    f.reports.postStep(run, "post-1", "Sales are up 4%.", () => {}, "step-chat");
+    const rows = JSON.parse(readFileSync(join(DATA_DIR, "providers", "command-code", "conversations.json"), "utf8"));
+    expect(rows[`commandCode/${f.main}`]).toEqual({ "": "account-b" });
   });
 
   it("writes into the run's own chat when no results chat is set, and nothing for an empty text", () => {

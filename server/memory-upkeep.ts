@@ -34,7 +34,9 @@ export const MAX_PENDING_THREADS = 50;
 export const TOPIC_MAX_BYTES = 64 * 1024;
 
 export interface UpkeepEngine {
-  generateText?: (prompt: string, options?: { signal?: AbortSignal }) => Promise<string>;
+  generateText?: (prompt: string, options?: { signal?: AbortSignal; conversations?: readonly string[] }) => Promise<string>;
+  /** False for a conversation this engine's account may not have the text of. */
+  mayRead?: (threadId: string) => boolean;
 }
 
 export interface UpkeepBot {
@@ -215,7 +217,7 @@ function readRaw(botId: string, relative: string): string | null {
   }
 }
 
-async function askModel(engine: UpkeepEngine, prompt: string, timeoutMs = MODEL_TIMEOUT_MS): Promise<string | null> {
+async function askModel(engine: UpkeepEngine, prompt: string, timeoutMs = MODEL_TIMEOUT_MS, conversations?: readonly string[]): Promise<string | null> {
   if (!engine.generateText) return null;
   const expiry = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -228,7 +230,7 @@ async function askModel(engine: UpkeepEngine, prompt: string, timeoutMs = MODEL_
     timer.unref?.();
   });
   try {
-    const answer = await Promise.race([engine.generateText(prompt, { signal: expiry.signal }), expired]);
+    const answer = await Promise.race([engine.generateText(prompt, { signal: expiry.signal, ...(conversations ? { conversations } : {}) }), expired]);
     return typeof answer === "string" ? answer : null;
   } catch {
     return null;
@@ -428,9 +430,9 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     }
     const allowed = (threadId: string) => deps.mayCapture?.(id, threadId) ?? true;
     const refused: CaptureReport = { at, added: 0, topics: 0, aboutMe: 0, note: "this conversation no longer feeds the bot's memory" };
-    const conversations = [...byThread.values()].filter((conversation) => allowed(conversation.threadId));
-    if (!conversations.length) return refused;
     const engine = deps.engine(id);
+    const conversations = [...byThread.values()].filter((conversation) => allowed(conversation.threadId) && engine?.mayRead?.(conversation.threadId) !== false);
+    if (!conversations.length) return refused;
     if (!engine?.generateText) {
       const report = { at, added: 0, topics: 0, aboutMe: 0, note: NO_TEXT_ENGINE };
       record(id, { lastCapture: report });
@@ -444,7 +446,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       notebook: readRaw(id, "MEMORY.md") ?? "",
       today,
       topics: memoryTopicIndex(id),
-    }));
+    }), MODEL_TIMEOUT_MS, conversations.map((conversation) => conversation.threadId));
     if (started !== generation) return { ...off, note: "upkeep stopped" };
     if (answer === null) {
       const report = { at, added: 0, topics: 0, aboutMe: 0, note: "The capture call did not answer in time." };
@@ -765,7 +767,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       record(botId, { lastDream: off });
       return off;
     }
-    const conversations = deps.conversations(botId, dreamSince(botId, at));
+    const conversations = deps.conversations(botId, dreamSince(botId, at)).filter((conversation) => engine.mayRead?.(conversation.threadId) !== false);
     if (conversations.length < DREAM_MIN_CONVERSATIONS) {
       const few = report(`A dream needs at least ${DREAM_MIN_CONVERSATIONS} chats where you wrote since the last one; there ${conversations.length === 1 ? "is 1" : `are ${conversations.length}`}.`, conversations.length);
       record(botId, { lastDream: few });
@@ -775,7 +777,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const today = memoryDate(now());
     const first = readRaw(botId, "MEMORY.md") ?? "";
     const notebook = contradictionCandidates(first, today);
-    const answer = await askModel(engine, dreamPrompt({ botName: bot.name, today, conversations, notebook, topics: memoryTopicIndex(botId) }), DREAM_TIMEOUT_MS);
+    const answer = await askModel(engine, dreamPrompt({ botName: bot.name, today, conversations, notebook, topics: memoryTopicIndex(botId) }), DREAM_TIMEOUT_MS, conversations.map((conversation) => conversation.threadId));
     if (cancelled(started) || !upkeepEnabled(deps.bot(botId))) return report("Memory upkeep was stopped, switched off or paused during the dream; no changes were made.", conversations.length);
     if (answer === null) {
       const late = report("The dream did not answer in time.", conversations.length);

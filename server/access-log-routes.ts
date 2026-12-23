@@ -292,6 +292,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/instances/:id/install
 /api/instances/:id/leftover-files
 /api/instances/antigravity-accounts
+/api/instances/command-code-accounts
 /api/instances/chatgpt-accounts
 /api/instances/claude-accounts
 /api/instances/claude-bedrock

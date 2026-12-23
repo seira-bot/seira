@@ -163,6 +163,10 @@ export interface SendTurnInput {
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;
+  /** The Start fresh divider this turn's history follows, when there is one: nothing before it is in the turn. */
+  freshStart?: string;
+  /** The text itself can hold work from before that divider, such as a teammate's result. */
+  carriesEarlier?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
   startupRecovery?: boolean;
   /** Given to a driver with `capabilities.engineAdmission`: awaited right before it starts an engine process ("process") or
@@ -598,6 +602,8 @@ export interface TextGenerationOptions {
   model?: string;
   /** How long the caller will wait; drivers with their own process timer use it instead of their default. */
   timeoutMs?: number;
+  /** The conversations whose text the prompt holds: an engine that binds a conversation to one account refuses another's. */
+  conversations?: readonly string[];
   /** For a bot's own engine whose driver picks a small model of its own. */
   fallback?: SmallModelFallback;
 }
@@ -699,6 +705,8 @@ export interface ProviderInstance {
   /** Remove the provider CLI's stored sign-in on this server; never touches another instance's home. */
   readonly signOut?: () => Promise<void>;
   readonly adapter: ProviderAdapter;
+  /** False where a conversation ran on another account of this instance: none of its text may be in a prompt here. */
+  mayRead?(threadId: string): boolean;
   snapshot(): Promise<ProviderSnapshot>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */
   generateText?(prompt: string, options?: TextGenerationOptions): Promise<string>;

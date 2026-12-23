@@ -12,6 +12,25 @@ export function sinceFreshStart<T extends Pick<Message, "kind" | "compaction">>(
   return path.slice(path.findLastIndex(isFreshStart) + 1);
 }
 
+/** The newest divider's id. */
+export function freshStartOf(path: readonly Pick<Message, "id" | "kind" | "compaction">[]): string | undefined {
+  return path.findLast(isFreshStart)?.id;
+}
+
+/** Whether a turn's own text can hold work from before the newest divider. `began`: when the work it reports, or the
+ * message it quotes, began; null when that is not known. */
+export function carriesEarlier(path: readonly Pick<Message, "at" | "kind" | "compaction">[], began: readonly (number | null | undefined)[]): boolean {
+  const divider = path.findLast(isFreshStart);
+  return divider !== undefined && began.some((at) => at === null || (at !== undefined && at <= divider.at));
+}
+
+/** The messages a reply inside `part` (sinceFreshStart) may quote to a provider: none that the divider left behind. */
+export function quotableLines<T extends Pick<Message, "id" | "at" | "parentId" | "kind" | "compaction">>(all: readonly T[], part: readonly T[]): Map<string, T> {
+  const lines = new Map(all.map((message) => [message.id, message]));
+  const before = part[0]?.parentId ? lines.get(part[0].parentId) : undefined;
+  return before && isFreshStart(before) ? new Map([...lines].filter(([, message]) => message.at > before.at)) : lines;
+}
+
 type FreshStartStore = Pick<Store, "activePath" | "appendMessage" | "patchTask" | "taskByThread">;
 
 /** Writes the session state first: a divider with the old session still resumable would look fresh and not be. `rewound`

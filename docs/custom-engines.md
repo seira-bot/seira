@@ -137,6 +137,41 @@ terminal first.``: sign in from a terminal (step 2). A wrong
 `COMMAND_CODE_API_KEY` shows `401 error: Invalid 'Authorization' header or
 token.`
 
+#### The built-in Command Code engine and its accounts
+
+Seira also has Command Code as a built-in engine. It uses the login of
+`cmd login`, or `COMMAND_CODE_API_KEY` when that is set, and never changes
+either.
+
+- A conversation stays with the account its first message ran on. When the login
+  or the key changes, an earlier conversation sends nothing more: choose
+  **Start fresh** in it, or start a new conversation. This also holds for
+  conversations from before Seira kept track of the account.
+- A fork, a new chat that continues the conversation, and a chat that took in its
+  routine reports stay with that account too. On another account, search, recall
+  and memory notes leave the conversation out. A routine that carries its last
+  report starts without one, and a workflow step that gets the output of a step
+  on the other account does not run. A chat stays with its account
+  after you delete it, for the reports and outputs that outlive it. What a bot
+  already wrote into its memory, told a teammate or put on the Board is not part
+  of this.
+- A server can hold more Command Code accounts, each with its own name, API key
+  and home folder below `<data dir>/providers/command-code/`. Each is an AI of
+  its own in the model menus. For now they are added through the API, by the
+  owner or an admin: `POST /api/instances/command-code-accounts` with
+  `{"displayName": "Work"}`, then sign in with a key from Command Code Studio
+  (`auth/start` and `auth/complete` of the new instance).
+- Added accounts work only where every bot runs in
+  [the bot box](bot-box.md): on Seira Cloud, or on Linux with
+  `SEIRA_BOT_BOX=1`. Elsewhere a bot's commands could read the other accounts'
+  keys, so Seira refuses to add or run them.
+- An added account's bots don't have the Git settings, SSH keys and other files
+  that programs look for in `~`, because their home folder is the account's own.
+  On a team's Seira Cloud it is the home folder Seira keeps for the people the
+  bot works with.
+- Signing out deletes the key from this server. It does not revoke the key: do
+  that in Command Code Studio.
+
 ### Example: CodeBuddy
 
 [CodeBuddy CLI](https://www.codebuddy.ai/docs/cli/installation) (Tencent) has an

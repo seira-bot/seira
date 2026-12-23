@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { bindCommandCodeAccount, commandCodeAccountsOf } from "../drivers/acp/command-code-accounts.ts";
 import { TRIAL_CREDIT_REFUSED } from "../../shared/trial-credit.ts";
 import "../server-line-packs.ts";
 import { engineFailureMessage } from "../drivers/engine-errors.ts";
@@ -386,4 +387,33 @@ describe("a run that stopped on a full conversation", () => {
     expect(texts.every((text) => !text.includes("incident on that thread within the hour"))).toBe(true);
     expect(texts.every((text) => !text.includes("Retries for that thread are used up"))).toBe(true);
   });
+});
+
+it("keeps a notice from a Chief whose AI account may not have the conversation's text", () => {
+  const { notices, turnsOf, ada } = fixture({ mayRead: () => false });
+  notices.reportIncident({ kind: "could-not-start", bot: ada as never, threadId: "ada-job", detail: "refused" });
+  expect(turnsOf("chief")).toEqual([]);
+  const open = fixture({ mayRead: () => true });
+  open.notices.reportIncident({ kind: "could-not-start", bot: open.ada as never, threadId: "ada-job", detail: "refused" });
+  expect(open.turnsOf("chief")).toHaveLength(1);
+});
+
+it("opens a new notices chat when the Chief's AI account may not have the old one's text", () => {
+  const unreadable = new Set<string>();
+  const { notices, turnsOf, ada } = fixture({ mayRead: (_bot, threadId) => !unreadable.has(threadId) });
+  const report = () => notices.reportIncident({ kind: "could-not-start", bot: ada as never, threadId: "ada-job", detail: "refused" });
+  report();
+  report();
+  const [first, second] = turnsOf("chief").map((turn) => turn.threadId);
+  expect(second).toBe(first);
+  unreadable.add(first!);
+  report();
+  expect(turnsOf("chief")[2]!.threadId).not.toBe(first);
+});
+
+it("ties the notices chat to the AI account of the conversation it reports", () => {
+  const { notices, turnsOf, ada } = fixture();
+  bindCommandCodeAccount("commandCode", "ada-job", "", "account-a");
+  notices.reportIncident({ kind: "could-not-start", bot: ada as never, threadId: "ada-job", detail: "refused" });
+  expect(commandCodeAccountsOf("commandCode", turnsOf("chief")[0]!.threadId)).toEqual({ "": "account-a" });
 });

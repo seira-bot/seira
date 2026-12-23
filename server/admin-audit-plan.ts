@@ -15,7 +15,7 @@ export interface AuditPlan {
 }
 
 const ACCOUNT_ADD_ENGINES = new Map([["/api/instances/claude-accounts", "claude"], ["/api/instances/chatgpt-accounts", "chatgpt"],
-  ["/api/instances/antigravity-accounts", "antigravity"]]);
+  ["/api/instances/antigravity-accounts", "antigravity"], ["/api/instances/command-code-accounts", "command-code"]]);
 
 export function adminAuditPlan(method: string, path: string, sharedComputers: boolean): AuditPlan | null {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return null;

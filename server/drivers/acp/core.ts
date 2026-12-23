@@ -63,7 +63,7 @@ import { acpSessionOperationKey, acpShellRequest, answersAlone, permissionLaunch
 import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts";
 import { commandSummary, toolDetailPreview } from "../../tool-summary.ts";
 import { acpToolEndEvents } from "./tool-items.ts";
-import { AcpHost } from "./host.ts"; import { SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
+import { AcpHost } from "./host.ts"; import { AcpLaunchRefused, launchBox, type AcpLaunch, type AcpLaunchTurn } from "./launch.ts"; import { SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
 import { exitBeforeResult } from "./exit-report.ts"; import { readNodeVersion } from "./node-version.ts";
 import { endTurn, trackRunningTool, type AcpAskFinish, type AcpSession, type AcpTurn } from "./turn-state.ts";
 import { recoveryPromptFor } from "../../resume-recovery.ts";
@@ -121,7 +121,8 @@ export interface AcpSupport extends AcpDriverHooks, AcpFailureSupport {
    * transport but a defective initialize capability (never a path fallback). */
   acceptsUnadvertisedImages?(initializeResult: unknown): boolean;
   /** Message shown when the CLI is present but not signed in. */
-  loginNote: string;
+  loginNote: string; loginNoteOf?(instanceId: string): string;
+  mayRead?(env: Record<string, string | undefined>, instanceId: string, threadId: string): boolean;
   /** How a user installs this harness's CLI; surfaced by the setup UI. */
   install?: EngineInstall;
   /** Sign-ins from the app, run with the turns' binary and environment: the CLI's own device-code login (`grok login
@@ -159,13 +160,12 @@ export interface AcpSupport extends AcpDriverHooks, AcpFailureSupport {
     instanceId: string,
     instanceEnvironment: Readonly<Record<string, string>>,
   ): void;
-  /** Resolve a managed or account-scoped executable just before use. `instanceHome`: the account's own folder below the
-   * data folder, which the bot box then has. */
+  /** Resolve a managed or account-scoped executable just before use. */
   resolveCommand?(
     env: Record<string, string | undefined>,
     config: AcpConfig,
-    instanceId: string,
-  ): Promise<{ command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; instanceHome?: string }>;
+    instanceId: string, turn: AcpLaunchTurn,
+  ): Promise<AcpLaunch>;
   /** When `<cli> --version` exits with an error, ask the agent to initialize over ACP and read `agentInfo.version`. */
   versionFromInitialize?: boolean;
   /** Snapshot override for agents whose binary has no conventional --version. */
@@ -590,11 +590,11 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         for (const host of hosts) if (host.key === hostKey && host.accepts(SHARED_SESSIONS_MAX, SHARED_SESSIONS_LIFETIME, threadId, cwd)) return host;
         return null;
       };
-      const hostFor = (threadId: string, launch: { command: string; ro?: readonly string[]; instanceHome?: string }, argv: string[], env: Record<string, string | undefined>, cwd: string,
+      const hostFor = (threadId: string, launch: AcpLaunch, argv: string[], env: Record<string, string | undefined>, cwd: string,
         hostKey: string | null): AcpHost => {
         const running = sharedHost(hostKey, threadId, cwd);
         if (running) return running;
-        const child = spawnCli(launch.command, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { allowEnv: instanceEnvNames(input.environment, env), botThreads: hostKey !== null, ro: launch.ro, ...(launch.instanceHome ? { instanceHome: launch.instanceHome } : {}) } }, "bot");
+        const child = spawnCli(launch.command, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { ...launchBox(launch, instanceEnvNames(input.environment, env)), botThreads: hostKey !== null } }, "bot");
         const host = new AcpHost(child, hostKey, { source: SOURCE, logMessage: nativeLogMessage, unrouted: refuse });
         hosts.add(host); signIn.watch(host);
         child.once("close", () => hosts.delete(host));
@@ -604,7 +604,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
       const openSession = (
         threadId: string,
-        launch: { command: string; args?: string[]; ro?: readonly string[] },
+        launch: AcpLaunch,
         argv: string[],
         env: Record<string, string | undefined>,
         cwd: string,
@@ -971,7 +971,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           requireRunning();
           if (!authenticated) {
             emit({ ...base(threadId, turnId), type: "turn.started" });
-            emit({ ...base(threadId, turnId), type: "runtime.error", message: support.loginNote, setup: true });
+            emit({ ...base(threadId, turnId), type: "runtime.error", message: support.loginNoteOf?.(instanceId) ?? support.loginNote, setup: true });
             emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "auth_required", cost: null });
             return { turnId };
           }
@@ -988,18 +988,18 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           resolvedModel !== undefined && resolvedModel !== turn.model
             ? { ...turn, model: resolvedModel }
             : turn;
-        let launch: { command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; instanceHome?: string };
+        let launch: AcpLaunch;
         try {
           launch = support.resolveCommand
-            ? await support.resolveCommand(env, turnConfig, instanceId)
+            ? await support.resolveCommand(env, turnConfig, instanceId, turn)
             : { command: turnConfig.cli };
         } catch (error) {
-          requireRunning();
+          requireRunning(); if (error instanceof AcpLaunchRefused) closeSession(threadId, "account");
           emit({ ...base(threadId, turnId), type: "turn.started" });
           emit({
             ...base(threadId, turnId),
             type: "runtime.error",
-            message: error instanceof Error ? error.message : String(error),
+            message: error instanceof Error ? error.message : String(error), ...(error instanceof AcpLaunchRefused ? { text: error.text } : {}),
             setup: true,
           });
           emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "setup_required", cost: null });
@@ -1026,6 +1026,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         // The folder and the tool selection ride session/new, so threads differing only there can share a process (in the bot box, only one bot's); never two audiences of a Team Cloud, whose engine homes differ.
         const hostKey = support.shareProcess && inheritedScopeFingerprint === null ? JSON.stringify([...processContract, launchModel ?? null, engineHomes.scope(), sharedBoxScope(cwd)]) : null;
         const launchSession = () => {
+          launch.confirm?.();
           const opened = openSession(threadId, launch, [...(launch.args ?? []), ...spawnArgs], launchEnv, cwd, contractKey, hostKey);
           opened.launchModel = launchModel;
           launchedThisTurn = true;
@@ -1041,7 +1042,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         let session: AcpSession;
         if (pooled && !pooled.dead && !pooled.closing && pooled.contractKey === contractKey
             && (!support.restartOnMcpChange || pooled.sessionKey === sessionKey)) {
-          stopIdleClose(`${instanceId}\0${threadId}`, pooled.idleTimer); // busy again: no longer idle
+          launch.confirm?.(); stopIdleClose(`${instanceId}\0${threadId}`, pooled.idleTimer); // busy again: no longer idle
           pooled.idleTimer = null;
           session = pooled;
         } else {
@@ -1550,17 +1551,17 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const turnConfig: AcpConfig = { ...config, fullAuto: false };
         const env = childEnv(turnConfig);
         if (support.requireAuthenticationBeforeSpawn && !(await support.isAuthenticated(env, turnConfig, instanceId, instanceEnvNames(input.environment, env)))) {
-          throw new Error(support.loginNote);
+          throw new Error(support.loginNoteOf?.(instanceId) ?? support.loginNote);
         }
         const cwd = mkdtempSync(join(await support.oneShotFolder?.() ?? tmpdir(), "seira-acp-memory-"));
         try {
           const turn = { threadId: `memory-text-${newId()}`, text: prompt, approvalMode: "ask", cwd } as SendTurnInput;
           support.applyTurnEnv?.(env, { fullAuto: false, cwd, threadId: turn.threadId, mcpServers: [] });
-          const launch: { command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; instanceHome?: string } = support.resolveCommand ? await support.resolveCommand(env, turnConfig, instanceId) : { command: turnConfig.cli };
+          const launch: AcpLaunch = support.resolveCommand ? await support.resolveCommand(env, turnConfig, instanceId, { ...turn, background: { conversations: options.conversations } }) : { command: turnConfig.cli }; launch.confirm?.();
           const spawnEnv = launch.env ?? env;
           return await runAcpOneShot({
             displayName: support.displayName,
-            spawn: spawnCli, kill: killCliTree, box: { allowEnv: instanceEnvNames(input.environment, spawnEnv), ro: launch.ro, ...(launch.instanceHome ? { instanceHome: launch.instanceHome } : {}) },
+            spawn: spawnCli, kill: killCliTree, box: launchBox(launch, instanceEnvNames(input.environment, spawnEnv)),
             command: launch.command,
             argv: [...(launch.args ?? []), ...support.spawnArgs(turnConfig, turn)],
             env: spawnEnv,
@@ -1597,6 +1598,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         driverKind: DRIVER_KIND,
         displayName: input.displayName,
         ...(support.backgroundText === false ? {} : { generateMemoryText }),
+        ...(support.mayRead ? { mayRead: (threadId: string) => support.mayRead!(childEnv(config), instanceId, threadId) } : {}),
         enabled: input.enabled,
         get models() {
           return catalog.models;

@@ -17,6 +17,7 @@ import { createAgentCard } from "../chat-widgets.ts";
 import type { CalendarEvent, EmailHeader, ReadSession } from "../connected-reads.ts";
 import { recordsBlock, clean } from "../records-block.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import type { ReportReader, ReportSource } from "../routine-execution.ts";
 import type { RoutineRun } from "../routines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { answered, localDate, qualifies, validZone } from "./check-plan.ts";
@@ -71,7 +72,12 @@ const stateSchema = z.object({
 type BriefState = z.infer<typeof stateSchema>;
 type Important = BriefState["important"][number];
 
+/** What a conversation said, for the brief: empty where it may not go into the brief's chat. */
+type Quote = (source: ReportSource, text: string) => string;
+
 export interface BriefDeps {
+  /** What the AI account of the brief's chat may have of other conversations. */
+  reader?(botId: string, threadId: string): ReportReader;
   store: Pick<Store, "bots" | "bot" | "tasks" | "taskByThread" | "messagesFor" | "activePath" | "appendMessage" | "patchMessage" | "patchTask" | "groupByThread">;
   dataDir: string;
   now?: () => number;
@@ -192,7 +198,7 @@ export function createBrief(deps: BriefDeps) {
   let waiting: CheckReport["waiting"];
   let unfenced = false;
   let helpersSort = false;
-  const headers = new Map<string, EmailHeader & { why?: string; whyText?: ServerText }>();
+  const headers = new Map<string, EmailHeader & { why?: string; whyText?: ServerText; /** The watch run that said why. */ saidBy?: ReportSource }>();
   let dirty = false;
   let rendering = false;
   /** The card last written, so a check that changed nothing leaves it (and a press on it) alone. */
@@ -242,7 +248,7 @@ export function createBrief(deps: BriefDeps) {
     return deps.store.messagesFor(run.threadId).findLast((row) => row.publishedPage?.state === "live" && row.at >= from && row.at <= to)?.publishedPage?.url;
   }
 
-  function routineRows(since: number, w: BriefWords): { needs: NeedRow[]; done: BriefRow[] } {
+  function routineRows(since: number, w: BriefWords, quote: Quote): { needs: NeedRow[]; done: BriefRow[] } {
     const needs: NeedRow[] = [], done: BriefRow[] = [];
     const latest = new Map<string, RoutineRun>();
     for (const run of deps.runs()) {
@@ -256,19 +262,20 @@ export function createBrief(deps: BriefDeps) {
       const bot = deps.store.bot(run.botId);
       if (!bot || bot.hidden) continue;
       const open = run.threadId && deps.store.taskByThread(run.botId, run.threadId) ? { botId: run.botId, threadId: run.threadId } : undefined;
-      const name = oneLine(run.routineName, 80), note = run.status === "completed" ? firstSentence(run.output ?? "") : oneLine(run.error ?? "", 140);
+      const name = oneLine(run.routineName, 80), note = quote(run, run.status === "completed" ? firstSentence(run.output ?? "") : oneLine(run.error ?? "", 140));
       const page = run.status === "completed" && open ? publishedPage(run) : undefined;
-      if (run.status === "completed") done.push({ text: name, note: clip(firstSentence(run.output ?? "") || w.finished, 140), ...(open ? { open } : {}), ...(page ? { page } : {}), ...(note ? {} : { said: { note: words("brief.row.finished") } }) });
-      else needs.push({ key: `routine:${name}:${run.status}`, routineId: run.routineId, text: run.status === "missed" ? w.missed(name) : w.failed(name), note: clip(oneLine(run.error ?? "", 140) || w.didNotFinish, 140), ...(open ? { open } : {}),
+      if (run.status === "completed") done.push({ text: name, note: clip(note || w.finished, 140), ...(open ? { open } : {}), ...(page ? { page } : {}), ...(note ? {} : { said: { note: words("brief.row.finished") } }) });
+      else needs.push({ key: `routine:${name}:${run.status}`, routineId: run.routineId, text: run.status === "missed" ? w.missed(name) : w.failed(name), note: clip(note || w.didNotFinish, 140), ...(open ? { open } : {}),
         said: { text: words(run.status === "missed" ? "brief.row.missed" : "brief.row.failed", { name }), ...(note ? watchFailureWords(note) : { note: words("brief.row.didNotFinish") }) } });
     }
     return { needs, done };
   }
 
-  function needsYouRows(w: BriefWords): NeedRow[] {
+  function needsYouRows(w: BriefWords, quote: Quote): NeedRow[] {
     // routineRows lists the day's failed runs, each with Run again.
     return deps.needsYou().filter((item) => item.kind !== "failed-run").map((item): NeedRow => {
       const open = item.threadId ? { botId: "botId" in item ? item.botId : item.botIds[0]!, threadId: item.threadId } : undefined;
+      const said = (text: string): string => clip(item.threadId ? quote({ id: "", threadId: item.threadId }, text) : text, 140);
       const row = (about: string, text: string, note: string, said: BriefRow["said"]): NeedRow =>
         ({ key: `${item.kind}:${about}`, text, note, said, ...(open && deps.store.taskByThread(open.botId, open.threadId) ? { open } : {}) });
       switch (item.kind) {
@@ -277,16 +284,16 @@ export function createBrief(deps: BriefDeps) {
         case "out-of-credit": return row("", w.outOfCredit, w.ownAccount, { text: words("brief.row.trialCredit"), note: words("brief.row.trialCreditNote") });
         case "connection": return row(item.app, w.reconnecting(item.app), clip(item.text, 140), { text: words("brief.row.reconnect", { app: item.app }) });
         case "place": return row("", w.unreachable, w.chooseAnother, { text: words("brief.row.place"), note: words("brief.row.placeNote") });
-        case "question": { const bot = deps.store.bot(item.botId)?.name; return row(bot ?? "", w.asked(bot ?? w.aBot), clip(item.text, 140), { text: words("brief.row.asked", { name: bot ?? words("brief.part.aBot") }) }); }
-        case "message": return row(item.from, w.asked(item.from), clip(item.text, 140), { text: words("brief.row.asked", { name: item.from }) });
-        case "failed-handoff": { const name = oneLine(item.text, 80); return row(item.id, w.failed(name), clip(oneLine(item.error ?? "", 140) || w.didNotFinish, 140), { text: words("brief.row.failed", { name }), ...(item.error ? {} : { note: words("brief.row.didNotFinish") }) }); }
+        case "question": { const bot = deps.store.bot(item.botId)?.name; return row(bot ?? "", w.asked(bot ?? w.aBot), said(item.text), { text: words("brief.row.asked", { name: bot ?? words("brief.part.aBot") }) }); }
+        case "message": return row(item.from, w.asked(item.from), said(item.text), { text: words("brief.row.asked", { name: item.from }) });
+        case "failed-handoff": { const name = oneLine(said(item.text), 80) || (deps.store.bot(open?.botId ?? "")?.name ?? w.aBot), error = said(oneLine(item.error ?? "", 140)); return row(item.id, w.failed(name), error || w.didNotFinish, { text: words("brief.row.failed", { name }), ...(error ? {} : { note: words("brief.row.didNotFinish") }) }); }
       }
     });
   }
 
-  function facts(chiefBot: BotRecord, review = true): BriefFacts {
+  function facts(chiefBot: BotRecord, review = true, quote: Quote = (_source, text) => text): BriefFacts {
     const at = now(), zone = timeZone(), day = today(), language = state.language ?? deps.language(), w = briefWords(language);
-    const { needs: failed, done } = routineRows(dayStart(), w);
+    const { needs: failed, done } = routineRows(dayStart(), w, quote);
     const clashRows: NeedRow[] = (calendar?.clashes ?? []).map(([first, second]) => ({
       key: `clash:${oneLine(first.title, 52)}:${oneLine(second.title, 52)}`,
       text: w.overlap(oneLine(first.title, 52), oneLine(second.title, 52)),
@@ -310,14 +317,15 @@ export function createBrief(deps: BriefDeps) {
       .map((meeting) => ({ title: meeting.title, start: meeting.start, ...(meeting.joinUrl ? { joinUrl: meeting.joinUrl } : {}) }));
     const emails = liveImportant(at).flatMap((row): BriefEmail[] => {
       const header = headers.get(row.messageId);
-      return header ? [{ messageId: row.messageId, threadId: row.threadId, from: header.from, subject: header.subject, needsReply: row.needsReply, ...(header.why ? { why: header.why, ...(header.whyText ? { whyText: header.whyText } : {}) } : {}) }] : [];
+      const why = header?.saidBy ? quote(header.saidBy, header.why ?? "") : header?.why;
+      return header ? [{ messageId: row.messageId, threadId: row.threadId, from: header.from, subject: header.subject, needsReply: row.needsReply, ...(why ? { why, ...(header.whyText ? { whyText: header.whyText } : {}) } : {}) }] : [];
     });
     const dreamt = deps.ideas?.(chiefBot.id);
     const ideas = (dreamt?.ideas ?? []).map((idea): BriefRow => ({ text: idea, note: w.noticedAcross(dreamt!.conversations), said: { note: words("brief.row.noticedAcross", { count: String(dreamt!.conversations) }) } }));
     return {
       now: at, ...(zone ? { timeZone: zone } : {}), ...(language ? { language } : {}), intro: state.introducedOn === undefined || state.introducedOn === day,
       ...(state.morningLine?.day === day ? { overnight: state.morningLine.text } : {}),
-      needs: [...troubleRows, ...failed, ...clashRows, ...needsYouRows(w), ...unfencedRows],
+      needs: [...troubleRows, ...failed, ...clashRows, ...needsYouRows(w, quote), ...unfencedRows],
       meetings, emails, ...(waiting !== undefined ? { waiting } : {}), routines: done, ...(ideas.length ? { ideas } : {}),
       ...(review && deps.review?.() ? { review: true } : {}),
     };
@@ -360,9 +368,14 @@ export function createBrief(deps: BriefDeps) {
     try {
       await rereadHeaders();
       const existing = currentCard(bot);
-      const built = facts(bot);
       const threadId = existing?.card.threadId ?? home(bot);
       if (!threadId) return null;
+      const quoted: ReportSource[] = [], reader = deps.reader?.(bot.id, threadId);
+      const built = facts(bot, true, (source, text) => {
+        if (!text || reader?.mayRead(source) === false) return "";
+        quoted.push(source);
+        return text;
+      });
       const needsPerson = built.needs.length > 0 || built.emails.length > 0;
       const worth = needsPerson || (built.meetings?.length ?? 0) > 0 || (built.ideas?.length ?? 0) > 0 || Boolean(built.overnight);
       if (!existing && !(options.create ? worth : needsPerson)) return null;
@@ -374,6 +387,7 @@ export function createBrief(deps: BriefDeps) {
       const card = briefCard(built);
       const json = JSON.stringify(card.card);
       if (existing && written?.messageId === existing.card.messageId && written.json === json && !options.morning) return { botId: bot.id, threadId, worth };
+      for (const source of quoted) reader?.carried(source);
       const shown = existing ? edit(bot, existing.card, card) : post(bot, threadId, card);
       if (!shown) return null;
       written = { messageId: shown, json };
@@ -413,10 +427,13 @@ export function createBrief(deps: BriefDeps) {
   }
 
   /** A server card of its own in the brief's chat: a prep or a reminder. Null when there is no proactive bot or chat. */
-  function postCard(built: BuiltCard): { bot: BotRecord; threadId: string; messageId: string } | null {
+  function postCard(built: BuiltCard, saidBy?: RoutineRun): { bot: BotRecord; threadId: string; messageId: string } | null {
     const bot = chief();
     const threadId = bot ? home(bot) : undefined;
     if (!bot || !threadId) return null;
+    const reader = saidBy && deps.reader?.(bot.id, threadId);
+    if (saidBy && reader?.mayRead(saidBy) === false) return null;
+    if (saidBy) reader?.carried(saidBy);
     const messageId = post(bot, threadId, built);
     if (!messageId) return null;
     deps.notify(bot, threadId, built.summary);
@@ -424,8 +441,8 @@ export function createBrief(deps: BriefDeps) {
   }
 
   /** An email picked for the brief, by a watch run or by the helper models: its row, with the why kept for this process. */
-  function keepImportant(email: EmailHeader, why: string, needsReply: boolean, at: number, whyText?: ServerText): void {
-    headers.set(email.id, { ...email, why, ...(whyText ? { whyText } : {}) });
+  function keepImportant(email: EmailHeader, why: string, needsReply: boolean, at: number, from: { whyText?: ServerText; saidBy?: ReportSource } = {}): void {
+    headers.set(email.id, { ...email, why, ...from });
     state.important = [...state.important.filter((row) => row.messageId !== email.id), { messageId: email.id, threadId: email.threadId, at: email.at, judgedAt: at, needsReply }].slice(-MAX_ROWS);
   }
 
@@ -443,7 +460,7 @@ export function createBrief(deps: BriefDeps) {
     helpersSort = found.helpersSort === true;
     for (const event of found.remind ?? []) postCard(reminderCard({ event, timeZone: timeZone(), now: now() }));
     const picked = found.picked ?? [];
-    for (const pick of picked) keepImportant(pick.email, pick.why, pick.needsReply, found.at, pick.whyText);
+    for (const pick of picked) keepImportant(pick.email, pick.why, pick.needsReply, found.at, { whyText: pick.whyText });
     if (picked.length) save();
     await followUpReplies(found.session);
     if (picked.length) await render({ create: true, notify: true });
@@ -478,11 +495,11 @@ export function createBrief(deps: BriefDeps) {
     }
     const at = now();
     if (!result.quiet) {
-      for (const pick of result.important) keepImportant(items.mail.find((one) => one.id === pick.id)!, pick.why, pick.needsReply, at);
+      for (const pick of result.important) keepImportant(items.mail.find((one) => one.id === pick.id)!, pick.why, pick.needsReply, at, { saidBy: run });
       for (const prep of result.prep) {
         const meeting = items.prep.find((one) => one.key === prep.id)!;
         if (state.preps.some((one) => one.key === meeting.key && one.at > at - DAY)) continue;
-        if (postCard(prepCard({ event: meeting.event, prep: prep.brief, timeZone: timeZone(), now: at }))) {
+        if (postCard(prepCard({ event: meeting.event, prep: prep.brief, timeZone: timeZone(), now: at }), run)) {
           state.preps = [...state.preps, { key: meeting.key, at }].slice(-MAX_ROWS);
           deps.prepped?.();
         }

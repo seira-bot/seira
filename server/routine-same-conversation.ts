@@ -26,18 +26,20 @@ export function continuedConversation(runs: readonly RoutineRun[], run: RoutineR
 export interface ChatNeeds {
   modelSelection: ModelSelection | undefined;
   access: RoutineAccess | undefined;
+  /** False where the conversation ran on another account of the same AI (ProviderInstance.mayRead). */
+  mayRead?: (threadId: string) => boolean;
 }
 
 const allowList = (tools: readonly string[] | undefined): string => [...new Set(tools ?? [])].sort().join("\n");
 
-/** Security: a run continues a conversation only while it is what a new one would be now: the same bot, model, approval
- *  and access. A change since the conversation's last run, to the automation, the bot or the conversation, opens a new
+/** Security: a run continues a conversation only while it is what a new one would be now: the same bot, model, AI
+ *  account, approval and access. A change since the conversation's last run, to the automation, the bot or the conversation, opens a new
  *  one, so wider settings never carry over. `owner` is the run whose access applies in that conversation. */
 export function continuesChat(store: Pick<Store, "bot" | "projectBotForTask">, botId: string, threadId: string,
   owner: Pick<RoutineRun, "access"> | null, needs: ChatNeeds): boolean {
   const bot = store.bot(botId);
   const chat = store.projectBotForTask(botId, threadId);
-  if (!bot || bot.hidden || !chat || !owner || owner.access !== needs.access) return false;
+  if (!bot || bot.hidden || !chat || !owner || owner.access !== needs.access || needs.mayRead?.(threadId) === false) return false;
   const fresh = buildTask(bot, undefined, undefined, undefined, undefined, needs.modelSelection);
   return sameModelSelection(chat.modelSelection, fresh.modelSelection ?? bot.modelSelection)
     && approvalModeFor(chat) === approvalModeFor(fresh) && allowList(chat.alwaysAllow) === allowList(fresh.alwaysAllow);

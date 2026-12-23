@@ -226,6 +226,7 @@ describe("dreaming in the upkeep loop", () => {
   const BOT: UpkeepBot = { id: "bot-dream-test", name: "Scout", memoryUpkeep: true };
   let answers: string[];
   let prompts: string[];
+  let told: unknown[];
   let engine: UpkeepEngine | null;
   let busy: boolean;
   let clock: Date;
@@ -255,6 +256,7 @@ describe("dreaming in the upkeep loop", () => {
     rmSync(WORKSPACES_DIR, { recursive: true, force: true });
     answers = [];
     prompts = [];
+    told = [];
     busy = false;
     sinces = [];
     aboutMeAdded = [];
@@ -265,9 +267,10 @@ describe("dreaming in the upkeep loop", () => {
       { threadId: "b", lines: [{ by: "person", text: "Too long again. Also I moved to Bangalore" }] },
     ];
     engine = {
-      generateText: async (prompt) => {
+      generateText: async (prompt, options) => {
         if (!prompt.includes(DREAM_MARKER)) return prompt.includes("TIDY") ? '{"pairs": []}' : '{"moves": []}';
         prompts.push(prompt);
+        told.push(options?.conversations);
         return answers.shift() ?? "{}";
       },
     };
@@ -291,6 +294,7 @@ describe("dreaming in the upkeep loop", () => {
       ideas: [{ text: "Keep a short-draft checklist as a skill", from: [1, 2] }],
     }));
     const report = await upkeep().dream(BOT.id);
+    expect(told, "the chats whose text it sends").toEqual([["a", "b"]]);
     expect(report).toMatchObject({
       conversations: 2,
       learned: [
@@ -312,6 +316,15 @@ describe("dreaming in the upkeep loop", () => {
     expect(rows.map((row) => row.path)).toEqual(expect.arrayContaining(["MEMORY.md", "memory/work.md"]));
     expect(rows.every((row) => row.actor === "upkeep")).toBe(true);
     expect(upkeep().status(BOT.id)).toMatchObject({ lastDream: { conversations: 2 } });
+  });
+
+  it("leaves out a chat its engine may not read, and dreams over the rest", async () => {
+    ensureWorkspace(BOT.id);
+    chats.push({ threadId: "other-account", lines: [{ by: "person", text: "PRIVATE to the first account" }] });
+    engine = { ...engine, mayRead: (threadId) => threadId !== "other-account" };
+    expect(await upkeep().dream(BOT.id)).toMatchObject({ conversations: 2 });
+    expect(told).toEqual([["a", "b"]]);
+    expect(prompts.join()).not.toContain("PRIVATE");
   });
 
   it("refuses invented numbers before notebook or profile writes", async () => {

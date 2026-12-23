@@ -51,6 +51,11 @@ describe("what a Chief is told about its teammates' questions", () => {
     expect(waitedWords(NOW - 2 * LONG_WAIT_MS, NOW)).toBe("for 2 days");
   });
 
+  it("leaves out a question from a conversation the Chief's AI account may not read", () => {
+    expect(questions(true, NOW, NOW, { engineReads: () => (threadId) => threadId !== "t1" })).toBe("");
+    expect(questions(true, NOW, NOW, { engineReads: () => () => true })).toContain("Keep the old page?");
+  });
+
   it("a webhook, routine, guest or read-and-draft turn has no person behind it, whatever the bot's level", () => {
     const prompts = (over: Partial<TeammatePromptDeps>) => createTeammatePrompts({ store: { bots: [], bot: () => undefined }, isUnattended: () => false, startedOutside: () => false,
       guestDriven: () => false, confined: () => false, ...over } as unknown as TeammatePromptDeps);

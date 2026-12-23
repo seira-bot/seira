@@ -69,7 +69,9 @@ function rig() {
   const turns: StepTurn[] = [];
   const states: Array<[WorkflowRunState, string | undefined]> = [];
   const stopped: Array<[string, string]> = [];
-  const posts: Array<{ stepId: string; text: string; written: (id?: string) => void }> = [];
+  const taken: Array<[string, string]> = [];
+  const unreadable = new Set<string>();
+  const posts: Array<{ stepId: string; text: string; from?: string; written: (id?: string) => void }> = [];
   const boardTodo = vi.fn((_run: RoutineRun, key: string, _text: string) => "task-" + key);
   const spending = vi.fn((_run: RoutineRun, _event: string | undefined, _text: string) => "root-1");
   const frames: WorkflowFrame[] = [];
@@ -101,7 +103,9 @@ function rig() {
       stopTurn: async (botId, threadId) => { stopped.push([botId, threadId]); },
       boardTodo,
       spendingNote: spending,
-      post: (_run, stepId, text, written) => { posts.push({ stepId, text, written: (id = "receipt") => written(id) }); },
+      takesFrom: (from, threadId) => { taken.push([from, threadId]); },
+      reportReader: (_botId, threadId) => ({ mayRead: (run) => !unreadable.has(run.id), carried: (run) => { taken.push([run.id, threadId]); } }),
+      post: (_run, stepId, text, written, from) => { posts.push({ stepId, text, ...(from ? { from } : {}), written: (id = "receipt") => written(id) }); },
       runState: (runId, state, detail) => { states.push([state, detail]); return routineRuns.get(runId) ?? null; },
       routineRun: (runId) => routineRuns.get(runId) ?? null,
       routines: () => routineList,
@@ -112,7 +116,7 @@ function rig() {
     return runner;
   };
   const self = {
-    store, time, botStates, turns, states, stopped, posts, boardTodo, spending, frames, routineRuns, threads, routineRun, threadCalls, bound, briefed, routineList,
+    store, time, botStates, turns, states, stopped, posts, taken, unreadable, boardTodo, spending, frames, routineRuns, threads, routineRun, threadCalls, bound, briefed, routineList,
     runner: make(),
     restart() { self.runner.close(); self.runner = make(); return self.runner; },
     async begin(workflow = chain(), id = "run-1") {
@@ -1161,4 +1165,56 @@ describe("every automation setting on a workflow run", () => {
     expect(r.run().status).toBe("completed");
     expect(r.states.at(-1)?.[0]).toBe("completed");
   });
+});
+
+describe("whose text a step gets", () => {
+  it("names the chat of the last step with one, through a rule, to a step, an AI check and a post", async () => {
+    const r = rig();
+    await r.begin(flow([
+      bot("a", "ana", "Collect"),
+      { id: "rule", kind: "rule", field: "count", operator: "gte", value: 1, position: at },
+      bot("b", "ben", "Write"),
+      { id: "check", kind: "check", question: "Good?", position: at },
+      { id: "p", kind: "post", position: at },
+    ], [link("a", "rule"), link("rule", "b", "yes"), link("b", "check"), link("check", "p", "yes")]));
+    expect(r.taken).toEqual([]);
+    r.reply('{"count": 2}');
+    const a = r.step("a")!.threadId!, b = r.step("b")!.threadId!;
+    expect(r.taken).toEqual([[a, b]]);
+    r.reply("Written");
+    const check = r.step("check")!.threadId!;
+    expect(r.taken).toEqual([[a, b], [b, check]]);
+    r.reply("YES");
+    expect(r.posts).toMatchObject([{ stepId: "p", from: check }]);
+  });
+
+  it("still names it when the step runs again", async () => {
+    const r = rig();
+    await r.begin(chain());
+    r.reply("First");
+    const from = r.step("a")!.threadId!;
+    const old = r.run();
+    const second = r.routineRun("run-2", { threadId: "t-new" });
+    r.runner.prepareFrom(second, old, "b", chain());
+    expect(r.run("run-2").input).toMatchObject({ output: "First", threadId: from });
+    r.taken.length = 0;
+    await r.runner.start(second, "t-new", () => {});
+    expect(r.taken).toEqual([[from, r.step("b", "run-2")!.threadId]]);
+  });
+});
+
+it("carries the last report only from a run the AI account may read, and ties the chat to it", async () => {
+  const r = rig();
+  r.routineList.push({ id: "r-1", continuity: true } as Routine);
+  await r.begin(chain());
+  r.reply("First");
+  r.reply("Last week's words");
+  r.routineRun("run-1", { status: "completed", finishedAt: 5, output: "Last week's words" });
+  await r.begin(chain(), "run-2");
+  expect(r.last().prompt).toContain("Last week's words");
+  expect(r.taken).toContainEqual(["run-1", r.step("a", "run-2")!.threadId]);
+  r.unreadable.add("run-1");
+  r.routineRuns.delete("run-2");
+  await r.begin(chain(), "run-3");
+  expect(r.last().prompt).not.toContain("Last week's words");
 });

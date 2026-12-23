@@ -8,6 +8,7 @@ import type { HostTurnResult } from "../coordinator.ts";
 import type { WorkflowRoutineOptions } from "../routine-dispatch.ts";
 import type { ModelSelection } from "../contracts.ts";
 import { PublicError } from "../public-error.ts";
+import type { ReportReader, ReportSource } from "../routine-execution.ts";
 import { BUSY_CODES } from "../routine-recovery.ts";
 import { continuesChat } from "../routine-same-conversation.ts";
 import { askOf, waitingFor } from "../routine-waits.ts";
@@ -53,6 +54,9 @@ export interface WorkflowHostDeps {
   botState(botId: string): "ready" | "busy" | "missing";
   startTurn(botId: string, text: string, opts: WorkflowTurnOptions): Promise<unknown>;
   reports: Pick<AutomationReports, "postStep" | "runSettled">;
+  takesFrom?: WorkflowRunnerDeps["takesFrom"];
+  /** Whether the AI the bot has in the chat `threadId` may have text said in `other`. */
+  mayRead?(botId: string, threadId: string, other: string): boolean;
   boardTodo?(run: RoutineRun, stepId: string, title: string): string;
   spendingNote?: WorkflowRunnerDeps["spendingNote"];
   /** Where a room goal's steps run: its room, and each bot step as a turn of that bot there. */
@@ -91,6 +95,7 @@ export interface WorkflowHost {
   /** Starts a new run for a webhook or an app trigger with the event of an earlier run, at a failed step. */
   runAgainFromEvent(runId: string, stepId: string, startId: string, workflow: Workflow, botId: string): RoutineRun | null;
   copyFor: WorkflowCopyLookup;
+  reportReader(botId: string, threadId: string): ReportReader;
   start: NonNullable<WorkflowRoutineOptions["startWorkflow"]>;
   routineRunChanged(run: RoutineRun): void;
   runtimeEvent(event: RuntimeEvent): void;
@@ -109,6 +114,13 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
   const store = openWorkflowStore(deps.dataDir);
   const botName = (botId: string): string | undefined => (botId === WORKFLOW_RUN_BOT ? "the bot that did the run" : deps.store.bot(botId)?.name);
 
+  const chatsOf = (run: ReportSource): string[] =>
+    [run.threadId, ...(store.run(run.id)?.stepRuns ?? []).map((step) => step.threadId)].filter((threadId) => threadId !== undefined);
+  const reportReader = (botId: string, threadId: string): ReportReader => ({
+    mayRead: (earlier) => chatsOf(earlier).every((other) => deps.mayRead?.(botId, threadId, other) !== false),
+    carried: (earlier) => { for (const other of chatsOf(earlier)) deps.takesFrom?.(other, threadId); },
+  });
+
   const setTimer = (at: number, fire: () => void): (() => void) => {
     let handle: ReturnType<typeof setTimeout>;
     const arm = () => {
@@ -124,7 +136,8 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
     if (run.target === "room-goal") return run.threadId ?? null;
     if (!options.own && botId === run.botId && run.threadId) return run.threadId;
     if (options.reuse && continuesChat(deps.store, botId, options.reuse, deps.routines()?.runForThread(options.reuse) ?? null,
-      { modelSelection: deps.chatModel(botId, run, options.modelSelection), access: options.access })) {
+      { modelSelection: deps.chatModel(botId, run, options.modelSelection), access: options.access,
+        mayRead: (threadId) => deps.mayRead?.(botId, threadId, threadId) ?? true })) {
       deps.store.patchTask(botId, options.reuse, { routineRunId: run.id, unread: false });
       return options.reuse;
     }
@@ -183,7 +196,9 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       if (run?.target === "room-goal" && run.groupId) return deps.rooms?.stopTurn(run.groupId, threadId);
       await deps.routineHooks()?.interruptTurn?.(botId, threadId);
     },
-    post: (run, stepId, text, onWritten) => deps.reports.postStep(run, stepId, text, onWritten),
+    post: (run, stepId, text, onWritten, fromThreadId) => deps.reports.postStep(run, stepId, text, onWritten, fromThreadId),
+    ...(deps.takesFrom ? { takesFrom: deps.takesFrom } : {}),
+    reportReader,
     ...(deps.boardTodo ? { boardTodo: deps.boardTodo } : {}),
     ...(deps.spendingNote ? { spendingNote: deps.spendingNote } : {}),
     brief: (run, threadId) => deps.reports.runSettled({ ...run, threadId }),
@@ -317,6 +332,8 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       }
       return started;
     },
+    reportReader,
+
     copyFor(workflowId) {
       const workflow = store.workflow(workflowId);
       return workflow ? runnableProblem(workflow, { botName }) ?? workflowCopy(workflow, botName) : null;

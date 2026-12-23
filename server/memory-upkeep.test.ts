@@ -314,6 +314,17 @@ describe("the upkeep loop", () => {
 
   const memory = () => readFileSync(join(workspaceDir(BOT.id), "MEMORY.md"), "utf8");
 
+  it("names the conversation whose text it sends, so an engine can keep it from another account", async () => {
+    ensureWorkspace(BOT.id);
+    const told: unknown[] = [];
+    engine = { generateText: async (_prompt, options) => { told.push(options?.conversations); return "[]"; } };
+    await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [{ person: "I'm vegetarian", bot: "Noted" }] });
+    expect(told).toEqual([["t1"]]);
+    engine = { ...engine, mayRead: () => false };
+    await upkeep().capture({ botId: BOT.id, threadId: "t2", turns: [{ person: "I'm vegetarian", bot: "Noted" }] });
+    expect(told).toHaveLength(1);
+  });
+
   it("captures new facts as dated, sourced entries, journaled as upkeep, and adds About me lines", async () => {
     ensureWorkspace(BOT.id);
     answers.push(JSON.stringify([
