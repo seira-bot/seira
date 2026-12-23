@@ -19,6 +19,8 @@ export function findChrome(env: NodeJS.ProcessEnv = process.env): string | null 
   return [env.SEIRA_TEST_CHROME, env.CHROME_BIN, ...installed].find((path) => path && existsSync(path)) ?? null;
 }
 
+const KEY_ANSWER_MS = 1_000;
+
 export interface ChromePage {
   navigate(url: string): Promise<{ errorText?: string }>;
   evaluate<T = unknown>(expression: string, timeoutMs?: number): Promise<T>;
@@ -123,7 +125,11 @@ export async function launchPipeChrome(binary: string, args: string[]): Promise<
           for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, sessionId);
         },
         async key(key) {
-          for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: { Escape: 27, End: 35 }[key] ?? 0, ...(type === "keyDown" && key.length === 1 ? { text: key } : {}) }, sessionId);
+          for (const type of ["keyDown", "keyUp"]) {
+            const sent = send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: { Escape: 27, End: 35 }[key] ?? 0, ...(type === "keyDown" && key.length === 1 ? { text: key } : {}) }, sessionId);
+            // Chrome never answers for a key that closes the frame it went to when the frame is gone first.
+            await Promise.race([sent, new Promise((resolve) => setTimeout(resolve, KEY_ANSWER_MS))]);
+          }
         },
         async colours(points) {
           const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
