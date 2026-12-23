@@ -689,6 +689,7 @@ it("T10 parks a teammate's turn on its credential card, tells the Chief at once,
   expect(provided.status, JSON.stringify(provided.body)).toBe(200);
   expect(provided.body).toEqual({ provided: true, resumed: true });
   await f.final(job, "T10-FINAL", 45_000);
+  await expect.poll(() => f.roots()[0]?.status, { timeout: 15_000 }).toBe("completed");
   expect(children()[0]).toMatchObject({ id: child.id, status: "completed", outcome: "done", executions: 2 });
   expect(f.eventsOf(child.id)).toEqual(expect.arrayContaining(["parked", "answered", "started", "settled"]));
   expect(f.turns(mira.id).map((record: any) => record.planKey)).toEqual(["M1", "M2"]);

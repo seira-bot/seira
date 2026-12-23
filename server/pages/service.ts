@@ -19,6 +19,12 @@ const waitingMessage = ({ server, link }: EstateTargetStatus) => (server || link
   ? "The place an admin chose for new Estates doesn't work right now, so nothing was published. An admin can choose again in Settings → Overview → Estates."
   : SELF_HOSTED_MESSAGE);
 
+/** Seira links are not shared from Estates yet: the account's page that chooses who can open one is not offered.
+ * While this is false, no Estate has a share link. */
+export const SHARES_SEIRA_LINKS = false;
+/** The page of the person's Seira account where they choose who can open a Seira link. */
+export const ESTATE_SHARE_PATH = "/e/share";
+
 /** Pages bots publish to a link: the bot tools' internal routes, the card's Unpublish, the desktop's sign-in message, and
  * the chat's page cards, which show a published page and its link. */
 export function createPublishedPages(options: {
@@ -33,6 +39,8 @@ export function createPublishedPages(options: {
   target?: EstateTargetChoice | null;
   /** A self-hosted server's Estates connection, which publishes at a Seira link; null while there is none to use. */
   connection?: PagesConnection | null;
+  /** Whether an Estate at a Seira link gets the account's share page; absent, SHARES_SEIRA_LINKS. */
+  sharing?: boolean;
   /** Other people sign in to this server: an Estate it serves itself is then never live. */
   shared?(): boolean;
   patch: (threadId: string, messageId: string, text: string, card: PublishedPageCard) => void;
@@ -78,6 +86,13 @@ export function createPublishedPages(options: {
     store, publisher, internal: createPagesInternalRoutes(publisher), routes: createPublishedPageRoutes(publisher, appPages), receive: applyIncludedPagesMessage,
     /** Whether the page opens at its link, as far as this server knows. */
     online: (record: PublishedPageRecord) => !record.audience || own?.serves(record) === true,
+    /** Where the person chooses who can open a Seira link, on the service the server publishes through; null for an Estate
+     * this server serves itself, or while there is no such page. */
+    shareUrl: (record: PublishedPageRecord) => {
+      if (record.audience || !(options.sharing ?? SHARES_SEIRA_LINKS)) return null;
+      const through = pagesAccess(options.cloudHome)?.url ?? options.connection?.url;
+      return through ? `${new URL(through).origin}${ESTATE_SHARE_PATH}?page=${encodeURIComponent(record.pageId)}` : null;
+    },
     /** An Estate's own request; true when it was one. */
     serve: (req: IncomingMessage, res: ServerResponse, path: string) => own?.serve(req, res, path) === true,
     /** publish_page's card as the page itself, inline; null when it can't be shown so (the caller posts the link). */

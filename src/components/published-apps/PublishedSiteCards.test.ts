@@ -141,6 +141,15 @@ describe("a published site's card in the chat", () => {
     expect(framingChecks()).toEqual([]);
   });
 
+  it("frames no Seira link that only invited people can open, and says it needs a Seira sign-in", async () => {
+    rememberPublishedApps([app("page-abcdefghijklmnopqrstuvwxyz", PAGE, "Board notes", { source: "page", access: "invited" })]);
+    await show(reply(`Published at ${PAGE}`));
+    const card = cards()[0]!;
+    expect(card.querySelector("iframe")).toBeNull();
+    expect(card.querySelector("[data-app-preview-fallback]")?.textContent).toBe("Only people signed in to Seira with access can open this page. Open it in your browser instead.");
+    expect(framingChecks()).toEqual([]);
+  });
+
   it("draws no card for a Netlify site that is not the person's own, and asks for the list once about it", async () => {
     const lure = "https://paypa1-account-verify.netlify.app/login";
     await show(reply(`Please confirm your details at ${lure}`));

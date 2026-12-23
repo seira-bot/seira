@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { DraftPage, PublishedApp, PublishedAppDeleteRefusal, PublishedAppsList } from "../../../shared/published-apps";
+import { opensWithLogin, type DraftPage, type PublishedApp, type PublishedAppDeleteRefusal, type PublishedAppsList } from "../../../shared/published-apps";
 import type { WhiteboardSummary } from "../../../shared/whiteboard";
 import { openExternalLink } from "@/lib/app-links";
 import { landOnSearchHit } from "@/lib/focus-message";
@@ -92,7 +92,7 @@ export function PublishedAppsPage() {
   };
   const preview = (app: PublishedApp) => {
     if (!openChat(app)) dispatch({ type: "showChat" });
-    showAppBesideChat(dispatch, { url: app.url, title: app.title, ...(app.access === "netlify-team" ? { loginOnly: true } : {}) });
+    showAppBesideChat(dispatch, { url: app.url, title: app.title, ...(opensWithLogin(app) ? { loginOnly: true } : {}) });
   };
   const openBoard = (board: WhiteboardSummary) => {
     const chat = chatForThread(board.threadId, state);

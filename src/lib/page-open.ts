@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, type MouseEvent } from "react";
 import { SEIRA_HOSTS } from "../../electron/seira-hosts.mjs";
-import { isNetlifySiteUrl } from "../../shared/published-apps";
+import { isNetlifySiteUrl, opensWithLogin } from "../../shared/published-apps";
 import { PAGE_ID } from "../../shared/published-page";
+import type { LocaleKey } from "@/locales";
 import type { Bot } from "@/state/store";
 import { useOptionalStoreRef } from "@/state/store-ref";
 import { openExternalLink } from "./app-links";
@@ -19,6 +20,11 @@ export function isPublishedPageUrl(value: string | null | undefined): value is s
   if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
   const host = url.hostname.toLowerCase(), suffix = `.${PAGES_DOMAIN}`;
   return host.endsWith(suffix) && PAGE_ID.test(host.slice(0, -suffix.length));
+}
+
+/** Why a page that asks for a sign-in isn't shown here: a Seira link asks for a Seira sign-in, any other site for its host's. */
+export function signInWords(url: string): LocaleKey {
+  return isPublishedPageUrl(url) ? "publishedApps.preview.seiraSignInBody" : "publishedApps.preview.loginBody";
 }
 
 export interface PageOpenFacts {
@@ -77,7 +83,7 @@ export function usePanelPage(botId: string, open: (page: PanelPage) => void): vo
 export function publishedLink(href: string | null | undefined): AppPreview | null {
   if (typeof href !== "string") return null;
   const app = knownPublishedApp(href);
-  if (app) return { url: href, title: app.title, ...(app.access === "netlify-team" ? { loginOnly: true } : {}) };
+  if (app) return { url: href, title: app.title, ...(opensWithLogin(app) ? { loginOnly: true } : {}) };
   return isNetlifySiteUrl(href) || isPublishedPageUrl(href) ? { url: href, title: new URL(href).host } : null;
 }
 

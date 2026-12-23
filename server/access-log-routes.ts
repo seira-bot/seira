@@ -617,9 +617,12 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/threads/:id/messages/:id/reactions
 /api/threads/:id/messages/:id/tool
 /api/threads/:id/messages/:id/workflow-draft
+/api/threads/:id/rename
 /api/threads/:id/respond
 /api/threads/:id/share-skill
+/api/threads/:id/track
 /api/threads/:id/undo
+/api/threads/:id/untrack
 /api/time-zone
 /api/today
 /api/todos

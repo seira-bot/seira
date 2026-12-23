@@ -127,6 +127,10 @@ describe("a team bot shared with a level per person", () => {
     ["POST", `/api/bots/${payroll.id}/browser/action`, { action: "back" }],
     ["POST", `/api/threads/${payroll.threadId}/respond`, { requestId: "x", behavior: "deny" }],
     ["POST", `/api/threads/${payroll.threadId}/undo`, { requestId: "x" }],
+    ["POST", `/api/threads/${payroll.threadId}/track`],
+    ["POST", `/api/threads/${payroll.threadId}/untrack`],
+    ["POST", `/api/threads/${payroll.threadId}/rename`, { title: "Mine" }],
+    ["POST", `/api/threads/${roomThread}/track`],
     ["POST", `/api/threads/${payroll.threadId}/messages/${lastLine}/reactions`, { emoji: "👍", on: true }],
     ["PATCH", `/api/bots/${payroll.id}`, { color: "teal" }],
     ["PATCH", `/api/bots/${payroll.id}/profile`, { avatarFocusX: 0.4 }],
@@ -173,6 +177,10 @@ describe("a team bot shared with a level per person", () => {
     await until(idle);
     const task = await as("cara", "POST", `/api/bots/${payroll.id}/tasks`, { title: "Mine" });
     expect(task.status, JSON.stringify(task.body)).toBe(201);
+    const mine = `/api/threads/${task.body.task.threadId}`;
+    expect(await as("cara", "POST", `${mine}/track`)).toMatchObject({ status: 200, body: { tracked: true, changed: true } });
+    expect((await as("eve", "POST", `${mine}/untrack`)).status).toBe(404);
+    expect((await as("cara", "POST", `/api/threads/${payroll.threadId}/track`)).status).toBe(403);
     const said = await as("cara", "POST", `/api/groups/${room}/messages`, { text: "Hello both" });
     expect(said.status, JSON.stringify(said.body)).toBe(202);
     await until(idle);

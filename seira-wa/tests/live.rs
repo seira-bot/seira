@@ -28,6 +28,7 @@ use whatsapp::person::Person;
 use whatsapp::{DEVICE, Dial, Uploads, WhatsApp, attribute};
 use whatsapp_rust::handshake::NoiseCertPolicy;
 use whatsapp_rust::protobuf::Message as _;
+use whatsapp_rust::wacore::poll::{compute_option_hash, encrypt_poll_vote_with_secret};
 use whatsapp_rust::wacore_binary::Node;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::waproto::whatsapp::message::protocol_message::Type;
@@ -277,6 +278,98 @@ async fn a_message_has_the_other_address_that_an_earlier_one_told() {
         assert_eq!(message["message"]["sender_alt"], lid);
         helper.answer(&message, "stored");
     }
+    helper.shutdown().await;
+}
+
+fn key(id: &str) -> wa::MessageKey {
+    let mut key = wa::MessageKey::default();
+    key.id = Some(id.into());
+    key.from_me = Some(true);
+    key
+}
+
+fn poll(secret: [u8; 32]) -> wa::Message {
+    let mut poll = wa::message::PollCreationMessage::default();
+    poll.name = Some("Lunch?".into());
+    let mut option = wa::message::poll_creation_message::Option::default();
+    option.option_name = Some("Rice".into());
+    poll.options.push(option);
+    let mut context = wa::MessageContextInfo::default();
+    context.message_secret = Some(secret.to_vec());
+    let mut message = wa::Message::default();
+    message.poll_creation_message_v3 = Some(poll).into();
+    message.message_context_info = Some(context).into();
+    message
+}
+
+/// A vote of Ann in a poll of Ann.
+fn vote(poll: &str, secret: [u8; 32]) -> wa::Message {
+    let rice = [compute_option_hash("Rice").to_vec()];
+    let (payload, iv) = encrypt_poll_vote_with_secret(&rice, &secret, poll, ANN, ANN).unwrap();
+    let mut vote = wa::message::PollEncValue::default();
+    vote.enc_payload = Some(payload);
+    vote.enc_iv = Some(iv.to_vec());
+    let mut update = wa::message::PollUpdateMessage::default();
+    update.poll_creation_message_key = Some(key(poll)).into();
+    update.vote = Some(vote).into();
+    let mut message = wa::Message::default();
+    message.poll_update_message = Some(update).into();
+    message
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reaction_and_a_vote_are_confirmed_only_after_the_server_stored_them() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    let (secret, lid) = ([7; 32], "20000000002@lid");
+    let told = Some(lid);
+    rig.server.write_from(&ann, told, "P1", &poll(secret)).await;
+    let message = helper.event("msg").await;
+    assert_eq!(message["message"]["id"], "P1");
+    helper.answer(&message, "stored");
+
+    let mut reaction = wa::message::ReactionMessage::default();
+    reaction.key = Some(key("P1")).into();
+    reaction.text = Some("x".into());
+    let mut content = wa::Message::default();
+    content.reaction_message = Some(reaction).into();
+    rig.server.write(&ann, "R1", &content).await;
+    let reaction = helper.event("reaction").await;
+    assert_eq!(reaction["message"], "P1");
+    assert_eq!(reaction["sender"], ANN);
+    assert_eq!(reaction["sender_alt"], lid);
+    sleep(SOON).await;
+    assert!(!rig.server.is_confirmed("R1"));
+    helper.answer(&reaction, "stored");
+    rig.confirmed("R1").await;
+
+    rig.server.write(&ann, "V1", &vote("P1", secret)).await;
+    let vote = helper.event("poll_vote").await;
+    assert_eq!(vote["poll"], "P1");
+    assert_eq!(vote["voter"], ANN);
+    assert_eq!(vote["voter_alt"], lid);
+    assert_eq!(vote["options"].as_array().unwrap().len(), 1);
+    sleep(SOON).await;
+    assert!(!rig.server.is_confirmed("V1"));
+    helper.answer(&vote, "stored");
+    rig.confirmed("V1").await;
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vote_in_an_unknown_poll_does_not_stay_unconfirmed() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    rig.server.write(&ann, "V1", &vote("P1", [7; 32])).await;
+    rig.confirmed("V1").await;
+    rig.server.write(&ann, "A1", &words("hi")).await;
+    let next = helper.wait(|event| event.get("eid").is_some()).await;
+    assert_eq!(next["message"]["id"], "A1");
+    helper.answer(&next, "stored");
     helper.shutdown().await;
 }
 

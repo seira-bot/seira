@@ -163,7 +163,8 @@ export function createPagePublisher(deps: {
     // A page that may be public is recorded before its upload, so it can always be taken down. Its old fingerprint
     // stays, so a live page whose upload is uncertain is published again.
     const uncertainRecord = (page: Parameters<Parameters<PagesClient["publish"]>[0]["beforeUpload"]>[0], card: { threadId: string; messageId: string } | null) => store.published({
-      ...page, title, botId: remembered?.botId ?? input.botId, source: bundle.source, card, uncertain: true, live, signature: remembered?.signature ?? null });
+      ...page, title, botId: remembered?.botId ?? input.botId, source: bundle.source, card, uncertain: true, live, signature: remembered?.signature ?? null,
+      ...(remembered?.pageId === page.pageId && remembered.access ? { access: remembered.access } : {}) });
     let pending: string | undefined;
     const beforeUpload = (page: Parameters<typeof uncertainRecord>[0]) => {
       if (store.get(page.pageId)) return;
@@ -197,7 +198,7 @@ export function createPagePublisher(deps: {
     const card: PublishedPageCard = { state: "live", title, pageId: result.pageId, url: result.url, ...(result.audience ? {} : { usage: result.usage }) };
     const messageId = input.post(`${cardText(card)}${result.audience ? `. ${AUDIENCE_WORDS[result.audience]} can open it.` : ""}`, card, bundle);
     store.published({ pageId: result.pageId, url: result.url, title, botId: remembered?.botId ?? input.botId, source: bundle.source,
-      card: messageId ? { threadId: input.threadId, messageId } : null, live, signature, audience: result.audience });
+      card: messageId ? { threadId: input.threadId, messageId } : null, live, signature, audience: result.audience, access: result.access });
     const updated = Boolean(target) && result.pageId === target;
     const lines = [
       updated ? `Updated “${title}” at the same link: ${result.url}` : `Published “${title}” at ${result.url}`,

@@ -7,9 +7,10 @@ use std::path::Path;
 use diesel::prelude::*;
 use diesel::sql_query;
 use diesel::sql_types::{Binary, Integer, Text};
-use whatsapp_rust::HistorySyncKey;
+use whatsapp_rust::store::traits::MsgSecretStore as _;
 use whatsapp_rust::store::{SqliteDatabase, SqliteDatabaseConfig, SqliteStore};
 use whatsapp_rust::wacore::store::error::{Result, StoreError};
+use whatsapp_rust::{HistorySyncKey, Jid};
 
 /// The numbers whose link is complete. The other tables belong to the client.
 const NUMBERS: &str = "CREATE TABLE IF NOT EXISTS seira_numbers (
@@ -208,6 +209,19 @@ impl Sessions {
             self.release(device_id, key).await?;
         }
         Ok(offer)
+    }
+
+    /// The secret that the client keeps of a poll. It opens the votes.
+    pub async fn poll_secret(
+        &self,
+        device_id: i32,
+        chat: &Jid,
+        creator: &Jid,
+        poll: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        let (chat, creator) = (chat.to_non_ad_string(), creator.to_non_ad_string());
+        let store = self.database.store(device_id);
+        store.get_msg_secret(&chat, &creator, poll).await
     }
 
     /// Gives the number a device whose link is complete.

@@ -14,8 +14,12 @@ export interface PublishedApp {
   threadId?: string;
   publishedAt: number;
   /** `link`: anyone who has the link. `public`: the site answered without a login. `netlify-team`: it asked for a
-   * Netlify login when last checked. `tailnet`: a page this server serves itself, to devices on its tailnet. */
-  access: "link" | "public" | "netlify-team" | "tailnet" | "unknown";
+   * Netlify login when last checked. `tailnet`: a page this server serves itself, to devices on its tailnet.
+   * `invited`, `team`: a Seira link only the people invited to it, or the owner's team, can open, as it was when last
+   * published. */
+  access: "link" | "public" | "netlify-team" | "tailnet" | "invited" | "team" | "unknown";
+  /** A Seira link's page in the person's Seira account, where they choose who can open it. */
+  shareUrl?: string;
   /** The site's page in the person's Netlify account. */
   manageUrl?: string;
   /** An included app that can't be opened: `taken_down` by Seira, or `not_live` because no publish of it has
@@ -23,6 +27,11 @@ export interface PublishedApp {
    * an app that is online. */
   status?: "taken_down" | "not_live";
   canDelete: boolean;
+}
+
+/** Opening it takes a sign-in, so it can't be shown in a frame here. */
+export function opensWithLogin(app: Pick<PublishedApp, "access">): boolean {
+  return app.access === "netlify-team" || app.access === "invited" || app.access === "team";
 }
 
 export interface PublishedAppsList {

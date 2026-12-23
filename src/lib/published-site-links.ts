@@ -1,4 +1,4 @@
-import { isNetlifySiteUrl, type PublishedApp } from "../../shared/published-apps";
+import { isNetlifySiteUrl, opensWithLogin, type PublishedApp } from "../../shared/published-apps";
 import type { AppPreview } from "./app-preview";
 import { isPublishedPageUrl } from "./page-open";
 import { showable } from "./published-apps";
@@ -41,7 +41,7 @@ export function publishedSiteLinks(text: string, appOrigin: string, apps: readon
       continue;
     }
     if (cards.length === SITE_CARDS_MAX || cards.some((card) => card.appId === app.id)) continue;
-    cards.push({ appId: app.id, url: href, title: app.title, ...(app.access === "netlify-team" ? { loginOnly: true } : {}) });
+    cards.push({ appId: app.id, url: href, title: app.title, ...(opensWithLogin(app) ? { loginOnly: true } : {}) });
   }
   return { cards, unknown };
 }

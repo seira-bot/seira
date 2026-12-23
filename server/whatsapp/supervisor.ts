@@ -298,7 +298,9 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       case "msg":
       case "history":
       case "newsletter":
-      case "call": {
+      case "call":
+      case "reaction":
+      case "poll_vote": {
         const key = `${event.number}:${event.eid}`;
         if (run.eventKeys.has(key)) return violation(run, "duplicate_event_id");
         if (run.outstanding.size >= WA_MAX_UNANSWERED_EVENTS) return violation(run, "too_many_unanswered");

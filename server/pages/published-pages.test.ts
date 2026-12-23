@@ -37,14 +37,14 @@ function deferred<T = void>() {
   return { promise, resolve };
 }
 
-function setup(options: { home?: boolean; quota?: number; selfHosted?: boolean; liveRoots?: (botId: string, threadId: string) => readonly string[] | null; paused?: () => boolean } = {}) {
-  const service = fakePagesService({ quota: options.quota });
+function setup(options: { home?: boolean; quota?: number; selfHosted?: boolean; access?: readonly string[]; sharing?: boolean; liveRoots?: (botId: string, threadId: string) => readonly string[] | null; paused?: () => boolean } = {}) {
+  const service = fakePagesService({ quota: options.quota, ...(options.access ? { access: options.access } : {}) });
   const work = join(dir, "work"), data = join(dir, "data");
   mkdirSync(work, { recursive: true });
   const cards: Array<{ threadId: string; id: string; text: string; card: PublishedPageCard }> = [];
   let ids = 0;
   const pages = createPublishedPages({ dataDir: data, cloudHome: options.home ? FAKE_HOME : null, selfHosted: options.selfHosted, fetch: (input, init) => service.fetch(input, init),
-    ...(options.liveRoots ? { liveRoots: options.liveRoots } : {}), ...(options.paused ? { paused: options.paused } : {}),
+    ...(options.sharing !== undefined ? { sharing: options.sharing } : {}), ...(options.liveRoots ? { liveRoots: options.liveRoots } : {}), ...(options.paused ? { paused: options.paused } : {}),
     patch: (threadId, messageId, text, card) => { const shown = cards.find((each) => each.id === messageId && each.threadId === threadId); if (shown) Object.assign(shown, { text, card }); } });
   const post = (threadId: string) => (text: string, card: PublishedPageCard) => { const id = `m${++ids}`; cards.push({ threadId, id, text, card }); return id; };
   const publish = (input: { path: string; title?: string; pageId?: string; botId?: string; threadId?: string }) => pages.publisher.publish({
@@ -670,6 +670,64 @@ describe("sharing a chat page from its card", () => {
     expect(await broken.call("POST", "/api/threads/thread-1/messages/m7/app/publish", {})).toEqual({ status: 422, body: { error: "jsx: line 2: Unexpected token." } });
     expect(await call("GET", "/api/threads/thread-1/messages/m7/app/publish")).toBe(PASS);
     expect(await call("POST", "/api/threads/thread-1/messages/m7/app")).toBe(PASS);
+  });
+});
+
+describe("who can open a page at a Seira link", () => {
+  it("remembers the access the service names on each publish, so the list shows it, and goes back to a link anyone can open", async () => {
+    const f = setup({ access: ["invited", "team", "link"] });
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site" });
+    const [pageId] = [...f.service.pages.keys()];
+    const stored = () => new PublishedPagesStore(join(f.data, "published-pages.json")).get(pageId!);
+    expect(stored()?.access).toBeUndefined();
+    f.service.pages.get(pageId!)!.access = "invited";
+    expect((await f.publish({ path: "site" })).status).toBe(200);
+    expect(stored()?.access).toBe("invited");
+    f.service.pages.get(pageId!)!.access = "link";
+    await f.publish({ path: "site" });
+    expect(stored()?.access).toBeUndefined();
+  });
+
+  it("keeps a page private in the list when the answer to its update is lost", async () => {
+    const f = setup({ access: ["invited", "team", "link"] });
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site" });
+    const [pageId] = [...f.service.pages.keys()];
+    f.service.pages.get(pageId!)!.access = "invited";
+    await f.publish({ path: "site" });
+    const fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (init?.method === "PUT") throw new TypeError("response lost");
+      return response;
+    };
+    expect(await f.publish({ path: "site" })).toMatchObject({ status: 503, card: { pageId, uncertain: true } });
+    expect(new PublishedPagesStore(join(f.data, "published-pages.json")).get(pageId!)).toMatchObject({ uncertain: true, access: "invited" });
+  });
+
+  it("forgets an access it can't read in the saved file, so the list never shows one it doesn't know", () => {
+    const file = join(dir, "published-pages.json");
+    const record = { pageId: "abcdefghijklmnopqrstuvw", url: "https://abcdefghijklmnopqrstuvw.seira.page/", title: "T", botId: "b", source: "/s", cards: [], createdAt: 1, updatedAt: 1 };
+    writeFileSync(file, JSON.stringify({ version: 1, pages: [{ ...record, access: "everyone" }, { ...record, pageId: "bcdefghijklmnopqrstuvwx", access: "team" }] }));
+    const store = new PublishedPagesStore(file);
+    expect(store.list().map((one) => one.access)).toEqual([undefined, "team"]);
+  });
+
+  it("offers the account's share page for a Seira link only once sharing is on, on the service the page went through", async () => {
+    for (const sharing of [false, true]) {
+      const f = setup({ sharing });
+      signIn();
+      writeSite(join(f.work, "site"));
+      await f.publish({ path: "site" });
+      const record = f.pages.store.list()[0]!;
+      expect(f.pages.shareUrl(record)).toBe(sharing ? `${new URL(FAKE_TOKEN_URL).origin}/e/share?page=${record.pageId}` : null);
+      expect(f.pages.shareUrl({ ...record, audience: "link" })).toBeNull();
+      applyIncludedPagesMessage({ type: "seira:included-pages", access: null });
+      expect(f.pages.shareUrl(record)).toBeNull();
+    }
   });
 });
 

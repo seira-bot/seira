@@ -534,9 +534,11 @@ const __APP_VERSION__: string;
       /** Install on my server: the page sends each secret once and keeps none; events carry none. */
       serverInstall?: {
         info(): Promise<{ agent: boolean }>;
+        /** The servers of the person's own that a new one can be set up for, as a clone. Absent on an older app. */
+        clonePlaces?(): Promise<{ id: string; name: string; origin: string }[]>;
         pickKey(): Promise<{ name: string } | null>;
         forgetHost(): Promise<boolean>;
-        start(request: { address: string; user: string; email: string; method: "password" | "key" | "agent"; password?: string; sudoPassword?: string; passphrase?: string }): Promise<boolean>;
+        start(request: { address: string; user: string; email: string; method: "password" | "key" | "agent"; password?: string; sudoPassword?: string; passphrase?: string; clone?: string }): Promise<boolean>;
         acceptHostKey(): Promise<boolean>;
         rejectHostKey(): Promise<boolean>;
         check(): Promise<boolean>;
@@ -597,7 +599,7 @@ const __APP_VERSION__: string;
 
 /** What the install flow tells the page (electron/vps-install.mjs): never a secret, never the pairing link. */
 export type ServerInstallEvent =
-  | { type: "phase"; phase: "connecting" | "rights" | "upload" | "checking" | "installing" | "creating" | "booting" }
+  | { type: "phase"; phase: "connecting" | "rights" | "upload" | "checking" | "installing" | "creating" | "booting" | "handover" | "removing" }
   | { type: "hostKey"; host: string; port: number; fingerprint: string }
   | { type: "check"; id: string; level: "ok" | "fix" | "note"; sentence: string }
   | { type: "checks"; result: "ok" | "fix"; items: { id: string; level: "ok" | "fix" | "note"; sentence: string }[] }
@@ -605,10 +607,11 @@ export type ServerInstallEvent =
   | { type: "askCode"; email: string; again?: true }
   | { type: "link"; state: "lost" | "back" }
   | { type: "askPrompt"; instructions: string; prompts: { text: string; echo: boolean }[] }
-  | { type: "connected" }
+  /** `address`: the new server of a clone, which this app doesn't open. */
+  | { type: "connected"; address?: string }
   | { type: "cancelled" }
   | { type: "created"; server: string }
-  | { type: "failed"; reason: string; step: string | null; sentence: string | null; source?: "saved" | "system" | "both"; server?: string };
+  | { type: "failed"; reason: string; step: string | null; sentence: string | null; source?: "saved" | "system" | "both"; server?: string; address?: string; left?: boolean };
 
 export type ServerClaimStart =
   | { ok: true; command: string; expiresAt: number }

@@ -1,4 +1,4 @@
-import type { ChatStore, StoreResult } from "./chat-store.ts";
+import type { ChatStore, StoreOutcome } from "./chat-store.ts";
 import type { WhatsAppDriver, WhatsAppDriverEvent, WhatsAppEventToken } from "./driver.ts";
 import { importHistory, yieldToEventLoop } from "./history-import.ts";
 
@@ -16,8 +16,9 @@ export type ChatStoreEventsOptions = {
 };
 
 /**
- * Connects the engine to the chat store. A message goes into the store first, in one transaction, and
- * only then does the server answer `stored`, so the engine confirms it to WhatsApp after it is safe.
+ * Connects the engine to the chat store. A message, a reaction or a poll vote goes into the store
+ * first, in one transaction, and only then does the server answer `stored`, so the engine confirms it to WhatsApp
+ * after it is safe.
  * If the store fails, the answer is `failed` and the engine keeps the message unconfirmed.
  *
  * A call becomes a message without text in the chat that rang. The offer and the missed call have one id, so they
@@ -48,10 +49,10 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
     log(result === "busy" ? "the engine pipe stayed full: an event stays unconfirmed" : `an answer was ${result}: an event stays unconfirmed`);
   }
 
-  function storeEvent(event: Extract<WhatsAppDriverEvent, { type: "msg" | "newsletter" | "call" }>): StoreResult {
+  function storeEvent(event: Extract<WhatsAppDriverEvent, { type: "msg" | "newsletter" | "call" | "reaction" | "poll_vote" }>): StoreOutcome {
     switch (event.type) {
       case "msg":
-        return store.store(event.number, event.message, event.source);
+        return store.store(event.number, event.message, event.source).outcome;
       case "newsletter":
         return store.storeNewsletter(event.number, {
           chat: event.chat,
@@ -59,10 +60,14 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
           weAdmin: event.role === undefined ? undefined : event.role === "owner" || event.role === "admin",
           post: event.post,
           reactions: event.reactions,
-        });
+        }).outcome;
       case "call":
         // WhatsApp does not always say who called in a group, so the chat stands for the caller.
-        return store.store(event.number, { chat: event.chat, id: event.id, sender: event.chat, from_me: false, at: event.at, kind: "call" }, "live");
+        return store.store(event.number, { chat: event.chat, id: event.id, sender: event.chat, from_me: false, at: event.at, kind: "call" }, "live").outcome;
+      case "reaction":
+        return store.storeReaction(event.number, event);
+      case "poll_vote":
+        return store.storeVote(event.number, event);
     }
   }
 
@@ -112,10 +117,10 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
       enqueueHistory(event);
       return;
     }
-    if (event.type !== "msg" && event.type !== "newsletter" && event.type !== "call") return;
-    let outcome: "stored" | "duplicate" | "discarded" | "failed";
+    if (event.type !== "msg" && event.type !== "newsletter" && event.type !== "call" && event.type !== "reaction" && event.type !== "poll_vote") return;
+    let outcome: StoreOutcome | "failed";
     try {
-      outcome = storeEvent(event).outcome;
+      outcome = storeEvent(event);
     } catch {
       outcome = "failed";
     }

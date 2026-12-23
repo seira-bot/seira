@@ -31,6 +31,8 @@ export interface PublishedAppsDeps {
   pages(): readonly PublishedPageRecord[];
   /** Whether a page opens at its link now; absent, every page does. */
   pageOnline?(page: PublishedPageRecord): boolean;
+  /** The page in the person's Seira account where they choose who can open a Seira link; null or absent, none. */
+  pageShareUrl?(page: PublishedPageRecord): string | null;
   unpublishPage(pageId: string): Promise<{ status: number; text: string; reason?: string }>;
   /** Security: the Netlify token this person's own action may use for this bot's app from this conversation, or null.
    * Never another person's. */
@@ -131,11 +133,17 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     return null;
   }
 
+  const shareOf = (page: PublishedPageRecord) => {
+    const shareUrl = page.audience ? null : deps.pageShareUrl?.(page);
+    return shareUrl ? { shareUrl } : {};
+  };
+
   function pageEntries(): Entry[] {
     const names = new Map(deps.bots().map((bot) => [bot.id, bot.name]));
     return deps.pages().map((page) => ({
       app: { id: `page-${page.pageId}`, source: "page" as const, title: page.title || page.pageId, url: page.url, bot: { id: page.botId, name: names.get(page.botId) ?? "" },
-        publishedAt: page.updatedAt, access: page.audience ?? "link", ...(deps.pageOnline?.(page) === false ? { status: "not_live" as const } : {}) },
+        publishedAt: page.updatedAt, access: page.audience ?? page.access ?? "link", ...(deps.pageOnline?.(page) === false ? { status: "not_live" as const } : {}),
+        ...shareOf(page) },
       threads: () => page.cards.map((card) => card.threadId).reverse(),
       needsThread: true,
       remove: async () => {
@@ -224,7 +232,10 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
       } else {
         threadId = entry.home ?? (entry.needsThread ? entry.threads()[0] : undefined);
       }
-      out.push({ entry, app: { ...entry.app, ...(threadId ? { threadId } : {}), canDelete: mayDelete(visible, auth, botId, threadId) } });
+      const canDelete = mayDelete(visible, auth, botId, threadId);
+      // Choosing who can open a Seira link is the owner's, like taking it down.
+      const { shareUrl, ...app } = entry.app;
+      out.push({ entry, app: { ...app, ...(threadId ? { threadId } : {}), ...(shareUrl && canDelete ? { shareUrl } : {}), canDelete } });
     }
     return out.sort((a, b) => b.app.publishedAt - a.app.publishedAt).slice(0, MAX_LISTED);
   }

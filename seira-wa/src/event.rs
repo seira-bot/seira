@@ -79,6 +79,18 @@ pub enum Event<'a> {
         #[serde(flatten)]
         call: &'a Call,
     },
+    Reaction {
+        number: &'a str,
+        eid: &'a str,
+        #[serde(flatten)]
+        reaction: &'a Reaction,
+    },
+    PollVote {
+        number: &'a str,
+        eid: &'a str,
+        #[serde(flatten)]
+        vote: &'a PollVote,
+    },
     Outdated,
 }
 
@@ -285,6 +297,35 @@ pub struct Call {
 pub enum CallEvent {
     Offer,
     Missed,
+}
+
+/// What one person feels about a message now. It replaces the earlier reaction of that person.
+#[derive(Serialize)]
+pub struct Reaction {
+    pub chat: Jid,
+    pub message: MessageId,
+    pub sender: Jid,
+    /// The other address of that person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_alt: Option<Jid>,
+    /// `None` when the person took the reaction back.
+    pub emoji: Option<String>,
+    pub at: i64,
+}
+
+/// What one person chooses in a poll now. It replaces the earlier vote of that person.
+#[derive(Serialize)]
+pub struct PollVote {
+    pub chat: Jid,
+    pub poll: MessageId,
+    pub voter: Jid,
+    /// The other address of that person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voter_alt: Option<Jid>,
+    /// The SHA-256 of the name of each option, in order and without copies. Empty when the person took the
+    /// vote back.
+    pub options: Vec<String>,
+    pub at: i64,
 }
 
 impl From<BackendError> for ResultError {

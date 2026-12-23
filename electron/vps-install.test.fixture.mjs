@@ -140,7 +140,7 @@ export async function world(options = {}) {
         log.push({ kind: "exec", command: info.command });
         if (options.corruptUpload && command.startsWith("cat > ")) command = `${command}; echo tampered >> ${command.slice(6)}`;
         const stream = acceptExec();
-        const child = spawn("sh", ["-c", command], { cwd: box, env: { ...process.env, PATH: `${stub}:${process.env.PATH}`, BOX: box, HOME: box, FAKE_UID: options.uid ?? "0", FAKE_SUDO: options.sudo ?? "none", FAKE_SUDO_PASSWORD: options.sudoPassword ?? "" } });
+        const child = spawn("sh", ["-c", command], { cwd: box, env: { ...process.env, PATH: `${stub}:${process.env.PATH}`, BOX: box, HOME: box, SEIRA_INSTALL_DIR: `${box}/opt-seira`, FAKE_UID: options.uid ?? "0", FAKE_SUDO: options.sudo ?? "none", FAKE_SUDO_PASSWORD: options.sudoPassword ?? "" } });
         stream.pipe(child.stdin);
         child.stdin.on("error", () => {});
         child.stdout.pipe(stream, { end: false });

@@ -6,24 +6,30 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
+use tokio::time::sleep;
 use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, LazyHistorySync};
 use whatsapp_rust::wacore::history_sync::MAX_DECOMPRESSED;
+use whatsapp_rust::wacore::store::error::StoreError;
 use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::{
     Client, HistorySyncDurabilityHook, HistorySyncKey, HistorySyncMetadata, HookResult,
-    InboundDurabilityHook, Jid as ClientJid, async_trait,
+    InboundDurabilityHook, Jid as ClientJid, Server, async_trait,
 };
 
 use crate::ack::Unconfirmed;
 use crate::backend::Events;
 use crate::command::{Jid, OpaqueId};
-use crate::event::{Event, Message, Newsletter, Source, State};
-use crate::normalize::{self, Account, Arrived, History};
+use crate::event::{Event, Message, Newsletter, PollVote, Source, State};
+use crate::normalize::{self, Account, Arrived, History, SealedVote};
 use crate::session::Sessions;
+
+/// The client writes the secret of a poll a moment after the poll arrived.
+const SECRET_WAIT: Duration = Duration::from_secs(1);
 
 pub struct Feed {
     pub number: String,
@@ -96,11 +102,7 @@ impl Feed {
             ClientEvent::Messages(batch) => {
                 // The hook has the others.
                 for arrived in batch.iter().filter(|arrived| passes_the_hook(arrived)) {
-                    let _ = match normalize::message(arrived, &account) {
-                        Some(Arrived::Post(post)) => self.newsletter(&post).await,
-                        Some(Arrived::Message(message)) => self.message(client, message).await,
-                        None => Ok(()),
-                    };
+                    let _ = self.store(client, arrived, &account).await;
                 }
             }
             ClientEvent::UndecryptableMessage(notice) => {
@@ -140,6 +142,80 @@ impl Feed {
         self.deliver(eid, &event).await
     }
 
+    async fn store(
+        &self,
+        client: &Client,
+        arrived: &InboundMessage,
+        account: &Account,
+    ) -> HookResult {
+        match normalize::message(arrived, account) {
+            Some(Arrived::Message(message)) => self.message(client, message).await?,
+            Some(Arrived::Post(post)) => self.newsletter(&post).await?,
+            Some(Arrived::Reaction(mut reaction)) => {
+                if reaction.sender_alt.is_none() {
+                    reaction.sender_alt = other_address(client, &reaction.sender).await;
+                }
+                let eid = &next_eid();
+                let event = Event::Reaction {
+                    number: &self.number,
+                    eid,
+                    reaction: &reaction,
+                };
+                self.deliver(eid, &event).await?;
+            }
+            Some(Arrived::Vote(sealed)) => {
+                let chat = &arrived.info.source.chat;
+                // Without the secret of its poll nobody can ever read the vote.
+                let Some(mut vote) = self.open_vote(client, chat, &sealed).await? else {
+                    return Ok(());
+                };
+                if vote.voter_alt.is_none() {
+                    vote.voter_alt = other_address(client, &vote.voter).await;
+                }
+                let eid = &next_eid();
+                let event = Event::PollVote {
+                    number: &self.number,
+                    eid,
+                    vote: &vote,
+                };
+                self.deliver(eid, &event).await?;
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// `None` when the client does not know the poll, or its secret does not open the vote.
+    async fn open_vote(
+        &self,
+        client: &Client,
+        chat: &ClientJid,
+        sealed: &SealedVote,
+    ) -> Result<Option<PollVote>, StoreError> {
+        let poll = sealed.poll().as_str();
+        let mut creators = Vec::new();
+        for creator in sealed.creators() {
+            let alias = alias(client, creator).await;
+            creators.push((creator, alias));
+        }
+        for wait in [Duration::ZERO, SECRET_WAIT] {
+            sleep(wait).await;
+            for (creator, alias) in &creators {
+                for address in std::iter::once(*creator).chain(alias) {
+                    let secret = self
+                        .sessions
+                        .poll_secret(self.device_id, chat, address, poll);
+                    let secret = secret.await?;
+                    let vote = secret.and_then(|secret| sealed.open(&secret, alias.as_ref()));
+                    if vote.is_some() {
+                        return Ok(vote);
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     async fn message(&self, client: &Client, mut message: Message) -> Result<(), Unconfirmed> {
         if message.sender_alt.is_none() {
             message.sender_alt = other_address(client, &message.sender).await;
@@ -173,11 +249,7 @@ impl Feed {
     async fn store_messages(&self, client: &Client, batch: &[InboundMessage]) -> HookResult {
         let account = account(client).ok_or(Unconfirmed::Stopped)?;
         for arrived in batch {
-            match normalize::message(arrived, &account) {
-                Some(Arrived::Message(message)) => self.message(client, message).await?,
-                Some(Arrived::Post(post)) => self.newsletter(&post).await?,
-                None => {}
-            }
+            self.store(client, arrived, &account).await?;
         }
         Ok(())
     }
@@ -323,14 +395,17 @@ pub fn account(client: &Client) -> Option<Account> {
 
 /// The LID of a phone-number address, or the reverse, when the client has learned it.
 async fn other_address(client: &Client, person: &Jid) -> Option<Jid> {
-    let person: ClientJid = person.as_str().parse().ok()?;
-    let known = client.get_lid_pn_entry(&person).await.ok()??;
-    let other = if person.is_lid() {
-        format!("{}@s.whatsapp.net", known.phone_number)
+    let other = alias(client, &person.as_str().parse().ok()?).await?;
+    Jid::try_from(other.to_string()).ok()
+}
+
+async fn alias(client: &Client, person: &ClientJid) -> Option<ClientJid> {
+    let known = client.get_lid_pn_entry(person).await.ok()??;
+    Some(if person.is_lid() {
+        ClientJid::new(&*known.phone_number, Server::Pn)
     } else {
-        format!("{}@lid", known.lid)
-    };
-    Jid::try_from(other).ok()
+        ClientJid::new(&*known.lid, Server::Lid)
+    })
 }
 
 /// The server refuses an id that it has not answered yet, so each delivery gets a new one.

@@ -145,6 +145,18 @@ describe("the Estates page", () => {
     vi.unstubAllGlobals();
   });
 
+  it("says who can open a private Seira link and opens its share page outside the app, never previewing it in a frame", async () => {
+    const PRIVATE: PublishedApp = { ...PAGE, id: "page-private0000000000000000", title: "Board notes", access: "invited", shareUrl: "https://cloud.example/e/share?page=private0000000000000000" };
+    apps = [PRIVATE, { ...PAGE, access: "team" }];
+    await show();
+    expect(card(PRIVATE.id).querySelector("[data-app-access]")?.textContent).toBe("Only people you invite");
+    expect(card(PAGE.id).querySelector("[data-app-access]")?.textContent).toBe("Your team");
+    expect(card(PAGE.id).querySelector("[data-app-share]")).toBeNull();
+    expect(card(PRIVATE.id).querySelector("iframe")).toBeNull();
+    act(() => button(card(PRIVATE.id), "Share").click());
+    expect(fixture.opened).toEqual([PRIVATE.shareUrl]);
+  });
+
   it("opens the bot's conversation about the app from Ask, and the room for one published in a room", async () => {
     await show();
     act(() => button(card(SITE.id), "Ask Mira to change it").click());

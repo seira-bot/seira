@@ -27,8 +27,8 @@ export interface ChatMergePlan extends ChatMergeResult { threads: ThreadMerge[] 
 export type ChatStore = Pick<Store, "bots" | "groups" | "bot" | "group" | "messagesFor" | "activeLeaf" | "importTranscript" | "patchBot" | "patchGroup" | "createGroup">;
 
 const BOT_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "openedBy", "closedBy", "archivedAt", "pinned", "link", "linkAuto",
-  "lastReadMessageId", "pinnedMessageId", "routineRunId", "askedAt", "snoozedUntil", "outside"] as const;
-const GROUP_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "pinned", "pinnedMessageId", "turnTimeoutMinutes"] as const;
+  "lastReadMessageId", "pinnedMessageId", "routineRunId", "askedAt", "snoozedUntil", "outside", "tracked", "untrackedAt"] as const;
+const GROUP_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "pinned", "pinnedMessageId", "turnTimeoutMinutes", "tracked", "untrackedAt"] as const;
 export const ATTACHMENT_NAME = /^[A-Za-z0-9-]{1,80}\.[A-Za-z0-9]{1,10}$/;
 
 const ownerKey = (owner: Owner) => `${owner.kind}:${owner.id}`;
@@ -109,10 +109,17 @@ export function mergeThread(from: ThreadRows, to: ThreadRows, { keepSummaries = 
   return { added: added.map((row) => placed.has(row.id) ? { ...row, parentId: placed.get(row.id)! } : row), relinked, leaf: parent, synced };
 }
 
-function carriedTask(task: TaskRecord | GroupTaskRecord, owner: Owner, rows: readonly Message[], projects: ReadonlyArray<{ id: string }> | undefined): TaskRecord | GroupTaskRecord {
+/** The record's fields that travel; a mark of tracked work only in the form that this server stores. */
+function keptFields(task: TaskRecord | GroupTaskRecord, keys: readonly string[]): Record<string, unknown> {
   const source = task as unknown as Record<string, unknown>;
-  const kept = Object.fromEntries((owner.kind === "bot" ? BOT_TASK_KEYS : GROUP_TASK_KEYS)
-    .filter((key) => source[key] !== undefined).map((key) => [key, structuredClone(source[key])]));
+  const kept = Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, structuredClone(source[key])]));
+  if (kept.tracked !== true) delete kept.tracked;
+  if (!Number.isFinite(kept.untrackedAt)) delete kept.untrackedAt;
+  return kept;
+}
+
+function carriedTask(task: TaskRecord | GroupTaskRecord, owner: Owner, rows: readonly Message[], projects: ReadonlyArray<{ id: string }> | undefined): TaskRecord | GroupTaskRecord {
+  const kept = keptFields(task, owner.kind === "bot" ? BOT_TASK_KEYS : GROUP_TASK_KEYS);
   const order = newest(rows.filter(movesThreadToTop).map((row) => row.turnCompletedAt ?? row.at));
   const stamps = { updatedAt: Math.max(task.createdAt, newest(rows.map((row) => row.at))), ...(Number.isFinite(order) ? { lastThreadOrderAt: order } : {}) };
   if (owner.kind === "group") return { ...kept, ...stamps } as unknown as GroupTaskRecord;
@@ -347,8 +354,7 @@ function openRoom(store: ChatStore, conversation: SentConversation): GroupRecord
   const room = store.createGroup(info.name, members, false, typeof info.section === "string" ? info.section.slice(0, 60) || undefined : undefined,
     { bulletin: info.bulletin, defaultResponder: info.defaultResponder, completed: info.setupCompletedAt != null, id: conversation.room, threadId: conversation.threadId });
   const first = room.tasks?.find((task) => task.threadId === conversation.threadId);
-  if (first && conversation.task) Object.assign(first, Object.fromEntries(GROUP_TASK_KEYS.filter((key) => (conversation.task as GroupTaskRecord)[key] !== undefined)
-    .map((key) => [key, structuredClone((conversation.task as GroupTaskRecord)[key])])));
+  if (first && conversation.task) Object.assign(first, keptFields(conversation.task, GROUP_TASK_KEYS));
   store.patchGroup(room.id, info.audienceFloor ? { audienceFloor: info.audienceFloor } : {});
   return room;
 }

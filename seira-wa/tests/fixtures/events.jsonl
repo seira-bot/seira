@@ -13,6 +13,10 @@
 {"chat":"120363000000000002@newsletter","eid":"p3","number":"n1","post":{"at":1700000000000,"change":"delete","chat":"120363000000000002@newsletter","from_me":false,"id":"MSG1","kind":"unsupported","sender":"120363000000000002@newsletter"},"type":"newsletter"}
 {"at":1700000000000,"chat":"10000000002@s.whatsapp.net","eid":"c0","event":"offer","id":"CALL1","number":"n1","type":"call","video":true}
 {"at":1700000000000,"chat":"10000000002@s.whatsapp.net","eid":"c1","event":"missed","id":"CALL2","number":"n1","type":"call","video":false}
+{"at":1700000000000,"chat":"120363000000000001@g.us","eid":"a0","emoji":"❤️","message":"OLD1","number":"n1","sender":"10000000002@s.whatsapp.net","type":"reaction"}
+{"at":1700000000000,"chat":"120363000000000001@g.us","eid":"a1","emoji":null,"message":"OLD1","number":"n1","sender":"10000000002@s.whatsapp.net","type":"reaction"}
+{"at":1700000000250,"chat":"120363000000000001@g.us","eid":"v0","number":"n1","options":["1b9bc7b7376e6c5c0f1042dfdd42ac68017d8cee72988967d7c670d40c466c85","9d9157d11ad95e561b1a353e5e4dc9f679fabaf4ff347cd9172295b88d4403be"],"poll":"POLL1","type":"poll_vote","voter":"10000000002@s.whatsapp.net"}
+{"at":1700000000250,"chat":"120363000000000001@g.us","eid":"v1","number":"n1","options":[],"poll":"POLL1","type":"poll_vote","voter":"10000000002@s.whatsapp.net"}
 {"number":"n1","state":"connected","type":"status"}
 {"number":"n1","state":"logged_out","type":"status"}
 {"number":"n1","state":"paused","type":"status","until":1700000060000}
