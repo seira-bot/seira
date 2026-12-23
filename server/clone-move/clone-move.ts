@@ -212,12 +212,13 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         setSource({ operation, source: self(), target: other(target), state: "reserved", ...(address === undefined ? {} : { address }) });
         return { operation, source: self() };
       },
-      /** Ends a clone that never froze this server. A freeze ends only with `resume`. */
-      cancel(operation: string): void {
+      /** Ends a clone that never froze this server, and answers the signed word for the target that it may go. A freeze
+       * ends only with `resume`. */
+      cancel(operation: string): CloneMessage {
         const source = sourceOf(operation);
-        if (source.state === "cancelled") return;
-        if (source.state !== "reserved") throw refuse("over");
-        setSource({ ...placeOf(source), state: "cancelled" });
+        if (source.state === "reserved") setSource({ ...placeOf(source), state: "cancelled" });
+        else if (source.state !== "cancelled") throw refuse("over");
+        return signed("cancel", partiesOf(source), null);
       },
       /** Stops this server for the clone and answers the signed confirmation that lets the target start. It needs the
        * target's `staged` message: a target that never staged could not prove later that it stopped. `busy` and
@@ -299,6 +300,11 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         const target = targetOf(operation);
         if (target.state === "staged") setTarget({ ...partiesOf(target), state: "expired" });
         return target.state === "staged" || target.state === "expired";
+      },
+      /** Ends a staged clone on the source's signed word that it gave the clone up. */
+      cancel(operation: string, given: unknown): void {
+        if (!verifiedMessage("cancel", partiesOf(targetOf(operation)), given)) throw refuse("unproven");
+        this.expire(operation);
       },
       /** Stops this server for good on the source's signed request, and answers the proof once nothing runs. Deletes
        * nothing. A server that was itself cloned on refuses, because the newer copy may be the one that runs. */

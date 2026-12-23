@@ -3,23 +3,33 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
+import { createServerLifecycle } from "../server-lifecycle.ts";
 import type { HostRunner } from "../server-update.ts";
-import { cloneProblem, cloneSides, type CloneWiringDeps, occupied } from "./clone-wiring.ts";
+import { cloneProblem, cloneSides, type CloneWiringDeps, type UpdatesFrom } from "./clone-wiring.ts";
 
 let dataDir: string;
 beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), "clone-wiring-")); });
 afterEach(() => { rmSync(dataDir, { recursive: true, force: true }); });
 
 const runner = (more: Partial<HostRunner> = {}): HostRunner => ({ layout: "installer", dir: "/opt/seira", held: false, release: true, ops: true, ...more });
-const problem = (more: Partial<Parameters<typeof cloneProblem>[0]> = {}) => cloneProblem({ platform: "linux", runner: () => null, version: "1.2.3", dataDir, moved: () => false, ...more });
+const updates = (runner: HostRunner | null, more: Partial<UpdatesFrom> = {}): UpdatesFrom => ({ install: runner?.layout === "service" ? "npm" : "docker", runner, expected: false, ...(runner ? {} : { install: "git" as const }), ...more });
+const problem = (more: Partial<Parameters<typeof cloneProblem>[0]> = {}) => cloneProblem({ platform: "linux", updates: () => updates(null), version: "1.2.3", dataDir, moved: () => false, ...more });
 
 it("says early and plainly why a server can't take part", () => {
   expect(problem()).toBeNull();
   expect(problem({ platform: "win32" })).toContain("Windows");
   expect(problem({ moved: () => true })).toContain("moved to another place");
-  expect(problem({ runner: () => runner() })).toMatch(/helper.*too old.*cd \/opt\/seira/u);
-  expect(problem({ runner: () => runner({ layout: "service", unit: "seira" }) })).toContain("service-update-runner.sh --install");
-  expect(problem({ runner: () => runner({ clone: true }) })).toBeNull();
+  expect(problem({ updates: () => updates(runner()) })).toMatch(/helper.*too old.*cd \/opt\/seira/u);
+  expect(problem({ updates: () => updates(runner({ layout: "service", unit: "seira" })) })).toContain("service-update-runner.sh --install");
+  expect(problem({ updates: () => updates(runner({ clone: true })) })).toBeNull();
+});
+
+it("takes part only where it knows what a failed update puts back", () => {
+  const without = (install: UpdatesFrom["install"], expected = false) => problem({ updates: () => updates(null, { install, expected }) });
+  expect(without("docker")).toContain("sudo ./update-runner.sh --install");
+  expect(without("podman-service")).toContain("can't be cloned yet");
+  expect(without("npm", true)).toContain("service-update-runner.sh --install");
+  for (const install of ["npm", "git", "podman", "unknown"] as const) expect(without(install)).toBeNull();
 });
 
 it("names the run whose server isn't known, and none that has settled", () => {
@@ -32,27 +42,21 @@ it("names the run whose server isn't known, and none that has settled", () => {
   expect(problem()).toContain(`engine-runs/${"d".repeat(32)}`);
 });
 
-it("takes a server for empty only while nobody used it", () => {
-  const first = { id: "b", threadId: "t", defaultBot: {} };
-  const state = { bots: [first] as unknown[], groups: [] as unknown[], tasks: [1], messages: [{ role: "bot" }], automations: 0 };
-  const store = { get bots() { return state.bots; }, get groups() { return state.groups; }, tasks: () => state.tasks, messagesFor: () => state.messages } as unknown as CloneWiringDeps["store"];
-  const full = (change: Partial<typeof state> = {}) => {
-    const before = { ...state };
-    Object.assign(state, change);
-    try { return occupied({ dataDir, store, automations: () => state.automations }); } finally { Object.assign(state, before); }
-  };
-  mkdirSync(join(dataDir, "attachments"));
-  mkdirSync(join(dataDir, "usage"));
-  for (const file of ["bots.json", "usage/2026-12.jsonl", "sessions.json"]) writeFileSync(join(dataDir, file), "x");
-  expect(full()).toBe(false);
-  expect(full({ bots: [first, { id: "c" }] })).toBe(true);
-  expect(full({ bots: [{ ...first, defaultBot: undefined }] })).toBe(true);
-  expect(full({ groups: [{}] })).toBe(true);
-  expect(full({ tasks: [1, 2] })).toBe(true);
-  expect(full({ messages: [{ role: "user" }] })).toBe(true);
-  expect(full({ automations: 1 })).toBe(true);
-  writeFileSync(join(dataDir, "attachments", "photo.png"), "x");
-  expect(full()).toBe(true);
+it("runs while an ended clone holds the server, and not while an update hides behind that hold", async () => {
+  const state = { held: true, updating: false };
+  const lifecycle = createServerLifecycle({ moving: () => true, updating: () => state.updating });
+  const { target } = cloneSides({
+    selfHosted: true, platform: "linux", dataDir, version: "1.2.3", moved: () => false, updates: () => ({ install: "git", runner: null, expected: false }), lifecycle, restart: () => {},
+    move: { held: () => state.held, identity: () => ({ installation: "new", key: "k" }), target: { current: () => ({ state: "staged", operation: "o", source: { installation: "old", key: "k" }, expiresAt: Date.now() + 60_000 }), staged: () => "staged" } },
+    sessions: { spendCode: () => ({ ok: true, scopes: ["admin"] }) },
+  } as unknown as CloneWiringDeps);
+  const { grant } = target!.open("code", "x");
+  const stage = () => target!.stage(grant, "o", { installation: "old", key: "k" });
+  expect(await stage()).toBe("staged");
+  state.updating = true;
+  await expect(stage()).rejects.toThrow("updating");
+  Object.assign(state, { updating: false, held: false });
+  await expect(stage()).rejects.toThrow("being moved");
 });
 
 it("offers neither side where the server isn't the person's own", () => {

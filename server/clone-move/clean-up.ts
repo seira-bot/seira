@@ -1,23 +1,42 @@
 // What a clone brought to a server that never took over: it goes at the next start, before anything reads the data, and
 // only once the record says that the attempt ended. What stays is what no backup brings: who signs in here, this server's
 // own connections and identity, and the record itself.
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileDurably } from "../atomic.ts";
+import { undoInterruptedWorkspaceRestore } from "../workspace-backup.ts";
 import { excludedBackupRoot, restoredWorkspaceConfig, signInPeoplePath } from "../workspace-backup-policy.ts";
 import { CLONE_MOVE_FILE, readCloneRecord, writeCloneRecord } from "./record.ts";
 
-/** Copies of what the attempt brought, which no backup holds. */
-const COPIES = new Set([".backups", "doctor-backups", "tmp", ".tmp"]);
-const SPARE_CONFIG = /^config\.json\.(?:bak|unreadable)[.-]/u;
+const BACKUPS = ".backups";
+const DROPPED = ".backups-dropped";
+/** Copies of what the attempt brought, which no backup holds. A database left beside a copy keeps the last chats. */
+const COPIES = /^(?:\.backups|doctor-backups|\.?tmp|(?:messages|runtime|workflows|whiteboards)\.db-(?:wal|shm)|config\.json\.(?:bak|unreadable)[.-].*)$/u;
 /** This server's own, though a backup carries the old server's: a used setup code must never open this server again. */
 const OWN = new Set(["setup-code.json", "moved.json", "config.json", "sessions.json.open"]);
+/** Made by the disk that holds the data folder. */
+const OF_THE_DISK = "lost+found";
 
-const stays = (name: string) => OWN.has(name) || (!COPIES.has(name) && !SPARE_CONFIG.test(name) && (excludedBackupRoot(name) || signInPeoplePath(name)));
+const stays = (name: string) => OWN.has(name) || name === OF_THE_DISK || (!COPIES.test(name) && (excludedBackupRoot(name) || signInPeoplePath(name)));
 
 /** What of this server a clone would replace: the names at the top of its data folder. */
-export const replacedByClone = (dataDir: string): string[] => readdirSync(dataDir).filter((name) => !stays(name) && !COPIES.has(name));
+export const replacedByClone = (dataDir: string): string[] => readdirSync(dataDir).filter((name) => !stays(name));
+
+/** A restore put the old server's setup codes and move in place of this server's. The copy that the first restore kept
+ * holds this server's own. */
+function takeBackOwn(dataDir: string): void {
+  const copies = readdirSync(join(dataDir, BACKUPS)).filter((name) => name.startsWith("safety-") && existsSync(join(dataDir, BACKUPS, name, "manifest.json"))).map((name) => {
+    const { createdAt, originalEntries } = JSON.parse(readFileSync(join(dataDir, BACKUPS, name, "manifest.json"), "utf8")) as { createdAt: string; originalEntries: string[] };
+    return { data: join(dataDir, BACKUPS, name, "data"), createdAt, originalEntries };
+  });
+  const [first] = copies.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  if (!first) return;
+  for (const name of ["setup-code.json", "moved.json"]) {
+    if (existsSync(join(first.data, name))) renameSync(join(first.data, name), join(dataDir, name));
+    else if (!first.originalEntries.includes(name)) rmSync(join(dataDir, name), { force: true });
+  }
+}
 
 /** Ends a staged clone whose time is over and removes what an ended one brought. True when it removed something. A step
  * that fails leaves the record as it is: this server stays held, and the next start tries again. */
@@ -33,9 +52,16 @@ export function cleanUpEndedClone(dataDir: string, { now = Date.now(), log = con
       writeCloneRecord(path, record);
     }
     if (record.target?.state !== "expired" || record.target.cleaned) return false;
+    if (existsSync(join(dataDir, BACKUPS))) {
+      // Halfway through a restore this server's own settings lie in its safety copy.
+      undoInterruptedWorkspaceRestore(dataDir);
+      takeBackOwn(dataDir);
+      // In one step: a copy that outlived a later crash without the first one would be read as this server's own.
+      renameSync(join(dataDir, BACKUPS), join(dataDir, DROPPED));
+    }
     const config = join(dataDir, "config.json");
     if (existsSync(config)) writeFileDurably(config, JSON.stringify(restoredWorkspaceConfig({}, JSON.parse(readFileSync(config, "utf8"))), null, 2), { mode: 0o600 });
-    for (const name of readdirSync(dataDir)) if (!stays(name)) rmSync(join(dataDir, name), { recursive: true, force: true });
+    for (const name of replacedByClone(dataDir)) rmSync(join(dataDir, name), { recursive: true, force: true });
     writeCloneRecord(path, { ...record, target: { ...record.target, cleaned: true } });
     return true;
   } catch (error) {

@@ -193,4 +193,16 @@ describe("openSetupCode", () => {
     signInWith(registry, CODE);
     if (process.platform !== "win32") expect(statSync(join(dir, "setup-code.json")).mode & 0o777).toBe(0o600);
   });
+
+  it("isn't used up by another server's clone, which spends an ordinary code without a sign-in", () => {
+    const registry = registryAt();
+    open(registry, CODE);
+    const spend = (code: string) => registry.spendCode({ code, source: "10.0.0.9" });
+    expect(spend(CODE)).toBe("setup");
+    const { code } = registry.openPairing({ scopes: ["admin", "client"], label: "Clone" });
+    expect(spend(code)).toEqual({ ok: true, scopes: ["admin", "client"] });
+    expect(spend(code)).toMatchObject({ ok: false, status: 401 });
+    expect(registry.list()).toEqual([]);
+    expect(signInWith(registry, CODE).ok).toBe(true);
+  });
 });

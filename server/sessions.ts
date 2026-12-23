@@ -171,9 +171,8 @@ export interface PublicPairing {
 /** One saved label change: both labels are read in the same save, so a concurrent rename cannot sit between them. */
 export interface SessionRename { id: string; before: string; after: string }
 
-export type ExchangeResult =
-  | { ok: true; token: string; session: PublicSession }
-  | ({ ok: false; status: 400 | 401 | 403 | 429; code: PairingErrorCode } & UserError);
+export type Refused = { ok: false; status: 400 | 401 | 403 | 429; code: PairingErrorCode } & UserError;
+export type ExchangeResult = { ok: true; token: string; session: PublicSession } | Refused;
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 /** The English fallback's clock; a client words `until` in its own time zone. */
@@ -544,30 +543,15 @@ export class SessionRegistry {
   exchange(input: { code: string; label: string; source: string; fallbackLabel?: string; attemptId?: string; browser?: boolean; cookie?: boolean }): ExchangeResult {
     this.prune();
     const now = this.now();
-    const read = readPairingInput(input.code);
-    if (read.kind === "wrong" && read.problem !== "notACode") return { ok: false, status: 400, code: PAIRING_INPUT_PROBLEM_CODE[read.problem], ...userError(PAIRING_INPUT_PROBLEM_KEY[read.problem]) };
-    // A credential is hashed as presented: normalizePairingCode folds 0 to O and 1 to I, which would merge distinct secrets.
-    const presented = sha256(read.kind === "credential" ? read.credential : read.kind === "code" ? read.code : normalizePairingCode(input.code));
+    const presented = this.presented(input.code);
+    if (typeof presented !== "string") return presented;
     const browser = input.browser === true;
     const attemptId = typeof input.attemptId === "string" && /^[\w-]{8,64}$/.test(input.attemptId) ? input.attemptId : null;
     const replay = attemptId ? this.replays.find((r) => r.attemptId === attemptId && r.browser === browser && sameDigest(r.codeHash, presented)) : undefined;
     if (replay) return replay.result;
-    const unnamed = unnamedSource(input.source);
-    const lock = unnamed ? { locked: false, retryAfterMs: 0 } : this.lockState(this.codeFailures, input.source);
-    if (lock.locked) {
-      const until = now + lock.retryAfterMs;
-      return { ok: false, status: 429, code: "pairing_too_many", ...userError("serverError.pair.tooMany", { seconds: Math.ceil(lock.retryAfterMs / 1000), until, time: utcClock(until) }) };
-    }
-    const index = this.pairings.findIndex((p) => (p.browser === true) === browser &&
-      (sameDigest(p.credentialHash, presented) || (!p.browser && sameDigest(p.codeHash, presented))));
-    if (index < 0) {
-      if (unnamed) this.wrongFromUnnamed();
-      else this.recordFailure(this.codeFailures, PAIRING_LOCKOUT, input.source);
-      return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
-    }
-    const [pairing] = this.pairings.splice(index, 1);
-    this.codeFailures.delete(input.source);
-    if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    const taken = this.takeCode(presented, input.source, browser);
+    if (!taken.ok) return taken;
+    const { pairing } = taken;
     pairing.consumed?.();
     const token = `${sentWireName("sessionTokenPrefix")}${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;
@@ -593,6 +577,48 @@ export class SessionRegistry {
     const result: ExchangeResult = { ok: true, token, session: publicSession(record) };
     if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, result, expiresAt: now + EXCHANGE_REPLAY_MS });
     return result;
+  }
+
+  /** Uses up a pairing code without opening a session, and answers its scopes. A code that opens this server for its
+   * first admin stays good and answers "setup": without it that person has no way in. */
+  spendCode(input: { code: string; source: string }): { ok: true; scopes: readonly Scope[] } | Refused | "setup" {
+    this.prune();
+    const presented = this.presented(input.code);
+    if (typeof presented !== "string") return presented;
+    const taken = this.takeCode(presented, input.source, false);
+    if (!taken.ok) return taken;
+    if (!taken.pairing.consumed) return { ok: true, scopes: [...taken.pairing.scopes] };
+    this.pairings.push(taken.pairing);
+    return "setup";
+  }
+
+  /** The digest that a typed code or a pasted credential is looked up by. */
+  private presented(code: string): string | Refused {
+    const read = readPairingInput(code);
+    if (read.kind === "wrong" && read.problem !== "notACode") return { ok: false, status: 400, code: PAIRING_INPUT_PROBLEM_CODE[read.problem], ...userError(PAIRING_INPUT_PROBLEM_KEY[read.problem]) };
+    // A credential is hashed as presented: normalizePairingCode folds 0 to O and 1 to I, which would merge distinct secrets.
+    return sha256(read.kind === "credential" ? read.credential : read.kind === "code" ? read.code : normalizePairingCode(code));
+  }
+
+  private takeCode(presented: string, source: string, browser: boolean): { ok: true; pairing: PairingCode } | Refused {
+    const now = this.now();
+    const unnamed = unnamedSource(source);
+    const lock = unnamed ? { locked: false, retryAfterMs: 0 } : this.lockState(this.codeFailures, source);
+    if (lock.locked) {
+      const until = now + lock.retryAfterMs;
+      return { ok: false, status: 429, code: "pairing_too_many", ...userError("serverError.pair.tooMany", { seconds: Math.ceil(lock.retryAfterMs / 1000), until, time: utcClock(until) }) };
+    }
+    const index = this.pairings.findIndex((p) => (p.browser === true) === browser &&
+      (sameDigest(p.credentialHash, presented) || (!p.browser && sameDigest(p.codeHash, presented))));
+    if (index < 0) {
+      if (unnamed) this.wrongFromUnnamed();
+      else this.recordFailure(this.codeFailures, PAIRING_LOCKOUT, source);
+      return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
+    }
+    const [pairing] = this.pairings.splice(index, 1);
+    this.codeFailures.delete(source);
+    if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    return { ok: true, pairing };
   }
 
   /** The Admin vouched for a member just now: the sessions their own codes opened (their phones) live on another hour.

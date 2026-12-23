@@ -8,15 +8,16 @@ export const installationIdentity = z.strictObject({ installation: z.string().re
 export type InstallationIdentity = z.infer<typeof installationIdentity>;
 
 /** `staged`: the target says that it holds itself for this operation and runs nothing, so it can also answer an undo.
+ * `cancel`: the source says that it gave this operation up and never stops for it.
  * `frozen`: the source says that it stopped for this operation. `undo`: the source asks the target to stop for good.
  * `stopped`: the target proves that no work of this operation runs there or can ever start. */
-export type CloneMessageKind = "staged" | "frozen" | "undo" | "stopped";
-const SIGNER = { staged: "target", frozen: "source", undo: "source", stopped: "target" } as const satisfies Record<CloneMessageKind, "source" | "target">;
+export type CloneMessageKind = "staged" | "cancel" | "frozen" | "undo" | "stopped";
+const SIGNER = { staged: "target", cancel: "source", frozen: "source", undo: "source", stopped: "target" } as const satisfies Record<CloneMessageKind, "source" | "target">;
 
 export const cloneMessage = z.strictObject({
-  kind: z.enum(["staged", "frozen", "undo", "stopped"]),
+  kind: z.enum(["staged", "cancel", "frozen", "undo", "stopped"]),
   operation: operationId,
-  /** The one freeze that the message is about; null for `staged`, which comes before it. */
+  /** The one freeze that the message is about; null for `staged` and `cancel`, which come before it. */
   freeze: operationId.nullable(),
   signature: z.string().regex(/^[\w-]{86}$/u),
 });
@@ -69,7 +70,7 @@ export function signMessage(kind: CloneMessageKind, parties: CloneParties, freez
 export function verifiedMessage(kind: CloneMessageKind, parties: CloneParties, value: unknown): CloneMessage | null {
   const message = cloneMessage.safeParse(value);
   if (!message.success || message.data.kind !== kind || message.data.operation !== parties.operation) return null;
-  if ((message.data.freeze === null) !== (kind === "staged")) return null;
+  if ((message.data.freeze === null) !== (kind === "staged" || kind === "cancel")) return null;
   try {
     const signed = verify(null, signedBytes(kind, parties, message.data.freeze), publicKey(parties[SIGNER[kind]].key), Buffer.from(message.data.signature, "base64url"));
     return signed ? message.data : null;

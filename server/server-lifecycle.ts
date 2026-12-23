@@ -18,6 +18,8 @@ export interface ServerLifecycle {
   recoveryHold(): Promise<LifecycleHold | null>;
   /** What holds the server apart from its own restart: checked again at the moment a restart stops the server. */
   holdApartFromRestart(): Promise<LifecycleHold | null>;
+  /** What holds the server apart from a move, which a clone's own hold counts as and would hide. */
+  holdApartFromMove(): Promise<LifecycleHold | null>;
   /** Why no new bot turn may start now, or null. From the moment a restart or an update is accepted until its end is
    * proven, no new turn starts, so the work the person was told about is all the work it stops. */
   turnHold(): "restarting" | "updating" | "unknown" | null;
@@ -44,10 +46,10 @@ export function createServerLifecycle(sources: {
       return "unknown";
     }
   }
-  async function holdApartFromRestart(): Promise<LifecycleHold | null> {
+  async function holdApartFromRestart(apartFromMove = false): Promise<LifecycleHold | null> {
     try {
       if ((await recoveryHold()) !== null) return "unknown";
-      const moving = sources.moving();
+      const moving = !apartFromMove && sources.moving();
       if (moving !== false) return moving === true ? "moving" : "unknown";
       const updating = await sources.updating();
       if (updating !== false) return updating === true ? "updating" : "unknown";
@@ -58,7 +60,8 @@ export function createServerLifecycle(sources: {
   }
   return {
     hold: async () => (restarting ? "restarting" : holdApartFromRestart()),
-    holdApartFromRestart,
+    holdApartFromRestart: () => holdApartFromRestart(),
+    holdApartFromMove: async () => (restarting ? "restarting" : holdApartFromRestart(true)),
     recoveryHold,
     turnHold() {
       if (restarting) return "restarting";

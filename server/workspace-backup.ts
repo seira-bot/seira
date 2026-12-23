@@ -894,19 +894,28 @@ function finishRestore(dataDir: string, id: string, consumePending = true): Last
   return result;
 }
 
+/** Undoes a restore that a crash cut off, and answers its id. A restore that only waits for a start stays as it is. */
+export function undoInterruptedWorkspaceRestore(dataDir: string): string | null {
+  const root = backupRoot(dataDir);
+  const journalFile = join(root, "restore-journal.json");
+  if (!existsSync(journalFile)) return null;
+  const previous = readJournal(journalFile);
+  if (previous.phase !== "applying") return null;
+  rollback(dataDir, previous);
+  writeJson(journalFile, { ...previous, phase: "rolled-back" });
+  rmSync(join(root, "pending-restore.json"), { force: true });
+  return previous.id;
+}
+
 /** Call after the data-directory lease, before anything reads app state; the old tree stays under .backups/safety-ID. */
 export function applyPendingWorkspaceRestore(dataDir: string): WorkspaceRestoreResult {
   const root = backupRoot(dataDir);
   const journalFile = join(root, "restore-journal.json");
   const pendingFile = join(root, "pending-restore.json");
+  const undone = undoInterruptedWorkspaceRestore(dataDir);
+  if (undone) return { restored: false, rolledBack: true, id: undone, safetyCopyPath: join(root, `safety-${undone}`) };
   if (existsSync(journalFile)) {
     const previous = readJournal(journalFile);
-    if (previous.phase === "applying") {
-      rollback(dataDir, previous);
-      writeJson(journalFile, { ...previous, phase: "rolled-back" });
-      rmSync(pendingFile, { force: true });
-      return { restored: false, rolledBack: true, id: previous.id, safetyCopyPath: join(root, `safety-${previous.id}`) };
-    }
     if (previous.phase === "committed" && existsSync(pendingFile)) {
       const pending = privateJson(pendingFile);
       if (record(pending) && pending.id === previous.id) {

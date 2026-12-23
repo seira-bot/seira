@@ -3,13 +3,15 @@
 import { z } from "zod";
 
 import { PublicError } from "../public-error.ts";
-import { MoveInAddressError, moveInFetch, moveInSourceOrigin } from "../workspace-backup-move-in-address.ts";
+import { MoveInAddressError, type MoveInAddressRule, moveInFetch, moveInSourceOrigin } from "../workspace-backup-move-in-address.ts";
 import type { CloneMove } from "./clone-move.ts";
 import { cloneMessage, installationIdentity, verifiedMessage } from "./messages.ts";
 import type { SourceRecord } from "./record.ts";
 
 export const CLONE_TARGET_PATH = "/api/clone/target/";
 const ASK_MS = 20_000;
+/** The new server first lets its engines close, which takes up to a minute. */
+const STAGE_ASK_MS = 90_000;
 /** The new server stops its own work first, which takes up to two minutes. */
 const REVOKE_MS = 150_000;
 const RESUME_WAIT_MS = 5_000;
@@ -21,9 +23,20 @@ const TEXT = {
   notAsked: "This server knows no such clone.",
   gone: "The new server doesn't wait for this clone any more. Cancel it and start again.",
   odd: "The new server gave an answer that this server can't use. Update both servers, then try again.",
+  notSaved: "The new server couldn't save how far the clone is. Look for a full disk there, then try again.",
 } as const;
+/** An address that this server doesn't ask, in the clone's own words. */
+const ADDRESS_TEXT: Readonly<Record<MoveInAddressRule, string>> = {
+  unreadable: "That is not a server address. Enter it like https://new-server.example.com.",
+  "not-https": "The new server's address must use https.",
+  credentials: "That address holds a user name or a password. Enter the address without them.",
+  "not-public": "That address is not a public internet address. The new server needs one.",
+  "not-found": TEXT.unreachable,
+  "resolves-private": "The new server's name points to a private or local address. It needs a public one.",
+  redirect: "The new server sends its visitors to another address. Enter that address.",
+};
 
-type Answer = { got: "answer"; body: unknown } | { got: "refusal"; said: string } | { got: "nothing" };
+type Answer = { got: "answer"; body: unknown } | { got: "refusal"; said: string } | { got: "nothing"; said?: string };
 export interface CloneSourceView {
   operation: string;
   state: SourceRecord["state"];
@@ -62,7 +75,6 @@ const errorBody = z.object({ error: z.string().min(1) });
 const plain = (text: string) => text.replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, MAX_SAID);
 
 export function createCloneSource({ move, host, problem, whileIdle, fetch: ask = moveInFetch(), askMs = ASK_MS }: CloneSourceDeps) {
-  let grant: { operation: string; value: string } | null = null;
   let last: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
     const next = last.then(work, work);
@@ -75,19 +87,20 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
       const response = await ask(`${address}${CLONE_TARGET_PATH}${step}`, {
         method: "POST", headers: { "content-type": "application/json", "accept-encoding": "identity" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms),
       });
+      if (response.status === 507) return { got: "nothing", said: TEXT.notSaved };
       const read: unknown = JSON.parse(await textOf(response));
       if (response.status === 200) return { got: "answer", body: read };
       const said = errorBody.safeParse(read);
       // A proxy in front of a server that is down answers for it.
       return response.status < 500 && said.success ? { got: "refusal", said: plain(said.data.error) } : { got: "nothing" };
     } catch (error) {
-      return error instanceof MoveInAddressError && error.rule !== "not-found" ? { got: "refusal", said: error.message } : { got: "nothing" };
+      return error instanceof MoveInAddressError && error.rule !== "not-found" ? { got: "nothing", said: ADDRESS_TEXT[error.rule] } : { got: "nothing" };
     }
   }
+  const why = (answer: Answer) => answer.got === "nothing" ? answer.said ?? TEXT.unreachable : answer.got === "refusal" ? `The new server refused: ${answer.said}` : undefined;
   /** The answer in its one right shape; every other one is a sentence for the person. */
   function wanted<T>(answer: Answer, shape: z.ZodType<T>): T {
-    if (answer.got === "nothing") throw new PublicError(TEXT.unreachable, 502);
-    if (answer.got === "refusal") throw new PublicError(`The new server refused: ${answer.said}`, 409);
+    if (answer.got !== "answer") throw new PublicError(why(answer)!, answer.got === "nothing" ? 502 : 409);
     const read = shape.safeParse(answer.body);
     if (!read.success) throw new PublicError(TEXT.odd, 502);
     return read.data;
@@ -106,12 +119,12 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     const open = source.state === "reserved" || source.state === "frozen";
     const answer = !open || !source.address ? null : await call(source.address, "status", { operation: source.operation });
     const target = answer && (answer.got === "answer" ? targetStatus.safeParse(answer.body).data?.state ?? "unreachable" : answer.got === "refusal" ? "unknown" : "unreachable");
-    const why = said?.got === "nothing" ? TEXT.unreachable : said?.got === "refusal" ? `The new server refused: ${said.said}` : undefined;
+    const wrong = said && why(said);
     // Read again: the call above took its time.
     const now = move.source.current() ?? source;
     return {
       operation: now.operation, state: now.state, address: now.address ?? null, target,
-      ...(why ? { problem: why } : {}),
+      ...(wrong ? { problem: wrong } : {}),
       waitsFor: now.state === "reserved" ? host.waitsFor() : [],
     };
   }
@@ -120,7 +133,7 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     const said = problem();
     if (said) throw new PublicError(said, 409);
     const place = moveInSourceOrigin(typed);
-    if (!("origin" in place)) throw new PublicError(place.text, 400);
+    if (!("origin" in place)) throw new PublicError(ADDRESS_TEXT[place.rule], 400);
     const address = place.origin;
     const before = move.source.current();
     if (before && !["reserved", "cancelled", "resumed"].includes(before.state)) throw new PublicError("This server is being cloned already. Undo that first.", 409);
@@ -129,9 +142,8 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     // The same clone goes on after a lost answer or a restart. Another one needs this one cancelled first.
     const same = before?.state === "reserved" && before.address === address && before.target.installation === identity.installation && before.target.key === identity.key;
     const operation = same ? before.operation : move.source.reserve(identity, address).operation;
-    grant = { operation, value };
     const { source, target } = move.source.current()!;
-    const answer = await call(address, "stage", { grant: value, operation, source });
+    const answer = await call(address, "stage", { grant: value, operation, source }, Math.max(askMs, STAGE_ASK_MS));
     // It said no, so it holds nothing for this clone.
     if (answer.got === "refusal" && !same) move.source.cancel(operation);
     const { staged } = wanted(answer, z.object({ staged: cloneMessage }));
@@ -160,12 +172,10 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
 
   const undo = (operation: string) => inTurn(async () => {
     const source = known(operation);
-    if (source.state === "reserved") {
-      move.source.cancel(operation);
-      // The new server ends it by itself in the end, so nothing waits for this answer.
-      if (grant?.operation === operation) await call(source.address, "release", { grant: grant.value, operation });
-      grant = null;
-      return (await view())!;
+    if (source.state === "reserved" || source.state === "cancelled") {
+      // This server is free from here, whatever the new one answers: that one waits until it hears this, or half a day.
+      const answer = await call(source.address, "cancel", { operation, cancel: move.source.cancel(operation) });
+      return (await view(answer.got === "nothing" ? answer : undefined))!;
     }
     if (source.state === "frozen") {
       const answer = await call(source.address, "revoke", { operation, request: move.source.undo(operation) }, Math.max(askMs, REVOKE_MS));

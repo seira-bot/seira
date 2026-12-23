@@ -40,7 +40,7 @@ async function bodyOf<T>(req: IncomingMessage, shape: z.ZodType<T>): Promise<T> 
 const grant = z.string().max(200), message = z.unknown();
 const openBody = z.object({ code: z.string().min(1).max(200) });
 const stageBody = z.object({ grant, operation: operationId, source: installationIdentity });
-const releaseBody = z.object({ grant, operation: operationId });
+const cancelBody = z.object({ operation: operationId, cancel: message });
 const commitBody = z.object({ operation: operationId, confirmation: message });
 const revokeBody = z.object({ operation: operationId, request: message });
 const operationBody = z.object({ operation: operationId });
@@ -57,7 +57,7 @@ export function createCloneTargetRoutes(target: CloneTarget | null) {
       switch (step) {
         case "open": return target.open((await bodyOf(req, openBody)).code, requestSource(req));
         case "stage": { const body = await bodyOf(req, stageBody); return { staged: await target.stage(body.grant, body.operation, body.source) }; }
-        case "release": { const body = await bodyOf(req, releaseBody); target.release(body.grant, body.operation); return target.status(body.operation); }
+        case "cancel": { const body = await bodyOf(req, cancelBody); return target.cancel(body.operation, body.cancel); }
         case "commit": { const body = await bodyOf(req, commitBody); target.commit(body.operation, body.confirmation); return target.status(body.operation); }
         case "revoke": { const body = await bodyOf(req, revokeBody); return { stopped: await target.revoke(body.operation, body.request) }; }
         case "status": return target.status((await bodyOf(req, operationBody)).operation);
@@ -71,6 +71,8 @@ export function createCloneTargetRoutes(target: CloneTarget | null) {
 export interface CloneRouteDeps {
   /** Null where the server is not a self-hosted one. */
   source: CloneSource | null;
+  /** When this passkey was added here, or null when it is gone. */
+  passkeyAddedAt(passkeyId: string): number | null;
   /** The session is live and has the admin scope now. */
   adminSession(sessionId: string): boolean;
   audit(auth: RequestAuth, req: IncomingMessage, row: Omit<AdminActionRow, "at" | "actor">): void;
@@ -79,14 +81,21 @@ export interface CloneRouteDeps {
 
 const reserveBody = z.object({ address: z.string().min(1).max(300), code: z.string().min(1).max(200) });
 
-export function createCloneRoutes({ source, adminSession, audit, now = Date.now }: CloneRouteDeps): RouteHandler {
-  /** Security: a script's token, a phone, a move's sign-in and a caller on this computer (a bot's shell is one) are none
-   * of them the owner at a browser. */
+/** How long a passkey has been here before it may stop this server: time for its owner to see one that isn't theirs. */
+export const SETTLED_PASSKEY_MS = 24 * 60 * 60_000;
+
+export function createCloneRoutes({ source, passkeyAddedAt, adminSession, audit, now = Date.now }: CloneRouteDeps): RouteHandler {
+  /** Security: a script's token, a phone, a move's sign-in and a caller on this computer are none of them the owner at a
+   * browser. A bot that this server trusts as its owner can still make itself a sign-in and reserve, which stops nothing. */
   const owner = (auth: RequestAuth): auth is Extract<RequestAuth, { kind: "session" }> =>
     signedInAdmin(auth) && !auth.session.moveOut && !auth.session.moveIn && !isPairedDeviceSession(auth.session) && adminSession(auth.session.id);
   /** Security: what stops this server, or starts it again, needs the person themselves. This server knows no password, and
-   * a bot can read a code sent by email. */
-  const fresh = (auth: Extract<RequestAuth, { kind: "session" }>) => auth.session.passkeyId !== undefined && now() - auth.session.createdAt < ADD_WINDOW_MS;
+   * whoever reads a code sent by email, as a bot can, may add a passkey with it: one added just now proves no more. */
+  const notThePerson = ({ session }: Extract<RequestAuth, { kind: "session" }>): string | null => {
+    if (session.passkeyId === undefined || now() - session.createdAt >= ADD_WINDOW_MS) return "Sign in with your passkey again, then do this within 15 minutes.";
+    const added = passkeyAddedAt(session.passkeyId);
+    return added !== null && now() - added >= SETTLED_PASSKEY_MS ? null : "Your passkey is new. For your safety, it can do this from 24 hours after you added it.";
+  };
 
   return async ({ req, res, path, method, auth }) => {
     const step = path === CLONE_PATH ? "" : path.startsWith(`${CLONE_PATH}/`) ? path.slice(CLONE_PATH.length + 1) : null;
@@ -94,7 +103,8 @@ export function createCloneRoutes({ source, adminSession, audit, now = Date.now 
     return answered(res, async () => {
       const check = () => {
         if (!owner(auth)) throw new PublicError("Only an admin who is signed in to this server in a browser can clone it.", 403);
-        if ((step === "confirm" || step === "undo") && !fresh(auth)) throw new PublicError("Sign in with your passkey again, then do this within 15 minutes.", 403);
+        const said = step === "confirm" || step === "undo" ? notThePerson(auth) : null;
+        if (said) throw new PublicError(said, 403);
       };
       check();
       if (step === "") return { clone: await source.view() };

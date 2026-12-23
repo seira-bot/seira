@@ -63,7 +63,7 @@ type Machine = Awaited<ReturnType<typeof machine>>;
 
 /** Signs the owner in on a stopped server: with the passkey just now and an hour ago, by email, and as what is none. */
 function signIns({ dataDir }: Machine) {
-  createPasskeyStore({ dataDir }).add(OWNER, { id: "key", publicKey: "x", alg: -7, rpId: "example.test", signCount: 0, backupEligible: false, backedUp: false, transports: [], name: "Key", userId: "owner", createdAt: Date.now(), lastUsedAt: null });
+  createPasskeyStore({ dataDir }).add(OWNER, { id: "key", publicKey: "x", alg: -7, rpId: "example.test", signCount: 0, backupEligible: false, backedUp: false, transports: [], name: "Key", userId: "owner", createdAt: Date.now() - 48 * 60 * MINUTE, lastUsedAt: null });
   const config = JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8"));
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ ...config, signIn: { admins: [OWNER], members: ["member@example.test"] } }));
   let clock = Date.now() - 60 * MINUTE;
@@ -213,5 +213,16 @@ it("refuses a server in use, and a clone that ran out of time leaves nothing and
   expect(await source.says("Still at work")).toBe(202);
   expect((await ask("undo", { operation })).body.clone.state).toBe("cancelled");
   await expect.poll(async () => (await reserve()).status, { timeout: hostTimeout(60_000), interval: 500 }).toBe(200);
-  expect(target.record().target.operation).not.toBe(operation);
+  const second = target.record().target.operation;
+  expect(second).not.toBe(operation);
+
+  // Cancelled while the new server can't hear it: asked again, it still ends there, without a new pairing code.
+  proxy.state.down = true;
+  expect((await ask("undo", { operation: second })).body.clone).toMatchObject({ state: "cancelled", problem: expect.stringContaining("didn't answer") });
+  expect(target.record().target).toMatchObject({ operation: second, state: "staged" });
+  proxy.state.down = false;
+  expect((await ask("undo", { operation: second })).body.clone.problem).toBeUndefined();
+  await expect.poll(() => target.child().exitCode, { timeout: hostTimeout(60_000) }).toBe(RESTART_EXIT_CODE);
+  await target.start();
+  expect(target.record().target).toMatchObject({ operation: second, state: "expired", cleaned: true });
 }, hostTimeout(300_000));

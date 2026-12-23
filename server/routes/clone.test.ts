@@ -5,10 +5,10 @@ import { expect, it, vi } from "vitest";
 import type { CloneSource } from "../clone-move/source.ts";
 import { ADD_WINDOW_MS } from "../passkey-enrollment.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { createCloneRoutes, createCloneTargetRoutes } from "./clone.ts";
+import { createCloneRoutes, createCloneTargetRoutes, SETTLED_PASSKEY_MS } from "./clone.ts";
 import { PASS, type RouteContext } from "./table.ts";
 
-const NOW = 10_000_000, operation = "0b0f0c0e-1111-4222-8333-444455556666";
+const NOW = 1_000_000_000, operation = "0b0f0c0e-1111-4222-8333-444455556666";
 type Session = Extract<RequestAuth, { kind: "session" }>["session"];
 const signedIn = (session: Partial<Session> = {}, scopes = ["admin", "client"]) => ({ kind: "session", via: "cookie", scopes, session: { id: "s", createdAt: NOW - 1, passkeyId: "key", ...session } }) as RequestAuth;
 
@@ -21,7 +21,7 @@ const request = (body: unknown) => Object.assign(Readable.from([JSON.stringify(b
 
 function routes(source: Partial<CloneSource> | null, live = () => true) {
   const audit = vi.fn();
-  const route = createCloneRoutes({ source: source as CloneSource, adminSession: live, audit, now: () => NOW });
+  const route = createCloneRoutes({ source: source as CloneSource, passkeyAddedAt: (id) => id === "key" ? NOW - SETTLED_PASSKEY_MS : id === "new" ? NOW - SETTLED_PASSKEY_MS + 1 : null, adminSession: live, audit, now: () => NOW });
   const send = async (step: string, auth: RequestAuth, body: unknown = { operation }) => {
     const { said, res } = response();
     const out = await route({ req: request(body), res, path: `/api/clone${step && `/${step}`}`, method: step ? "POST" : "GET", auth } as RouteContext);
@@ -35,13 +35,17 @@ it("confirms and undoes only for an admin who signed in with a passkey a moment 
   const { send, audit } = routes({ confirm, undo });
   const others: RequestAuth[] = [
     { kind: "loopback", scopes: ["admin", "client"] }, signedIn({}, ["client"]), signedIn({ token: true }), signedIn({ pairedDevice: true }), signedIn({ moveOut: "x" }), signedIn({ moveIn: "x" }),
-    signedIn({ passkeyId: undefined, email: "owner@example.test" }), signedIn({ createdAt: NOW - ADD_WINDOW_MS }),
+    signedIn({ passkeyId: undefined, email: "owner@example.test" }), signedIn({ createdAt: NOW - ADD_WINDOW_MS }), signedIn({ passkeyId: "new" }), signedIn({ passkeyId: "gone" }),
   ];
   for (const auth of others) for (const step of ["confirm", "undo"]) expect(await send(step, auth)).toMatchObject({ status: 403 });
   expect([confirm.mock.calls, undo.mock.calls, audit.mock.calls]).toEqual([[], [], []]);
   expect(await send("confirm", signedIn())).toMatchObject({ status: 200, body: { clone: { state: "frozen" } } });
   expect(await send("undo", signedIn())).toMatchObject({ status: 200, body: { clone: { state: "resumed" } } });
   expect(audit.mock.calls.map(([, , row]) => row.action)).toEqual(["clone.confirm", "clone.undo"]);
+});
+
+it("says plainly that a new passkey must wait", async () => {
+  expect(await routes({ confirm: vi.fn() }).send("confirm", signedIn({ passkeyId: "new" }))).toMatchObject({ status: 403, body: { error: expect.stringContaining("24 hours") } });
 });
 
 it("does nothing for a session that ends while its request arrives", async () => {
