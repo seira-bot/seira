@@ -13,7 +13,7 @@ vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => ({ available: true, h
 vi.mock("@/lib/updater", () => ({ useUpdaterState: () => null }));
 vi.mock("@/lib/place-look", () => ({ usePlaceLook: () => null }));
 vi.mock("@/state/store", () => ({
-  useStore: () => ({ state: { config: {}, notifications: [], notificationsOpen: false, activeView: fixture.activeView, webPanelId: fixture.webPanelId }, dispatch: fixture.dispatch }),
+  useStore: () => ({ state: { config: {}, activeView: fixture.activeView, webPanelId: fixture.webPanelId }, dispatch: fixture.dispatch }),
 }));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("./DesktopCapabilities")>(),

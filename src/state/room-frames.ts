@@ -3,7 +3,6 @@
 import { optimisticMessageId } from "./optimistic-send";
 import { mergeTaskStamps } from "./thread-stamps";
 import type { Action, AppState, Group, Message } from "./store";
-import { closeTrayUnlessShown } from "./thread-navigation";
 
 type GroupPatch = Partial<Group> & { id: string };
 
@@ -19,7 +18,7 @@ export function roomThreadToRead(room: Pick<Group, "threadId" | "tasks" | "unrea
 
 export function roomSwitchStarted(state: AppState, groupId: string, threadId: string): AppState {
   const next = state.selectedId === groupId && state.activeView === "chat"
-    ? { ...closeTrayUnlessShown(state, groupId, threadId), forkPanel: null } : state;
+    ? { ...state, forkPanel: null } : state;
   return { ...next, groups: next.groups.map((group) => group.id === groupId ? { ...group, switchingTo: threadId } : group) };
 }
 

@@ -39,6 +39,22 @@ by its own card kind and answered with the chat's own card for it.
 pnpm exec vitest run src/components/inbox/InboxReading.dom.test.ts src/components/inbox/InboxPanel.dom.test.ts src/components/inbox/InboxEverywhere.dom.test.ts
 ```
 
+## Every event
+
+**Show every event** in the Inbox options lists the notifications the server already keeps for this person
+(`GET /api/notifications`, last 500) under **For your info**. The panel merges them; the server's Inbox does not change.
+
+- `src/lib/notification-preferences.test.ts`: the choice is kept on the device, and a device that had the older
+  Notifications feed on starts with it on.
+- `src/components/inbox/inbox-events.test.ts`: an event the Inbox already lists, as a line, a question, a failure or a
+  settled line, is left out, against rows the real server code builds.
+- `src/components/inbox/InboxEveryEvent.dom.test.ts`: off shows the Inbox as before, on adds one row per event, the
+  Needs you number stays, the bot filter covers lines and events, and opening an event reads it.
+
+```sh
+pnpm exec vitest run src/lib/notification-preferences.test.ts src/components/inbox/inbox-events.test.ts src/components/inbox/InboxEveryEvent.dom.test.ts
+```
+
 ## The rail, in a real build
 
 `scripts/verify-place-inbox-rail.mjs` runs the packaged app, production main process and all, on a GitHub macOS runner

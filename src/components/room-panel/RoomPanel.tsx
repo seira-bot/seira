@@ -47,7 +47,7 @@ function RoomHero({ group, members }: { group: Group; members: Bot[] }) {
   );
 }
 
-export function RoomPanel({ group, overlay = false, advanced = false }: { group: Group; overlay?: boolean; advanced?: boolean }) {
+export function RoomPanel({ group, advanced = false }: { group: Group; advanced?: boolean }) {
   const { state } = useStore();
   const { dragProps } = useCaptionChrome();
   const [page, setPage] = useState<RoomPage | null>(null);
@@ -118,7 +118,7 @@ export function RoomPanel({ group, overlay = false, advanced = false }: { group:
         tabIndex={-1}
         data-room-panel
         onKeyDown={onKeyDown}
-        className={sidePanelCls(overlay, !advanced)}
+        className={sidePanelCls(false, !advanced)}
       >
         <div {...dragProps} className="flex h-[52px] shrink-0 items-center justify-end gap-1.5 px-3">
           {!advanced && <RoomMoreMenu group={group} />}

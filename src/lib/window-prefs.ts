@@ -9,7 +9,7 @@ import type { CompanionRoute } from "./companion-types";
 import { applyFont, readFont } from "./fonts";
 import { readFollowUpDefault, setFollowUpDefault } from "./follow-up";
 import { readAdvancedMode, setAdvancedMode } from "./interface-mode";
-import { finishedNotificationsEnabled, notificationFeedEnabled, notificationSoundsEnabled, setFinishedNotifications, setNotificationFeed, setNotificationSounds } from "./notification-preferences";
+import { finishedNotificationsEnabled, notificationSoundsEnabled, setFinishedNotifications, setNotificationSounds } from "./notification-preferences";
 import { requestNotificationPermission } from "./notify";
 import { choosePlaceColor } from "./place-look";
 import { setShowRunCard, showRunCard } from "./run-card-preferences";
@@ -83,7 +83,6 @@ const PREFS: { [I in WindowPrefId]: Pref<I> } = {
     // As the row does: turning it on asks the system for permission first.
     write: async (on) => { if (!on) return setFinishedNotifications(false); if ((await requestNotificationPermission()) === "granted") setFinishedNotifications(true); },
   },
-  "general.notificationFeed": { read: () => notificationFeedEnabled(), write: (on) => setNotificationFeed(on) },
   "general.analytics": { read: () => usageAnalyticsChoice(), write: (on) => setAnalyticsEnabled(on) },
   "general.openAtLogin": { read: async () => { const state = await ogb()?.openAtLogin?.state(); return state?.available ? state.on : undefined; }, write: (on) => ogb()?.openAtLogin?.set(on) },
   "general.talkShortcut": {

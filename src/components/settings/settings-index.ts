@@ -270,7 +270,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "language", page: "general", anchor: "language", labelKey: "settings.language.title", synonyms: ["language", "translate", "bahasa"] },
   { id: "send-key", page: "general", anchor: "send-key", labelKey: "settings.sendKey.title", synonyms: ["send key", "enter", "return", "shift+enter", "new line", "keyboard"] },
   { id: "talk", page: "general", anchor: "talk", labelKey: "settings.search.talk", when: (ctx) => desk(ctx) && ctx.here && ctx.talkShortcut === true, topFor: ["voice", "microphone", "mic", "dictation", "talk"] },
-  { id: "notifications", page: "general", anchor: "notifications", labelKey: "notifications.title", topFor: ["notifications", "notify", "alerts", "sounds"], synonyms: ["mute", "silent", "chime", "feed"] },
+  { id: "notifications", page: "general", anchor: "notifications", labelKey: "notifications.title", topFor: ["notifications", "notify", "alerts", "sounds"], synonyms: ["mute", "silent", "chime"] },
   { id: "startup", page: "general", anchor: "startup", labelKey: "settings.general.startup", when: desk, synonyms: ["open at login", "startup", "launch"] },
   { id: "analytics", page: "general", anchor: "privacy", labelKey: "settings.general.privacy", synonyms: ["analytics", "usage analytics", "privacy", "telemetry"] },
   { id: "advanced-mode", page: "appearance", anchor: "view", labelKey: "settings.interfaceMode.title", topFor: ["view", "simple", "advanced", "panel", "simple mode", "advanced mode", "panel mode", "tampilan"], synonyms: ["compare views", "more settings", "chat preview", "interface mode"] },

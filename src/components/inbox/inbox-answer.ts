@@ -79,10 +79,13 @@ export function snippetOf(row: InboxRow): string | null {
 
 /** The search box keeps a line whose sender, conversation, headline, words or choices hold every word typed. */
 export function matchesSearch(row: InboxRow, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return true;
-  const hay = [senderLabel(row), row.origin?.title ?? "", headlineOf(row), textOf(row), choicesLine(row) ?? ""].join(" ").toLowerCase();
-  return words.every((word) => hay.includes(word));
+  if (!query.trim()) return true;
+  return matchesWords([senderLabel(row), row.origin?.title, headlineOf(row), textOf(row), choicesLine(row)], query);
+}
+
+export function matchesWords(texts: ReadonlyArray<string | null | undefined>, query: string): boolean {
+  const hay = texts.filter(Boolean).join(" ").toLowerCase();
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => hay.includes(word));
 }
 
 /** Where the reading view goes once a line is answered: the next line down, else the one above, else back to the list. */

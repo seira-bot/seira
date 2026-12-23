@@ -700,7 +700,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "inbox",
     name: "Inbox",
     place: "Your inbox under People in the sidebar",
-    does: "Where a bot leaves news for the person, or a message for a teammate. Repeated updates group into one card. Its number counts only what needs the person. Done all news keeps questions. The Inbox options menu picks who sums it up.",
+    does: "Where a bot leaves news for the person, or a message for a teammate. Its number counts only what needs the person. Inbox options picks who sums it up; Show every event there adds the last 500 events, with a bot filter.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
     releaseNotes: ["inboxFirst", "inboxKeepsThreads"],
   },

@@ -21,10 +21,9 @@ export function panelViewsFor(owner: Bot | Group, macAppStore: boolean): PanelPa
 }
 
 /** Every slot open now, read from the flags today's side panels use, so a panel opened from anywhere lands in pane 4. */
-export function usePanelSlots(owner: Bot | Group | undefined, notificationsShown = false): PanelPaneSlot[] {
+export function usePanelSlots(owner: Bot | Group | undefined): PanelPaneSlot[] {
   const flags = useStoreSelector((state) => ({
     computer: state.computerOpen, settings: state.settingsOpen, inspector: state.inspectorOpen, activity: state.activityOpen,
-    notifications: state.notificationsOpen,
   }), sameFields);
   const room = useRoomPanel();
   const files = usePanelFilesOpen();
@@ -41,7 +40,6 @@ export function usePanelSlots(owner: Bot | Group | undefined, notificationsShown
     files: bot && files,
     preview,
     inbox,
-    notifications: notificationsShown && flags.notifications,
   });
 }
 
@@ -50,8 +48,7 @@ export function closePanelSlot(slot: PanelPaneSlot, dispatch: Dispatch): void {
   else if (slot === "files") { setPanelFilesOpen(false); closeAppPreview(); }
   else if (slot === "details") { dispatch({ type: "toggleSettings", open: false }); closeRoomPanel(); }
   else if (slot === "log") { dispatch({ type: "toggleInspector", open: false }); dispatch({ type: "toggleActivity", open: false }); }
-  else if (slot === "inbox") closeInbox();
-  else dispatch({ type: "toggleNotifications", open: false });
+  else closeInbox();
 }
 
 export function openPanelView(view: PanelPaneView, owner: Bot | Group, dispatch: Dispatch, opener: HTMLElement | null, open: readonly PanelPaneSlot[]): void {

@@ -237,7 +237,7 @@ describe("a click on a bot's message", () => {
     expect(lastThreadOf("scout")).toBe(scoutNow().threadId);
   });
 
-  it("lands from the bell on a thread another bot opened, over Settings, and the thread's row is revealed", async () => {
+  it("lands from an event on a thread another bot opened, over Settings, and the thread's row is revealed", async () => {
     await threadsShown(true);
     flushSync(() => dispatch({ type: "toggleAppSettings", open: true }));
     expect(state.appSettingsOpen).toBe(true);

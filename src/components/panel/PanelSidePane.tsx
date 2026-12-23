@@ -17,7 +17,6 @@ import { closePanelSlot, isRoom, useOneSlot, usePanelSlots } from "./use-panel-p
 const SLOT_LABEL: Record<PanelPaneSlot, LocaleKey> = {
   ...PANEL_VIEW_LABEL,
   inbox: "sidePane.view.inbox",
-  notifications: "sidePane.view.notifications",
 };
 
 /** Today's side panels, each drawn with the one look of pane 4: their own outer box fills the pane. */
@@ -31,10 +30,10 @@ const KEEPS_OVERLAY = "[role=menu], [role=menuitem], [aria-haspopup=menu], [aria
 
 /** Pane 4: Panel's one pane right of the chat, one view at a time. Docked from 1280 px, over the chat from 1024 px,
  * its own step below. Outside Panel the side panels render as they always have. */
-export function PanelSidePane({ enabled, owner, notificationsShown, children }: {
-  enabled: boolean; owner: Bot | Group | undefined; notificationsShown: boolean; children: ReactNode;
+export function PanelSidePane({ enabled, owner, children }: {
+  enabled: boolean; owner: Bot | Group | undefined; children: ReactNode;
 }) {
-  const slots = usePanelSlots(enabled ? owner : undefined, notificationsShown);
+  const slots = usePanelSlots(enabled ? owner : undefined);
   useOneSlot(slots, enabled);
   const slot = enabled ? slots[0] ?? null : null;
   useFocusBack(slot);
