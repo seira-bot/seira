@@ -12,8 +12,6 @@ pub mod network;
 #[cfg(feature = "client")]
 pub mod normalize;
 #[cfg(feature = "client")]
-pub mod network;
-#[cfg(feature = "client")]
 mod session;
 pub mod stdio;
 pub mod unavailable;
