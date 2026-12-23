@@ -2170,11 +2170,13 @@ describe("CI seira-wa job", () => {
         "",
       ].join("\n"),
     });
-    const pins = (file: string) => readFileSync(new URL(`../seira-wa/ci/${file}`, import.meta.url), "utf8").trimEnd().split(/\r?\n/);
-    const archives = pins("rust.sha256").map((line) => /^[0-9a-f]{64} {2}([a-z-]+)-(\d+\.\d+\.\d+)-x86_64-unknown-linux-gnu\.tar\.xz$/.exec(line));
+    const pins = (file: string) => readFileSync(new URL(`../seira-wa/ci/${file}`, import.meta.url), "utf8").replaceAll("\r\n", "\n").split("\n");
+    // The install loop leaves out a last line that has no line end.
+    for (const file of ["rust.sha256", "cargo-deny.sha256"]) expect(pins(file).pop(), file).toBe("");
+    const archives = pins("rust.sha256").slice(0, -1).map((line) => /^[0-9a-f]{64} {2}([a-z-]+)-(\d+\.\d+\.\d+)-x86_64-unknown-linux-gnu\.tar\.xz$/.exec(line));
     expect(archives.map((match) => match?.[1])).toEqual(["rustc", "rust-std", "cargo", "clippy", "rustfmt"]);
     expect(new Set(archives.map((match) => match?.[2])).size).toBe(1);
-    expect(pins("cargo-deny.sha256")).toEqual([expect.stringMatching(new RegExp(`^[0-9a-f]{64}  cargo-deny-${deny.env?.DENY_VERSION}-x86_64-unknown-linux-musl\\.tar\\.gz$`))]);
+    expect(pins("cargo-deny.sha256").slice(0, -1)).toEqual([expect.stringMatching(new RegExp(`^[0-9a-f]{64}  cargo-deny-${deny.env?.DENY_VERSION}-x86_64-unknown-linux-musl\\.tar\\.gz$`))]);
     expect(deny).toEqual({
       name: "Install cargo-deny",
       if: IN_SCOPE,
