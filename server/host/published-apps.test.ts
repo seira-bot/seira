@@ -310,6 +310,11 @@ describe("deleting a published app", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("says that a page at a Seira link must be taken down where it was published, on a server that can't", async () => {
+    const answer = await apps({ unpublishPage: async () => ({ status: 409, text: "", reason: "elsewhere" }) }).remove(visibleFor(OWNER, false), OWNER, `page-${PAGE_TEAM}`);
+    expect(answer).toMatchObject({ status: 409, body: { code: "elsewhere", error: expect.stringContaining("where it was published") } });
+  });
+
   it("says a page could not be deleted when the pages service refuses", async () => {
     const answer = await apps({ unpublishPage: async () => ({ status: 502, text: "The pages service did not answer." }) }).remove(visibleFor(OWNER, false), OWNER, `page-${PAGE_TEAM}`);
     expect(answer).toEqual({ status: 502, body: { error: "The app could not be deleted. Try again.", code: "failed" } });

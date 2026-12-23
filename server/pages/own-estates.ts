@@ -9,7 +9,7 @@
 //   for, so a server that moves from the tailnet to a public domain opens nothing by itself;
 // - an Estate that is taken down and one that never existed get the same answer.
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { open, rm } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join } from "node:path";
@@ -29,6 +29,7 @@ import type { PublishedPageRecord } from "./store.ts";
 
 const PREFIX = "/e/";
 export const MAX_OWN_ESTATES = 200;
+const OWN_ID = /^[0-9a-f]{40}$/, OWN_FILE = /^([0-9a-f]{40})\.estate$/;
 const MAX_INDEX_BYTES = 256 * 1024;
 
 export interface OwnEstatesAddress { origin: string; audience: OwnEstateAudience }
@@ -161,6 +162,21 @@ export function createOwnEstates(options: { dir: string; address: OwnEstatesAddr
     takes(pageId: string | undefined): boolean {
       const record = pageId ? records.get(pageId) : null;
       return record ? record.audience !== undefined : address !== null;
+    },
+    /** One that this server holds, or an id only it gives out: what it can take down. */
+    holds(pageId: string): boolean {
+      const record = records.get(pageId);
+      return record ? record.audience !== undefined : address !== null && OWN_ID.test(pageId);
+    },
+    /** Deletes the files no Estate's record names, left by a restore or a crash. Only when every record could be read. */
+    sweep(): void {
+      let names: string[];
+      try { names = readdirSync(options.dir); } catch { return; }
+      for (const name of names) {
+        const id = OWN_FILE.exec(name)?.[1];
+        if (!id || records.get(id)?.audience) continue;
+        try { rmSync(join(options.dir, name)); } catch (error) { console.error("estates: could not delete a leftover file", (error as NodeJS.ErrnoException).code ?? ""); }
+      }
     },
     /** Whether the Estate opens at its link now. */
     serves: (record: PublishedPageRecord): boolean => servable(record) && existsSync(fileOf(record.pageId)),

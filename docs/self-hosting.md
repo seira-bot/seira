@@ -458,9 +458,22 @@ the data in the HTML or in a plain script file.
 The address bar shows your server's address on every Estate, so don't type a
 password or a code into one.
 
-**Who can publish.** On a server where other people sign in, a bot publishes or
-takes down a page only in an admin's own conversation. The Share and Unpublish
-buttons are for admins too.
+**Who can publish.** On a server whose sign-in list names other people, a bot
+publishes or takes down a page only in a conversation of an admin, or of a user
+an admin trusts ([Always allow](#always-allow-a-trusted-user)). A conversation
+that another user opened or wrote in can do neither. Without a sign-in list,
+everyone you pair can publish through a bot, a chat-only device included. The
+Share and Unpublish buttons always need an admin.
+
+**Live pages.** A page asked to stay live is published again when its folder
+changes. On a server whose sign-in list names other people that is off: they can
+change files in a conversation they join, so an Estate changes only when someone
+who may publish asks. A page that was live stops updating once you add the first
+person, keeps its link, and stays that way after they leave.
+
+**A workspace you moved here.** A page at a Seira link stays listed, but this
+server can't update it or take it down: do that where it was published. Publish
+the same folder here and it gets a link of its own on this server.
 
 **Take one down.** Use Delete on the Estates page or Unpublish in the chat, or ask
 the bot. The link then answers exactly like one that never existed. A backup does

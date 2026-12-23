@@ -46,7 +46,7 @@ export interface DraftPage {
 }
 
 /** Why POST /api/published-apps/delete did not delete. `no_token` and `token_refused` come with `manageUrl`. */
-export type PublishedAppDeleteRefusal = "gone" | "forbidden" | "no_token" | "token_refused" | "failed";
+export type PublishedAppDeleteRefusal = "gone" | "forbidden" | "no_token" | "token_refused" | "elsewhere" | "failed";
 
 export interface PublishedAppDeleteFailure {
   error: string;

@@ -1,14 +1,15 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { PublishedPageCard } from "../../shared/published-page.ts";
+import { PAGE_MAX_BYTES, PAGE_MAX_FILES, type PublishedPageCard } from "../../shared/published-page.ts";
 import { createPagesInternalRoutes } from "../routes/published-pages.ts";
-import { MAX_OWN_ESTATES, ownEstatesAddress } from "./own-estates.ts";
+import { createOwnEstates, MAX_OWN_ESTATES, ownEstatesAddress } from "./own-estates.ts";
 import { createPublishedPages } from "./service.ts";
+import { PublishedPagesStore } from "./store.ts";
 
 const DOMAIN = "https://seira.example.test", TAILNET = "https://box.tail1234.ts.net";
 /** The peer a proxy on this machine names: Caddy, or `tailscale serve`. */
@@ -23,11 +24,11 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function setup(origin: string | null) {
+async function setup(origin: string | null, shared: () => boolean = () => false) {
   const work = join(dir, "work"), dataDir = join(dir, "data");
   mkdirSync(work, { recursive: true });
   const cards: Array<{ text: string; card: PublishedPageCard }> = [];
-  const pages = createPublishedPages({ dataDir, cloudHome: null, selfHosted: true, ownAddress: origin ? ownEstatesAddress({ SEIRA_OWN_ESTATES_URL: origin }) : null, patch: () => {},
+  const pages = createPublishedPages({ dataDir, cloudHome: null, selfHosted: true, ownAddress: origin ? ownEstatesAddress({ SEIRA_OWN_ESTATES_URL: origin }) : null, shared, patch: () => {},
     fetch: async () => { throw new Error("nothing may leave this server"); } });
   const server = createServer((req, res) => {
     if (!pages.serve(req, res, new URL(req.url!, "http://x").pathname)) { res.writeHead(200, { "content-type": "text/html" }); res.end("the app"); }
@@ -175,7 +176,7 @@ it("holds a bounded number of Estates, and leaves a page at a Seira link to the 
   const f = await setup(DOMAIN);
   const hosted = "h".repeat(26);
   f.pages.store.published({ pageId: hosted, url: `https://${hosted}.pages.example/`, title: "Old", botId: "bot-1", source: "/elsewhere", card: null });
-  expect((await f.pages.publisher.unpublish({ pageId: hosted })).status).toBe(503);
+  expect(await f.pages.publisher.unpublish({ pageId: hosted })).toMatchObject({ status: 409, text: expect.stringContaining("where it was published") });
   expect(f.pages.store.get(hosted)).not.toBeNull();
   for (let n = 0; n < MAX_OWN_ESTATES; n++) f.pages.store.published({ pageId: `held${String(n).padStart(20, "0")}`, url: "https://x.test/", title: "x", botId: "bot-1", source: `/s/${n}`, card: null, audience: "link" });
   expect(await f.publish(f.folder("site", { "index.html": "a" }))).toMatchObject({ status: 400, text: expect.stringContaining("Take one down first") });
@@ -200,4 +201,157 @@ it("lets no refused turn publish or take down, and reads no file for it", async 
   }
   expect(answers).toEqual([[403, { error: "Only an admin." }], [403, { error: "Only an admin." }]]);
   expect(f.pages.store.list()).toEqual([]);
+});
+
+it("is never live while other people sign in: a publish that asks for it still publishes, once, and says why", async () => {
+  const f = await setup(DOMAIN, () => true);
+  const site = f.folder("site", { "index.html": "first" });
+  const { id, status, text } = await f.publish(site, { live: true });
+  expect(status).toBe(200);
+  expect(text).toContain("It is not live, and does not update by itself: other people sign in to this server");
+  expect(text).not.toContain("published again by itself");
+  expect(f.pages.store.get(id)).not.toHaveProperty("live");
+  writeFileSync(join(site, "index.html"), "second");
+  expect(await f.pages.publisher.refreshLive(Date.now() + 120_000)).toBe(0);
+  expect((await f.get(`/e/${id}/`)).body).toBe("first");
+  expect((await f.publish(site)).text).not.toContain("live");
+});
+
+it("stops refreshing a live Estate as soon as other people can sign in, and for good", async () => {
+  let shared = false;
+  const f = await setup(DOMAIN, () => shared);
+  const site = f.folder("site", { "index.html": "first" });
+  const { id } = await f.publish(site, { live: true });
+  writeFileSync(join(site, "index.html"), "second");
+  expect(await f.pages.publisher.refreshLive(Date.now() + 120_000)).toBe(1);
+  writeFileSync(join(site, "index.html"), "a member wrote this");
+  shared = true;
+  expect(await f.pages.publisher.refreshLive(Date.now() + 240_000)).toBe(0);
+  shared = false;
+  expect(await f.pages.publisher.refreshLive(Date.now() + 360_000)).toBe(0);
+  expect((await f.get(`/e/${id}/`)).body).toBe("second");
+});
+
+it("sends nothing when the first person is added while a refresh reads the folder", async () => {
+  let asked = 0;
+  const f = await setup(DOMAIN, () => asked > 0 && asked++ > 1);
+  const site = f.folder("site", { "index.html": "first" });
+  const { id } = await f.publish(site, { live: true });
+  writeFileSync(join(site, "index.html"), "second");
+  asked = 1; // The refresh's first look says no, the one before it publishes says yes.
+  expect(await f.pages.publisher.refreshLive(Date.now() + 120_000)).toBe(0);
+  expect(asked).toBeGreaterThan(2);
+  expect((await f.get(`/e/${id}/`)).body).toBe("first");
+});
+
+it("gives a folder published at a Seira link before the move a new Estate, updates that one, and keeps the old page listed", async () => {
+  const f = await setup(DOMAIN);
+  const site = f.folder("site", { "index.html": "one" }), old = "h".repeat(26), oldUrl = `https://${old}.pages.example/`;
+  f.pages.store.published({ pageId: old, url: oldUrl, title: "Old", botId: "bot-1", source: site, card: null, live: true });
+  const first = await f.publish(site);
+  expect(first).toMatchObject({ status: 200, text: expect.stringContaining(oldUrl) });
+  expect(first.id).toMatch(/^[0-9a-f]{40}$/);
+  expect(f.pages.store.get(old)).toMatchObject({ url: oldUrl });
+  writeFileSync(join(site, "index.html"), "two");
+  // By its folder, and by the old page's id, as its old card's Share asks.
+  expect(await f.publish(site)).toMatchObject({ id: first.id, text: expect.stringContaining("Updated") });
+  expect(await f.publish(site, { pageId: old })).toMatchObject({ id: first.id });
+  expect((await f.get(`/e/${first.id}/`)).body).toBe("two");
+  expect(f.pages.store.list()).toHaveLength(2);
+  // A live page there makes no Estate by itself.
+  expect(await f.pages.publisher.refreshLive(Date.now() + 120_000)).toBe(0);
+  expect(f.pages.store.list()).toHaveLength(2);
+
+  const elsewhere = { status: 409, reason: "elsewhere", text: expect.stringContaining("where it was published") };
+  expect(await f.pages.publisher.unpublish({ pageId: old })).toMatchObject(elsewhere);
+  expect(await f.pages.publisher.unpublish({ pageId: "k".repeat(26) })).toMatchObject(elsewhere);
+  // The folder's own Estate goes first; what is left is the page this server can't reach.
+  const byFolder = { path: site, botId: "bot-1", roots: [f.work] };
+  expect((await f.pages.publisher.unpublish(byFolder)).status).toBe(200);
+  expect(f.pages.store.get(first.id)).toBeNull();
+  expect(await f.pages.publisher.unpublish(byFolder)).toMatchObject(elsewhere);
+  expect(f.pages.store.get(old)).not.toBeNull();
+});
+
+it("deletes leftover Estate files at start, only its own kind, and none when the list can't be read whole", async () => {
+  const f = await setup(DOMAIN), estates = join(f.dataDir, "estates"), list = join(f.dataDir, "published-pages.json");
+  const { id } = await f.publish(f.folder("site", { "index.html": "a" }));
+  const hosted = "c".repeat(40), orphan = `${"a".repeat(40)}.estate`, others = ["notes.txt", "short.estate", `${"b".repeat(40)}.estate.bak`, `x${"b".repeat(40)}.estate`];
+  f.pages.store.published({ pageId: hosted, url: "https://x.test/", title: "x", botId: "bot-1", source: "/s", card: null });
+  for (const name of [orphan, `${hosted}.estate`, ...others]) writeFileSync(join(estates, name), "x");
+  const all = readdirSync(estates).sort(), good = readFileSync(list, "utf8");
+  for (const bad of ["{", '{"version":2,"pages":[]}', '{"version":1}', good.replace(/"pageId":"[0-9a-f]{40}"/, '"pageId":7')]) {
+    writeFileSync(list, bad);
+    await setup(DOMAIN);
+    expect(readdirSync(estates).sort(), bad.slice(0, 30)).toEqual(all);
+  }
+  writeFileSync(list, good);
+  const again = await setup(DOMAIN);
+  expect(readdirSync(estates).sort()).toEqual([`${id}.estate`, ...others].sort());
+  expect((await again.get(`/e/${id}/`)).body).toBe("a");
+});
+
+describe("what the server's own store refuses", () => {
+  const file = (path: string, bytes = 1) => ({ path, data: Buffer.alloc(bytes) });
+  function open() {
+    const store = new PublishedPagesStore(join(dir, "published-pages.json")), estates = join(dir, "estates");
+    const { client } = createOwnEstates({ dir: estates, address: ownEstatesAddress({ SEIRA_OWN_ESTATES_URL: DOMAIN }), records: store });
+    const uploads: string[] = [];
+    const publish = (files: ReturnType<typeof file>[], more: { pageId?: string; access?: "invited" } = {}, call = {}) =>
+      client.publish({ title: "x", files, ...more, beforeUpload: (page) => { uploads.push(page.pageId); } }, call);
+    return { store, estates, client, uploads, publish };
+  }
+
+  it("too many files, too many bytes, too long names, and an audience it can't keep to", async () => {
+    const f = open();
+    const many = (count: number, name = "") => Array.from({ length: count }, (_, n) => file(`${name}${n}.html`));
+    expect(await f.publish(many(PAGE_MAX_FILES + 1))).toMatchObject({ ok: false, reason: "refused", message: expect.stringContaining(`at most ${PAGE_MAX_FILES} files`) });
+    expect(await f.publish([file("index.html", PAGE_MAX_BYTES), file("a.js")])).toMatchObject({ ok: false, reason: "refused", message: expect.stringContaining("bytes") });
+    expect(await f.publish(many(PAGE_MAX_FILES, "n".repeat(2_000)))).toMatchObject({ ok: false, reason: "refused", message: expect.stringContaining("names are too long") });
+    expect(await f.publish([file("index.html")], { access: "invited" })).toMatchObject({ ok: false, reason: "refused", message: expect.stringContaining("nothing was published") });
+    expect(f.uploads).toEqual([]);
+    expect(existsSync(f.estates)).toBe(false);
+    expect(await f.publish(many(PAGE_MAX_FILES))).toMatchObject({ ok: true });
+  });
+
+  it("an update of a page it doesn't hold: no record, or no file", async () => {
+    const f = open(), pageId = "a".repeat(40);
+    mkdirSync(f.estates);
+    writeFileSync(join(f.estates, `${pageId}.estate`), "x");
+    expect(await f.publish([file("index.html")], { pageId })).toMatchObject({ ok: false, reason: "gone" });
+    rmSync(join(f.estates, `${pageId}.estate`));
+    f.store.published({ pageId, url: `${DOMAIN}/e/${pageId}/`, title: "x", botId: "b", source: "/s", card: null, audience: "link" });
+    expect(await f.publish([file("index.html")], { pageId })).toMatchObject({ ok: false, reason: "gone" });
+    expect(f.uploads).toEqual([]);
+  });
+
+  it("a publish whose turn has ended or whose request is gone", async () => {
+    const f = open();
+    await expect(f.publish([file("index.html")], {}, { assertActive: () => { throw new Error("the turn ended"); } })).rejects.toThrow("the turn ended");
+    expect(await f.publish([file("index.html")], {}, { signal: AbortSignal.abort() })).toMatchObject({ ok: false, reason: "unavailable" });
+    expect(f.uploads).toEqual([]);
+  });
+
+  it("an id that is a path", async () => {
+    const f = open();
+    mkdirSync(f.estates);
+    writeFileSync(join(dir, "outside.estate"), "x");
+    expect(await f.client.unpublish("../outside")).toMatchObject({ ok: false, reason: "gone" });
+    expect(existsSync(join(dir, "outside.estate"))).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("anyone else on the computer: the file is the owner's alone", async () => {
+    const f = open();
+    const made = await f.publish([file("index.html")]);
+    expect(statSync(join(f.estates, `${(made as { pageId: string }).pageId}.estate`)).mode & 0o777).toBe(0o600);
+  });
+});
+
+it("says an Estate is online only while its record and its file are both there", async () => {
+  const f = await setup(DOMAIN);
+  const { id } = await f.publish(f.folder("site", { "index.html": "a" })), record = f.pages.store.get(id)!;
+  expect(f.pages.online(record)).toBe(true);
+  expect(f.pages.online({ ...record, audience: undefined })).toBe(true);
+  rmSync(join(f.dataDir, "estates", `${id}.estate`));
+  expect(f.pages.online(record)).toBe(false);
 });

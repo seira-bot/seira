@@ -1,20 +1,16 @@
 // A real server that serves its own Estates, in both modes: a bot publishes through the agents route, a visitor opens the
 // link as the proxy in front would pass it on, and a page's own requests get nothing from the API with the signed-in
 // person's cookie. No proxy or Tailscale runs here: the test sends the headers each of them adds.
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
-import { launchVerificationServer } from "../scripts/control-seira.ts";
+import { launchVerificationServer, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-seira.ts";
 import { SessionRegistry } from "./sessions.ts";
-import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
-import { freePortBlock } from "./testing/ports.ts";
-import { childEnv } from "./testing/seira-env.ts";
+import { waitForExit } from "./testing/cleanup.ts";
 
 const KEY = randomBytes(16).toString("hex");
 const MODES = [["on the person's own domain", "https://seira.example.test", "203.0.113.9", "link"], ["on the tailnet", "https://box.tail1234.ts.net", "100.64.0.9", "tailnet"]] as const;
@@ -71,41 +67,70 @@ describe.each(MODES)("Estates served by the server itself, %s", (_name, origin, 
   }, 90_000);
 });
 
-it("publishes and takes down for an admin's conversation only, when other people sign in to the server", async () => {
-  const home = mkdtempSync(join(tmpdir(), "seira-own-estates-e2e-")), data = join(home, ".seira");
-  mkdirSync(data);
-  writeFileSync(join(data, "config.json"), JSON.stringify({ signIn: { admins: ["admin@example.test"], members: ["member@example.test"] } }));
-  const registry = new SessionRegistry({ file: join(data, "sessions.json"), emailScopes: (email) => (email.startsWith("member") ? ["client"] : ["admin", "client"]) });
-  const tokens = Object.fromEntries((["admin", "member"] as const).map((who) => [who, registry.issue({ label: who, email: `${who}@example.test`, scopes: who === "member" ? ["client"] : ["admin", "client"] }).token])) as Record<"admin" | "member", string>;
-  registry.close();
-  const port = await freePortBlock([0, 1]);
-  const child = spawn(process.execPath, [fileURLToPath(new URL("./index.ts", import.meta.url))], { stdio: "ignore",
-    env: childEnv({ HOME: home, USERPROFILE: home, SEIRA_PORT: String(port), SEIRA_WEBHOOK_PORT: String(port + 1), SEIRA_TEST_INTERNAL_CAPABILITY_KEY: KEY, SEIRA_OWN_ESTATES_URL: "https://seira.example.test" }) });
-  const api = async (path: string, token: string | null, body?: unknown, headers: Record<string, string> = {}) => {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, { method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    return { status: response.status, body: await response.json() as any };
-  };
+it("on a server other people sign in to, keeps a member's turns, what they hand on and a live refresh away from an Estate", async () => {
+  const parentEnv = { ...process.env, SEIRA_TEST_INTERNAL_CAPABILITY_KEY: KEY, SEIRA_OWN_ESTATES_URL: "https://seira.example.test", FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: "hang" };
+  const fixture = await launchVerificationServer(parentEnv);
+  const { url, dataDir } = fixture.info;
+  let server: ChildProcess = fixture.child;
   try {
-    await vi.waitFor(async () => expect((await fetch(`http://127.0.0.1:${port}/api/health`)).ok).toBe(true), { timeout: 30_000, interval: 150 });
-    const { bot } = (await api("/api/bots", tokens.admin, { name: "Publisher" })).body;
-    const site = join(data, "workspaces", bot.id, "site");
-    mkdirSync(site, { recursive: true });
-    writeFileSync(join(site, "index.html"), "<h1>Hi</h1>");
-    const from = async (who: "admin" | "member") => {
-      const opened = await api(`/api/bots/${bot.id}/tasks`, tokens[who], { title: who });
-      const threadId = opened.body.task?.threadId ?? opened.body.threadId;
-      const { token } = (await api("/api/testing/internal-capability", null, { botId: bot.id, threadId }, { "x-seira-test-capability": KEY })).body;
-      return (name: string, body: unknown) => api(`/api/internal/pages/${name}`, token, body);
+    // The sign-in list and the sessions are read at start.
+    await waitForExit(server, { signal: "SIGTERM" });
+    const configPath = join(dataDir, "config.json"), signIn = { admins: ["admin@example.test"], members: ["member@example.test"] };
+    writeFileSync(configPath, JSON.stringify({ ...JSON.parse(readFileSync(configPath, "utf8")), signIn }));
+    const scopes = (email: string) => (email.startsWith("member") ? ["client" as const] : ["admin" as const, "client" as const]);
+    const registry = new SessionRegistry({ file: join(dataDir, "sessions.json"), emailScopes: scopes });
+    const [admin, member] = ["admin@example.test", "member@example.test"].map((email) => registry.issue({ label: email, email, scopes: scopes(email) }).token) as [string, string];
+    registry.close();
+    const env = verificationServerEnvironment(parentEnv, dataDir, Number(new URL(url).port));
+    server = spawn(process.execPath, verificationServerArgs(env), { env, stdio: "ignore" });
+    const api = async (path: string, token: string | null, body?: unknown, method = body === undefined ? "GET" : "POST", headers: Record<string, string> = {}) => {
+      const response = await fetch(`${url}${path}`, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: response.status, body: await response.json() as any };
     };
-    const member = await from("member"), admin = await from("admin");
-    expect((await member("publish", { path: "site", title: "Hi" })).status).toBe(403);
-    expect(await admin("publish", { path: "site", title: "Hi" })).toMatchObject({ status: 200 });
-    const id = (JSON.parse(readFileSync(join(data, "published-pages.json"), "utf8")) as { pages: Array<{ pageId: string }> }).pages[0]!.pageId;
-    expect((await member("unpublish", { page_id: id })).status).toBe(403);
-    expect((await api(`/api/published-pages/${id}/unpublish`, tokens.member, {})).status).toBe(403);
-    expect((await admin("unpublish", { page_id: id })).status).toBe(200);
+    await vi.waitFor(async () => expect((await fetch(`${url}/api/health`)).ok).toBe(true), { timeout: 30_000, interval: 150 });
+
+    const { bot } = (await api("/api/bots", admin, { name: "Publisher" })).body, helper = (await api("/api/bots", admin, { name: "Helper" })).body.bot;
+    for (const each of [bot, helper]) {
+      mkdirSync(join(dataDir, "workspaces", each.id, "site"), { recursive: true });
+      writeFileSync(join(dataDir, "workspaces", each.id, "site", "index.html"), "<h1>Hi</h1>");
+    }
+    const open = async (token: string) => (await api(`/api/bots/${bot.id}/tasks`, token, { title: "Chat" })).body.task.threadId as string;
+    const tools = async (threadId: string, botId = bot.id) => {
+      const { token } = (await api("/api/testing/internal-capability", null, { botId, threadId }, "POST", { "x-seira-test-capability": KEY })).body;
+      return (path: string, body: unknown) => api(`/api/internal/${path}`, token, body);
+    };
+    const publish = { path: "site", title: "Hi", live: true };
+
+    const published = await (await tools(await open(admin)))("pages/publish", publish);
+    expect(published).toMatchObject({ status: 200, body: { text: expect.stringContaining("It is not live") } });
+    const [record] = JSON.parse(readFileSync(join(dataDir, "published-pages.json"), "utf8")).pages as [{ pageId: string }];
+    expect(record).not.toHaveProperty("live");
+
+    // A turn the member started, still running.
+    const theirs = await open(member);
+    expect((await api(`/api/bots/${bot.id}/messages`, member, { text: "Publish the site", threadId: theirs })).status).toBeLessThan(300);
+    await vi.waitFor(() => expect(readFileSync(join(dataDir, "fake-claude-dump.json"), "utf8")).toContain("Publish the site"), { timeout: 30_000, interval: 100 });
+    const turn = await tools(theirs);
+    expect((await turn("pages/publish", publish)).status).toBe(403);
+    expect((await turn("pages/unpublish", { page_id: record.pageId })).status).toBe(403);
+    expect((await api(`/api/published-pages/${record.pageId}/unpublish`, member, {})).status).toBe(403);
+    expect((await api("/api/published-apps/delete", member, { id: `page-${record.pageId}` })).status).not.toBe(200);
+
+    // What it hands to another bot is the member's work there too.
+    const handed = await turn("coordinate-bots", { botIds: [helper.id], message: "Publish your site", reply: "none" });
+    expect(handed.status, JSON.stringify(handed.body)).toBeLessThan(300);
+    const thread = handed.body.receipts[0].threadId as string;
+    expect(thread, JSON.stringify(handed.body)).toEqual(expect.any(String));
+    expect((await (await tools(thread, helper.id))("pages/publish", publish)).status).toBe(403);
+
+    // Trusted while the turn runs: their next conversation may publish, this turn still may not.
+    expect((await api("/api/config", admin, { signIn: { ...signIn, trusted: signIn.members } }, "PUT")).status).toBe(200);
+    for (const call of [["publish", publish], ["unpublish", { page_id: record.pageId }]] as const) {
+      expect(await turn(`pages/${call[0]}`, call[1])).toMatchObject({ status: 403, body: { error: expect.stringContaining("only an admin, or a user an admin trusts") } });
+    }
+    expect((await (await tools(await open(member)))("pages/unpublish", { page_id: record.pageId })).status).toBe(200);
   } finally {
-    await waitForExit(child, { signal: "SIGTERM" });
-    await removeTempDir(home);
+    await waitForExit(server, { signal: "SIGTERM" });
+    await fixture.close();
   }
-}, 90_000);
+}, 120_000);

@@ -7864,6 +7864,7 @@
   "publishedApps.delete.forbidden": "Você não pode excluir este app.",
   "publishedApps.delete.noToken": "Não dá para excluir este app por aqui: não há um token da Netlify salvo para usar. Exclua-o na Netlify.",
   "publishedApps.delete.tokenRefused": "Não dá para excluir este app por aqui: a Netlify recusou o token salvo. Exclua-o na Netlify.",
+  "publishedApps.delete.elsewhere": "Este servidor não pode tirar do ar uma página em um link do Seira. Exclua-a onde ela foi publicada: no app Seira ou na Cloud de onde você migrou.",
   "publishedApps.preview.aria": "Pré-visualização de {name}",
   "publishedApps.preview.close": "Fechar pré-visualização",
   "publishedApps.preview.cantShow": "Não é possível mostrar este app aqui",

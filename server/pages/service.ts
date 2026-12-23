@@ -23,6 +23,8 @@ export function createPublishedPages(options: {
   selfHosted?: boolean;
   /** Where a self-hosted server serves its own Estates; null while that is off. */
   ownAddress?: OwnEstatesAddress | null;
+  /** Other people sign in to this server: an Estate it serves itself is then never live. */
+  shared?(): boolean;
   patch: (threadId: string, messageId: string, text: string, card: PublishedPageCard) => void;
   /** Live pages stop when their bot can no longer read the folder, and wait while the workspace is backed up or moved. */
   liveRoots?(botId: string, threadId: string): readonly string[] | null;
@@ -38,8 +40,8 @@ export function createPublishedPages(options: {
     selfHosted: options.selfHosted === true,
     ...(options.fetch ? { fetch: options.fetch } : {}) });
   const own = options.selfHosted ? createOwnEstates({ dir: join(options.dataDir, "estates"), address: options.ownAddress ?? null, records: store }) : undefined;
-  const clientOf = (pageId: string | undefined): PagesClient => (own?.takes(pageId) ? own.client : hosted);
-  const client: PagesClient = { publish: (input, call) => clientOf(input.pageId).publish(input, call), unpublish: (pageId, call) => clientOf(pageId).unpublish(pageId, call) };
+  if (store.whole) own?.sweep();
+  const client: PagesClient = { publish: (input, call) => (own?.takes(input.pageId) ? own.client : hosted).publish(input, call), unpublish: (pageId, call) => (own?.holds(pageId) ? own.client : hosted).unpublish(pageId, call) };
   const apps = options.apps;
   const pageRow = (threadId: string, messageId: string) => apps?.store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "app");
   // A page card keeps its own text, the page's: only the card's link changes.
@@ -47,7 +49,7 @@ export function createPublishedPages(options: {
     if (pageRow(threadId, messageId)) apps!.store.patchMessage(threadId, messageId, { publishedPage: card });
     else options.patch(threadId, messageId, text, card);
   };
-  const publisher = createPagePublisher({ client, store, ...(own ? { own } : {}), patch, liveRoots: options.liveRoots, paused: options.paused });
+  const publisher = createPagePublisher({ client, store, ...(own ? { own } : {}), shared: options.shared, patch, liveRoots: options.liveRoots, paused: options.paused });
   // Live pages whose folders changed are published again; each at most once a minute (the publisher's own limit).
   const liveTimer = setInterval(() => { void publisher.refreshLive(); }, LIVE_EVERY_MS);
   liveTimer.unref?.();

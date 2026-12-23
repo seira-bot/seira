@@ -44,8 +44,12 @@ pnpm exec vitest run server/pages/own-estates.test.ts server/own-estates.e2e.tes
 `seira serve --estates` sets `SEIRA_OWN_ESTATES_URL`. The tests send the headers that Caddy and `tailscale serve` add,
 so neither runs. They hold, on a domain and on the tailnet:
 
-- Every answer under `/e/`, a refusal included, carries a `sandbox` policy without `allow-same-origin`, and none allows
-  a cross-origin read or sets a cookie.
+- Every answer to an HTTP request under `/e/`, a refusal included, carries a `sandbox` policy without
+  `allow-same-origin`, and none allows a cross-origin read or sets a cookie. A WebSocket upgrade there never reaches this
+  route and gets a bare 404.
+- On a server whose sign-in list names other people, no Estate it serves is live, and only an admin's or a trusted user's
+  conversation publishes or takes one down.
+- After a move from a desktop or a Cloud, a page at a Seira link stays listed and the same folder gets a new Estate.
 - A request that a page makes gets 403 from the API, also when it carries the person's cookie.
 - A page that was taken down answers like an id that never existed: status, headers and body.
 - An Estate opens only at the address it was published for; a tailnet one answers no peer off the tailnet.

@@ -6,8 +6,9 @@ export interface PageUsage { pages: number; limit: number }
 export type PagesFailure = {
   ok: false;
   /** sign_in: no Seira account here, or its sign-in ended. limit: the plan's pages are used up. gone: the page to update
-   * or unpublish no longer exists (unpublished or taken down). refused: the page itself was refused (too big, a file type). */
-  reason: "sign_in" | "limit" | "rate_limited" | "gone" | "refused" | "unavailable";
+   * or unpublish no longer exists (unpublished or taken down). refused: the page itself was refused (too big, a file type).
+   * elsewhere: a page at a Seira link, on a server that has no way to take it down. */
+  reason: "sign_in" | "limit" | "rate_limited" | "gone" | "refused" | "unavailable" | "elsewhere";
   message: string;
   usage?: PageUsage;
   upgrade?: boolean;
@@ -41,6 +42,7 @@ const accessRefused = (access: EstateAccess | undefined) => access && access !==
 const ACCESS_UNCONFIRMED = "The page was uploaded, but who can open it couldn't be confirmed. Unpublish it to remove it.";
 /** A server with no desktop app to sign in through and no Cloud home (`seira serve`): no Settings sign-in can help. */
 export const SELF_HOSTED_MESSAGE = "This server publishes no pages yet. The person who runs it can turn that on: start it with `seira serve --tailscale --estates` or `seira serve --domain HOST --estates`.";
+const ELSEWHERE_MESSAGE = "This server can't take down a page at a Seira link, so the page may still open. Take it down where it was published: in the Seira app or the Cloud you moved from.";
 const TOKEN_TIMEOUT_MS = 15_000, UPLOAD_TIMEOUT_MS = 60_000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
@@ -79,6 +81,7 @@ export function createPagesClient(options: { access: () => PagesAccess | null; n
     const access = options.access();
     if (!access) {
       if (options.notOffered?.()) return fail("unavailable", NOT_TURNED_ON);
+      if (options.selfHosted && action === "delete") return fail("elsewhere", ELSEWHERE_MESSAGE);
       return options.selfHosted ? fail("unavailable", SELF_HOSTED_MESSAGE) : fail("sign_in", SIGN_IN_MESSAGE);
     }
     const body = JSON.stringify({ action, ...(pageId ? { pageId } : {}), ...(wanted ? { access: wanted } : {}) });

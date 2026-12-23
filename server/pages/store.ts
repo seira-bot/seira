@@ -31,20 +31,22 @@ const MAX_RECORDS = 5_000, MAX_CARDS = 50;
 export class PublishedPagesStore {
   private records: PublishedPageRecord[];
   private readonly file: string;
+  /** False when the file is there but some of it could not be read, so a page may be missing from the list. */
+  readonly whole: boolean;
 
   constructor(file: string) {
     this.file = file;
-    this.records = PublishedPagesStore.read(file);
+    ({ records: this.records, whole: this.whole } = PublishedPagesStore.read(file));
   }
 
-  private static read(file: string): PublishedPageRecord[] {
+  private static read(file: string): { records: PublishedPageRecord[]; whole: boolean } {
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; pages?: unknown };
-      return parsed.version === 1 && Array.isArray(parsed.pages)
-        ? parsed.pages.filter((page): page is PublishedPageRecord => typeof page?.pageId === "string" && PAGE_ID.test(page.pageId) && typeof page.url === "string" && typeof page.botId === "string")
-        : [];
-    } catch {
-      return [];
+      if (parsed.version !== 1 || !Array.isArray(parsed.pages)) return { records: [], whole: false };
+      const records = parsed.pages.filter((page): page is PublishedPageRecord => typeof page?.pageId === "string" && PAGE_ID.test(page.pageId) && typeof page.url === "string" && typeof page.botId === "string");
+      return { records, whole: records.length === parsed.pages.length };
+    } catch (error) {
+      return { records: [], whole: (error as NodeJS.ErrnoException).code === "ENOENT" };
     }
   }
 

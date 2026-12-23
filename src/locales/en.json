@@ -8368,6 +8368,7 @@
   "publishedApps.delete.forbidden": "This app isn't yours to delete.",
   "publishedApps.delete.noToken": "This app can't be deleted from here: there is no saved Netlify token to use. Delete it on Netlify instead.",
   "publishedApps.delete.tokenRefused": "This app can't be deleted from here: Netlify refused the saved token. Delete it on Netlify instead.",
+  "publishedApps.delete.elsewhere": "This server can't take down a page at a Seira link. Delete it where it was published: in the Seira app or the Cloud you moved from.",
   "publishedApps.preview.aria": "Preview of {name}",
   "publishedApps.preview.close": "Close preview",
   "publishedApps.preview.cantShow": "This app can't be shown here",

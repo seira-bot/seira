@@ -34712,6 +34712,7 @@
       "publishedApps.delete.forbidden": "8b4977d75a0ce656ef3c39f75e9050c6f2435ba02f487ee089094fc72b857b1c",
       "publishedApps.delete.noToken": "ec8e3bb984a525b38bc5d25d0d53b0e2aa62e7f3e70d4e0da957009dd3988c23",
       "publishedApps.delete.tokenRefused": "fbf0973d4b2f23f3355e36d84a933179a774a3e31c814b7a1cb49e25ecc0ecbd",
+      "publishedApps.delete.elsewhere": "1006822496cbf8cbf4be37983068c72c695bd9f2da555f3af14b7fc604c0eacb",
       "publishedApps.preview.aria": "e8371112eb46143f26117e124b725328cd37d525887883dbfa7689c4ae74daa7",
       "publishedApps.preview.close": "7d8ab368210c5ae8d2cec7bb577afe1e7cf9489c88f031e0f9de7555c9f20b66",
       "publishedApps.preview.cantShow": "8679095cc69e8ee3b90e1174085cd09eac16a5859e7b5b49a79f6750aa5c53ce",
