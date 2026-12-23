@@ -19,7 +19,7 @@ export interface CloneTargetDeps {
   host: { busy(): boolean; rest(): Promise<boolean>; waitsFor(): string[]; drain: CloneDrain };
   /** This server's version: it can't take the data of a newer one. */
   version: string;
-  copy: Pick<IncomingCopy, "view" | "here">;
+  copy: Pick<IncomingCopy, "view" | "here" | "heldUp">;
   /** What a person must see to here after the last restore, as counts. */
   needs(): WorkspaceNeedsAction[];
   /** Uses up a pairing code. No session comes of it. */
@@ -136,6 +136,9 @@ export function createCloneTarget({ move, host, version, copy, needs, spendCode,
       const now = move.target.current(), before = now?.operation === operation ? now.state : null;
       try {
         return await move.target.revoke(operation, request, host.drain);
+      } catch (error) {
+        const why = move.target.current()?.state === "expired" ? copy.heldUp(operation) : null;
+        throw why ? new PublicError(why, 409) : error;
       } finally {
         if (before === "staged" && move.target.current()?.state === "expired") ended();
       }

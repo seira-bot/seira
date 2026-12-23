@@ -20,7 +20,7 @@ function sides(scopes = ["admin", "client"]) {
   const old = installation("old"), move = installation("new");
   const state = { busy: false, occupied: false, problem: null as string | null, restarts: 0, spent: 0, here: true, rest: async () => {} };
   const target = createCloneTarget({
-    move, version: "1.2.3", copy: { here: () => state.here, view: () => ({ step: state.here ? "done" : "none" }) }, needs: () => [],
+    move, version: "1.2.3", copy: { heldUp: () => null, here: () => state.here, view: () => ({ step: state.here ? "done" : "none" }) }, needs: () => [],
     problem: () => state.problem, inUse: () => state.occupied ? "a room" : null, whileIdle: (work) => work(), restart: () => { state.restarts += 1; },
     host: { busy: () => state.busy, rest: async () => { await state.rest(); return true; }, waitsFor: () => ["turns"], drain: { stop: async () => {}, idle: () => true } },
     spendCode: (code) => {
@@ -153,4 +153,18 @@ it("can be used again after an undo that came before the data", async () => {
   const proof = await target.revoke(operation, old.source.undo(operation));
   expect(old.source.resume(operation, proof)).toEqual([]);
   expect([target.status(operation), move.held(), state.restarts]).toEqual([{ state: "expired" }, true, 1]);
+});
+
+it("says that only a restart by hand helps when a restore waits for one", async () => {
+  const { old, move } = sides();
+  const target = createCloneTarget({
+    move, version: "1", needs: () => [], problem: () => null, inUse: () => null, whileIdle: (work) => work(), restart: () => {}, spendCode: () => ({ ok: true, scopes: ["admin"] }),
+    copy: { here: () => false, view: () => ({ step: "restarting" }), heldUp: () => "Restart it by hand." },
+    host: { busy: () => false, rest: async () => true, waitsFor: () => [], drain: { stop: async () => {}, idle: () => false } },
+  });
+  const { identity, grant } = target.open("right", "x");
+  const { operation, source } = old.source.reserve(identity);
+  old.source.freeze(operation, { staged: await target.stage(grant, operation, source), busy: () => false, automations: () => [] });
+  await expect(target.revoke(operation, old.source.undo(operation))).rejects.toThrow("Restart it by hand.");
+  expect(target.status(operation).state).toBe("expired");
 });

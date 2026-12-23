@@ -226,28 +226,26 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
        * target's `staged` message: a target that never staged could not prove later that it stopped. `busy` and
        * `automations` answer at once, so nothing starts between the check and the write. */
       freeze(operation: string, { staged, busy, automations }: { staged: unknown; busy(): boolean; automations(): string[] }): CloneMessage {
-        let source = sourceOf(operation);
+        const source = sourceOf(operation);
         if (source.state === "reserved") {
           if (!targetRuns()) throw refuse("over");
           if (!verifiedMessage("staged", partiesOf(source), staged)) throw refuse("unproven");
           if (running > 0 || busy() !== false) throw refuse("busy");
-          const frozen: SourceRecord = { ...placeOf(source), state: "frozen", freeze: randomUUID(), automations: automations() };
-          setSource(frozen);
-          source = frozen;
+          setSource({ ...placeOf(source), state: "frozen", freeze: randomUUID(), automations: automations() });
         }
-        if (source.state !== "frozen") throw refuse("over");
-        return signed("frozen", partiesOf(source), source.freeze);
+        return this.confirmation(operation);
       },
-      /** The confirmation of a freeze again. The target may start on it, so it goes out only once the data is there. */
+      /** The confirmation of a freeze again. The target may start on it, so it goes out only once the data is there, and
+       * never after the owner asked for the undo. */
       confirmation(operation: string): CloneMessage {
         const source = sourceOf(operation);
-        if (source.state !== "frozen") throw refuse("over");
+        if (source.state !== "frozen" || source.undoing) throw refuse("over");
         return signed("frozen", partiesOf(source), source.freeze);
       },
       /** What this stopped server sends as its data, for the target alone. */
       offer(operation: string, offer: CopyOffer): SignedOffer {
         const source = sourceOf(operation);
-        if (source.state !== "frozen") throw refuse("over");
+        if (source.state !== "frozen" || source.undoing) throw refuse("over");
         return signOffer(partiesOf(source), source.freeze, offer, kept().self.secret);
       },
       /** The signed request that the target stops for good. This server stays frozen. */

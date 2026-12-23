@@ -2,25 +2,29 @@
 // until the new server has it in place and only then says the word that lets that server start. It asks the new server
 // how far it is before each step, so a lost answer or a restart on either side repeats no more than it must.
 import { randomBytes } from "node:crypto";
-import { open, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 
 import { z } from "zod";
 
 import type { CloneMove } from "./clone-move.ts";
 import { MAX_PART_BYTES } from "./incoming.ts";
 import type { CopyOffer } from "./messages.ts";
+import { reasonFor, systemReason } from "./reason.ts";
 
 const MIN_PART_BYTES = 256 * 1024;
 const PART_MS = 5 * 60_000;
 const FIRST_WAIT_MS = 1_000;
 const MAX_WAIT_MS = 30_000;
 const LOOK_MS = 2_000;
-/** How long it goes on without getting further. */
+/** How long it goes on without getting further than ever before. */
 const PATIENCE_MS = 60 * 60_000;
+/** How often the new server may lose the whole file while it puts it in place. */
+const MAX_LOSSES = 3;
 
 const TEXT = {
   stuck: "The copy to the new server got no further for an hour. Check that server, then confirm the clone again, or undo it.",
   gone: "The new server doesn't wait for this clone any more. Undo it, then start again.",
+  lost: "The new server got all the data and lost it again each time. Look there for too little memory or a full disk, then confirm the clone again, or undo it.",
   export: "This server couldn't make the copy of its data",
   file: "This server can't read the copy that it made of its data. Confirm the clone again, or undo it.",
 } as const;
@@ -32,9 +36,11 @@ export interface OutgoingCopyDeps {
   move: Pick<CloneMove, "source">;
   /** Asks the new server for one step; `part` sends bytes. */
   call(address: string, step: string, body: unknown, options?: { ms?: number; signal?: AbortSignal; part?: { token: string; bytes: Buffer } }): Promise<Answer>;
-  /** Exports this server's data once nothing else uses it. An error with the status 409 means that something still does. */
-  exportData(password: string): Promise<{ id: string; path: string; sha256: string }>;
-  removeExport(id: string): void;
+  /** Exports this server's data under the operation's id once nothing else uses it. An error with the status 409 means
+   * that something still does. */
+  exportData(operation: string, password: string, signal: AbortSignal): Promise<{ path: string; bytes: number; sha256: string }>;
+  /** Removes the operation's export, also one from before a restart. */
+  removeExport(operation: string): void;
   log?: (line: string) => void;
   now?: () => number;
   pause?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -51,22 +57,20 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
 });
 
 export function createOutgoingCopy({ move, call, exportData, removeExport, log = console.warn, now = Date.now, pause = sleep }: OutgoingCopyDeps) {
-  type Made = { operation: string; id: string; path: string; offer: CopyOffer; offered: boolean };
+  type Made = { operation: string; path: string; offer: CopyOffer; offered: boolean };
   let made: Made | null = null;
   let running: { operation: string; stop: AbortController } | null = null;
   let progress: OutgoingView | null = null;
   let problem: string | null = null;
   let partBytes = MAX_PART_BYTES;
 
-  const drop = () => {
-    const old = made;
+  const drop = (operation: string) => {
     made = null;
-    if (!old) return;
-    try { removeExport(old.id); } catch (error) { log(`clone move: could not remove the export (${(error as Error).message})`); }
+    try { removeExport(operation); } catch (error) { log(`clone move: could not remove the export (${reasonFor(error)})`); }
   };
 
   async function run(operation: string, address: string, signal: AbortSignal): Promise<void> {
-    let last = now(), wait = FIRST_WAIT_MS, restartedFrom = false;
+    let last = now(), wait = FIRST_WAIT_MS, best = 0, losses = 0, installing = false;
     const further = () => { last = now(); wait = FIRST_WAIT_MS; };
     const again = async () => {
       if (now() - last >= PATIENCE_MS) throw new Stop(TEXT.stuck);
@@ -82,28 +86,33 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
       await again();
       return false;
     };
-    if (made?.operation !== operation) drop();
+    if (made?.operation !== operation) made = null;
     while (!signal.aborted) {
       const asked = await call(address, "status", { operation }, { signal });
       if (!(await took(asked))) continue;
       const status = statusShape.safeParse(asked.got === "answer" ? asked.body : null).data;
       if (!status) throw new Stop("The new server gave an answer that this server can't use. Update both servers, then try again.");
-      if (status.state === "committed") return drop();
+      if (status.state === "committed") return drop(operation);
       if (status.state !== "staged") throw new Stop(TEXT.gone);
       const copy = status.copy ?? { step: "none" };
       const total: number | null = made?.offer.bytes ?? null;
 
       if (copy.step === "done") {
         progress = { step: "start", sent: total ?? 0, total };
-        if (await took(await call(address, "commit", { operation, confirmation: move.source.confirmation(operation) }, { signal }))) return drop();
+        if (await took(await call(address, "commit", { operation, confirmation: move.source.confirmation(operation) }, { signal }))) return drop(operation);
         continue;
       }
       if (copy.step === "checking" || copy.step === "restarting") {
-        if (progress?.step !== "install") further();
+        if (!installing) further();
+        installing = true;
         progress = { step: "install", sent: total ?? 0, total };
         if (now() - last >= PATIENCE_MS) throw new Stop(copy.step === "restarting" ? "The new server has the data. Restart it by hand to go on, then confirm the clone again." : TEXT.stuck);
         await pause(LOOK_MS, signal);
         continue;
+      }
+      if (installing) {
+        installing = false;
+        if (copy.step !== "failed" && ++losses >= MAX_LOSSES) throw new Stop(TEXT.lost);
       }
       if (copy.step === "failed" && made?.offered) {
         made.offered = false;
@@ -113,36 +122,37 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
         progress = { step: "export", sent: 0, total: null };
         const password = randomBytes(32).toString("base64url");
         let out: Awaited<ReturnType<typeof exportData>>;
-        try { out = await exportData(password); } catch (error) {
+        drop(operation);
+        try { out = await exportData(operation, password, signal); } catch (error) {
           if (signal.aborted) return;
           if ((error as { status?: number }).status === 409) { await again(); continue; }
-          log(`clone move: could not export the data (${(error as Error).message})`);
-          throw new Stop(`${TEXT.export}: ${(error as Error).message}`);
+          log(`clone move: could not export the data (${reasonFor(error)})`);
+          // The owner needs to know which file is in the way.
+          throw new Stop(`${TEXT.export}: ${systemReason(error) ?? (error as Error).message}`);
         }
         // An undo that came meanwhile has no use for it.
-        if (signal.aborted) return removeExport(out.id);
-        made = { operation, id: out.id, path: out.path, offered: false, offer: { bytes: (await stat(out.path)).size, sha256: out.sha256, password, token: "" } };
+        if (signal.aborted) return drop(operation);
+        made = { operation, path: out.path, offered: false, offer: { bytes: out.bytes, sha256: out.sha256, password, token: "" } };
         further();
-        if (signal.aborted) return;
       }
       if (!made.offered || copy.step !== "receiving") {
         // Another token each time: parts of an earlier try that are still under way must not land in this one.
         made.offer = { ...made.offer, token: randomBytes(32).toString("base64url") };
         if (!(await took(await call(address, "offer", { operation, offer: move.source.offer(operation, made.offer) }, { signal })))) continue;
         made.offered = true;
-        // It lost what it had. That is no progress, however often it happens.
-        if (restartedFrom) await again();
-        restartedFrom = true;
         progress = { step: "send", sent: 0, total: made.offer.bytes };
         continue;
       }
-      const sent = await send(made, address, copy.received ?? 0, signal, further);
+      const sent = await send(made, address, copy.received ?? 0, signal, (at) => {
+        // What it lost and gets once more is no progress, however often that happens.
+        if (at > best) { best = at; further(); }
+      });
       if (sent === "again") { await again(); continue; }
       if (sent === "all" && await took(await call(address, "install", { operation, offer: move.source.offer(operation, made.offer) }, { signal }))) further();
     }
   }
 
-  async function send(from: Made, address: string, start: number, signal: AbortSignal, further: () => void): Promise<"all" | "again"> {
+  async function send(from: Made, address: string, start: number, signal: AbortSignal, reached: (at: number) => void): Promise<"all" | "again"> {
     const { bytes, token } = from.offer, file = await open(from.path, "r");
     try {
       let at = start;
@@ -162,7 +172,7 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
         }
         at = received;
         progress = { step: "send", sent: at, total: bytes };
-        further();
+        reached(at);
       }
       return "all";
     } finally { await file.close(); }
@@ -181,16 +191,18 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
       void run(operation, address, mine.stop.signal).catch((error: unknown) => {
         if (mine.stop.signal.aborted) return;
         problem = error instanceof Stop ? error.message : TEXT.file;
-        if (!(error instanceof Stop)) log(`clone move: the copy stopped (${error instanceof Error ? error.message : String(error)})`);
+        if (!(error instanceof Stop)) log(`clone move: the copy stopped (${reasonFor(error)})`);
       }).finally(() => { if (running === mine) running = null; });
     },
     /** Gives the copy up: nothing more goes out, and the export goes. */
-    stop(): void {
+    stop(operation: string): void {
+      const exporting = running !== null && progress?.step === "export";
       running?.stop.abort();
       running = null;
       progress = null;
       problem = null;
-      drop();
+      // One under way removes itself when it ends.
+      if (exporting) made = null; else drop(operation);
     },
     view: (): { copy: OutgoingView | null; problem: string | null; running: boolean } => ({ copy: progress, problem, running: running !== null }),
   };

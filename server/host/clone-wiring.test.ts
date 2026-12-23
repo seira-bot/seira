@@ -60,5 +60,5 @@ it("runs while an ended clone holds the server, and not while an update hides be
 });
 
 it("offers neither side where the server isn't the person's own", () => {
-  expect(cloneSides({ selfHosted: false } as CloneWiringDeps)).toEqual({ source: null, target: null });
+  expect(cloneSides({ selfHosted: false } as CloneWiringDeps)).toEqual({ source: null, target: null, copy: null });
 });

@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+
 import type { CloneMove } from "../clone-move/clone-move.ts";
 import { createIncomingCopy } from "../clone-move/incoming.ts";
 import { inUse, type InUseDeps } from "../clone-move/in-use.ts";
@@ -87,7 +89,10 @@ export function cloneSides(deps: CloneWiringDeps) {
   const source = createCloneSource({
     move, host, version, problem, whileIdle,
     data: {
-      exportData: (password) => exclusive(() => createWorkspaceBackup(dataDir, { password, clientState: {}, appVersion: version })),
+      exportData: (operation, password, signal) => exclusive(async () => {
+        const { path, sha256 } = await createWorkspaceBackup(dataDir, { password, clientState: {}, appVersion: version }, { jobId: operation, signal });
+        return { path, sha256, bytes: statSync(path).size };
+      }),
       removeExport: (id) => removeWorkspaceBackupJob(dataDir, id),
     },
   });

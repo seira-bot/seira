@@ -11,6 +11,7 @@ import { isPublicError, PublicError } from "../public-error.ts";
 import { commitPendingWorkspaceRestore, MAX_WORKSPACE_BACKUP_UPLOAD_BYTES, removeWorkspaceBackupJob, stageWorkspaceBackup } from "../workspace-backup.ts";
 import type { CloneMove } from "./clone-move.ts";
 import type { CopyOffer } from "./messages.ts";
+import { reasonFor } from "./reason.ts";
 
 /** One part of the file; what a proxy takes in one request is often less. */
 export const MAX_PART_BYTES = 8 * 1024 ** 2;
@@ -18,6 +19,8 @@ export const MAX_PART_BYTES = 8 * 1024 ** 2;
 const ROOM_FACTOR = 3;
 const MARGIN_BYTES = 512 * 1024 ** 2;
 
+/** The old server takes it as no answer yet, and asks again. */
+const LATER = 503;
 const PLACE_TRIES = 120;
 const PLACE_WAIT_MS = 500;
 
@@ -25,6 +28,7 @@ const TEXT = {
   other: "The new server doesn't wait for this data.",
   busy: "The new server is still at work on the last part.",
   step: "The copy is out of step.",
+  byHand: "The new server ends this clone at its next start. Restart it by hand, then undo again.",
   hash: "The data that arrived isn't what the old server sent. Confirm the clone again to copy it once more.",
   failed: "The new server couldn't put the copied data in place. Look for a full disk there, then confirm the clone again.",
 } as const;
@@ -107,12 +111,14 @@ export function createIncomingCopy({ dataDir, version, move, restored, exclusive
       drop(taken.file);
       taken.step = "failed";
       taken.problem = isPublicError(error) ? error.message : TEXT.failed;
-      log(`clone move: could not take in the data (${error instanceof Error ? error.message : String(error)})`);
+      log(`clone move: could not take in the data (${reasonFor(error)})`);
     }
   }
 
   return {
     view,
+    /** Why this server can't come to rest before its next start, or null: a restore that waits for it keeps all else out. */
+    heldUp: (operation: string): string | null => copy?.operation === operation && copy.step === "restarting" ? TEXT.byHand : null,
     /** This clone's data is here, from after the old server's last word. */
     here,
     /** Takes the old server's word for what it sends next. The same offer again changes nothing; another one starts over. */
@@ -121,7 +127,7 @@ export function createIncomingCopy({ dataDir, version, move, restored, exclusive
       if (here(operation)) return view(operation);
       if (copy && (copy.busy || copy.step === "checking" || copy.step === "restarting")) {
         if (copy.operation === operation && copy.offer.token === offer.token) return view(operation);
-        throw new PublicError(TEXT.busy, 409);
+        throw new PublicError(TEXT.busy, LATER);
       }
       if (copy?.operation === operation && copy.offer.token === offer.token && copy.step === "receiving") return view(operation);
       if (offer.bytes > MAX_WORKSPACE_BACKUP_UPLOAD_BYTES) throw new PublicError("The old server's data is too large to copy.", 413);
@@ -139,7 +145,7 @@ export function createIncomingCopy({ dataDir, version, move, restored, exclusive
       const taken = copy, given = Buffer.from(token), wanted = Buffer.from(taken?.offer.token ?? "");
       if (!taken || taken.operation !== operation || given.length !== wanted.length || !timingSafeEqual(given, wanted)) throw new PublicError(TEXT.other, 403);
       if (move.target.state(operation) !== "staged") throw new PublicError(TEXT.other, 409);
-      if (taken.busy) throw new PublicError(TEXT.busy, 409);
+      if (taken.busy) throw new PublicError(TEXT.busy, LATER);
       if (taken.step !== "receiving" || offset !== taken.received) throw new PublicError(TEXT.step, 409);
       taken.busy = true;
       let bytes = 0;

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { createWorkspaceBackup } from "../workspace-backup.ts";
 import { PublicError } from "../public-error.ts";
 import { createCloneMove } from "./clone-move.ts";
 import { createIncomingCopy, type IncomingCopyDeps } from "./incoming.ts";
@@ -28,7 +29,7 @@ function pair() {
   const staged = fresh.move.target.stage({ operation, source: old.move.identity(), expiresAt: Date.now() + 60_000, busy: () => false });
   old.move.source.freeze(operation, { staged, busy: () => false, automations: () => [] });
   const deps: IncomingCopyDeps = { dataDir: fresh.dataDir, version: "1.0.0", move: fresh.move, restored: () => null, exclusive: (work) => work(), restart: () => {}, freeBytes: () => 1e12, log: () => {} };
-  const state = { incoming: createIncomingCopy(deps), parts: 0, exports: 0, removed: [] as string[], asked: [] as string[], installs: 0, onCall: (_step: string): Answer | null => null };
+  const state = { incoming: createIncomingCopy(deps), parts: 0, exports: 0, removed: 0, asked: [] as string[], installs: 0, onCall: (_step: string): Answer | null => null };
   const file = join(old.dataDir, "export"), bytes = randomBytes(SIZE);
   writeFileSync(file, bytes);
   const answered = async (work: () => unknown): Promise<Answer> => {
@@ -38,8 +39,8 @@ function pair() {
   };
   const outgoing = createOutgoingCopy({
     move: old.move, log: () => {}, pause: () => new Promise((done) => { setImmediate(done); }),
-    exportData: async () => { state.exports += 1; return { id: `export-${state.exports}`, path: file, sha256: createHash("sha256").update(bytes).digest("hex") }; },
-    removeExport: (id) => { state.removed.push(id); },
+    exportData: async () => { state.exports += 1; return { path: file, bytes: SIZE, sha256: createHash("sha256").update(bytes).digest("hex") }; },
+    removeExport: () => { state.removed += 1; },
     call: async (_address, step, body, options) => {
       const name = step.split("?")[0]!, sent = body as { offer: unknown; confirmation: unknown };
       state.asked.push(name);
@@ -74,7 +75,8 @@ it("sends the whole file through lost parts and a new server that starts again",
   // The data is in place: only now does the word go out that lets the new server start.
   fresh.move.target.copying(operation, { restore: crypto.randomUUID(), freeze: old.move.source.confirmation(operation).freeze! });
   state.onCall = (step) => step === "status" && fresh.move.target.state(operation) === "staged" ? { got: "answer", body: { state: "staged", copy: { step: "done" } } } : null;
-  await vi.waitFor(() => { expect(state.removed).toEqual(["export-1"]); }, 10_000);
+  const removed = state.removed;
+  await vi.waitFor(() => { expect(state.removed).toBe(removed + 1); }, 10_000);
   expect([fresh.move.target.state(operation), old.move.held(), fresh.move.held()]).toEqual(["committed", true, false]);
 });
 
@@ -87,23 +89,25 @@ it("stops at what a person must see to, and goes on when it is asked again", asy
   outgoing.start(operation, "https://new.example.com");
   await vi.waitFor(() => { expect(state.installs).toBeGreaterThan(0); }, 10_000);
   expect([outgoing.view().problem, state.exports]).toEqual([null, 1]);
-  outgoing.stop();
-  expect(state.removed).toEqual(["export-1"]);
+  const removed = state.removed;
+  outgoing.stop(operation);
+  expect(state.removed).toBe(removed + 1);
 });
 
 it("sends nothing more after an undo, though the export ends later", async () => {
   const { old, operation } = pair();
-  let ready!: (made: { id: string; path: string; sha256: string }) => void;
-  const asked: string[] = [], removed: string[] = [];
+  let ready!: (made: { path: string; bytes: number; sha256: string }) => void, removed = 0;
+  const asked: string[] = [];
   const outgoing = createOutgoingCopy({
-    move: old.move, removeExport: (id) => { removed.push(id); }, exportData: () => new Promise((done) => { ready = done; }),
+    move: old.move, removeExport: () => { removed += 1; }, exportData: () => new Promise((done) => { ready = done; }),
     call: async (_address, step) => { asked.push(step); return { got: "answer", body: { state: "staged", copy: { step: "none" } } }; },
   });
   outgoing.start(operation, "https://new.example.com");
   await vi.waitFor(() => { expect(ready).toBeDefined(); });
-  outgoing.stop();
-  ready({ id: "late", path: join(old.dataDir, "export"), sha256: "" });
-  await vi.waitFor(() => { expect(removed).toEqual(["late"]); });
+  outgoing.stop(operation);
+  const before = removed;
+  ready({ path: join(old.dataDir, "export"), bytes: 1, sha256: "" });
+  await vi.waitFor(() => { expect(removed).toBe(before + 1); });
   expect(asked).toEqual(["status"]);
 });
 
@@ -133,4 +137,55 @@ it("takes the data only from the old server, in order, and never more than it sa
   fresh.move.target.expire(operation);
   await expect(part(0, "01234", "v".repeat(43))).rejects.toThrow("doesn't wait");
   expect(() => state.incoming.offer(operation, signed)).toThrow("too long");
+});
+
+it("stops when the new server gets all of it and loses it again and again", async () => {
+  const { outgoing, operation, state, deps } = pair();
+  let checking = false;
+  state.onCall = (step) => {
+    if (step === "install") { checking = true; state.installs += 1; return { got: "answer", body: { step: "checking" } }; }
+    if (step === "status" && checking) { checking = false; state.incoming = createIncomingCopy(deps); return { got: "answer", body: { state: "staged", copy: { step: "checking" } } }; }
+    return null;
+  };
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(outgoing.view()).toMatchObject({ running: false, problem: expect.stringContaining("lost it again each time") }); }, 20_000);
+  expect([state.installs, state.exports]).toEqual([3, 1]);
+}, 30_000);
+
+it("keeps the names of files out of the log, and tells the owner which one is in the way", async () => {
+  const { old, operation } = pair();
+  const said: string[] = [];
+  let error = new Error("Cannot read file: work/salary.xlsx");
+  const outgoing = createOutgoingCopy({
+    move: old.move, log: (line) => { said.push(line); }, removeExport: () => {}, exportData: async () => { throw error; },
+    call: async () => ({ got: "answer", body: { state: "staged", copy: { step: "none" } } }),
+  });
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(outgoing.view().problem).toContain("work/salary.xlsx"); });
+  error = new Error("ENOSPC: no space left on device, open '/srv/work/salary.xlsx'");
+  await vi.waitFor(() => { expect(outgoing.view().running).toBe(false); });
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(outgoing.view().problem).toBe("This server couldn't make the copy of its data: the disk is full"); });
+  expect(said).toHaveLength(2);
+  expect(said.join()).not.toContain("salary");
+});
+
+it("signs nothing that lets the new server start once the undo is asked for, not even after a restart", () => {
+  const { old, operation } = pair();
+  old.move.source.undo(operation);
+  const again = createCloneMove({ dataDir: old.dataDir, installation: "old" });
+  expect(() => again.source.confirmation(operation)).toThrow("no longer possible");
+  expect(() => again.source.freeze(operation, { staged: null, busy: () => false, automations: () => [] })).toThrow("no longer possible");
+  expect(again.source.undo(operation).kind).toBe("undo");
+});
+
+it("ends an export at once when it is given up, and leaves nothing of it", async () => {
+  const { old, operation } = pair();
+  writeFileSync(join(old.dataDir, "large"), randomBytes(32 * 1024 ** 2));
+  const stop = new AbortController();
+  const made = createWorkspaceBackup(old.dataDir, { password: "p".repeat(43) }, { jobId: operation, signal: stop.signal });
+  await vi.waitFor(() => { expect(readdirSync(join(old.dataDir, ".backups"))).toContain(operation); }, 10_000);
+  stop.abort();
+  await expect(made).rejects.toThrow("stopped before completing");
+  expect(readdirSync(join(old.dataDir, ".backups"))).toEqual([]);
 });
