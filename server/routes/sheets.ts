@@ -3,7 +3,7 @@ import { z } from "zod";
 import { atLeast } from "../../shared/bot-access.ts";
 import { SHEET_LIMITS as L, type SheetAuthor, type SheetState, type SheetSummary } from "../../shared/sheet.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import { sheetCsv, sheetXlsx } from "../sheets/export.ts";
+import { ExportTooBig, sheetCsv, sheetXlsx } from "../sheets/export.ts";
 import type { SheetStore } from "../sheets/store.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -93,17 +93,23 @@ export function createSheetRoutes(deps: SheetRoutesDeps): RouteHandler {
     if (action === "csv" || action === "xlsx") {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
       const sheet = store.get(sheetId)!;
+      const tab = sheet.tabs.find((one) => one.id === url.searchParams.get("tab")) ?? sheet.tabs[0]!;
+      let body: string | Buffer;
+      try {
+        body = action === "csv" ? `\uFEFF${sheetCsv(sheet, tab)}` : sheetXlsx(sheet);
+      } catch (error) {
+        if (error instanceof ExportTooBig) return json(res, 413, { error: error.message, code: "sheet_too_big" });
+        throw error;
+      }
       if (action === "csv") {
-        const tab = sheet.tabs.find((one) => one.id === url.searchParams.get("tab")) ?? sheet.tabs[0]!;
         const name = sheet.tabs.length > 1 ? `${fileName(sheet.title)} - ${fileName(tab.name)}` : fileName(sheet.title);
         res.writeHead(200, {
           "content-type": "text/csv; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
           "content-disposition": `attachment; filename="${name}.csv"`,
         });
-        res.end(`\uFEFF${sheetCsv(sheet, tab)}`);
+        res.end(body);
         return;
       }
-      const body = sheetXlsx(sheet);
       res.writeHead(200, {
         "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "cache-control": "no-store", "x-content-type-options": "nosniff",
         "content-disposition": `attachment; filename="${fileName(sheet.title)}.xlsx"`, "content-length": String(body.length),

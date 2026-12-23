@@ -137,4 +137,28 @@ describe("sheet formulas", () => {
     expect(csvField("+3e5")).toBe("+3e5");
     expect(csvField("a,b")).toBe('"a,b"');
   });
+
+  it("computes a running total of long sums, which is deep on its left side, without an error", () => {
+    const cells: Record<string, string> = { A1: "0", C1: "1" };
+    for (let row = 2; row <= 1_000; row++) cells[`A${row}`] = `=A${row - 1}${"+C1".repeat(40)}`;
+    const v = values([tab("t1", "Sheet1", cells, 1_000)]);
+    expect(v("A1000")).toBe(String(999 * 40));
+  });
+
+  it("counts long text in text functions as work, so many copies of a long text stop with #NUM!", () => {
+    const cells: Record<string, string> = { A1: "x".repeat(5_000), B1: "=A1&A1&A1&A1&A1&A1" };
+    for (let row = 1; row <= 3_000; row++) cells[`C${row}`] = "=UPPER($B$1)";
+    const v = values([tab("t1", "Sheet1", cells, 3_000)]);
+    const shown = Array.from({ length: 3_000 }, (_, row) => v(`C${row + 1}`));
+    expect(shown[0]).toHaveLength(30_000);
+    expect(shown.at(-1)).toBe("#NUM!");
+  });
+
+  it("reads a long formula in one pass", () => {
+    const formula = `=${Array.from({ length: 1_300 }, (_, i) => `A${i + 1}`).join("+")}`.slice(0, 3_999).replace(/\+?A?\d*$/, "");
+    const started = Date.now();
+    for (let i = 0; i < 200; i++) renameSheetIn(formula, "Sheet1", "Data");
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
 });
+

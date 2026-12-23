@@ -2,7 +2,7 @@ import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import type { SheetState, SheetTab } from "../../shared/sheet.ts";
-import { sheetCsv, sheetXlsx } from "./export.ts";
+import { EXPORT_TEXT_LIMIT, ExportTooBig, sheetCsv, sheetXlsx } from "./export.ts";
 import { sheetView } from "./outline.ts";
 
 const by = { kind: "person", id: "p" } as const;
@@ -43,6 +43,17 @@ describe("sheet exports", () => {
   it("writes a CSV a spreadsheet won't run", () => {
     const csv = sheetCsv(sheet([tab("t1", "Sheet1", { A1: "'-1+cmd|'/C calc'!A0", B1: "-3" })]), tab("t1", "Sheet1", { A1: "'-1+cmd|'/C calc'!A0", B1: "-3" }));
     expect(csv).toBe("'-1+cmd|'/C calc'!A0,-3\r\n");
+  });
+});
+
+describe("an export's size", () => {
+  it("stops a download whose cells add up to too much text", () => {
+    const cells: Record<string, string> = { A1: "y".repeat(5_000) };
+    for (let row = 2; row <= 4_100; row++) cells[`A${row}`] = "=A$1";
+    const big = sheet([{ ...tab("t1", "Sheet1", cells), rows: 5_000 }]);
+    expect(4_100 * 5_000).toBeGreaterThan(EXPORT_TEXT_LIMIT);
+    expect(() => sheetCsv(big, big.tabs[0]!)).toThrow(ExportTooBig);
+    expect(() => sheetXlsx(big)).toThrow(ExportTooBig);
   });
 });
 

@@ -25,7 +25,8 @@ const same = (a: SheetAuthor, b: SheetAuthor) => a.kind === b.kind && a.id === b
 const DEFAULT_SIZE = { rows: 100, columns: 26 };
 const MAX_SHIFT = 1_000;
 const CHANGED = "Someone else changed this after your last read. Read it again.";
-/** Characters of formulas one write may rewrite as tabs are renamed or deleted and rows or columns move. */
+/** Characters of formulas one write may rewrite as tabs are renamed or deleted and rows or columns move, after its first
+ * such change, which always runs. */
 const REWRITE_BUDGET = 1_000_000;
 
 /** A tab name as the sheet keeps it, or a string that says what is wrong. */
@@ -66,7 +67,7 @@ export function applySheetOps(
   const tabs: SheetTab[] = structuredClone(input) as SheetTab[];
   const refused: Refusal[] = [];
   const addedTabs: string[] = [];
-  let cells = 0, shape = 0, written = 0, rewritten = 0;
+  let cells = 0, shape = 0, written = 0, rewritten = 0, rewrites = 0;
 
   const othersChangedCell = (tab: SheetTab, address: string, check: number) => {
     const cell = tab.cells[address];
@@ -78,12 +79,13 @@ export function applySheetOps(
    * author who changed it after `check`, so their edit is still guarded against this writer's older writes. */
   const rewriteAll = (check: number, tabName: string, each: (formula: string, here: SheetTab) => string, own?: SheetTab): string | null => {
     const names = [tabName.toLowerCase(), tabName.toLowerCase().replace(/'/g, "''")];
+    const first = rewrites++ === 0;
     for (const tab of tabs) {
       for (const [address, cell] of Object.entries(tab.cells)) {
         if (!isFormula(cell.v)) continue;
         if (tab !== own && !names.some((name) => cell.v.toLowerCase().includes(name))) continue;
         rewritten += cell.v.length;
-        if (rewritten > REWRITE_BUDGET) return "This write moves too many formulas at once. Send its tab and row or column changes in smaller writes.";
+        if (!first && rewritten > REWRITE_BUDGET) return "This write moves too many formulas at once. Send its tab and row or column changes in smaller writes.";
         const next = each(cell.v, tab);
         if (next === cell.v) continue;
         if (next.length > L.cell) return `The formula in ${address} would grow past ${L.cell} characters.`;

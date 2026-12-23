@@ -49,4 +49,19 @@ describe("applySheetOps", () => {
     expect(inserted.ok && inserted.tabs[1]!.cells.A1).toEqual({ v: "=SUM(A2:A9)", seq: 1, by: person });
     expect(inserted.ok && inserted.tabs[0]!.cells.A2).toEqual({ v: "=B2", seq: 2, by: bot });
   });
+
+  it("always lets the first row or column change of a write run, however many formulas the sheet holds", () => {
+    const cells: Record<string, [string, number, SheetAuthor]> = {};
+    for (let row = 1; row <= 1_000; row++) {
+      for (let col = 0; col < 20; col++) cells[`${String.fromCharCode(65 + col)}${row}`] = [`=SUM(B${row}:F${row})+ROUND(G${row}*H${row},2)-IFERROR(I${row}/J${row},0)`, 1, bot];
+    }
+    const tabs = [tab("t1", "Data", cells)];
+    tabs[0]!.rows = 1_100;
+    const result = apply(tabs, [{ op: "insert_rows", tab: "t1", at: 1 }], person, 1, 2);
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.tabs[0]!.cells.A2!.v).toBe("=SUM(B2:F2)+ROUND(G2*H2,2)-IFERROR(I2/J2,0)");
+    expect(apply(tabs, [{ op: "insert_rows", tab: "t1", at: 1 }, { op: "insert_rows", tab: "t1", at: 1 }], person, 1, 2))
+      .toMatchObject({ ok: false, refused: [{ code: "too_big" }] });
+  });
 });
+

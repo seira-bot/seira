@@ -17,8 +17,10 @@ export const MAX_TEXT = 32_767;
 const MAX_NESTING = 64;
 /** Cells and steps one evaluator may visit before every further formula answers #NUM!. */
 const STEP_BUDGET = 3_000_000;
-/** How deep one formula may reach through others before the chain is computed from its far end first. */
+/** How deep one formula may reach through others, in cells and in nested parts of formulas, before the chain is
+ * computed from its far end first. */
 const DEPTH = 200;
+const FRAMES = 1_000;
 
 type RefNode = { k: "ref"; sheet: string | null; from: CellPosition | { col: number; row: null }; to: CellPosition | { col: number; row: null } | null };
 type Node =
@@ -33,27 +35,38 @@ type Token =
 const CELL = String.raw`\$?[A-Za-z]{1,3}\$?[0-9]{1,7}`;
 const COLUMN = String.raw`\$?[A-Za-z]{1,3}`;
 const SHEET_PREFIX = String.raw`(?:'((?:[^']|'')+)'|([A-Za-z_][A-Za-z0-9_.]*))!`;
-const REF = new RegExp(String.raw`^(?:${SHEET_PREFIX})?((?:${CELL})(?::${CELL})?|${COLUMN}:${COLUMN})(?![A-Za-z0-9_(])`);
+const REF = new RegExp(String.raw`(?:${SHEET_PREFIX})?((?:${CELL})(?::${CELL})?|${COLUMN}:${COLUMN})(?![A-Za-z0-9_(])`, "y");
+const WS = /\s+/y;
+const STR = /"((?:[^"]|"")*)"/y;
+const ERR = /#(?:DIV\/0!|VALUE!|REF!|NAME\?|N\/A|NUM!|ERROR!)/iy;
+const NUM = /(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?/y;
+const FN = /([A-Za-z_][A-Za-z0-9_.]*)\s*\(/y;
+const NAME = /[A-Za-z_][A-Za-z0-9_.]*/y;
+const OP = /<>|<=|>=|[-+*/^&=<>%]/y;
 
+/** Each pattern tried where the last token ended, so a long formula is read in one pass. */
 function tokenize(text: string): Token[] | null {
   const tokens: Token[] = [];
   let i = 0;
+  const at = (pattern: RegExp) => {
+    pattern.lastIndex = i;
+    return pattern.exec(text);
+  };
   while (i < text.length) {
-    const rest = text.slice(i);
     let m: RegExpExecArray | null;
-    if ((m = /^\s+/.exec(rest))) tokens.push({ t: "ws", s: m[0] });
-    else if ((m = /^"((?:[^"]|"")*)"/.exec(rest))) tokens.push({ t: "str", v: m[1]!.replace(/""/g, '"'), s: m[0] });
-    else if ((m = /^#(?:DIV\/0!|VALUE!|REF!|NAME\?|N\/A|NUM!|ERROR!)/i.exec(rest))) tokens.push({ t: "err", v: m[0].toUpperCase(), s: m[0] });
-    else if ((m = /^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?/.exec(rest))) tokens.push({ t: "num", v: Number(m[0]), s: m[0] });
-    else if ((m = /^([A-Za-z_][A-Za-z0-9_.]*)\s*\(/.exec(rest)) && !REF.test(rest)) {
+    if ((m = at(WS))) tokens.push({ t: "ws", s: m[0] });
+    else if ((m = at(STR))) tokens.push({ t: "str", v: m[1]!.replace(/""/g, '"'), s: m[0] });
+    else if ((m = at(ERR))) tokens.push({ t: "err", v: m[0].toUpperCase(), s: m[0] });
+    else if ((m = at(NUM))) tokens.push({ t: "num", v: Number(m[0]), s: m[0] });
+    else if ((m = at(FN)) && !at(REF)) {
       tokens.push({ t: "fn", v: m[1]!.toUpperCase(), s: m[1]! });
       i += m[1]!.length;
       continue;
-    } else if ((m = REF.exec(rest))) tokens.push({ t: "ref", s: m[0], sheet: m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2] ?? null, body: m[3]! });
-    else if ((m = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(rest))) tokens.push({ t: "name", v: m[0].toUpperCase(), s: m[0] });
-    else if ((m = /^(?:<>|<=|>=|[-+*/^&=<>%])/.exec(rest))) tokens.push({ t: "op", v: m[0], s: m[0] });
-    else if (rest[0] === "(" || rest[0] === ")") tokens.push({ t: rest[0], s: rest[0] });
-    else if (rest[0] === "," || rest[0] === ";") tokens.push({ t: ",", s: rest[0] });
+    } else if ((m = at(REF))) tokens.push({ t: "ref", s: m[0], sheet: m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2] ?? null, body: m[3]! });
+    else if ((m = at(NAME))) tokens.push({ t: "name", v: m[0].toUpperCase(), s: m[0] });
+    else if ((m = at(OP))) tokens.push({ t: "op", v: m[0], s: m[0] });
+    else if (text[i] === "(" || text[i] === ")") tokens.push({ t: text[i] as "(" | ")", s: text[i]! });
+    else if (text[i] === "," || text[i] === ";") tokens.push({ t: ",", s: text[i]! });
     else return null;
     i += tokens.at(-1)!.s.length;
   }
@@ -207,7 +220,7 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
   const values = new Map<string, CellValue>();
   const filled = new Map<string, Array<[number, number, string]>>();
   const visiting = new Set<string>();
-  let steps = 0, depth = 0, spent = false;
+  let steps = 0, depth = 0, frames = 0, spent = false;
   const step = (n = 1) => {
     steps += n;
     if (steps > STEP_BUDGET) { spent = true; throw new OutOfSteps(); }
@@ -240,7 +253,7 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
       return values.get(key)!;
     }
     if (visiting.has(key)) return new FormulaError("#REF!");
-    if (depth >= DEPTH) throw new Deep(key);
+    if (depth >= DEPTH || frames >= FRAMES) throw new Deep(key);
     let node = parsed.get(raw);
     if (!node) { node = parse(raw.slice(1)); parsed.set(raw, node); }
     visiting.add(key);
@@ -270,6 +283,7 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
       } catch (error) {
         visiting.clear();
         depth = 0;
+        frames = 0;
         if (error instanceof OutOfSteps) return new FormulaError("#NUM!");
         if (error instanceof RangeError) {
           values.set(key, new FormulaError("#ERROR!"));
@@ -346,7 +360,7 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     let length = 0;
     for (const part of parts) length += part.length;
     if (length > MAX_TEXT) return new FormulaError("#VALUE!");
-    step(1 + (length >> 6));
+    step(1 + (length >> 4));
     return parts.join("");
   };
   /** Whether text matches a pattern where * is any run and ? any one character. Security: no regular expression, which
@@ -378,7 +392,33 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     return Number(left) - Number(right);
   };
 
+  const binary = (op: string, a: CellValue, b: CellValue): CellValue => {
+    if (a instanceof FormulaError) return a;
+    if (b instanceof FormulaError) return b;
+    if (op === "&") return joined(valueText(a), valueText(b));
+    if (["=", "<>", "<", ">", "<=", ">="].includes(op)) {
+      const c = compare(a, b);
+      return op === "=" ? c === 0 : op === "<>" ? c !== 0 : op === "<" ? c < 0 : op === ">" ? c > 0 : op === "<=" ? c <= 0 : c >= 0;
+    }
+    const x = toNumber(a), y = toNumber(b);
+    if (x instanceof FormulaError) return x;
+    if (y instanceof FormulaError) return y;
+    if (op === "+") return x + y;
+    if (op === "-") return x - y;
+    if (op === "*") return x * y;
+    if (op === "/") return y === 0 ? new FormulaError("#DIV/0!") : x / y;
+    return finite(x ** y);
+  };
+
   const evaluate = (node: Node, here: Tab): Result => {
+    frames++;
+    try {
+      return evaluateNode(node, here);
+    } finally {
+      frames--;
+    }
+  };
+  const evaluateNode = (node: Node, here: Tab): Result => {
     switch (node.k) {
       case "num": case "str": case "bool": return node.v;
       case "err": return node.v;
@@ -392,22 +432,13 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
         return value instanceof FormulaError ? value : value / 100;
       }
       case "bin": {
-        const a = scalarOf(evaluate(node.a, here)), b = scalarOf(evaluate(node.b, here));
-        if (a instanceof FormulaError) return a;
-        if (b instanceof FormulaError) return b;
-        if (node.op === "&") return joined(valueText(a), valueText(b));
-        if (["=", "<>", "<", ">", "<=", ">="].includes(node.op)) {
-          const c = compare(a, b);
-          return node.op === "=" ? c === 0 : node.op === "<>" ? c !== 0 : node.op === "<" ? c < 0 : node.op === ">" ? c > 0 : node.op === "<=" ? c <= 0 : c >= 0;
-        }
-        const x = toNumber(a), y = toNumber(b);
-        if (x instanceof FormulaError) return x;
-        if (y instanceof FormulaError) return y;
-        if (node.op === "+") return x + y;
-        if (node.op === "-") return x - y;
-        if (node.op === "*") return x * y;
-        if (node.op === "/") return y === 0 ? new FormulaError("#DIV/0!") : x / y;
-        return finite(x ** y);
+        // A long sum such as A1+B1+C1+… is deep on its left side: walk that side in a loop, not by recursion.
+        const spine: Array<Extract<Node, { k: "bin" }>> = [];
+        let left: Node = node;
+        while (left.k === "bin") { spine.push(left); left = left.a; }
+        let value = scalarOf(evaluate(left, here));
+        for (let i = spine.length - 1; i >= 0; i--) value = binary(spine[i]!.op, value, scalarOf(evaluate(spine[i]!.b, here)));
+        return value;
       }
       case "fn": return call(node.name, node.args, here);
     }
@@ -438,7 +469,11 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     const pattern = typeof target === "string" && /[*?]/.test(target) ? target.toLowerCase() : null;
     return (value: CellValue) => {
       if (value instanceof FormulaError) return false;
-      if (pattern !== null && (op === "=" || op === "<>")) return wildcard(pattern, (value === null ? "" : valueText(value)).toLowerCase()) === (op === "=");
+      if (pattern !== null && (op === "=" || op === "<>")) {
+        const text = value === null ? "" : valueText(value);
+        step(1 + (text.length >> 4));
+        return wildcard(pattern, text.toLowerCase()) === (op === "=");
+      }
       if ((typeof target === "number") !== (typeof value === "number") && op !== "=" && op !== "<>") return false;
       const c = compare(value, target);
       return op === "=" ? c === 0 : op === "<>" ? c !== 0 : op === "<" ? c < 0 : op === ">" ? c > 0 : op === "<=" ? c <= 0 : c >= 0;
@@ -450,7 +485,10 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     const num = (index: number, fallback?: number): number | FormulaError => (args[index] === undefined && fallback !== undefined ? fallback : toNumber(arg(index)));
     const text = (index: number): string | FormulaError => {
       const value = arg(index);
-      return value instanceof FormulaError ? value : valueText(value);
+      if (value instanceof FormulaError) return value;
+      const out = valueText(value);
+      step(1 + (out.length >> 4));
+      return out;
     };
     const area = (index: number): Area | FormulaError => {
       const result = args[index] ? evaluate(args[index]!, here) : new FormulaError("#VALUE!");

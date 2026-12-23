@@ -3,14 +3,31 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { createEvaluator, FormulaError, isFormula, plainFormula, renameSheetIn, valueText, type CellValue } from "../../shared/sheet-formula.ts";
 import { cellAddress, columnIndex, csvField, usedRange, type SheetFormat, type SheetState, type SheetTab } from "../../shared/sheet.ts";
 
-/** One tab as CSV: computed values, up to the last row and column that hold something. */
+/** Characters of text one download may hold. Many cells can show the same long text, so the sum is capped. */
+export const EXPORT_TEXT_LIMIT = 20_000_000;
+
+export class ExportTooBig extends Error {
+  constructor() { super("This sheet is too big to download in one file. Make its long texts shorter, or download one tab as CSV."); }
+}
+
+const counter = () => {
+  let total = 0;
+  return (text: string) => {
+    total += text.length;
+    if (total > EXPORT_TEXT_LIMIT) throw new ExportTooBig();
+    return text;
+  };
+};
+
+/** One tab as CSV: computed values, up to the last row and column that hold something. Throws ExportTooBig. */
 export function sheetCsv(sheet: SheetState, tab: SheetTab): string {
   const evaluator = createEvaluator(sheet.tabs);
   const used = usedRange(tab);
+  const count = counter();
   const lines: string[] = [];
   for (let row = 0; row <= used.row; row++) {
     const fields: string[] = [];
-    for (let col = 0; col <= used.col; col++) fields.push(csvField(valueText(evaluator.value(tab.id, cellAddress({ row, col })))));
+    for (let col = 0; col <= used.col; col++) fields.push(count(csvField(valueText(evaluator.value(tab.id, cellAddress({ row, col }))))));
     lines.push(fields.join(","));
   }
   return lines.length ? `${lines.join("\r\n")}\r\n` : "";
@@ -72,9 +89,11 @@ function zip(entries: readonly ZipEntry[]): Buffer {
   return Buffer.concat([...parts, directory, end]);
 }
 
-/** The whole sheet as an .xlsx workbook: every tab, its formulas with their computed values, column formats and widths. */
+/** The whole sheet as an .xlsx workbook: every tab, its formulas with their computed values, column formats and widths.
+ * Throws ExportTooBig. */
 export function sheetXlsx(sheet: SheetState): Buffer {
   const evaluator = createEvaluator(sheet.tabs);
+  const count = counter();
   const tabNames = sheet.tabs.map((tab) => tab.name);
   const bookNames = sheetNames(sheet.tabs);
   const renamed = (formula: string) => sheet.tabs.reduce((text, tab, i) => (bookNames[i] === tab.name ? text : renameSheetIn(text, tab.name, bookNames[i]!)), formula);
@@ -110,7 +129,7 @@ export function sheetXlsx(sheet: SheetState): Buffer {
         else if (formula) cells.push(`<c r="${address}"${s} t="str">${formula}<v>${xml(valueText(value))}</v></c>`);
         else cells.push(`<c r="${address}"${s} t="inlineStr"><is><t xml:space="preserve">${xml(valueText(value))}</t></is></c>`);
       }
-      if (cells.length) rows.push(`<row r="${row + 1}">${cells.join("")}</row>`);
+      if (cells.length) rows.push(count(`<row r="${row + 1}">${cells.join("")}</row>`));
     }
     const widths = Object.entries(tab.widths ?? {}).map(([letter, px]) => [columnIndex(letter)! + 1, px] as const).sort((a, b) => a[0] - b[0]);
     const cols = widths.length ? `<cols>${widths.map(([n, px]) => `<col min="${n}" max="${n}" width="${Math.round((px / 7) * 100) / 100}" customWidth="1"/>`).join("")}</cols>` : "";
