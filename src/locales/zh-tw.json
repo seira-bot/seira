@@ -9861,6 +9861,7 @@
   "settings.page.spending": "花費",
   "settings.people.activityIn": "活動在「資料」中。",
   "settings.people.members": "成員",
+  "estateConnection.title": "Estates",
   "linkedServers.title": "已連結的伺服器",
   "linkedServers.empty": "尚未連結任何伺服器。",
   "linkedServers.loadFailed": "無法載入已連結的伺服器。",

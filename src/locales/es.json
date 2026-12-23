@@ -6137,6 +6137,7 @@
   "settings.page.spending": "Gastos",
   "settings.people.activityIn": "La actividad está en Datos.",
   "settings.people.members": "Miembros",
+  "estateConnection.title": "Estates",
   "linkedServers.title": "Servidores vinculados",
   "linkedServers.empty": "Aún no hay servidores vinculados.",
   "linkedServers.loadFailed": "No se pudieron cargar los servidores vinculados.",

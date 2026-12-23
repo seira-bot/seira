@@ -5637,6 +5637,7 @@
   "settings.page.spending": "Harcamalar",
   "settings.people.activityIn": "Etkinlik Veriler bölümünde.",
   "settings.people.members": "Üyeler",
+  "estateConnection.title": "Estates",
   "linkedServers.title": "Bağlı sunucular",
   "linkedServers.empty": "Henüz bağlı sunucu yok.",
   "linkedServers.loadFailed": "Bağlı sunucular yüklenemedi.",

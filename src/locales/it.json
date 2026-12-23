@@ -6644,6 +6644,7 @@
   "settings.page.spending": "Spese",
   "settings.people.activityIn": "L'attività è in Dati.",
   "settings.people.members": "Membri",
+  "estateConnection.title": "Estates",
   "linkedServers.title": "Server collegati",
   "linkedServers.empty": "Non ci sono ancora server collegati.",
   "linkedServers.loadFailed": "Impossibile caricare i server collegati.",

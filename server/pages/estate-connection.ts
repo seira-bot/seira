@@ -2,6 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 
+import { ESTATE_ENDED, type EstateConnectionStatus, type EstateEnded } from "../../shared/estate-connection.ts";
 import { removeDeadTempFiles, writeFileDurably } from "../atomic.ts";
 import { ESTATE_CREDENTIAL, type EstateService, newEstateCredential } from "./estate-service.ts";
 
@@ -15,9 +16,7 @@ const LIFETIME_MS = 180 * DAY_MS;
 const REFRESH_AFTER_MS = DAY_MS;
 const SLOW_DOWN_MS = 5_000;
 
-const endedSchema = z.enum(["denied", "code_expired", "starter_left", "not_saved", "failed", "idle", "max_age", "reused", "revoked"]);
-/** Why the last connection or request is over. A new approval is needed after each of them. */
-export type EstateEnded = z.infer<typeof endedSchema>;
+const endedSchema = z.enum(ESTATE_ENDED);
 
 const credential = z.string().regex(ESTATE_CREDENTIAL);
 const heldSchema = z.object({
@@ -25,14 +24,6 @@ const heldSchema = z.object({
 });
 const fileSchema = z.union([heldSchema, z.object({ version: z.literal(1), ended: endedSchema })]);
 type Held = z.infer<typeof heldSchema>;
-
-export type EstateConnectionStatus =
-  | { state: "unavailable" }
-  | { state: "none" }
-  /** `code` only for the session that asked for it. */
-  | { state: "pending"; expiresAt: number; code?: { userCode: string; verificationUrl: string; warning: string } }
-  | { state: "connected"; approvedAt: number; endsAt: number }
-  | { state: "ended"; reason: EstateEnded };
 
 export interface EstateStarter {
   sessionId: string;

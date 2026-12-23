@@ -6829,6 +6829,7 @@
   "settings.page.spending": "Расходы",
   "settings.people.activityIn": "Активность — в разделе «Данные».",
   "settings.people.members": "Участники",
+  "estateConnection.title": "Estates",
   "linkedServers.title": "Связанные серверы",
   "linkedServers.empty": "Связанных серверов пока нет.",
   "linkedServers.loadFailed": "Не удалось загрузить связанные серверы.",

@@ -7661,6 +7661,7 @@
   "settings.page.spending": "支出",
   "settings.people.activityIn": "アクティビティはデータにあります。",
   "settings.people.members": "メンバー",
+  "estateConnection.title": "Estates",
   "linkedServers.title": "連携済みのサーバー",
   "linkedServers.empty": "連携済みのサーバーはまだありません。",
   "linkedServers.loadFailed": "連携済みのサーバーを読み込めませんでした。",

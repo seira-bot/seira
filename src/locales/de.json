@@ -3714,6 +3714,7 @@
   "settings.page.spending": "Ausgaben",
   "settings.people.activityIn": "Die Aktivität findest du unter Daten.",
   "settings.people.members": "Mitglieder",
+  "estateConnection.title": "Estates",
   "linkedServers.title": "Verknüpfte Server",
   "linkedServers.empty": "Noch keine verknüpften Server.",
   "linkedServers.loadFailed": "Die verknüpften Server konnten nicht geladen werden.",

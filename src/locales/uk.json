@@ -3778,6 +3778,7 @@
   "settings.page.spending": "Витрати",
   "settings.people.activityIn": "Активність — у розділі «Дані».",
   "settings.people.members": "Учасники",
+  "estateConnection.title": "Estates",
   "linkedServers.title": "Пов’язані сервери",
   "linkedServers.empty": "Пов’язаних серверів ще немає.",
   "linkedServers.loadFailed": "Не вдалося завантажити пов’язані сервери.",

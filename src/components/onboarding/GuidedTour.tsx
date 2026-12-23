@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { readAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
 import { usePanelLayout } from "@/lib/panel-layout";
 import { ANCHOR_EFFECTS, currentStep, stepNumber, TOUR_STEPS, withTourFinished, type TourEffect, type TourStep } from "@/lib/guided-tour";
@@ -6,6 +7,7 @@ import { t } from "@/lib/i18n";
 import { hintSeenPatch } from "@/lib/onboarding";
 import { sendKeyLabel, useSendKey } from "@/lib/send-key";
 import type { LocaleKey } from "@/locales";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api, useStore } from "@/state/store";
 import type { SeiraState } from "@/components/seira-character";
 import { Spotlight } from "./Spotlight";
@@ -40,6 +42,14 @@ function press(anchor: string): boolean {
   if (!el) return false;
   el.click();
   return true;
+}
+
+export function EstatesOnServer() {
+  const { state } = useStore();
+  const advanced = useAdvancedMode();
+  const admin = useOwnerOrAdmin() === true;
+  const shown = advanced && admin && !pageIsThisComputer() && !state.config?.cloudHome && !window.ogb?.remoteClient?.active;
+  return shown ? <> {t("onboarding.tour.estates-server")}</> : null;
 }
 
 const nativeSteps = ["tour.computer", "tour.computer-browser", "tour.apps", "tour.apps-panel"];
@@ -199,7 +209,7 @@ export function GuidedTour() {
       secondary={closing ? undefined : { label: t("onboarding.tour.skip"), onClick: finish }}
       onDone={finish}
     >
-      {copy(step, sendKeyLabel(sendKey))}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}
+      {copy(step, sendKeyLabel(sendKey))}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}{step.id === "tour.estates" && <EstatesOnServer />}
       {failed && <p role="alert" className="mt-2 text-danger">{t("onboarding.tour.error")}</p>}
     </Spotlight>
   );

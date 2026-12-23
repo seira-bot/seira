@@ -5637,6 +5637,7 @@
   "settings.page.spending": "Chi tiêu",
   "settings.people.activityIn": "Hoạt động nằm trong Dữ liệu.",
   "settings.people.members": "Thành viên",
+  "estateConnection.title": "Estates",
   "linkedServers.title": "Máy chủ đã liên kết",
   "linkedServers.empty": "Chưa có máy chủ nào được liên kết.",
   "linkedServers.loadFailed": "Không thể tải danh sách máy chủ đã liên kết.",

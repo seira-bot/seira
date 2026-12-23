@@ -535,6 +535,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["estates", "estatesDrafts", "chatDrafts"],
   },
   {
+    id: "estates-connection",
+    name: "Estates connection of a self-hosted server",
+    place: "Settings → Overview → Estates in Advanced mode, for an admin of a self-hosted server",
+    does: "An admin connects the server to the Estates service with a code they enter on its page, sees when the connection ends, or disconnects it. It publishes nothing yet, and says so when the service is not available.",
+  },
+  {
     id: "widgets",
     name: "Widgets",
     place: "in the chat itself",

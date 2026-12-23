@@ -42,6 +42,7 @@ export const SETTINGS_PLACES = [
   {"id":"other-computers","path":"Settings → Phone & devices → Your other computers","words":["tailscale","other computers","another computer","other computer","my other computer","computer","computers","laptop","desktop","mac","pc","share","tailnet","connect to a server"],"only":"the desktop app, on this computer's own page"},
   {"id":"tailscale","path":"Settings → Phone & devices → How your phone reaches this computer → More ways in","words":["tailscale","https","tailnet"],"advanced":true,"only":"the desktop app, on this computer's own page"},
   {"id":"domain","path":"Settings → Overview → Address","words":["address","domain","dns","https","custom domain"],"advanced":true,"only":"a self-hosted server, for admins"},
+  {"id":"estates","path":"Settings → Overview → Estates","words":["estates service","connect estates","publish"],"advanced":true,"only":"a self-hosted server, for admins"},
   {"id":"sidebar-color","path":"Settings → Overview → Sidebar → Sidebar color","words":["color","colour","tint","cloud color"]},
   {"id":"sidebar-picture","path":"Settings → Overview → Sidebar → Sidebar picture","words":["wallpaper","background","sidebar image","picture","banner","image"]},
   {"id":"show-helper","path":"Settings → Overview → Sidebar → Show the helper in the sidebar","words":["helper","starter","default bot"]},
