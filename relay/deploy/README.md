@@ -6,7 +6,11 @@ log line of the machine.
 ## Log retention: 14 days
 
 With `journald.conf`, a relay node keeps its log lines for at most 14 days. Set it before the node takes its first
-connection:
+connection.
+
+On a node that already ran, export the journal first (`sudo journalctl -o export > <file>`). journald deletes whole
+files, by the age of the first line in each, and an older file can hold up to a month. So the restart below can already
+delete recent lines of the whole machine. The 14 days apply to the exported file too: delete it in time.
 
 ```sh
 sudo install -D -m 644 journald.conf /etc/systemd/journald.conf.d/zz-seira-relay.conf
@@ -19,15 +23,15 @@ A syslog daemon keeps its own copy of the lines. `ForwardToSyslog=no` stops the 
 distributions, such as Red Hat and Fedora, let rsyslog read the journal itself, so also turn the daemon off:
 
 ```sh
-sudo systemctl disable --now syslog.socket rsyslog.service
+sudo systemctl disable --now rsyslog.service
+sudo systemctl disable --now syslog-ng.service
 ```
 
 An error that a unit does not exist is fine: the machine has no such daemon.
 
 ### A node that already ran without it
 
-journald deletes whole files, by the age of the first line in each. An older file can hold up to a month, so these
-commands can also delete recent lines of the whole machine. Export what you need first.
+After the export above, delete the older files of the journal:
 
 ```sh
 sudo journalctl --rotate
@@ -37,9 +41,11 @@ sudo journalctl --vacuum-time=13d
 Then look for relay lines in the files of the syslog daemon, and delete each file that has them:
 
 ```sh
-sudo grep -lsE 'seira-relay' /var/log/syslog* /var/log/messages*
-sudo zgrep -lsE 'seira-relay' /var/log/syslog*.gz /var/log/messages*.gz
+sudo grep -rls --exclude-dir=journal 'seira-relay' /var/log
+sudo find /var/log -name '*.gz' -exec zgrep -ls 'seira-relay' {} +
 ```
+
+If the configuration of the daemon names files in another folder, look there too.
 
 ### Check the result
 
@@ -50,7 +56,7 @@ sudo journalctl -t seira-relay -t seira-relay-caddy --output=short-iso | head -2
 ```
 
 - The last value of each setting is `13day`, `1day` and `no`.
-- No syslog daemon is `active`, and the two `grep` commands above find no file.
+- No syslog daemon is `active`, and the two search commands above find no file.
 - The first line that the node still has is not older than 14 days.
 
 journald deletes old lines when it starts a new file, and it looks for that when it writes. A node that is off keeps

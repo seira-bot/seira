@@ -71,13 +71,13 @@ Seira Relay is off for an invite unless you ask for it. A link keeps the way tha
 `https://` never moves to the relay, and a link through the relay never moves to `https://`.
 
 **What protects the link.** The two servers encrypt everything between them. The invite holds the public key of the
-server that made it, so the other server knows that it talks to the right one. The code of an
-open invite opens a session that can only accept the invite. After that, only the link's own credential opens a session,
-and that session reaches only the link's exchange and file paths.
+server that made it, so the other server knows that it talks to the right one. The code of an open invite opens a
+session that can only accept the invite. After that, only the link's own credential opens a session, and that session
+reaches only the link's exchange and file paths.
 
 **What the relay operator can see.** The relay sees which server connects and how many links it has, the IP address of
-each side, and when and how much each side sends. It never sees names, hand-offs, files, the
-invite or the link's credential.
+each side, and when and how much each side sends. It never sees names, hand-offs, files, the invite or the link's
+credential.
 
 The relay software keeps IP addresses in memory only. Its log has a line for each connection: a short hash that stands
 for the server that made the invite, the time, the duration, the size and how it closed. An error line of the web server
