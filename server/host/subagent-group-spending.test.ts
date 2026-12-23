@@ -1,4 +1,5 @@
 import { mkdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -12,7 +13,7 @@ import { assertWithinBudget } from "../spend.ts";
 import { Store } from "../store.ts";
 import type { PlannedTask, SubagentEngine } from "../subagent-groups/plan.ts";
 import type { CountedTurn } from "../subagent-groups/spending.ts";
-import { LOCAL_APPROVER } from "../subagent-groups/store.ts";
+import { LOCAL_APPROVER, planDigest } from "../subagent-groups/store.ts";
 import { createGroupWorkspaces } from "../subagent-groups/workspaces.ts";
 import { noteUsage, resetUsageTotalsForTests, type UsageCapsConfig } from "../usage-caps.ts";
 import { appendUsage, flushUsageLedger, readUsage, type UsageRow } from "../usage-ledger.ts";
@@ -75,14 +76,14 @@ function boot(over: Partial<GroupSpendingDeps> = {}) {
   const instance = { driverKind: "claudeAgent", adapter: adapter() } as unknown as ProviderInstance;
   const host = createSubagentGroupsHost({
     groups: runtime.groups, store, onChange: (listener) => store.onChange(listener), registry: { get: () => instance },
-    current: async () => ({ engines: [engine], authority: { models: [{ instanceId: "one" }], approvalMode: "full" } }),
+    engines: async () => [engine], standing: () => ({ approvalMode: "full", mayWrite: true }), known: () => true, keysOf: () => "several", proposer: () => personKey(ada.session),
     folder: () => DATA_DIR, held: () => false, paused: () => false, language: () => "en", log: () => {}, limits: { group: 1 },
     approver: (auth) => (auth.kind === "session" ? personKey(auth.session) : LOCAL_APPROVER),
     workspaces: createGroupWorkspaces({ storeDir: join(DATA_DIR, "subagent-groups"), workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
     notice: { route: (notification) => notification, announce: () => {} },
     spending: createGroupSpending({
       store, assertWithinBudget: () => {}, capRefusal: (botId) => gate.refusal(botId, true, "en"), driverKind: () => "claudeAgent", log: () => {},
-      ownerKey: null, people: () => [{ key: personKey(ada.session), email: "Ada@acme.test", label: "Laptop" }],
+      payer: (approvedBy) => (approvedBy === LOCAL_APPROVER ? { kind: "owner" } : { kind: "user", email: "Ada@acme.test", label: "Laptop" }),
       book(row, tokensReported) {
         const booked: UsageRow = { ...row, ...(tokensReported || row.costUsd !== null ? ledgerCost(row, null) : { costUsd: null }), at: new Date().toISOString() };
         noteUsage(DATA_DIR, booked, appendUsage(DATA_DIR, booked));
@@ -95,7 +96,10 @@ function boot(over: Partial<GroupSpendingDeps> = {}) {
   const bot = store.createBot({ name: "Scout" });
   const at = { botId: bot.id, threadId: store.createTask(bot.id, "Launch", false)!.threadId };
   const approve = (auth: RequestAuth, ...tasks: PlannedTask[]) => {
-    const { id, digest } = host.propose(at, tasks);
+    // Stored as it is: the planner would choose the level and the model itself.
+    const limits = { group: 1, taskMs: 3_600_000, groupMs: 3_600_000 }, id = randomUUID(), digest = planDigest(tasks, limits);
+    host.grants.set(auth.kind === "session" ? personKey(auth.session) : LOCAL_APPROVER, [{ instanceId: "one" }]);
+    runtime.groups.insert({ version: 1, id, chat: at, phase: "proposed", limits, digest, createdAt: Date.now(), tasks: tasks.map((plan) => ({ plan, status: "queued", starts: 0 })) });
     expect(host.approve(id, digest, auth)).toMatchObject({ ok: true });
     return id;
   };
@@ -172,26 +176,12 @@ it.each<[string, Partial<GroupSpendingDeps>, string]>([
 /** What one turn of a task that this person approved is booked as. */
 function booked(approvedBy: string, more: Partial<GroupSpendingDeps>, turn: Partial<CountedTurn> = {}) {
   const calls: Array<Parameters<GroupSpendingDeps["book"]>> = [];
-  const spending = createGroupSpending({ store: { bot: () => null, addTaskUsage: () => null } as unknown as GroupSpendingDeps["store"], assertWithinBudget: () => {}, capRefusal: () => null, ownerKey: null,
-    people: () => [], driverKind: () => undefined, book: (...call) => { calls.push(call); }, log: () => {}, ...more });
+  const spending = createGroupSpending({ store: { bot: () => null, addTaskUsage: () => null } as unknown as GroupSpendingDeps["store"], assertWithinBudget: () => {}, capRefusal: () => null,
+    payer: () => ({ kind: "owner" }), driverKind: () => undefined, book: (...call) => { calls.push(call); }, log: () => {}, ...more });
   const start = spending.start({ chat: { botId: "b", threadId: "t" }, approvedBy, task: task("a") });
   if (start.ok) start.count({ turnId: "t", startedAt: 0, endedAt: 1, status: "ok", tokens: { input: 1, output: 1 }, costUsd: 1, ...turn });
   return calls;
 }
-
-it("names a device without an address by its label, and somebody unknown as a person, never as the owner", () => {
-  const people = () => [{ key: "p_phone", label: "Phone" }];
-  expect(booked("p_phone", { people })[0]![0].trigger).toEqual({ kind: "user", label: "Phone" });
-  expect(booked("p_gone", { people, ownerKey: "p_owner" })[0]![0].trigger).toEqual({ kind: "user" });
-});
-
-it("names the owner of a personal Cloud, whose devices share one key, as a turn from the device in use does", () => {
-  const ownerKey = "p_owner", old = { key: ownerKey, label: "Old phone", lastSeenAt: 9 }, laptop = { key: ownerKey, email: "ada@acme.test", label: "Laptop", lastSeenAt: 1 }, tablet = { ...laptop, label: "Tablet", lastSeenAt: 5 };
-  const trigger = (...people: ReturnType<GroupSpendingDeps["people"]>) => booked(ownerKey, { ownerKey, people: () => [{ key: "p_guest", email: "bo@acme.test", lastSeenAt: 99 }, ...people] })[0]![0].trigger;
-  expect(trigger(old, laptop, tablet)).toEqual({ kind: "user", email: "ada@acme.test", label: "Tablet" });
-  expect(trigger(old)).toEqual({ kind: "user", label: "Old phone" });
-  expect(trigger()).toEqual({ kind: "owner" });
-});
 
 it("marks a turn whose engine reported nothing as one without a known price", () => {
   expect(booked("p_a", {}, { tokens: null, costUsd: null })).toEqual([[expect.objectContaining({ input: 0, output: 0, costUsd: null, usageStatus: "unavailable" }), false]]);

@@ -2,7 +2,6 @@
 import { PublicError } from "../public-error.ts";
 import type { Store } from "../store.ts";
 import type { TaskSpending } from "../subagent-groups/spending.ts";
-import { LOCAL_APPROVER } from "../subagent-groups/store.ts";
 import type { UsageRow, UsageTrigger } from "../usage-ledger.ts";
 
 export interface GroupSpendingDeps {
@@ -11,10 +10,8 @@ export interface GroupSpendingDeps {
   assertWithinBudget(): void;
   /** Why a reached usage cap keeps this bot's work from starting while a person waits for it, or null. */
   capRefusal(botId: string, threadId: string): string | null;
-  /** Everyone known by an address or a device, under the key that an approval of theirs is stored with. */
-  people(): ReadonlyArray<{ key: string; email?: string; label?: string; lastSeenAt?: number }>;
-  /** The one key that all devices of a personal Cloud's owner share. */
-  ownerKey: string | null;
+  /** Whom the usage is counted for, by the key that approved the group. */
+  payer(approvedBy: string): UsageTrigger;
   driverKind(instanceId: string): string | undefined;
   book(row: Omit<UsageRow, "at" | "costSource">, tokensReported: boolean): void;
   log?(line: string): void;
@@ -32,21 +29,12 @@ export function createGroupSpending({ log = (line) => console.error("subagent gr
     }
   }
 
-  function payer(approvedBy: string): UsageTrigger {
-    if (approvedBy === LOCAL_APPROVER) return { kind: "owner" };
-    // Devices of one person share a key: the one with an address names them best, then the one in use.
-    const [known] = deps.people().filter(({ key }) => key === approvedBy)
-      .sort((one, other) => Number(Boolean(other.email)) - Number(Boolean(one.email)) || (other.lastSeenAt ?? 0) - (one.lastSeenAt ?? 0));
-    if (!known && approvedBy === deps.ownerKey) return { kind: "owner" };
-    return { kind: "user", ...(known?.email ? { email: known.email } : {}), ...(known?.label ? { label: known.label } : {}) };
-  }
-
   return {
     start({ chat: { botId, threadId }, approvedBy, task: { selection: { instanceId, model } } }) {
       const text = refusal(botId, threadId);
       if (text !== null) return { ok: false, text };
       // Read before the turn: the bot, the provider and the person may be gone when it ends.
-      const botName = deps.store.bot(botId)?.name ?? "", driverKind = deps.driverKind(instanceId) ?? "unknown", trigger = payer(approvedBy);
+      const botName = deps.store.bot(botId)?.name ?? "", driverKind = deps.driverKind(instanceId) ?? "unknown", trigger = deps.payer(approvedBy);
       return {
         ok: true,
         count({ turnId, startedAt, endedAt, status, reason, tokens, costUsd }) {

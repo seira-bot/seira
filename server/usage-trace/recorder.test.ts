@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import { json, readBody } from "../harness/http.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
-import { createTraceRecorder, tracedFields } from "./recorder.ts";
+import { createTraceRecorder } from "./recorder.ts";
 import { daysBetween, flushSpans, readSpans } from "./spans.ts";
 
 const T0 = Date.UTC(2026, 9, 22, 9, 0, 0);
@@ -44,8 +44,8 @@ describe("trace recorder", () => {
     const recorder = createTraceRecorder({ dataDir: dataDir() });
     recorder.observe(started("chat", "own", 0));
     recorder.observe(completed("chat", "own", 1_000));
-    expect(tracedFields(recorder, { threadId: "chat", turnId: "task" })).toEqual({});
-    expect(tracedFields(recorder, { threadId: "chat" })).toMatchObject({ turnId: "own", outcome: { status: "ok" } });
+    expect(recorder.settle({ threadId: "chat", turnId: "task" })).toEqual({});
+    expect(recorder.settle({ threadId: "chat" })).toMatchObject({ turnId: "own", outcome: { status: "ok" } });
   });
 
   it("times each AI step and tool from the engine's own events and hands the turn to its usage row", async () => {
@@ -58,13 +58,13 @@ describe("trace recorder", () => {
     recorder.observe(done("chief", "t1", 7_500, "toolu_1"));
     recorder.observe(usage("chief", "t1", 9_000, { itemId: "msg_2", input: 600, cachedInput: 500, output: 20, contextTokens: 600 }));
     recorder.observe(completed("chief", "t1", 9_500));
-    const row = recorder.settle("chief");
+    const row = recorder.settle({ threadId: "chief" });
     expect(row).toMatchObject({
       turnId: "t1", startedAt: new Date(T0).toISOString(), endedAt: new Date(T0 + 9_500).toISOString(),
       outcome: { status: "ok" }, steps: 2, tools: 1, toolErrors: 0, cacheWrite: 20, contextTokens: 600, usageStatus: "complete",
     });
     expect(row).not.toHaveProperty("parent");
-    expect(recorder.settle("chief")).toEqual({});
+    expect(recorder.settle({ threadId: "chief" })).toEqual({});
     await flushSpans(dir);
     const spans = (await readSpans(dir, daysBetween(T0, T0 + 10_000), new Set(["chief:t1"]))).get("chief:t1")!;
     const steps = spans.filter((span) => span.kind === "step");
@@ -80,28 +80,28 @@ describe("trace recorder", () => {
     recorder.observe(started("chief", "c1", 0));
     recorder.link("node-b", "node-a", { threadId: "chief", turnId: "c1" });
     recorder.observe(completed("chief", "c1", 1_000));
-    recorder.settle("chief");
+    recorder.settle({ threadId: "chief" });
     recorder.expect("writer", { node: "node-b" });
     recorder.observe(started("writer", "w1", 1_500));
     recorder.observe(completed("writer", "w1", 4_000));
-    expect(recorder.settle("writer")).toMatchObject({ turnId: "w1", parent: { threadId: "chief", turnId: "c1" } });
+    expect(recorder.settle({ threadId: "writer" })).toMatchObject({ turnId: "w1", parent: { threadId: "chief", turnId: "c1" } });
     recorder.expect("chief", { node: "node-a", resumed: true });
     recorder.observe(started("chief", "c2", 4_200));
     recorder.observe(completed("chief", "c2", 5_000));
-    expect(recorder.settle("chief")).toMatchObject({ turnId: "c2", parent: { threadId: "chief", turnId: "c1" } });
+    expect(recorder.settle({ threadId: "chief" })).toMatchObject({ turnId: "c2", parent: { threadId: "chief", turnId: "c1" } });
     recorder.expect("room", { parent: { threadId: "room", turnId: "r1" } });
     recorder.observe(started("room", "r2", 6_000));
     recorder.observe(completed("room", "r2", 7_000));
-    expect(recorder.settle("room")).toMatchObject({ parent: { threadId: "room", turnId: "r1" } });
+    expect(recorder.settle({ threadId: "room" })).toMatchObject({ parent: { threadId: "room", turnId: "r1" } });
     expect(recorder.liveTurns()).toEqual([]);
     recorder.observe(started("writer", "w2", 8_000));
     recorder.observe(done("writer", "w1", 8_100, "late-item"));
     recorder.observe(started("writer", "w1", 8_200));
     recorder.observe(completed("writer", "w2", 9_000));
-    const unlinked = recorder.settle("writer");
+    const unlinked = recorder.settle({ threadId: "writer" });
     expect(unlinked).toMatchObject({ turnId: "w2", tools: 0 });
     expect(unlinked).not.toHaveProperty("parent");
-    expect(recorder.settle("writer")).toEqual({});
+    expect(recorder.settle({ threadId: "writer" })).toEqual({});
   });
 
   it("closes a tool still open at the turn's end, keeps one span per engine id, and says why a turn failed", async () => {
@@ -114,7 +114,7 @@ describe("trace recorder", () => {
     recorder.observe(tool("bot", "t1", 1_000, "b", "mcp__browser__agent_browser_open", { url: "https://www.example.com/pricing" }));
     recorder.observe(event("bot", "t1", 1_100, { type: "runtime.error", message: "Claude API overloaded (529)" }));
     recorder.observe(event("bot", "t1", 1_200, { type: "turn.completed", ok: false, stopReason: "api_error" }));
-    expect(recorder.settle("bot")).toMatchObject({ tools: 2, toolErrors: 1, outcome: { status: "error", reason: "Claude API overloaded (529)" }, usageStatus: "unavailable" });
+    expect(recorder.settle({ threadId: "bot" })).toMatchObject({ tools: 2, toolErrors: 1, outcome: { status: "error", reason: "Claude API overloaded (529)" }, usageStatus: "unavailable" });
     await flushSpans(dir);
     const tools = (await readSpans(dir, daysBetween(T0, T0), new Set(["bot:t1"]))).get("bot:t1")!.filter((span) => span.kind === "tool");
     expect(tools).toHaveLength(2);
@@ -131,7 +131,7 @@ describe("trace recorder", () => {
     recorder.observe(done("bot", "t1", 2_000, "toolu_9"));
     recorder.receipt("bot", { name: "list_room_targets", startedAt: T0 + 3_000, endedAt: T0 + 3_400, ok: false, error: "Not allowed" });
     recorder.observe(completed("bot", "t1", 5_000));
-    expect(recorder.settle("bot")).toMatchObject({ steps: 3, tools: 2, toolErrors: 1 });
+    expect(recorder.settle({ threadId: "bot" })).toMatchObject({ steps: 3, tools: 2, toolErrors: 1 });
     await flushSpans(dir);
     const spans = (await readSpans(dir, daysBetween(T0, T0), new Set(["bot:t1"]))).get("bot:t1")!;
     expect(spans.filter((span) => span.kind === "tool").map((span) => span.kind === "tool" && [span.name, span.startedAt - T0, span.endedAt! - T0, span.timedBy, span.status]))
@@ -182,7 +182,7 @@ describe("trace recorder", () => {
     clock += 61_000;
     recorder.observe(event("writer", "w1", clock - T0, { type: "turn.started" }));
     recorder.observe(event("writer", "w1", clock - T0 + 10, { type: "turn.completed", ok: true }));
-    expect(recorder.settle("writer")).not.toHaveProperty("parent");
+    expect(recorder.settle({ threadId: "writer" })).not.toHaveProperty("parent");
     await flushSpans(dir);
     const t1 = (await readSpans(dir, daysBetween(T0, T0), new Set(["bot:t1"]))).get("bot:t1")!;
     expect(t1.find((span) => span.kind === "tool")).toMatchObject({ status: "ended", endedAt: T0 + 500 });
@@ -211,7 +211,7 @@ describe("trace recorder", () => {
       await received.promise;
       if (previous === "settled") {
         recorder.observe(completed("bot", "t1", 200));
-        recorder.settle("bot");
+        recorder.settle({ threadId: "bot" });
       }
       recorder.observe(started("bot", "t2", 300));
       clock = T0 + 400;
@@ -238,7 +238,7 @@ describe("trace recorder", () => {
     recorder.observe(started("codex", "t1", 0, "codex"));
     recorder.observe(usage("codex", "t1", 500, { input: 1_000, output: 100, cachedInput: 200, reasoning: 30 }, "codex"));
     recorder.observe(completed("codex", "t1", 1_000));
-    recorder.settle("codex");
+    recorder.settle({ threadId: "codex" });
     recorder.observe(started("codex", "t2", 2_000, "codex"));
     recorder.observe(usage("codex", "t2", 2_500, { input: 1_800, output: 160, cachedInput: 900, reasoning: 50 }, "codex"));
     const live = recorder.liveTurns().find((turn) => turn.turnId === "t2")!;
@@ -265,7 +265,7 @@ describe("trace recorder", () => {
     const end = performance.now();
     const endCpu = process.threadCpuUsage();
     observe(completed("busy", "t1", 20_100));
-    expect(recorder.settle("busy")).toMatchObject({ tools: 2_000 });
+    expect(recorder.settle({ threadId: "busy" })).toMatchObject({ tools: 2_000 });
     const settleMs = performance.now() - end;
     const settleCpu = process.threadCpuUsage(endCpu);
     const settleCpuMs = (settleCpu.user + settleCpu.system) / 1_000;

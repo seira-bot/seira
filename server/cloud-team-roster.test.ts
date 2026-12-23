@@ -36,7 +36,7 @@ function phoneSession(token: string) {
 }
 
 /** The Admin as the Team Cloud meets it: checks the signature, answers each address's role from `roster`. */
-function admin(roster: Record<string, string | null>, options: { status?: number; down?: boolean; timers?: Array<{ run: () => void; ms: number }> } & Pick<TeamRosterOptions, "vouched" | "notInTeam" | "keyMakers"> & Partial<Pick<TeamRosterOptions, "sessions" | "log">> = {}) {
+function admin(roster: Record<string, string | null>, options: { status?: number; down?: boolean; timers?: Array<{ run: () => void; ms: number }> } & Pick<TeamRosterOptions, "vouched" | "notInTeam" | "alsoAsk"> & Partial<Pick<TeamRosterOptions, "sessions" | "log">> = {}) {
   const asked: string[][] = [];
   const fetchImpl = (async (url: string, init: RequestInit) => {
     if (options.down) throw new TypeError("fetch failed");
@@ -50,7 +50,7 @@ function admin(roster: Record<string, string | null>, options: { status?: number
     return Response.json({ members: Object.fromEntries(emails.map((email) => [email, roster[email] ?? null])) });
   }) as unknown as typeof fetch;
   const roster_ = startTeamRoster({ machineId: "cm-home", adminOrigin: ADMIN, secret: SECRET, sessions: options.sessions ?? registry, fetchImpl, now: () => clock, ...(options.log ? { log: options.log } : {}),
-    ...(options.vouched ? { vouched: options.vouched } : {}), ...(options.notInTeam ? { notInTeam: options.notInTeam } : {}), ...(options.keyMakers ? { keyMakers: options.keyMakers } : {}),
+    ...(options.vouched ? { vouched: options.vouched } : {}), ...(options.notInTeam ? { notInTeam: options.notInTeam } : {}), ...(options.alsoAsk ? { alsoAsk: options.alsoAsk } : {}),
     setTimer: (run, ms) => { options.timers?.push({ run, ms }); return {}; }, clearTimer: () => {} });
   return { check: roster_.check, soon: roster_.soon, asked };
 }
@@ -177,7 +177,7 @@ describe("a Team Cloud's roster check", () => {
 
   it("asks about the makers of keys that still work, in a request of their own, with no session at all", async () => {
     const vouched: Array<[string, string]> = [], gone: string[] = [];
-    const { check, asked } = admin({ "ben@acme.test": "member" }, { keyMakers: () => ["Ben@acme.test", "cy@acme.test"], vouched: (email, role) => vouched.push([email, role]), notInTeam: (email) => gone.push(email) });
+    const { check, asked } = admin({ "ben@acme.test": "member" }, { alsoAsk: () => ["Ben@acme.test", "cy@acme.test"], vouched: (email, role) => vouched.push([email, role]), notInTeam: (email) => gone.push(email) });
     await check();
     expect(asked).toEqual([["ben@acme.test", "cy@acme.test"]]);
     expect(vouched).toEqual([["ben@acme.test", "member"]]);
@@ -187,7 +187,7 @@ describe("a Team Cloud's roster check", () => {
   it("asks once about a key maker who also has a session, and asks about every maker in turn when there are many", async () => {
     const ada = browserSession();
     const many = Array.from({ length: TEAM_ROSTER_MAX + 20 }, (_, index) => `m${index}@acme.test`);
-    const { check, asked } = admin({ [ADA.email]: "member" }, { keyMakers: () => [ADA.email, ...many] });
+    const { check, asked } = admin({ [ADA.email]: "member" }, { alsoAsk: () => [ADA.email, ...many] });
     clock += 5 * MINUTE;
     registry.authenticate(ada);
     await check();
@@ -218,14 +218,14 @@ describe("a Team Cloud's roster check", () => {
   it("still asks about the key makers when the sessions cannot be listed, and about the sessions when the makers cannot", async () => {
     const gone: string[] = [], logs: string[] = [];
     const broken = { membersToVouch: () => { throw new Error("sessions.json unreadable"); }, vouchMember: () => {}, revokeMember: () => 0 };
-    const first = admin({}, { sessions: broken, log: (line) => logs.push(line), keyMakers: () => ["cy@acme.test"], notInTeam: (email) => gone.push(email) });
+    const first = admin({}, { sessions: broken, log: (line) => logs.push(line), alsoAsk: () => ["cy@acme.test"], notInTeam: (email) => gone.push(email) });
     await first.check();
     expect(first.asked).toEqual([["cy@acme.test"]]);
     expect(gone).toEqual(["cy@acme.test"]);
     const ada = browserSession();
     clock += 5 * MINUTE;
     registry.authenticate(ada);
-    const second = admin({}, { log: (line) => logs.push(line), keyMakers: () => { throw new Error("bot-api.json unreadable"); }, notInTeam: (email) => gone.push(email) });
+    const second = admin({}, { log: (line) => logs.push(line), alsoAsk: () => { throw new Error("bot-api.json unreadable"); }, notInTeam: (email) => gone.push(email) });
     await second.check();
     expect(second.asked).toEqual([[ADA.email]]);
     expect(registry.authenticate(ada)).toBeNull();

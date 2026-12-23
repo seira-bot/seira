@@ -31,6 +31,8 @@ export interface GroupAuthority extends Pick<ThreadModelContext, "refusal" | "al
   models: readonly ModelGrant[];
   /** The original chat's level. No child runs above it. */
   approvalMode: ApprovalMode;
+  /** Whether a task may change files here at all. */
+  mayWrite: boolean;
 }
 
 export type ChoiceProblem =
@@ -49,6 +51,7 @@ export type PlannedTask = Omit<SubagentTask, "models" | "approvalMode"> & {
 
 export type GroupProblem = ProposalProblem
   | { code: "level_not_allowed"; taskId: string; approvalMode: ApprovalMode }
+  | { code: "writes_not_allowed"; taskId: string }
   | { code: "no_model"; taskId: string; refused: RefusedChoice[] };
 
 export type GroupPlan = { ok: true; tasks: PlannedTask[] } | { ok: false; problems: GroupProblem[] };
@@ -154,6 +157,10 @@ export function planGroup(raw: unknown, engines: readonly SubagentEngine[], auth
   const problems: GroupProblem[] = [];
   const planned: PlannedTask[] = [];
   for (const { models, approvalMode, ...task } of proposal.tasks) {
+    if (task.access === "write" && !authority.mayWrite) {
+      problems.push({ code: "writes_not_allowed", taskId: task.id });
+      continue;
+    }
     // A turn without a shell runs at Ask on every engine that has one.
     const level = approvalMode ?? (task.access === "write" ? authority.approvalMode : "ask");
     if (!levelWithin(level, authority.approvalMode) || (task.access !== "write" && level !== "ask")) {
@@ -167,13 +174,22 @@ export function planGroup(raw: unknown, engines: readonly SubagentEngine[], auth
   return problems.length ? { ok: false, problems } : { ok: true, tasks: planned };
 }
 
-export type StartProblem = { reason: ChoiceProblem | "level_not_allowed"; detail?: string };
+export type StartProblem = { reason: ChoiceProblem | "level_not_allowed" | "writes_not_allowed"; detail?: string };
+
+/** Whether the person still allows a task approved earlier. Reads no provider, so a task that runs can be asked too. */
+export function authorityProblem({ selection, access, approvalMode: level }: PlannedTask, authority: GroupAuthority): StartProblem | null {
+  if (access === "write" && !authority.mayWrite) return { reason: "writes_not_allowed" };
+  if (!levelWithin(level, authority.approvalMode) || (access !== "write" && level !== "ask")) return { reason: "level_not_allowed" };
+  if (!granted(selection, authority.models)) return { reason: "not_approved" };
+  return authority.allows?.(selection) === false ? { reason: "denied_by_policy" } : null;
+}
 
 /** Whether a task approved earlier may still start, on exactly the model it was approved with. Security invariant: ask it
  * at every start, with what the provider and the person's grants say then. Nothing stands in for a refused model. */
 export function startProblem(task: PlannedTask, engines: readonly SubagentEngine[], authority: GroupAuthority): StartProblem | null {
   const { selection, access, approvalMode: level } = task;
-  if (!levelWithin(level, authority.approvalMode) || (access !== "write" && level !== "ask")) return { reason: "level_not_allowed" };
+  const refused = authorityProblem(task, authority);
+  if (refused) return refused;
   const engine = engines.find(({ instanceId }) => instanceId === selection.instanceId);
   if (!engine) return { reason: "unknown_provider" };
   const problem = choiceProblem({ engine, model: selection.model }, selection, access, level, authority);

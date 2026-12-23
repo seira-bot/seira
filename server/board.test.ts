@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_TITLE_CHARS } from "../shared/board.ts";
 import type { BoardClosure } from "./board-closed.ts";
-import { boardView, botMayClose, type BoardSources, type BoardViewer } from "./board.ts";
+import { boardView, botMayClose, type BoardSources, type BoardViewer, waitingCards } from "./board.ts";
+import { WORKFLOW_TIME_WAIT, workflowBotWait } from "./workflows/rest-text.ts";
+import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
 
 const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
@@ -106,24 +108,36 @@ describe("conversation cards", () => {
         thread({ threadId: "ok", activity: "working" }),
       ),
     });
-    expect(cards.map((c) => c.id).sort()).toEqual(["handoff:a", "routine:r", "thread:ok"]);
+    expect(cards.map((c) => c.id).sort()).toEqual(["handoff:a", "thread:ok"]);
   });
 });
 
 describe("automation run cards", () => {
-  it("maps each run status", () => {
+  it("makes a card only for a run that failed or waits on the person", () => {
     const cards = board({ runs: [
-      run({ id: "q", status: "queued" }), run({ id: "r", status: "running" }), run({ id: "w", status: "waiting" }),
+      run({ id: "q", status: "queued" }), run({ id: "r", status: "running" }), run({ id: "t", status: "waiting", attention: ROUTINE_HANDOFF_WAIT }),
+      run({ id: "b", status: "waiting", attention: workflowBotWait("Cleo") }), run({ id: "p", status: "waiting", attention: WORKFLOW_TIME_WAIT }),
+      run({ id: "w", status: "waiting", attention: "Which list?", waitingSince: NOW - 5, startedAt: NOW - 50, threadId: "tw" }),
       run({ id: "f", status: "failed", error: "Boom", finishedAt: NOW - 10 }), run({ id: "d", status: "completed", finishedAt: NOW - 20, threadId: "tt", groupId: "g" }),
       run({ id: "c", status: "cancelled" }), run({ id: "m", status: "missed" }),
     ] });
     const by = Object.fromEntries(cards.map((c) => [c.id, c]));
-    expect(Object.keys(by).sort()).toEqual(["routine:d", "routine:f", "routine:q", "routine:r", "routine:w"]);
-    expect(by["routine:q"]).toMatchObject({ column: "todo", state: "queued", title: "Daily digest", routineId: "r1" });
-    expect(by["routine:r"]).toMatchObject({ column: "working", state: "running" });
-    expect(by["routine:w"]).toMatchObject({ column: "working", state: "running" });
+    expect(Object.keys(by).sort()).toEqual(["routine:f", "routine:w"]);
+    expect(by["routine:w"]).toMatchObject({ column: "needs-you", state: "waiting-on-you", title: "Daily digest", routineId: "r1", threadId: "tw", updatedAt: NOW - 5 });
+    expect(by["routine:w"]).not.toHaveProperty("question");
     expect(by["routine:f"]).toMatchObject({ column: "needs-you", state: "failed", error: "Boom", updatedAt: NOW - 10 });
-    expect(by["routine:d"]).toMatchObject({ column: "done", state: "completed", threadId: "tt", groupId: "g", updatedAt: NOW - 20 });
+  });
+
+  it("counts a run that waits on the person with the waiting cards, and a failed one not", () => {
+    const view = boardView({ handoffs: () => [], threads: [], runs: () => [run({ id: "w", status: "waiting" }), run({ id: "f", status: "failed", finishedAt: NOW })] }, everyone, NOW);
+    expect(waitingCards(view).map((card) => card.id)).toEqual(["routine:w"]);
+  });
+
+  it("shows a waiting run again when it waits anew after a close", () => {
+    const at = (waitingSince: number) => boardView({ handoffs: () => [], threads: [], runs: () => [run({ id: "w", status: "waiting", waitingSince })],
+      closed: () => ({ at: NOW - 100, by: { kind: "person", name: "Rama" } }) }, everyone, NOW).cards[0]!.column;
+    expect(at(NOW - 200)).toBe("done");
+    expect(at(NOW - 50)).toBe("needs-you");
   });
 
   it("asks for hand-offs and runs inside the window", () => {
@@ -167,7 +181,7 @@ describe("window, limit, order and visibility", () => {
     const cards = board({
       handoffs: [handoff({ id: "hidden" }), handoff({ id: "shown" })],
       threads: [{ botId: "atlas", task: thread({ threadId: "hid", activity: "working" }) }, { botId: "atlas", task: thread({ threadId: "vis", activity: "working" }) }],
-      runs: [run({ id: "s", botId: "secret" }), run({ id: "p", botId: "atlas" })],
+      runs: [run({ id: "s", botId: "secret", status: "waiting" }), run({ id: "p", botId: "atlas", status: "waiting" })],
     }, viewer);
     expect(cards.map((c) => c.id).sort()).toEqual(["handoff:shown", "routine:p", "thread:vis"]);
   });
@@ -271,6 +285,24 @@ describe("todo cards and the viewer", () => {
   });
 });
 
+describe("a todo that became a routine", () => {
+  const repeating = { id: "t1", title: "Plan", status: "queued", start: { kind: "free" }, rank: 1, madeBy: { kind: "person", name: "R" }, botId: "atlas", routineId: "r1",
+    attempts: 0, depth: 0, createdAt: NOW - HOUR, updatedAt: NOW - HOUR } as unknown as import("../shared/todo.ts").Todo;
+  const ids = (runs: Run[], routineRan?: BoardSources["routineRan"]) =>
+    boardView({ handoffs: () => [], threads: [], runs: () => runs, todos: () => ({ todos: [repeating], picker: null }), ...(routineRan ? { routineRan } : {}) }, everyone, NOW).cards.map((card) => card.id);
+
+  it("keeps its To do card until its first run starts", () => {
+    expect(ids([])).toEqual(["todo:t1"]);
+    expect(ids([run({ id: "q" }), run({ id: "m", status: "missed" }), run({ id: "other", routineId: "r2", startedAt: NOW })])).toEqual(["todo:t1"]);
+    expect(ids([run({ id: "r", status: "running", startedAt: NOW })])).toEqual([]);
+  });
+
+  it("stays gone when its first run is older than the Board's window", () => {
+    expect(ids([], (routineId) => routineId === "r1")).toEqual([]);
+    expect(ids([], () => false)).toEqual(["todo:t1"]);
+  });
+});
+
 describe("Coming up", () => {
   type Routine = ReturnType<NonNullable<BoardSources["routines"]>>[number];
   const routine = (id: string, inMinutes: number, over: Partial<Routine> = {}): Routine => ({
@@ -298,8 +330,23 @@ describe("Coming up", () => {
     expect(result.comingUpMore).toBe(0);
   });
 
+  it("lists the runs that are going, running ones first, and hides what the viewer may not see", () => {
+    const viewer: BoardViewer = { ...everyone, routine: (ref) => ref.botId !== "hidden" };
+    const result = view([], viewer, [
+      run({ id: "q", status: "queued", retryAt: NOW + 5 }), run({ id: "late", status: "running", startedAt: NOW - 10 }),
+      run({ id: "mate", status: "waiting", attention: ROUTINE_HANDOFF_WAIT, startedAt: NOW - 20, threadId: "t9", groupId: "g1", routineName: "**Weekly** report" }),
+      run({ id: "ask", status: "waiting", attention: "Which list?" }), run({ id: "secret", status: "running", botId: "hidden" }),
+      ...(["completed", "failed", "cancelled", "missed"] as const).map((status) => run({ id: status, status, finishedAt: NOW })),
+    ]);
+    expect(result.runsNow).toEqual([
+      { runId: "mate", routineId: "r1", name: "Weekly report", botId: "atlas", groupId: "g1", threadId: "t9", state: "running", at: NOW - 20 },
+      { runId: "late", routineId: "r1", name: "Daily digest", botId: "atlas", state: "running", at: NOW - 10 },
+      { runId: "q", routineId: "r1", name: "Daily digest", botId: "atlas", state: "queued", at: NOW + 5 },
+    ]);
+  });
+
   it("is absent when the server gives no routines", () => {
     const result = boardView({ handoffs: () => [], threads: [], runs: () => [] }, everyone, NOW);
-    expect(result).toEqual({ cards: [] });
+    expect(result).toEqual({ cards: [], runsNow: [] });
   });
 });

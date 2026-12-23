@@ -167,7 +167,7 @@ describe("a key maker's authority over time, with no session", () => {
     // The signed clock follows the test clock, so moving it is not a clock break (cloud-home.ts createClockAnchor).
     const pairing = createCloudPairing({ secret: SECRET, sessions, team: TEAM, now: () => clock, monoNow: () => clock, startedAt: clock - 3600_000, startedMono: clock - 3600_000 });
     const { check, soon } = startTeamRoster({ machineId: "cm-home", adminOrigin: "https://cloud.example.test", secret: "s".repeat(43), fetchImpl, now: () => clock, setTimer: () => ({}), clearTimer: () => {},
-      sessions, vouched: word.vouched, notInTeam: word.notInTeam, keyMakers: word.keyMakers });
+      sessions, vouched: word.vouched, notInTeam: word.notInTeam, alsoAsk: word.keyMakers });
     const may = keyMakerMay({ team: true, keyOf, people: () => people.everyone(), memberEdits: (email, botId) => email === ADA.email && botId === "scout", now: () => clock, answer: word.answer });
     /** A pairing request the Admin signs now for this member, kept as sent so that a test can send it again. */
     const adminSigns = (member: KeyMakerPerson) => {

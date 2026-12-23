@@ -544,6 +544,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/storage/history
 /api/storage/history/clear
 /api/storage/tmp/clear
+/api/subagent-groups/models
 /api/sync
 /api/sync/changes
 /api/sync/folders

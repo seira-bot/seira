@@ -78,6 +78,7 @@ function teamData(root: string): void {
     runtime.insert(assignment("as-team", "main"), { kind: "enqueued", at: 1_000 });
     runtime.insert(assignment("as-bob", "bob-chat"), { kind: "enqueued", at: 1_000 });
     for (const [id, threadId] of [["group-team", "main"], ["group-bob", "bob-chat"]] as const) {
+      runtime.groups.grants.set("p_ada", [{ instanceId: "claude" }]);
       runtime.groups.insert({ version: 1, id, chat: { botId: "bot", threadId }, phase: "proposed", limits: GROUP_LIMITS, digest: planDigest([GROUP_TASK], GROUP_LIMITS), createdAt: 1_000,
         tasks: [{ plan: GROUP_TASK, status: "queued", starts: 0 }] });
     }
@@ -198,6 +199,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     }
     expect(table(runtime, "SELECT id FROM assignments").map((row) => row.id)).toEqual(["as-team"]);
     expect(table(runtime, "SELECT assignment_id AS id FROM assignment_events").map((row) => row.id)).toEqual(["as-team"]);
+    expect(table(runtime, "SELECT person FROM subagent_group_grants")).toEqual([]);
     expect(table(runtime, "SELECT id FROM subagent_groups").map((row) => row.id)).toEqual(["group-team"]);
     expect(table(messages, "SELECT bot_id AS id FROM memory_files").map((row) => row.id)).toEqual(["bot"]);
     expect(textOf(messages).toLowerCase()).not.toContain("secret");
