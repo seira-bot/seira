@@ -13,7 +13,7 @@ export function useBoardActions() {
   const [moved, setMoved] = useState(false);
   const [moveFailed, setMoveFailed] = useState<string | null>(null);
 
-  const openConversation = useCallback((card: BoardCard) => {
+  const openConversation = useCallback((card: Pick<BoardCard, "botId" | "threadId">) => {
     if (!card.threadId) return;
     openThread(dispatch, { botId: card.botId, threadId: card.threadId }, state, showThreads);
   }, [dispatch, state, showThreads]);

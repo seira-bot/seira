@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import type { BoardCard, BoardView } from "../../shared/board";
+import type { BoardCard, BoardComingUp, BoardRunNow, BoardView } from "../../shared/board";
 import type { ServerFrame } from "../../shared/wire";
 import { listenLiveFrames } from "@/lib/live-events";
 import { api } from "@/state/api";
@@ -11,12 +11,16 @@ export interface BoardState {
   cards: BoardCard[];
   /** The bot whose work is shown; null shows every bot. */
   botId: string | null;
+  /** The next planned routine runs; null while the server sends none (an older one). */
+  comingUp: BoardComingUp[] | null;
+  comingUpMore: number;
+  runsNow: BoardRunNow[];
 }
 
 const REREAD_MS = 800;
-const LIVE_KINDS: ReadonlySet<ServerFrame["kind"]> = new Set(["bot", "group", "routine.run", "todos"]);
+const LIVE_KINDS: ReadonlySet<ServerFrame["kind"]> = new Set(["bot", "group", "routine", "routine.deleted", "routine.run", "todos"]);
 
-let state: BoardState = { loaded: false, failed: false, cards: [], botId: null };
+let state: BoardState = { loaded: false, failed: false, cards: [], botId: null, comingUp: null, comingUpMore: 0, runsNow: [] };
 const listeners = new Set<() => void>();
 let reading: Promise<void> | null = null;
 let readAgain = false;
@@ -40,7 +44,8 @@ export function loadBoard(options: { background?: boolean } = {}): Promise<void>
         readAgain = false;
         try {
           const view = await api<BoardView>("/api/board", options.background ? { background: true } : undefined);
-          set({ ...state, loaded: true, failed: false, cards: Array.isArray(view?.cards) ? view.cards : [] });
+          set({ ...state, loaded: true, failed: false, cards: Array.isArray(view?.cards) ? view.cards : [],
+            comingUp: view?.comingUp ?? null, comingUpMore: view?.comingUpMore ?? 0, runsNow: view?.runsNow ?? [] });
         } catch {
           set({ ...state, failed: true });
         }
@@ -94,6 +99,6 @@ export function resetBoardForTest(): void {
   if (timer) clearTimeout(timer);
   timer = null; reading = null; readAgain = false; watchers = 0;
   stopListening?.(); stopListening = null;
-  state = { loaded: false, failed: false, cards: [], botId: null };
+  state = { loaded: false, failed: false, cards: [], botId: null, comingUp: null, comingUpMore: 0, runsNow: [] };
   listeners.clear();
 }

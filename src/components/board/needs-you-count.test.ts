@@ -43,7 +43,7 @@ function place() {
     { id: "h0", botId: atlas.id, threadId: atlas.threadId, text: "Launch", createdAt: NOW - 9_000, status: "source", result: "", mode: "work" },
     { id: "h1", parentId: "h0", botId: atlas.id, threadId: work.threadId, text: "Draft the post", createdAt: NOW - 9_000, status: "failed", result: "The page did not load", mode: "work" },
   ] as ReturnType<BoardSources["handoffs"]>;
-  const runs = [{ id: "r1", routineId: "weekly", routineName: "Weekly report", botId: atlas.id, status: "failed", manual: false, scheduledFor: NOW - 8_000, finishedAt: NOW - 7_000, error: "Sheet not found" }];
+  const runs: Array<Record<string, unknown>> = [{ id: "r1", routineId: "weekly", routineName: "Weekly report", botId: atlas.id, status: "failed", manual: false, scheduledFor: NOW - 8_000, finishedAt: NOW - 7_000, error: "Sheet not found" }];
   const todo = { id: "t1", title: "Plan the offsite", status: "open", start: { kind: "free" }, rank: 1, madeBy: { kind: "person", name: "R" }, attempts: 0, depth: 0, createdAt: NOW, updatedAt: NOW };
   const visible = new VisibleSet(store.bots, store.groups, SEES_EVERYTHING);
 
@@ -56,7 +56,7 @@ function place() {
     visibleFor: () => visible, closures: { get: () => undefined, close: () => undefined } as unknown as BoardRouteDeps["closures"], closerName: () => "R", todoActions: {} as BoardRouteDeps["todoActions"],
     sources: () => ({
       handoffs: () => handoffs, runs: () => runs as unknown as ReturnType<BoardSources["runs"]>, todos: () => ({ todos: [todo as never], picker: null }),
-      threads: store.tasks(atlas.id).map((task) => ({ botId: atlas.id, task: { threadId: task.threadId, title: task.title, createdAt: task.createdAt, activity: activity[task.threadId] } })),
+      threads: store.bots.flatMap((bot) => store.tasks(bot.id).map((task) => ({ botId: bot.id, task: { threadId: task.threadId, title: task.title, createdAt: task.createdAt, activity: activity[task.threadId], ...(task.routineRunId ? { routineRunId: task.routineRunId } : {}) } }))),
     }),
   };
   const today: TodayRouteDeps = {
@@ -85,7 +85,19 @@ function place() {
     store.patchMessage(atlas.threadId, asked.id, { card: { ...asked.card!, answered: "answer", answeredText: "A" } });
     delete activity[atlas.threadId];
   };
-  return { atlas, refresh, answer };
+  /** A run that waits for an answer, asked by the run's bot or by the bot of a workflow step in a chat of its own. */
+  const waitingRun = (asker: "run" | "step") => {
+    const own = store.createTask(atlas.id, "Flow", false)!;
+    const cleo = store.createBot({ name: "Cleo" });
+    const step = store.createTask(cleo.id, "Flow step", false)!;
+    for (const [bot, task] of [[atlas, own], [cleo, step]] as const) store.patchTask(bot.id, task.threadId, { routineRunId: "r2" });
+    const threadId = asker === "run" ? own.threadId : step.threadId;
+    store.appendMessage(threadId, { role: "bot", kind: "options", at: NOW - 500, card: { title: "Send it?", subtitle: "", options: ["A", "B"], requestType: "question", requestId: "q2" } });
+    activity[threadId] = "waiting-on-you";
+    runs.push({ id: "r2", routineId: "flow", routineName: "Flow", botId: atlas.id, status: "waiting", attention: "Send it?", manual: false, scheduledFor: NOW - 8_000, waitingSince: NOW - 500, threadId: own.threadId, stepThreads: { [step.threadId]: {} } });
+    return { threadId, botId: asker === "run" ? atlas.id : cleo.id };
+  };
+  return { atlas, refresh, answer, waitingRun };
 }
 
 const column = (cards: BoardCard[], id: BoardCard["column"]) => cardsIn(cards, id).map((card) => card.id);
@@ -102,4 +114,12 @@ it("gives the Inbox, the Board and a place's dot one number, which one answer lo
   const after = await refresh();
   expect(after).toMatchObject({ inbox: 2, board: 2, dot: 2, news: 1 });
   expect(column(after.cards, "needs-you").sort()).toEqual(["handoff:h1", "routine:r1"]);
+});
+
+it.each(["run", "step"] as const)("counts one question of a waiting run once, and its card opens the chat that asks (%s)", async (asker) => {
+  const { refresh, waitingRun } = place();
+  const asked = waitingRun(asker);
+  const after = await refresh();
+  expect(after).toMatchObject({ inbox: 4, board: 4, dot: 4 });
+  expect(after.cards.find((card) => card.id === "routine:r2")).toMatchObject({ column: "needs-you", ...asked });
 });

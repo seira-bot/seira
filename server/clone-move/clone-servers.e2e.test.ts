@@ -220,7 +220,8 @@ it("refuses a server in use, and a clone that ran out of time leaves nothing and
   const config = JSON.parse(readFileSync(join(target.dataDir, "config.json"), "utf8"));
   writeFileSync(join(target.dataDir, "config.json"), JSON.stringify({ ...config, profile: { name: "Copied" } }));
   const soon = target.record();
-  soon.target.expiresAt = Date.now() + 8_000;
+  // The time counts while the server starts: a slow start must not use all of it.
+  soon.target.expiresAt = Date.now() + hostTimeout(20_000);
   writeFileSync(join(target.dataDir, CLONE_MOVE_FILE), JSON.stringify(soon));
   await target.start();
   expect(existsSync(join(target.dataDir, "workspaces/copied/notes.md")), "it was removed before its time").toBe(true);

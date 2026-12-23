@@ -74,7 +74,8 @@ describe("GET /api/board", () => {
     const { call } = setup();
     const { status, body } = await call("GET", "/api/board");
     expect(status).toBe(200);
-    expect(body.cards.map((c: { id: string }) => c.id).sort()).toEqual(["handoff:h1", "handoff:h2", "routine:r1", "routine:r2", "routine:r3", "thread:t-chat"]);
+    expect(body.cards.map((c: { id: string }) => c.id).sort()).toEqual(["handoff:h1", "handoff:h2", "thread:t-chat"]);
+    expect(body.runsNow.map((run: { runId: string }) => run.runId)).toEqual(["r3", "r1", "r2"]);
     expect(requiredScope("GET", "/api/board")).toBe("client");
   });
 
@@ -84,6 +85,7 @@ describe("GET /api/board", () => {
     expect(status).toBe(200);
     expect(body.cards).toEqual([]);
     expect(body.comingUp).toEqual([]);
+    expect(body.runsNow).toEqual([]);
     expect(await call("POST", "/api/board/close", { cardId: "thread:t-chat" })).toMatchObject({ status: 403, body: { error: "Ask the owner." } });
     expect(closed.size).toBe(0);
     expect((await call("GET", "/api/boards")).out).toBe(PASS);
@@ -113,7 +115,8 @@ describe("GET /api/board", () => {
   it("leaves out conversations and routine runs the viewer may not see", async () => {
     const { call } = setup({ threads: ["t-secret", "t-chat"], bots: ["ghost"] });
     const { body } = await call("GET", "/api/board");
-    expect(body.cards.map((c: { id: string }) => c.id).sort()).toEqual(["handoff:h1", "routine:r1"]);
+    expect(body.cards.map((c: { id: string }) => c.id).sort()).toEqual(["handoff:h1"]);
+    expect(body.runsNow.map((run: { runId: string }) => run.runId)).toEqual(["r1"]);
   });
 });
 
@@ -274,7 +277,7 @@ describe("POST /api/board/move", () => {
     w.host.markDone(done, { kind: "person", name: "Rama" });
     const before = JSON.stringify(w.store.live());
     const legal = new Set([`todo:${queued} working`, `todo:${waiting} done`, `todo:${done} todo`, "handoff:failed done"]);
-    const cards = [...[queued, open, working, waiting, done].map((id) => `todo:${id}`), "handoff:failed", "handoff:h1", "routine:r1", "routine:r3", "thread:t-chat"];
+    const cards = [...[queued, open, working, waiting, done].map((id) => `todo:${id}`), "handoff:failed", "handoff:h1", "thread:t-chat"];
     for (const card of cards) for (const column of ["todo", "working", "needs-you", "done"]) {
       if (legal.has(`${card} ${column}`)) continue;
       expect((await w.move(card, column)).status, `${card} ${column}`).toBe(409);

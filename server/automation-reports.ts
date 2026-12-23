@@ -8,13 +8,12 @@ import { mixCommandCodeAccounts } from "./drivers/acp/command-code-accounts.ts";
 import { freshStartOf } from "./fresh-start.ts";
 import { liveCardKind } from "../shared/live-approval.ts";
 import type { AutomationLine } from "../shared/routine-run.ts";
-import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
 import { intlLocale } from "./language.ts";
 import { needsInputQuestion } from "./runtime-coordinator.ts";
+import { runWaitsOnPerson } from "./routine-person-wait.ts";
 import type { RoutineManager, RoutineRun } from "./routines.ts";
 import { serverLine } from "./server-lines.ts";
-import { isWorkflowRest } from "./workflows/rest-text.ts";
 import type { ResultRoom } from "./workflows/result-room.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 import { hostTimeZone } from "./turn-clock.ts";
@@ -38,7 +37,7 @@ export function readRunReply(text: string, attached = false): RunReply {
 /** A run puts its chat under To review only when the person is needed: it failed or was missed, waits on them (not on teammates), or ended on a question. */
 export function routineRunNeedsReview(run: Pick<RoutineRun, "status" | "attention" | "output">, reply?: string): boolean {
   if (run.status === "failed" || run.status === "missed") return true;
-  if (run.status === "waiting") return run.attention !== ROUTINE_HANDOFF_WAIT && !isWorkflowRest(run.attention);
+  if (run.status === "waiting") return runWaitsOnPerson(run);
   return run.status === "completed" && needsInputQuestion(reply ?? run.output ?? "") !== undefined;
 }
 

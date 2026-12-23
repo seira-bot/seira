@@ -18,6 +18,7 @@ import { BoardColumn } from "./BoardColumn";
 import { BoardPanel } from "./BoardPanel";
 import { BoardTabs } from "./BoardTabs";
 import { BotMenu } from "./BotMenu";
+import { ComingUpStrip } from "./ComingUpStrip";
 import { ByBotView } from "./ByBotView";
 import { NewTodoForm } from "./NewTodoForm";
 import { chiefFirst, defaultTodoBotId, isNewTodoKey, readLastTodoBot } from "./new-todo-bot";
@@ -164,6 +165,9 @@ export function BoardPage() {
         </ToolPageActions>
       </ToolPageHeader>
       <p role="status" aria-live="polite" className="px-4 text-[13px] text-ink-secondary empty:hidden sm:px-6">{actions.stopped ? t("board.stopped") : actions.moved ? t("board.movedToDone") : ""}</p>
+      {board.loaded && board.comingUp && !(narrow && open) && (
+        <ComingUpStrip comingUp={board.comingUp} more={board.comingUpMore} runsNow={board.runsNow} bots={state.bots} onOpenRun={actions.openConversation} />
+      )}
       {narrow && mode === "columns" && board.loaded && !empty && <BoardTabs active={tab} counts={counts} onChange={setTab} />}
       <div className="flex min-h-0 flex-1 pb-2 pt-1">
         {!(narrow && open) && <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>}

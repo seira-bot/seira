@@ -54,6 +54,15 @@ describe("the Board's state", () => {
     stop();
   });
 
+  it.each(["routine", "routine.deleted", "routine.run"])("reads again after a %s frame", async (kind) => {
+    const stop = watchBoard();
+    await vi.advanceTimersByTimeAsync(0);
+    frame(kind);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reads()).toBe(2);
+    stop();
+  });
+
   it("does not read again for other frames", async () => {
     const stop = watchBoard();
     await vi.advanceTimersByTimeAsync(0);

@@ -131,6 +131,31 @@ describe("a message is stored before the engine hears `stored` (AC-29)", () => {
   });
 });
 
+describe("a reaction or a poll vote is stored before the engine hears `stored`", () => {
+  const reaction = { type: "reaction" as const, number: "n1", eid: "e1", chat: person, message: "M1", sender: person, emoji: "x", at: 2, ackToken: token("t1") };
+  const vote = { type: "poll_vote" as const, number: "n1", eid: "e2", chat: person, poll: "M1", voter: person, options: ["a".repeat(64)], at: 2, ackToken: token("t2") };
+
+  it("answers each one with what the store did", () => {
+    const { answered, emit } = setup();
+    for (const event of [reaction, vote, reaction, vote, { ...reaction, emoji: "old", at: 1 }]) emit(event);
+    expect(answered.map((a) => [a.token, a.outcome])).toEqual([
+      ["t1", "stored"],
+      ["t2", "stored"],
+      ["t1", "duplicate"],
+      ["t2", "duplicate"],
+      ["t1", "discarded"],
+    ]);
+  });
+
+  it("answers `failed` when the store cannot write", () => {
+    const { answered, emit, store } = setup();
+    store.close();
+    emit(reaction);
+    emit(vote);
+    expect(answered.map((a) => a.outcome)).toEqual(["failed", "failed"]);
+  });
+});
+
 describe("other events", () => {
   it("stores the details of a group and gives no answer", () => {
     const { answered, emit, store } = setup();

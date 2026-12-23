@@ -88,7 +88,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "install-on-my-server",
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",
-    does: "Signs in to a server of the person's own once, installs the app on it and adds it to the places list. The sign-in is used once and never saved. It is different from connecting to a server that already runs the app.",
+    does: "Signs in to a server of the person's own once, installs the app there and adds it to the places list, or hands it to another server as its clone. The sign-in is never saved. A server that already runs the app is only connected to.",
     releaseNotes: ["updateHoldEnds", "installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
   },
   {
@@ -692,7 +692,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
-    does: "Shows all bot work in To do, Working, Needs you and Done, by column or bot. A todo with no bot waits in To do. New todo or the N key adds work, for the Chief by default, now or later. Open a card to answer, start, stop, finish or follow up.",
+    does: "Bot work in To do, Working, Needs you and Done, by column or bot. Coming up lists routines running now or in the next 24 hours. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop, finish or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
     releaseNotes: ["board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },

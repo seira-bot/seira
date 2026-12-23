@@ -9,6 +9,7 @@ import {
   parseWaEvent,
   WA_MAX_FRAME_BYTES,
   WA_MAX_HISTORY_BATCH,
+  WA_MAX_POLL_OPTIONS,
   WA_WIRE_VERSION,
   type WaMessage,
 } from "./whatsapp-wire.ts";
@@ -66,6 +67,9 @@ describe("WhatsApp wire commands", () => {
 });
 
 describe("WhatsApp wire events", () => {
+  const reaction = { type: "reaction", number: "n1", eid: "e5", chat, message: "MSG1", sender: chat, emoji: "\u{1F44D}", at: 1_700_000_000_000 };
+  const vote = { type: "poll_vote", number: "n1", eid: "e6", chat, poll: "MSG1", voter: chat, options: ["0".repeat(64)], at: 1_700_000_000_000 };
+
   it("accepts every event of the contract", () => {
     const frames = [
       { type: "hello", version: WA_WIRE_VERSION },
@@ -81,6 +85,10 @@ describe("WhatsApp wire events", () => {
       { type: "group", number: "n1", chat: "1555010002-1@g.us", kind: "group", title: "Team", members: [{ member: chat, role: "admin" }] },
       { type: "newsletter", number: "n1", eid: "e3", chat: "1555010003@newsletter", post: message, reactions: [{ emoji: "👍", count: 2 }] },
       { type: "call", number: "n1", eid: "e4", chat, id: "CALL1", at: 1_700_000_000_000, video: false, event: "missed" },
+      reaction,
+      { ...reaction, emoji: null },
+      vote,
+      { ...vote, options: [] },
       { type: "outdated" },
     ];
     for (const frame of frames) expect(parseWaEvent(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(true);
@@ -103,6 +111,28 @@ describe("WhatsApp wire events", () => {
     for (const frame of bad) expect(parseWaEvent(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(false);
   });
 
+  it("refuses a reaction or a poll vote outside the contract", () => {
+    const { emoji: _emoji, ...noEmoji } = reaction;
+    const { eid: _eid, ...noEid } = vote;
+    const hash = (digit: number) => digit.toString(16).padStart(64, "0");
+    const bad = [
+      noEmoji,
+      { ...reaction, emoji: "" },
+      { ...reaction, emoji: "x".repeat(33) },
+      { ...reaction, chat: "not a jid" },
+      { ...reaction, message: "not an id" },
+      { ...reaction, sender: "" },
+      { ...reaction, at: -1 },
+      { ...reaction, text: "x" },
+      noEid,
+      { ...vote, options: ["Rice"] },
+      { ...vote, options: [hash(1), hash(1)] },
+      { ...vote, options: Array.from({ length: WA_MAX_POLL_OPTIONS + 1 }, (_, at) => hash(at)) },
+      { ...vote, name: "Rice" },
+    ];
+    for (const frame of bad) expect(parseWaEvent(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(false);
+  });
+
   it("accepts what the native helper makes of WhatsApp events", () => {
     // `seira-wa/tests/normalize.rs` writes this file from the real types and fails when it is not up to date.
     const file = fileURLToPath(new URL("../seira-wa/tests/fixtures/events.jsonl", import.meta.url));
@@ -112,6 +142,6 @@ describe("WhatsApp wire events", () => {
       expect(parsed.ok, frame.slice(0, 200)).toBe(true);
       return parsed.ok ? parsed.value.type : "";
     });
-    expect([...new Set(types)].sort()).toEqual(["call", "group", "history", "msg", "newsletter", "outdated", "receipt", "status"]);
+    expect([...new Set(types)].sort()).toEqual(["call", "group", "history", "msg", "newsletter", "outdated", "poll_vote", "reaction", "receipt", "status"]);
   });
 });

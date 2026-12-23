@@ -21,6 +21,9 @@ export const WA_MAX_HISTORY_BATCH = 100;
 /** Number of older messages one `history_request` may ask for, at most. */
 export const WA_MAX_HISTORY_REQUEST = 50;
 
+/** Options that one poll vote may name, at most. WhatsApp allows 12 options in a poll. */
+export const WA_MAX_POLL_OPTIONS = 12;
+
 /** Characters in the text of one message, at most. */
 export const WA_MAX_TEXT_CHARS = 65_536;
 
@@ -46,6 +49,10 @@ const count = z.number().int().min(0).max(1_000_000_000);
 
 const text = z.string().max(WA_MAX_TEXT_CHARS);
 
+const emoji = z.string().min(1).max(32);
+
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+
 /** What kind of message arrived. `unsupported` has no body: the child drops what it cannot read. */
 export const WA_MESSAGE_KINDS = [
   "text",
@@ -68,13 +75,14 @@ const media = z.strictObject({
   mime: z.string().max(127),
   size: count,
   name: z.string().max(255).optional(),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  sha256: sha256.optional(),
   ref: z.string().max(2048).optional(),
 });
 
 /**
  * One message as the child reports it. `change` marks a later edit or a delete for everyone of an
- * earlier message with the same `id`: an edit carries the new `text`, a delete carries no body.
+ * earlier message with the same `id` and the same author: an edit carries the new `text`, a delete carries no body.
+ * `sender` is that author, also when an admin of a group deletes the message.
  */
 const message = z.strictObject({
   chat: jid,
@@ -279,7 +287,7 @@ const newsletter = z.strictObject({
   title: z.string().max(256).optional(),
   role: z.enum(["owner", "admin", "subscriber", "guest"]).optional(),
   post: message.optional(),
-  reactions: z.array(z.strictObject({ emoji: z.string().min(1).max(32), count })).max(32).optional(),
+  reactions: z.array(z.strictObject({ emoji, count })).max(32).optional(),
 });
 
 /** A voice or video call that rang the number. The server stores it as a system message and answers with `stored`. */
@@ -295,17 +303,51 @@ const call = z.strictObject({
 });
 
 /**
+ * The reaction that `sender` has on `message` since `at`. It replaces the earlier reaction of that person. `emoji` is
+ * null when the person took the reaction back. The message can be one that the server does not have. The server
+ * answers with `stored`.
+ */
+const reaction = z.strictObject({
+  type: z.literal("reaction"),
+  number: opaqueId,
+  eid: opaqueId,
+  chat: jid,
+  message: messageId,
+  sender: person,
+  emoji: emoji.nullable(),
+  at: time,
+});
+
+/**
+ * What `voter` chooses in the poll `poll` since `at`. It replaces the earlier vote of that person. WhatsApp names an
+ * option by the SHA-256 of its text; no options means that the person took the vote back. The poll can be one that the
+ * server does not have. The server answers with `stored`.
+ */
+const pollVote = z.strictObject({
+  type: z.literal("poll_vote"),
+  number: opaqueId,
+  eid: opaqueId,
+  chat: jid,
+  poll: messageId,
+  voter: person,
+  options: z.array(sha256).max(WA_MAX_POLL_OPTIONS).refine((options) => new Set(options).size === options.length),
+  at: time,
+});
+
+/**
  * WhatsApp refused this client version. The event carries nothing else: the server never takes an
  * executable, URL or hash from the child, and only installs a build that its own release pins.
  */
 const outdated = z.strictObject({ type: z.literal("outdated") });
 
 /** Every frame that the child may send. */
-export const waEventSchema = z.discriminatedUnion("type", [hello, result, qr, pairCode, status, msg, receipt, history, group, newsletter, call, outdated]);
+export const waEventSchema = z.discriminatedUnion("type", [hello, result, qr, pairCode, status, msg, receipt, history, group, newsletter, call, reaction, pollVote, outdated]);
 
 export type WaCommand = z.infer<typeof waCommandSchema>;
 export type WaEvent = z.infer<typeof waEventSchema>;
 export type WaMessage = z.infer<typeof message>;
+export type WaReaction = Omit<Extract<WaEvent, { type: "reaction" }>, "type" | "number" | "eid">;
+export type WaPollVote = Omit<Extract<WaEvent, { type: "poll_vote" }>, "type" | "number" | "eid">;
 export type WaMessageKind = (typeof WA_MESSAGE_KINDS)[number];
 export type WaResultError = (typeof WA_RESULT_ERRORS)[number];
 export type WaStatusState = (typeof WA_STATUS_STATES)[number];
