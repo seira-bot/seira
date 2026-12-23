@@ -265,6 +265,16 @@ describe("the CLI version gate", () => {
     const subject = store({ bundled: data }).manifest;
     expect(withCliVersionGate({ ...catalog(), default: "new-model" }, "claude", [2, 1, 320], subject).default).toBe("base-model");
   });
+
+  it("moves a gated Claude default to a usable model of its own family first", () => {
+    const ids = ["claude-fable-5-1", "claude-sonnet-5-6", "claude-sonnet-5-5"];
+    const data = manifest("2026-11-09T00:00:00Z", ids);
+    data.engines.claude!.models[1]!.minCliVersion = "2.1.354";
+    const subject = store({ bundled: data }).manifest;
+    const list = { default: "claude-sonnet-5-6", options: ids.map((id) => ({ id, label: id })) };
+    expect(withCliVersionGate(list, "claude", [2, 1, 353], subject).default).toBe("claude-sonnet-5-5");
+    expect(withCliVersionGate(list, "claude", [2, 1, 354], subject).default).toBe("claude-sonnet-5-6");
+  });
 });
 
 describe("the picker list", () => {
