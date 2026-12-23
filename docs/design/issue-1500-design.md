@@ -108,20 +108,32 @@ inside it:
 | What | How | Effect on the link |
 |---|---|---|
 | Relay token | Every hour from the control plane, as for phones | None. Open sessions survive. |
-| Link token | The inviter makes a new token and sends it in the `sync` answer of a live session. The joiner stores it, then opens its next session with it. The inviter keeps the old `adm` in the set for at most 10 minutes or until the new one opens a session, whichever comes first. Every 90 days, and on an admin's request. | None for the person. A joiner that is offline through the whole window must be linked again. |
+| Link token | The inviter makes a new token and sends it in the `sync` answer of a live session. The joiner stores it, then opens its next session with it. The inviter keeps the old `adm` in the set for at most 10 minutes or until the new one opens a session, whichever comes first. Every 90 days, and on an admin's request. One link at a time, and only while the relay's admission set has room for one more value; see below. | None for the person. A joiner that is offline through the whole window must be linked again. |
 | `h` and `r` (account change, new nodes) | The inviter sends its current `h` and `r` in the `sync` answer. The joiner keeps the last one that came inside a session. | None. A relay or a control plane cannot move a link, because these values never come from them. |
 | Transport key `k` | Never replaced on its own: phones and links pinned it. A key that may have leaked means a new key, and every phone and relay link pairs or links again. | The link must be made again. |
+
+**When the admission set is full.** The relay admits 32 values per host. The server fills them in this order: phones,
+links and invites with a live session, then the other links and invites. A new or replaced value therefore never takes
+the place of a value in use. The inviter replaces the token of one link at a time, because the old and the new value
+are both in the set until the change is done. When the set has no room for one more value, the change does not start:
+the old token stays valid, and the inviter tries again later. For the same reason, a new relay invite is refused when
+the set has no room for it.
+
+When phones need the room of a link that has a live session, the inviter ends that session itself. It writes the end to
+the activity record (`linked-server.relay-evict`), as it does when a link opens more sessions than it may hold.
 
 ## Revocation
 
 - **The inviter removes the link.** Everything stage 1 does today runs: its work stops, its credential hash is deleted,
-  its folder is deleted. In addition, the inviter sends GoAway inside the session, waits up to `ADMISSION_SETTLE_MS`, and
-  sends an admission set without the link. The relay closes that session with 4404 and admits no new one. Frames that
+  its folder is deleted. In addition, the inviter answers a request that is open with "ended", sends GoAway(3) inside each
+  session of the link, and closes it. The link stays in the admission set for `ADMISSION_SETTLE_MS` more, so the relay
+  does not close the session before the joiner reads this. Then the relay admits no new session. A joiner with no
+  session at that time shows the link as `offline`. Frames that
   waited for the link go with the link.
 - **The joiner removes the link.** It sends `bye` in a live session, as it does today, and deletes its token. If no
   session can open, the token is gone on its side anyway. The inviter shows the link as `offline` until its admin
   removes it, or until 30 days pass with no session, when the inviter ends it (the same rule as `LINK_EXPIRES_MS`).
-- **What counts as "ended".** Only an answer inside the session (401 on `sync`, or GoAway) ends a link on the joiner.
+- **What counts as "ended".** Only an answer inside the session (401 or 403 on `sync`, or GoAway(3)) ends a link on the joiner.
   A handshake that fails, a 4404 or any other close code from the relay is "offline" with backoff, because a relay can
   write any close code. This is the same rule phones follow for 4001.
 - **A revoked peer gets nothing more.** It cannot complete a handshake (no `adm` in the set, no matching `psk`), and the
@@ -193,7 +205,7 @@ sessions that reach it fail the handshake. That is denial of service, not access
 | Session | The `conn` value of the handshake is echoed. The session belongs to one link by its `psk`; the bearer token must match it. |
 | Frame | Unchanged from stage 1: frames are numbered and acknowledged (`seq`, `ack`); a hand-off and its result carry the assignment id, and each side acts on an id once; a result is kept 7 days, so a resent hand-off gets the same result. The receiver sets the peer's key, so a frame cannot claim another link's bots. |
 | Misrouted | A session at the wrong host fails the handshake. A frame for a bot that is not exposed is refused, as today. |
-| Stale | The relay can hold a record only while the session lives: yamux pings every 20 seconds and closes after 10 without an answer. A new rule bounds outages: a hand-off that has waited unsent in the sender's outbox for 24 hours fails on the sender's side with "The other side could not be reached in time." and is never sent. The sender decides, because the receiver cannot trust the other side's clock. |
+| Stale | The relay can hold a record only while the session lives: yamux pings every 20 seconds and closes after 10 without an answer. A new rule bounds outages: a hand-off that has waited unsent in the sender's outbox for 24 hours fails on the sender's side with "The other side could not be reached in time." and is never sent. The sender decides, because the receiver cannot trust the other side's clock. "Unsent" means that the other side has not acknowledged it. The sender also sends a cancel for it, in case only the acknowledgment was lost. |
 
 ## Bounds
 
@@ -212,6 +224,7 @@ sessions that reach it fail the handshake. That is denial of service, not access
 | Invites with a relay route live at once | 1 | new |
 | Joiner retry | 1 s, doubling to 60 s, ±20% jitter; at least 30 s after 4429; the wait the relay asks after 4503 | e2e spec |
 | Handshake | 10 s | e2e spec |
+| The whole answer to one exchange | 2 minutes | new |
 | Hand-off waiting unsent | 24 hours | new |
 | Relay per host | 1 control socket, 16 sessions shared with phones, 50 GB a day | relay |
 

@@ -279,7 +279,7 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     list.push(session);
     held.set(key, list);
     const limit = { device: MAX_SESSIONS_PER_PHONE, pairing: MAX_SESSIONS_PER_WINDOW, guest: MAX_SESSIONS_PER_GUEST }[peer.kind];
-    while (list.length > limit) list.shift()!.shutdown();
+    while (list.length > limit) evict(list.shift());
     if (peer.kind === "guest") trimGuests();
     void session.closed.then(() => {
       const index = list.indexOf(session);
@@ -288,10 +288,23 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     });
   };
 
+  const evict = (session: E2ESession<Peer> | undefined) => {
+    if (session?.state === "open" && session.peer?.kind === "guest") options.links?.evicted(session.peer.id, "sessions");
+    session?.shutdown();
+  };
+
+  /** Ends the guests' sessions that phones left no room for, before the relay does, so that each end is on record. */
+  const admissionSet = (): string[] => {
+    const set = e2e.admissionSet(), out = new Set(e2e.leftOut(set));
+    if (out.size > 0) e2e.closeGuests((id) => out.has(id));
+    for (const id of out) options.links?.evicted(id, "room");
+    return set;
+  };
+
   /** Past MAX_GUEST_SESSIONS a guest with a second session loses its oldest, so none loses its only one to another. */
   const trimGuests = () => {
     const lists = [...held].filter(([key]) => key.startsWith("guest ")).map(([, list]) => list);
-    for (let over = lists.reduce((sum, list) => sum + list.length, 0) - MAX_GUEST_SESSIONS; over > 0; over -= 1) lists.find((list) => list.length > 1)?.shift()?.shutdown();
+    for (let over = lists.reduce((sum, list) => sum + list.length, 0) - MAX_GUEST_SESSIONS; over > 0; over -= 1) evict(lists.find((list) => list.length > 1)?.shift());
   };
 
   function applyGrant(grant: RelayGrant | null): void {
@@ -306,7 +319,7 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     relay = new RelayClient({
       nodes: grant.nodes,
       token: grant.token,
-      admissionSet: () => e2e.admissionSet(),
+      admissionSet,
       accept: (transport) => {
         const session = e2e.accept(transport, TRANSPORT_RELAY, "relay", (context) => origin.connect(context));
         void session?.ready.then(() => holdSession(session), () => {});
@@ -392,7 +405,12 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
   e2e.onAdmissionChange(() => relay?.refreshAdmission());
   options.links?.attach({
     descriptor,
+    room: () => e2e.guestRoom(),
     added: () => relay?.refreshAdmission(),
+    removed: (id) => void setTimeout(() => {
+      e2e.removeGuest(id, ADMISSION_SETTLE_MS);
+      relay?.refreshAdmission();
+    }, ADMISSION_SETTLE_MS).unref(),
     dropped: () => void setTimeout(() => {
       const identity = e2e.relay;
       const named = new Set(identity ? options.links?.named(keyId(key.publicKey), identity.hostId).map((guest) => guest.id) : []);

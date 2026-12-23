@@ -29,6 +29,8 @@
 // - A cancel for work the link does not know leaves no trace. Refusals write at most one activity row a minute.
 // - An invite may go through Seira Relay when the admin turns that on for it. The link then runs inside end-to-end
 //   encrypted sessions that only its own credential opens, at most RELAY_LINKS_MAX of them here, with one such invite open at a time. No close code or failed handshake ends a link.
+// - Over the relay, a hand-off that the other side has not taken within UNSENT_MS fails here and does not go out after
+//   that. The sender decides, because the other side cannot trust this side's clock.
 // - Another server is asked only at https or at this machine's loopback, never through a redirect. Its answers and
 //   its error texts never reach an error, a log line or an activity row here.
 // - Work a linked server started here goes to no bot of another server, and its turns run at no more than that link's
@@ -67,7 +69,7 @@ import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { ADMIT, createAdmission, createFrameBudget, createIntake, createPace, createRefusalRecord, createSendPace, kindOf, limitLog } from "./linked-servers-admit.ts";
 import { FULL_HERE, LinkedServerError, a2aKey, createLinkedA2a, type A2aInput, type A2aPatch, type A2aPeerView, type CardUrl } from "./linked-a2a.ts";
 import { LinkedServerDestinationError, publicFetch } from "./linked-servers-egress.ts";
-import { ACCEPT_PATH, GUEST_PATHS, RELAY_LINKS_MAX, createRelayGuests, type RelayPeer } from "./linked-servers-relay.ts";
+import { ACCEPT_PATH, GUEST_PATHS, RELAY_LINKS_MAX, createRelayGuests, type EvictReason, type RelayPeer } from "./linked-servers-relay.ts";
 import { RELAY_ORIGIN, createRelayRoute, relayDescriptor, type RelayDescriptor, type RelayRoute, type RelayRouteOptions } from "./linked-servers-relay-dial.ts";
 import { createSpoolRoom, type SpoolLimits } from "./linked-servers-spool.ts";
 import { farFileName, farFrame, readFar } from "./linked-servers-text.ts";
@@ -106,6 +108,10 @@ const RELAY_JOIN_MS = 30_000;
 const JOINER_PACE = { gapMs: 1_000, freshMs: 10_000 };
 /** How long a removal waits for the other server to hear of it. */
 const TELL_MS = 6_000;
+/** How long a hand-off may wait for the other side of a relayed link to take it. */
+export const UNSENT_MS = 24 * 60 * 60_000;
+/** An honest exchange's answer is here well before this, also at the slowest pace that is of use. */
+const ANSWER_MS = 2 * 60_000;
 const TIDY_MS = 60 * 60_000;
 const GUEST_BEARER = /\bbearer\s+lsk_/iu;
 const A2A_BEARER = /\bbearer\s+lsa_/iu;
@@ -179,8 +185,8 @@ export interface LinkedServersDeps extends InstanceDeps {
   now?: () => number;
 
   log?(line: string): void;
-  /** Shorter waits for tests: how long an exchange is held, a joiner's first retry, and when a peer counts as gone. */
-  timing?: { holdMs?: number; firstRetryMs?: number; seenMs?: number; tellMs?: number; pace?: { gapMs: number; freshMs: number } };
+  /** Shorter waits for tests: how long an exchange is held, a joiner's first retry, when a peer counts as gone, and how long an answer may take to arrive. */
+  timing?: { holdMs?: number; firstRetryMs?: number; seenMs?: number; tellMs?: number; answerMs?: number; pace?: { gapMs: number; freshMs: number } };
   /** Smaller limits for tests: a link's files waiting here, its work frames, hellos and characters to clean in a window, its frames
    * waiting here, its joiner's exchanges and new sessions in a window, and the bytes this side reads from it and sends it in
    * a window. */
@@ -212,11 +218,11 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   /** Security invariant: every request to another server goes through a fetch that dials only public addresses, so a saved link is checked at every connect, not only when it was made. */
   const destination = { ...(deps.lookup ? { lookup: deps.lookup } : {}), ...(deps.allowLoopback !== undefined ? { allowLoopback: deps.allowLoopback } : {}) };
   const dial = deps.fetch ?? publicFetch(destination);
-  const relayRoute = (descriptor: RelayDescriptor, kind: RelayPeer["kind"], secret: () => string | undefined): RelayRoute => createRelayRoute({ descriptor, kind, secret, ...destination, ...deps.relay });
+  const relayRoute = (descriptor: RelayDescriptor, kind: RelayPeer["kind"], secret: () => string | undefined, removed?: () => void): RelayRoute => createRelayRoute({ descriptor, kind, secret, ...(removed ? { removed } : {}), ...destination, ...deps.relay });
   /** Security invariant: a saved relay route that breaks the rules is never dialed, and its link never goes another way. */
-  const savedRoute = (saved: unknown, token: () => string | undefined): RelayRoute => {
+  const savedRoute = (saved: unknown, token: () => string | undefined, removed: () => void): RelayRoute => {
     const descriptor = relayDescriptor(saved);
-    if (descriptor) return relayRoute(descriptor, "link", token);
+    if (descriptor) return relayRoute(descriptor, "link", token, removed);
     log("linked servers: a saved link has a relay route that cannot be used; it stays offline");
     return { fetch: () => Promise.reject(new Error("no usable relay route")), close: () => {} };
   };
@@ -230,9 +236,10 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   const bytesIn = createFrameBudget(now, deps.limits?.bytes ?? ADMIT.bytes);
   const sendPace = createSendPace(now, { bytes: deps.limits?.sendBytes });
   const heldBack = createRefusalRecord(now);
+  const evictions = createRefusalRecord(now);
   const pace = createPace(now, { exchanges: deps.limits?.exchanges, sessions: deps.limits?.sessions });
   const outboxMax = deps.limits?.outbox ?? ADMIT.outbox;
-  const relay = createRelayGuests({ file, now, live: (id) => live(instances.get(id)), tooMany: TOO_MANY, accept: (ctx, peer) => accept(ctx, peer), exchange: (ctx, peer) => exchange(ctx, peer) });
+  const relay = createRelayGuests({ file, now, live: (id) => live(instances.get(id)), tooMany: TOO_MANY, accept: (ctx, peer) => accept(ctx, peer), exchange: (ctx, peer) => exchange(ctx, peer), evicted: (peer, reason) => evicted(peer, reason) });
   let upkeep: NodeJS.Timeout | undefined;
 
   const save = () => writeLinks(deps.dataDir, file);
@@ -283,6 +290,16 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     const outcome = "outcome" in event && event.outcome && OUTCOMES.has(event.outcome) ? event.outcome : undefined;
     deps.audit({ ...base, action: "linked-server.handoff", actor: fromPeer ? who.actor : { kind: "worker" },
       after: { direction: event.kind, ...bots, handoff: event.id, state, ...(outcome ? { outcome } : {}) } });
+  }
+
+  /** A relay session in use was ended to make room: at most one row a minute for each link. */
+  function evicted(peer: RelayPeer, reason: EvictReason): void {
+    const record = peer.kind === "link" ? recordOf(peer.id) : undefined;
+    if (peer.kind === "link" && !record) return;
+    const count = evictions.count(record?.id ?? "invite");
+    if (count === null) return;
+    deps.audit({ category: "linked-server", action: "linked-server.relay-evict", target: record ? targetOf(record) : { kind: "linked-server-invite" },
+      actor: record && reason === "sessions" ? peerActor(record) : { kind: "worker" }, after: { reason, count } });
   }
 
   /** The key of the link whose peer started the work under this root: the root's turn is asked by that peer's bot. */
@@ -362,7 +379,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       takes: (frames) => intakeOf(id, frames, link.backlog(key, 0) >= outboxMax),
       budget: { left: () => sent.left(id), spend: (frames) => sent.spend(id, frames) },
       reads: { left: () => bytesIn.left(id), spend: (bytes) => { bytesIn.spend(id, bytes); }, waitFor: (bytes) => bytesIn.waitFor(id, bytes) }, sends: sendsOf(id),
-      room: createSpoolRoom(join(dataDir, SPOOL), deps.limits?.spool), answerMax: GUEST_EXCHANGE_MAX, pace: timing.pace ?? JOINER_PACE, fileIdleMs: FILE_IDLE_MS,
+      room: createSpoolRoom(join(dataDir, SPOOL), deps.limits?.spool), answerMax: GUEST_EXCHANGE_MAX, answerMs: timing.answerMs ?? ANSWER_MS, pace: timing.pace ?? JOINER_PACE, fileIdleMs: FILE_IDLE_MS,
       ...(timing.holdMs ? { holdMs: timing.holdMs } : {}), ...(timing.firstRetryMs ? { firstRetryMs: timing.firstRetryMs } : {}) });
   }
 
@@ -386,12 +403,13 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       admit: (_peer, openCount) => admission.admit(id, openCount),
       failText: () => FAIL_TEXT,
       words: WORDS,
+      ...(record.relay !== undefined || record.relayed ? { unsentMs: UNSENT_MS } : {}),
       record: (event) => { const known = recordOf(id); if (known) recordEvent(id, { target: targetOf(known), actor: peerActor(known) }, event); },
     };
     const cap = () => recordOf(id)?.cap ?? "ask";
     const link = guestLink(dataDir, policy, cap, linkLog, files);
     const endsOnBye: BotLink = { ...link, receive: (peer, read) => { const frames = read.map(farFrame), over = frames.some(isBye); if (over) stopWork(link, key, ENDED_THERE); link.receive(peer, frames); if (over && record.relayed) relay.dropped(); } };
-    const route = record.relay === undefined ? undefined : savedRoute(record.relay, () => link.dial()?.token);
+    const route = record.relay === undefined ? undefined : savedRoute(record.relay, () => link.dial()?.token, () => endedThere(id));
     const takes = (frames: readonly unknown[], ack: number) => intakeOf(id, frames, link.backlog(key, ack) >= outboxMax);
     const entry: Instance = {
       id, key, link, cap, route,
@@ -581,7 +599,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       if (throughRelay && !e2e) return { error: "no_relay" };
       if (!e2e && !origin) return { error: "no_address" };
       if (full()) return { error: "full" };
-      if (e2e && relay.links() >= RELAY_LINKS_MAX) return { error: "relay_full" };
+      if (e2e && (relay.links() >= RELAY_LINKS_MAX || relay.room() < 1)) return { error: "relay_full" };
       if (e2e && relay.inviteOpen()) return { error: "relay_invite_open" };
       const { code, expiresAt } = addInvite(file, now(), throughRelay);
       save();
@@ -652,7 +670,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       file.ended = openRoots().has(key) ? [...ended, { key, cap: record.cap, at: now() }].slice(-ENDED_MAX) : ended;
       save();
       instances.delete(id);
-      if (record.relayed) { relay.forget({ kind: "link", id }); relay.dropped(); }
+      if (record.relayed) relay.removed({ kind: "link", id });
       let waited: NodeJS.Timeout | undefined;
       await Promise.race([told.catch(() => false), new Promise((resolve) => { waited = setTimeout(resolve, timing.tellMs ?? TELL_MS); })]);
       clearTimeout(waited);
@@ -664,6 +682,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       bytesIn.forget(id);
       sendPace.forget(id);
       heldBack.forget(id);
+      evictions.forget(id);
       pace.forget(id);
       rmSync(instanceDir(deps.dataDir, id), { recursive: true, force: true });
       deps.audit({ category: "linked-server", action: "linked-server.remove", target, actor });
