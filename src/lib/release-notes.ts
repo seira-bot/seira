@@ -16,8 +16,10 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     { id: "roomThreadSteps", icon: MessagesSquare, kind: "fixed" },
     { id: "clearHistory", icon: Trash2, kind: "new" },
     { id: "linkedServersManage", icon: Server, kind: "new" },
+    { id: "ownEstates", icon: Landmark, kind: "new" },
     { id: "codexLateRefusal", icon: Timer, kind: "fixed" },
     { id: "browserSteadyView", icon: Globe, kind: "fixed" },
+    { id: "usageCapDeleted", icon: Gauge, kind: "fixed" },
     { id: "chromeCopyEnds", icon: KeyRound, kind: "improved" },
   ] },
   { version: "0.1.233", items: [

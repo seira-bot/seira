@@ -22,7 +22,7 @@ const NOTES: ReleaseNote[] = [
 describe("release notes data", () => {
   it("starts with 0.1.234 and its Antigravity sign-in fix", () => {
     expect(RELEASE_NOTES[0]!.version).toBe("0.1.234");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["antigravityBackground", "roomThreadSteps", "clearHistory", "linkedServersManage", "codexLateRefusal", "browserSteadyView", "chromeCopyEnds"]);
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["antigravityBackground", "roomThreadSteps", "clearHistory", "linkedServersManage", "ownEstates", "codexLateRefusal", "browserSteadyView", "usageCapDeleted", "chromeCopyEnds"]);
   });
   it("keeps the file and browser fixes for 0.1.233", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.233")!.items.map(item => item.id)).toEqual(["appUploads", "selfHostedBrowser", "computerFacts", "savedLoginBrowser", "moveInServer", "elevenLabsImages", "antigravitySignOut", "updateHoldEnds", "linkedAgentEdit", "errorReference", "panelStatusContrast"]);

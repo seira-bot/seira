@@ -467,7 +467,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Spending",
     place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
     does: "Overview: plan limits and past weeks, totals against the days before, what stands out, runs that need a look and why, tokens per day, who started it, 12 months, caps, budget. Details: where it went, top chats, every run's trace, CSV.",
-    releaseNotes: ["spendingOverview"],
+    releaseNotes: ["usageCapDeleted", "spendingOverview"],
   },
   {
     id: "run-review",
@@ -552,6 +552,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Estates served by a self-hosted server itself",
     place: "The option --estates of seira serve, with --domain or --tailscale; the pages are listed on Estates",
     does: "publish_page puts a page at the server's own address: for anyone with its link, or on its tailnet. Off by default. Where other people sign in, only an admin's or trusted user's chat can, and no page is live. Pages can't fetch data files.",
+    releaseNotes: ["ownEstates"],
   },
   {
     id: "widgets",
