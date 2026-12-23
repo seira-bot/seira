@@ -47,12 +47,12 @@ const task = (more: Partial<PlannedTask> = {}): PlannedTask => ({
   selection: { instanceId: "one", model: "m" }, approvalMode: "ask", skipped: [], ...more,
 });
 const taskRun = (plan: PlannedTask, more: Partial<TaskRun> = {}): TaskRun =>
-  ({ groupId: "group", chat: CHAT, task: plan, start: 1, prerequisites: [], writers: [], signal: new AbortController().signal, ...more });
+  ({ groupId: "group", chat: CHAT, approvedBy: "p_ada", task: plan, start: 1, prerequisites: [], writers: [], signal: new AbortController().signal, ...more });
 const engine = (more: Partial<SubagentEngine> = {}): SubagentEngine => ({
   instanceId: "one", driverKind: "claudeAgent", displayName: "One", enabled: true, snapshot: { state: "available", authenticated: true },
   models: { default: "m", options: [{ id: "m", label: "M" }] }, guestTurns: "confined", ...more,
 });
-const allowed: GroupAuthority = { models: [{ instanceId: "one" }], approvalMode: "full" };
+const allowed: GroupAuthority = { models: [{ instanceId: "one" }], approvalMode: "full", mayWrite: true };
 /** The folders of tasks that are still there. */
 const left = () => existsSync(join(spaces, "group")) ? readdirSync(join(spaces, "group")) : [];
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -377,7 +377,7 @@ describe("what is checked at every start", () => {
 
   it("refuses when the chat, the provider or its confinement is gone by the time the turn would start", async () => {
     const one = played(answers("No."));
-    expect(await runnerFor(one.adapter, { current: async () => null }).run(taskRun(task()))).toMatchObject({ outcome: "refused", text: "Not started: its chat is gone, or its bot is paused." });
+    expect(await runnerFor(one.adapter, { current: async () => null }).run(taskRun(task()))).toMatchObject({ outcome: "refused", text: "Not started: its chat is gone, its bot is paused, or the person who approved it may no longer use the chat." });
     expect(await runnerFor(null).run(taskRun(task()))).toMatchObject({ outcome: "refused" });
     const open = played(answers("No."), { capabilities: { sessionModelSwitch: "unsupported" } });
     expect(await runnerFor(open.adapter).run(taskRun(task()))).toMatchObject({ outcome: "refused" });

@@ -6,6 +6,7 @@ import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
 import { canonicalJson } from "../../shared/package-format.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import type { Outcome, Status } from "../runtime/types.ts";
+import { GRANT_SCHEMA, groupGrants, type GroupGrants } from "./grants.ts";
 import type { PlannedTask } from "./plan.ts";
 import { groupProblems, MAX_GROUP_TASKS, taskSchema } from "./proposal.ts";
 
@@ -113,9 +114,10 @@ export const GROUP_SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS subagent_groups_phase ON subagent_groups(phase, created_at);
   CREATE INDEX IF NOT EXISTS subagent_groups_thread ON subagent_groups(thread_id);
-`;
+${GRANT_SCHEMA}`;
 
 export interface GroupStore {
+  readonly grants: GroupGrants;
   /** "unreadable": damaged, or written by another version. Nothing of it may run. */
   get(id: string): SubagentGroup | "unreadable" | undefined;
   /** Groups that run or whose result is not delivered, oldest first. */
@@ -155,6 +157,7 @@ export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T
     }
   };
   return {
+    grants: groupGrants(db),
     get,
     openIds: () => rows.open.all().map((row) => String(row.id)),
     stoppableIds: () => rows.stoppable.all().map((row) => String(row.id)),
@@ -190,10 +193,12 @@ export function settleGroup(group: SubagentGroup, now: number): void {
   if (group.tasks.every(ended)) { group.phase = "done"; group.finishedAt = now; }
 }
 
-/** A restored workspace is a copy: its groups may still run where it came from, so none of them goes on here. */
+/** A restored workspace is a copy: its groups may still run where it came from, so none of them goes on here. The same name
+ * may stand for another account here, so each person allows models again. */
 export function stopRestoredGroups(db: DatabaseSync, now: number): void {
   db.exec(GROUP_SCHEMA);
   const store = groupStore(db, (run) => run());
+  store.grants.clear();
   for (const { id } of db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('proposed', 'running')").all()) {
     store.change(String(id), (group) => {
       if (group.phase === "proposed") { group.phase = "withdrawn"; return true; }

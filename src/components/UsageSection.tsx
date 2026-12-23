@@ -21,6 +21,7 @@ import { UsageBudgetCards } from "./UsageBudget";
 import { UsageCapsCard } from "./UsageCaps";
 import { SeiraCharacter } from "./seira-character";
 import { DailyUsage, OverviewInsights, OverviewTotals, YearActivity } from "./usage/SpendingOverview";
+import { AnnoyedMessages } from "./usage/AnnoyedMessages";
 import { NeedsALook } from "./usage/NeedsALook";
 import { PlanHistoryCard } from "./usage/PlanHistory";
 import { TopChats } from "./usage/TopChats";
@@ -338,6 +339,7 @@ function SettingsSpending({ period, onPeriod, range, list, error, version, onSav
       ) : <>
         <SettingsWhereItWent range={range} version={version} />
         <TopChats summary={byChat} />
+        <AnnoyedMessages range={range} version={version} />
         <SettingsGroup label={t("usage.page.runs")} block="runs" footnote={untimed ? t("usage.page.untimedNote") : undefined}
           actions={<a href={usageExportHref(range)} download className="ui-button ui-button-md rounded-full">{t("usage.history.export")}</a>}>
           <SettingsRows>

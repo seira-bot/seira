@@ -1,3 +1,4 @@
+import type { AnnoyanceRecord } from "../annoyance-record.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
@@ -154,6 +155,9 @@ export interface BotMessageRouteDeps {
   /** Records a send a registered phone made, so the turn it starts knows the person is talking from the phone. */
   notePhoneSend(sendId: string): void;
   goals: Pick<OneOnOneGoals, "start">;
+  /** Counts signs of annoyance in what the proven owner typed; never its words (annoyance-record.ts). Security invariant: a
+   * program with the owner's sign-in is no person typing, so a send counts only when an app's composer says `typed`. */
+  annoyance?: Pick<AnnoyanceRecord, "note" | "now">;
   /** A Team Cloud: the person's reply to a line in their own inbox goes back where that line came from, with no turn
    * here; null for any other message. */
   /** On a team: the name of whoever connects its AI; empty until they have opened the team. */
@@ -237,6 +241,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (followUp && (guarded || pressed || fromAnApp)) return json(res, 400, { error: "only a typed message can choose how it meets the running turn" });
       if (body.unwatched !== undefined && typeof body.unwatched !== "boolean") return json(res, 400, { error: "unwatched must be true or false" });
       const unwatched = body.unwatched === true;
+      if (body.typed !== undefined && typeof body.typed !== "boolean") return json(res, 400, { error: "typed must be true or false" });
       if (unwatched && (pressed || fromAnApp || pointing || pageOpen)) return json(res, 400, { error: "only a typed message can be sent unwatched" });
       if (body.memoryUpkeep !== undefined && typeof body.memoryUpkeep !== "boolean") return json(res, 400, { error: "memoryUpkeep must be true or false" });
       const keptOut = body.memoryUpkeep === false;
@@ -373,6 +378,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const ownerProof = !guarded && !appSent && (deps.ownerAdmits?.(auth) ?? false);
       // A script nobody watches (seira run --json): the turn it starts is no sighting of the conversation.
       if (unwatched && sendId) markUnwatchedSend(threadId, sendId);
+      const typedAt = ownerProof && body.typed === true && !press && !retried && !unwatched ? deps.annoyance?.now() : undefined;
       if (keptOut && sendId) keepSendOutOfUpkeep(threadId, sendId);
       try {
         const receipt = await acceptDirectSend({
@@ -381,6 +387,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
           ...(ownerProof ? { ownerProof } : {}),
         }, guardedStart);
+        if (typedAt !== undefined) deps.annoyance?.note(threadId, typed, typedAt);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
         appContext?.deliver();
         if (relayed && target && onBehalfOf) relayedReaction(threadId, target.id, onBehalfOf, relayed);

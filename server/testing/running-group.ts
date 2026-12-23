@@ -12,18 +12,31 @@ export function runningGroups(dataDir: () => string) {
     const db = new DatabaseSync(join(dataDir(), "runtime.db"));
     try { db.exec("PRAGMA busy_timeout = 5000"); return use(groupStore(db, (run) => run())); } finally { db.close(); }
   }
-  function running(chat: SubagentGroup["chat"], approvedBy: string): string {
-    const plan: PlannedTask = { id: "a", title: "Task a", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [] };
+  function running(chat: SubagentGroup["chat"], approvedBy: string, more: Partial<PlannedTask> = {}): string {
+    const plan: PlannedTask = { id: "a", title: "Task a", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "not-offered" }, approvalMode: "ask", skipped: [], ...more };
     const limits = { group: 1, taskMs: 3_600_000, groupMs: 3_600_000 }, now = Date.now(), id = randomUUID();
-    groups((store) => store.insert({ version: 1, id, chat, phase: "running", limits, digest: planDigest([plan], limits), createdAt: now, approvedAt: now, approvedBy, deadlineAt: now + limits.groupMs, tasks: [{ plan, status: "queued", starts: 0 }] }));
+    groups((store) => {
+      store.grants.set(approvedBy, [{ instanceId: "claude" }]);
+      store.insert({ version: 1, id, chat, phase: "running", limits, digest: planDigest([plan], limits), createdAt: now, approvedAt: now, approvedBy, deadlineAt: now + limits.groupMs, tasks: [{ plan, status: "queued", starts: 0 }] });
+    });
     return id;
   }
-  /** "running", "stopped", or "refused" when the server looked at it by itself: no model is allowed yet. */
+  /** "running", "stopped", or "refused" when the server looked at it by itself: its model is not offered. */
   const outcome = (id: string) => { const group = groups((store) => store.get(id)); return group && group !== "unreadable" ? group.tasks[0]!.outcome ?? group.phase : group; };
   /** The server looks once by itself, when it has read its engines. Waits until that is over: the next look is an hour later. */
   async function firstLook(chat: SubagentGroup["chat"], approvedBy: string): Promise<void> {
     const seen = running(chat, approvedBy);
     for (let wait = 0; wait < 40 && outcome(seen) === "running"; wait += 1) await new Promise((next) => setTimeout(next, 250));
   }
-  return { running, outcome, firstLook };
+  /** Waits until the server stops a group that `make` starts. `make` also has to make the server look at it, because an
+   * idle server looks once an hour. One that it looked at first and refused says nothing, so the next takes its place. */
+  async function stops(make: () => string, timeout = 40_000): Promise<void> {
+    let id = make();
+    for (const end = Date.now() + timeout; outcome(id) !== "stopped"; await new Promise((next) => setTimeout(next, 100))) {
+      if (Date.now() > end) throw new Error(`the group was not stopped, it is ${String(outcome(id))}`);
+      if (outcome(id) === "refused") id = make();
+    }
+  }
+  const allowed = (person: string) => groups((store) => store.grants.get(person));
+  return { running, outcome, stops, firstLook, allowed };
 }

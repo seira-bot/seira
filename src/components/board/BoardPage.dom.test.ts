@@ -8,6 +8,7 @@ import type { BoardCard } from "../../../shared/board";
 const server = vi.hoisted(() => ({
   calls: [] as Array<{ path: string; body?: Record<string, unknown> }>,
   cards: [] as unknown[],
+  strip: {} as Record<string, unknown>,
   loadFails: false,
   taskFails: false,
   closeFails: false,
@@ -25,7 +26,7 @@ vi.mock("@/lib/live-events", () => ({ listenLiveFrames: () => () => {} }));
 vi.mock("@/state/api", () => ({
   api: vi.fn(async (path: string, init?: RequestInit) => {
     server.calls.push({ path, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
-    if (path === "/api/board") { if (server.loadFails) throw new Error("down"); return { cards: server.cards }; }
+    if (path === "/api/board") { if (server.loadFails) throw new Error("down"); return { cards: server.cards, ...server.strip }; }
     if (path === "/api/board/close") { if (server.closeFails) throw new Error("down"); return { ok: true }; }
     if (path === "/api/auth/session") return {};
     if (path === "/api/todos" && !init?.method) return { todos: server.todos, picker: server.picker };
@@ -95,7 +96,7 @@ const key = (el: HTMLElement, name: string) => act(async () => { el.dispatchEven
 
 beforeEach(async () => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  server.calls.length = 0; server.cards = CARDS; server.todos = []; server.picker = "cleo"; server.todoFails = false; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
+  server.calls.length = 0; server.cards = CARDS; server.strip = {}; server.todos = []; server.picker = "cleo"; server.todoFails = false; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
   inboxFixture.view = () => inboxView([questionRow]);
   dispatch.mockClear();
   resetBoardForTest();
@@ -245,6 +246,92 @@ describe("the Board page", () => {
     server.loadFails = false;
     await click(buttonNamed("Try again")); await settle();
     expect($("[data-board-column]")).not.toBeNull();
+  });
+});
+
+describe("Coming up on the Board", () => {
+  const at = new Date(); at.setHours(23, 58, 0, 0);
+  const comingUp = [{ routineId: "rt1", name: "Morning brief", botId: "scout", at: at.getTime() }, { routineId: "rt2", name: "Report", botId: "cleo", at: at.getTime() + 8 * 3_600_000 }];
+  const strip = () => $("[data-board-coming-up]");
+
+  it("shows no strip for an older server", async () => {
+    await mount(); await settle();
+    expect(strip()).toBeNull();
+  });
+
+  it("lists the next runs with time, bot and name, opens one, and opens the calendar for the rest", async () => {
+    server.strip = { comingUp, comingUpMore: 4, runsNow: [] };
+    await mount(); await settle();
+    const items = [...document.querySelectorAll<HTMLElement>("[data-board-coming-up-item]")];
+    expect(items.map((item) => item.textContent)).toEqual([expect.stringMatching(/^11:58\sPM.*ScoutMorning brief$/), expect.stringMatching(/^Tomorrow, 7:58\sAM.*CleoReport$/)]);
+    await click(items[0]!);
+    expect(dispatch).toHaveBeenCalledWith({ type: "showRoutines", routineId: "rt1" });
+    await click(buttonNamed("+4 more today"));
+    expect(dispatch).toHaveBeenCalledWith({ type: "showRoutines", view: "calendar" });
+  });
+
+  it("shows a run that is going with a spinner before the planned ones, and a queued run without one", async () => {
+    server.strip = { comingUp, comingUpMore: 0, runsNow: [
+      { runId: "r1", routineId: "rt1", name: "Digest", botId: "scout", threadId: "run-thread", state: "running", at: 1 },
+      { runId: "r2", routineId: "rt9", name: "Sync", botId: "cleo", state: "queued", at: 1 },
+    ] };
+    await mount(); await settle();
+    const [running, queued] = [$("[data-board-run-now=running]")!, $("[data-board-run-now=queued]")!];
+    expect(running.textContent).toContain("Now");
+    expect(running.querySelector(".animate-spin")).not.toBeNull();
+    expect(queued.textContent).toContain("Waiting its turn");
+    expect(queued.querySelector(".animate-spin")).toBeNull();
+    expect(strip()!.querySelector("li button")).toBe(running);
+    expect(strip()!.textContent).not.toContain("more today");
+    await click(queued);
+    expect(dispatch).toHaveBeenCalledWith({ type: "showRoutines", routineId: "rt9" });
+    dispatch.mockClear();
+    await click(running);
+    expect(JSON.stringify(dispatch.mock.calls)).toContain("run-thread");
+  });
+
+  it("says when nothing is planned, also on an empty Board, and starts a new automation", async () => {
+    server.cards = [];
+    server.strip = { comingUp: [], comingUpMore: 0, runsNow: [] };
+    await mount(); await settle();
+    expect($("[data-board-empty]")).not.toBeNull();
+    expect(strip()!.textContent).toContain("No routines in the next 24 h");
+    await click(buttonNamed("Make one"));
+    expect(dispatch).toHaveBeenCalledWith({ type: "showRoutines", view: "list" });
+    clearPageRequests();
+  });
+
+  it("stays above the tabs of a narrow window and above the By bot view", async () => {
+    media(true);
+    server.strip = { comingUp, comingUpMore: 0, runsNow: [] };
+    await mount(); await settle();
+    expect(strip()!.compareDocumentPosition($("[role=tablist]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await click(buttonNamed("By bot"));
+    expect(strip()).not.toBeNull();
+  });
+
+  it("gives its room to an open card on a narrow window", async () => {
+    media(true);
+    server.strip = { comingUp, comingUpMore: 0, runsNow: [] };
+    await mount(); await settle();
+    await click($("[data-board-card='thread:n']"));
+    expect($("[data-board-panel]")).not.toBeNull();
+    expect(strip()).toBeNull();
+  });
+
+  it("reads the Board again when the next planned time has passed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      server.strip = { comingUp: [{ ...comingUp[0]!, at: Date.now() + 60_000 }], comingUpMore: 0, runsNow: [] };
+      await mount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const reads = () => server.calls.filter((call) => call.path === "/api/board").length;
+      const before = reads();
+      await act(async () => { await vi.advanceTimersByTimeAsync(59_000); });
+      expect(reads()).toBe(before);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(reads()).toBe(before + 1);
+    } finally { vi.useRealTimers(); }
   });
 });
 

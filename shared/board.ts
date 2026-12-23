@@ -5,7 +5,7 @@
 export type BoardColumn = "todo" | "working" | "needs-you" | "done";
 
 /** handoff: one bot handed work to another. thread: a conversation a bot is working in.
- * routine: one run of an automation. todo: a todo (shared/todo.ts). */
+ * routine: one run of an automation that failed or waits on the person. todo: a todo (shared/todo.ts). */
 export type BoardCardKind = "handoff" | "thread" | "routine" | "todo";
 
 /** queued: waits for its bot. running: its bot works on it. waiting-teammate: it waits on another bot.
@@ -60,6 +60,23 @@ export interface BoardCard {
   updatedAt: number;
 }
 
+/** A routine run that is going now, or that waits for its turn. */
+export interface BoardRunNow {
+  runId: string;
+  routineId: string;
+  /** Plain text, at most BOARD_TITLE_CHARS. */
+  name: string;
+  botId: string;
+  /** Set when the routine runs in a group chat. */
+  groupId?: string;
+  /** The conversation to open; absent until the run has one. */
+  threadId?: string;
+  /** queued: its time came, and it waits for its bot or for another try. */
+  state: "running" | "queued";
+  /** When it started, or when a queued run was due. */
+  at: number;
+}
+
 /** One planned routine run, as the automations calendar shows it. */
 export interface BoardComingUp {
   routineId: string;
@@ -78,6 +95,9 @@ export interface BoardView {
   comingUp?: BoardComingUp[];
   /** How many more planned runs fall within BOARD_COMING_UP_MS. */
   comingUpMore?: number;
+  /** The routine runs that are going now, running ones first, oldest first. They are not in `cards`: a run is a card only
+   * when it failed or waits on the person. Absent from an older server. */
+  runsNow?: BoardRunNow[];
 }
 
 export const BOARD_TITLE_CHARS = 120;

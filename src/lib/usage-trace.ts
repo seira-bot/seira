@@ -8,6 +8,7 @@ import type {
   TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceStep, TraceTokens, TraceTool, TraceTurn,
 } from "../../shared/usage-trace.ts";
 import type { UsageActivity } from "../../shared/usage-activity.ts";
+import type { AnnoyanceView } from "../../shared/usage-annoyance.ts";
 import type { RunReviewSettings, UsageFlags } from "../../shared/usage-flags.ts";
 import type { PlanHistory } from "../../shared/plan-usage-history.ts";
 
@@ -74,6 +75,11 @@ export function fetchActivity(range: { from: string; to: string }): Promise<Usag
 /** The period's runs that fixed rules flag, against each bot's usual run. */
 export function fetchFlags(range: { from: string; to: string }): Promise<UsageFlags> {
   return api(`/api/usage/flags?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
+}
+
+/** How often the owner's messages sound annoyed, per bot and model; it rejects for anyone else. */
+export function fetchAnnoyance(range: { from: string; to: string }): Promise<AnnoyanceView> {
+  return api(`/api/usage/annoyance?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
 }
 
 /** The owner's "Review wasteful runs"; it rejects for anyone else. */

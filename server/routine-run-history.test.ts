@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { evictRuns } from "./routine-run-history.ts";
+import { everStarted, evictRuns } from "./routine-run-history.ts";
 import type { RoutineRun } from "./routines.ts";
 
 const run = (id: string, routineId: string, status: RoutineRun["status"] = "completed") => ({ id, routineId, status }) as RoutineRun;
@@ -17,4 +17,10 @@ it("stops when only rows that have not ended are left", () => {
   const runs = [run("a", "one", "queued"), run("b", "one", "running"), run("c", "two")];
   evictRuns(runs, 1);
   expect(runs.map((row) => row.id)).toEqual(["a", "b"]);
+});
+
+it("tells whether a run of a routine ever started", () => {
+  const runs = [run("a", "one", "missed"), run("b", "one", "queued"), { ...run("c", "two", "failed"), startedAt: 5 }];
+  expect(everStarted(runs, "one")).toBe(false);
+  expect(everStarted(runs, "two")).toBe(true);
 });

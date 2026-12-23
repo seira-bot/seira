@@ -49,7 +49,11 @@ the person or routine above it), the last 12 months, then caps and budget.
 **Details** shows where the money went by bot and by model (with a switch for
 person, started by, department, day, provider and routine), the ten chats that
 cost the most (`groupBy=thread`, each named as the sidebar names it and opening
-it; a chat this viewer may not open counts under Private chats), and every run.
+it; a chat this viewer may not open counts under Private chats), for the owner
+how often their messages sound annoyed by bot or model version
+(`GET /api/usage/annoyance`: signs from `server/annoyance-signals.ts`, kept without
+text by `server/annoyance-record.ts`, counted for the turn before the message;
+under 20 messages a rate is marked), and every run.
 Opening a run shows its trace waterfall. In a chat, each
 turn's work line reads "Worked for …" with **View trace** beside it. **Export
 CSV** stays one line per turn.

@@ -22,6 +22,7 @@ export type TaskReport = Pick<GroupTask, "status" | "outcome" | "skippedFor" | "
 export interface TaskRun {
   groupId: string;
   chat: SubagentGroup["chat"];
+  approvedBy: string;
   task: PlannedTask;
   /** 1, or 2 when a restart cut the first run. */
   start: number;
@@ -61,7 +62,8 @@ export interface GroupRunner {
 export type ApproveResult = { ok: true; duplicate: boolean } | { ok: false; reason: "unknown" | "unreadable" | "plan_changed" | "withdrawn" | "held" };
 
 export interface GroupScheduler {
-  /** Stores a plan for the person to look at. Starts nothing, and throws for tasks that `planGroup` would not return. */
+  /** Stores a plan for the person to look at. Starts nothing. Security invariant: `tasks` are what
+   * `planGroup` returned. */
   propose(chat: SubagentGroup["chat"], tasks: readonly PlannedTask[]): SubagentGroup;
   /** `digest` is that of the plan the person saw, `by` the key of that person. Security invariant: only the person's own action may call this. */
   approve(id: string, digest: string, by: string): ApproveResult;
@@ -73,9 +75,9 @@ export interface GroupScheduler {
   /** Ends every group that runs or waits for an approval, one that cannot be read too. Throws when that could not be stored. */
   endAll(): void;
   /** Ends the tasks of running groups that match, and what waits for them. */
-  cancelTasks(of: (task: PlannedTask) => boolean): void;
-  /** Who approved the groups that run in this chat, each once. Empty when none runs. */
-  approversIn(threadId: string): string[];
+  cancelTasks(of: (task: PlannedTask, group: SubagentGroup) => boolean): void;
+  /** Who approved the groups that run, in this chat or in any, each once. */
+  approversIn(threadId?: string): string[];
   get(id: string): SubagentGroup | "unreadable" | undefined;
   /** For restarts, deadlines and deliveries to retry. Everything else moves on by itself. */
   tick(): void;
@@ -273,7 +275,7 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
     runs.set(runKey(groupId, taskId), { groupId, taskId, abort });
     const waitedFor = group.tasks.filter((task) => plan.after.includes(task.plan.id));
     const writers = waitedFor.filter((task) => task.plan.access === "write").map((task) => task.plan.id);
-    void (async () => runner.run({ groupId, chat: group.chat, task: plan, start: starts, prerequisites: waitedFor.map(report), writers, signal: abort.signal }))()
+    void (async () => runner.run({ groupId, chat: group.chat, approvedBy: group.approvedBy!, task: plan, start: starts, prerequisites: waitedFor.map(report), writers, signal: abort.signal }))()
       .catch((error: unknown): TaskRunResult => {
         // The chat gets no raw error: one of the file system or of git names folders of this server.
         log(`${taskId} in group ${groupId} failed: ${String(error)}`);
@@ -402,9 +404,9 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
       if (left) throw new Error(`${left} groups could not be ended`);
     },
     cancelTasks(of) {
-      for (const group of running()) for (const { plan } of group.tasks) if (of(plan)) scheduler.cancel(group.id, plan.id);
+      for (const group of running()) for (const { plan } of group.tasks) if (of(plan, group)) scheduler.cancel(group.id, plan.id);
     },
-    approversIn: (threadId) => [...new Set(running().flatMap((group) => group.chat.threadId === threadId && group.approvedBy !== undefined ? [group.approvedBy] : []))],
+    approversIn: (threadId) => [...new Set(running().flatMap((group) => (threadId === undefined || group.chat.threadId === threadId) && group.approvedBy !== undefined ? [group.approvedBy] : []))],
     get: (id) => store.get(id),
     tick,
     pace: () => (open().length || runs.size ? "parked" : "idle"),

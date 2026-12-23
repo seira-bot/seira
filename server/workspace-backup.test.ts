@@ -66,6 +66,7 @@ function fixture(root: string): DatabaseSync {
   try {
     runtime.insert(RUNTIME_ROW, { kind: "enqueued", at: RUNTIME_ROW.createdAt });
     runtime.insert(RUNTIME_LIVE_ROW, { kind: "started", at: RUNTIME_LIVE_ROW.createdAt });
+    runtime.groups.grants.set("p_ada", [{ instanceId: "claude" }]);
     runtime.groups.insert({ version: 1, id: "group", chat: { botId: "bot", threadId: "thread" }, phase: "running", limits: GROUP_LIMITS, digest: planDigest([GROUP_TASK], GROUP_LIMITS), createdAt: 1, approvedBy: "p_ada", deadlineAt: 9e15,
       tasks: [{ plan: GROUP_TASK, status: "running", starts: 1 }] });
   } finally { runtime.close(); }
@@ -296,6 +297,7 @@ describe("encrypted full workspace backups", () => {
         expect(rows[1]).toMatchObject({ id: "live", status: "failed", outcome: "interrupted", result: "Not resumed after workspace restore." });
         expect(rows[1]).not.toHaveProperty("restart");
         expect(restoredRuntime.prepare("SELECT status FROM assignments WHERE id = 'live'").get()).toEqual({ status: "failed" });
+        expect(restoredRuntime.prepare("SELECT person FROM subagent_group_grants").all()).toEqual([]);
         expect(JSON.parse(String(restoredRuntime.prepare("SELECT json FROM subagent_groups WHERE phase = 'done'").get()!.json)).tasks[0])
           .toMatchObject({ status: "failed", outcome: "interrupted", text: "Not resumed after workspace restore." });
         expect(restoredRuntime.prepare("SELECT kind FROM assignment_events ORDER BY id").all().map((row) => row.kind)).toEqual(["enqueued", "started", "settled"]);

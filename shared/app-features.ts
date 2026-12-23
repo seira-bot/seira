@@ -496,7 +496,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "spending",
     name: "Spending",
     place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
-    does: "Overview: plan limits and past weeks, totals against the days before, what stands out, runs that need a look and why, tokens per day, who started it, 12 months, caps, budget. Details: where it went, top chats, every run's trace, CSV.",
+    does: "Overview: plan limits and past weeks, totals against the days before, runs that need a look, tokens per day, who started it, caps, budget. Details: where it went, top chats, the owner's annoyed messages per bot and model, every run, CSV.",
     releaseNotes: ["usageCapDeleted", "spendingOverview"],
   },
   {
@@ -692,7 +692,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations",
-    does: "Shows all bot work in To do, Working, Needs you and Done, by column or bot. A todo with no bot waits in To do. New todo or the N key adds work, for the Chief by default, now or later. Open a card to answer, start, stop, finish or follow up.",
+    does: "Bot work in To do, Working, Needs you and Done, by column or bot. Coming up lists routines running now or in the next 24 hours. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop, finish or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
     releaseNotes: ["board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },

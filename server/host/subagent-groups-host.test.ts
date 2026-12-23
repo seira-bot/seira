@@ -8,7 +8,8 @@ import { DATA_DIR, NATIVE_DIR } from "../config.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { openRuntimeStore, type RuntimeStore } from "../runtime/store.ts";
 import { Store } from "../store.ts";
-import type { PlannedTask } from "../subagent-groups/plan.ts";
+import type { PlannedTask, SubagentEngine } from "../subagent-groups/plan.ts";
+import { planDigest, type SubagentGroup } from "../subagent-groups/store.ts";
 import type { TaskRun, TaskRunResult } from "../subagent-groups/scheduler.ts";
 import { createGroupWorkspaces } from "../subagent-groups/workspaces.ts";
 import { createSubagentGroupsHost, type SubagentGroupsHost, type SubagentGroupsHostDeps } from "./subagent-groups-host.ts";
@@ -44,7 +45,7 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}, start = true) {
   let off = () => {};
   const host = createSubagentGroupsHost({
     groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null },
-    current: async () => null, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), language: () => "en", log: () => {},
+    engines: async () => [], standing: () => EVERYTHING, known: () => true, keysOf: () => "several", proposer: () => ADA, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), language: () => "en", log: () => {},
     workspaces: createGroupWorkspaces({ storeDir: FILES, workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
     run: (run) => new Promise((end) => { live.set(run.task.id, { run, end }); }), ...over,
   });
@@ -54,6 +55,17 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}, start = true) {
 }
 /** The process ends without a word. */
 function crash() { const { runtime, host, off } = open.pop()!; off(); host.stop(); runtime.close(); }
+/** A plan as `planGroup` returned it, stored for the person to look at. */
+function propose(chat: SubagentGroup["chat"], tasks: PlannedTask[], taskMs = 3_600_000): SubagentGroup {
+  const limits = { group: 3, taskMs, groupMs: 14_400_000 };
+  const group: SubagentGroup = { version: 1, id: randomUUID(), chat, phase: "proposed", limits, digest: planDigest(tasks, limits), createdAt: Date.now(), tasks: tasks.map((plan) => ({ plan, status: "queued", starts: 0 })) };
+  const { runtime: { groups }, host } = open.at(-1)!;
+  // The host notes whom the keys stand for before the first choice.
+  host.grants.get(ADA);
+  for (const person of [ADA, BO]) groups.grants.set(person, [{ instanceId: "claude" }, { instanceId: "other" }]);
+  groups.insert(group);
+  return group;
+}
 const wait = (ms = 300) => vi.advanceTimersByTimeAsync(ms);
 const phase = (host: SubagentGroupsHost, id: string) => { const group = host.get(id); return group && group !== "unreadable" ? group.phase : group; };
 const sql = (text: string) => { const db = new DatabaseSync(RUNTIME); try { db.exec(text); } finally { db.close(); } };
@@ -63,8 +75,9 @@ function chat(store: Store) {
   const { threadId } = store.createTask(bot.id, "Launch", false)!;
   return { botId: bot.id, threadId };
 }
+const EVERYTHING = { approvalMode: "full" as const, mayWrite: true };
 function approved(host: SubagentGroupsHost, at: { botId: string; threadId: string }, ...tasks: PlannedTask[]) {
-  const { id, digest } = host.propose(at, tasks);
+  const { id, digest } = propose(at, tasks);
   expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
   return id;
 }
@@ -103,7 +116,7 @@ describe("the result of a subagent group", () => {
   it("goes nowhere when the chat is gone, and the group is over", async () => {
     const { store, host } = boot(), at = chat(store);
     const id = approved(host, at, task("a"));
-    const { id: proposal } = host.propose(at, [task("p")]);
+    const { id: proposal } = propose(at, [task("p")]);
     expect(store.deleteTask(at.botId, at.threadId)).not.toBeNull();
     expect(live.get("a")!.run.signal.aborted).toBe(true);
     live.get("a")!.end({ ok: true, text: "too late" });
@@ -113,9 +126,184 @@ describe("the result of a subagent group", () => {
   });
 });
 
+describe("what the person allows", () => {
+  const both = () => { const world = boot(), at = chat(world.store); return { ...world, at, id: approved(world.host, at, task("a"), task("b", { selection: { instanceId: "claude", model: "haiku" } }), task("c", { after: ["a"] })) }; };
+  const ended = (...ids: string[]) => ids.map((id) => live.get(id)!.run.signal.aborted);
+
+  it("ends the task that runs, and what waits for it, on a model that is taken back meanwhile", () => {
+    const { host, id } = both();
+    host.grants.set(BO, []);
+    expect(ended("a", "b")).toEqual([false, false]);
+    host.grants.set(ADA, [{ instanceId: "claude", model: "haiku" }]);
+    expect(ended("a", "b")).toEqual([true, false]);
+    expect((host.get(id) as SubagentGroup).tasks.map(({ status }) => status)).toEqual(["cancelled", "running", "skipped"]);
+  });
+
+  it("ends the tasks above a level that is lowered meanwhile, and no other", async () => {
+    let level: "full" | "ask" = "full";
+    const { host, store } = boot({ standing: () => ({ ...EVERYTHING, approvalMode: level }) }), at = chat(store);
+    approved(host, at, task("a"), task("w", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
+    level = "ask";
+    store.patchBot(at.botId, { approvalMode: "ask" });
+    await wait(0);
+    expect(ended("a", "w")).toEqual([false, true]);
+  });
+
+  it("ends every task that changes files once the chat runs without a shell", async () => {
+    let mayWrite = true;
+    const { host, store } = boot({ standing: () => ({ ...EVERYTHING, mayWrite }) }), at = chat(store);
+    approved(host, at, task("a"), task("w", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
+    mayWrite = false;
+    host.review();
+    await wait(0);
+    expect(ended("a", "w")).toEqual([false, true]);
+  });
+
+  it("is nothing once the person who approved may no longer use the chat, which the timer sees too", async () => {
+    const gone = new Set<string>();
+    const { host, store } = boot({ standing: (_chat, person) => gone.has(person) ? null : EVERYTHING }), at = chat(store);
+    approved(host, at, task("a"));
+    const { id, digest } = propose(at, [task("b")]);
+    host.approve(id, digest, asked(BO));
+    // Past the check that the new chat itself asked for.
+    await wait(0);
+    gone.add(ADA);
+    await wait(0);
+    expect(ended("a", "b")).toEqual([false, false]);
+    await wait(11_000);
+    expect(ended("a", "b")).toEqual([true, false]);
+  });
+
+  it("stops nothing, and starts nothing, while it cannot be read", async () => {
+    let broken = true;
+    const log = vi.fn();
+    const { host, store } = boot({ log, standing: () => { if (broken) throw new Error("no access file"); return EVERYTHING; } }), at = chat(store);
+    approved(host, at, task("a"));
+    host.review();
+    await wait(0);
+    expect(ended("a")).toEqual([false]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("no access file"));
+    broken = false;
+  });
+
+  it("is checked for every group, also when one of them cannot be checked", async () => {
+    let broken = "", gone = false;
+    const { host, store } = boot({ standing: ({ threadId }) => { if (threadId === broken) throw new Error("no access file"); return gone ? null : EVERYTHING; } });
+    const first = chat(store), second = chat(store);
+    approved(host, first, task("a"));
+    approved(host, second, task("b"));
+    for (const [at, answer] of [[first, [false, true]], [second, [true, true]]] as const) {
+      [broken, gone] = [at.threadId, true];
+      host.review();
+      await wait(0);
+      expect(ended("a", "b")).toEqual(answer);
+    }
+  });
+
+  it("is forgotten, and the running groups end, when the keys come to stand for other people, also while the server is stopped", async () => {
+    let keys = "own:";
+    const { host, store, runtime } = boot({ keysOf: () => keys }), at = chat(store);
+    approved(host, at, task("a"));
+    const { id: proposal } = propose(at, [task("p")]);
+    host.review();
+    await wait(0);
+    expect([ended("a"), runtime.groups.grants.people()]).toEqual([[false], [ADA, BO]]);
+    keys = "several";
+    expect(host.grants.get(BO)).toEqual([]);
+    expect([ended("a"), phase(host, proposal)]).toEqual([[true], "proposed"]);
+    host.grants.set(ADA, [{ instanceId: "claude" }]);
+    crash();
+    expect(boot({ keysOf: () => "several" }).host.grants.get(ADA)).toEqual([{ instanceId: "claude" }]);
+    crash();
+    expect(boot({ keysOf: () => "own:" }).host.grants.get(ADA)).toEqual([]);
+  });
+
+  it("does not fail a sign-out when it cannot be forgotten, and is forgotten later", async () => {
+    const here = new Set([ADA, BO]), log = vi.fn();
+    const { host, store, runtime } = boot({ log, known: (person) => here.has(person) }), at = chat(store);
+    approved(host, at, task("a"));
+    sql("CREATE TRIGGER full BEFORE DELETE ON subagent_group_grants BEGIN SELECT RAISE(ABORT, 'full'); END");
+    here.delete(BO);
+    expect(() => host.review()).not.toThrow();
+    await wait(0);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("full"));
+    expect(runtime.groups.grants.people()).toEqual([ADA, BO]);
+    sql("DROP TRIGGER full");
+    await wait(11_000);
+    expect(runtime.groups.grants.people()).toEqual([ADA]);
+  });
+
+  it("is forgotten when the person leaves, is off the sign-in list, or their device is signed out", async () => {
+    const here = new Set([ADA, BO]);
+    const { host, runtime } = boot({ known: (person) => here.has(person) });
+    const allow = (...people: string[]) => { for (const person of people) host.grants.set(person, [{ instanceId: "claude" }]); };
+    allow(ADA, BO);
+    host.approverLeft(ADA);
+    expect(runtime.groups.grants.people()).toEqual([BO]);
+    here.delete(BO);
+    host.review();
+    await wait(0);
+    expect(runtime.groups.grants.people()).toEqual([]);
+  });
+
+  it("is forgotten when the server gets a new owner", () => {
+    const { host, at } = both(), { id } = propose(at, [task("p")]);
+    host.endAll();
+    expect([host.grants.get(ADA), host.approversIn(at.threadId), phase(host, id)]).toEqual([[], [], "withdrawn"]);
+  });
+
+  it("does not keep the groups running for a new owner when it cannot be forgotten", () => {
+    const { host, at } = both();
+    sql("CREATE TRIGGER full BEFORE DELETE ON subagent_group_grants BEGIN SELECT RAISE(ABORT, 'full'); END");
+    expect(() => host.endAll()).toThrow("full");
+    expect([ended("a", "b"), host.approversIn(at.threadId)]).toEqual([[true, true], []]);
+  });
+});
+
+describe("a proposal", () => {
+  const engine = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, snapshot: { state: "available", authenticated: true }, models: { default: "opus", options: [{ id: "opus", label: "Opus" }] }, guestTurns: "confined" } as unknown as SubagentEngine;
+  const proposal = { tasks: [{ id: "a", title: "Look", instructions: "Look.", job: "research", models: [{ model: "opus" }] }] };
+
+  it("is stored as the plan that the server made of it, with the models of the person whose chat it is", async () => {
+    const { host, store } = boot({ engines: async () => [engine] }), at = chat(store);
+    expect(await host.propose(at, proposal)).toMatchObject({ ok: false, reason: "problems", problems: [{ code: "no_model", refused: [{ reason: "not_approved" }] }] });
+    host.grants.set(ADA, [{ instanceId: "claude" }]);
+    const answer = await host.propose(at, proposal);
+    expect(answer).toMatchObject({ ok: true, group: { phase: "proposed", tasks: [{ plan: { selection: { instanceId: "claude", model: "opus" } } }] } });
+    expect(await host.propose(at, { tasks: [{ ...proposal.tasks[0], selection: { instanceId: "x", model: "y" } }] })).toMatchObject({ reason: "problems" });
+  });
+
+  it("is checked with what is allowed after the providers answered", async () => {
+    let answer: (engines: SubagentEngine[]) => void = () => {};
+    const { host, store } = boot({ engines: () => new Promise((resolve) => { answer = resolve; }) }), at = chat(store);
+    host.grants.set(ADA, [{ instanceId: "claude" }]);
+    const asking = host.propose(at, proposal);
+    host.grants.set(ADA, []);
+    answer([engine]);
+    expect(await asking).toMatchObject({ ok: false, reason: "problems" });
+  });
+
+  it("is not checked with a choice that was made when the keys stood for other people", async () => {
+    let keys = "own:";
+    const { host, store } = boot({ keysOf: () => keys, engines: async () => { keys = "several"; return [engine]; } }), at = chat(store);
+    host.grants.set(ADA, [{ instanceId: "claude" }]);
+    await wait(0);
+    expect(await host.propose(at, proposal)).toEqual({ ok: false, reason: "not_here" });
+  });
+
+  it("is refused where the person may not use the chat, and while the bot is paused or the server is held", async () => {
+    const engines = async () => [engine];
+    for (const [over, reason] of [[{ standing: () => null }, "not_here"], [{ paused: () => true }, "not_here"], [{ held: () => true }, "held"]] as const) {
+      const { host, store } = boot({ engines, ...over });
+      expect(await host.propose(chat(store), proposal)).toEqual({ ok: false, reason });
+      crash();
+    }
+  });
+});
+
 describe("an approval", () => {
   it("counts only from the person whose chat it is, and names them", () => {
-    const { store, host } = boot(), at = chat(store), { id, digest } = host.propose(at, [task("a")]);
+    const { store, host } = boot(), at = chat(store), { id, digest } = propose(at, [task("a")]);
     expect(host.approve(id, digest, { kind: "loopback", scopes: [] })).toEqual({ ok: false, reason: "not_yours" });
     expect(phase(host, id)).toBe("proposed");
     expect(live.size).toBe(0);
@@ -129,7 +317,7 @@ describe("what ends a group from outside", () => {
   it("is a Stop only of the groups whose approver may be stopped", () => {
     const { store, host } = boot(), at = chat(store);
     approved(host, at, task("a"));
-    const { id, digest } = host.propose(at, [task("b")]);
+    const { id, digest } = propose(at, [task("b")]);
     host.approve(id, digest, asked(BO));
     expect(host.stopChat(at.threadId, () => false)).toBe(false);
     expect(host.stopChat(at.threadId, (approver) => approver === BO)).toBe(true);
@@ -141,9 +329,9 @@ describe("what ends a group from outside", () => {
     const { store, host } = boot(), at = chat(store), other = chat(store);
     approved(host, at, task("a"));
     approved(host, other, task("b"));
-    const { id, digest } = host.propose(at, [task("c")]), { id: proposal } = host.propose(at, [task("p")]);
+    const { id, digest } = propose(at, [task("c")]), { id: proposal } = propose(at, [task("p")]);
     host.approve(id, digest, asked(BO));
-    host.stopApprover(ADA);
+    host.approverLeft(ADA);
     expect(["a", "b", "c"].map((name) => live.get(name)!.run.signal.aborted)).toEqual([true, true, false]);
     expect(phase(host, proposal)).toBe("proposed");
   });
@@ -159,7 +347,7 @@ describe("what ends a group from outside", () => {
 
   it("is the person's Stop of the chat or the bot, which leaves a proposal to decide on", async () => {
     const { store, host } = boot(), at = chat(store);
-    const { id: proposal } = host.propose(at, [task("p")]);
+    const { id: proposal } = propose(at, [task("p")]);
     approved(host, at, task("a"));
     host.stopChat("another");
     expect(live.get("a")!.run.signal.aborted).toBe(false);
@@ -175,7 +363,7 @@ describe("what ends a group from outside", () => {
 
   it("is the Trash, which also ends proposals", async () => {
     const { store, host } = boot(), at = chat(store);
-    const id = approved(host, at, task("a")), { id: proposal } = host.propose(at, [task("p")]);
+    const id = approved(host, at, task("a")), { id: proposal } = propose(at, [task("p")]);
     store.trashTasks(at.botId, [at.threadId]);
     expect(live.get("a")!.run.signal.aborted).toBe(true);
     expect(phase(host, proposal)).toBe("withdrawn");
@@ -193,7 +381,7 @@ describe("what ends a group from outside", () => {
   it("is a pause of the bot: nothing is approved until it is over", () => {
     let paused = true;
     const { store, host } = boot({ paused: () => paused }), at = chat(store);
-    const { id, digest } = host.propose(at, [task("a")]);
+    const { id, digest } = propose(at, [task("a")]);
     expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: false, reason: "held" });
     paused = false;
     expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
@@ -226,9 +414,10 @@ it("removes the engines' logs of tasks that a crash cut, and no other log", () =
 
 describe("the timer", () => {
   it("looks at a deadline soon after an approval, not after the idle hour", async () => {
-    const { store, host } = boot({ limits: { taskMs: 30_000 } }), at = chat(store);
+    const { store, host } = boot(), at = chat(store);
     await wait(60_000);
-    const id = approved(host, at, task("a"));
+    const { id, digest } = propose(at, [task("a")], 30_000);
+    expect(host.approve(id, digest, asked(ADA))).toMatchObject({ ok: true });
     await wait(45_000);
     expect(live.get("a")!.run.signal.aborted).toBe(true);
     expect(phase(host, id)).toBe("delivered");
