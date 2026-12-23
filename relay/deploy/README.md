@@ -8,9 +8,10 @@ log line of the machine.
 With `journald.conf`, a relay node keeps its log lines for at most 14 days. Set it before the node takes its first
 connection.
 
-On a node that already ran, export the journal first (`sudo journalctl -o export > <file>`). journald deletes whole
-files, by the age of the first line in each, and an older file can hold up to a month. So the restart below can already
-delete recent lines of the whole machine. The 14 days apply to the exported file too: delete it in time.
+On a node that already ran, export the journal first, to a file that only you can read
+(`(umask 077; sudo journalctl -o export > <file>)`). journald deletes whole files, by the age of the first line in each,
+and an older file can hold up to a month. So the restart below can already delete recent lines of the whole machine. The
+14 days apply to the exported file too: delete it in time.
 
 ```sh
 sudo install -D -m 644 journald.conf /etc/systemd/journald.conf.d/zz-seira-relay.conf
@@ -41,8 +42,8 @@ sudo journalctl --vacuum-time=13d
 Then look for relay lines in the files of the syslog daemon, and delete each file that has them:
 
 ```sh
-sudo grep -rls --exclude-dir=journal 'seira-relay' /var/log
-sudo find /var/log -name '*.gz' -exec zgrep -ls 'seira-relay' {} +
+sudo grep -rlsE --exclude-dir=journal 'seira-relay(-caddy)?\[' /var/log
+sudo find /var/log -name '*.gz' -exec zgrep -lsE 'seira-relay(-caddy)?\[' {} +
 ```
 
 If the configuration of the daemon names files in another folder, look there too.
