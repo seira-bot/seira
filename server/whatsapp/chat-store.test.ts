@@ -356,6 +356,25 @@ describe("edit and delete for everyone (AC-34)", () => {
     expect(store.search(number, "hello")).toHaveLength(1);
   });
 
+  it.each([
+    ["an own message", { sender: ann, from_me: true }, { sender: ben, from_me: false }],
+    ["the message of another person", { sender: ben, from_me: false }, { sender: ann, from_me: true }],
+  ])("keeps %s when somebody else names its id in an edit and a delete", (_whose, original, other) => {
+    const { store } = open();
+    store.store(number, msg({ chat: group, ...original }), "live");
+    store.store(number, msg({ chat: group, ...other, change: "edit", text: "other words" }), "live");
+    store.store(number, msg({ chat: group, ...other, change: "delete", text: undefined }), "live");
+    const kept = store.messages(number, group).find((row) => row.sender === original.sender);
+    expect(kept).toMatchObject({ text: "hello there", edited: false, deleted: false });
+  });
+
+  it("knows a late copy from the other address when the delete arrived first", () => {
+    const { store } = open();
+    store.store(number, msg({ chat: group, sender: ann, sender_alt: annLid, change: "delete", text: undefined }), "live");
+    expect(store.store(number, msg({ chat: group, sender: annLid }), "live").outcome).toBe("duplicate");
+    expect(store.messages(number, group)).toMatchObject([{ text: null, deleted: true }]);
+  });
+
   it("does not let a delete of one author hold back a later message of another author", () => {
     const { store } = open();
     store.store(number, msg({ chat: group, sender: ben, change: "delete", text: undefined }), "live");

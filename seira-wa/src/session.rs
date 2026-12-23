@@ -29,7 +29,7 @@ const HISTORY: &str = "CREATE TABLE IF NOT EXISTS seira_history (
     PRIMARY KEY (device_id, chat, sender, id)
 ) STRICT";
 
-/// How many connections try to store one part of the history. WhatsApp deletes the file of a part after
+/// How many times the helper tries to store one part of the history again. WhatsApp deletes the file of a part after
 /// some time, and then no try can work.
 const HISTORY_TRIES: i32 = 10;
 
@@ -42,13 +42,17 @@ struct Linked {
 }
 
 #[derive(QueryableByName)]
-struct Offer {
+struct Key {
     #[diesel(sql_type = Text)]
     chat: String,
     #[diesel(sql_type = Text)]
     sender: String,
     #[diesel(sql_type = Text)]
     id: String,
+}
+
+#[derive(QueryableByName)]
+struct Offer {
     #[diesel(sql_type = Binary)]
     offer: Vec<u8>,
 }
@@ -163,35 +167,47 @@ impl Sessions {
         self.empty_log().await
     }
 
-    /// The offers of a device that are still to be stored. Each call counts as one try.
-    pub async fn retained(&self, device_id: i32) -> Result<Vec<(HistorySyncKey, Vec<u8>)>> {
-        self.write(move |connection| {
-            sql_query("DELETE FROM seira_history WHERE device_id = ? AND tries >= ?")
-                .bind::<Integer, _>(device_id)
-                .bind::<Integer, _>(HISTORY_TRIES)
-                .execute(connection)?;
-            sql_query("UPDATE seira_history SET tries = tries + 1 WHERE device_id = ?")
-                .bind::<Integer, _>(device_id)
-                .execute(connection)
-        })
-        .await?;
-        let offers: Vec<Offer> = self
+    /// The keys of the offers of a device that are still to be stored.
+    pub async fn retained(&self, device_id: i32) -> Result<Vec<HistorySyncKey>> {
+        let keys: Vec<Key> = self
             .read(move |connection| {
                 sql_query(
-                    "SELECT chat, sender, id, offer FROM seira_history
-                     WHERE device_id = ? ORDER BY rowid",
+                    "SELECT chat, sender, id FROM seira_history WHERE device_id = ? ORDER BY rowid",
                 )
                 .bind::<Integer, _>(device_id)
                 .load(connection)
             })
             .await?;
-        let offers = offers.into_iter();
-        Ok(offers
-            .map(|offer| {
-                let key = HistorySyncKey::new(offer.chat, offer.sender, offer.id);
-                (key, offer.offer)
-            })
+        let keys = keys.into_iter();
+        Ok(keys
+            .map(|key| HistorySyncKey::new(key.chat, key.sender, key.id))
             .collect())
+    }
+
+    /// Counts a try of one offer and returns the offer. An offer that has had all its tries is deleted, and
+    /// then this returns `None`.
+    pub async fn begin_try(&self, device_id: i32, key: &HistorySyncKey) -> Result<Option<Vec<u8>>> {
+        let wanted = key.clone();
+        let offers: Vec<Offer> = self
+            .write(move |connection| {
+                sql_query(
+                    "UPDATE seira_history SET tries = tries + 1
+                     WHERE device_id = ? AND chat = ? AND sender = ? AND id = ? AND tries < ?
+                     RETURNING offer",
+                )
+                .bind::<Integer, _>(device_id)
+                .bind::<Text, _>(wanted.chat)
+                .bind::<Text, _>(wanted.sender)
+                .bind::<Text, _>(wanted.id)
+                .bind::<Integer, _>(HISTORY_TRIES)
+                .load(connection)
+            })
+            .await?;
+        let offer = offers.into_iter().next().map(|offer| offer.offer);
+        if offer.is_none() {
+            self.release(device_id, key).await?;
+        }
+        Ok(offer)
     }
 
     /// Gives the number a device whose link is complete.
@@ -258,10 +274,10 @@ impl Sessions {
             .await
     }
 
-    async fn write(
+    async fn write<T: Send + 'static>(
         &self,
-        query: impl FnOnce(&mut SqliteConnection) -> QueryResult<usize> + Send + 'static,
-    ) -> Result<usize> {
+        query: impl FnOnce(&mut SqliteConnection) -> QueryResult<T> + Send + 'static,
+    ) -> Result<T> {
         let shared = self.database.shared();
         shared
             .run(move |connection| query(connection).map_err(database_error))

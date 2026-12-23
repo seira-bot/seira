@@ -3,7 +3,10 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::Duration;
 
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
 use whatsapp_rust::download::MediaType;
 use whatsapp_rust::request::IqError;
 use whatsapp_rust::send::SendError;
@@ -19,6 +22,13 @@ use crate::command::{Jid, Media, Send};
 /// The largest file that a message can carry. The client holds all of it in memory.
 const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
+/// How many files are in memory at the same time.
+pub const MAX_UPLOADS: usize = 2;
+
+/// How long a file waits for its turn. The server waits 30 seconds for the result, and a message must not
+/// leave long after that.
+const TURN: Duration = Duration::from_secs(10);
+
 /// One person, group or channel. A list that sends to many chats, and the status updates, are refused.
 pub fn chat(chat: &Jid) -> Result<ClientJid, BackendError> {
     let chat: ClientJid = chat.as_str().parse().map_err(|_| BackendError::Invalid)?;
@@ -30,12 +40,20 @@ pub fn chat(chat: &Jid) -> Result<ClientJid, BackendError> {
 }
 
 /// Makes the content of a message, and uploads its file.
-pub async fn content(client: &Client, command: &Send) -> Result<wa::Message, BackendError> {
+pub async fn content(
+    client: &Client,
+    command: &Send,
+    uploads: &Semaphore,
+) -> Result<wa::Message, BackendError> {
     let text = command.text.as_ref().map(|text| text.as_str().to_owned());
     let context = quote(command);
     let mut message = wa::Message::default();
     match (&command.media, text) {
-        (Some(media), text) => attach(client, &mut message, media, text, context).await?,
+        (Some(media), text) => {
+            let turn = timeout(TURN, uploads.acquire()).await;
+            let _turn = turn.map_err(|_| BackendError::RateLimited)?;
+            attach(client, &mut message, media, text, context).await?;
+        }
         (None, text) => {
             if let Some(context) = context {
                 let mut extended = wa::message::ExtendedTextMessage::default();

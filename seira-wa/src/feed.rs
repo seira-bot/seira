@@ -4,10 +4,11 @@
 //! only after the server stored the message.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinHandle;
 use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, LazyHistorySync};
 use whatsapp_rust::wacore::history_sync::MAX_DECOMPRESSED;
@@ -34,6 +35,8 @@ pub struct Feed {
     requests: Mutex<HashMap<String, OpaqueId>>,
     /// Something is still with WhatsApp because the server did not store it.
     pub unconfirmed: Notify,
+    /// The server hears nothing more from this process.
+    ended: AtomicBool,
 }
 
 impl Feed {
@@ -51,6 +54,7 @@ impl Feed {
             client: OnceLock::new(),
             requests: Mutex::default(),
             unconfirmed: Notify::new(),
+            ended: AtomicBool::new(false),
         }
     }
 
@@ -151,7 +155,15 @@ impl Feed {
     }
 
     async fn deliver(&self, eid: &str, event: &Event<'_>) -> Result<(), Unconfirmed> {
-        self.events.deliver(&self.number, eid, event).await
+        let delivered = self.events.deliver(&self.number, eid, event).await;
+        if delivered == Err(Unconfirmed::Stopped) {
+            self.ended.store(true, Ordering::Relaxed);
+        }
+        delivered
+    }
+
+    pub fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
     }
 
     fn current(&self) -> Option<Arc<Client>> {
@@ -185,18 +197,16 @@ impl Feed {
             metadata.chunk_order,
             metadata.progress,
         );
-        // Reading a part is real work, so it gets a thread of its own. It waits while a batch is stored.
-        let (sender, mut batches) = mpsc::channel(1);
-        tokio::task::spawn_blocking(move || {
+        let mut batches = Reader::start(move |batches| {
             for batch in History::new(&part, &account).into_iter().flatten() {
-                if sender.blocking_send(batch).is_err() {
+                if batches.blocking_send(batch).is_err() {
                     break;
                 }
             }
         });
         let command = request.and_then(|request| lock(&self.requests).get(request).cloned());
         let mut others = HashMap::new();
-        while let Some(batch) = batches.recv().await {
+        while let Some(batch) = batches.next().await? {
             let mut batch = batch?;
             for message in &mut batch.messages {
                 if message.sender_alt.is_some() {
@@ -221,6 +231,32 @@ impl Feed {
             self.forget_history(request);
         }
         Ok(())
+    }
+}
+
+/// Real work that gives its results one by one, on a thread of its own. It waits while a result is stored.
+struct Reader<T> {
+    results: mpsc::Receiver<T>,
+    thread: JoinHandle<()>,
+}
+
+impl<T: Send + 'static> Reader<T> {
+    fn start(read: impl FnOnce(mpsc::Sender<T>) + Send + 'static) -> Self {
+        let (sender, results) = mpsc::channel(1);
+        Self {
+            results,
+            thread: tokio::task::spawn_blocking(move || read(sender)),
+        }
+    }
+
+    /// `None` only when the work ended normally. Do not call it again after that.
+    async fn next(&mut self) -> Result<Option<T>, Unconfirmed> {
+        if let Some(result) = self.results.recv().await {
+            return Ok(Some(result));
+        }
+        // The error of the thread can hold text of a message, so it goes no further.
+        let ended = (&mut self.thread).await;
+        ended.map(|()| None).map_err(|_| Unconfirmed::Stopped)
     }
 }
 
@@ -305,4 +341,23 @@ fn next_eid() -> String {
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_reader_that_panics_does_not_end_normally() {
+        let mut whole = Reader::start(|results| results.blocking_send(1).unwrap());
+        assert_eq!(whole.next().await, Ok(Some(1)));
+        assert_eq!(whole.next().await, Ok(None));
+
+        let mut broken = Reader::start(|results| {
+            results.blocking_send(1).unwrap();
+            panic!("the reader broke");
+        });
+        assert_eq!(broken.next().await, Ok(Some(1)));
+        assert_eq!(broken.next().await, Err(Unconfirmed::Stopped));
+    }
 }

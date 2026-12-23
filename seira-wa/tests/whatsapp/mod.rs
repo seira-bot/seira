@@ -4,7 +4,9 @@
 pub mod person;
 
 use std::error::Error;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
@@ -148,18 +150,34 @@ impl WhatsApp {
 
     /// Sends an encrypted message from a person to the client, in a chat with that person.
     pub async fn write(&self, from: &Person, id: &str, message: &wa::Message) {
+        self.write_from(from, None, id, message).await;
+    }
+
+    /// Like [`WhatsApp::write`], and the envelope also names the LID of the person.
+    pub async fn write_from(
+        &self,
+        from: &Person,
+        lid: Option<&str>,
+        id: &str,
+        message: &wa::Message,
+    ) {
         let registration = self.state().registration.clone().unwrap();
         let device = DEVICE.parse().unwrap();
         let encrypted = from.encrypt(&device, &registration, message).await;
-        self.deliver(
-            NodeBuilder::new("message")
-                .attr("from", from.jid.clone())
-                .attr("id", id)
-                .attr("t", "1700000000")
-                .attr("type", "text")
-                .children([encrypted])
-                .build(),
-        );
+        let mut stanza = NodeBuilder::new("message")
+            .attr("from", from.jid.clone())
+            .attr("id", id)
+            .attr("t", "1700000000")
+            .attr("type", "text");
+        if let Some(lid) = lid {
+            stanza = stanza.attr("sender_lid", lid);
+        }
+        self.deliver(stanza.children([encrypted]).build());
+    }
+
+    /// Gives up on every stanza that the client did not confirm.
+    pub fn forget_waiting(&self) {
+        self.state().waiting.clear();
     }
 
     /// If the client has confirmed the stanza with this id.
@@ -611,13 +629,22 @@ impl Transport for Connection {
 
 /// Takes every file and keeps what it got.
 #[derive(Default)]
-pub struct Uploads(pub Mutex<Vec<Bytes>>);
+pub struct Uploads {
+    pub files: Mutex<Vec<Bytes>>,
+    running: AtomicUsize,
+    /// The most uploads that ran at the same time.
+    pub most: AtomicUsize,
+}
 
 #[async_trait]
 impl HttpClient for Uploads {
     async fn execute(&self, request: HttpRequest) -> std::result::Result<HttpResponse, HttpError> {
         assert!(request.url.starts_with("https://media.invalid/"));
-        self.0.lock().unwrap().extend(request.body);
+        let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(running, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        self.files.lock().unwrap().extend(request.body);
         let place = br#"{"url":"https://media.invalid/file","direct_path":"/file"}"#;
         Ok(HttpResponse::new(200, place.to_vec()))
     }

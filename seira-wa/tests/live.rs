@@ -9,8 +9,10 @@ use std::fs;
 use std::io::{self, BufReader, PipeWriter, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use diesel::connection::SimpleConnection;
 use diesel::{Connection, RunQueryDsl, SqliteConnection};
 use seira_wa::backend::Backend;
 use seira_wa::client::{ClientBackend, Network};
@@ -159,10 +161,15 @@ impl Rig {
             #[diesel(sql_type = diesel::sql_types::BigInt)]
             count: i64,
         }
+        let count = diesel::sql_query(format!("SELECT COUNT(*) AS count FROM {table}"));
+        count.get_result::<Count>(&mut self.store()).unwrap().count
+    }
+
+    fn store(&self) -> SqliteConnection {
         let file = self.folder.path().join("session.db");
         let mut store = SqliteConnection::establish(file.to_str().unwrap()).unwrap();
-        let count = diesel::sql_query(format!("SELECT COUNT(*) AS count FROM {table}"));
-        count.get_result::<Count>(&mut store).unwrap().count
+        store.batch_execute("PRAGMA busy_timeout = 5000").unwrap();
+        store
     }
 
     /// The stanzas with this tag that the client sent.
@@ -252,6 +259,24 @@ async fn a_message_is_confirmed_only_after_the_server_stored_it() {
     assert_eq!(third["message"], first["message"]);
     helper.answer(&third, "stored");
     rig.confirmed("A1").await;
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_has_the_other_address_that_an_earlier_one_told() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    let lid = "20000000002@lid";
+    for (id, told) in [("A1", Some(lid)), ("A2", None)] {
+        rig.server.write_from(&ann, told, id, &words("hi")).await;
+        let message = helper.event("msg").await;
+        assert_eq!(message["message"]["id"], id);
+        assert_eq!(message["message"]["sender"], ANN);
+        assert_eq!(message["message"]["sender_alt"], lid);
+        helper.answer(&message, "stored");
+    }
     helper.shutdown().await;
 }
 
@@ -348,7 +373,7 @@ async fn a_file_is_uploaded_and_sent() {
 
     let sent = helper.run(send(&file)).await;
     assert_eq!(sent["ok"], true, "{sent}");
-    let uploads = rig.uploads.0.lock().unwrap().clone();
+    let uploads = rig.uploads.files.lock().unwrap().clone();
     assert_eq!(uploads.len(), 1);
     // WhatsApp gets the file only in encrypted form.
     assert!(!uploads[0].windows(9).any(|part| part == b"synthetic"));
@@ -359,6 +384,28 @@ async fn a_file_is_uploaded_and_sent() {
     assert_eq!(image.mimetype.as_deref(), Some("image/png"));
     assert_eq!(image.file_length, Some(17));
     assert_eq!(image.direct_path.as_deref(), Some("/file"));
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_two_files_are_uploaded_at_once() {
+    let rig = Rig::linked().await;
+    rig.server.person(ANN).await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    let file = rig.folder.path().join("garden.png");
+    fs::write(&file, b"synthetic picture").unwrap();
+    for id in 0..5 {
+        helper.send(json!({
+            "type": "send", "id": format!("r{id}"), "number": "n1", "chat": ANN,
+            "media": { "path": file, "mime": "image/png" }
+        }));
+    }
+    for _ in 0..5 {
+        assert_eq!(helper.event("result").await["ok"], true);
+    }
+    assert_eq!(rig.uploads.files.lock().unwrap().len(), 5);
+    assert_eq!(rig.uploads.most.load(Ordering::SeqCst), 2);
     helper.shutdown().await;
 }
 
@@ -400,9 +447,9 @@ async fn typing_is_shown_and_cleared() {
 }
 
 /// The phone answers a request with one old message.
-fn old_messages(request: &str) -> wa::Message {
+fn old_messages(request: &str, id: &str) -> wa::Message {
     let mut key = wa::MessageKey::default();
-    key.id = Some("OLD0".into());
+    key.id = Some(id.into());
     key.from_me = Some(false);
     key.remote_jid = Some(ANN.into());
     let mut old = wa::WebMessageInfo::default();
@@ -479,7 +526,7 @@ async fn requested_history_is_kept_until_the_server_stored_it() {
 
     let request = attribute(&messages[0], "id").unwrap();
     rig.server
-        .write(&phone, "H1", &old_messages(&request))
+        .write(&phone, "H1", &old_messages(&request, "OLD0"))
         .await;
     let first = helper.event("history").await;
     assert_eq!(first["id"], "r1");
@@ -493,6 +540,52 @@ async fn requested_history_is_kept_until_the_server_stored_it() {
     rig.server.cut();
     let second = helper.event("history").await;
     assert_eq!(second["messages"], first["messages"]);
+    helper.answer(&second, "stored");
+    let released = async {
+        while rig.rows("seira_history") > 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(PATIENCE, released).await.expect("still kept");
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_part_of_the_history_is_given_up_only_after_its_own_tries() {
+    let rig = Rig::linked().await;
+    let phone = rig.server.person("10000000000@s.whatsapp.net").await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    for (offer, message) in [("H1", "OLD1"), ("H2", "OLD2")] {
+        rig.server
+            .write(&phone, offer, &old_messages("none", message))
+            .await;
+        let history = helper.event("history").await;
+        assert_eq!(history["messages"][0]["id"], message);
+        helper.answer(&history, "failed");
+    }
+    sleep(SOON).await;
+    helper.shutdown().await;
+    rig.server.forget_waiting();
+    assert_eq!(rig.rows("seira_history"), 2);
+    let mut store = rig.store();
+    store
+        .batch_execute("UPDATE seira_history SET tries = 9")
+        .unwrap();
+    drop(store);
+
+    // The process ends while the server has the first part, so the second one keeps its tries.
+    let mut helper = Helper::start(&rig).await;
+    let first = helper.event("history").await;
+    assert_eq!(first["messages"][0]["id"], "OLD1");
+    helper.shutdown().await;
+    assert_eq!(rig.rows("seira_history WHERE id = 'H1' AND tries = 10"), 1);
+    assert_eq!(rig.rows("seira_history WHERE id = 'H2' AND tries = 9"), 1);
+
+    let mut helper = Helper::start(&rig).await;
+    let second = helper.event("history").await;
+    assert_eq!(second["messages"][0]["id"], "OLD2");
+    assert_eq!(rig.rows("seira_history WHERE id = 'H1'"), 0);
     helper.answer(&second, "stored");
     let released = async {
         while rig.rows("seira_history") > 0 {
@@ -581,6 +674,27 @@ async fn a_device_that_the_person_removed_loses_its_keys() {
         .run(json!({ "type": "send", "chat": ANN, "text": "hi" }))
         .await;
     assert_eq!(sent["error"], "not_linked");
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_logout_while_the_device_is_being_removed_succeeds() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    let before = rig.server.connections();
+    // Nobody else can write to the store, so the keys stay until the logout waits for their end.
+    let mut store = rig.store();
+    store.batch_execute("BEGIN IMMEDIATE").unwrap();
+    rig.server.send(conflict("device_removed"));
+    helper.status("disconnected").await;
+    helper.send(json!({ "type": "logout", "id": "r1", "number": "n1" }));
+    sleep(SOON).await;
+    store.batch_execute("ROLLBACK").unwrap();
+    let logout = helper.event("result").await;
+    assert_eq!(logout["ok"], true, "{logout}");
+    assert_eq!(rig.rows("device"), 0);
+    assert_eq!(rig.server.connections(), before);
     helper.shutdown().await;
 }
 

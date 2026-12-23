@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
@@ -98,6 +98,7 @@ pub struct ClientBackend {
     /// The numbers that were linked when the store was opened. [`Backend::start`] takes them.
     linked: std::sync::Mutex<Vec<(String, SqliteStore)>>,
     live: Mutex<Connected>,
+    uploads: Semaphore,
 }
 
 #[derive(Default)]
@@ -116,6 +117,7 @@ impl ClientBackend {
             sessions: Arc::new(sessions),
             network: Arc::new(network),
             live: Mutex::default(),
+            uploads: Semaphore::new(outgoing::MAX_UPLOADS),
         })
     }
 
@@ -289,6 +291,18 @@ impl Backend for ClientBackend {
             Some(kept) => kept.end().await,
             None => None,
         };
+        // The person can have removed the device on the phone in the meantime. Then its keys are gone too.
+        let device = match self.sessions.find(number).await {
+            Ok(Some(device)) => device,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                if let Some(session) = open {
+                    session.close().await;
+                }
+                self.connect(number, device).await;
+                return Err(error.into());
+            }
+        };
         let mut session = match open {
             Some(session) => {
                 if !session.client().is_logged_in() {
@@ -297,7 +311,13 @@ impl Backend for ClientBackend {
                 }
                 session
             }
-            None => Session::start(&self.network, &device, None, None).await?,
+            None => match Session::start(&self.network, &device, None, None).await {
+                Ok(session) => session,
+                Err(error) => {
+                    self.connect(number, device).await;
+                    return Err(error);
+                }
+            },
         };
         let connected = if session.client().is_logged_in() {
             Ok(SignIn::Done)
@@ -322,7 +342,7 @@ impl Backend for ClientBackend {
         let chat = outgoing::chat(&message.chat)?;
         unless(cancel, async {
             let (client, _) = self.client(message.number.as_str()).await?;
-            let content = outgoing::content(&client, message).await?;
+            let content = outgoing::content(&client, message, &self.uploads).await?;
             let sent = client.send_message(chat, content).await?;
             MessageId::try_from(sent.message_id.to_string()).map_err(|_| BackendError::Failed)
         })

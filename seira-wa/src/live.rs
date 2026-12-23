@@ -254,9 +254,15 @@ async fn report(
 /// Tries the parts of the history again that the server did not store. The phone offers each part once.
 async fn store_history_again(client: &Arc<Client>, feed: &Feed) {
     let retained = feed.sessions.retained(feed.device_id).await;
-    for (key, offer) in retained.unwrap_or_default() {
-        // The hook deletes an offer that is stored.
-        let _ = client.replay_history_sync_notification(&key, &offer).await;
+    for key in retained.unwrap_or_default() {
+        // The offers that follow keep their tries when the connection or the process ends.
+        if feed.has_ended() || !client.is_logged_in() {
+            return;
+        }
+        if let Ok(Some(offer)) = feed.sessions.begin_try(feed.device_id, &key).await {
+            // The hook deletes an offer that is stored.
+            let _ = client.replay_history_sync_notification(&key, &offer).await;
+        }
     }
 }
 
