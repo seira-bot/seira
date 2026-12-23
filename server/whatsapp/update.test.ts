@@ -71,7 +71,9 @@ describe.runIf(process.platform !== "win32")("a version that WhatsApp refuses", 
   }, 20_000);
 });
 
-function setup({ newer = true, install = async () => {} }: { newer?: boolean; install?: () => Promise<void> } = {}) {
+function setup({ newer = true, install = async () => {}, removeOldBuilds = async () => {} }: {
+  newer?: boolean; install?: () => Promise<void>; removeOldBuilds?: () => Promise<void>;
+} = {}) {
   const calls: string[] = [];
   const problems: string[] = [];
   let outdated: () => void = () => {};
@@ -89,7 +91,7 @@ function setup({ newer = true, install = async () => {} }: { newer?: boolean; in
   const installer = {
     install: () => { calls.push("install"); return install(); },
     newerThanStarted: () => state.newer,
-    removeOldBuilds: async () => void calls.push("remove old"),
+    removeOldBuilds: () => { calls.push("remove old"); return removeOldBuilds(); },
   };
   const stop = keepWhatsAppUpdated({ driver, installer, retryMs: 1_000, shownMs: 5_000, onProblem: (code) => problems.push(code) });
   cleanup.push(stop);
@@ -117,6 +119,19 @@ describe("the update", () => {
     expect(calls).toEqual(["updating", "install", "updating", "stop", "start", "remove old"]);
     await vi.advanceTimersByTimeAsync(1);
     expect(calls.at(-1)).toBe("not updating");
+  });
+
+  it("answers a refusal of the new build while the old builds are removed", async () => {
+    vi.useFakeTimers();
+    const { calls, problems, state, outdated } = setup({ removeOldBuilds: () => new Promise(() => {}) });
+    outdated();
+    await settle();
+    expect(calls.at(-1)).toBe("remove old");
+    state.newer = false;
+    outdated();
+    await settle();
+    expect(calls.at(-1)).toBe("not updating");
+    expect(problems).toEqual(["no_newer_build"]);
   });
 
   it("does not start WhatsApp again when it was uninstalled while the old program ended", async () => {

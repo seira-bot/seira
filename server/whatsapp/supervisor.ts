@@ -148,13 +148,17 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
   const realStatus = (numberId: string): WhatsAppNumberStatus | undefined => underUpdate.get(numberId) ?? numbers.get(numberId);
 
   /** Waiting for a connection is part of an update, so a number that shows `updating` goes on showing it. */
-  function setReconnecting(numberId: string): void {
-    if (underUpdate.has(numberId)) underUpdate.set(numberId, { state: "reconnecting" });
-    else setStatus(numberId, { state: "reconnecting" });
+  function setReconnecting(numberId: string, status: WhatsAppNumberStatus = { state: "reconnecting" }): void {
+    if (underUpdate.has(numberId)) underUpdate.set(numberId, status);
+    else setStatus(numberId, status);
   }
 
   function setStatus(numberId: string, status: WhatsAppNumberStatus | undefined): void {
     underUpdate.delete(numberId);
+    show(numberId, status);
+  }
+
+  function show(numberId: string, status: WhatsAppNumberStatus | undefined): void {
     if (status) numbers.set(numberId, status);
     else numbers.delete(numberId);
     for (const listener of statusListeners) {
@@ -310,7 +314,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       }
       case "status": {
         const next = numberStatusFromWire(event);
-        return next.state === "reconnecting" ? setReconnecting(event.number) : setStatus(event.number, next);
+        return next.state === "reconnecting" ? setReconnecting(event.number, next) : setStatus(event.number, next);
       }
       case "msg":
       case "history":
@@ -526,8 +530,8 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       }
       for (const [numberId, status] of numbers) {
         if (underUpdate.has(numberId) || status.state === "signed_out" || status.state === "linking") continue;
-        setStatus(numberId, { state: "updating" });
         underUpdate.set(numberId, status);
+        show(numberId, { state: "updating" });
       }
     },
 

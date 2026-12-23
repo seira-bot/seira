@@ -455,6 +455,29 @@ describe("numbers", () => {
     expect(driver.status("n1")).toEqual({ state: "connected" });
   });
 
+  it("keeps the warning about a phone that is offline when the connection drops, also under the mark", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    child.say({ type: "status", number: "n1", state: "disconnected", phone_offline_days: 12 });
+    const offline = driver.status("n1");
+    expect(offline).toMatchObject({ state: "reconnecting", phoneOfflineDays: 12 });
+    child.say({ type: "status", number: "n1", state: "connected" });
+    driver.setUpdating(true);
+    child.say({ type: "status", number: "n1", state: "disconnected", phone_offline_days: 12 });
+    expect(driver.status("n1")).toEqual({ state: "updating" });
+    driver.setUpdating(false);
+    expect(driver.status("n1")).toEqual(offline);
+  });
+
+  it("does not bring back a number that is removed when it shows the update", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    driver.onStatus((id, status) => { if (status?.state === "updating") driver.unregister(id); });
+    driver.setUpdating(true);
+    driver.setUpdating(false);
+    expect(driver.status("n1")).toBeUndefined();
+  });
+
   it("keeps the real status under the mark: a connected number can send, and a number that went down shows it later", async () => {
     const { driver, child } = start();
     connect(driver, child);
