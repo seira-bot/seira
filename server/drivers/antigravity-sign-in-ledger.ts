@@ -44,7 +44,8 @@ const RETRY_MS = 60_000;
 /** Names this run in every state it writes. A state whose run never wrote `clean: true` was cut short: a crash, a kill, a
  * refused final write or a transition still pending. */
 let runEpoch = randomUUID();
-/** Accounts whose stored state says that this run ended clean. */
+/** Accounts whose stored state says, or may say, that this run ended clean: a write that reports a failure can have
+ * replaced the file already. */
 const markedClean = new Set<string>();
 let retryTimer: ReturnType<typeof setInterval> | undefined;
 const refuseToken = (tokenPath: string, stamp: string) => addStamp(refusedTokens, tokenPath, stamp);
@@ -158,6 +159,7 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
   const confirmed = confirmedSignIns.get(tokenPath);
   const grant = acceptedGrants.get(tokenPath)?.grant;
   accountsWithState.add(tokenPath);
+  if (clean) markedClean.add(tokenPath);
   const saved = writeSignInState(tokenPath, {
     accepted: acceptedTokens.get(tokenPath) ?? null,
     ...(grant ? { grant } : {}),
@@ -171,8 +173,7 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
   });
   if (saved) {
     leaseFailed.delete(tokenPath);
-    if (clean) markedClean.add(tokenPath);
-    else markedClean.delete(tokenPath);
+    if (!clean) markedClean.delete(tokenPath);
     return true;
   }
   // Security: the stored state says clean and lacks this change, so the next start would trust it. Setting it aside needs

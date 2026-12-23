@@ -660,6 +660,22 @@ describe("an authentication transition that cannot be stored", () => {
       expect(await antigravityProfileAuthenticated(handle.profile, runtime)).toBe(false);
     });
 
+    it("keeps the account signed out when the clean mark reached the disk but reported a failure, and a refusal after it cannot be stored", async () => {
+      const handle = account("run-marked-half");
+      signIn(handle.tokenPath, '{"client_id":"c","refresh_token":"r","v":1}');
+      const seen = antigravitySignInSeen(handle.tokenPath);
+      failing("folder sync");
+      finishAntigravityRun();
+      recoverStorage();
+      expect(storedRaw(handle.tokenPath).run?.clean).toBe(true);
+      writeFileSync(handle.tokenPath, '{"client_id":"c","refresh_token":"r","v":22}');
+      failing("write", "ENOSPC");
+      noteAntigravitySignInRequired(handle.tokenPath, runtime, seen);
+      crash();
+      recoverStorage();
+      expect(await antigravityProfileAuthenticated(handle.profile, runtime)).toBe(false);
+    });
+
     it("marks the run clean again after a write that followed the first mark", async () => {
       const handle = account("run-marked-twice");
       signIn(handle.tokenPath);
