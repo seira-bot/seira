@@ -63,6 +63,9 @@ const memberLayer = (id: string): boolean => isLayerId(id) && layerAudience(id).
  * or anything named for one of their conversations, their layers or their own bot, wherever it is kept. */
 export function omittedAsTeamPrivate(path: string, privacy: TeamPrivacy): boolean {
   if (/^(?:people(?:\/|$)|person-inbox\.json)/.test(path)) return true;
+  // No record says which member a WhatsApp chat is for, and the people in it never joined the team. So all of it stays
+  // out: the chats, and the file of the numbers, which names the people that a rule or Keep private is about.
+  if (/^wa(?:\/|$)/.test(path)) return true;
   const attachment = /^attachments\/([^/]+)$/.exec(path)?.[1];
   if (attachment && privacy.attachments.has(attachment)) return true;
   return path.split("/").some((part) => {
@@ -242,3 +245,5 @@ function stripWorkflows(db: DatabaseSync, privacy: TeamPrivacy): string[] {
 }
 
 export const TEAM_PRIVATE_NOTE = "Members' private chats are theirs alone and are not in this export: their conversations, what bots remember from them, their own Seira and their About you stay out.";
+
+export const TEAM_WHATSAPP_NOTE = "WhatsApp chats and the settings of each number are not in this export: they can be private to a member.";

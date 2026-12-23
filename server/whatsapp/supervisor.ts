@@ -293,8 +293,8 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     }
     if (!run.ready) return violation(run, "before_hello");
     if (event.type === "outdated") return emit(event);
-    // A number that the server removed is not served any more: its events end here.
-    if (!numbers.has(event.number)) return;
+    // A number that the server removed is not served any more: only the answer to its logout gets past here.
+    if (!numbers.has(event.number) && event.type !== "result") return;
 
     switch (event.type) {
       case "result": {
@@ -488,11 +488,11 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       const run = current;
       if (!run || !run.ready) return refuse("unavailable");
       const known = realStatus(command.number);
-      if (!known) return refuse("unknown_number");
+      if (!known && command.type !== "logout") return refuse("unknown_number");
       if (LINK_TYPES.has(command.type)) {
-        if (known.state !== "linking" && known.state !== "signed_out") return refuse("not_allowed");
+        if (known?.state !== "linking" && known?.state !== "signed_out") return refuse("not_allowed");
         for (const request of pending.values()) if (request.number === command.number && LINK_TYPES.has(request.type)) return refuse("busy");
-      } else if (CONNECTED_ONLY.has(command.type) && known.state !== "connected") {
+      } else if (CONNECTED_ONLY.has(command.type) && known?.state !== "connected") {
         return refuse("not_connected");
       }
       if (pending.size >= WA_MAX_PENDING_REQUESTS) return refuse("busy");

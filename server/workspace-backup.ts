@@ -18,7 +18,7 @@ import { INSTRUCTION_FILE, restorePaths, validRelative } from "./workspace-backu
 import { cjkSearchText } from "./cjk-search.ts";
 import { ephemeralWorkspaceTokenPath, excludedBackupRoot, excludedWorkspaceAuthPath, managedTaskSkillLink, omittedFromWorkspaceBackup, signInPeoplePath, portableWorkspaceConfig, restoredWorkspaceConfig, WAITS_FILE } from "./workspace-backup-policy.ts";
 import { generatedBackupFolder, generatedLinkTarget } from "./workspace-backup-folders.ts";
-import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
+import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, TEAM_WHATSAPP_NOTE, teamCloudBackup, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, WorkspaceBackupSummary, WorkspaceLeftBehind, WorkspaceNeedsAction, WorkspaceOldServerRoutines } from "../shared/workspace-backup.ts";
 import { backupPartOf, LEAVE_OUT_PARTS, parseLeaveOut, type LeaveOutPart } from "./workspace-backup-parts.ts";
@@ -47,6 +47,7 @@ const EXCLUSION_NOTES = [
   "VM/container disk layers and remote cloud data; durable files inside this workspace are included.",
   "Waits bots set up: they end within a week, so ask the bot again after restoring.",
 ];
+const WHATSAPP_NOTE = "WhatsApp chats and who handles each number are included. The link to each number and the files people sent are not: link each number again after restoring.";
 const RESTORE_WARNING = "Restoring pauses routines, webhooks and calendar calls, ends every wait, and does not resume pending delegations, queued chat messages or queued runs. Definitions and historical receipts are retained; review before enabling them again.";
 
 type Entry = { path: string; type: "file" | "directory"; size: number; mode: number; sha256?: string };
@@ -93,8 +94,8 @@ function preserved(name: string): boolean {
   const folded = name.toLowerCase();
   return excludedBackupRoot(folded) && !LIVE_DATABASE_SIDECARS.has(folded) && folded !== WAITS_FILE;
 }
-const SNAPSHOT_DATABASES: Record<string, string> = { "messages.db": "messages-snapshot.db", "runtime.db": "runtime-snapshot.db", "workflows.db": "workflows-snapshot.db", "whiteboards.db": "whiteboards-snapshot.db", "documents.db": "documents-snapshot.db" };
-const DATABASE_LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "workflows.db": "workflow", "whiteboards.db": "whiteboard", "documents.db": "document" };
+const SNAPSHOT_DATABASES: Record<string, string> = { "messages.db": "messages-snapshot.db", "runtime.db": "runtime-snapshot.db", "workflows.db": "workflows-snapshot.db", "whiteboards.db": "whiteboards-snapshot.db", "documents.db": "documents-snapshot.db", "wa/chats.db": "whatsapp-snapshot.db" };
+const DATABASE_LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "workflows.db": "workflow", "whiteboards.db": "whiteboard", "documents.db": "document", "wa/chats.db": "WhatsApp" };
 const LIVE_DATABASE_SIDECARS = new Set(Object.keys(SNAPSHOT_DATABASES).flatMap((name) => [`${name}-wal`, `${name}-shm`]));
 function keptInPlace(name: string): boolean {
   return preserved(name) || signInPeoplePath(name) || name.toLowerCase() === "sessions.json.open";
@@ -276,6 +277,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     assertBackupSpace(job.directory, root, deps.statfs, leaveOut, Object.keys(SNAPSHOT_DATABASES));
     folder(join(snapshot, "data"));
     for (const [name, snapshotName] of Object.entries(SNAPSHOT_DATABASES)) {
+      if (name.startsWith("wa/") && teamCloudBackup()) continue;
       const sourceDb = join(root, name);
       if (!existsSync(sourceDb)) continue;
       if (lstatSync(sourceDb).isSymbolicLink()) throw new Error(`The ${DATABASE_LABELS[name]} database must not be a symbolic link.`);
@@ -293,6 +295,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     const snapshotOf = (name: string) => join(snapshot, SNAPSHOT_DATABASES[name]!);
     const privateWorkflowRuns = privacy ? stripTeamPrivate({ messages: snapshotOf("messages.db"), runtime: snapshotOf("runtime.db"), workflows: snapshotOf("workflows.db"), whiteboards: snapshotOf("whiteboards.db"), documents: snapshotOf("documents.db") }, privacy) : new Set<string>();
     if (privacy) warnings.push(TEAM_PRIVATE_NOTE);
+    if (existsSync(join(root, "wa", "chats.db"))) warnings.push(privacy ? TEAM_WHATSAPP_NOTE : WHATSAPP_NOTE);
     // Pass 1. A roster is counted from the bytes this read saw; pass 2 proves the archive holds the same bytes.
     const hashed = (file: string, origin: string, path: string, scope: HashScope) => {
       // A roster is kept in memory, and the restore reads it with the metadata limit: the same limit applies here, before any byte is read.

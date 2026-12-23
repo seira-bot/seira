@@ -36,7 +36,25 @@ export function restoredWorkspaceConfig(portable: unknown, destination: unknown)
   return restored;
 }
 
+const WHATSAPP_BACKUP_FILES: ReadonlySet<string> = new Set(["chats.db", "numbers.json", "removals.json"]);
+
+/**
+ * Everything in the WhatsApp folder but the chats, who handles each number, and the removals that are not finished. A new
+ * file there stays out until it is listed.
+ *
+ * Out are `session.db` (a copy of a linked device could read and send for that number), `content.key` and
+ * `content.key.new` (they open its sealed values), and `media/`, a cache of files that people sent. The handles to
+ * download those files again are in the chats, but only the key that stayed behind opens them.
+ *
+ * So after a restore each number has its chats and its holders, needs a new link, and has no file of its older messages.
+ * The whole folder of the destination, with its links, goes to the safety copy.
+ */
+function whatsAppPathOutsideBackup(path: string): boolean {
+  return path.startsWith("wa/") && !WHATSAPP_BACKUP_FILES.has(path.slice("wa/".length));
+}
+
 export function excludedWorkspaceAuthPath(path: string): boolean {
+  if (whatsAppPathOutsideBackup(path)) return true;
   if (inSecretFolder(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   if (/^mcp-oauth\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;

@@ -63,7 +63,8 @@ export type WhatsAppAckResult = "sent" | "busy" | "refused" | "failed";
  * What the rest of the server may ask of a WhatsApp engine. The `seira-wa` supervisor is the first
  * implementation; a second engine plugs in here without a change in the UI.
  *
- * Every method that takes a number refuses a number that is not registered. The driver never
+ * Every method that takes a number refuses a number that is not registered. The one exception is a `logout` request: it
+ * signs out a number that was unregistered because the person removed it. The driver never
  * sends the same request twice by itself.
  */
 export interface WhatsAppDriver {

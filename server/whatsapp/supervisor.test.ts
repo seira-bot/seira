@@ -315,6 +315,30 @@ describe("requests", () => {
     await expect(result).resolves.toEqual({ ok: false, error: "child_exited", uncertain: true });
   });
 
+  it("signs out a number that was unregistered, and still drops everything else of it", async () => {
+    const { driver, child, problems } = start();
+    connect(driver, child);
+    driver.unregister("n1");
+    const events: WhatsAppDriverEvent[] = [];
+    const states: unknown[] = [];
+    driver.onEvent((event) => events.push(event));
+    driver.onStatus((...change) => states.push(change));
+
+    const logout = driver.request({ type: "logout", number: "n1" });
+    child.say({ type: "msg", number: "n1", eid: "e1", source: "live", message });
+    child.say({ type: "status", number: "n1", state: "logged_out" });
+    const { id } = child.frames().at(-1)!;
+    child.say({ type: "result", id, number: "n1", ok: true });
+    await expect(logout).resolves.toEqual({ ok: true });
+    for (const command of [{ type: "link_qr" }, { type: "send", chat, text: "x" }, { type: "history_request", chat, count: 1 }] as const) {
+      await expect(driver.request({ ...command, number: "n1" } as Parameters<typeof driver.request>[0])).resolves.toMatchObject({ error: "unknown_number" });
+    }
+    expect(events).toEqual([]);
+    expect(states).toEqual([]);
+    expect(driver.statuses().size).toBe(0);
+    expect(problems).toEqual([]);
+  });
+
   it("refuses a request that cannot run now", async () => {
     const { driver, child } = start();
     driver.register("n1");
