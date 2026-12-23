@@ -21,7 +21,7 @@ import {
   draftRevision, draftWorkspace,
   appendDraftAttachments,
   changeDraftAttachmentPending,
-  forgetFailedComposerSend,
+  forgetFailedComposerSend, keepDraftWorkspace,
   markDraftEdited,
   prependComposerDraft,
   recoverFailedComposerSend,
@@ -455,11 +455,10 @@ export function Composer({
   const editQueued = (queueId: string) => {
     const queued = queuedMessages.find((item) => item.queueId === queueId);
     if (!queued) return;
-    const targetDraftId = draftId;
+    const targetDraftId = draftId, inPlace = keepDraftWorkspace();
     const onCancelled = () => {
       const cited = splitTranscriptCitations(queued.text);
-      if (cited.display) prependComposerDraft(targetDraftId, cited.display);
-      appendDraftAttachments(targetDraftId, cited.citations);
+      inPlace(() => { if (cited.display) prependComposerDraft(targetDraftId, cited.display); appendDraftAttachments(targetDraftId, cited.citations); });
       if (targetDraftId !== draftIdRef.current) return;
       requestAnimationFrame(() => {
         const input = inputRef.current;
@@ -498,17 +497,17 @@ export function Composer({
   const { choice: approvalChoice, dialogs: approvalDialogs } = useThreadApproval(modeBot);
   const uploadImage = useCallback((file: File) => uploadDraftImage(draftId, file), [draftId]);
   const pickFiles = async (picked: FileList | readonly File[] | null) => {
-    if (!picked?.length) return;
+    if (!picked?.length) return; const inPlace = keepDraftWorkspace();
     changeDraftAttachmentPending(draftId, true);
     try {
       const { attachments: added, notice } = await intakeFilesWithNotice(Array.from(picked), {
         allowImages: engineSupportsImages,
         getPath: pathForFile,
-        uploadImage,
+        uploadImage: (file) => inPlace(() => uploadImage(file)),
         imageSlots: imageSlotsLeft(attachments),
         imageBytes: imageBytesLeft(attachments),
       });
-      if (added.length) addAttachments(added);
+      if (added.length) inPlace(() => addAttachments(added));
       if (notice) setAttachmentNotice(notice);
     } finally {
       changeDraftAttachmentPending(draftId, false);
@@ -537,14 +536,14 @@ export function Composer({
       dispatch({ type: "error", message: t("composer.error.noImages") });
       return;
     }
-    forgetFailedComposerSend(draftId, failed.id);
+    forgetFailedComposerSend(draftId, failed.id); const inPlace = keepDraftWorkspace();
     const retry = {
       sendId: failed.sendId,
       text: failed.requestText,
       replyToId: failed.replyToId,
       threadId: failed.threadId, mentions: failed.mentions,
       onError: () => {
-        rememberFailedComposerSend(draftId, {
+        inPlace(() => rememberFailedComposerSend(draftId, {
           sendId: failed.sendId,
           text: failed.text,
           requestText: failed.requestText,
@@ -552,7 +551,7 @@ export function Composer({
           threadId: failed.threadId, mentions: failed.mentions,
           channelMode: failed.channelMode,
           followUp: failed.followUp,
-        });
+        }));
       },
     };
     if (group) {

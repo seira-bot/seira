@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { SendHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { prependComposerDraft, useDraft } from "@/lib/drafts";
+import { keepDraftWorkspace, prependComposerDraft, useDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { otherSpeaker } from "@/lib/own-profile";
 import { useReactor } from "@/lib/cloud-guest";
@@ -64,7 +64,8 @@ export function RoomThreadPanel({ group, rootId, focusRequest, dispatch }: { gro
     const text = draft.trim();
     if (!text || !root) return;
     if (!confirmed && groupTag.asks(text)) return;
-    dispatch({ type: "sendGroup", groupId: group.id, threadId, text, threadRootId: rootId, ...(alsoInRoom ? { alsoInRoom: true } : {}), onError: () => { prependComposerDraft(draftId, text); if (alsoInRoom) setAlsoInRoom(true); } });
+    const inPlace = keepDraftWorkspace();
+    dispatch({ type: "sendGroup", groupId: group.id, threadId, text, threadRootId: rootId, ...(alsoInRoom ? { alsoInRoom: true } : {}), onError: () => { inPlace(() => prependComposerDraft(draftId, text)); if (alsoInRoom) setAlsoInRoom(true); } });
     setDraft("");
     setAlsoInRoom(false);
   };

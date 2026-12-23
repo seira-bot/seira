@@ -16,6 +16,17 @@ function splitKey(key: string): [workspace: string | null, id: string] {
   return at === -1 ? [null, key] : [key.slice(0, at), key.slice(at + 1)];
 }
 
+/** The workspace that took what this page wrote before it knew one. */
+let firstWorkspace: string | null = null;
+
+/** For work that ends later: runs its result in the workspace that is open now, also after a switch. */
+export function keepDraftWorkspace(from = workspace): <T>(work: () => T) => T {
+  return (work) => {
+    const id = from ?? firstWorkspace;
+    return id === null ? work() : inWorkspace(id, work);
+  };
+}
+
 function inWorkspace<T>(id: string, work: () => T): T {
   const open = workspace;
   workspace = id;
@@ -59,7 +70,8 @@ export interface ComposerSendSnapshot extends FailedComposerSendInput {
 const failedSends = new Map<string, FailedComposerSend[]>();
 const failedSendListeners = new Map<string, Set<(sends: FailedComposerSend[]) => void>>();
 type RestoredSend = { sendId: string; requestText?: string };
-const restoredSends = new Map<string, RestoredSend>();
+/** Undefined is a send id that was cleared, which storage may have refused to forget. */
+const restoredSends = new Map<string, RestoredSend | undefined>();
 let failedSendSequence = 0;
 
 type Values = Record<string, unknown>;
@@ -107,6 +119,14 @@ function write(store: Store, key: DraftKey, values: Values, of = workspace): boo
   }
 }
 
+/** Keeps one draft's value, or drops it when undefined. */
+function keep(store: Store, key: DraftKey, id: string, value: unknown): boolean {
+  const values = read(store, key);
+  if (value === undefined) delete values[id];
+  else values[id] = value;
+  return write(store, key, values);
+}
+
 export function getDraft(store: Store, id: string): string {
   const memory = memoryFor(store, textDraftsByStore, fallbackTextDrafts), key = keyOf(id);
   if (memory.has(key)) return memory.get(key)!;
@@ -152,6 +172,7 @@ function saveDrafts(): void {
     }
     if (keys.size === 0) unsavedDrafts.delete(store);
   }
+  dropStoredLeftovers();
 }
 
 export function getDraftChannelMode(store: Store, id: string): ChannelMode {
@@ -162,12 +183,10 @@ export function getDraftChannelMode(store: Store, id: string): ChannelMode {
   return mode;
 }
 
-export function setDraftChannelMode(store: Store, id: string, mode: ChannelMode): boolean {
+export function setDraftChannelMode(store: Store, id: string, mode: ChannelMode): void {
   memoryFor(store, channelModesByStore, fallbackChannelModes).set(keyOf(id), mode);
-  const modes = read(store, CHANNEL_MODES_KEY);
-  if (mode === "goal") modes[id] = mode;
-  else delete modes[id];
-  return write(store, CHANNEL_MODES_KEY, modes);
+  keep(store, CHANNEL_MODES_KEY, id, mode === "goal" ? mode : undefined);
+  dropStoredLeftovers();
 }
 
 export function getDraftAttachments(store: Store, id: string): Attachment[] {
@@ -179,25 +198,20 @@ export function getDraftAttachments(store: Store, id: string): Attachment[] {
   return [...value];
 }
 
-export function setDraftAttachments(store: Store, id: string, attachments: Attachment[]): boolean {
-  memoryFor(store, attachmentDraftsByStore, fallbackAttachmentDrafts).set(keyOf(id), [...attachments]);
-  const drafts = read(store, ATTACHMENTS_KEY);
-  // Blob URLs exist only for this document: persist only upload-complete attachments.
-  const durable = attachments.flatMap((attachment): Attachment[] => {
+// Blob URLs exist only for this document: persist only upload-complete attachments.
+function durable(attachments: Attachment[]): Attachment[] | undefined {
+  const kept = attachments.flatMap((attachment): Attachment[] => {
     if (attachment.kind !== "image") return [attachment];
     if (!attachment.path || attachment.uploading) return [];
-    return [{
-      kind: "image",
-      id: attachment.id,
-      path: attachment.path,
-      name: attachment.name,
-      size: attachment.size,
-      mime: attachment.mime,
-    }];
+    return [{ kind: "image", id: attachment.id, path: attachment.path, name: attachment.name, size: attachment.size, mime: attachment.mime }];
   });
-  if (durable.length) drafts[id] = durable;
-  else delete drafts[id];
-  return write(store, ATTACHMENTS_KEY, drafts);
+  return kept.length > 0 ? kept : undefined;
+}
+
+export function setDraftAttachments(store: Store, id: string, attachments: Attachment[]): void {
+  memoryFor(store, attachmentDraftsByStore, fallbackAttachmentDrafts).set(keyOf(id), [...attachments]);
+  keep(store, ATTACHMENTS_KEY, id, durable(attachments));
+  dropStoredLeftovers();
 }
 
 export function rememberReplyDraft(threadId: string, messageId: string): void {
@@ -285,8 +299,7 @@ export function draftRevision(draftId: string): number {
 }
 
 export function markDraftEdited(draftId: string): void {
-  restoredSends.delete(keyOf(draftId));
-  setStoredSendId(getStore(), draftId, undefined);
+  rememberSend(draftId, undefined);
   draftRevisions.set(draftId, draftRevision(draftId) + 1);
 }
 
@@ -299,22 +312,25 @@ export function restoredRequestText(draftId: string): string | undefined {
 }
 
 function restoredSend(draftId: string): RestoredSend | undefined {
-  const memory = restoredSends.get(keyOf(draftId));
-  if (memory) return memory;
-  const stored = read(getStore(), SEND_IDS_KEY)[draftId];
-  if (!stored || (typeof stored !== "string" && typeof stored !== "object")) return undefined;
-  const value = typeof stored === "string" ? { sendId: stored } : stored as Record<string, unknown>;
-  if (typeof value.sendId !== "string" || (value.requestText !== undefined && typeof value.requestText !== "string")) return undefined;
-  const send = { sendId: value.sendId, requestText: value.requestText };
-  restoredSends.set(keyOf(draftId), send);
+  const key = keyOf(draftId);
+  if (restoredSends.has(key)) return restoredSends.get(key);
+  const send = sendOf(read(getStore(), SEND_IDS_KEY)[draftId]);
+  if (send) restoredSends.set(key, send);
   return send;
 }
 
-function setStoredSendId(store: Store, draftId: string, send: RestoredSend | undefined): boolean {
-  const ids = read(store, SEND_IDS_KEY);
-  if (send) ids[draftId] = send;
-  else delete ids[draftId];
-  return write(store, SEND_IDS_KEY, ids);
+function sendOf(stored: unknown): RestoredSend | undefined {
+  if (!stored || (typeof stored !== "string" && typeof stored !== "object")) return undefined;
+  const value = typeof stored === "string" ? { sendId: stored } : stored as Record<string, unknown>;
+  if (typeof value.sendId !== "string" || (value.requestText !== undefined && typeof value.requestText !== "string")) return undefined;
+  return { sendId: value.sendId, requestText: value.requestText };
+}
+
+function rememberSend(draftId: string, send: RestoredSend | undefined): void {
+  const store = getStore();
+  restoredSends.set(keyOf(draftId), send);
+  keep(store, SEND_IDS_KEY, draftId, send);
+  dropStoredLeftovers();
 }
 
 export function restoreComposerDraft(id: string, draft: DraftRestore): void {
@@ -445,7 +461,7 @@ export function rememberFailedComposerSend(
 }
 
 export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored" | "outbox" {
-  const from = sent.workspace;
+  const from = sent.workspace === undefined ? workspace : sent.workspace ?? firstWorkspace;
   if (from && from !== workspace) return inWorkspace(from, () => recoverFailedComposerSend(sent));
   if (draftRevision(sent.draftId) !== sent.revision) {
     rememberFailedComposerSend(sent.draftId, {
@@ -468,8 +484,7 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
   });
   // The response may have vanished after the server accepted it: the next Send reuses this identity.
   const retry = { sendId: sent.sendId, requestText: sent.requestText };
-  restoredSends.set(keyOf(sent.draftId), retry);
-  setStoredSendId(getStore(), sent.draftId, retry);
+  rememberSend(sent.draftId, retry);
   return "restored";
 }
 
@@ -519,6 +534,7 @@ export function openDraftWorkspace(environmentId: string): void {
   if (environmentId === workspace) return;
   const store = getStore();
   saveDrafts();
+  firstWorkspace ??= environmentId;
   if (workspace === null) adoptUnplacedDrafts(store, environmentId);
   workspace = environmentId;
   try {
@@ -528,45 +544,70 @@ export function openDraftWorkspace(environmentId: string): void {
   for (const listener of Array.from(workspaceListeners)) listener();
 }
 
+const isGoal = (...modes: ChannelMode[]): ChannelMode => (modes.includes("goal") ? "goal" : "chat");
+const hasBlock = (draft: string, text: string) => `\n\n${draft}\n\n`.includes(`\n\n${text}\n\n`);
+const draftIn = (store: Store, id: string) => ({
+  text: getDraft(store, id), files: getDraftAttachments(store, id), mode: getDraftChannelMode(store, id), send: restoredSend(id), failed: failedComposerSends(id),
+});
+
 function adoptUnplacedDrafts(store: Storage | undefined, environmentId: string): void {
   const inMemory = [
     memoryFor(store, textDraftsByStore, fallbackTextDrafts), memoryFor(store, attachmentDraftsByStore, fallbackAttachmentDrafts),
     memoryFor(store, channelModesByStore, fallbackChannelModes), restoredSends, failedSends,
   ].flatMap((drafts) => [...drafts.keys()]).filter((key) => splitKey(key)[0] === null);
   const ids = new Set([...inMemory, ...DRAFT_KEYS.flatMap((key) => Object.keys(read(store, key)))]);
-  if (ids.size === 0) return;
-  const unplaced = Array.from(ids, (id) => ({
-    id, text: getDraft(store, id), attachments: getDraftAttachments(store, id), mode: getDraftChannelMode(store, id), send: restoredSend(id), failed: failedComposerSends(id),
-  }));
-  const moved = inWorkspace(environmentId, () => unplaced.map(({ id, text, attachments, mode, send, failed }) => {
-    if (failed.length > 0) failedSends.set(keyOf(id), [...failedComposerSends(id), ...failed]);
-    const here = getDraft(store, id), files = getDraftAttachments(store, id);
-    const newText = text !== "" && !here.includes(text), newFiles = attachments.filter((file) => !files.some((one) => one.id === file.id));
-    const saved: boolean[] = [];
-    if (newText) setDraft(store, id, here ? `${here}\n\n${text}` : text);
-    if (newFiles.length > 0) saved.push(setDraftAttachments(store, id, [...files, ...newFiles]));
-    const joined = (here !== "" && here !== text) || files.some((file) => !attachments.some((one) => one.id === file.id));
-    if (joined) {
-      // A send id stands for one exact request, so a joined draft is a new send.
-      if (newText || newFiles.length > 0) {
-        restoredSends.delete(keyOf(id));
-        saved.push(setStoredSendId(store, id, undefined));
-      }
-    } else {
-      if (mode !== getDraftChannelMode(store, id) && (text || attachments.length > 0 || mode === "goal")) saved.push(setDraftChannelMode(store, id, mode));
-      if (send) {
-        restoredSends.set(keyOf(id), send);
-        saved.push(setStoredSendId(store, id, send));
-      }
-    }
-    return !saved.includes(false);
-  }));
+  const unplaced = Array.from(ids, (id) => ({ id, ...draftIn(store, id) }));
+  inWorkspace(environmentId, () => { for (const { id, ...draft } of unplaced) mergeDraft(store, id, draft); });
   saveDrafts();
-  if (!store || unsavedDrafts.has(store) || moved.includes(false)) return;
-  try {
-    for (const key of DRAFT_KEYS) store.removeItem(key);
-  } catch {
+  if (store) leftovers = { store, workspace: environmentId, ids };
+  dropStoredLeftovers();
+}
+
+/** Adds `old` to the open workspace's draft of the same chat, and loses nothing of either. */
+function mergeDraft(store: Store, id: string, old: ReturnType<typeof draftIn>): void {
+  if (old.failed.length > 0) failedSends.set(keyOf(id), [...failedComposerSends(id), ...old.failed]);
+  const here = draftIn(store, id), hasOld = old.text !== "" || old.files.length > 0, hasHere = here.text !== "" || here.files.length > 0;
+  if (!hasOld && (hasHere || old.mode === "chat")) return;
+  const added = old.files.filter((file) => !here.files.some((one) => one.id === file.id)), files = [...here.files, ...added];
+  const text = here.text === "" ? old.text : old.text === "" || hasBlock(here.text, old.text) ? here.text : `${here.text}\n\n${old.text}`;
+  const mode = hasHere ? isGoal(here.mode, old.mode) : old.mode;
+  const changed = text !== here.text || added.length > 0 || mode !== here.mode;
+  // A send id stands for one exact request.
+  const same = hasOld && text === old.text && files.length === old.files.length && mode === old.mode;
+  const send = (changed ? undefined : here.send) ?? (same ? old.send : undefined);
+  if (text !== here.text) setDraft(store, id, text);
+  if (added.length > 0) setDraftAttachments(store, id, files);
+  if (mode !== here.mode) setDraftChannelMode(store, id, mode);
+  if (send !== here.send) rememberSend(id, send);
+}
+
+/** Drafts without a workspace that are still in storage after `workspace` took them. */
+let leftovers: { store: Storage; workspace: string; ids: Set<string> } | null = null;
+
+/** Drops each leftover once storage holds what became of it: until then it is the only copy that outlives the page. */
+function dropStoredLeftovers(): void {
+  if (!leftovers) return;
+  const { store, ids } = leftovers;
+  const settled = inWorkspace(leftovers.workspace, () => [...ids].filter((id) => isStored(store, id)));
+  if (settled.length === 0) return;
+  let dropped = true;
+  for (const key of DRAFT_KEYS) {
+    const values = read(store, key, null), left = Object.keys(values).filter((id) => !settled.includes(id));
+    if (left.length === Object.keys(values).length) continue;
+    if (left.length === 0) store.removeItem(draftEntry(key, null));
+    else if (!write(store, key, Object.fromEntries(left.map((id) => [id, values[id]])), null)) dropped = false;
   }
+  if (dropped) for (const id of settled) ids.delete(id);
+  if (ids.size === 0) leftovers = null;
+}
+
+/** True when storage holds the open workspace's draft as it is now. Saves again what storage refused before. */
+function isStored(store: Store, id: string): boolean {
+  const { text, files, mode, send } = draftIn(store, id);
+  const now: [DraftKey, unknown][] = [
+    [KEY, text || undefined], [ATTACHMENTS_KEY, durable(files)], [SEND_IDS_KEY, send], [CHANNEL_MODES_KEY, mode === "goal" ? mode : undefined],
+  ];
+  return now.every(([key, value]) => JSON.stringify(read(store, key)[id]) === JSON.stringify(value) || keep(store, key, id, value));
 }
 
 /** A draft's channel mode, the same in every place that shows it: the composer's chip and the bot panel's switch. */

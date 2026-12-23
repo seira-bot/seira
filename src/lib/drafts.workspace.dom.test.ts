@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,8 +45,8 @@ function messageBox(drafts: Drafts, id = ID) {
 const EMPTY = { text: "", files: [], mode: "chat", failed: [] };
 const send = (drafts: Drafts, text: string) => ({ draftId: ID, workspace: drafts.draftWorkspace(), revision: drafts.draftRevision(ID), sendId: `send-${text}`, threadId: "main", text, requestText: text, attachments: [] });
 const plainKeys = () => Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!).filter((key) => /^seira-draft(s|-attachments|-send-ids|-channel-modes)$/.test(key));
-let full = false;
-/** The page's storage, which refuses writes while `full`. */
+let full = false, refused: string | null = null;
+/** The page's storage, which refuses writes while `full`, and always to a key that starts with `refused`. */
 function fillableStorage(): Storage {
   const values = new Map<string, string>();
   return {
@@ -54,16 +56,34 @@ function fillableStorage(): Storage {
     key: (index) => [...values.keys()][index] ?? null,
     removeItem: (key) => { values.delete(key); },
     setItem: (key, value) => {
-      if (full) throw new DOMException("full", "QuotaExceededError");
+      if (full || (refused && key.startsWith(refused))) throw new DOMException("full", "QuotaExceededError");
       values.set(key, value);
     },
   };
 }
 const blockStorage = () => vi.stubGlobal("localStorage", undefined);
 
+/** What the desktop's own preload collects for a company backup from this storage. */
+function desktopSnapshot(): unknown {
+  const origin = "http://127.0.0.1:48992", handlers = new Map<string, (event: unknown, request: unknown) => void>();
+  let state: unknown;
+  runInNewContext(readFileSync("electron/preload.cjs", "utf8"), {
+    process: { platform: "fixture", argv: [`--seira-local-origin=${origin}`, "--seira-company-desktop=1"] },
+    location: { origin }, TextEncoder, localStorage,
+    require: () => ({ webUtils: {}, contextBridge: { exposeInMainWorld() {} }, ipcRenderer: {
+      on: (channel: string, handler: (event: unknown, request: unknown) => void) => handlers.set(channel, handler),
+      send: (_channel: string, value: { clientState?: unknown }) => { state = JSON.parse(JSON.stringify(value.clientState)); },
+      invoke: () => Promise.resolve({}),
+    } }),
+  });
+  handlers.get("company-backups:collect-client-state")!({}, { requestId: "11111111-1111-4111-8111-111111111111" });
+  return state;
+}
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   full = false;
+  refused = null;
   vi.stubGlobal("localStorage", fillableStorage());
 });
 afterEach(() => {
@@ -111,6 +131,13 @@ describe("drafts of workspaces that share one address", () => {
     expect(box.holds()).toEqual({ ...EMPTY, text: "for B" });
   });
 
+  it("forgets the send id of an edited draft in storage too", async () => {
+    const drafts = await openPage(A);
+    drafts.recoverFailedComposerSend(send(drafts, "for A"));
+    drafts.markDraftEdited(ID);
+    expect((await openPage(A)).restoredSendId(ID)).toBeUndefined();
+  });
+
   it("returns a send that fails after the switch to the workspace it was sent from", async () => {
     const drafts = await openPage(A), box = messageBox(drafts), sent = send(drafts, "sent in A");
     act(() => drafts.openDraftWorkspace(B));
@@ -120,6 +147,34 @@ describe("drafts of workspaces that share one address", () => {
     act(() => drafts.openDraftWorkspace(A));
     expect(box.holds().text).toBe("sent in A");
     expect(drafts.restoredSendId(ID)).toBe("send-sent in A");
+  });
+
+  it("applies work that began before the switch to the workspace it began in", async () => {
+    const drafts = await openPage(), box = messageBox(drafts), early = drafts.keepDraftWorkspace(), sent = send(drafts, "sent early");
+    act(() => drafts.openDraftWorkspace(A));
+    const later = drafts.keepDraftWorkspace();
+    act(() => drafts.openDraftWorkspace(B));
+    act(() => { early(() => drafts.appendComposerDraft(ID, "one")); later(() => drafts.appendComposerDraft(ID, "two")); });
+    act(() => { drafts.recoverFailedComposerSend(sent); });
+    expect(box.holds()).toEqual(EMPTY);
+    act(() => drafts.openDraftWorkspace(A));
+    expect(box.holds()).toMatchObject({ text: "one\n\ntwo", failed: ["sent early"] });
+  });
+
+  it("finishes an upload in the workspace it began in", async () => {
+    const drafts = await openPage(A), { uploadDraftImage } = await import("./composer-uploads");
+    let answer!: (response: Response) => void;
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => { answer = resolve; }));
+    const upload = uploadDraftImage(ID, new File(["png"], "photo.png", { type: "image/png" }));
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    drafts.openDraftWorkspace(B);
+    answer(new Response(JSON.stringify({ path: "/files/photo.png", mime: "image/png", bytes: 3 })));
+    await upload;
+    expect(drafts.getDraftAttachments(localStorage, ID)).toEqual([]);
+    drafts.openDraftWorkspace(A);
+    const [photo] = drafts.getDraftAttachments(localStorage, ID);
+    expect(photo).toMatchObject({ kind: "image", path: "/files/photo.png" });
+    expect(photo).not.toHaveProperty("uploading", true);
   });
 
   it("writes text that storage refused under the workspace it was typed in", async () => {
@@ -178,10 +233,135 @@ describe("drafts saved without a workspace", () => {
     expect(plainKeys()).toEqual([]);
   });
 
+  it("replace a stale send id beside an empty message box, in memory and in storage", async () => {
+    localStorage.setItem(`seira-draft-send-ids:${A}`, JSON.stringify({ [ID]: { sendId: "stale", requestText: "sent long ago" } }));
+    localStorage.setItem("seira-drafts", JSON.stringify({ [ID]: "brand new text" }));
+    const drafts = await openPage(A);
+    expect(drafts.getDraft(localStorage, ID)).toBe("brand new text");
+    expect(drafts.restoredSendId(ID)).toBeUndefined();
+    expect((await openPage(A)).restoredSendId(ID)).toBeUndefined();
+  });
+
+  it("clear the send id of the draft they join, in memory and in storage", async () => {
+    const before = await openPage(A);
+    before.recoverFailedComposerSend(send(before, "text of A"));
+    await openPage();
+    localStorage.setItem("seira-drafts", JSON.stringify({ [ID]: "old text" }));
+    expect((await openPage(A)).restoredSendId(ID)).toBeUndefined();
+    const again = await openPage(A);
+    expect(again.getDraft(localStorage, ID)).toBe("text of A\n\nold text");
+    expect(again.restoredSendId(ID)).toBeUndefined();
+  });
+
+  it("clear a send id made for the same text in another mode, and keep the goal", async () => {
+    const before = await openPage(A);
+    before.recoverFailedComposerSend(send(before, "old text"));
+    await openPage();
+    localStorage.setItem("seira-drafts", JSON.stringify({ [ID]: "old text" }));
+    localStorage.setItem("seira-draft-channel-modes", JSON.stringify({ [ID]: "goal" }));
+    const drafts = await openPage(A);
+    expect(messageBox(drafts).holds()).toMatchObject({ text: "old text", mode: "goal" });
+    expect(drafts.restoredSendId(ID)).toBeUndefined();
+  });
+
+  it("leave a draft and its send id alone when they add nothing", async () => {
+    const before = await openPage(A);
+    before.recoverFailedComposerSend(send(before, "old text"));
+    await openPage();
+    localStorage.setItem("seira-drafts", JSON.stringify({ [ID]: "old text" }));
+    const drafts = await openPage(A);
+    expect(drafts.getDraft(localStorage, ID)).toBe("old text");
+    expect(drafts.restoredSendId(ID)).toBe("send-old text");
+  });
+
+  it.each([["book it", "book it\n\nok"], ["ok\n\nbook it", "ok\n\nbook it"]])("join unless %j already holds the whole text", async (here, joined) => {
+    (await openPage(A)).setDraft(localStorage, ID, here);
+    await openPage();
+    localStorage.setItem("seira-drafts", JSON.stringify({ [ID]: "ok" }));
+    expect((await openPage(A)).getDraft(localStorage, ID)).toBe(joined);
+  });
+
+  it("keep the goal when they join a chat draft", async () => {
+    (await openPage(A)).setDraft(localStorage, ID, "newer text");
+    await openPage();
+    seed();
+    expect(messageBox(await openPage(A)).holds().mode).toBe("goal");
+  });
+
+  it("add only the files the draft does not hold, and are a new send beside other files", async () => {
+    const other: Attachment = { ...report, id: "file-2", path: "/files/other.pdf" };
+    const before = await openPage(A);
+    before.setDraftAttachments(localStorage, ID, [other, report]);
+    await openPage();
+    seed();
+    const drafts = await openPage(A);
+    expect(messageBox(drafts).holds()).toMatchObject({ text: "old text", files: ["file-2", "file-1"] });
+    expect(drafts.restoredSendId(ID)).toBeUndefined();
+  });
+
+  it.each(["seira-drafts", "seira-draft-attachments", "seira-draft-send-ids", "seira-draft-channel-modes"])("stay whole while storage refuses the new %s", async (key) => {
+    seed();
+    refused = `${key}:`;
+    await openPage(A);
+    for (const plain of plainKeys()) expect(JSON.parse(localStorage.getItem(plain)!)).toHaveProperty([ID]);
+    expect(plainKeys()).toHaveLength(4);
+    refused = null;
+    const drafts = await openPage(A);
+    expect(messageBox(drafts).holds()).toEqual({ text: "old text", files: ["file-1"], mode: "goal", failed: [] });
+    expect(drafts.restoredSendId(ID)).toBe("old-send");
+    expect(plainKeys()).toEqual([]);
+  });
+
+  it.each([["sent", ""], ["edited", "changed since"]])("do not come back after a refused move once the draft was %s", async (_, text) => {
+    seed();
+    full = true;
+    const first = await openPage(A);
+    full = false;
+    if (text) first.markDraftEdited(ID);
+    first.setDraft(localStorage, ID, text);
+    first.setDraftAttachments(localStorage, ID, []);
+    first.setDraftChannelMode(localStorage, ID, "chat");
+    const next = await openPage(A);
+    expect(messageBox(next).holds()).toEqual({ ...EMPTY, text });
+    if (text) expect(next.restoredSendId(ID)).toBeUndefined();
+    expect(next.getDraft(localStorage, "group:team:main")).toBe("old room text");
+  });
+
+  it("are not doubled after a refused move when typing is all that followed", async () => {
+    seed();
+    full = true;
+    const first = await openPage(A);
+    full = false;
+    first.setDraft(localStorage, ID, "changed since");
+    expect(messageBox(await openPage(A)).holds()).toMatchObject({ text: "changed since", files: ["file-1"], mode: "goal" });
+  });
+
+  it("stay while what they became is only in memory, also when another draft is saved", async () => {
+    seed();
+    refused = "seira-drafts:";
+    const first = await openPage(A);
+    first.setDraft(localStorage, ID, "changed since");
+    first.setDraftChannelMode(localStorage, "group:team:main", "goal");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(JSON.parse(localStorage.getItem("seira-drafts")!)).toEqual({ [ID]: "old text", "group:team:main": "old room text" });
+  });
+
   it("stay in storage when they cannot be read", async () => {
     localStorage.setItem("seira-drafts", "{broken");
     await openPage(A);
     expect(localStorage.getItem("seira-drafts")).toBe("{broken");
+  });
+});
+
+describe("a backup of the open workspace", () => {
+  it.each(["page", "desktop"])("finds the drafts under the marker that opening a workspace writes, from the %s", async (from) => {
+    (await openPage(B)).setDraft(localStorage, ID, "for B");
+    const drafts = await openPage(A);
+    drafts.setDraft(localStorage, ID, "for A");
+    window.dispatchEvent(new Event("pagehide"));
+    localStorage.setItem("seira-draft-send-ids", "kept plain");
+    const state = from === "page" ? (await import("./workspace-backup-client")).collectWorkspaceClientState(localStorage) : desktopSnapshot();
+    expect(state).toEqual({ "seira-drafts": JSON.stringify({ [ID]: "for A" }), "seira-draft-send-ids": "kept plain" });
   });
 });
 

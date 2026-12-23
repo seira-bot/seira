@@ -1,0 +1,106 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Bot, Group } from "@/state/store";
+import { failedComposerSends, getDraft, getDraftAttachments, openDraftWorkspace, rememberFailedComposerSend, restoreComposerDraft } from "@/lib/drafts";
+
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn() }));
+vi.mock("@/state/store", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/state/store")>();
+  return { ...original, useStore: () => ({ state: { ...original.initialState, bots: [scout] }, dispatch: fixture.dispatch }) };
+});
+vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
+vi.mock("@/lib/use-mention-tools", () => ({ useMentionTools: () => [] }));
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
+vi.mock("./CallView", () => ({ CallButton: () => null }));
+vi.mock("./GroupCallView", () => ({ GroupCallButton: () => null }));
+
+import { Composer } from "./Composer";
+import { RoomThreadPanel } from "./RoomThreadPanel";
+
+const A = "00000000-0000-4000-8000-00000000000a", B = "00000000-0000-4000-8000-00000000000b";
+const scout: Bot = {
+  id: "scout", threadId: "scout-thread", name: "Scout", title: "", description: "",
+  color: "blue", notifications: false, unread: false, busy: false, messages: [], modelSelection: { instanceId: "fixture", model: "fake" },
+};
+const room: Group = {
+  id: "room", threadId: "room-thread", name: "Launch", memberIds: [scout.id], defaultResponder: { kind: "mentions" }, bulletin: "",
+  unread: false, createdAt: 1, messages: [{ id: "root", role: "user", kind: "text", text: "Who checks?", at: 1 }],
+};
+const DRAFT = "bot:scout:scout-thread", REPLY = "room-thread:room-thread:root";
+
+let root: Root, container: HTMLDivElement;
+const sent = (type: string) => fixture.dispatch.mock.calls.map(([action]) => action).findLast((action) => action.type === type);
+const pressEnter = () => act(() => { container.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+const open = (workspace: string) => act(() => openDraftWorkspace(workspace));
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}")));
+  vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  open(A);
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("gives a send that fails after a switch back to the workspace it was sent from", () => {
+  act(() => root.render(createElement(Composer, { bot: scout })));
+  act(() => restoreComposerDraft(DRAFT, { text: "For A", attachments: [] }));
+  pressEnter();
+  const first = sent("send");
+  act(() => restoreComposerDraft(DRAFT, { text: "", attachments: [] }));
+  open(B);
+  act(() => first.onError());
+  expect(getDraft(localStorage, DRAFT)).toBe("");
+  expect(failedComposerSends(DRAFT)).toEqual([]);
+  open(A);
+  expect(getDraft(localStorage, DRAFT)).toBe("For A");
+});
+
+it("lists a retry that fails after a switch in the workspace it was sent from", () => {
+  const failed = { sendId: "send-1", text: "Not sent in A", requestText: "Not sent in A", threadId: scout.threadId };
+  act(() => root.render(createElement(Composer, { bot: scout })));
+  act(() => { rememberFailedComposerSend(DRAFT, failed); });
+  act(() => { [...container.querySelectorAll("button")].find((button) => button.textContent === "Retry")!.click(); });
+  expect(failedComposerSends(DRAFT)).toEqual([]);
+  open(B);
+  act(() => sent("send").onError());
+  expect(failedComposerSends(DRAFT)).toEqual([]);
+  open(A);
+  expect(failedComposerSends(DRAFT)).toMatchObject([failed]);
+});
+
+it("puts a failed room thread reply back in the workspace it was sent from", () => {
+  act(() => root.render(createElement(RoomThreadPanel, { group: room, rootId: "root", dispatch: fixture.dispatch })));
+  act(() => restoreComposerDraft(REPLY, { text: "Reply in A", attachments: [] }));
+  pressEnter();
+  open(B);
+  act(() => sent("sendGroup").onError());
+  expect(getDraft(localStorage, REPLY)).toBe("");
+  open(A);
+  expect(getDraft(localStorage, REPLY)).toBe("Reply in A");
+});
+
+it("attaches a picked file in the workspace it was picked in", async () => {
+  let answer: ((response: Response) => void) | undefined;
+  vi.stubGlobal("fetch", (path: string) => (path.startsWith("/api/files") ? new Promise<Response>((resolve) => { answer = resolve; }) : Promise.resolve(new Response("{}"))));
+  act(() => root.render(createElement(Composer, { bot: scout })));
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, "files", { configurable: true, value: [new File(["%PDF"], "plan.pdf", { type: "application/pdf" })] });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  await vi.waitFor(() => expect(answer).toBeDefined());
+  open(B);
+  await act(async () => { answer!(new Response(JSON.stringify({ path: "/files/plan.pdf", name: "plan.pdf", bytes: 4 }))); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(getDraftAttachments(localStorage, DRAFT)).toEqual([]);
+  open(A);
+  expect(getDraftAttachments(localStorage, DRAFT)).toMatchObject([{ name: "plan.pdf" }]);
+});
