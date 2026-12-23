@@ -45,7 +45,8 @@ export const taskSchema = z.object({
   instructions: z.string().trim().min(1).max(12_000),
   job: z.enum(JOBS),
   access: z.enum(["none", "read", "write"]).optional(),
-  /** Files and folders relative to the workspace, "." for all of it. Names, not patterns. */
+  /** Files and folders relative to the workspace, "." for all of it. Names, not patterns. A new folder's
+   * name ends in "/": without it, a name that does not exist yet is a new file. */
   writes: z.array(z.string().min(1).max(500)).max(MAX_WRITE_PATHS).optional(),
   after: z.array(taskIdSchema).max(MAX_GROUP_TASKS).optional(),
   /** Tried in this order. One choice is an explicit one: nothing stands in for it. */
