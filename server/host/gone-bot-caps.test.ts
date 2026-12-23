@@ -73,6 +73,15 @@ describe("the usage cap of a bot that is gone", () => {
     expect(await call("PUT", { bots: { nobody: { dailyUsd: 1 } } })).toEqual({ status: 404, body: { error: "No such bot: nobody" } });
   });
 
+  it("stays for a linked place's bot that is not here now, through a save of another cap", async () => {
+    saveConfig({ usageCaps: { bots: { "link-abc-def": { dailyUsd: 3 } } } });
+    const { store, call } = start();
+    const pepper = store.createBot({ name: "Pepper" });
+    const bots = { "link-abc-def": { dailyUsd: 3 }, [pepper.id]: { dailyUsd: 2 } };
+    expect((await call("PUT", { bots })).status).toBe(200);
+    expect(onDisk().bots).toEqual(bots);
+  });
+
   it("is removed at start, and the other caps stay", () => {
     const pepper = start().store.createBot({ name: "Pepper" });
     saveConfig({ usageCaps: { stops: "everything", server: { monthlyUsd: 50 }, bots: { ghost: { dailyUsd: 1 }, [pepper.id]: { dailyUsd: 2 }, "link-abc-def": { dailyUsd: 3 } } } });

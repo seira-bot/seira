@@ -4,8 +4,9 @@ import type { Store } from "../store.ts";
 import type { UsageCapsConfig } from "../usage-caps-config.ts";
 
 export interface GoneBotCaps {
-  /** True for a bot deleted since the start, or one whose cap is still saved: a page opened earlier may send its row back. */
-  knew(botId: string): boolean;
+  /** For a bot the store does not have, whose row a page may send back. "gone": deleted since the start, or a leftover
+   * whose cap is still saved. "away": a linked place's bot with a saved cap, whose place is not here now. */
+  knew(botId: string): "gone" | "away" | undefined;
 }
 
 export function createGoneBotCaps(deps: {
@@ -35,5 +36,11 @@ export function createGoneBotCaps(deps: {
     deleted.add(change.botId);
     keepOnly((botId) => botId !== change.botId);
   });
-  return { knew: (botId) => deleted.has(botId) || Object.hasOwn(deps.caps()?.bots ?? {}, botId) };
+  return {
+    knew: (botId) => {
+      if (deleted.has(botId)) return "gone";
+      if (!Object.hasOwn(deps.caps()?.bots ?? {}, botId)) return undefined;
+      return isLinkedId(botId) ? "away" : "gone";
+    },
+  };
 }
