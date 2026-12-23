@@ -201,6 +201,7 @@ export const VITEST_SUBSETS = {
       "server/outside-lineage.e2e.test.ts",
       "server/same-name-mentions.e2e.test.ts",
       "server/skill-switch.test.ts",
+      "server/subagent-groups-team.e2e.test.ts",
       "server/your-computer-consent.test.ts",
     ],
     shards: 2,
