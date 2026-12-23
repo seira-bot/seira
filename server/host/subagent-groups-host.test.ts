@@ -131,7 +131,8 @@ describe("what ends a group from outside", () => {
     approved(host, at, task("a"));
     const { id, digest } = host.propose(at, [task("b")]);
     host.approve(id, digest, asked(BO));
-    host.stopChat(at.threadId, (approver) => approver === BO);
+    expect(host.stopChat(at.threadId, () => false)).toBe(false);
+    expect(host.stopChat(at.threadId, (approver) => approver === BO)).toBe(true);
     expect([live.get("a")!.run.signal.aborted, live.get("b")!.run.signal.aborted]).toEqual([false, true]);
     expect(host.approversIn(at.threadId)).toEqual([ADA]);
   });

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Message } from "../store.ts";
 import { createPersonStop, type PersonStopDeps, type TypedStop } from "./person-stop.ts";
 
-function world(over: { working?: string[]; asking?: boolean; threads?: string[]; routine?: boolean } = {}) {
+function world(over: { working?: string[]; asking?: boolean; threads?: string[]; routine?: boolean; notTheirs?: string[]; ownGroups?: string[] } = {}) {
   const rows: Partial<Message>[] = [], stopped: string[] = [], groups: Array<[string, unknown]> = [];
   const stop = createPersonStop({
     store: {
@@ -12,8 +12,9 @@ function world(over: { working?: string[]; asking?: boolean; threads?: string[];
       tasks: () => (over.threads ?? ["t", "other"]).map((threadId) => ({ threadId })),
     } as unknown as PersonStopDeps["store"],
     routines: () => (over.routine ? { activeBotRunForBot: () => ({ id: "r", threadId: "t" }), cancelRun: async () => null } as never : null), handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); }, stopping: () => () => {},
-    clearUnattended: () => {}, stopGroups: (threadId, by) => { groups.push([threadId, by]); }, markStopped: () => {}, stopGoal: () => {},
+    clearUnattended: () => {}, stopGroups: (threadId, by) => { groups.push([threadId, by]); return (over.ownGroups ?? []).includes(threadId); }, markStopped: () => {}, stopGoal: () => {},
     working: (_botId, threadId) => (over.working ?? []).includes(threadId), asking: () => over.asking === true, language: () => undefined,
+    stopRefusal: (threadId) => ((over.notTheirs ?? []).includes(threadId) ? "not yours" : null),
   });
   const send = (text: string, input: Partial<TypedStop> = {}) => stop.stopOnTypedCommand({ botId: "b", threadId: "t", text, trigger: { kind: "user" } as TypedStop["trigger"], personPresent: true, fromApp: false, busy: false, row: {}, ...input });
   return { restart: () => stop.restartForPerson("b", "t", { kind: "user" }), send, rows, stopped, groups };
@@ -63,6 +64,19 @@ describe("a typed stop", () => {
     await w.send("stop", { by: { person: "p_ada", admin: false } });
     await w.send("stop");
     expect([w.groups, w.stopped]).toEqual([[["t", { person: "p_ada", admin: false }], ["t", { admin: false }]], []]);
+  });
+
+  it("ends the person's own groups next to a turn that is not theirs, and is refused only when it ends nothing", async () => {
+    const w = world({ working: ["t"], notTheirs: ["t"], ownGroups: ["t"] });
+    expect(await w.send("stop", { busy: true })).toMatchObject({ ok: true });
+    expect(w.stopped).toEqual([]);
+    expect(w.rows).toHaveLength(1);
+    const none = world({ working: ["t"], notTheirs: ["t"] });
+    await expect(none.send("stop", { busy: true })).rejects.toThrow("not yours");
+    expect(none.rows).toEqual([]);
+    const all = world({ working: ["t", "other"], notTheirs: ["other"], ownGroups: ["other"] });
+    await all.send("@everyone stop");
+    expect([all.groups.map(([threadId]) => threadId), all.stopped]).toEqual([["t", "other"], ["t"]]);
   });
 
   it("does not end groups of helper tasks by a restart of the turn", async () => {

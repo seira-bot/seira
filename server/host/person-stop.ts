@@ -19,9 +19,9 @@ export interface PersonStopDeps {
   /** Read before the interrupt: what frees the thread once it is interrupted, when no turn's end will. */
   stopping(botId: string, threadId: string): () => void;
   clearUnattended(threadId: string): void;
-  /** Ends the groups of helper tasks that run for this chat. */
-  /** Ends the subagent groups that run here, those `by` may stop; all of them when the server itself stops the thread. */
-  stopGroups(threadId: string, by: Actor | "server"): void;
+  /** Ends the subagent groups that run here, those `by` may stop; all of them when the server itself stops the
+   * thread. Returns whether that ended any. */
+  stopGroups(threadId: string, by: Actor | "server"): boolean;
   /** Remembers that the person stopped the turn running in this thread, so it ends as their stop. */
   markStopped(threadId: string, by?: ResolvedSender): void;
   /** Ends a goal running in this one-on-one chat, so the interrupted turn is its last. */
@@ -81,14 +81,21 @@ export function createPersonStop(deps: PersonStopDeps) {
     if (input.fromApp || (trigger.kind !== "user" && trigger.kind !== "owner") || !isStopCommand(text, store.bot(botId)?.name)) return null;
     const everyone = addressesEveryone(text);
     if (!busy && !everyone && (input.row.via || deps.asking(threadId) || !deps.working(botId, threadId))) return null;
-    const refusal = (id: string) => deps.stopRefusal?.(id, input.by ?? { admin: false }) ?? null;
+    const by = input.by ?? { admin: false };
+    const refusal = (id: string) => deps.stopRefusal?.(id, by) ?? null;
     const refused = everyone ? null : refusal(threadId);
-    if (refused) throw Object.assign(new PublicError(refused, 403), { code: "stop_not_yours" });
+    // Someone else's turn goes on, but not the groups that this person approved next to it.
+    let ended = refused !== null && deps.stopGroups(threadId, by);
+    if (refused && !ended) throw Object.assign(new PublicError(refused, 403), { code: "stop_not_yours" });
     if (input.personPresent) deps.clearUnattended(threadId);
     const message = store.appendMessage(threadId, { role: "user", kind: "text", text, ...input.row });
-    const stopping = (everyone ? store.tasks(botId).map((task) => task.threadId) : [threadId]).filter((id) => ((id === threadId && busy) || deps.working(botId, id)) && refusal(id) === null);
-    for (const id of stopping) await stopThreadForPerson(botId, id, input.by ?? { admin: false }, input.row.sender);
-    if (!stopping.length) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(threadId), "server.stop.nothingRunning"), ok: true } });
+    const working = (everyone ? store.tasks(botId).map((task) => task.threadId) : [threadId]).filter((id) => (id === threadId && busy) || deps.working(botId, id));
+    for (const id of working) {
+      if (refusal(id) !== null) { if (deps.stopGroups(id, by)) ended = true; continue; }
+      await stopThreadForPerson(botId, id, by, input.row.sender);
+      ended = true;
+    }
+    if (!ended) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(threadId), "server.stop.nothingRunning"), ok: true } });
     return { ok: true as const, threadId, message };
   }
 

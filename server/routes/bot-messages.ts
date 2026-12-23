@@ -63,8 +63,8 @@ export interface BotMessageRouteDeps {
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
   registry: Pick<ProviderRegistry, "get">;
-  /** Ends the groups of helper tasks that run for this chat. */
-  stopGroups(threadId: string, by: Actor): void;
+  /** Ends the subagent groups that run for this chat and that `by` may stop. Returns whether that ended any. */
+  stopGroups(threadId: string, by: Actor): boolean;
   /** The whiteboards a person can have open beside a chat. */
   whiteboards?(): OpenWhiteboards | null;
   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
@@ -853,8 +853,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
       const stopRefused = (threadId: string): boolean => {
         const refusal = owners.stopRefusal(auth, threadId);
-        if (refusal) json(res, 403, { error: refusal, code: "stop_not_yours" });
-        return refusal !== null;
+        if (refusal === null) return false;
+        // Someone else's turn goes on, but not the groups that this person approved next to it.
+        if (deps.stopGroups(threadId, owners.actor(auth))) json(res, 200, { ok: true });
+        else json(res, 403, { error: refusal, code: "stop_not_yours" });
+        return true;
       };
       if (typeof expectedThreadId === "string" && store.taskByThread(bot.id, expectedThreadId)) {
         if (!stopReachesLiveTurn(turnId, liveTurn(expectedThreadId))) return json(res, 200, { ok: true, outcome: "already-stopped" });

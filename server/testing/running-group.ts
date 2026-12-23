@@ -1,0 +1,29 @@
+// Subagent groups for a test of a whole server. Nothing in the app starts a group yet, so a test writes one into the
+// server's database as a group that already runs: it stays there until the server looks at it, and shows how it ended.
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import type { PlannedTask } from "../subagent-groups/plan.ts";
+import { groupStore, planDigest, type SubagentGroup } from "../subagent-groups/store.ts";
+
+export function runningGroups(dataDir: () => string) {
+  function groups<T>(use: (store: ReturnType<typeof groupStore>) => T): T {
+    const db = new DatabaseSync(join(dataDir(), "runtime.db"));
+    try { db.exec("PRAGMA busy_timeout = 5000"); return use(groupStore(db, (run) => run())); } finally { db.close(); }
+  }
+  function running(chat: SubagentGroup["chat"], approvedBy: string): string {
+    const plan: PlannedTask = { id: "a", title: "Task a", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [] };
+    const limits = { group: 1, taskMs: 3_600_000, groupMs: 3_600_000 }, now = Date.now(), id = randomUUID();
+    groups((store) => store.insert({ version: 1, id, chat, phase: "running", limits, digest: planDigest([plan], limits), createdAt: now, approvedAt: now, approvedBy, deadlineAt: now + limits.groupMs, tasks: [{ plan, status: "queued", starts: 0 }] }));
+    return id;
+  }
+  /** "running", "stopped", or "refused" when the server looked at it by itself: no model is allowed yet. */
+  const outcome = (id: string) => { const group = groups((store) => store.get(id)); return group && group !== "unreadable" ? group.tasks[0]!.outcome ?? group.phase : group; };
+  /** The server looks once by itself, when it has read its engines. Waits until that is over: the next look is an hour later. */
+  async function firstLook(chat: SubagentGroup["chat"], approvedBy: string): Promise<void> {
+    const seen = running(chat, approvedBy);
+    for (let wait = 0; wait < 40 && outcome(seen) === "running"; wait += 1) await new Promise((next) => setTimeout(next, 250));
+  }
+  return { running, outcome, firstLook };
+}

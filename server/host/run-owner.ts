@@ -113,8 +113,8 @@ export interface RunOwnersDeps {
   /** The person's line the group chat's live run answers, if one does. */
   roomRequestMessageId(threadId: string): string | undefined;
   isRoom(threadId: string): boolean;
-  /** Who approved the subagent groups that run in this chat. Absent: none does. */
-  groupApprovers?(threadId: string): readonly string[];
+  /** Who approved the subagent groups that run in this chat while nothing else runs there. Absent: none does. */
+  onlyGroupsOf?(threadId: string): readonly string[];
   messages(threadId: string): readonly Line[];
   personName(person: string): string | undefined;
   language(threadId: string): string | undefined;
@@ -140,12 +140,12 @@ export function createRunOwners(deps: RunOwnersDeps) {
     return handedFor ? { person: handedFor, name: handedFor } : null;
   };
 
-  /** Whose work a Stop here would end: the run's, or without a run the first group's that is not `by`'s when none is. */
+  /** Whose work a Stop here would end. The last request stays known after its run, so it says nothing where only groups run. */
   const stopOwner = (threadId: string, by: Actor): RunAsker => {
-    const request = deps.directRequest(threadId);
-    const approvers = (request && !request.stopped) || deps.isRoom(threadId) ? [] : deps.groupApprovers?.(threadId) ?? [];
-    const [first] = approvers.includes(by.person ?? "") ? [] : approvers;
-    return first === undefined ? asker(threadId) : named({ person: first, name: first });
+    const approvers = deps.onlyGroupsOf?.(threadId) ?? [];
+    if (!approvers.length) return asker(threadId);
+    const person = approvers.find((approver) => approver === by.person) ?? approvers[0]!;
+    return named({ person, name: person });
   };
 
   /** The run that answers a line a person typed, and who wrote that line; null when none does (a bot's own work, an

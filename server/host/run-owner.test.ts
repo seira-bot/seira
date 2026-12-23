@@ -102,25 +102,26 @@ describe("who asked", () => {
   });
 
   it("is, where only subagent groups run, whoever approved them", () => {
-    const refusal = (approvers: string[], by: { person?: string; admin: boolean }, request?: ReturnType<RunOwnersDeps["directRequest"]>, shared = true) => createRunOwners({
-      shared: () => shared, directRequest: () => request, roomRequestMessageId: () => undefined, isRoom: () => false, groupApprovers: () => approvers,
+    const refusal = (approvers: string[], by: { person?: string; admin: boolean }, shared = true) => createRunOwners({
+      shared: () => shared, directRequest: () => ({ messageId: "m1" }), roomRequestMessageId: () => undefined, isRoom: () => false, onlyGroupsOf: () => approvers,
       messages: () => lines, personName: (person) => (person === TOM ? "Tom" : undefined), language: () => undefined,
     }).stopRefusal("t", by);
     const byPriya = { person: PRIYA, admin: false }, line = "Only Tom or an admin can stop this.";
+    // Priya's request m1 is over: it neither lets her stop Tom's group nor keeps him from it.
     expect(refusal([TOM], byPriya)).toBe(line);
-    expect(refusal([TOM], byPriya, { messageId: "m1", stopped: true })).toBe(line);
+    expect(refusal([TOM], { person: TOM, admin: false })).toBeNull();
     expect(refusal([TOM], { admin: false })).toBe(line);
-    // Their own group or their own run is theirs to stop, whoever else has a group here.
     expect(refusal([TOM, PRIYA], byPriya)).toBeNull();
-    expect(refusal([TOM], byPriya, { messageId: "m1" })).toBeNull();
     expect(refusal([TOM], { person: PRIYA, admin: true })).toBeNull();
-    expect(refusal([TOM], byPriya, undefined, false)).toBeNull();
+    expect(refusal([TOM], byPriya, false)).toBeNull();
     expect(refusal([], byPriya)).toBeNull();
   });
 
   it("lets a Stop end only the groups of the person who presses it, or all for an admin", () => {
     const run = owners({ messageId: "m1" });
     expect([{ person: PRIYA, admin: false }, { person: TOM, admin: false }, { person: PRIYA, admin: true }, { admin: false }].map((by) => run.mayStopGroup("t", TOM, by))).toEqual([false, true, true, false]);
+    const alone = createRunOwners({ shared: () => false, directRequest: () => undefined, roomRequestMessageId: () => undefined, isRoom: () => false, messages: () => [], personName: () => undefined, language: () => undefined });
+    expect(alone.mayStopGroup("t", TOM, { admin: false })).toBe(true);
   });
 
   it("names the asker in the refusal", () => {

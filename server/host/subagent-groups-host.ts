@@ -36,8 +36,8 @@ export interface SubagentGroupsHost extends Pick<GroupScheduler, "propose" | "ca
   /** Starts the group whose plan has this digest for the person who sent the request. "not_yours": the chat is not theirs. */
   approve(id: string, digest: string, auth: RequestAuth): ApproveResult | { ok: false; reason: "not_yours" };
   /** What the person's Stop does: it ends the running groups whose approver they may stop, or all of them without `may`.
-   * A proposal runs nothing, so it stays for the person to decide on. */
-  stopChat(threadId: string, may?: (approver: string) => boolean): void;
+   * A proposal runs nothing, so it stays for the person to decide on. Returns whether that ended any. */
+  stopChat(threadId: string, may?: (approver: string) => boolean): boolean;
   stopBot(botId: string): void;
   /** Ends the running groups that this person approved: they are no longer here. */
   stopApprover(person: string): void;
@@ -120,7 +120,12 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
       ticks.kick();
       return answer;
     },
-    stopChat: (threadId, may = () => true) => scheduler.cancelGroups(({ chat, approvedBy }) => chat.threadId === threadId && approvedBy !== undefined && may(approvedBy)),
+    stopChat(threadId, may = () => true) {
+      const ends = ({ chat, approvedBy }: Pick<SubagentGroup, "chat" | "approvedBy">) => chat.threadId === threadId && approvedBy !== undefined && may(approvedBy);
+      let any = false;
+      scheduler.cancelGroups((group) => { any ||= ends(group); return ends(group); });
+      return any;
+    },
     stopBot: (botId) => scheduler.cancelGroups(({ chat }) => chat.botId === botId),
     stopApprover: (person) => scheduler.cancelGroups(({ approvedBy }) => approvedBy === person),
     stopInstances: (instanceIds) => scheduler.cancelTasks(({ selection }) => instanceIds.includes(selection.instanceId)),
