@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { t } from "@/lib/i18n";
+import { signInWords } from "@/lib/page-open";
 import { appInitial, showable, SITE_FRAME_ALLOW, SITE_THUMB_SANDBOX } from "@/lib/published-apps";
 import { useFramingBlock } from "./use-framing";
 
@@ -53,7 +54,7 @@ export function SiteThumb({ url, title, loginOnly, sayLogin = false, unloadOffSc
   return (
     <div ref={box} data-app-thumb={login ? "login" : framed && loaded ? "live" : "tile"} className="relative aspect-[16/10] w-full overflow-hidden bg-inset">
       {login
-        ? <p data-app-preview-fallback="" className="absolute inset-0 flex items-center justify-center p-4 text-center text-[13px] text-ink-secondary">{t("publishedApps.preview.loginBody")}</p>
+        ? <p data-app-preview-fallback="" className="absolute inset-0 flex items-center justify-center p-4 text-center text-[13px] text-ink-secondary">{t(signInWords(url))}</p>
         : <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-[44px] font-semibold text-ink-tertiary">{appInitial(title)}</div>}
       {framed && (
         <iframe

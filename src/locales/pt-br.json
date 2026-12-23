@@ -7968,6 +7968,7 @@
   "publishedApps.preview.cantShow": "Não é possível mostrar este app aqui",
   "publishedApps.preview.cantShowBody": "Alguns sites não deixam outros apps mostrá-los. Abra no navegador.",
   "publishedApps.preview.loginBody": "Este site pede login na Netlify. Abra no navegador.",
+  "publishedApps.preview.seiraSignInBody": "Só quem entrar na Seira com acesso pode abrir esta página. Abra no navegador.",
   "publishedApps.source.included": "Hospedagem incluída",
   "publishedApps.source.netlify": "Sua Netlify",
   "publishedApps.source.page": "Página Seira",

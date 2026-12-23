@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { openExternalLink } from "@/lib/app-links";
+import { signInWords } from "@/lib/page-open";
 import { t } from "@/lib/i18n";
 import { showable, SITE_FRAME_ALLOW, SITE_FRAME_SANDBOX } from "@/lib/published-apps";
 import { useFramingBlock } from "./use-framing";
@@ -26,7 +27,7 @@ export function SiteFrame({ url, title, loginOnly = false, attempt }: { url: str
     return (
       <div data-app-preview-fallback="" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-[14px] font-medium text-ink">{t("publishedApps.preview.cantShow")}</p>
-        <p className="max-w-sm text-[13px] text-ink-secondary">{t(loginOnly || block === "login" ? "publishedApps.preview.loginBody" : "publishedApps.preview.cantShowBody")}</p>
+        <p className="max-w-sm text-[13px] text-ink-secondary">{t(loginOnly || block === "login" ? signInWords(url) : "publishedApps.preview.cantShowBody")}</p>
         <button type="button" className="ui-button ui-button-primary" onClick={() => void openExternalLink(url).catch(() => undefined)}>{t("webPanels.page.openInBrowser")}</button>
       </div>
     );

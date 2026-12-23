@@ -690,6 +690,24 @@ describe("who can open a page at a Seira link", () => {
     expect(stored()?.access).toBeUndefined();
   });
 
+  it("keeps a page private in the list when the answer to its update is lost", async () => {
+    const f = setup({ access: ["invited", "team", "link"] });
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site" });
+    const [pageId] = [...f.service.pages.keys()];
+    f.service.pages.get(pageId!)!.access = "invited";
+    await f.publish({ path: "site" });
+    const fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (init?.method === "PUT") throw new TypeError("response lost");
+      return response;
+    };
+    expect(await f.publish({ path: "site" })).toMatchObject({ status: 503, card: { pageId, uncertain: true } });
+    expect(new PublishedPagesStore(join(f.data, "published-pages.json")).get(pageId!)).toMatchObject({ uncertain: true, access: "invited" });
+  });
+
   it("forgets an access it can't read in the saved file, so the list never shows one it doesn't know", () => {
     const file = join(dir, "published-pages.json");
     const record = { pageId: "abcdefghijklmnopqrstuvw", url: "https://abcdefghijklmnopqrstuvw.seira.page/", title: "T", botId: "b", source: "/s", cards: [], createdAt: 1, updatedAt: 1 };

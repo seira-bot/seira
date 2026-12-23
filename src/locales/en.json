@@ -8471,6 +8471,7 @@
   "publishedApps.preview.cantShow": "This app can't be shown here",
   "publishedApps.preview.cantShowBody": "Some sites don't let other apps show them. Open it in your browser instead.",
   "publishedApps.preview.loginBody": "This site asks for a Netlify login. Open it in your browser instead.",
+  "publishedApps.preview.seiraSignInBody": "Only people signed in to Seira with access can open this page. Open it in your browser instead.",
   "publishedApps.source.included": "Included hosting",
   "publishedApps.source.netlify": "Your Netlify",
   "publishedApps.source.page": "Seira page",

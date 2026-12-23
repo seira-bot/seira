@@ -38,6 +38,14 @@ describe("a link to something a bot put online", () => {
     expect(publishedLink("http://127.0.0.1:4011/live/abc/")).toBeNull();
   });
 
+  it("is marked as asking for a sign-in for a Seira link only invited people or a team can open, and not for one anyone can", () => {
+    const page = (id: string, access: PublishedApp["access"]): PublishedApp => ({ ...STAND_IN, id: `page-${id}`, source: "page", url: `https://${id}.seira.page/`, access });
+    rememberPublishedApps([page("invitedpage00000000000000", "invited"), page("teampage000000000000000000", "team"), page("linkpage000000000000000000", "link")]);
+    expect(publishedLink("https://invitedpage00000000000000.seira.page/")?.loginOnly).toBe(true);
+    expect(publishedLink("https://teampage000000000000000000.seira.page/")?.loginOnly).toBe(true);
+    expect(publishedLink("https://linkpage000000000000000000.seira.page/")?.loginOnly).toBeUndefined();
+  });
+
   it("gets the click in a message; any other link keeps its own", () => {
     const open = vi.fn();
     const click = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };

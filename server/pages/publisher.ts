@@ -163,7 +163,8 @@ export function createPagePublisher(deps: {
     // A page that may be public is recorded before its upload, so it can always be taken down. Its old fingerprint
     // stays, so a live page whose upload is uncertain is published again.
     const uncertainRecord = (page: Parameters<Parameters<PagesClient["publish"]>[0]["beforeUpload"]>[0], card: { threadId: string; messageId: string } | null) => store.published({
-      ...page, title, botId: remembered?.botId ?? input.botId, source: bundle.source, card, uncertain: true, live, signature: remembered?.signature ?? null });
+      ...page, title, botId: remembered?.botId ?? input.botId, source: bundle.source, card, uncertain: true, live, signature: remembered?.signature ?? null,
+      ...(remembered?.pageId === page.pageId && remembered.access ? { access: remembered.access } : {}) });
     let pending: string | undefined;
     const beforeUpload = (page: Parameters<typeof uncertainRecord>[0]) => {
       if (store.get(page.pageId)) return;
