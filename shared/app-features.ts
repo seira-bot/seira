@@ -810,8 +810,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "whatsapp-app",
     name: "WhatsApp",
-    place: "Apps → All apps, the WhatsApp card, then Install, then Link a number (shown only while the WhatsApp preview is on)",
-    does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Once installed, Link a number shows a QR code to scan or a code to type on the phone.",
+    place: "Apps → All apps, the WhatsApp card, then Install, then Link a number (shown only while the WhatsApp preview is on and this computer can have WhatsApp)",
+    does: "Lets an owner or admin install WhatsApp on This computer, with progress. If it fails, Try again shows, and Advanced adds Install from a file. Once installed, Link a number shows a QR code to scan or a code to type on the phone.",
   },
   {
     id: "whatsapp-link",

@@ -17,15 +17,6 @@ export type WhatsAppInstall =
  */
 export type WhatsAppInstallView = WhatsAppInstall | { phase: "unavailable" };
 
-/** Size of the download in MB, shown on the Install button until the server reports the real size. */
-export const WHATSAPP_PLACEHOLDER_SIZE_MB = 14;
-
-export const whatsappNotInstalled = (totalMb: number = WHATSAPP_PLACEHOLDER_SIZE_MB): WhatsAppInstall => ({ phase: "idle", totalMb });
-
-export function startWhatsAppInstall(totalMb: number): WhatsAppInstall {
-  return { phase: "installing", step: "download", doneMb: 0, totalMb };
-}
-
 export const roundMb = (value: number): number => Math.round(value * 10) / 10;
 
 /** From 0 to 1; every step after the download counts as a full download. */
@@ -34,16 +25,6 @@ export function whatsappInstallShare(state: WhatsAppInstall): number {
   if (state.phase !== "installing") return 0;
   if (state.step !== "download") return 1;
   return state.totalMb > 0 ? Math.min(1, Math.max(0, state.doneMb / state.totalMb)) : 0;
-}
-
-export function advanceWhatsAppInstall(state: WhatsAppInstall, stepMb: number): WhatsAppInstall {
-  if (state.phase !== "installing") return state;
-  if (state.step === "download") {
-    const doneMb = roundMb(Math.min(state.totalMb, state.doneMb + stepMb));
-    return doneMb >= state.totalMb ? { ...state, doneMb: state.totalMb, step: "check" } : { ...state, doneMb };
-  }
-  if (state.step === "check") return { ...state, step: "start" };
-  return { phase: "installed" };
 }
 
 /** True when the environment of the server turns the WhatsApp preview on. */

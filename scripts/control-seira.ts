@@ -248,6 +248,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     childEnv.SEIRA_CLOUD_HOSTING_URL = hostingUrl;
     childEnv.SEIRA_CLOUD_HOSTING_TOKEN = parentEnv.SEIRA_CLOUD_HOSTING_TOKEN;
   }
+  if (parentEnv.SEIRA_WHATSAPP_PREVIEW === "1") childEnv.SEIRA_WHATSAPP_PREVIEW = "1";
   // WhatsApp Agents: the preview switch, and a loopback-only address so a fixture never reaches WhatsApp.
   if (parentEnv.SEIRA_WHATSAPP_AGENT_PREVIEW === "1") childEnv.SEIRA_WHATSAPP_AGENT_PREVIEW = "1";
   const whatsappAgentUrl = parentEnv.SEIRA_WHATSAPP_AGENT_URL?.trim() ?? "";

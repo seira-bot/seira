@@ -1,10 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, CircleAlert, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { useWhatsAppInstallFixture } from "@/lib/whatsapp-install-fixture";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { useWhatsAppInstall } from "@/lib/whatsapp-install";
 import { useWhatsAppLinkFixture } from "@/lib/whatsapp-link-fixture";
 import { useWhatsAppNumbersFixture } from "@/lib/whatsapp-numbers-fixture";
 import { WhatsAppLinkDialog } from "./WhatsAppLinkDialog";
@@ -52,7 +53,7 @@ export function WhatsAppCard({ state, advanced, onInstall, onInstallFromFile, on
   state: WhatsAppInstall;
   advanced: boolean;
   onInstall: () => void;
-  onInstallFromFile: () => void;
+  onInstallFromFile: (file: File) => void;
   /** Opens the dialog that links a number. Without it the installed card has no button. */
   onLink?: () => void;
   /** Opens the page with the linked numbers. Without it the installed card has no Numbers button. */
@@ -83,16 +84,17 @@ export function WhatsAppCard({ state, advanced, onInstall, onInstallFromFile, on
         {state.phase === "idle" && (
           <button type="button" onClick={onInstall} className={primaryPill}>{t("apps.whatsapp.install", { size: size(state.totalMb) })}</button>
         )}
-        {state.phase === "installed" && onOpenNumbers && (
-          <button type="button" onClick={onOpenNumbers} className={pill}>{t("apps.whatsapp.numbers")}</button>
-        )}
-        {state.phase === "installed" && onLink && (
-          <button type="button" onClick={onLink} className={primaryPill}>{t("apps.whatsapp.link")}</button>
-        )}
       </div>
 
       <div className="ps-[52px]">
         {state.phase === "idle" && <p className="text-[12px] leading-4 text-ink-tertiary">{t("apps.whatsapp.installsOn")}</p>}
+
+        {state.phase === "installed" && (onOpenNumbers || onLink) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenNumbers && <button type="button" onClick={onOpenNumbers} className={pill}>{t("apps.whatsapp.numbers")}</button>}
+            {onLink && <button type="button" onClick={onLink} className={primaryPill}>{t("apps.whatsapp.link")}</button>}
+          </div>
+        )}
 
         {state.phase === "installing" && (
           <div className="flex flex-col gap-2">
@@ -135,7 +137,8 @@ export function WhatsAppCard({ state, advanced, onInstall, onInstallFromFile, on
                     aria-hidden="true"
                     className="hidden"
                     onChange={(event) => {
-                      if (event.target.files?.length) onInstallFromFile();
+                      const file = event.target.files?.[0];
+                      if (file) onInstallFromFile(file);
                       event.target.value = "";
                     }}
                   />
@@ -149,14 +152,18 @@ export function WhatsAppCard({ state, advanced, onInstall, onInstallFromFile, on
   );
 }
 
-/** The card in the Apps panel while the preview is on, driven by the install fixture. */
-export function WhatsAppAppsCard() {
+/** The card in the Apps panel while the preview is on. `onShown` hears if there is a card: only an owner or admin gets
+ * one, and only when this computer can have WhatsApp. */
+export function WhatsAppAppsCard({ onShown }: { onShown?: (shown: boolean) => void }) {
   const advanced = useAdvancedMode();
-  const { state, install, installFromFile } = useWhatsAppInstallFixture();
+  const { state, install, installFromFile } = useWhatsAppInstall(useOwnerOrAdmin() === true);
+  const shown = state !== null;
+  useEffect(() => onShown?.(shown), [onShown, shown]);
   const [linking, setLinking] = useState(false);
   const link = useWhatsAppLinkFixture(linking);
   const [numbersOpen, setNumbersOpen] = useState(false);
   const numbers = useWhatsAppNumbersFixture();
+  if (!state) return null;
   return (
     <>
       <WhatsAppCard state={state} advanced={advanced} onInstall={install} onInstallFromFile={installFromFile} onLink={() => setLinking(true)} onOpenNumbers={() => setNumbersOpen(true)} />
