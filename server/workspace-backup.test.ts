@@ -560,6 +560,35 @@ describe("encrypted full workspace backups", () => {
     expect(existsSync(join(target, "hook-tokens"))).toBe(false);
   });
 
+  it("leaves passkeys out, and a restore of an older backup that has them keeps the ones on this server", async () => {
+    const source = directory();
+    writeFileSync(join(source, "passkeys.json"), "REMOVED_PASSKEY");
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const probe = await stageWorkspaceBackup(source, exported.path, { password: PASSWORD });
+    const base = readJson(join(source, ".backups", probe.id, "staged", "manifest.json"));
+    expect(base.entries.map((entry: { path: string }) => entry.path)).not.toContain("passkeys.json");
+
+    const old = { "passkeys.json": "REMOVED_PASSKEY", "Passkeys.json": "REMOVED_PASSKEY", "passkeys.json.damaged-1": "REMOVED_PASSKEY", "note.txt": "kept" };
+    const files = Object.entries(old).map(([path, content]) => ({ path, type: "file", size: content.length, mode: 0o600, sha256: createHash("sha256").update(content).digest("hex") }));
+    for (const entries of [files.filter((file) => file.path !== "Passkeys.json"), files.filter((file) => file.path !== "passkeys.json")]) {
+      const manifest = { ...base, entries, summary: { ...base.summary, directories: 0, files: entries.length, bytes: entries.reduce((sum, file) => sum + file.size, 0) } };
+      const archive = encryptedPayload(source, Buffer.concat([
+        tarEntry("manifest.json", "File", JSON.stringify(manifest)), tarEntry("data", "Directory"),
+        ...entries.map((file) => tarEntry(`data/${file.path}`, "File", old[file.path as keyof typeof old])), Buffer.alloc(1024),
+      ]));
+      for (const own of ["PASSKEYS_OF_THIS_SERVER", null]) {
+        const target = directory();
+        if (own) writeFileSync(join(target, "passkeys.json"), own);
+        const staged = await stageWorkspaceBackup(target, archive, { password: PASSWORD });
+        commitPendingWorkspaceRestore(target, staged.id);
+        expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+        expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("kept");
+        expect(readdirSync(target).filter((name) => /^passkeys/i.test(name))).toEqual(own ? ["passkeys.json"] : []);
+        if (own) expect(readFileSync(join(target, "passkeys.json"), "utf8")).toBe(own);
+      }
+    }
+  });
+
   it("rejects authenticated credential metadata, saved auth paths, and connection-bearing config", async () => {
     const source = directory();
     const exported = await createWorkspaceBackup(source, { password: PASSWORD });
