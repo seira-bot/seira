@@ -16,7 +16,7 @@ import { buildPaletteSections, paletteAskText, splitPalettePrefix, type PaletteP
 import { randomUuid } from "@/lib/random-uuid";
 import { PalettePrefixChips, PalettePrefixHints } from "./PalettePrefixHints";
 import { useSlashSkills } from "@/lib/use-slash-skills";
-import { restoreComposerDraft } from "@/lib/drafts";
+import { keepDraftWorkspace, restoreComposerDraft } from "@/lib/drafts";
 import { usePaletteFacts } from "@/lib/palette-facts";
 import { actionState, paletteActionItems, runPaletteAction, type PaletteEdit } from "@/lib/palette-actions";
 import { chatActionItems, chatFacts, roomChatFacts } from "@/lib/palette-chat-actions";
@@ -276,9 +276,9 @@ function PaletteDialog({ close }: { close: () => void }) {
     } else if (entry.kind === "skill") {
       if (chatBot) {
         const botId = chatBot.id;
-        const draft = `${entry.command.label} `;
+        const draft = `${entry.command.label} `, inPlace = keepDraftWorkspace();
         dispatch({ type: "newTask", botId, onCreated: (threadId) => {
-          if (threadId) restoreComposerDraft(`bot:${botId}:${threadId}`, { text: draft, attachments: [], channelMode: "chat" });
+          if (threadId) inPlace(() => restoreComposerDraft(`bot:${botId}:${threadId}`, { text: draft, attachments: [], channelMode: "chat" }));
         } });
       }
     } else if (entry.kind === "board") {

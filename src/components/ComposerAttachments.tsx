@@ -13,6 +13,7 @@ import { AttachmentPreviewDialog, previewImage, type PreviewImage } from "./Atta
 import { CitationBadge } from "./CitationUI";
 import type { CitationAttachment } from "@/lib/citations";
 import { t } from "@/lib/i18n";
+import { keepDraftWorkspace } from "@/lib/drafts";
 import { attachNoticeText, pasteSummaryText, sizeText } from "@/lib/attach-notice";
 
 /** Electron 32 removed File.path — only the preload can name a file. */
@@ -78,6 +79,7 @@ export function ComposerAttachments({
       if (e.defaultPrevented) return;
       e.preventDefault();
       const files = Array.from(e.dataTransfer?.files ?? []);
+      const inPlace = keepDraftWorkspace(), { uploadImage: upload } = callbacks.current;
       const operation = Symbol("attachment-drop");
       pendingDrops.current.add(operation);
       callbacks.current.onPendingChange?.(true);
@@ -85,11 +87,11 @@ export function ComposerAttachments({
         const { attachments, problems } = await intakeFiles(files, {
           allowImages: callbacks.current.allowImages,
           getPath: pathForFile,
-          uploadImage: callbacks.current.uploadImage,
+          uploadImage: (file) => inPlace(() => upload(file)),
           imageSlots: callbacks.current.imageSlots,
           imageBytes: callbacks.current.imageBytes,
         });
-        if (attachments.length) callbacks.current.onAdd(attachments);
+        if (attachments.length) inPlace(() => callbacks.current.onAdd(attachments));
         const message = attachNoticeText(problems);
         if (message) callbacks.current.onNotice(message);
       } finally {

@@ -70,7 +70,7 @@ export interface ComposerSendSnapshot extends FailedComposerSendInput {
 const failedSends = new Map<string, FailedComposerSend[]>();
 const failedSendListeners = new Map<string, Set<(sends: FailedComposerSend[]) => void>>();
 type RestoredSend = { sendId: string; requestText?: string };
-/** Undefined is a send id that was cleared, which storage may have refused to forget. */
+/** Undefined is a draft without a send id, also when storage refused to forget it. */
 const restoredSends = new Map<string, RestoredSend | undefined>();
 let failedSendSequence = 0;
 
@@ -120,11 +120,11 @@ function write(store: Store, key: DraftKey, values: Values, of = workspace): boo
 }
 
 /** Keeps one draft's value, or drops it when undefined. */
-function keep(store: Store, key: DraftKey, id: string, value: unknown): boolean {
+function keep(store: Store, key: DraftKey, id: string, value: unknown): void {
   const values = read(store, key);
   if (value === undefined) delete values[id];
   else values[id] = value;
-  return write(store, key, values);
+  write(store, key, values);
 }
 
 export function getDraft(store: Store, id: string): string {
@@ -157,6 +157,7 @@ function saveDraftLater(store: NonNullable<Store>, key: string): void {
 }
 
 function saveDrafts(): void {
+  settleLeftovers();
   clearTimeout(saveTimer);
   for (const [store, keys] of unsavedDrafts) {
     const memory = memoryFor(store, textDraftsByStore, fallbackTextDrafts);
@@ -172,7 +173,6 @@ function saveDrafts(): void {
     }
     if (keys.size === 0) unsavedDrafts.delete(store);
   }
-  dropStoredLeftovers();
 }
 
 export function getDraftChannelMode(store: Store, id: string): ChannelMode {
@@ -186,7 +186,6 @@ export function getDraftChannelMode(store: Store, id: string): ChannelMode {
 export function setDraftChannelMode(store: Store, id: string, mode: ChannelMode): void {
   memoryFor(store, channelModesByStore, fallbackChannelModes).set(keyOf(id), mode);
   keep(store, CHANNEL_MODES_KEY, id, mode === "goal" ? mode : undefined);
-  dropStoredLeftovers();
 }
 
 export function getDraftAttachments(store: Store, id: string): Attachment[] {
@@ -211,7 +210,6 @@ function durable(attachments: Attachment[]): Attachment[] | undefined {
 export function setDraftAttachments(store: Store, id: string, attachments: Attachment[]): void {
   memoryFor(store, attachmentDraftsByStore, fallbackAttachmentDrafts).set(keyOf(id), [...attachments]);
   keep(store, ATTACHMENTS_KEY, id, durable(attachments));
-  dropStoredLeftovers();
 }
 
 export function rememberReplyDraft(threadId: string, messageId: string): void {
@@ -315,7 +313,7 @@ function restoredSend(draftId: string): RestoredSend | undefined {
   const key = keyOf(draftId);
   if (restoredSends.has(key)) return restoredSends.get(key);
   const send = sendOf(read(getStore(), SEND_IDS_KEY)[draftId]);
-  if (send) restoredSends.set(key, send);
+  restoredSends.set(key, send);
   return send;
 }
 
@@ -330,7 +328,6 @@ function rememberSend(draftId: string, send: RestoredSend | undefined): void {
   const store = getStore();
   restoredSends.set(keyOf(draftId), send);
   keep(store, SEND_IDS_KEY, draftId, send);
-  dropStoredLeftovers();
 }
 
 export function restoreComposerDraft(id: string, draft: DraftRestore): void {
@@ -550,21 +547,30 @@ const draftIn = (store: Store, id: string) => ({
   text: getDraft(store, id), files: getDraftAttachments(store, id), mode: getDraftChannelMode(store, id), send: restoredSend(id), failed: failedComposerSends(id),
 });
 
+type Draft = ReturnType<typeof draftIn>;
+/** A draft's values in the order of `DRAFT_KEYS`, as storage holds them; undefined is no entry. */
+const storedValues = ({ text, files, mode, send }: Draft): unknown[] => [text || undefined, durable(files), send, mode === "goal" ? mode : undefined];
+const plainDraft = ([text, files, send, mode]: unknown[]): Draft => ({
+  text: typeof text === "string" ? text : "", files: Array.isArray(files) ? files.filter(isAttachment) : [], send: sendOf(send), mode: mode === "goal" ? mode : "chat", failed: [],
+});
+
 function adoptUnplacedDrafts(store: Storage | undefined, environmentId: string): void {
   const inMemory = [
     memoryFor(store, textDraftsByStore, fallbackTextDrafts), memoryFor(store, attachmentDraftsByStore, fallbackAttachmentDrafts),
     memoryFor(store, channelModesByStore, fallbackChannelModes), restoredSends, failedSends,
   ].flatMap((drafts) => [...drafts.keys()]).filter((key) => splitKey(key)[0] === null);
-  const ids = new Set([...inMemory, ...DRAFT_KEYS.flatMap((key) => Object.keys(read(store, key)))]);
+  const plain = plainDrafts(store), ids = new Set([...inMemory, ...plain.flatMap((values) => Object.keys(values))]);
   const unplaced = Array.from(ids, (id) => ({ id, ...draftIn(store, id) }));
   inWorkspace(environmentId, () => { for (const { id, ...draft } of unplaced) mergeDraft(store, id, draft); });
+  if (store) {
+    const taken = inWorkspace(environmentId, () => Array.from(ids, (id) => [id, { raw: rawDraft(plain, id), text: getDraft(store, id) }] as const));
+    leftovers = { store, workspace: environmentId, taken: new Map(taken.filter(([, { raw }]) => raw !== "")) };
+  }
   saveDrafts();
-  if (store) leftovers = { store, workspace: environmentId, ids };
-  dropStoredLeftovers();
 }
 
 /** Adds `old` to the open workspace's draft of the same chat, and loses nothing of either. */
-function mergeDraft(store: Store, id: string, old: ReturnType<typeof draftIn>): void {
+function mergeDraft(store: Store, id: string, old: Draft): void {
   if (old.failed.length > 0) failedSends.set(keyOf(id), [...failedComposerSends(id), ...old.failed]);
   const here = draftIn(store, id), hasOld = old.text !== "" || old.files.length > 0, hasHere = here.text !== "" || here.files.length > 0;
   if (!hasOld && (hasHere || old.mode === "chat")) return;
@@ -581,33 +587,54 @@ function mergeDraft(store: Store, id: string, old: ReturnType<typeof draftIn>): 
   if (send !== here.send) rememberSend(id, send);
 }
 
-/** Drafts without a workspace that are still in storage after `workspace` took them. */
-let leftovers: { store: Storage; workspace: string; ids: Set<string> } | null = null;
+/** Drafts without a workspace that are still in storage after `workspace` took them: their raw values then, and the
+ * text they became. */
+let leftovers: { store: Storage; workspace: string; taken: Map<string, { raw: string; text: string }> } | null = null;
+const plainDrafts = (store: Store) => DRAFT_KEYS.map((key) => read(store, key, null));
+const rawDraft = (plain: Values[], id: string) => (plain.some((values) => id in values) ? JSON.stringify(plain.map((values) => values[id])) : "");
 
 /** Drops each leftover once storage holds what became of it: until then it is the only copy that outlives the page. */
-function dropStoredLeftovers(): void {
+function settleLeftovers(): void {
   if (!leftovers) return;
-  const { store, ids } = leftovers;
-  const settled = inWorkspace(leftovers.workspace, () => [...ids].filter((id) => isStored(store, id)));
-  if (settled.length === 0) return;
-  let dropped = true;
-  for (const key of DRAFT_KEYS) {
-    const values = read(store, key, null), left = Object.keys(values).filter((id) => !settled.includes(id));
-    if (left.length === Object.keys(values).length) continue;
-    if (left.length === 0) store.removeItem(draftEntry(key, null));
-    else if (!write(store, key, Object.fromEntries(left.map((id) => [id, values[id]])), null)) dropped = false;
-  }
-  if (dropped) for (const id of settled) ids.delete(id);
-  if (ids.size === 0) leftovers = null;
-}
-
-/** True when storage holds the open workspace's draft as it is now. Saves again what storage refused before. */
-function isStored(store: Store, id: string): boolean {
-  const { text, files, mode, send } = draftIn(store, id);
-  const now: [DraftKey, unknown][] = [
-    [KEY, text || undefined], [ATTACHMENTS_KEY, durable(files)], [SEND_IDS_KEY, send], [CHANNEL_MODES_KEY, mode === "goal" ? mode : undefined],
-  ];
-  return now.every(([key, value]) => JSON.stringify(read(store, key)[id]) === JSON.stringify(value) || keep(store, key, id, value));
+  const { store, taken } = leftovers;
+  inWorkspace(leftovers.workspace, () => {
+    const plain = plainDrafts(store), unsaved = unsavedDrafts.get(store);
+    for (const [id, { raw, text }] of taken) {
+      const now = rawDraft(plain, id);
+      if (now === raw) continue;
+      if (now === "") {
+        // Another tab settled it, so this tab saves only what was typed here since.
+        taken.delete(id);
+        if (getDraft(store, id) === text) unsaved?.delete(keyOf(id));
+        continue;
+      }
+      mergeDraft(store, id, plainDraft(plain.map((values) => values[id])));
+      const draft = draftIn(store, id);
+      taken.set(id, { raw: now, text: draft.text });
+      for (const listener of restoreListeners.get(keyOf(id)) ?? []) listener({ text: draft.text, attachments: draft.files });
+    }
+    const drafts = Array.from(taken.keys(), (id) => ({ id, values: storedValues(draftIn(store, id)) })), refused = new Set<string>();
+    DRAFT_KEYS.forEach((key, at) => {
+      const stored = read(store, key), due = drafts.filter(({ id, values }) => JSON.stringify(stored[id]) !== JSON.stringify(values[at]));
+      for (const { id, values } of due) stored[id] = values[at];
+      if (due.length > 0 && !write(store, key, stored)) for (const { id } of due) refused.add(id);
+    });
+    const settled = drafts.map(({ id }) => id).filter((id) => !refused.has(id));
+    DRAFT_KEYS.forEach((key, at) => {
+      const left = Object.fromEntries(Object.entries(plain[at]!).filter(([id]) => !settled.includes(id))), count = Object.keys(left).length;
+      if (count === Object.keys(plain[at]!).length) return;
+      if (count === 0) store.removeItem(draftEntry(key, null));
+      else if (!write(store, key, left, null)) return;
+      plain[at] = left;
+    });
+    for (const id of settled) {
+      unsaved?.delete(keyOf(id));
+      const raw = rawDraft(plain, id);
+      if (raw === "") taken.delete(id);
+      else taken.set(id, { raw, text: getDraft(store, id) });
+    }
+  });
+  if (taken.size === 0) leftovers = null;
 }
 
 /** A draft's channel mode, the same in every place that shows it: the composer's chip and the bot panel's switch. */

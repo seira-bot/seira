@@ -8,7 +8,7 @@ import { track } from "@/lib/analytics";
 import { CLOUD_INTENT_ASKED, CLOUD_INTENT_GIVEN } from "@/lib/cloud-setup";
 import { dismissCloudIntent, markIntentSent, reopenCloudIntent, setPendingIntent, setupMessage, useCloudIntent } from "@/lib/cloud-intent";
 import { cn } from "@/lib/cn";
-import { restoreComposerDraft } from "@/lib/drafts";
+import { keepDraftWorkspace, restoreComposerDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
 import type { OnboardingStatus } from "@/lib/onboarding";
@@ -34,7 +34,7 @@ export function rememberIntent(record: OnboardingStatus | undefined, ids: string
 export function startCloudSetup(job: string, state: Pick<AppState, "bots" | "selectedId">, dispatch: (action: Action) => void): boolean {
   const bot = state.bots.find((candidate) => candidate.id === state.selectedId && !candidate.hidden) ?? state.bots.find((candidate) => !candidate.hidden);
   if (!bot) return false;
-  const text = setupMessage(job);
+  const text = setupMessage(job), inPlace = keepDraftWorkspace();
   const root = document.documentElement;
   root.dataset.cloudIntentMorph = "";
   const transition = withViewTransition(() => {
@@ -44,7 +44,7 @@ export function startCloudSetup(job: string, state: Pick<AppState, "bots" | "sel
     dispatch({ type: "select", id: bot.id });
     dispatch({
       type: "send", botId: bot.id, text, sendId: randomUuid(), threadId: bot.threadId,
-      onError: () => restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text, attachments: [] }),
+      onError: () => inPlace(() => restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text, attachments: [] })),
     });
   });
   const tidy = () => { delete root.dataset.cloudIntentMorph; };

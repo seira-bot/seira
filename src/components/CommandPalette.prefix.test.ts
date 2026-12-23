@@ -39,7 +39,7 @@ vi.mock("@/state/api", async (importOriginal) => ({ ...(await importOriginal<typ
 vi.mock("@/lib/interface-mode", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/interface-mode")>()), useAdvancedMode: () => true }));
 vi.mock("@/lib/palette-facts", () => ({ usePaletteFacts: () => fullFacts({ settings: fullContext({ advanced: true, desktop: true }) }) }));
 
-import { getDraft } from "@/lib/drafts";
+import { getDraft, openDraftWorkspace } from "@/lib/drafts";
 import { shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
 import { CommandPalette, openCommandPalette } from "./CommandPalette";
 
@@ -115,6 +115,18 @@ describe("prefixes in the palette", () => {
     expect(getDraft(localStorage, "bot:meti:meti-new")).toBe("/weekly-report ");
     expect(fixture.dispatch.mock.calls.some(([one]) => (one as { type: string }).type === "send")).toBe(false);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("put the skill in the workspace it was picked in, also when the new thread comes after a switch", async () => {
+    openDraftWorkspace("workspace-a");
+    type("/");
+    await settle();
+    press("Enter");
+    openDraftWorkspace("workspace-b");
+    (fixture.dispatch.mock.calls[0]![0] as { onCreated: (threadId?: string) => void }).onCreated("meti-late");
+    expect(getDraft(localStorage, "bot:meti:meti-late")).toBe("");
+    openDraftWorkspace("workspace-a");
+    expect(getDraft(localStorage, "bot:meti:meti-late")).toBe("/weekly-report ");
   });
 
   it("show as footer hints, and as chips that set the prefix on a phone", () => {

@@ -264,6 +264,18 @@ describe("drafts saved without a workspace", () => {
     expect(drafts.restoredSendId(ID)).toBeUndefined();
   });
 
+  it("do not lend their send id to the same text in another mode", async () => {
+    const before = await openPage(A);
+    before.setDraft(localStorage, ID, "same");
+    before.setDraftChannelMode(localStorage, ID, "goal");
+    await openPage();
+    localStorage.setItem("seira-drafts", JSON.stringify({ [ID]: "same" }));
+    localStorage.setItem("seira-draft-send-ids", JSON.stringify({ [ID]: { sendId: "chat-send", requestText: "same" } }));
+    const drafts = await openPage(A);
+    expect(messageBox(drafts).holds()).toMatchObject({ text: "same", mode: "goal" });
+    expect(drafts.restoredSendId(ID)).toBeUndefined();
+  });
+
   it("leave a draft and its send id alone when they add nothing", async () => {
     const before = await openPage(A);
     before.recoverFailedComposerSend(send(before, "old text"));
@@ -334,6 +346,46 @@ describe("drafts saved without a workspace", () => {
     full = false;
     first.setDraft(localStorage, ID, "changed since");
     expect(messageBox(await openPage(A)).holds()).toMatchObject({ text: "changed since", files: ["file-1"], mode: "goal" });
+  });
+
+  it("are left to the tab that settled them, except for what this tab typed since", async () => {
+    seed();
+    full = true;
+    const first = await openPage(A), second = await openPage(A);
+    second.setDraft(localStorage, "group:team:main", "typed in the second tab");
+    full = false;
+    first.setDraft(localStorage, ID, "");
+    first.setDraftAttachments(localStorage, ID, []);
+    first.setDraftChannelMode(localStorage, ID, "chat");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(plainKeys()).toEqual([]);
+    const next = await openPage(A);
+    expect(messageBox(next).holds()).toEqual(EMPTY);
+    expect(next.getDraft(localStorage, "group:team:main")).toBe("typed in the second tab");
+  });
+
+  it("are taken again, and shown, when another tab changed them after a refused move", async () => {
+    seed();
+    full = true;
+    const drafts = await openPage(A), box = messageBox(drafts);
+    full = false;
+    localStorage.setItem("seira-drafts", JSON.stringify({ [ID]: "from another tab" }));
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(box.holds().text).toBe("old text\n\nfrom another tab");
+    expect(plainKeys()).toEqual([]);
+    expect((await openPage(A)).getDraft(localStorage, ID)).toBe("old text\n\nfrom another tab");
+  });
+
+  it("are read once per save, not for each draft or key press", async () => {
+    localStorage.setItem("seira-drafts", JSON.stringify(Object.fromEntries(Array.from({ length: 20 }, (_, at) => [`bot:${at}:main`, "old"]))));
+    full = true;
+    const drafts = await openPage(A), getItem = vi.spyOn(localStorage, "getItem");
+    for (let key = 0; key < 5; key += 1) drafts.markDraftEdited(ID);
+    expect(getItem.mock.calls.filter(([key]) => !key.includes("send-ids"))).toEqual([]);
+    getItem.mockClear();
+    drafts.setDraft(localStorage, ID, "typed");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(getItem.mock.calls.length).toBeLessThan(12);
   });
 
   it("stay while what they became is only in memory, also when another draft is saved", async () => {
