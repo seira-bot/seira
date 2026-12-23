@@ -149,6 +149,15 @@ describe("order and capacity", () => {
     expect(server.live.get("review")!.writers).toEqual(["api", "form"]);
   });
 
+  it("tells a task which of those it waited for are writers", async () => {
+    const server = world().boot();
+    server.approved(reader("review", ["look", "api"]), reader("look"), writer("api"));
+    await server.finish("look");
+    await server.finish("api");
+    expect(server.live.get("review")!.prerequisites.map(({ id }) => id)).toEqual(["look", "api"]);
+    expect(server.live.get("review")!.writers).toEqual(["api"]);
+  });
+
   it("holds each group and the whole server to their limits", async () => {
     const server = world({ group: 2, server: 3 }).boot();
     server.approved(reader("a1"), reader("a2"), reader("a3"));

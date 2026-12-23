@@ -388,6 +388,17 @@ describe("a writer", () => {
   });
 });
 
+describe("a task without file access", () => {
+  it("gets an empty folder that is read-only, before the group is frozen", async () => {
+    const open = await workspaces.openEmpty("g", "r");
+    expect(readdirSync(open.cwd)).toEqual([]);
+    expect(lstatSync(open.cwd).mode & 0o222).toBe(0);
+    expect(open.folders).toEqual({ limited: true, grants: [{ path: open.cwd, write: false }] });
+    await workspaces.discard("g", "r");
+    expect(existsSync(open.cwd)).toBe(false);
+  });
+});
+
 describe("a reader", () => {
   beforeEach(async () => { await workspaces.freeze("g", folder); });
   const write = async (task: WriterTask, act: (cwd: string) => void) => {

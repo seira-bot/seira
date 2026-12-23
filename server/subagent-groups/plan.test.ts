@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ProviderRegistry } from "../harness/registry.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
-import { planGroup, subagentEngines, type GroupAuthority, type SubagentEngine } from "./plan.ts";
+import { planGroup, startProblem, subagentEngines, type GroupAuthority, type SubagentEngine } from "./plan.ts";
 
 const engine = (instanceId: string, driverKind: string, models: string[], more: Partial<SubagentEngine> = {}): SubagentEngine => ({
   instanceId, driverKind, displayName: instanceId, enabled: true, snapshot: { state: "available", authenticated: true },
@@ -142,5 +142,15 @@ describe("what a provider can hold a task to", () => {
     expect(reasons(plan(asked, authority, subagentEngines(await registry.describe(), registry)))).toEqual(["access_unsupported", "unavailable"]);
     Object.assign(capabilities, { guestTurns: "confined" });
     expect(plan(asked.slice(0, 1), authority, subagentEngines(await registry.describe(), registry)).ok).toBe(true);
+  });
+});
+
+describe("a task that starts long after its approval", () => {
+  const approved = plan([writer("api", [{ provider: "claude", model: "opus" }], { approvalMode: "auto" })]);
+  const api = approved.ok ? approved.tasks[0]! : undefined;
+
+  it("still starts while nothing changed, and not above the level that its chat has now", () => {
+    expect(startProblem(api!, engines, everything)).toBeNull();
+    expect(startProblem(api!, engines, { ...everything, approvalMode: "ask" })).toEqual({ reason: "level_not_allowed" });
   });
 });

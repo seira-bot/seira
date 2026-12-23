@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import type { ProviderAdapter, ProviderInstance, RuntimeEvent, RuntimeEventListe
 import { ClaudeDriver } from "../drivers/claude.ts";
 import { CodexDriver } from "../drivers/codex.ts";
 import { OpenAICompatDriver } from "../drivers/openai-compat.ts";
+import { withEngineMemory, type EngineMemory } from "../engine-memory.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import type { GroupAuthority, PlannedTask, SubagentEngine } from "./plan.ts";
 import { createTaskRunner, type TaskRunnerOptions } from "./run-task.ts";
@@ -132,7 +133,7 @@ describe("running a task that changes no files", () => {
       answers("Without it.")(turn, say);
     });
     expect(await runnerFor(one.adapter).run(taskRun(task()))).toEqual({ ok: true, text: "Without it." });
-    expect(one.answers).toEqual([["r1", "deny"], ["r2", "deny"]]);
+    expect(one.answers).toEqual([["r1", "deny"], ["r2", "answer"]]);
   });
 
   it("does not hear the turns of other threads", async () => {
@@ -193,10 +194,43 @@ describe("a run that does not work out", () => {
     const result = runnerFor(one.adapter).run(taskRun(task(), { signal: abort.signal }));
     await vi.waitFor(() => expect(one.turns).toHaveLength(1));
     abort.abort();
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(one.calls).toEqual([]);
+    await vi.waitFor(() => expect(one.calls.length).toBeGreaterThan(1), { timeout: 5_000 });
     started();
+    expect(await result).toMatchObject({ ok: false, text: "Stopped." });
+    expect(one.listeners.size).toBe(0);
+  });
+
+  it("drops a turn that waits for memory when the task is aborted", async () => {
+    const one = played(answers("Late."));
+    let waits = false;
+    const memory = {
+      enabled: true, limited: () => false, hasEngine: () => false, turnEnded: () => {}, turnStarted: () => {}, expectFrame: () => {}, stoppedForRoom: () => false, stopFailure: () => null,
+      within: (_threadId: string, run: () => unknown) => run(),
+      admit: (_threadId: string, signal: AbortSignal) => new Promise<boolean>((resolve) => { waits = true; signal.addEventListener("abort", () => resolve(false)); }),
+    } as unknown as EngineMemory;
+    const instance = withEngineMemory({ driverKind: "claudeAgent", adapter: one.adapter } as ProviderInstance, memory);
+    const abort = new AbortController();
+    const result = runnerFor(instance.adapter).run(taskRun(task(), { signal: abort.signal }));
+    await vi.waitFor(() => expect(waits).toBe(true));
+    abort.abort();
     expect(await result).toMatchObject({ ok: false });
+    expect(one.turns).toEqual([]);
+  });
+
+  it("holds the slot while the driver still has the thread, whatever it says about its process", async () => {
+    let interrupts = 0;
+    const one = played(undefined, { interruptTurn: async () => { interrupts += 1; }, hasSession: () => interrupts < 3 });
+    const abort = new AbortController();
+    const result = runnerFor(one.adapter).run(taskRun(task(), { signal: abort.signal }));
+    await vi.waitFor(() => expect(one.turns).toHaveLength(1));
+    abort.abort();
+    expect(await result).toMatchObject({ ok: false });
+    expect(interrupts).toBe(3);
+  });
+
+  it("ends the run when a request could not be refused", async () => {
+    const one = played((_turn, say) => say({ type: "request.opened", requestId: "r1", requestType: "question", tool: "ask_user", summary: "Which one?" }), { respondToRequest: async () => "unavailable" });
+    expect(await runnerFor(one.adapter).run(taskRun(task()))).toEqual({ ok: false, outcome: "denied", text: "It asked for something that could not be refused (ask_user)." });
     expect(one.calls).toEqual(["interrupt"]);
   });
 
@@ -277,7 +311,13 @@ describe("with the real drivers", () => {
     const abort = new AbortController();
     const result = runner.run(taskRun(task({ selection }), { signal: abort.signal }));
     await vi.waitFor(() => expect(readFileSync(log, "utf8")).toContain("decline"), { timeout: 10_000 });
-    const { pid } = dump();
+    const { pid, mcpConfig } = dump();
+    const ask = connect(mcpConfig.mcpServers.ogb.args[1]);
+    disposals.push(() => { ask.destroy(); });
+    let replies = "";
+    ask.on("data", (chunk) => { replies += chunk; });
+    ask.write(`${JSON.stringify({ t: "ask", kind: "question", id: "q", tool: "ask_user", input: { question: "Which one?" } })}\n${JSON.stringify({ t: "ask", kind: "permission", id: "p", tool: "Write", input: { file_path: "notes.md" } })}\n`);
+    await vi.waitFor(() => expect(replies.trim().split("\n").map((line) => JSON.parse(line)).map(({ id, behavior }) => [id, behavior])).toEqual([["q", "answer"], ["p", "deny"]]), { timeout: 5_000 });
     expect(alive(pid)).toBe(true);
     abort.abort();
     expect(await result).toMatchObject({ ok: false, text: "Stopped." });

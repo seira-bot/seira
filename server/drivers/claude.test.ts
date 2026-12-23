@@ -4363,6 +4363,37 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(error.message).toBe("Claude can't use Full access while Seira runs as the administrator account. Choose Ask for approval or Approve for me for this bot, or run Seira as a normal user.");
   });
 
+  it("ends a thread's session: a running turn, the process kept after one, and a turn between two launches", async () => {
+    const dump = join(scratch, "ended.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    await create("hang");
+    expect(await instance.adapter.endSession!("t-end-none")).toBe(true);
+    await instance.adapter.sendTurn({ threadId: "t-end-running", text: "go" });
+    await vi.waitFor(() => expect(existsSync(dump)).toBe(true), { timeout: 10_000 });
+    expect(await instance.adapter.endSession!("t-end-running")).toBe(true);
+    expect(recorder.events.find((e) => e.type === "turn.completed")).toMatchObject({ threadId: "t-end-running", ok: false, stopReason: "interrupted" });
+    expect(instance.adapter.hasSession("t-end-running")).toBe(false);
+    expect(() => process.kill(dumpedPid(dump), 0)).toThrow();
+
+    process.env.FAKE_CLAUDE_MODE = "happy";
+    await instance.adapter.sendTurn({ threadId: "t-end-kept", text: "go" });
+    await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-end-kept");
+    expect(() => process.kill(dumpedPid(dump), 0)).not.toThrow();
+    expect(await instance.adapter.endSession!("t-end-kept")).toBe(true);
+    expect(() => process.kill(dumpedPid(dump), 0)).toThrow();
+
+    process.env.FAKE_CLAUDE_TRANSIENTS = "9";
+    process.env.FAKE_CLAUDE_STATE = join(scratch, "ended-launches");
+    process.env.FAKE_CLAUDE_RETRY_SCALE = "0.5";
+    await instance.adapter.sendTurn({ threadId: "t-end-retry", text: "go" });
+    await recorder.until((e) => e.type === "turn.retrying");
+    await vi.waitFor(async () => expect(await instance.adapter.endSession!("t-end-retry")).toBe(true));
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-end-retry")).toMatchObject({ ok: false });
+    const launches = readFileSync(process.env.FAKE_CLAUDE_STATE, "utf8");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(readFileSync(process.env.FAKE_CLAUDE_STATE, "utf8")).toBe(launches);
+  }, 30_000);
+
   it("auto-retries transient exits, then completes with exactly one final message", async () => {
     process.env.FAKE_CLAUDE_TRANSIENTS = "2";
     process.env.FAKE_CLAUDE_STATE = join(scratch, "launches");

@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import type { ProviderAdapter, ProviderInstance, RuntimeEvent } from "../contracts.ts";
+import type { ProviderAdapter, ProviderInstance, RuntimeEvent, SendTurnInput } from "../contracts.ts";
 import { startProblem, type GroupAuthority, type StartProblem, type SubagentEngine } from "./plan.ts";
 import type { GroupRunner, TaskRun, TaskRunResult } from "./scheduler.ts";
 import { WorkspaceRefusal, type GroupWorkspaces, type OpenWorkspace } from "./workspaces.ts";
 
 const END_RETRY_MS = { first: 500, most: 30_000 };
+const INTERRUPT_AGAIN_MS = 500;
 
 export interface TaskRunnerOptions {
   registry: { get(instanceId: string): ProviderInstance | null };
@@ -40,6 +41,8 @@ const SYSTEM = [
   "Your last message is the whole result: put everything in it that the task asks for, and say what you could not find out or check.",
 ].join("\n");
 
+const REFUSAL = "Nobody can answer or allow this in this task. Go on without it, and say in your result what is missing because of it.";
+
 const refused = (text: string): TaskRunResult => ({ ok: false, outcome: "refused", text });
 
 function promptFor({ task, prerequisites }: TaskRun): string {
@@ -50,7 +53,7 @@ function promptFor({ task, prerequisites }: TaskRun): string {
 
 /** Follows one thread's turn to its end. Security invariant: every request is refused. The person approved the task, not
  * what its model asks for on the way, and a saved "always allow" is for the person's own chats. */
-function follow(adapter: ProviderAdapter, threadId: string, log: (line: string) => void): { ended: Promise<TaskRunResult>; close(): void } {
+function follow(adapter: ProviderAdapter, threadId: string): { ended: Promise<TaskRunResult>; close(): void } {
   let answer = "", failure: Extract<RuntimeEvent, { type: "runtime.error" }> | undefined;
   let close = () => {};
   const ended = new Promise<TaskRunResult>((resolve) => {
@@ -59,8 +62,10 @@ function follow(adapter: ProviderAdapter, threadId: string, log: (line: string) 
       if (event.type === "item.completed" && event.itemType === "assistant_text" && !event.synthetic && event.text.trim()) answer = event.text;
       else if (event.type === "runtime.error") failure = event;
       else if (event.type === "request.opened" && event.requestId) {
-        adapter.respondToRequest(threadId, event.requestId, { behavior: "deny", message: "Not allowed in this task. Go on without it." })
-          .catch((error: unknown) => log(`a request in ${threadId} was not answered: ${String(error)}`));
+        const behavior = event.requestType === "question" ? "answer" : "deny";
+        // The engine waits for the answer, some without a limit: a request that nobody could refuse ends the run.
+        void adapter.respondToRequest(threadId, event.requestId, { behavior, message: REFUSAL }).catch(() => "unavailable")
+          .then((outcome) => { if (outcome === "unavailable") resolve({ ok: false, outcome: "denied", text: `It asked for something that could not be refused (${event.tool}).` }); });
       } else if (event.type === "turn.completed") {
         if (event.ok && answer) resolve({ ok: true, text: answer });
         else resolve({ ok: false, outcome: failure?.stalled ? "stalled" : "provider_error", text: failure?.message ?? (event.ok ? "It ended without an answer." : `It stopped early (${event.stopReason ?? "no reason given"}).`) });
@@ -68,6 +73,21 @@ function follow(adapter: ProviderAdapter, threadId: string, log: (line: string) 
     });
   });
   return { ended, close };
+}
+
+/** Sends the turn. An abort meanwhile is passed on until the driver gives up: it may be waiting for memory, or for a retry,
+ * and would send the turn long after. Not raced with the abort, since a process that starts here has no name yet. */
+async function send(adapter: ProviderAdapter, input: SendTurnInput, signal: AbortSignal): Promise<void> {
+  let again: ReturnType<typeof setInterval> | undefined;
+  const interrupt = () => void adapter.interruptTurn(input.threadId).catch(() => {});
+  const stop = () => { interrupt(); again = setInterval(interrupt, INTERRUPT_AGAIN_MS); };
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    await adapter.sendTurn(input);
+  } finally {
+    signal.removeEventListener("abort", stop);
+    clearInterval(again);
+  }
 }
 
 /** Resolves only once no process of the thread is left: until then the task has to hold its slot. */
@@ -105,15 +125,15 @@ export function createTaskRunner({ registry, current, folder, workspaces, log = 
     if (signal.aborted) return stopped;
 
     const threadId = `${randomUUID()}-${task.id}`;
-    const following = follow(adapter, threadId, log);
+    const following = follow(adapter, threadId);
     const aborted = new Promise<TaskRunResult>((resolve) => signal.addEventListener("abort", () => resolve(stopped), { once: true }));
     const { model, effort, variant } = task.selection;
     try {
-      // Not raced with the abort: until this settles, the engine can still start a process that nothing could name yet.
-      await adapter.sendTurn({
+      await send(adapter, {
         threadId, botId: chat.botId, text: promptFor(run), system: SYSTEM, model, ...(effort ? { effort } : {}), ...(variant ? { variant } : {}),
         approvalMode: "ask", guestConfined: true, sessionReset: true, cwd, folders,
-      });
+      }, signal);
+      if (signal.aborted) return stopped;
       return await Promise.race([following.ended, aborted]);
     } catch (error) {
       return { ok: false, outcome: "provider_error", text: error instanceof Error ? error.message : String(error) };
