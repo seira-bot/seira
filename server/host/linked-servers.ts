@@ -325,6 +325,12 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     for (const rootId of openRoots().get(key) ?? []) deps.coordinator().cancelUnder(rootId, reason);
   }
 
+  /** Keeps an ended link on record while work its peer started here is still open. */
+  function noteEnded(key: string, cap: ApprovalCap): void {
+    const others = (file.ended ?? []).filter((one) => one.key !== key);
+    file.ended = openRoots().has(key) ? [...others, { key, cap, at: now() }].slice(-ENDED_MAX) : others;
+  }
+
   /** Work of an ended link that is still open is stopped again. An ended link with no open work is forgotten. */
   function settleEnded(): void {
     if (endedLinks().length === 0) return;
@@ -343,7 +349,11 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     const entry = instances.get(id);
     if (!entry?.link.on()) return;
     void entry.dialer?.stop();
-    try { stopWork(entry.link, entry.key, ENDED_THERE); } catch (error) { log(`linked servers: work of an ended link did not stop (${error instanceof Error ? error.message : String(error)})`); }
+    try { stopWork(entry.link, entry.key, ENDED_THERE); } catch (error) {
+      log(`linked servers: work of an ended link did not stop yet (${error instanceof Error ? error.message : String(error)})`);
+      noteEnded(entry.key, entry.cap());
+      try { save(); } catch { /* the next write has it */ }
+    }
     entry.link.turnOff(true);
     entry.route?.close();
     log("linked servers: the other server ended a link");
@@ -673,8 +683,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       const told = entry?.dialer && record.role === "joiner" ? entry.dialer.stop({ bye: true }) : Promise.resolve(true);
       entry?.link.turnOff(true);
       file.links = file.links.filter((one) => one.id !== id);
-      const ended = (file.ended ?? []).filter((one) => one.key !== key);
-      file.ended = openRoots().has(key) ? [...ended, { key, cap: record.cap, at: now() }].slice(-ENDED_MAX) : ended;
+      noteEnded(key, record.cap);
       save();
       instances.delete(id);
       if (record.relayed) relay.removed({ kind: "link", id });

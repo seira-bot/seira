@@ -601,12 +601,19 @@ describe("a guest link", () => {
       const path = join(near.dir, "bot-link.json"), kept = JSON.parse(readFileSync(path, "utf8")) as { taken?: object };
       delete kept.taken;
       writeFileSync(path, JSON.stringify(kept));
-      const again = server("near", [scout], { key: KEY_1, exposed: [], unsentMs: DAY_MS }, near.dir);
-      again.knobs.skewMs = 2 * DAY_MS;
+      const restarted = (skewMs: number) => {
+        const next = server("near", [scout], { key: KEY_1, exposed: [], unsentMs: DAY_MS }, near.dir);
+        next.knobs.skewMs = skewMs;
+        next.link.tidy();
+        return next;
+      };
+      const updated = restarted(2 * DAY_MS);
+      expect((JSON.parse(readFileSync(path, "utf8")) as { taken?: object }).taken).toEqual({});
+      updated.stop();
+      const again = restarted(2 * DAY_MS + 60_000);
       again.link.setOnline(peer, true);
       again.link.sessionStarted(peer);
       await until(() => again.frames(peer).some((frame) => frame.t === "handoff"), "the hand-off sent again");
-      expect((JSON.parse(readFileSync(path, "utf8")) as { taken?: object }).taken).toEqual({});
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(again.results).toEqual([]);
       again.knobs.skewMs = 3 * DAY_MS + 1_000;

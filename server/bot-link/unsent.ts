@@ -15,17 +15,16 @@ export interface UnsentDeps {
 }
 
 export function createUnsent({ limitMs, now, state, save, open, ended }: UnsentDeps) {
-  /** When this side began to note what the peer took. A hand-off from before then may be with the peer already. */
-  let since = 0, begun = false;
+  let begun = false;
   const notes = (): Record<string, number> => {
     const kept = state();
     if (!kept) return {};
-    if (!kept.taken) { kept.taken = {}; since = now(); begun = true; }
+    if (!kept.taken) { kept.taken = {}; kept.takenSince = now(); begun = true; }
     return kept.taken;
   };
   return {
     /** Whether a hand-off waited too long for the peer to take it. One the peer took is bound by the peer's own clocks. */
-    overdue: (id: string, createdAt: number): boolean => limitMs !== undefined && notes()[id] === undefined && now() - Math.max(createdAt, since) >= limitMs,
+    overdue: (id: string, createdAt: number): boolean => limitMs !== undefined && notes()[id] === undefined && now() - Math.max(createdAt, state()?.takenSince ?? 0) >= limitMs,
     /** The peer acknowledged this frame. */
     took(frame: Frame): void {
       if (limitMs === undefined || frame.t !== "handoff" || !state() || !open(frame.id) || notes()[frame.id] !== undefined) return;
