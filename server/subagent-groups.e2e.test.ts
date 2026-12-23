@@ -93,8 +93,11 @@ it("on a server of one person's own, what any of their devices takes back is tak
   expect(allowed(LOCAL_APPROVER)).toEqual([]);
 }, 60_000);
 
-it("with two admins, each device has its own choice, and everyone chooses again when a server stops being one person's own", async () => {
+it("with two admins, each device has its own choice, and everyone chooses again when the one admin is replaced or a second one comes", async () => {
   await signIn(["ada@acme.test"]);
+  await choice(undefined, CLAUDE);
+  await signIn(["bo@acme.test"]);
+  expect(await choice(), "another person is the one admin now").toEqual([]);
   await choice(undefined, CLAUDE);
   await signIn(["ada@acme.test", "bo@acme.test"]);
   expect(await choice()).toEqual([]);

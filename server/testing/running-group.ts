@@ -28,8 +28,8 @@ export function runningGroups(dataDir: () => string) {
     const seen = running(chat, approvedBy);
     for (let wait = 0; wait < 40 && outcome(seen) === "running"; wait += 1) await new Promise((next) => setTimeout(next, 250));
   }
-  /** Waits until the server stops a group that `make` starts. One that it looked at first and refused says nothing, so the
-   * next takes its place. */
+  /** Waits until the server stops a group that `make` starts. `make` also has to make the server look at it, because an
+   * idle server looks once an hour. One that it looked at first and refused says nothing, so the next takes its place. */
   async function stops(make: () => string, timeout = 40_000): Promise<void> {
     let id = make();
     for (const end = Date.now() + timeout; outcome(id) !== "stopped"; await new Promise((next) => setTimeout(next, 100))) {

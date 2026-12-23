@@ -22,6 +22,8 @@ const { running, outcome, stops, firstLook } = runningGroups(() => join(team.hom
 
 const home = (name: string) => join(team.home, name);
 const group = (approver: string, threadId = shared) => running({ botId, threadId }, approver);
+/** Makes the server look at the running groups, and changes nothing. */
+const look = (id: string): string => { void team.as(tom, "PUT", "/api/subagent-groups/models", { models: [{ instanceId: "claude" }] }).catch(() => {}); return id; };
 const stop = (token: string) => team.as(token, "POST", `/api/bots/${botId}/interrupt`, { threadId: shared });
 const send = (token: string, text: string) => team.as(token, "POST", `/api/bots/${botId}/messages`, { text, threadId: shared, sendId: randomUUID() });
 const rows = async () => (await team.as(ada, "GET", `/api/threads/${shared}/messages?limit=200`)).body.messages as Array<{ kind: string; role: string; tool?: unknown; requestCancelled?: boolean }>;
@@ -153,7 +155,7 @@ it("a model that Priya takes back ends her group, and only her own action does",
 
 it("a task that changes files ends in a chat of a Team Cloud, and one that reads does not", async () => {
   const reads = running({ botId, threadId: shared }, ADA);
-  await stops(() => running({ botId, threadId: shared }, ADA, { job: "write", access: "write", writes: ["a/"] }), hostTimeout(20_000));
+  await stops(() => look(running({ botId, threadId: shared }, ADA, { job: "write", access: "write", writes: ["a/"] })), hostTimeout(20_000));
   expect(outcome(reads)).not.toBe("stopped");
 }, hostTimeout(60_000));
 
@@ -169,10 +171,11 @@ it("the cancel of a routine run that is over ends no group", async () => {
 }, hostTimeout(90_000));
 
 it("the groups of someone whose access to the bot is lowered to viewing end", async () => {
-  const adas = group(ADA);
+  const his = group(TOM), adas = group(ADA);
   const share = async (access: object) => { const saved = await team.as(ada, "PUT", `/api/bots/${botId}/access`, access); expect(saved.status, JSON.stringify(saved.body)).toBe(200); };
   await share({ everyone: "view", people: { "priya@acme.test": "chat" } });
-  await stops(() => group(TOM), hostTimeout(20_000));
+  await expect.poll(() => outcome(his), { timeout: hostTimeout(20_000), interval: 100 }).not.toBe("running");
+  await stops(() => look(group(TOM)), hostTimeout(20_000));
   expect(outcome(adas)).not.toBe("stopped");
   await share({ everyone: "chat", people: {} });
 }, hostTimeout(60_000));
@@ -183,12 +186,12 @@ it("the roster check asks about an approver who has no session, and ends the gro
   team.unlist("uma@acme.test");
   // The check asks about her only while her group runs, and a new session makes the server check soon.
   const pairs: Array<ReturnType<typeof team.pair>> = [];
-  await stops(() => { const hers = group(keyOf("uma")); pairs.push(team.pair({ email: `max${pairs.length}@acme.test`, role: "member" })); return hers; }, hostTimeout(40_000));
+  await stops(() => { const hers = group(keyOf("uma")); pairs.push(team.pair({ email: `max${pairs.length}@acme.test`, role: "member" })); return look(hers); }, hostTimeout(40_000));
   for (const { token } of await Promise.all(pairs)) expect(token).toBeTruthy();
 }, hostTimeout(90_000));
 
 it("the roster check ends the groups of someone whom the Admin no longer lists", async () => {
-  const ends = stops(() => group(PRIYA), hostTimeout(40_000)), adas = group(ADA);
+  const ends = stops(() => look(group(PRIYA)), hostTimeout(40_000)), adas = group(ADA);
   team.unlist("priya@acme.test");
   // A new session makes the server check soon.
   expect((await team.pair({ email: "sam@acme.test", role: "member" })).token).toBeTruthy();

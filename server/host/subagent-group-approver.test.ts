@@ -4,7 +4,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import { personKey } from "../person-key.ts";
 import type { PublicSession } from "../sessions.ts";
-import { createGroupApprover, createGroupChatOwner, createGroupPeople, createGroupPerson, createGroupStanding, createOnlyGroups, type GroupApproverDeps, type GroupPeopleDeps, type GroupPersonDeps, type GroupStandingDeps } from "./subagent-group-approver.ts";
+import { createGroupApprover, createGroupChatOwner, createGroupPeople, createGroupPerson, createGroupStanding, createOnlyGroups, groupKeysOf, type GroupApproverDeps, type GroupPeopleDeps, type GroupPersonDeps, type GroupStandingDeps } from "./subagent-group-approver.ts";
 
 const group = { id: "g", chat: { botId: "b", threadId: "t" } };
 const session = (id: string, more: { admin?: true; token?: true } = {}) => ({
@@ -42,6 +42,12 @@ it("is one person on every full-access device of a server of their own, and only
   expect([session("tablet"), signedIn("bo@acme.test")].map((auth) => key(auth))).toEqual(["tablet", "bo@acme.test"]);
   expect([session("phone", { admin: true }), signedIn("ada@acme.test"), HERE].map((auth) => key(auth, { ownServer: () => null }))).toEqual(["phone", "ada@acme.test", "owner"]);
   expect(key(session("phone", { admin: true }), { live: () => false }), "a session that ended").toBeNull();
+});
+
+it("has keys that stand for someone else once the server gets other people, or another admin", () => {
+  const all = [null, { admin: null }, { admin: "ada@acme.test" }, { admin: "bo@acme.test" }].map(groupKeysOf);
+  expect(new Set(all).size).toBe(4);
+  expect(all.join()).not.toContain("@");
 });
 
 it("is never a script's token or a local service", () => {
