@@ -45,7 +45,8 @@ function fixture() {
   file(join(codex, "sessions", "2026", "12", "01", `rollout-2026-12-01T10-00-00-${S2}.jsonl`), 500);
   file(join(pi, "sessions", "one.jsonl"), 60);
   file(join(root, "elsewhere.jsonl"), 70);
-  file(join(updater, "pending", "Seira-setup.exe"), 600);
+  file(join(updater, "pending", "Seira-setup.exe"), 500);
+  file(join(`${updater}.removing`, "x", "installer.exe"), 100);
   return { data, folders: { claude: [claude], codex: [codex], pi: [pi] }, updater, piFile: join(pi, "sessions", "one.jsonl"), strayFile: join(root, "elsewhere.jsonl") };
 }
 

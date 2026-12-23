@@ -81,8 +81,12 @@ describe("My Cloud takes a file", () => {
     let status = 0;
     const arriving = moveFilesRoute(deps(), { path: "/api/cloud-send/files", method: "POST", url, auth: {} as never, req: body as never,
       res: { setHeader() {} } as never, json: ((_res: unknown, code: number) => { status = code; }) as never, readBody: (async () => null) as never });
+    const placing = `${partial}.placing`;
+    writeFileSync(placing, "x");
+    utimesSync(placing, old, old);
     await tidyPartials(data);
     expect(existsSync(partial)).toBe(true);
+    expect(existsSync(placing)).toBe(true);
     body.push(" second half");
     body.push(null);
     await arriving;
@@ -93,6 +97,7 @@ describe("My Cloud takes a file", () => {
     utimesSync(partial, old, old);
     await tidyPartials(data);
     expect(existsSync(partial)).toBe(false);
+    expect(existsSync(placing)).toBe(false);
   });
 
   const file = (path: string, text: string, mode = "new", extra: Record<string, string> = {}) => ({ path, size: Buffer.byteLength(text), sha256: sha(text), mode, ...extra });

@@ -61,11 +61,28 @@ test("a link put in the folder's place after the click is removed as a link", { 
   assert.equal(fs.readFileSync(path.join(theirs, "photo"), "utf8"), "mine");
 });
 
-test("what cannot be deleted goes back and counts as left", async (t) => {
-  const { dir } = folder(t), { rm } = fsp;
-  t.mock.method(fsp, "rm", async (target, options) => { if (!fs.existsSync(target)) return; await rm(path.join(target, "installer.exe"), options); throw new Error("EBUSY"); });
-  assert.deepEqual(await freeUpdateDownloads({ dir, version: "1.0.0" }), { freedBytes: 100, leftBytes: 50 });
-  assert.deepEqual(fs.readdirSync(dir), ["pending"]);
+test("what cannot be deleted counts as left, does not keep the next download, and goes on a later click", async (t) => {
+  const { dir } = folder(t), aside = `${dir}.removing`, version = "1.0.0", { rm } = fsp;
+  const stuck = t.mock.method(fsp, "rm", async (target, options) => {
+    for (const name of fs.existsSync(target) ? fs.readdirSync(target) : []) await rm(path.join(target, name, "installer.exe"), options);
+    throw new Error("EBUSY");
+  });
+  assert.deepEqual(await freeUpdateDownloads({ dir, version }), { freedBytes: 100, leftBytes: 50 });
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "installer.exe"), Buffer.alloc(30));
+  assert.deepEqual(await freeUpdateDownloads({ dir, version }), { freedBytes: 30, leftBytes: 50 });
+  assert.equal(fs.existsSync(dir), false);
+  stuck.mock.restore();
+  assert.deepEqual(await freeUpdateDownloads({ dir, version }), { freedBytes: 50, leftBytes: 0 });
+  assert.equal(fs.existsSync(aside), false);
+});
+
+test("a folder that cannot move stays whole", async (t) => {
+  const { root, dir } = folder(t);
+  t.mock.method(fsp, "rename", async () => { throw new Error("EPERM"); });
+  await assert.rejects(freeUpdateDownloads({ dir, version: "1.0.0" }), /EPERM/);
+  assert.deepEqual(fs.readdirSync(root), ["seira-updater"]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["installer.exe", "pending"]);
 });
 
 test("takes a record that the updater cannot read either, with its download", async (t) => {

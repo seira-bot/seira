@@ -1,5 +1,6 @@
 // "Free up" on the old update downloads. Security: only the updater's own cache folder goes, and the page names no path.
-// It moves aside in one step before the delete, so a link put in its place meanwhile moves or is removed as a link.
+// It moves aside in one step before the delete, so a link put in its place after the click is removed as a link.
+import { randomUUID } from "node:crypto";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +25,7 @@ async function bytesUnder(target) {
 }
 
 /** A download that an earlier run of the app finished and nobody installed. A record that names no version counts as one;
- * the updater throws a broken one away itself, with the download. */
+ * after a restart the updater throws a broken one away itself, with the download. */
 async function waitsFromEarlier(dir, version) {
   let text;
   try { text = await fsp.readFile(path.join(dir, "pending", "update-info.json"), "utf8"); } catch (error) { return error?.code !== "ENOENT"; }
@@ -34,21 +35,21 @@ async function waitsFromEarlier(dir, version) {
   return !found || isNewerVersion(found.replace(/\.$/, ""), version);
 }
 
-/** Deletes the folder, which the updater makes again when it needs it, and says how much that freed, or `{ waiting: true }` when an update in it still waits. The caller
- * makes sure that no download or install runs meanwhile (updater-coordinator.mjs `whileIdle`). */
+/** Deletes the folder, which the updater makes again when it needs it, and says how much that freed, or `{ waiting: true }`
+ * when an update in it still waits. The caller makes sure that no download or install runs meanwhile
+ * (updater-coordinator.mjs `whileIdle`). What an earlier delete left behind goes too; server/storage-report.ts counts it. */
 export async function freeUpdateDownloads({ dir = updateDownloadsDir(), version }) {
-  const stats = await fsp.lstat(dir).catch(() => null);
-  if (!stats?.isDirectory()) return { freedBytes: 0, leftBytes: 0 };
-  if (await waitsFromEarlier(dir, version)) return { waiting: true };
-  const before = await bytesUnder(dir);
-  const aside = `${dir}.removing`;
-  await fsp.rm(aside, { recursive: true, force: true });
-  await fsp.rename(dir, aside);
-  let leftBytes = 0;
-  try { await fsp.rm(aside, { recursive: true, force: true }); } catch {
-    // Back to where its size is shown and the next click finds it.
-    leftBytes = await bytesUnder(aside);
-    await fsp.rename(aside, dir).catch(() => {});
+  const aside = `${dir}.removing`, isFolder = async (target) => (await fsp.lstat(target).catch(() => null))?.isDirectory() === true;
+  const present = await isFolder(dir);
+  if (present && await waitsFromEarlier(dir, version)) return { waiting: true };
+  const before = await bytesUnder(aside) + (present ? await bytesUnder(dir) : 0);
+  const clear = () => fsp.rm(aside, { recursive: true, force: true }).catch(() => {});
+  await clear();
+  if (present) {
+    // A leftover that will not go must not keep the rest, so each folder gets its own name in there.
+    await fsp.mkdir(aside, { mode: 0o700 }).catch(async (error) => { if (!await isFolder(aside)) throw error; });
+    try { await fsp.rename(dir, path.join(aside, randomUUID())); } finally { await clear(); }
   }
+  const leftBytes = await bytesUnder(aside);
   return { freedBytes: Math.max(0, before - leftBytes), leftBytes };
 }

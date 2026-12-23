@@ -162,7 +162,8 @@ export async function measureStorage(deps: StorageReportDeps, bots: readonly Sto
   measured.sort((a, b) => b.totalBytes - a.totalBytes || a.name.localeCompare(b.name));
   return {
     bots: measured,
-    updaterBytes: deps.updaterDir ? await bytesUnder(deps.updaterDir) : 0,
+    // `.removing` holds what a delete that broke off left (electron/update-downloads.mjs).
+    updaterBytes: deps.updaterDir ? await bytesUnder(deps.updaterDir) + await bytesUnder(`${deps.updaterDir}.removing`) : 0,
     tmpBytes: await bytesUnder(join(data, "tmp")),
     measuredAt: now,
   };
