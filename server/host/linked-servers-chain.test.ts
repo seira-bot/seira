@@ -353,6 +353,9 @@ describe("when a link ends", () => {
     await until(() => head.linked.list().find((one) => one.id === ids.head)?.state === "ended", "the link ends");
     await until(() => head.logs.some((line) => line.includes("did not stop yet")), "the failure is on record");
     expect(head.coordinator!.node(kept.id)?.status).toBe("running");
+    head.restart();
+    expect(head.logs.filter((line) => line.includes("did not stop yet")).length).toBeGreaterThan(1);
+    expect(head.coordinator!.node(kept.id)?.status).not.toBe("cancelled");
     head.knobs.cancelFails = false;
     head.restart();
     await until(() => head.coordinator!.node(kept.id)?.status === "cancelled", "the keeper stops");

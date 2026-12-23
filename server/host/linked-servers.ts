@@ -331,17 +331,21 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     file.ended = openRoots().has(key) ? [...others, { key, cap, at: now() }].slice(-ENDED_MAX) : others;
   }
 
+  const notStopped = (error: unknown) => { log(`linked servers: work of an ended link did not stop yet (${error instanceof Error ? error.message : String(error)})`); };
+
   /** Work of an ended link that is still open is stopped again. An ended link with no open work is forgotten. */
   function settleEnded(): void {
     if (endedLinks().length === 0) return;
     const roots = openRoots();
     a2a.settle(roots);
     if (!file.ended?.length) return;
-    for (const one of file.ended) for (const rootId of roots.get(one.key) ?? []) deps.coordinator().cancelUnder(rootId, REMOVED);
+    for (const one of file.ended) for (const rootId of roots.get(one.key) ?? []) {
+      try { deps.coordinator().cancelUnder(rootId, REMOVED); } catch (error) { notStopped(error); }
+    }
     const kept = file.ended.filter((one) => roots.has(one.key));
     if (kept.length === file.ended.length) return;
     file.ended = kept;
-    save();
+    try { save(); } catch { /* the next write has it */ }
   }
 
   /** The other server answered the joiner's exchange with "not linked": the link is over on both sides. */
@@ -350,7 +354,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     if (!entry?.link.on()) return;
     void entry.dialer?.stop();
     try { stopWork(entry.link, entry.key, ENDED_THERE); } catch (error) {
-      log(`linked servers: work of an ended link did not stop yet (${error instanceof Error ? error.message : String(error)})`);
+      notStopped(error);
       noteEnded(entry.key, entry.cap());
       try { save(); } catch { /* the next write has it */ }
     }
