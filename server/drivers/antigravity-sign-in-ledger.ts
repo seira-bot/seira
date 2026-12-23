@@ -15,6 +15,9 @@ const unacceptedTokens = new Map<string, Set<string>>();
  * signed in. No runtime's exit accepts one. The next sign-in removes it, since an account that reads signed out is offered
  * no sign-out. In memory only: a restart accepts no token but the stored state's own. */
 const unprovenTokens = new Map<string, Set<string>>();
+/** Security: accounts with a runtime that was refused since a token was last accepted. Until a sign-in, or a runtime that
+ * started on the accepted token, has a token accepted again, no refresh counts by its Google sign-in alone. */
+const refusedSince = new Set<string>();
 /** Accounts the owner signed out since their last accepted sign-in. A token a runtime rewrites after that sign-out is a
  * leftover, not a new credential: a new sign-in may remove it. A token for an account that is not in this set stays set
  * aside. */
@@ -126,6 +129,7 @@ function loadSignInState(tokenPath: string): void {
   const cutShort = state?.run != null && !state.run.clean;
   if (cutShort) uncertainAccounts.add(tokenPath);
   if (state?.signedOut) signedOutAccounts.add(tokenPath);
+  if (state?.refusedSince) refusedSince.add(tokenPath);
   const interrupted = state === null ? { before: null } : state.pending;
   acceptedTokens.set(tokenPath, cutShort ? null : state?.accepted ?? null);
   const token = tokenSnapshot(tokenPath);
@@ -156,6 +160,7 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
     accepted: acceptedTokens.get(tokenPath) ?? null,
     ...(grant ? { grant } : {}),
     ...(signedOutAccounts.has(tokenPath) ? { signedOut: true as const } : {}),
+    ...(refusedSince.has(tokenPath) ? { refusedSince: true as const } : {}),
     refused: [...(refusedTokens.get(tokenPath) ?? [])],
     unaccepted: [...(unacceptedTokens.get(tokenPath) ?? [])],
     pending: held ? { before: held.before } : null,
@@ -171,6 +176,7 @@ function persistSignInState(tokenPath: string, clean = false): boolean {
 export function dropAntigravitySignInMemory(): void {
   for (const memory of [refusedTokens, unacceptedTokens, unprovenTokens, acceptedTokens, acceptedGrants, tokenWatchers, modelLookups, signInsUnderWay, confirmedSignIns, signInGenerations, signInRuntimes]) memory.clear();
   signedOutAccounts.clear();
+  refusedSince.clear();
   loadedStates.clear();
   accountsWithState.clear();
   uncertainAccounts.clear();
@@ -183,8 +189,9 @@ export function dropAntigravitySignInMemory(): void {
 
 /** Runtime processes of an account that started on its accepted token, by token path: each holds that token's stamp. A
  * watcher vouches for a token its runtime rewrites only once `vouching` is set. A refused watcher stays until its runtime
- * exits, so a token it may still write is set aside then. */
-type TokenWatcher = { stamp: string; vouching: boolean; refused: boolean };
+ * exits, so a token it may still write is set aside then. `ownOnly` marks one that started on a refresh not accepted
+ * yet: it vouches only for that Google sign-in, until a token is accepted. */
+type TokenWatcher = { stamp: string; vouching: boolean; refused: boolean; ownOnly: boolean };
 const tokenWatchers = new Map<string, Set<TokenWatcher>>();
 
 /** What a caller does with its runtime's watcher: `vouch` once the runtime has shown the account is signed in, `refuse`
@@ -203,9 +210,12 @@ export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promis
   if (accountHeld(tokenPath)) return none;
   const stamp = acceptedTokens.get(tokenPath) ?? null;
   const started = stamp === null ? null : tokenSnapshot(tokenPath);
-  if (stamp === null || started?.stamp !== stamp) return none;
-  acceptedGrants.set(tokenPath, { stamp, grant: started.grant });
-  const watcher: TokenWatcher = { stamp, vouching, refused: false };
+  if (stamp === null) return none;
+  if (started?.stamp === stamp) acceptedGrants.set(tokenPath, { stamp, grant: started.grant });
+  // Security: a runtime that vouches for nothing yet is watched over any token file, so a refusal of it always counts.
+  else if (vouching && !(started && refreshOfAccepted(tokenPath, started))) return none;
+  const watcher: TokenWatcher = { stamp, vouching, refused: false, ownOnly: started?.stamp !== stamp };
+  const generation = signInGenerations.get(tokenPath) ?? 0;
   const watchers = tokenWatchers.get(tokenPath) ?? new Set<TokenWatcher>();
   watchers.add(watcher);
   tokenWatchers.set(tokenPath, watchers);
@@ -220,7 +230,13 @@ export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promis
   });
   return {
     vouch: () => { if (!watcher.refused) watcher.vouching = true; },
-    refuse: () => { watcher.refused = true; watcher.vouching = false; },
+    refuse: () => {
+      watcher.refused = true;
+      watcher.vouching = false;
+      if (generation !== (signInGenerations.get(tokenPath) ?? 0)) return;
+      refusedSince.add(tokenPath);
+      persistSignInState(tokenPath);
+    },
   };
 }
 
@@ -247,6 +263,17 @@ function ownToken(tokenPath: string, token: TokenSnapshot): boolean {
   const own = acceptedGrants.get(tokenPath);
   return token.stamp === accepted || Boolean(own && own.stamp === accepted && own.grant !== null && own.grant === token.grant);
 }
+
+/** Security: the token is the accepted Google sign-in with a new access token, whichever runtime of the account stored it.
+ * It gives no access the accepted token did not give. Never for an account with nothing accepted, one in an uncertain
+ * state, one with a sign-in under way, or one refused since. */
+function refreshOfAccepted(tokenPath: string, token: TokenSnapshot): boolean {
+  if ((acceptedTokens.get(tokenPath) ?? null) === null || refusedSince.has(tokenPath) || uncertainAccounts.has(tokenPath) || signInsUnderWay.has(tokenPath)) return false;
+  return token.usable && !setAsideStamp(tokenPath, token.stamp) && ownToken(tokenPath, token);
+}
+
+const setAsideStamp = (tokenPath: string, stamp: string): boolean =>
+  [refusedTokens, unacceptedTokens, unprovenTokens].some((stamps) => stamps.get(tokenPath)?.has(stamp));
 
 /** Model lookups whose runtime has not exited yet, by token path. A lookup may write the token file, and nothing tells
  * its token from the one of a sign-in under way, so the two never run together. */
@@ -281,14 +308,17 @@ export function stopAntigravityLookups(tokenPath: string): void {
 function acceptRefreshedToken(tokenPath: string): void {
   const accepted = acceptedTokens.get(tokenPath) ?? null;
   const watchers = [...tokenWatchers.get(tokenPath) ?? []];
-  if (accepted === null || accountHeld(tokenPath) || uncertainAccounts.has(tokenPath) || signInsUnderWay.has(tokenPath) || watchers.some((watcher) => !watcher.vouching) || !watchers.some((watcher) => watcher.stamp === accepted)) return;
+  if (accepted === null || accountHeld(tokenPath) || uncertainAccounts.has(tokenPath) || signInsUnderWay.has(tokenPath) || watchers.some((watcher) => !watcher.vouching)) return;
   const token = tokenSnapshot(tokenPath);
-  if (!token?.usable || token.stamp === accepted || [refusedTokens, unacceptedTokens, unprovenTokens].some((stamps) => stamps.get(tokenPath)?.has(token.stamp))) return;
+  if (!token?.usable || token.stamp === accepted || setAsideStamp(tokenPath, token.stamp)) return;
+  if (!watchers.some((watcher) => watcher.stamp === accepted && !watcher.ownOnly) && !refreshOfAccepted(tokenPath, token)) return;
+  const wasRefused = refusedSince.delete(tokenPath);
   const earlierGrant = acceptedGrants.get(tokenPath);
   acceptedTokens.set(tokenPath, token.stamp);
   acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
   if (!persistSignInState(tokenPath)) {
     acceptedTokens.set(tokenPath, accepted);
+    if (wasRefused) refusedSince.add(tokenPath);
     if (earlierGrant) acceptedGrants.set(tokenPath, earlierGrant);
     else acceptedGrants.delete(tokenPath);
     return;
@@ -296,7 +326,7 @@ function acceptRefreshedToken(tokenPath: string): void {
   // Security: a runtime that is still running may refresh again. Only watchers that vouch, are not refused and hold the
   // old accepted stamp move on, so the next refresh of that runtime is accepted too.
   for (const watcher of watchers) {
-    if (watcher.vouching && !watcher.refused && watcher.stamp === accepted) watcher.stamp = token.stamp;
+    if (watcher.vouching && !watcher.refused && watcher.stamp === accepted) { watcher.stamp = token.stamp; watcher.ownOnly = false; }
   }
 }
 
@@ -327,18 +357,24 @@ export function noteAntigravitySignInRequired(
 ): void {
   loadSignInState(tokenPath);
   if (seen && seen.generation !== (signInGenerations.get(tokenPath) ?? 0)) return;
+  refusedSince.add(tokenPath);
   const hadConfirmation = confirmedSignIns.has(tokenPath);
   if (!refusedBy) {
     confirmedSignIns.delete(tokenPath);
     nextSignInGeneration(tokenPath);
   } else if (confirmedSignIns.get(tokenPath)?.runtime === antigravityRuntimeIdentity(refusedBy)) confirmedSignIns.delete(tokenPath);
   const endedConfirmation = hadConfirmation && !confirmedSignIns.has(tokenPath);
-  const stamp = currentTokenStamp(tokenPath);
-  const refused = stamp !== null && (!seen || seen.stamp === stamp);
+  const token = tokenSnapshot(tokenPath);
+  const stamp = token?.stamp ?? null;
+  const refused = token !== null && stamp !== null && (!seen || seen.stamp === stamp);
   if (refused) {
+    // Security: a refresh that is not stored as the accepted token yet stands for the accepted sign-in.
+    const own = ownToken(tokenPath, token);
     refuseToken(tokenPath, stamp);
-    if (acceptedTokens.get(tokenPath) === stamp) acceptedTokens.set(tokenPath, null);
+    if (own) acceptedTokens.set(tokenPath, null);
   }
+  // Security: a turn was refused, so the accepted sign-in ends, whatever the token file holds at this moment.
+  if (!seen) acceptedTokens.set(tokenPath, null);
   if (!refused && !endedConfirmation) return void persistSignInState(tokenPath);
   commitTransition(tokenPath, { stamp: refused ? stamp : null, revoke: endedConfirmation });
 }
@@ -558,6 +594,7 @@ export function confirmAntigravitySignIn(tokenPath: string, owner: object, runti
     if (confirmedSignIns.get(tokenPath)?.owner === owner) confirmedSignIns.delete(tokenPath);
   } else confirmedSignIns.set(tokenPath, { owner, runtime: antigravityRuntimeIdentity(runtime) });
   if (token?.usable && !setAside) acceptedGrants.set(tokenPath, { stamp: token.stamp, grant: token.grant });
+  const wasRefused = !setAside && refusedSince.delete(tokenPath);
   if (persistSignInState(tokenPath)) {
     clearSignInScratch(tokenPath);
     uncertainAccounts.delete(tokenPath);
@@ -570,6 +607,7 @@ export function confirmAntigravitySignIn(tokenPath: string, owner: object, runti
     if (value) memory.set(tokenPath, value);
     else memory.delete(tokenPath);
   }
+  if (wasRefused) refusedSince.add(tokenPath);
   acceptedTokens.set(tokenPath, earlier.accepted);
   if (earlier.signedOut) signedOutAccounts.add(tokenPath);
   if (earlier.grant) acceptedGrants.set(tokenPath, earlier.grant);
@@ -644,7 +682,8 @@ export async function antigravityProfileAuthenticated(profile: { tokenPath: stri
   const token = tokenSnapshot(tokenPath);
   if (!token?.usable || refusedTokens.get(tokenPath)?.has(token.stamp) || unacceptedTokens.get(tokenPath)?.has(token.stamp)) return false;
   acceptRefreshedToken(tokenPath);
-  if (accountsWithState.has(tokenPath) && acceptedTokens.get(tokenPath) !== token.stamp) return false;
+  // Security: while a model lookup runs, a refresh counts without being stored, so a refusal of that lookup still wins.
+  if (accountsWithState.has(tokenPath) && acceptedTokens.get(tokenPath) !== token.stamp && !refreshOfAccepted(tokenPath, token)) return false;
   const held = signInsUnderWay.get(tokenPath);
   return !held || held.before === token.stamp;
 }

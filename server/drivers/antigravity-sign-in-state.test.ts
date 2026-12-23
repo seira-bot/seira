@@ -10,6 +10,7 @@ import {
   antigravityProfileFree,
   assertAntigravityLookupMayStart,
   trackAntigravityLookup,
+  antigravitySignInSeen,
   antigravityTokenPath,
   confirmAntigravitySignIn,
   dropAntigravitySignInMemory,
@@ -695,6 +696,207 @@ describe("a token that a live runtime refreshes more than once", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(stored(tokenPath).accepted).toBe(accepted);
     expect(await antigravityProfileAuthenticated(profile, runtime)).toBe(false);
+  });
+});
+
+describe("a refresh of the accepted Google sign-in that no turn vouched for", () => {
+  const token = (refreshToken: string, access: string) => JSON.stringify({ client_id: "fixture", refresh_token: refreshToken, access });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  function signedIn(id: string) {
+    const acct = account(id);
+    signIn(acct.tokenPath, token("own", "first"));
+    const lookup = () => {
+      let end = () => {};
+      const watch = watchAntigravityAccountRuntime(acct.tokenPath, new Promise<void>((resolve) => { end = resolve; }), false);
+      return { watch, end: async () => { end(); await settle(); } };
+    };
+    return { ...acct, lookup, reads: () => antigravityProfileAuthenticated(acct.profile, runtime) };
+  }
+
+  it("stays signed in while a model lookup runs, without storing the refresh, and after the lookup fails", async () => {
+    const { tokenPath, lookup, reads } = signedIn("own-refresh-lookup");
+    const accepted = stored(tokenPath).accepted;
+    const running = lookup();
+    writeFileSync(tokenPath, token("own", "refreshed by the lookup"));
+    expect(await reads()).toBe(true);
+    expect(stored(tokenPath).accepted).toBe(accepted);
+    await running.end();
+    expect(await reads()).toBe(true);
+    expect(stored(tokenPath).accepted).toBe(stampOf(tokenPath));
+    restart();
+    expect(await reads()).toBe(true);
+  });
+
+  it("accepts the refresh of a turn that started on a refresh not stored yet", async () => {
+    const { tokenPath, lookup, reads } = signedIn("own-refresh-turn");
+    const running = lookup();
+    writeFileSync(tokenPath, token("own", "refreshed by the lookup"));
+    let endTurn = () => {};
+    watchAntigravityAccountRuntime(tokenPath, new Promise<void>((resolve) => { endTurn = resolve; }));
+    writeFileSync(tokenPath, token("own", "refreshed by the turn"));
+    await running.end();
+    endTurn();
+    await settle();
+    expect(stored(tokenPath).accepted).toBe(stampOf(tokenPath));
+    expect(await reads()).toBe(true);
+  });
+
+  it("stays signed in after a restart when a runtime refreshed the token after the state was stored", async () => {
+    const { tokenPath, reads } = signedIn("own-refresh-restart");
+    restart();
+    writeFileSync(tokenPath, token("own", "refreshed late"));
+    expect(await reads()).toBe(true);
+  });
+
+  it("reads signed out for another sign-in's token, during a lookup and after a restart", async () => {
+    const { tokenPath, lookup, reads } = signedIn("own-refresh-foreign");
+    const running = lookup();
+    writeFileSync(tokenPath, token("another", "lookup"));
+    expect(await reads()).toBe(false);
+    await running.end();
+    expect(await reads()).toBe(false);
+    restart();
+    expect(await reads()).toBe(false);
+  });
+
+  it("reads signed out once the lookup that refreshed the token is refused, before and after it exits and after a restart", async () => {
+    const { tokenPath, lookup, reads } = signedIn("own-refresh-refused");
+    const running = lookup();
+    writeFileSync(tokenPath, token("own", "refreshed by the lookup"));
+    expect(await reads()).toBe(true);
+    running.watch.refuse();
+    expect(await reads()).toBe(false);
+    writeFileSync(tokenPath, token("own", "written after the refusal"));
+    expect(await reads()).toBe(false);
+    restart();
+    expect(await reads()).toBe(false);
+  });
+
+  it("ends the accepted sign-in when Google refuses a refresh that is not stored yet", async () => {
+    const { tokenPath, lookup, reads } = signedIn("own-refresh-refused-turn");
+    const running = lookup();
+    writeFileSync(tokenPath, token("own", "refreshed by the lookup"));
+    noteAntigravitySignInRequired(tokenPath, undefined);
+    writeFileSync(tokenPath, token("own", "written after the refusal"));
+    expect(await reads()).toBe(false);
+    await running.end();
+    expect(await reads()).toBe(false);
+    restart();
+    expect(await reads()).toBe(false);
+  });
+
+  it("stays signed in when a runtime that nothing watches refreshed the token", async () => {
+    const { tokenPath, reads } = signedIn("own-refresh-unwatched");
+    writeFileSync(tokenPath, token("own", "refreshed by a background call"));
+    expect(await reads()).toBe(true);
+    expect(stored(tokenPath).accepted).toBe(stampOf(tokenPath));
+  });
+
+  /** A lookup that refreshed the token and was then refused, noted as the model lookup notes it. */
+  function refusedLookup(id: string) {
+    const acct = signedIn(id);
+    const seen = antigravitySignInSeen(acct.tokenPath);
+    const running = acct.lookup();
+    writeFileSync(acct.tokenPath, token("own", "refreshed by the lookup"));
+    const refuse = () => {
+      noteAntigravitySignInRequired(acct.tokenPath, runtime, seen);
+      running.watch.refuse();
+    };
+    return { ...acct, running, refuse };
+  }
+
+  it("keeps a refusal after the refused lookup exited, also while another lookup runs", async () => {
+    const { tokenPath, lookup, reads, running, refuse } = refusedLookup("refusal-after-exit");
+    const other = lookup();
+    refuse();
+    await running.end();
+    writeFileSync(tokenPath, token("own", "written later"));
+    expect(await reads()).toBe(false);
+    await other.end();
+    expect(await reads()).toBe(false);
+    restart();
+    expect(await reads()).toBe(false);
+  });
+
+  it("keeps a refusal when the refused lookup writes after the server finished its run", async () => {
+    const { tokenPath, reads, refuse } = refusedLookup("refusal-after-finish");
+    refuse();
+    restart();
+    writeFileSync(tokenPath, token("own", "written after the server finished"));
+    expect(await reads()).toBe(false);
+  });
+
+  it("keeps a refusal that found an unfinished token file, across a restart", async () => {
+    const { tokenPath, reads } = signedIn("refusal-torn-file");
+    writeFileSync(tokenPath, '{"client_id":');
+    noteAntigravitySignInRequired(tokenPath, undefined);
+    restart();
+    writeFileSync(tokenPath, token("own", "written later"));
+    expect(await reads()).toBe(false);
+  });
+
+  it("ends the accepted sign-in when a turn is refused over an unfinished token file", async () => {
+    const { tokenPath, reads } = signedIn("turn-refused-torn-file");
+    let endTurn = () => {};
+    watchAntigravityAccountRuntime(tokenPath, new Promise<void>((resolve) => { endTurn = resolve; }));
+    writeFileSync(tokenPath, '{"client_id":');
+    noteAntigravitySignInRequired(tokenPath, undefined);
+    writeFileSync(tokenPath, token("own", "written later"));
+    expect(await reads()).toBe(false);
+    endTurn();
+    await settle();
+    expect(await reads()).toBe(false);
+  });
+
+  it("keeps a refresh of a lookup that started over an unfinished token file out once it is refused", async () => {
+    const { tokenPath, lookup, reads } = signedIn("lookup-torn-file");
+    writeFileSync(tokenPath, '{"client_id":');
+    const seen = antigravitySignInSeen(tokenPath);
+    const running = lookup();
+    writeFileSync(tokenPath, token("own", "refreshed by the lookup"));
+    expect(await reads()).toBe(true);
+    noteAntigravitySignInRequired(tokenPath, runtime, seen);
+    running.watch.refuse();
+    expect(await reads()).toBe(false);
+    await running.end();
+    expect(await reads()).toBe(false);
+    restart();
+    expect(await reads()).toBe(false);
+  });
+
+  it("does not let a turn that started on a refresh not stored yet vouch for another sign-in's token", async () => {
+    const { tokenPath, reads, running, refuse } = refusedLookup("own-only-turn");
+    expect(await reads()).toBe(true);
+    let endTurn = () => {};
+    watchAntigravityAccountRuntime(tokenPath, new Promise<void>((resolve) => { endTurn = resolve; }));
+    refuse();
+    await running.end();
+    writeFileSync(tokenPath, token("another", "written during the turn"));
+    expect(await reads()).toBe(false);
+    endTurn();
+    await settle();
+    expect(await reads()).toBe(false);
+  });
+
+  it("signs in again after a refusal, and then keeps a refresh", async () => {
+    const { id, baseDir, tokenPath, reads, running, refuse } = refusedLookup("refusal-then-sign-in");
+    refuse();
+    await running.end();
+    await removeAntigravitySignIn(id, baseDir);
+    signIn(tokenPath, token("new", "first"));
+    writeFileSync(tokenPath, token("new", "refreshed"));
+    expect(await reads()).toBe(true);
+  });
+
+  it("reads signed out after a crash and after a sign-out, even for the same Google sign-in", async () => {
+    const crashed = signedIn("own-refresh-crash");
+    writeFileSync(crashed.tokenPath, token("own", "refreshed"));
+    crash();
+    expect(await crashed.reads()).toBe(false);
+    const left = signedIn("own-refresh-signed-out");
+    await removeAntigravitySignIn(left.id, left.baseDir);
+    writeFileSync(left.tokenPath, token("own", "refreshed"));
+    expect(await left.reads()).toBe(false);
   });
 });
 

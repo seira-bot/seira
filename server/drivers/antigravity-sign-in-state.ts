@@ -10,6 +10,8 @@ export interface SignInState {
   grant?: string;
   /** The owner signed out, and no sign-in was accepted since: a token that appears then is a leftover. */
   signedOut?: true;
+  /** A runtime of the account was refused since a token was last accepted. */
+  refusedSince?: true;
   refused: string[];
   unaccepted: string[];
   pending: { before: string | null } | null;
@@ -62,7 +64,7 @@ export function readSignInState(tokenPath: string): StoredSignInState {
     if (confirmed !== null && typeof confirmed?.runtime !== "string") return { kind: "untrusted" };
     return {
       kind: "stored",
-      state: { accepted, ...(typeof value?.grant === "string" && /^[0-9a-f]{64}$/u.test(value.grant) ? { grant: value.grant } : {}), ...(value?.signedOut === true ? { signedOut: true as const } : {}), refused, unaccepted, pending: pending === null ? null : { before: pending.before }, confirmed: confirmed === null ? null : { runtime: confirmed.runtime }, ...(run === null ? {} : { run: { epoch: run.epoch, clean: run.clean } }) },
+      state: { accepted, ...(typeof value?.grant === "string" && /^[0-9a-f]{64}$/u.test(value.grant) ? { grant: value.grant } : {}), ...(value?.refusedSince === true ? { refusedSince: true as const } : {}), ...(value?.signedOut === true ? { signedOut: true as const } : {}), refused, unaccepted, pending: pending === null ? null : { before: pending.before }, confirmed: confirmed === null ? null : { runtime: confirmed.runtime }, ...(run === null ? {} : { run: { epoch: run.epoch, clean: run.clean } }) },
     };
   } catch {
     return { kind: "untrusted" };
