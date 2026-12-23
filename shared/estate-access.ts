@@ -8,3 +8,6 @@ export function readEstateAccess(value: unknown): EstateAccess | null {
   if (value === undefined) return "link";
   return ESTATE_ACCESS.find((access) => access === value) ?? null;
 }
+
+/** Who can open an Estate that a self-hosted server serves itself: anyone on the tailnet, or anyone with the link. */
+export type OwnEstateAudience = "tailnet" | "link";

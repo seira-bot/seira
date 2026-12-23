@@ -3,6 +3,7 @@ import { redactSecretsInText } from "../../shared/redact.ts";
 import { PageBundleError, pageSignature, pageSource, readPageBundle, skippedNote, stillReadable, type PageBundle } from "./bundle.ts";
 import { liveFiles } from "./live.ts";
 import type { PagesCall, PagesClient, PagesFailure, PageUsage } from "./client.ts";
+import { AUDIENCE_WORDS, type OwnEstates } from "./own-estates.ts";
 import type { PublishedPagesStore } from "./store.ts";
 
 /** What a publish or unpublish comes to: the sentence for the bot (or the person's card), and whether it failed. */
@@ -29,6 +30,8 @@ export interface PublishInput {
 const TITLE_MAX = 200;
 const TITLE_REQUIRED: PageOutcome = { status: 400, text: "title is required: a short name for the page." };
 const pageTitle = (raw: string) => redactSecretsInText(raw.trim()).slice(0, TITLE_MAX);
+/** What an opaque origin cannot load, even from its own folder. */
+const NEEDS_ORIGIN = /\.(?:json|csv|tsv|ndjson|geojson|topojson|parquet|arrow|mjs|woff2?|ttf|otf)$/i;
 const usageWords = (usage: PageUsage) => `${usage.pages} of ${usage.limit} pages`;
 
 /** The message text every client shows, the card's own words for one that doesn't draw it. */
@@ -52,6 +55,8 @@ const failureStatus: Record<PagesFailure["reason"], number> = { sign_in: 403, li
 export function createPagePublisher(deps: {
   client: PagesClient;
   store: PublishedPagesStore;
+  /** The pages this server serves itself; absent where it never does. */
+  own?: Pick<OwnEstates, "takes" | "serves">;
   /** Re-draws a card already in a conversation (an unpublished page's). */
   patch: (threadId: string, messageId: string, text: string, card: PublishedPageCard) => void;
   /** The folders the bot may read in the conversation of the page's latest card; null once the bot is gone. */
@@ -126,15 +131,18 @@ export function createPagePublisher(deps: {
     // A republish that waited its turn behind an unpublish, or a publish that turned live off, is no longer wanted.
     if (input.refresh && !(input.pageId && store.get(input.pageId)?.live)) return { status: 409, text: "The page is no longer live." };
     const remembered = target ? store.get(target) : null;
+    // Security: a page published for the tailnet never opens at a new address by itself, only when a person asks again.
+    if (input.refresh && remembered?.audience && !deps.own?.serves(remembered)) return { status: 409, text: "This server no longer serves the page at its link." };
+    const here = deps.own?.takes(target) === true;
     const live = input.live ?? remembered?.live === true;
     const signature = live ? input.signature ?? null : null;
-    const files = live ? liveFiles(bundle.files) : bundle.files;
+    const files = live && !here ? liveFiles(bundle.files) : bundle.files;
     // A page that may be public is recorded before its upload, so it can always be taken down. Its old fingerprint
     // stays, so a live page whose upload is uncertain is published again.
-    const uncertainRecord = (page: { pageId: string; url: string }, card: { threadId: string; messageId: string } | null) => store.published({
+    const uncertainRecord = (page: Parameters<Parameters<PagesClient["publish"]>[0]["beforeUpload"]>[0], card: { threadId: string; messageId: string } | null) => store.published({
       ...page, title, botId: remembered?.botId ?? input.botId, source: bundle.source, card, uncertain: true, live, signature: remembered?.signature ?? null });
     let pending: string | undefined;
-    const beforeUpload = (page: { pageId: string; url: string }) => {
+    const beforeUpload = (page: Parameters<typeof uncertainRecord>[0]) => {
       if (store.get(page.pageId)) return;
       uncertainRecord(page, null);
       pending = page.pageId;
@@ -161,16 +169,18 @@ export function createPagePublisher(deps: {
       }
       return { status: failureStatus[result.reason], text: result.message, reason: result.reason };
     }
-    const card: PublishedPageCard = { state: "live", title, pageId: result.pageId, url: result.url, usage: result.usage };
-    const messageId = input.post(cardText(card), card, bundle);
+    const card: PublishedPageCard = { state: "live", title, pageId: result.pageId, url: result.url, ...(result.audience ? {} : { usage: result.usage }) };
+    const messageId = input.post(`${cardText(card)}${result.audience ? `. ${AUDIENCE_WORDS[result.audience]} can open it.` : ""}`, card, bundle);
     store.published({ pageId: result.pageId, url: result.url, title, botId: remembered?.botId ?? input.botId, source: bundle.source,
-      card: messageId ? { threadId: input.threadId, messageId } : null, live, signature });
+      card: messageId ? { threadId: input.threadId, messageId } : null, live, signature, audience: result.audience });
     const updated = Boolean(target) && result.pageId === target;
     const lines = [
       updated ? `Updated “${title}” at the same link: ${result.url}` : `Published “${title}” at ${result.url}`,
-      `Page id ${result.pageId}. This account now has ${usageWords(result.usage)}.`,
+      result.audience ? `Page id ${result.pageId}. This server serves the page itself. ${AUDIENCE_WORDS[result.audience]} can open it; say so in your reply.`
+        : `Page id ${result.pageId}. This account now has ${usageWords(result.usage)}.`,
       "A card with the link, Copy link and Unpublish is in the chat. Publishing the same file or folder again updates this same link.",
-      ...(live ? ["It is live: when a file in its folder changes, it is published again by itself (at most once a minute) and open copies reload."] : []),
+      ...(live ? [`It is live: when a file in its folder changes, it is published again by itself (at most once a minute)${result.audience ? "; open copies show it after a reload" : " and open copies reload"}.`] : []),
+      ...(result.audience && files.some((file) => NEEDS_ORIGIN.test(file.path)) ? ["On this server a page can't fetch its own data files, or load its own fonts or JavaScript modules. Put data in the HTML or in a plain script file, then publish again."] : []),
       ...(result.badge ? ["Free pages carry a small “Made with Seira” badge."] : []),
       skippedNote(bundle.skipped),
     ];

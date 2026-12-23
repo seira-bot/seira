@@ -25,6 +25,8 @@ describe("seira command line", () => {
     const serve = parseArgs(["serve", "--port", "9001", "--data-dir", "/tmp/x", "--label", "cab mini", "--tailscale", "--no-pair"], {});
     // --data-dir is resolved against the platform: C:\tmp\x on Windows.
     expect(serve).toMatchObject({ command: "serve", port: 9001, dataDir: resolve("/tmp/x"), label: "cab mini", tailscale: true, pair: false });
+    expect(parseArgs(["serve", "--domain", "seira.example.com", "--estates"], {})).toMatchObject({ domain: "seira.example.com", estates: true });
+    for (const way of [[], ["--public-url", "https://h"], ["--lan"], ["--tunnel"]]) expect(parseArgs(["serve", "--estates", ...way], {})).toEqual({ error: "--estates serves your Estates from this server: add --domain HOST or --tailscale" });
     expect(parseArgs(["pair", "--client", "--public-url", "https://h/"], {})).toMatchObject({ command: "pair", client: true, publicUrl: "https://h" });
     expect(parseArgs(["sessions", "revoke", "abc"], {})).toMatchObject({ command: "sessions", revoke: "abc" });
     expect(parseArgs(["pair", "--client", "--ttl", "24h"], {})).toMatchObject({ command: "pair", client: true, pairTtlMs: 86_400_000 });

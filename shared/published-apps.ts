@@ -14,12 +14,13 @@ export interface PublishedApp {
   threadId?: string;
   publishedAt: number;
   /** `link`: anyone who has the link. `public`: the site answered without a login. `netlify-team`: it asked for a
-   * Netlify login when last checked. */
-  access: "link" | "public" | "netlify-team" | "unknown";
+   * Netlify login when last checked. `tailnet`: a page this server serves itself, to devices on its tailnet. */
+  access: "link" | "public" | "netlify-team" | "tailnet" | "unknown";
   /** The site's page in the person's Netlify account. */
   manageUrl?: string;
   /** An included app that can't be opened: `taken_down` by Seira, or `not_live` because no publish of it has
-   * finished yet. Absent for an app that is online. */
+   * finished yet. A page this server serves itself is `not_live` while the server doesn't serve that address. Absent for
+   * an app that is online. */
   status?: "taken_down" | "not_live";
   canDelete: boolean;
 }

@@ -541,6 +541,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "An admin connects the server to the Estates service with a code they enter on its page, sees when the connection ends, or disconnects it. It publishes nothing yet, and says so when the service is not available.",
   },
   {
+    id: "own-estates",
+    name: "Estates served by a self-hosted server itself",
+    place: "The option --estates of seira serve, with --domain or --tailscale; the pages are listed on Estates",
+    does: "publish_page puts a page at the server's own address: for anyone with the link on its domain, or anyone on its tailnet. Off by default; needs an admin's chat. Pages are sandboxed and can't fetch their own data files.",
+  },
+  {
     id: "widgets",
     name: "Widgets",
     place: "in the chat itself",

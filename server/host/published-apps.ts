@@ -29,6 +29,8 @@ export interface PublishedAppsDeps {
   /** The folder that is one conversation's alone: only its own turns work there. */
   ownFolder(botId: string, threadId: string): string;
   pages(): readonly PublishedPageRecord[];
+  /** Whether a page opens at its link now; absent, every page does. */
+  pageOnline?(page: PublishedPageRecord): boolean;
   unpublishPage(pageId: string): Promise<{ status: number; text: string }>;
   /** Security: the Netlify token this person's own action may use for this bot's app from this conversation, or null.
    * Never another person's. */
@@ -132,7 +134,7 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     const names = new Map(deps.bots().map((bot) => [bot.id, bot.name]));
     return deps.pages().map((page) => ({
       app: { id: `page-${page.pageId}`, source: "page" as const, title: page.title || page.pageId, url: page.url, bot: { id: page.botId, name: names.get(page.botId) ?? "" },
-        publishedAt: page.updatedAt, access: "link" as const },
+        publishedAt: page.updatedAt, access: page.audience ?? "link", ...(deps.pageOnline?.(page) === false ? { status: "not_live" as const } : {}) },
       threads: () => page.cards.map((card) => card.threadId).reverse(),
       needsThread: true,
       remove: async () => ((await deps.unpublishPage(page.pageId)).status === 200 ? null : "failed"),

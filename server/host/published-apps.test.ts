@@ -99,6 +99,12 @@ const titles = async (auth: RequestAuth, team = true, made = apps()) => (await m
 const TEAM_SHARED = ["Page tea", "room-site site", "team-site site"];
 
 describe("the list on a person's own server", () => {
+  it("says who can open a page that this server serves itself, and that it isn't online while its address is not served", async () => {
+    pages = [{ ...page(PAGE_ADA, "mira", "ada-chat", 300), audience: "tailnet" }, { ...page(PAGE_TEAM, "mira", "main", 200), audience: "link" }];
+    const listed = (await apps({ pageOnline: (one) => one.pageId === PAGE_ADA }).list(visibleFor(OWNER, false), OWNER)).filter((app) => app.source === "page");
+    expect(listed.map((app) => [app.access, app.status])).toEqual([["tailnet", undefined], ["link", "not_live"]]);
+  });
+
   it("has every bot's Netlify sites and published pages, newest first, each under the bot whose folder or page it is", async () => {
     const listed = await apps().list(visibleFor(OWNER, false), OWNER);
     expect(listed.map((app) => app.title)).toEqual(["team-site site", "adas-shop site", "bens-plan site", "room-site site", "adas-diary site", "Page ada", "Page tea", "Page ben"]
