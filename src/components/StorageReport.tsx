@@ -48,7 +48,7 @@ export function StorageReportSettings() {
   // The rows stay while the sizes are measured again, or what a button just said would go with them.
   const [last, setLast] = useState<StorageReport | null>(null);
   if (read && read !== last) setLast(read);
-  const report = read ?? last, measuring = read === null;
+  const report = read || last || read, measuring = read === null;
   const again = () => setRound((current) => current + 1);
   if (report === false) return null;
   return (

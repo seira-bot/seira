@@ -102,7 +102,7 @@ const receiving = new Map<string, number>();
 
 /** Partial files a move left more than a day ago. */
 export function tidyPartials(dataDir: string): Promise<void> {
-  return removeStaleFiles(dataDir, join("tmp", "move-files"), /\.(?:partial|placing)$/, { inUse: (name) => receiving.has(join(staging(dataDir), name)) });
+  return removeStaleFiles(dataDir, join("tmp", "move-files"), /\.(?:partial|placing)$/, { inUse: (name) => receiving.has(join(staging(dataDir), name)) || (name.endsWith(".placing") && receiving.size > 0) });
 }
 
 /** The request's bytes, or null past `limit` (read to the end either way, so the answer still reaches the sender). */

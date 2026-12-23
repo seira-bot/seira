@@ -395,6 +395,21 @@ it("My Cloud's page reads and drives the update channels, and another server's p
   for (const channel of channels) expect(() => handlers.get(channel)(local.event), channel).not.toThrow();
 });
 
+it("main lets only the local page free the old downloads, and not while the app is connected to another computer", () => {
+  const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  const guard = /registerUpdaterIpc\(\{.*?\blocalOnly: (\(channel, handler\) => .+?\}\)) \}\);/.exec(source)?.[1];
+  expect(guard).toBeDefined();
+  const context = vm.createContext({ localOnly: localOriginModule.localOnly, desktopRemoteAccess: false });
+  const handler = vm.runInContext(`(${guard})`, context)("update:free-downloads", () => "freed");
+  localOriginModule.setLocalOrigin(LOCAL);
+  try {
+    expect(handler(page(LOCAL).event)).toBe("freed");
+    expect(() => handler(page(CLOUD).event)).toThrow(/only available/);
+    context.desktopRemoteAccess = { endpoint: "https://companion.example.test" };
+    expect(() => handler(page(LOCAL).event)).toThrow(/computer this app is connected to/);
+  } finally { localOriginModule.setLocalOrigin(null); }
+});
+
 it("only this app's own page frees the old downloads, and never while one waits", async () => {
   const cache = join(fixture.home, "cache");
   for (const name of ["XDG_CACHE_HOME", "LOCALAPPDATA", "HOME"]) vi.stubEnv(name, cache);

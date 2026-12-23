@@ -74,6 +74,16 @@ describe("StorageReportSettings", () => {
     expect(row.querySelector("[role=status]")!.textContent).toBe("500 MB freed. 40 MB stays, because something may still use it.");
   });
 
+  it("keeps the result when the sizes cannot be measured again", async () => {
+    fixture.answers.set("/api/storage", report(0, 5 * MB));
+    fixture.answers.set("POST /api/storage/tmp/clear", { freedBytes: 5 * MB, leftBytes: 0 });
+    await mount(createElement(StorageReportSettings));
+    await press("tmp");
+    fixture.answers.set("/api/storage", new Error("busy"));
+    await confirm("Free up");
+    expect(host.querySelector("[data-storage-other=tmp] [role=status]")!.textContent).toBe("5 MB freed.");
+  });
+
   it("frees update downloads only through this app's own window, and says when one still waits", async () => {
     const free = vi.fn().mockResolvedValueOnce({ waiting: true }).mockRejectedValueOnce(new Error("Error invoking remote method")).mockResolvedValueOnce({ freedBytes: 540 * MB, leftBytes: 0 });
     vi.stubGlobal("ogb", { updateDownloads: { free } });
@@ -81,7 +91,7 @@ describe("StorageReportSettings", () => {
       fixture.answers.set("/api/storage", report(540 * MB, 0));
       await mount(createElement(StorageReportSettings));
       expect(host.querySelector("[data-free-space=tmp]")).toBeNull();
-      for (const text of ["An update is on its way or waits to be installed, and needs these files. Install it first.", "That did not work. Try again."]) {
+      for (const text of ["An update is on its way or waits to be installed, and needs these files. Install it, or quit and reopen Seira, then try again.", "That did not work. Try again."]) {
         await press("updater");
         await confirm("Free up");
         expect(host.querySelector("[data-storage-other=updater] [role=alert]")!.textContent).toBe(text);

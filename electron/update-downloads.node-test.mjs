@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -22,9 +23,9 @@ test("empties the folder once the update in it is installed, and keeps a newer o
   for (const version of ["1.2.3", "1.3.0"]) {
     const { dir } = folder(t, info);
     assert.deepEqual(await freeUpdateDownloads({ dir, version }), { freedBytes: bytes, leftBytes: 0 });
-    assert.deepEqual(fs.readdirSync(dir), []);
+    assert.deepEqual(fs.readdirSync(path.dirname(dir)), []);
   }
-  for (const [text, version] of [[info, "1.2.2"], ["{ broken", "9.0.0"], ["null", "9.0.0"], [JSON.stringify({ fileName: "Seira.AppImage" }), "9.0.0"], [JSON.stringify({ fileName: "Seira-1.2.3-beta.2-setup.exe" }), "1.2.3-beta.1"]]) {
+  for (const [text, version] of [[info, "1.2.2"], ["null", "9.0.0"], [JSON.stringify({ fileName: "Seira.AppImage" }), "9.0.0"], [JSON.stringify({ fileName: "Seira-1.2.3-beta.2-setup.exe" }), "1.2.3-beta.1"]]) {
     const { dir } = folder(t, text);
     assert.deepEqual(await freeUpdateDownloads({ dir, version }), { waiting: true }, text);
     assert.equal(fs.existsSync(path.join(dir, "installer.exe")), true);
@@ -42,12 +43,34 @@ test("removes a link and never what it points at", { skip: process.platform === 
   fs.mkdirSync(theirs);
   fs.writeFileSync(path.join(theirs, "photo"), "mine");
   fs.symlinkSync(theirs, path.join(dir, "linked"));
+  fs.symlinkSync(theirs, `${dir}.removing`);
   await freeUpdateDownloads({ dir, version: "1.0.0" });
-  assert.deepEqual(fs.readdirSync(dir), []);
-  fs.rmSync(dir, { recursive: true });
+  assert.deepEqual(fs.readdirSync(root), ["theirs"]);
   fs.symlinkSync(theirs, dir);
   assert.deepEqual(await freeUpdateDownloads({ dir, version: "1.0.0" }), { freedBytes: 0, leftBytes: 0 });
   assert.equal(fs.readFileSync(path.join(theirs, "photo"), "utf8"), "mine");
+});
+
+test("a link put in the folder's place after the click is removed as a link", { skip: process.platform === "win32" }, async (t) => {
+  const { root, dir } = folder(t), theirs = path.join(root, "theirs"), { rename } = fsp;
+  fs.mkdirSync(theirs);
+  fs.writeFileSync(path.join(theirs, "photo"), "mine");
+  t.mock.method(fsp, "rename", async (from, to) => { fs.renameSync(dir, path.join(root, "moved")); fs.symlinkSync(theirs, dir); return rename(from, to); });
+  await freeUpdateDownloads({ dir, version: "1.0.0" });
+  assert.deepEqual(fs.readdirSync(root).sort(), ["moved", "theirs"]);
+  assert.equal(fs.readFileSync(path.join(theirs, "photo"), "utf8"), "mine");
+});
+
+test("what cannot be deleted goes back and counts as left", async (t) => {
+  const { dir } = folder(t), { rm } = fsp;
+  t.mock.method(fsp, "rm", async (target, options) => { if (!fs.existsSync(target)) return; await rm(path.join(target, "installer.exe"), options); throw new Error("EBUSY"); });
+  assert.deepEqual(await freeUpdateDownloads({ dir, version: "1.0.0" }), { freedBytes: 100, leftBytes: 50 });
+  assert.deepEqual(fs.readdirSync(dir), ["pending"]);
+});
+
+test("takes a record that the updater cannot read either, with its download", async (t) => {
+  const { dir } = folder(t, "{ broken");
+  assert.deepEqual(await freeUpdateDownloads({ dir, version: "1.0.0" }), { freedBytes: 158, leftBytes: 0 });
 });
 
 test("nothing is deleted while an update downloads or waits for a restart", async () => {

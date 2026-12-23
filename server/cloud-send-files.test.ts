@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { listBotFiles, movedFilePath, moveFilesRoute } from "./cloud-send-files.ts";
+import { listBotFiles, movedFilePath, moveFilesRoute, tidyPartials } from "./cloud-send-files.ts";
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -72,6 +72,29 @@ describe("My Cloud takes a file", () => {
       res: { setHeader() {} } as never, json: ((_res: unknown, status: number, value: unknown) => { answered = { status, body: value }; }) as never, readBody: (async () => null) as never });
     return answered!;
   }
+  it("keeps an old partial file while the next part of it arrives, and tidies it once nothing does", async () => {
+    const text = "first half, second half", query = { path: "workspaces/b1/late.md", size: Buffer.byteLength(text), sha256: sha(text), mode: "new" };
+    expect((await send({ ...query, offset: 0 }, "first half,")).status).toBe(200);
+    const partial = join(data, "tmp", "move-files", `${query.sha256}-${query.size}.partial`), old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    utimesSync(partial, old, old);
+    const body = new Readable({ read() {} }), url = new URL(`http://127.0.0.1/api/cloud-send/files?${new URLSearchParams({ ...query, size: String(query.size), offset: "11" })}`);
+    let status = 0;
+    const arriving = moveFilesRoute(deps(), { path: "/api/cloud-send/files", method: "POST", url, auth: {} as never, req: body as never,
+      res: { setHeader() {} } as never, json: ((_res: unknown, code: number) => { status = code; }) as never, readBody: (async () => null) as never });
+    await tidyPartials(data);
+    expect(existsSync(partial)).toBe(true);
+    body.push(" second half");
+    body.push(null);
+    await arriving;
+    expect(status).toBe(201);
+    expect(readFileSync(join(data, "workspaces", "b1", "late.md"), "utf8")).toBe(text);
+
+    expect((await send({ ...query, path: "workspaces/b1/never.md", offset: 0 }, "first half,")).status).toBe(200);
+    utimesSync(partial, old, old);
+    await tidyPartials(data);
+    expect(existsSync(partial)).toBe(false);
+  });
+
   const file = (path: string, text: string, mode = "new", extra: Record<string, string> = {}) => ({ path, size: Buffer.byteLength(text), sha256: sha(text), mode, ...extra });
 
   it("stores an empty file and accepts a retry without losing it", async () => {
