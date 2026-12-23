@@ -1,7 +1,8 @@
 //! The [`Backend`] on the pinned WhatsApp client.
 //!
-//! A number is connected only while it is linked or signed out. Nothing stores messages yet, so the
-//! client leaves each one with WhatsApp: it does not decrypt it and does not confirm it.
+//! A number is connected only during a link or a logout. Nothing stores messages yet, so the client
+//! does not decrypt or keep one, and it leaves each chat message with WhatsApp. The library still
+//! acknowledges a newsletter message and a status, and an interceptor cannot stop that.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -16,7 +17,9 @@ use whatsapp_rust::http::HttpClient;
 use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::transport::TransportFactory;
-use whatsapp_rust::types::events::{Event, EventHandler, EventInterest, EventKind};
+use whatsapp_rust::types::events::{
+    ConnectFailureReason, Event, EventHandler, EventInterest, EventKind, LoggedOut,
+};
 use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::wacore::store::error::StoreError;
 use whatsapp_rust::{
@@ -26,8 +29,11 @@ use whatsapp_rust::{
 use crate::backend::{Backend, BackendError, Code};
 use crate::session::Sessions;
 
-/// How long WhatsApp may stay silent when the next step is not the person's.
+/// How long WhatsApp may stay silent during a link when the next step is not the person's.
 const PATIENCE: Duration = Duration::from_secs(90);
+/// The limits of a logout. The server waits 30 seconds for the result.
+const SIGN_IN: Duration = Duration::from_secs(12);
+const SIGN_OUT: Duration = Duration::from_secs(8);
 /// How long a client that stopped may hold on to its store. A task that starts at sign-in holds it for
 /// 10 seconds.
 const RELEASE: Duration = Duration::from_secs(20);
@@ -81,40 +87,53 @@ impl ClientBackend {
             return Err(BackendError::Rejected);
         }
         let device = self.sessions.create().await?;
-        let linked = self.link_device(cancel, &device, phone, on_code).await;
-        let kept = match linked {
-            Ok(()) => self
-                .sessions
-                .keep(number, &device)
-                .await
-                .map_err(Into::into),
-            Err(error) => Err(error),
+        let mut session = match Session::start(&self.network, &device, phone).await {
+            Ok(session) => session,
+            Err(error) => {
+                self.sessions.remove(device.device_id()).await?;
+                return Err(error);
+            }
         };
-        if kept.is_err() {
-            self.sessions.remove(device.device_id()).await?;
-        }
-        kept
-    }
-
-    async fn link_device(
-        &self,
-        cancel: CancellationToken,
-        device: &SqliteStore,
-        phone: Option<&str>,
-        on_code: impl FnMut(Code) + Send,
-    ) -> Result<(), BackendError> {
-        let mut session = Session::start(&self.network, device, phone).await?;
         let paired = pair(&mut session.events, phone.is_some(), on_code);
         let paired = cancel
             .run_until_cancelled(paired)
             .await
             .unwrap_or(Err(BackendError::Cancelled));
-        if paired.is_err() {
+        let linked = match paired {
+            Ok(()) => self.keep(number, &device, &session).await,
+            Err(error) => Err(error),
+        };
+        if linked.is_ok() {
+            session.close().await;
+        } else {
             // The phone may already show the device, so this also signs it out.
-            session.sign_out().await;
-            return paired;
+            let end = session.sign_out().await;
+            self.delete(&device, end.released).await?;
         }
-        session.close().await
+        linked
+    }
+
+    /// Completes a link while the client still runs, so that a failure can sign the device out and
+    /// the end of this process cannot lose the keys of a device that the phone shows.
+    async fn keep(
+        &self,
+        number: &str,
+        device: &SqliteStore,
+        session: &Session,
+    ) -> Result<(), BackendError> {
+        let keys = session.bot.client().persistence_manager();
+        keys.flush().await.map_err(|_| BackendError::Failed)?;
+        Ok(self.sessions.keep(number, device).await?)
+    }
+
+    /// Deletes a device. A client that still holds the store could write parts of it again, so then
+    /// only the number goes, and the next start of the process deletes the keys.
+    async fn delete(&self, device: &SqliteStore, released: bool) -> Result<(), BackendError> {
+        self.sessions.forget(device.device_id()).await?;
+        if released {
+            self.sessions.remove(device.device_id()).await?;
+        }
+        Ok(())
     }
 }
 
@@ -148,11 +167,11 @@ impl Backend for ClientBackend {
             .unwrap_or(Err(BackendError::Cancelled));
         // The keys are of no use once WhatsApp has removed the device. Until then they stay, so the
         // person can try again.
-        let removed = session.sign_out().await || connected == Ok(SignIn::DeviceGone);
-        if !removed {
+        let end = session.sign_out().await;
+        if !end.confirmed && connected != Ok(SignIn::DeviceGone) {
             return Err(connected.err().unwrap_or(BackendError::Failed));
         }
-        Ok(self.sessions.remove(device.device_id()).await?)
+        self.delete(&device, end.released).await
     }
 }
 
@@ -207,7 +226,9 @@ async fn pair(
             Event::ClientOutdated(_) => return Err(BackendError::Failed),
             _ => continue,
         };
-        deadline = Instant::now() + lifetime + PATIENCE;
+        // The next QR code comes by itself, but a phone gets only this code.
+        let patience = if by_phone { Duration::ZERO } else { PATIENCE };
+        deadline = Instant::now() + lifetime + patience;
         at_deadline = BackendError::CodeExpired;
         on_code(code);
     }
@@ -221,18 +242,40 @@ enum SignIn {
 }
 
 async fn sign_in(events: &mut Events) -> Result<SignIn, BackendError> {
-    let deadline = Instant::now() + PATIENCE;
+    let deadline = Instant::now() + SIGN_IN;
     loop {
         let event = next(events, deadline)
             .await
             .unwrap_or(Err(BackendError::Failed))?;
         match &*event {
             Event::OfflineSyncCompleted(_) | Event::Connected(_) => return Ok(SignIn::Done),
-            Event::LoggedOut(_) => return Ok(SignIn::DeviceGone),
+            Event::LoggedOut(end) if device_gone(end) => return Ok(SignIn::DeviceGone),
+            Event::LoggedOut(_) => return Err(BackendError::Rejected),
             Event::TemporaryBan(_) => return Err(BackendError::Rejected),
             Event::ClientOutdated(_) => return Err(BackendError::Failed),
             _ => {}
         }
+    }
+}
+
+/// The client also reports a locked account and an unknown refusal as a logout. Those say nothing
+/// about the device.
+fn device_gone(end: &LoggedOut) -> bool {
+    if end.on_connect {
+        return end.reason == ConnectFailureReason::LoggedOut;
+    }
+    let Some(stanza) = &end.raw else {
+        return false;
+    };
+    match stanza.get_optional_child("conflict") {
+        Some(conflict) => conflict
+            .attrs()
+            .optional_string("type")
+            .is_some_and(|kind| kind == "device_removed"),
+        None => stanza
+            .attrs()
+            .optional_string("code")
+            .is_some_and(|code| code == "401" || code == "516"),
     }
 }
 
@@ -299,27 +342,38 @@ impl Session {
         })
     }
 
-    /// Stops the client. Fails if the keys did not reach the store.
-    async fn close(self) -> Result<(), BackendError> {
+    /// Stops the client and waits until another one can use the device.
+    async fn close(self) {
         let released = self.bot.client().store_release();
-        let report = self.bot.shutdown().await;
+        // The keys are in the store since `keep`.
+        let _ = self.bot.shutdown().await;
         let _ = timeout(RELEASE, released.wait()).await;
-        report.shutdown.device.map_err(|_| BackendError::Failed)
     }
 
-    /// Asks WhatsApp to remove the device, then stops the client. `true` if WhatsApp removed it.
-    async fn sign_out(self) -> bool {
+    /// Asks WhatsApp to remove the device, then stops the client.
+    async fn sign_out(self) -> SignOut {
         let released = self.bot.client().store_release();
-        let report = self.bot.client().logout().await;
-        self.bot.await;
-        let _ = timeout(RELEASE, released.wait()).await;
-        matches!(report.deregistration, DeregistrationOutcome::Confirmed)
+        let report = timeout(SIGN_OUT, self.bot.client().logout()).await;
+        let confirmed = report
+            .is_ok_and(|report| matches!(report.deregistration, DeregistrationOutcome::Confirmed));
+        let _ = self.bot.shutdown().await;
+        SignOut {
+            confirmed,
+            released: timeout(RELEASE, released.wait()).await.is_ok(),
+        }
     }
 }
 
-/// WhatsApp keeps a message that gets no answer and sends it again.
+struct SignOut {
+    /// WhatsApp removed the device.
+    confirmed: bool,
+    /// The client no longer holds the store.
+    released: bool,
+}
+
+/// WhatsApp keeps a chat message that gets no answer and sends it again.
 fn leave_messages(stanza: &OwnedNodeRef) -> Interception {
-    if stanza.tag() == "message" {
+    if matches!(stanza.tag(), "message" | "status") {
         Interception::Handled
     } else {
         Interception::Pass

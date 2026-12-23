@@ -46,6 +46,8 @@ impl Sessions {
             .write(|connection| sql_query(NUMBERS).execute(connection))
             .await?;
         sessions.delete_incomplete_links().await?;
+        // The process can end between a deletion and its checkpoint.
+        sessions.empty_log().await?;
         Ok(sessions)
     }
 
@@ -79,17 +81,25 @@ impl Sessions {
         .await
     }
 
-    /// Deletes a device and its keys. No client may use it any more.
-    pub async fn remove(&self, device_id: i32) -> Result<()> {
-        // The number goes first: `open` deletes a device without a number after a crash.
+    /// Unlinks the number of a device. The next `open` deletes a device without a number.
+    pub async fn forget(&self, device_id: i32) -> Result<()> {
         self.write(move |connection| {
             sql_query("DELETE FROM seira_numbers WHERE device_id = ?")
                 .bind::<Integer, _>(device_id)
                 .execute(connection)
         })
-        .await?;
+        .await
+    }
+
+    /// Deletes a device without a number, and its keys. No client may use it any more.
+    pub async fn remove(&self, device_id: i32) -> Result<()> {
         self.database.remove_device(device_id).await?;
-        // The write-ahead log still holds the keys until this.
+        self.empty_log().await
+    }
+
+    /// The write-ahead log holds deleted keys until this. A reader can prevent it, and then the next
+    /// deletion or the next `open` does it.
+    async fn empty_log(&self) -> Result<()> {
         self.write(|connection| sql_query("PRAGMA wal_checkpoint(TRUNCATE)").execute(connection))
             .await
     }
@@ -143,21 +153,30 @@ fn make_private(folder: &Path, file: &Path) -> std::io::Result<()> {
         options.mode(0o600);
     }
     builder.recursive(true).create(folder)?;
+    if !fs::symlink_metadata(folder)?.is_dir() {
+        return Err(is_link());
+    }
+    // The folder goes first, so that nobody else can replace the file after its check.
+    #[cfg(unix)]
+    owner_only(folder, 0o700)?;
     match options.write(true).create_new(true).open(file) {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
         _ => {}
     }
-    if !fs::symlink_metadata(folder)?.is_dir() || !fs::symlink_metadata(file)?.is_file() {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "the session store is a link",
-        ));
+    if !fs::symlink_metadata(file)?.is_file() {
+        return Err(is_link());
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-        fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
-    }
+    owner_only(file, 0o600)?;
     Ok(())
+}
+
+fn is_link() -> Error {
+    Error::new(ErrorKind::InvalidInput, "the session store is a link")
+}
+
+#[cfg(unix)]
+fn owner_only(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }

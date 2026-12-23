@@ -28,6 +28,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 pub enum SignOut {
     Accept,
     Refuse,
+    Ignore,
 }
 
 /// The state that all connections share.
@@ -40,7 +41,10 @@ struct State {
     paired: bool,
     sign_out: SignOut,
     unreachable: bool,
-    removed: bool,
+    /// Answers a sign-in instead of `success`.
+    refusal: Option<Node>,
+    /// Never ends the offline messages, so a sign-in does not complete.
+    stalled: bool,
     /// Sent at each sign-in, before the end of the offline messages.
     waiting: Vec<Node>,
     received: Vec<Node>,
@@ -56,7 +60,8 @@ impl WhatsApp {
                 paired: false,
                 sign_out: SignOut::Accept,
                 unreachable: false,
-                removed: false,
+                refusal: None,
+                stalled: false,
                 waiting: Vec::new(),
                 received: Vec::new(),
                 connections: 0,
@@ -73,9 +78,19 @@ impl WhatsApp {
         self.state().unreachable = unreachable;
     }
 
-    /// The person removes the device on the phone.
-    pub fn remove_device(&self) {
-        self.state().removed = true;
+    pub fn refuse_sign_in(&self, refusal: Option<Node>) {
+        self.state().refusal = refusal;
+    }
+
+    pub fn stall_sign_in(&self) {
+        self.state().stalled = true;
+    }
+
+    /// How many times a client asked to remove its device.
+    pub fn sign_outs(&self) -> usize {
+        let received = self.received();
+        let asks = |node: &&Node| node.get_optional_child("remove-companion-device").is_some();
+        received.iter().filter(asks).count()
     }
 
     pub fn leave_waiting(&self, node: Node) {
@@ -280,8 +295,8 @@ impl Connection {
 
     fn greet(&self) -> Result<()> {
         let state = self.server.state();
-        if state.removed {
-            return self.reply(NodeBuilder::new("failure").attr("reason", "401").build());
+        if let Some(refusal) = &state.refusal {
+            return self.reply(refusal.clone());
         }
         if state.paired {
             self.reply(
@@ -291,6 +306,9 @@ impl Connection {
             )?;
             for node in &state.waiting {
                 self.reply(node.clone())?;
+            }
+            if state.stalled {
+                return Ok(());
             }
             let offline = NodeBuilder::new("offline").attr("count", "0").build();
             return self.reply(NodeBuilder::new("ib").children([offline]).build());
@@ -321,8 +339,10 @@ impl Connection {
         }
         let mut answer = iq(&id, "result");
         if node.get_optional_child("remove-companion-device").is_some() {
-            if state.sign_out == SignOut::Refuse {
-                answer = refusal(&id);
+            match state.sign_out {
+                SignOut::Accept => {}
+                SignOut::Refuse => answer = refusal(&id),
+                SignOut::Ignore => return Ok(()),
             }
         } else if node.get_optional_child("link_code_companion_reg").is_some() {
             let part = NodeBuilder::new("link_code_pairing_ref")

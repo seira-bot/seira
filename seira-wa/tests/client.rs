@@ -120,17 +120,22 @@ async fn each_qr_code_reaches_the_caller_when_it_is_issued() {
 #[tokio::test(start_paused = true)]
 async fn a_phone_gets_a_pairing_code_and_no_qr_code() {
     let rig = Rig::start(&["ref-a"]).await;
-    let cancel = CancellationToken::new();
-    let codes = Mutex::new(Vec::new());
+    let mut codes = Vec::new();
+    let mut end = Instant::now();
     let result = rig
         .backend
-        .link_code(cancel.clone(), NUMBER, PHONE, |code| {
-            codes.lock().unwrap().push(code.value().to_owned());
-            cancel.cancel();
+        .link_code(never(), NUMBER, PHONE, |code| {
+            codes.push(code.value().to_owned());
+            end = Instant::now() + Duration::from_secs(code.expires_in_secs().into());
         })
         .await;
-    assert_eq!(result, Err(BackendError::Cancelled));
-    let codes = codes.into_inner().unwrap();
+    assert_eq!(result, Err(BackendError::CodeExpired));
+    // The client stops within a few seconds of the end of the code.
+    assert!(
+        end.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        end.elapsed()
+    );
     assert_eq!(codes.len(), 1);
     let symbols = codes[0].bytes().filter(u8::is_ascii_alphanumeric).count();
     assert_eq!(symbols, 8, "{}", codes[0]);
@@ -176,24 +181,99 @@ async fn logout_deletes_the_keys() {
 async fn a_logout_that_whatsapp_does_not_confirm_keeps_the_keys() {
     let rig = Rig::start(&["ref-a"]).await;
     assert_eq!(rig.link().await, Ok(()));
+    // The server gives up after 30 seconds.
+    let limit = Duration::from_secs(30);
 
-    rig.server.on_sign_out(SignOut::Refuse);
-    assert_eq!(rig.logout().await, Err(BackendError::Failed));
+    for sign_out in [SignOut::Refuse, SignOut::Ignore] {
+        rig.server.on_sign_out(sign_out);
+        let start = Instant::now();
+        assert_eq!(rig.logout().await, Err(BackendError::Failed));
+        assert!(start.elapsed() < limit, "{:?}", start.elapsed());
+    }
     rig.server.on_sign_out(SignOut::Accept);
     rig.server.set_unreachable(true);
+    let start = Instant::now();
     assert_eq!(rig.logout().await, Err(BackendError::Failed));
+    assert!(start.elapsed() < limit, "{:?}", start.elapsed());
     rig.server.set_unreachable(false);
     let rig = rig.restart().await;
     assert_eq!(rig.logout().await, Ok(()));
 }
 
+fn failure(reason: &str) -> Node {
+    NodeBuilder::new("failure").attr("reason", reason).build()
+}
+
+fn conflict(kind: &str) -> Node {
+    let conflict = NodeBuilder::new("conflict").attr("type", kind).build();
+    NodeBuilder::new("stream:error")
+        .children([conflict])
+        .build()
+}
+
+fn stream_error(code: &str) -> Node {
+    NodeBuilder::new("stream:error").attr("code", code).build()
+}
+
 #[tokio::test(start_paused = true)]
 async fn logout_works_after_the_person_removed_the_device_on_the_phone() {
+    for answer in [
+        failure("401"),
+        conflict("device_removed"),
+        stream_error("401"),
+        stream_error("516"),
+    ] {
+        let rig = Rig::start(&["ref-a"]).await;
+        assert_eq!(rig.link().await, Ok(()));
+        rig.server.refuse_sign_in(Some(answer));
+        assert_eq!(rig.logout().await, Ok(()));
+        assert_eq!(rig.logout().await, Err(BackendError::NotLinked));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_sign_in_does_not_prove_that_the_device_is_gone() {
+    // A locked account, an unknown refusal and an unknown conflict.
+    for answer in [failure("403"), failure("406"), conflict("other")] {
+        let rig = Rig::start(&["ref-a"]).await;
+        assert_eq!(rig.link().await, Ok(()));
+        rig.server.refuse_sign_in(Some(answer));
+        assert_eq!(rig.logout().await, Err(BackendError::Rejected));
+        rig.server.refuse_sign_in(None);
+        assert_eq!(rig.logout().await, Ok(()));
+        assert_eq!(rig.server.sign_outs(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_that_stops_after_the_scan_signs_the_device_out() {
     let rig = Rig::start(&["ref-a"]).await;
-    assert_eq!(rig.link().await, Ok(()));
-    rig.server.remove_device();
-    assert_eq!(rig.logout().await, Ok(()));
+    rig.server.stall_sign_in();
+    let cancel = CancellationToken::new();
+    let scan = |code: Code| rig.server.scan(code.value());
+    let link = rig.backend.link_qr(cancel.clone(), NUMBER, scan);
+    let stop = async {
+        while rig.server.connections() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        cancel.cancel();
+    };
+    let (linked, ()) = tokio::join!(link, stop);
+    assert_eq!(linked, Err(BackendError::Cancelled));
+    assert_eq!(rig.server.sign_outs(), 1);
     assert_eq!(rig.logout().await, Err(BackendError::NotLinked));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_is_kept_when_the_process_ends_soon_after_it() {
+    let rig = Rig::start(&["ref-a"]).await;
+    // The client still holds its store.
+    let ended = tokio::time::timeout(Duration::from_secs(5), rig.link()).await;
+    assert!(ended.is_err());
+    let rig = rig.restart().await;
+    assert_eq!(rig.logout().await, Ok(()));
+    assert_eq!(rig.server.sign_outs(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -243,40 +323,79 @@ async fn a_link_without_a_connection_fails() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_message_is_left_with_whatsapp() {
+async fn a_message_is_not_read_or_kept() {
     const TEXT: &[u8] = b"synthetic private text";
     let rig = Rig::start(&["ref-a"]).await;
-    rig.server.leave_waiting(message("MESSAGE-1", TEXT));
+    for (tag, id, from) in [
+        ("message", "CHAT", "10000000001@s.whatsapp.net"),
+        ("message", "GROUP", "120363000000000002@g.us"),
+        ("message", "NEWS", "120363000000000001@newsletter"),
+        ("message", "STATUS-1", "status@broadcast"),
+        ("status", "STATUS-2", "status@broadcast"),
+    ] {
+        rig.server.leave_waiting(message(tag, id, from, TEXT));
+    }
     assert_eq!(rig.link().await, Ok(()));
-    assert_eq!(rig.logout().await, Ok(()));
-
     assert!(!rig.stores(TEXT));
+
     let received = rig.server.received();
     assert!(!received.is_empty());
     for node in received {
-        assert_ne!(
-            node.attrs().optional_string("id").as_deref(),
-            Some("MESSAGE-1")
-        );
+        // A receipt would say that the message arrived or ask for it again.
         assert_ne!(node.tag, "receipt");
         assert_ne!(node.tag, "presence");
+        let id = node.attrs().optional_string("id").map(|id| id.into_owned());
+        assert!(!matches!(id.as_deref(), Some("CHAT" | "GROUP")), "{id:?}");
     }
 }
 
-fn message(id: &str, text: &[u8]) -> Node {
+fn message(tag: &'static str, id: &str, from: &str, text: &[u8]) -> Node {
     let content = NodeBuilder::new("enc")
         .attr("v", "2")
         .attr("type", "msg")
         .bytes(text.to_vec())
         .build();
-    NodeBuilder::new("message")
+    NodeBuilder::new(tag)
         .attr("id", id)
-        .attr("from", "10000000001@s.whatsapp.net")
+        .attr("from", from)
+        .attr("participant", "10000000001@s.whatsapp.net")
         .attr("type", "text")
         .attr("t", "1700000000")
         .attr("offline", "0")
         .children([content])
         .build()
+}
+
+#[tokio::test]
+async fn the_start_empties_the_log_of_a_process_that_ended_early() {
+    use diesel::connection::SimpleConnection;
+    use diesel::{Connection, SqliteConnection};
+
+    let old = Rig::start(&[]).await;
+    let url = old.folder.path().join("session.db");
+    let mut connection = SqliteConnection::establish(url.to_str().unwrap()).unwrap();
+    connection
+        .batch_execute(
+            "PRAGMA secure_delete = ON;
+             CREATE TABLE deleted (key TEXT);
+             INSERT INTO deleted VALUES ('synthetic deleted key');
+             DELETE FROM deleted;",
+        )
+        .unwrap();
+    // The connection is open, so its log still has the row. A copy looks like the end of a process.
+    let key = b"synthetic deleted key";
+    assert!(old.stores(key));
+    let folder = TempDir::new().unwrap();
+    for file in ["session.db", "session.db-wal"] {
+        fs::copy(old.folder.path().join(file), folder.path().join(file)).unwrap();
+    }
+    let backend = open(folder.path(), &old.server).await.unwrap();
+    let rig = Rig {
+        server: Arc::clone(&old.server),
+        folder,
+        backend,
+    };
+    assert!(!rig.stores(key));
 }
 
 #[tokio::test(start_paused = true)]
@@ -336,8 +455,11 @@ async fn only_the_owner_can_read_the_store() {
 
     // A link could send the keys to another folder.
     let linked = parent.path().join("linked");
-    symlink(&folder, &linked).unwrap();
+    let target = parent.path().join("target");
+    fs::create_dir(&target).unwrap();
+    symlink(&target, &linked).unwrap();
     assert!(open(&linked, &server).await.is_err());
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
     let other = parent.path().join("other");
     fs::create_dir(&other).unwrap();
     symlink(folder.join("session.db"), other.join("session.db")).unwrap();
