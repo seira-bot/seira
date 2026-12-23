@@ -33,32 +33,36 @@ export interface OwnerHandoffRouteDeps {
   /** Null where the server is not a self-hosted one. */
   handoff: Pick<OwnerHandoff, "status" | "ownerEmail" | "turnOn" | "turnOff"> | null;
   /** The one person of a server that only one person signs in to (own-home.ts). */
-  soleOwner(auth: RequestAuth): boolean;
+  ownHome: { owner(auth: RequestAuth): boolean; ownServer(): { admin: string | null } | null };
   audit(auth: RequestAuth, req: IncomingMessage, row: Omit<AdminActionRow, "at" | "actor">): void;
 }
 
-export function createOwnerHandoffRoutes({ handoff, soleOwner, audit }: OwnerHandoffRouteDeps): RouteHandler {
+export function createOwnerHandoffRoutes({ handoff, ownHome, audit }: OwnerHandoffRouteDeps): RouteHandler {
   /** Security: another admin of this server is not the owner in the record, and a device without an address is the
-   * owner's only where nobody else signs in. */
+   * owner's only where nobody else signs in: no address is on the sign-in list, or only the owner's. */
   const isOwner = (auth: RequestAuth, email: string): boolean => {
     if (!signedInAdmin(auth)) return false;
+    const same = (address: string) => address.trim().toLowerCase() === email.toLowerCase();
     const own = auth.session.email ?? auth.session.owner;
-    return own ? own.trim().toLowerCase() === email.toLowerCase() : soleOwner(auth);
+    if (own) return same(own);
+    const server = ownHome.ownServer();
+    return server !== null && ownHome.owner(auth) && (server.admin === null || same(server.admin));
   };
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== OWNER_HANDOFF_PATH || !handoff || !["GET", "POST"].includes(method)) return PASS;
     res.setHeader("cache-control", "no-store");
     if (!signedInAdmin(auth)) return json(res, 403, { error: "Only an admin who is signed in to this server can see this." });
     if (method === "GET") return json(res, 200, handoff.status());
-    const email = handoff.ownerEmail();
-    if (!email) return json(res, 409, { error: "This server has no hand-off key." });
     const body = await readBody(req) as { on?: unknown; acceptBotsOutsideBox?: unknown } | null;
     if (typeof body?.on !== "boolean" || (body.acceptBotsOutsideBox !== undefined && typeof body.acceptBotsOutsideBox !== "boolean")) {
       return json(res, 400, { error: "Send on: true or false." });
     }
+    // Security: read after the body, which can take its time: the key and its owner may have been replaced meanwhile.
+    const email = handoff.ownerEmail();
+    if (!email) return json(res, 409, { error: "This server has no hand-off key." });
     if (body.on && !isOwner(auth, email)) return json(res, 403, { error: "Only the owner can turn this on. Sign in to this server as the owner first." });
     const status = body.on ? handoff.turnOn({ acceptBotsOutsideBox: body.acceptBotsOutsideBox === true }) : handoff.turnOff();
-    audit(auth, req, { category: "config", action: body.on ? (body.acceptBotsOutsideBox ? "owner-handoff.on-outside-box" : "owner-handoff.on") : "owner-handoff.off", target: { kind: "settings" } });
+    audit(auth, req, { category: "config", action: !body.on ? "owner-handoff.off" : status.key && status.ready && !status.everyBotBoxed ? "owner-handoff.on-outside-box" : "owner-handoff.on", target: { kind: "settings" } });
     return json(res, 200, status);
   };
 }

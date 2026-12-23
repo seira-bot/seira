@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { cloudRequestSignature } from "./cloud-home.ts";
-import { createOwnerHandoff, everyBotBoxed, OWNER_HANDOFF_FILE, OWNER_HANDOFF_KEY_FILE, type EveryBotBoxed } from "./owner-handoff.ts";
+import { createOwnerHandoff, everyBotBoxed, OWNER_HANDOFF_FILE, OWNER_HANDOFF_KEY_FILE, startOwnerHandoff, type EveryBotBoxed } from "./owner-handoff.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -24,8 +24,9 @@ function world({ key = newKey(), boxed = "yes" as EveryBotBoxed, install = true 
   const write = (value: unknown, mode = 0o600) => { const path = join(dataDir, OWNER_HANDOFF_KEY_FILE); writeFileSync(path, JSON.stringify(value), { mode }); chmodSync(path, mode); };
   const record = (over: object = {}) => ({ version: 1, key: state.key, owner: { id: "acct_1234", email: "ada@example.test" }, address: ADDRESS, ...over });
   if (install) write(record());
+  const deps = () => ({ dataDir, sessions, boxed: () => state.boxed, log: (line: string) => void lines.push(line), now, monoNow, startedAt: state.wall, startedMono: state.mono });
   const make = () => {
-    const handoff = createOwnerHandoff({ dataDir, sessions, boxed: () => state.boxed, log: (line) => lines.push(line), now, monoNow, startedAt: state.wall, startedMono: state.mono });
+    const handoff = createOwnerHandoff(deps());
     undo.push(handoff.stop);
     return handoff;
   };
@@ -36,7 +37,7 @@ function world({ key = newKey(), boxed = "yes" as EveryBotBoxed, install = true 
       signature: `v1=${cloudRequestSignature(over.key ?? state.key, timestamp, nonce, "POST", over.path ?? "/api/cloud/pairing", bytes)}` };
   };
   const tick = (ms: number) => { state.wall += ms; state.mono += ms; };
-  return { dataDir, state, lines, sessions, write, record, make, signed, tick };
+  return { dataDir, state, lines, sessions, write, record, deps, make, signed, tick };
 }
 
 describe("a signed request", () => {
@@ -106,6 +107,15 @@ describe("a signed request", () => {
     tick(61_000);
     expect(bad()).toBe(401);
   });
+
+  it("forgets the oldest source when too many fail", () => {
+    const { make, signed } = world(), handoff = make();
+    const bad = (source: string) => handoff.signed(signed(undefined, { key: newKey(), source }))!.status;
+    for (let n = 0; n < 11; n += 1) bad("first");
+    expect(bad("first")).toBe(429);
+    for (let n = 0; n < 1_000; n += 1) bad(`source-${n}`);
+    expect(bad("first")).toBe(401);
+  });
 });
 
 describe("the key file", () => {
@@ -115,6 +125,7 @@ describe("the key file", () => {
     for (const over of [{ key: "short" }, { version: 2 }, { address: "http://studio.example.test" }, { address: "https://localhost" }, { address: `${ADDRESS}/x` }, { owner: { id: "acct_1234" } }, { extra: 1 }]) {
       write(record(over)); refused();
     }
+    writeFileSync(path, JSON.stringify(record()) + " ".repeat(5_000), { mode: 0o600 }); refused();
     if (process.platform !== "win32") {
       write(record(), 0o644); refused();
       rmSync(path); writeFileSync(join(dataDir, "elsewhere"), JSON.stringify(record()), { mode: 0o600 }); symlinkSync(join(dataDir, "elsewhere"), path); refused();
@@ -157,6 +168,60 @@ describe("bots outside a box", () => {
     expect(handoff.signed(signed())!.status).toBe(200);
   });
 
+  it("mark a key that is there at the start, and one that arrives later, with no request to notice it", () => {
+    vi.useFakeTimers();
+    undo.push(() => vi.useRealTimers());
+    const { make, state, write, record } = world({ boxed: "no" }), handoff = make();
+    state.boxed = "yes";
+    expect(handoff.status()).toMatchObject({ blocked: "new_key_needed" });
+    state.boxed = "no"; state.key = newKey(); write(record());
+    vi.advanceTimersByTime(30_000);
+    state.boxed = "yes";
+    expect(handoff.status()).toMatchObject({ blocked: "new_key_needed" });
+  });
+
+  it("mark each key, so an older one that comes back does not work either", () => {
+    const { make, signed, state, write, record, tick } = world({ boxed: "no" }), handoff = make(), first = state.key;
+    state.key = newKey(); write(record()); handoff.status();
+    state.boxed = "yes"; state.key = first; write(record()); tick(1_000);
+    expect(handoff.signed(signed())).toMatchObject({ status: 403, body: { error: "new_key_needed" } });
+  });
+
+  it.skipIf(process.platform === "win32")("mark a key in a file that Seira refuses to use", () => {
+    const { make, signed, state, write, record, dataDir, tick } = world({ boxed: "no", install: false });
+    const blocked = () => { state.boxed = "yes"; tick(1_000); expect(make().signed(signed())).toMatchObject({ status: 403, body: { error: "new_key_needed" } }); state.boxed = "no"; };
+    write(record(), 0o644); make(); write(record()); blocked();
+    state.key = newKey(); write(record({ address: "http://studio.example.test" })); make(); state.boxed = "yes"; write(record()); blocked();
+    // No key can be told from this one, so the next that can be read counts as it. The one after that is new.
+    state.key = newKey(); writeFileSync(join(dataDir, OWNER_HANDOFF_KEY_FILE), `key: ${state.key}`); make(); state.boxed = "yes"; write(record()); blocked();
+    state.boxed = "yes"; state.key = newKey(); write(record()); tick(1_000);
+    expect(make().signed(signed())!.status).toBe(200);
+  });
+
+  it("mark the key in the desktop app too, which never answers", () => {
+    vi.useFakeTimers();
+    undo.push(() => vi.useRealTimers());
+    const { deps, make, state, signed } = world({ boxed: "no" });
+    expect(startOwnerHandoff("managed", deps())).toBeNull();
+    state.boxed = "yes";
+    expect(make().status()).toMatchObject({ ready: true });
+    state.boxed = "no";
+    expect(startOwnerHandoff("desktop", deps())).toBeNull();
+    state.boxed = "yes";
+    expect(make().signed(signed())).toMatchObject({ status: 403, body: { error: "new_key_needed" } });
+    const served = startOwnerHandoff("self-hosted", deps())!;
+    undo.push(served.stop);
+    expect(served.status()).toMatchObject({ key: true });
+  });
+
+  it("cannot be accepted before the box is checked", () => {
+    const { make, state, dataDir } = world({ boxed: "unproven" }), handoff = make();
+    expect(handoff.turnOn({ acceptBotsOutsideBox: true })).toMatchObject({ blocked: "box_not_checked" });
+    expect(readFileSync(join(dataDir, OWNER_HANDOFF_FILE), "utf8")).not.toContain("accepted");
+    state.boxed = "no";
+    expect(handoff.status()).toMatchObject({ blocked: "bots_outside_box" });
+  });
+
   it("need the owner's word again for a new key", () => {
     const { make, state, write, record } = world({ boxed: "no" }), handoff = make();
     handoff.turnOn({ acceptBotsOutsideBox: true });
@@ -193,6 +258,14 @@ it("stays off once an admin turned it off, closes the open sign-ins, and outlive
   const file = join(dataDir, OWNER_HANDOFF_FILE);
   expect(readFileSync(file, "utf8")).not.toContain(state.key);
   if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+});
+
+it("closes the open sign-ins also when the choice cannot be saved", () => {
+  const { make, signed, sessions, dataDir } = world(), handoff = make();
+  handoff.signed(signed());
+  mkdirSync(join(dataDir, OWNER_HANDOFF_FILE));
+  expect(() => handoff.turnOff()).toThrow();
+  expect(sessions.openPairings()).toEqual([]);
 });
 
 it("a choice file that cannot be understood counts as off, with the key marked", () => {

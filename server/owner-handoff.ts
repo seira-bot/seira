@@ -24,6 +24,8 @@ const FAILURE_WINDOW_MS = 60_000;
 const MAX_SOURCES = 1_000;
 const EXPOSURE_CHECK_MS = 30_000;
 const MAX_FILE_BYTES = 4096;
+/** Fits the choice file. With more keys than this the oldest is forgotten. */
+const MAX_EXPOSED = 50;
 
 const httpsAddress = z.string().max(300).refine((value) => {
   try {
@@ -40,8 +42,9 @@ const keySchema = z.strictObject({
 export type OwnerHandoffKey = z.infer<typeof keySchema>;
 
 const fingerprint = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-/** `off` outlives a new key. `accepted` and `exposed` name one key, so a new key starts without them. */
-const choiceSchema = z.strictObject({ version: z.literal(1), off: z.literal(true).optional(), accepted: fingerprint.optional(), exposed: fingerprint.optional() });
+/** `off` outlives a new key. `accepted` and `exposed` name keys, so a new key starts without them. `unreadKeyExposed`: a
+ * key file that Seira could not read was there beside a bot outside a box, so the next key it can read counts as that one. */
+const choiceSchema = z.strictObject({ version: z.literal(1), off: z.literal(true).optional(), accepted: fingerprint.optional(), exposed: z.array(fingerprint).max(MAX_EXPOSED).optional(), unreadKeyExposed: z.literal(true).optional() });
 type Choice = z.infer<typeof choiceSchema>;
 
 /** `unproven`: the box is on and its self-check has not run yet. */
@@ -54,7 +57,7 @@ export function everyBotBoxed(box: { enabled(): boolean; report(): { checks: { p
   return checks.total > 0 && checks.passed === checks.total && checks.failed.length === 0 ? "yes" : "no";
 }
 
-type SmallFile = { state: "absent" } | { state: "unusable"; why: string } | { state: "read"; text: string };
+type SmallFile = { state: "absent" } | { state: "unusable"; why: string; text?: string } | { state: "read"; text: string };
 
 /** Never follows a link and never waits on a pipe. */
 function readPrivateFile(path: string): SmallFile {
@@ -64,7 +67,7 @@ function readPrivateFile(path: string): SmallFile {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return { state: "unusable", why: "it is not a small file" };
-    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) return { state: "unusable", why: "others can read it; make it owner-only (0600)" };
+    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) return { state: "unusable", why: "others can read it; make it owner-only (0600)", text: readFileSync(fd, "utf8") };
     return { state: "read", text: readFileSync(fd, "utf8") };
   } catch { return { state: "unusable", why: "it cannot be read" }; }
   finally { closeSync(fd); }
@@ -72,6 +75,12 @@ function readPrivateFile(path: string): SmallFile {
 
 function parsed<T>(schema: z.ZodType<T>, text: string): T | null {
   try { return schema.parse(JSON.parse(text)); } catch { return null; }
+}
+
+/** The fingerprint of the key in a file that Seira may not accept, or null when no key can be told from it. */
+function anyKeyPrint(text: string | undefined): string | null {
+  const held = text === undefined ? null : parsed(z.looseObject({ key: z.string().min(1) }), text);
+  return held && cloudSignedKeyFingerprint(held.key);
 }
 
 /** Counts failed requests by source. It is asked only after a signature has failed, so it never refuses a valid one. */
@@ -94,50 +103,73 @@ function createFailureLimit(now: () => number) {
 export interface SignedHandoffRequest { timestamp: string | undefined; nonce: string | undefined; signature: string | undefined; body: Buffer; source: string; /** How the request arrived: scheme and host. */ origin: string | null }
 export interface SignedHandoffAnswer { status: 200 | 400 | 401 | 403 | 429 | 503; body: Record<string, unknown> }
 
-export function createOwnerHandoff(deps: {
-  dataDir: string;
-  sessions: Pick<SessionRegistry, "openPairing" | "cancelPairing">;
-  boxed(): EveryBotBoxed;
-  log?: (line: string) => void;
-} & Omit<CloudSignedClockOptions, "clockStore">) {
-  const keyFile = join(deps.dataDir, OWNER_HANDOFF_KEY_FILE), choiceFile = join(deps.dataDir, OWNER_HANDOFF_FILE);
-  const log = deps.log ?? (() => {});
-  const failed = createFailureLimit(deps.monoNow ?? (() => performance.now()));
-  let verifier: { print: string; verify: ReturnType<typeof createCloudRequestVerifier>["verify"] } | null = null;
-  let windows: Array<{ id: string; expiresAt: number }> = [];
-  let warned = "";
-  removeDeadTempFiles(deps.dataDir, [basename(keyFile), basename(choiceFile)]);
+interface HandoffFilesDeps { dataDir: string; boxed(): EveryBotBoxed; log?: (line: string) => void }
 
+function handoffFiles({ dataDir, boxed, log = () => {} }: HandoffFilesDeps) {
+  const keyFile = join(dataDir, OWNER_HANDOFF_KEY_FILE), choiceFile = join(dataDir, OWNER_HANDOFF_FILE);
+  let warned = "";
+  removeDeadTempFiles(dataDir, [basename(keyFile), basename(choiceFile)]);
   const warn = (line: string) => {
     if (warned !== line) log(line);
     warned = line;
   };
 
-  const readKey = (): { record: OwnerHandoffKey; print: string } | null => {
-    const file = readPrivateFile(keyFile);
-    if (file.state === "absent") return null;
-    const record = file.state === "read" ? parsed(keySchema, file.text) : null;
-    if (record) return { record, print: cloudSignedKeyFingerprint(record.key) };
-    warn(`owner hand-off: ${OWNER_HANDOFF_KEY_FILE} is ignored: ${file.state === "unusable" ? file.why : "it is not a hand-off key"}`);
-    return null;
-  };
-
   /** Security: a choice file that cannot be understood may have named this key as exposed, so it counts as off and exposed. */
-  const readChoice = (print: string): Choice => {
+  const readChoice = (print: string | null): Choice => {
     const file = readPrivateFile(choiceFile);
     if (file.state === "absent") return { version: 1 };
-    return (file.state === "read" ? parsed(choiceSchema, file.text) : null) ?? { version: 1, off: true, exposed: print };
+    return (file.state === "read" ? parsed(choiceSchema, file.text) : null) ?? { version: 1, off: true, ...(print ? { exposed: [print] } : { unreadKeyExposed: true as const }) };
   };
 
   const save = (choice: Choice) => writeFileDurably(choiceFile, `${JSON.stringify(choice)}\n`, { mode: 0o600 });
 
-  /** Security: a bot outside a box can have copied the key, so the key stays marked after every bot is in a box again. */
-  const noteExposure = (print: string, choice: Choice): Choice => {
-    if (deps.boxed() !== "no" || choice.exposed === print) return choice;
-    const next = { ...choice, exposed: print };
-    try { save(next); } catch { warn(`owner hand-off: ${OWNER_HANDOFF_FILE} cannot be written`); }
+  /** Security: a bot outside a box can have copied the key, so the key stays marked after every bot is in a box again. A key
+   * in a file that Seira refuses to use is marked too: the file may be put right later. */
+  const noteExposure = (print: string | null): Choice => {
+    const choice = readChoice(print), { exposed = [], unreadKeyExposed, ...rest } = choice;
+    const outside = boxed() === "no";
+    let next = choice;
+    if (print === null) {
+      if (outside && !unreadKeyExposed) next = { ...choice, unreadKeyExposed: true };
+    } else if ((outside || unreadKeyExposed) && !(exposed.includes(print) && !unreadKeyExposed)) {
+      next = { ...rest, exposed: [...exposed.filter((known) => known !== print), print].slice(-MAX_EXPOSED) };
+    }
+    if (next !== choice) try { save(next); } catch { warn(`owner hand-off: ${OWNER_HANDOFF_FILE} cannot be written`); }
     return next;
   };
+
+  return {
+    save,
+    /** The key that may be used, with what is known about it. It marks an exposed key on the way. */
+    read(): { record: OwnerHandoffKey; print: string; choice: Choice } | null {
+      const file = readPrivateFile(keyFile);
+      if (file.state === "absent") return null;
+      const record = file.state === "read" ? parsed(keySchema, file.text) : null;
+      const print = record ? cloudSignedKeyFingerprint(record.key) : anyKeyPrint(file.text);
+      const choice = noteExposure(print);
+      if (record && print) return { record, print, choice };
+      warn(`owner hand-off: ${OWNER_HANDOFF_KEY_FILE} is ignored: ${file.state === "unusable" ? file.why : "it is not a hand-off key"}`);
+      return null;
+    },
+  };
+}
+
+/** A key can arrive while a bot outside a box is at work, with no request to notice it. */
+function watchExposure(look: () => unknown): () => void {
+  look();
+  const timer = setInterval(look, EXPOSURE_CHECK_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+export type OwnerHandoffDeps = HandoffFilesDeps & { sessions: Pick<SessionRegistry, "openPairing" | "cancelPairing"> } & Omit<CloudSignedClockOptions, "clockStore">;
+
+export function createOwnerHandoff(deps: OwnerHandoffDeps) {
+  const files = handoffFiles(deps);
+  const log = deps.log ?? (() => {});
+  const failed = createFailureLimit(deps.monoNow ?? (() => performance.now()));
+  let verifier: { print: string; verify: ReturnType<typeof createCloudRequestVerifier>["verify"] } | null = null;
+  let windows: Array<{ id: string; expiresAt: number }> = [];
 
   const closeWindows = () => {
     for (const { id } of windows) deps.sessions.cancelPairing(id);
@@ -156,17 +188,16 @@ export function createOwnerHandoff(deps: {
   };
 
   const current = () => {
-    const held = readKey();
+    const held = files.read();
     if (!held) { closeWindows(); return null; }
     const verify = verifierFor(held.print, held.record.key);
-    const choice = noteExposure(held.print, readChoice(held.print));
-    const boxed = deps.boxed();
+    const { choice } = held, boxed = deps.boxed();
     let blocked: OwnerHandoffBlock | null = null;
     if (choice.off) blocked = "off";
     else if (boxed === "unproven") blocked = "box_not_checked";
-    else if (boxed === "yes") blocked = choice.exposed === held.print ? "new_key_needed" : null;
+    else if (boxed === "yes") blocked = choice.exposed?.includes(held.print) ? "new_key_needed" : null;
     else if (choice.accepted !== held.print) blocked = "bots_outside_box";
-    return { ...held, verify, choice, boxed, blocked };
+    return { ...held, verify, boxed, blocked };
   };
 
   const status = (): OwnerHandoffStatus => {
@@ -175,14 +206,11 @@ export function createOwnerHandoff(deps: {
     return { key: true, owner: now.record.owner.email, address: now.record.address, ready: now.blocked === null, ...(now.blocked ? { blocked: now.blocked } : {}), everyBotBoxed: now.boxed === "yes" };
   };
 
-  // A key can arrive while a bot outside a box is at work, with no request to notice it.
-  current();
-  const timer = setInterval(() => { current(); }, EXPOSURE_CHECK_MS);
-  timer.unref();
+  const stop = watchExposure(current);
 
   return {
     status,
-    ownerEmail: (): string | null => readKey()?.record.owner.email ?? null,
+    ownerEmail: (): string | null => files.read()?.record.owner.email ?? null,
     /** Null when this server has no key: the route is then not there. */
     signed(input: SignedHandoffRequest): SignedHandoffAnswer | null {
       const now = current();
@@ -225,19 +253,27 @@ export function createOwnerHandoff(deps: {
       if (!now) return { key: false };
       const { exposed, accepted } = now.choice;
       const next = acceptBotsOutsideBox && now.boxed === "no" ? now.print : accepted;
-      save({ version: 1, ...(next ? { accepted: next } : {}), ...(exposed ? { exposed } : {}) });
+      files.save({ version: 1, ...(next ? { accepted: next } : {}), ...(exposed ? { exposed } : {}) });
       return status();
     },
     turnOff(): OwnerHandoffStatus {
       const now = current();
       if (!now) return { key: false };
       const { exposed } = now.choice;
-      save({ version: 1, off: true, ...(exposed ? { exposed } : {}) });
       closeWindows();
+      files.save({ version: 1, off: true, ...(exposed ? { exposed } : {}) });
       return status();
     },
-    stop: () => clearInterval(timer),
+    stop,
   };
 }
 
 export type OwnerHandoff = ReturnType<typeof createOwnerHandoff>;
+
+/** Only a self-hosted server answers. The desktop app can use the same data folder with bots outside a box, so there the
+ * key is only marked. */
+export function startOwnerHandoff(place: "self-hosted" | "desktop" | "managed", deps: OwnerHandoffDeps): OwnerHandoff | null {
+  if (place === "self-hosted") return createOwnerHandoff(deps);
+  if (place === "desktop") watchExposure(handoffFiles(deps).read);
+  return null;
+}

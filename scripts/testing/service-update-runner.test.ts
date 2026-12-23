@@ -545,6 +545,16 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.blocked()).toBe(`installed=${OLD}\ntarget=${NEW}\n`);
   });
 
+  it("never copies the owner hand-off's key and choices, and a rollback leaves the ones that are there", () => {
+    const box = host(), key = join(box.data, "owner-handoff-key.json"), choice = join(box.data, "owner-handoff.json");
+    writeFileSync(key, "old key");
+    expect(box.run(["--now"]).status).toBe(0);
+    writeFileSync(key, "new key");
+    writeFileSync(choice, "off");
+    expect(box.run(["--rollback", "--yes"]).status).toBe(0);
+    expect([readFileSync(key, "utf8"), readFileSync(choice, "utf8")]).toEqual(["new key", "off"]);
+  });
+
   it("goes back only with the clone record as it is now", () => {
     for (const [before, after] of [["frozen", "frozen"], ["staged", "revoked"], [null, "frozen"], ["frozen", ""]] as const) {
       const box = host();

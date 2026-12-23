@@ -44,7 +44,9 @@ JOURNAL="$STATE/journal"
 BLOCKED="$STATE/blocked"
 IDLE="$STATE/idle"
 # Big folders of the data that no version changes on an update: kept out of the copy, and left alone by a rollback.
-SKIP="task-workspaces workspaces browser native tools app"
+# SECURITY: neither are the key of the owner hand-off and the choices about it (server/owner-handoff.ts): an old key, or
+# a hand-off that was turned off since, must not come back.
+SKIP="task-workspaces workspaces browser native tools app owner-handoff-key.json owner-handoff.json"
 SAFE_DIR='^/[A-Za-z0-9/._-]{1,200}$'
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+$'
 

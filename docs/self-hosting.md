@@ -1286,7 +1286,7 @@ key that it shares with that dashboard. Without the key the route does not exist
 setup command for the key yet.
 
 The key and the owner record are in one file in the data folder, `owner-handoff-key.json`. Only the server's user may
-read it (mode 0600). Seira ignores a file that others can read.
+read it (mode 0600). Seira ignores a file that others can read. On Windows it does not check this.
 
 ```json
 {
@@ -1316,7 +1316,10 @@ then has a session with admin rights, which you can end in the list of paired de
 and can read the key. A copied key gives admin rights from anywhere, also after the bot is gone. So the hand-off is on by
 itself only while every bot runs in a box (`SEIRA_BOT_BOX=1`) and the box passed its check. In all other cases it is
 refused until the owner accepts the risk. If a bot could run outside a box while a key was there, that key does not work
-again when every bot is back in a box: use a new key.
+again when every bot is back in a box: use a new key. This also holds for a key in a file that Seira ignored.
+
+A box has limits here. A bot in a box can change files in the home folder of the server's user, for example `~/.bashrc`,
+and what it writes there can run outside the box later. Run Seira as a user of its own that nobody signs in to.
 
 | A valid request gets `403` with | It means |
 |---|---|
@@ -1328,11 +1331,14 @@ again when every bot is back in a box: use a new key.
 
 `GET /api/owner-handoff` tells a signed-in admin the state. `POST /api/owner-handoff` with `{"on":false}` turns it off
 and closes the open sign-ins. `{"on":true}` turns it on, and `{"on":true,"acceptBotsOutsideBox":true}` also accepts the
-risk. Only the owner in the record can turn it on, from a signed-in session: a local request without a session is refused.
-The choice is kept in `owner-handoff.json`. Admin activity records each change.
+risk. Only the owner in the record can turn it on, from a signed-in session. A paired device without an email counts as
+the owner's when the sign-in list names nobody else as an admin. A local request without a session is refused, but a
+program on the server's machine can pair itself first, and so can a bot outside a box. To stop that, set
+`SEIRA_LOOPBACK_TRUST=service`. The choice is kept in `owner-handoff.json`. Admin activity records each change.
 
-A Seira backup holds neither file, and a restore leaves the ones on the server as they are. A disk snapshot can bring an
-old key back: after you restore one, replace the key, end all sessions and check the owner in the file.
+A Seira backup and the copy that an update makes hold neither file, and a restore or a rollback leaves the ones on the
+server as they are. A disk snapshot, or a copy of the data folder that you made yourself, can bring an old key back: after
+you restore one, replace the key, end all sessions and check the owner in the file.
 
 ### Loopback trust: owner or service
 
