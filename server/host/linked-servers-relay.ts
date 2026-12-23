@@ -6,7 +6,9 @@
 //   an invite's session reaches ACCEPT_PATH, a link's session reaches GUEST_PATHS, and anything else is 404.
 // - A stream's credential must be the one the session was opened with. Any other is refused and counts as a failed try.
 //   FAILED_TRIES in TRIES_MS lock that link or invite out of the relay for LOCK_MS.
-// - The relay admits only the invites and links named here now: a used, expired, ended, removed or locked one is not.
+// - The relay admits only the invites and links named here now, and those whose session is still open: a used, expired,
+//   ended, removed or locked one is not, and no key here opens a new session for it.
+// - A removed link hears so inside its session. Nothing outside a session ends a link.
 // Open risk: a handshake that no key here opens is not counted, since nothing in it says which link it was for.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
@@ -36,17 +38,27 @@ export interface RelayPeer { kind: LinkSecret; id: string }
 export interface LinkRelayHost {
   /** What an invite carries to reach this server, or null while the relay identity is not known. */
   descriptor(): E2EDescriptor | null;
+  /** How many more links and invites the relay can admit beside the phones and the ones it has. */
+  room(): number;
   /** A link or invite was added: the relay hears of it now. */
   added(): void;
   /** One may be named no more: its sessions end once the answers in them have gone out, and the relay forgets it. */
   dropped(): void;
+  /** An admin removed this link: as `dropped`, and its joiner is told inside its sessions that the link is over. */
+  removed(guest: string): void;
 }
+
+/** Why an open session of a link or invite was ended to make room: it had more sessions than one may hold, all of them
+ * together had more than they may hold, or phones took its place in the relay's admission set. */
+export type EvictReason = "own" | "shared" | "room";
 
 /** What the host of the relay sessions needs from the linked servers. */
 export interface LinkGuests {
   named: E2EGuests;
   serve(guest: string, req: IncomingMessage, res: ServerResponse): Promise<void>;
   attach(host: LinkRelayHost): void;
+  /** One of this guest's open sessions was ended to make room. */
+  evicted(guest: string, reason: EvictReason): void;
 }
 
 type Request = Pick<RouteContext, "req" | "res" | "url" | "path" | "method">;
@@ -89,10 +101,11 @@ export interface RelayGuestsDeps {
   live(id: string): boolean;
   accept(ctx: Request, peer: RelayPeer): Promise<void>;
   exchange(ctx: Request, peer: RelayPeer): Promise<void>;
+  evicted(peer: RelayPeer, reason: EvictReason): void;
   tooMany: string;
 }
 
-export function createRelayGuests({ file, now, live, accept, exchange, tooMany }: RelayGuestsDeps) {
+export function createRelayGuests({ file, now, live, accept, exchange, evicted, tooMany }: RelayGuestsDeps) {
   let host: LinkRelayHost | null = null;
   const tries = new Map<string, { count: number; since: number; lockedUntil: number }>();
   const locked = (peer: RelayPeer) => (tries.get(guestId(peer))?.lockedUntil ?? 0) > now();
@@ -118,6 +131,7 @@ export function createRelayGuests({ file, now, live, accept, exchange, tooMany }
       return peer.kind === "invite" ? accept(ctx, peer) : exchange(ctx, peer);
     },
     attach(next) { host = next; },
+    evicted(id, reason) { const peer = peerOf(id); if (peer) evicted(peer, reason); },
   };
 
   return {
@@ -128,6 +142,7 @@ export function createRelayGuests({ file, now, live, accept, exchange, tooMany }
     },
     links: () => relayed().length,
     inviteOpen: () => openInvites().length > 0,
+    room: () => host?.room() ?? 0,
     /** This session brought a credential that is not its own. */
     failed(peer: RelayPeer): void {
       const at = now();
@@ -139,7 +154,7 @@ export function createRelayGuests({ file, now, live, accept, exchange, tooMany }
       Object.assign(entry, { count: 0, since: at, lockedUntil: at + LOCK_MS });
       host?.dropped();
     },
-    forget(peer: RelayPeer): void { tries.delete(guestId(peer)); },
+    removed(peer: RelayPeer): void { tries.delete(guestId(peer)); host?.removed(guestId(peer)); },
     added(): void { host?.added(); },
     dropped(): void { host?.dropped(); },
   };

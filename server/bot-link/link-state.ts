@@ -35,6 +35,10 @@ export const stateSchema = z.object({
   threads: z.record(z.string(), z.object({ threadId: z.string(), at: z.number() })),
   /** Hand-offs taken from another place, by assignment id. */
   work: z.record(z.string(), workSchema),
+  /** On a guest link with a time limit for unsent work: the open hand-offs to the peer that it took, and when. */
+  taken: z.record(z.string(), z.number()).optional(),
+  /** When `taken` began, on a link from before it: the peer may have taken an earlier hand-off without a note here. */
+  takenSince: z.number().optional(),
 });
 export type LinkState = z.infer<typeof stateSchema>;
 export type Work = z.infer<typeof workSchema>;

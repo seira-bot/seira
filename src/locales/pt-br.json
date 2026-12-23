@@ -5244,6 +5244,7 @@
   "activity.action.linked-server.a2a-add": "Adicionou um agente vinculado",
   "activity.action.linked-server.update": "Alterou um vínculo",
   "activity.action.linked-server.token-rotate": "Substituiu o token de um agente vinculado",
+  "activity.action.linked-server.relay-evict": "Encerrou uma conexão de relay de um vínculo para liberar espaço",
   "activity.action.linked-server.remove": "Removeu um vínculo",
   "activity.crossing.line": "Tarefa passada de {from} para {to}",
   "activity.crossing.started": "Iniciada",

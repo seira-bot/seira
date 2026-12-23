@@ -6,7 +6,8 @@
 //   is resolved once, every answer must be public, and the socket connects to those answers. TLS is checked against the
 //   node's name.
 // - Every request goes out inside a session that proved it holds the private half of the key the invite pinned. A close
-//   code or a failed handshake is an error of the request, never an answer: a relay can write any close code.
+//   code or a failed handshake is an error of the request, never an answer: a relay can write any close code. Only what
+//   the inviter says inside a session (`removed`) means that the link is over.
 import type { LookupAddress } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import type { LookupFunction } from "node:net";
@@ -46,6 +47,8 @@ export interface RelayRouteOptions extends DestinationDeps {
   kind: LinkSecret;
   /** The invite's code or the link's token, read at each connect. */
   secret(): string | undefined;
+  /** The inviter said inside a session that it removed this link. */
+  removed?(): void;
   /** Tests only: where a node is, in place of `wss://<node>`, and a certificate authority to trust for it. */
   baseUrl?(node: string): string;
   ca?: string;
@@ -69,7 +72,7 @@ function retryAfter(code: number, reason: string): number {
 
 export interface RelayRoute { fetch: typeof fetch; close(): void }
 
-export function createRelayRoute({ descriptor, kind, secret, baseUrl, ca, bodyIdleMs = FILE_IDLE_MS, ...destination }: RelayRouteOptions): RelayRoute {
+export function createRelayRoute({ descriptor, kind, secret, removed, baseUrl, ca, bodyIdleMs = FILE_IDLE_MS, ...destination }: RelayRouteOptions): RelayRoute {
   let current: E2ESession<never> | null = null, opening: Promise<E2ESession<never>> | null = null;
   let closed = false, notBefore = 0;
 
@@ -102,7 +105,7 @@ export function createRelayRoute({ descriptor, kind, secret, baseUrl, ca, bodyId
         settled = true;
         if (closed) { session.shutdown(); break; }
         current = session;
-        void session.closed.then(() => { if (current === session) current = null; });
+        void session.closed.then(() => { if (current === session) current = null; if (session.removed && !closed) removed?.(); });
         return session;
       } catch (error) { failure = error; }
     }

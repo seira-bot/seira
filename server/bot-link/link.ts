@@ -34,8 +34,11 @@ import type { Level } from "../runtime/types.ts";
 import { endedSchema, stateSchema, type EndedLink, type LinkState, type Work } from "./link-state.ts";
 import { BRIEF_MAX, EXCHANGE_BYTES, FILES_MAX, LINK_EXPIRES_MS, PEERS_MAX, frameSchema, guestFrameSchema, handoffOfRoot, isLinkedId, linkRoot, linkedId, parseLinked, peerKey,
   type FileMeta, type FileWay, type Frame, type HandoffFrame, type LinkedBot, type Numbered, type Place, type ResultFrame } from "./protocol.ts";
+import type { LinkEvent, LinkPolicy, LinkRefusal } from "./link-policy.ts";
+import { UNREACHED, createUnsent } from "./unsent.ts";
 
 export type { EndedLink, LinkState } from "./link-state.ts";
+export type { LinkEvent, LinkPolicy, LinkRefusal } from "./link-policy.ts";
 
 const FILE = "bot-link.json";
 const ENDED_FILE = "bot-link-ended.json";
@@ -140,29 +143,6 @@ export interface BotLinkDeps {
   log?(line: string): void;
 }
 
-/** Why work from a peer was refused. `bot`: the bot is not there or not exposed. `unavailable`: it takes no work now.
- * `root`: work that this link did not start uses its id. `limit`: the policy did not admit it. */
-export type LinkRefusal = "bot" | "unavailable" | "root" | "limit" | "files" | "error";
-/** One crossing of a guest link, for the activity record: who, and which hand-off, never its words. `bot` is the bot of
- * this server, `far` the peer's. A restart sends a hand-off again, so `sent` can come twice for one `id`. */
-export type LinkEvent = { peer: string; bot: string; far: string; farName?: string; id: string } & ({ kind: "sent" | "received" } | { kind: "refused"; reason: LinkRefusal }
-  | { kind: "result-sent" | "result-received"; ok: boolean; outcome?: string });
-
-/** How far a guest link trusts its peer. */
-export interface LinkPolicy {
-  /** The peer's key, set by this server: the peer cannot choose the address its bots get here. */
-  key: string;
-  /** The peer can see this bot and hand it work. Asked again at every hand-off. */
-  exposed(botId: string): boolean;
-  /** Why one more hand-off from the peer is refused now, with `open` of its hand-offs at work here. Null admits it. */
-  admit(peer: string, open: number): string | null;
-  /** What the peer is told when work fails here, in place of the local text. */
-  failText(text: string): string;
-  /** `handedTo`: the hand-off tool's answer. `otherSide`: the peer, in the texts that name it. */
-  words: { handedTo: string; otherSide: string };
-  record?(event: LinkEvent): void;
-}
-
 export interface CoordinateContext {
   sender: LocalBot;
   address: { groupId?: string; threadId: string; botId: string };
@@ -195,7 +175,7 @@ export function createBotLink(deps: BotLinkDeps) {
   const outboundListeners = new Set<(peer: string) => void>();
   const wantedListeners = new Set<() => void>();
   /** Hand-offs this side sent whose result has not come back. */
-  type Pending = { peer: string; frame: HandoffFrame; files: readonly PassedFile[]; settle(result: HostTurnResult): void; threadId: string; cancelled: boolean; busy?: boolean; tries: number };
+  type Pending = { peer: string; frame: HandoffFrame; files: readonly PassedFile[]; settle(result: HostTurnResult): void; threadId: string; createdAt: number; cancelled: boolean; busy?: boolean; tries: number };
   const pending = new Map<string, Pending>();
   /** Hand-offs whose result came: the rest that end here (cut by restarts, refused, stopped) are stopped where they run. */
   const resulted = new Set<string>();
@@ -237,6 +217,7 @@ export function createBotLink(deps: BotLinkDeps) {
   const workFor = (peer: string, frame: HandoffFrame, person = false): Work => ({ peer, root: linkRoot(frame.id), from: frame.from.name,
     ...(person && frame.person && !policy ? { person: frame.person } : {}), at: now(), ...(policy ? { to: frame.to, by: frame.from.botId } : {}) });
   const crossing = (peer: string, frame: HandoffFrame) => ({ peer, bot: frame.to, far: frame.from.botId, farName: frame.from.name, id: frame.id });
+  const unsent = createUnsent({ limitMs: policy?.unsentMs, now, state: () => state, save, open: (id) => pending.has(id), ended: (id) => ENDED.has(deps.coordinator().node(id)?.status ?? "completed") });
   const directory = (): LinkedBot[] => deps.bots().filter((bot) => !bot.hidden && !bot.movedTo && /^[\w-]{1,128}$/u.test(bot.id) && offered(bot)).map((bot) => ({
     id: bot.id, name: bot.name, ...(bot.title ? { title: bot.title.slice(0, 200) } : {}), ...(bot.description ? { description: bot.description.slice(0, 400) } : {}),
     ...(deps.model?.(bot) ? { model: deps.model(bot)!.slice(0, 200) } : {}), level: deps.level(bot),
@@ -397,12 +378,10 @@ export function createBotLink(deps: BotLinkDeps) {
     if (files.length) frame.files = metaOf(files);
     audit({ kind: "sent", peer: address.peer, bot: frame.from.botId, far: address.botId, farName: remoteOf(node.botId)?.bot.name, id: node.id });
     return new Promise<HostTurnResult>((settle) => {
-      const entry: Pending = { peer: address.peer, frame, files, settle, threadId: node.threadId, cancelled: false, tries: 0 };
+      const entry: Pending = { peer: address.peer, frame, files, settle, threadId: node.threadId, createdAt: node.createdAt, cancelled: false, tries: 0 };
       const abort = () => {
         if (entry.cancelled || pending.get(node.id) !== entry) return;
-        entry.cancelled = true;
-        send(entry.peer, { t: "cancel", id: node.id });
-        settle({ ok: false, text: STOPPED });
+        giveUp(entry, STOPPED);
       };
       pending.set(node.id, entry);
       keepAlive();
@@ -411,11 +390,27 @@ export function createBotLink(deps: BotLinkDeps) {
       dispatch(entry);
     });
   }
+  /** The hand-off ends here without its result. The peer is told, since it may have it although it never said so. */
+  function giveUp(entry: Pending, text: string): void {
+    const { id } = entry.frame, one = linkOf(entry.peer);
+    entry.cancelled = true;
+    if (policy?.unsentMs !== undefined) one.outbox = one.outbox.filter(({ frame }) => frame.t !== "handoff" || frame.id !== id);
+    send(entry.peer, { t: "cancel", id });
+    entry.settle({ ok: false, text });
+  }
+  function acknowledged(peer: string, frame: Frame): void {
+    unsent.took(frame);
+    if (frame.t !== "cancel" || !pending.get(frame.id)?.cancelled || !unsent.untaken(frame.id)) return;
+    pending.delete(frame.id);
+    unspool(peer, frame.id);
+    keepAlive();
+  }
   /** Sends a hand-off, its files first where a computer sends them. Files that could not go yet are tried again on a
    * timer and with the next session; ones the Cloud refuses three times end the hand-off with the reason. */
   function dispatch(entry: Pending): void {
     const id = entry.frame.id, mine = () => !entry.cancelled && pending.get(id) === entry;
     if (!mine()) return;
+    if (unsent.overdue(id, entry.createdAt)) { giveUp(entry, UNREACHED); return; }
     if (!entry.files.length || state?.role !== "dialer") { send(entry.peer, entry.frame); return; }
     if (entry.busy) return;
     entry.busy = true;
@@ -585,6 +580,7 @@ export function createBotLink(deps: BotLinkDeps) {
         if (entry && entry.peer !== peer) return;
         const finish = (note = "") => {
           settled(`got:${frame.id}`);
+          if (entry) unsent.took(entry.frame);
           send(peer, { t: "done", id: frame.id });
           unspool(peer, frame.id);
           if (!entry || pending.get(frame.id) !== entry) return;
@@ -648,6 +644,7 @@ export function createBotLink(deps: BotLinkDeps) {
     };
     oldest(state.work, kept);
     oldest(state.threads, () => false);
+    if (unsent.prune()) dropped = true;
     if (dropped) save();
   }
 
@@ -795,6 +792,7 @@ export function createBotLink(deps: BotLinkDeps) {
         if (!state) return `The link to ${words.otherSide} was turned off, so this was not delivered.`;
         const left = deps.rooms?.problem(node);
         if (left) return left;
+        if (unsent.overdue(node.id, node.createdAt)) return UNREACHED;
         return remoteOf(node.botId) ? undefined : "That bot's place is no longer linked, or the bot is no longer there.";
       },
       // A node that only stands for who asked (a room, another place's requester) has no parent and runs nothing: it is
@@ -975,7 +973,7 @@ export function createBotLink(deps: BotLinkDeps) {
     outgoing(peer: string, ack: number): Numbered[] {
       const one = live.get(peer);
       if (!one) return [];
-      one.outbox = one.outbox.filter((entry) => { if (entry.seq > ack) return true; counted(one, entry.frame, -1); return false; });
+      one.outbox = one.outbox.filter((entry) => { if (entry.seq > ack) return true; counted(one, entry.frame, -1); acknowledged(peer, entry.frame); return false; });
       const taken: Numbered[] = [];
       let bytes = 0;
       for (const entry of one.outbox) {

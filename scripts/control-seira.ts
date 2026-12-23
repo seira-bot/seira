@@ -498,7 +498,7 @@ export async function launchVerificationServer(
     async close() {
       if (closed) return;
       closed = true;
-      await waitForExit(child, { signal: "SIGTERM" });
+      await waitForExit(child, { signal: "SIGTERM", graceMs: 15_000 });
       await removeFolders();
     },
   };

@@ -94,6 +94,10 @@ A subagent group (`server/subagent-groups/`) is one row of `subagent_groups` in 
 - **Restart**: a cut task that may write ends `failed(interrupted)` and is never run again. A cut reader runs once more, then ends the same way. A group in a restored workspace does not go on, not even one that only a later version can read.
 - **Result**: stored first, then delivered in the plan's order under a stable `deliveryId`. A crash between the two delivers it again under the same id, so the receiver drops one it already has.
 - A row that is damaged or from another version never runs and holds up no other group. Its plan is checked again on every read. An open one stays as it is; proposals, withdrawn and delivered groups are removed after 30 days, readable or not.
+- **Files** (`workspaces.ts`): every task of a group starts from one frozen copy of the person's folder, local changes and new files included, files git ignores not. That folder is only read; no program its repository settings name is run. A writer has a folder of its own with that copy, and nothing of other writers, not even of one it waited for.
+- **Scope of a writer** is held by the bot box: its folder is read-only there but for the paths it may write. Where this server has no box that does so (macOS, Windows, a Linux without bubblewrap), a writer is refused. Whoever starts the engine asks `holds` about the box it really makes. A single file named as a path can be changed there, but not deleted or replaced by another. What it made is compared with the frozen copy as well, and a change outside its paths refuses the whole output.
+- **Left out** of every copy, and named: nested repositories, links that leave the folder, and Seira's secret folder. An output that has one of them is refused. `.git` is in no copy and no output.
+- **A reader** gets a read-only folder of its own: the frozen copy with the stored outputs of the completed writers it is given. A writer without a stored output, or two that changed the same file, refuses it. Nothing brings an output back into the person's folder yet.
 
 ## 6. Budgets and clocks
 

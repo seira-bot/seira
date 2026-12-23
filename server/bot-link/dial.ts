@@ -25,21 +25,25 @@ export const FILE_IDLE_MS = 60_000;
 const FAR_REFUSED = "the other side did not take or give the file";
 const PROBE_MAX = 4_096;
 
-/** The body of `response` as text, or null when it is longer than `max` bytes (`over`) or breaks off; and the bytes read. */
-async function readUpTo(response: Response, max: number): Promise<{ text: string | null; bytes: number; over: boolean }> {
+/** The body of `response` as text, or null when it is longer than `max` bytes (`over`), breaks off or is not whole after
+ * `ms`; and the bytes read. */
+async function readUpTo(response: Response, max: number, ms?: number): Promise<{ text: string | null; bytes: number; over: boolean }> {
   if (!response.body) return { text: null, bytes: 0, over: false };
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
-  let bytes = 0;
+  let bytes = 0, late = false;
+  const limit = ms === undefined ? undefined : setTimeout(() => { late = true; void reader.cancel().catch(() => {}); }, ms);
+  limit?.unref?.();
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      if (late) return { text: null, bytes, over: false };
       if (done) break;
       bytes += value.byteLength;
       if (bytes > max) { await reader.cancel().catch(() => {}); return { text: null, bytes, over: true }; }
       chunks.push(value);
     }
-  } catch { return { text: null, bytes, over: false }; }
+  } catch { return { text: null, bytes, over: false }; } finally { clearTimeout(limit); }
   return { text: Buffer.concat(chunks).toString("utf8"), bytes, over: false };
 }
 /** The body of `response` as text, or null when it is longer than `max` bytes or breaks off. */
@@ -90,6 +94,8 @@ export interface DialerOptions {
   room?(to: string, bytes: number): (() => void) | null;
   /** The largest answer read, in bytes. Absent: any. */
   answerMax?: number;
+  /** With `answerMax`: how long the whole body of an answer may take to arrive, however steadily it comes. */
+  answerMs?: number;
   /** A guest link's budget of answer bytes read in a window, with `answerMax`: an answer is read only up to what is left.
    * One that is longer is not taken, and the next exchange waits until a whole `answerMax` fits. */
   reads?: { left(): number; spend(bytes: number): void; waitFor(bytes: number): number };
@@ -102,7 +108,7 @@ export interface DialerOptions {
 }
 
 export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, holdMs = HOLD_MS, firstRetryMs = FIRST_RETRY_MS, level = PROTOCOL_LEVEL, paths = { sync: SYNC_PATH, file: FILE_PATH }, farText = true,
-  takes, budget, room, answerMax, reads, sends, pace, fileIdleMs }: DialerOptions) {
+  takes, budget, room, answerMax, answerMs, reads, sends, pace, fileIdleMs }: DialerOptions) {
   let running = false, stopped = true, asleep = false, needsPairing = false;
   let lastStart = 0, lastEnd = 0, lastFresh = Number.NEGATIVE_INFINITY, roomAt = 0, paceWait = 0;
   let session = "", ack = 0, fresh = true, retryMs = firstRetryMs, slowMs = firstRetryMs, narrow = Number.POSITIVE_INFINITY;
@@ -201,7 +207,7 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
   async function answerOf(response: Response): Promise<unknown> {
     if (answerMax === undefined) return response.json();
     const room = reads ? Math.min(answerMax, reads.left()) : answerMax;
-    const read = await readUpTo(response, room);
+    const read = await readUpTo(response, room, answerMs);
     reads?.spend(Math.min(read.bytes, room));
     if (read.over && reads && room < answerMax) { roomAt = Date.now() + reads.waitFor(answerMax); return undefined; }
     if (read.text === null) throw new Error("the answer was too large or did not arrive whole");
