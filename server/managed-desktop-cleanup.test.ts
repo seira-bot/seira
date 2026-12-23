@@ -46,7 +46,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
   // An open "may I use your computer?" question, by thread, for the generation that asked it.
   const yourComputerAsks = new Map<string, string>();
   const started = new Map<string, ReturnType<typeof deferred>>(), interrupted = new Map<string, ReturnType<typeof deferred>>();
-  const interruptCalls: string[] = [], cancelled: string[] = [], revoked: string[] = [], messages: string[] = [], settled: string[] = [], detached: string[] = [];
+  const interruptCalls: string[] = [], cancelled: string[] = [], groupStops: string[][] = [], revoked: string[] = [], messages: string[] = [], settled: string[] = [], detached: string[] = [];
   const roomStops: Array<{ threadId: string; status: string; detail: string; byHarness?: boolean }> = [];
   const causes: Array<{ threadId: string; cause: string; interrupted: boolean }> = [];
   // What Stop does and a computer-wait park must not: stop the request, its teammates, the person's message.
@@ -68,6 +68,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
   }
   const context = vm.createContext({
     companyShutdown: false, providerInstancesChanging: new Set(),
+    subagentGroups: { stopInstances: (ids: string[]) => groupStops.push([...ids]) },
     providerAuthSessions: { clearInstance() {} }, bus: { detach: (id: string) => detached.push(id) },
     liveTurnByThread: new Map(), stoppedTurnText: (_threadId: string, _turnId: string | undefined, cause: string) => cause,
     turnStops: { stopping: (threadId: string, _turnId: string | undefined, cause: string) => causes.push({ threadId, cause, interrupted: interruptCalls.includes(threadId) }) },
@@ -117,7 +118,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
   return {
     bots, tasks, groups, owners, directBots, speakers, vmLeases, approvals, screens, watched,
     autoVmClaims, yourComputerAsks, downloadCancels,
-    interruptCalls, cancelled, revoked, messages, settled, detached, roomStops, causes,
+    interruptCalls, cancelled, groupStops, revoked, messages, settled, detached, roomStops, causes,
     directRequestOwners, stopAwaiting, patched,
     context,
     stop: () => context.stopCompanyInstances(["company"]) as Promise<void>,
@@ -164,6 +165,7 @@ it("preserves a personal direct turn started while a slower Company sibling is s
   expect(f.owners.has("slow")).toBe(false);
   expect(f.settled).toContain("company-first");
   expect(f.detached).toEqual(["company"]);
+  expect(f.groupStops).toEqual([["company"]]);
 });
 
 it("interruptDirectThread cannot close a replacement generation's approval after awaiting its adapter", async () => {
