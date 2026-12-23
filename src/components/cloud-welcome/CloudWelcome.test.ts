@@ -509,7 +509,8 @@ describe("CloudWelcome", () => {
         render();
         expect(host.querySelector('[data-welcome-step="bring"]')).toBeNull();
         await vi.advanceTimersByTimeAsync(1600);
-        expect(host.querySelector('[data-welcome-step="bring"]')).not.toBeNull();
+        // React renders after the timer in a task of its own, which the fake clock does not run.
+        await vi.waitFor(() => expect(host.querySelector('[data-welcome-step="bring"]')).not.toBeNull());
       } finally { vi.useRealTimers(); }
     });
   });
