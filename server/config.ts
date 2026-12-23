@@ -40,7 +40,7 @@ import { fishKeyFromLiveKey, liveConfigSchema, liveConfigWithEnv, liveSettingEnv
 import { browserEngineConfigSchema, isValidCdpTarget, type BrowserEngineConfig } from "./browser/config.ts";
 import { roomContextSettings } from "./room-context-settings.ts"; import { usageCapsSchema, type UsageCapsConfig } from "./usage-caps-config.ts";
 import { localVmConfigSchema } from "./local-vm-settings.ts";
-import { PublicError } from "./public-error.ts";
+import { PublicError } from "./public-error.ts"; import { CLEANUP_AGES, type CleanupAge } from "../shared/storage-report.ts";
 export * from "./local-vm-settings.ts";
 
 const optionalText = z.string().optional();
@@ -283,7 +283,7 @@ const threadsConfigSchema = z.object({
   /** Byte cap for each thread's events/ and native/ log; absent means unbounded. */
   eventLogMaxBytes: z.number().int().min(MIN_THREAD_EVENT_LOG_BYTES).max(MAX_THREAD_EVENT_LOG_BYTES).optional(),
   /** Days a closed or archived thread's event logs survive; absent keeps them forever. */
-  eventLogRetentionDays: z.number().int().min(1).max(3650).optional(),
+  eventLogRetentionDays: z.number().int().min(1).max(3650).optional(), /** Conversations not used for this many days are removed for good; absent keeps them. */ cleanupDays: z.literal(CLEANUP_AGES).optional(),
 }).strict();
 /** Memory upkeep timing: `captureQuietMs` is the quiet time (ms) after a turn before its facts are captured; `tidyHour` is the local hour after which the nightly tidy-up runs. */
 const memoryConfigSchema = z.object({ captureQuietMs: z.number().int().min(1_000).max(24 * 60 * 60_000).optional(), tidyHour: z.number().int().min(0).max(23).optional() }).strict();
@@ -298,7 +298,7 @@ const newBotsPatchSchema = z.object({
 const threadsPatchSchema = threadsConfigSchema.extend({
   maxConcurrentPerBot: threadsConfigSchema.shape.maxConcurrentPerBot.optional(),
   eventLogMaxBytes: threadsConfigSchema.shape.eventLogMaxBytes.nullable(),
-  eventLogRetentionDays: threadsConfigSchema.shape.eventLogRetentionDays.nullable(),
+  eventLogRetentionDays: threadsConfigSchema.shape.eventLogRetentionDays.nullable(), cleanupDays: threadsConfigSchema.shape.cleanupDays.nullable(),
 });
 /** A null field clears what was saved, so Undo of a change to an unset value puts it back unset. */
 const memoryPatchSchema = memoryConfigSchema.extend({ captureQuietMs: memoryConfigSchema.shape.captureQuietMs.nullable(), tidyHour: memoryConfigSchema.shape.tidyHour.nullable() }).partial();
@@ -475,7 +475,7 @@ export interface AppConfig extends HelperConfig, AiSharingConfig {
   profile?: { name?: string; email?: string; aboutMe?: string; avatarUrl?: string; look?: PersonLook }; everyBotRules?: string;
   rooms?: { turnTimeoutMinutes: number };
   mcp?: { callTimeoutMinutes?: number };
-  threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number }; burst?: { maxParallel?: number };
+  threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number; cleanupDays?: CleanupAge }; burst?: { maxParallel?: number };
   context?: { rebuildBytes?: number; compactAt?: number; autoCompact?: boolean; roomCompactAt?: number; roomSessions?: boolean; replayToolHistory?: boolean };
   memory?: { captureQuietMs?: number; tidyHour?: number };
   localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean; memoryGb?: number; cpus?: number };

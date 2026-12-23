@@ -57,7 +57,7 @@ function CodeCard({ code, expiresAt, ref }: { code: Code; expiresAt: number; ref
 }
 
 /** A self-hosted server's connection to the Estates service, for its admins. */
-export function EstateConnectionSettings() {
+export function EstateConnectionSettings({ onState }: { onState?: (state: EstateConnectionStatus["state"]) => void } = {}) {
   const [status, setStatus] = useState<EstateConnectionStatus | null>(null);
   const [blocked, setBlocked] = useState<"missing" | "refused" | "unread" | null>(null);
   const [busy, setBusy] = useState<"start" | "stop" | null>(null);
@@ -90,6 +90,7 @@ export function EstateConnectionSettings() {
       setSaid(next.state === "connected" ? t("estateConnection.connected") : next.state === "ended" ? endedText(next.reason) : "");
     }
     shown.current = next.state;
+    onState?.(next.state);
   };
   const read = async () => {
     const mine = ++asked.current;

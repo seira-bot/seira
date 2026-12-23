@@ -153,11 +153,13 @@ export function createPagePublisher(deps: {
     const remembered = target ? store.get(target) : null;
     // Security: a page published for the tailnet never opens at a new address by itself, only when a person asks again.
     if (input.refresh && remembered?.audience && !deps.own?.serves(remembered)) return { status: 409, text: "This server no longer serves the page at its link." };
-    const here = deps.own?.takes(target) === true;
-    const wanted = input.live ?? remembered?.live === true, held = wanted && here && deps.shared?.() === true, live = wanted && !held;
+    const wanted = input.live ?? remembered?.live === true;
+    const planFor = (page: string | undefined) => {
+      const here = deps.own?.takes(page) === true, held = wanted && here && deps.shared?.() === true, live = wanted && !held;
+      return { held, live, signature: live ? input.signature ?? null : null, files: live && !here ? liveFiles(bundle.files) : bundle.files };
+    };
+    let { held, live, signature, files } = planFor(target);
     if (input.refresh && held) return { status: 409, text: "A page this server serves is not live while other people sign in to it." };
-    const signature = live ? input.signature ?? null : null;
-    const files = live && !here ? liveFiles(bundle.files) : bundle.files;
     // A page that may be public is recorded before its upload, so it can always be taken down. Its old fingerprint
     // stays, so a live page whose upload is uncertain is published again.
     const uncertainRecord = (page: Parameters<Parameters<PagesClient["publish"]>[0]["beforeUpload"]>[0], card: { threadId: string; messageId: string } | null) => store.published({
@@ -172,6 +174,8 @@ export function createPagePublisher(deps: {
     // The page this folder was published to before is gone (unpublished, or taken down): it gets a new link.
     if (!result.ok && result.reason === "gone" && !input.pageId && target) {
       store.forget(target);
+      // A new page can go to another place than the one that is gone.
+      ({ held, live, signature, files } = planFor(undefined));
       result = await client.publish({ title, files, beforeUpload }, input.call);
     }
     if (!result.ok) {

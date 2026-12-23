@@ -1,7 +1,7 @@
 // Security: a program a bot left running can swap a folder for a link while the server deletes the tree. On Linux every
 // step from the root down goes through the open folder above it (/proc/self/fd), so a swapped name is unlinked or refused
 // and never followed. A folder mounted at the target or below it holds someone else's files and is left as it is.
-import { constants, readFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, lstatSync, openSync, readFileSync, renameSync } from "node:fs";
 import { lstat, open, readdir, rm, rmdir, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -75,18 +75,59 @@ async function holdsMount(path: string, device: number): Promise<boolean> {
   }
 }
 
+/** The names from `root` down to `path`, which must be inside it. */
+function partsUnder(root: string, path: string): string[] {
+  const rel = relative(resolve(root), resolve(path));
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw outside();
+  return rel.split(sep);
+}
+
+/** Moves `path`, which must be plainly under `root`, to `into` in one step; a link moves as a link. False when nothing is there. */
+export function moveAside(root: string, path: string, into: string, platform: NodeJS.Platform = process.platform): boolean {
+  const parts = partsUnder(root, path), target = join(resolve(root), ...parts);
+  if (platform !== "linux") {
+    try { lstatSync(target); } catch (error) { if (gone(error)) return false; throw error; }
+    if (!plainlyUnder(resolve(root), target)) throw outside();
+    renameSync(target, into);
+    return true;
+  }
+  let folder = openSync(resolve(root), constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    for (const part of parts.slice(0, -1)) {
+      const next = openSync(`/proc/self/fd/${folder}/${part}`, FOLDER);
+      closeSync(folder);
+      folder = next;
+    }
+    const from = `/proc/self/fd/${folder}/${parts.at(-1)!}`;
+    try { renameSync(from, into); } catch (error) {
+      if (codeOf(error) !== "EACCES") throw error;
+      fchmodSync(folder, 0o700);
+      try { renameSync(from, into); } catch (again) {
+        if (codeOf(again) !== "EACCES") throw again;
+        // A folder moves to another one only while it is writable itself.
+        const own = openSync(from, FOLDER);
+        try { fchmodSync(own, 0o700); } finally { closeSync(own); }
+        renameSync(from, into);
+      }
+    }
+    return true;
+  } catch (error) {
+    if (gone(error)) return false;
+    throw ["ELOOP", "ENOTDIR"].includes(codeOf(error)) ? outside() : error;
+  } finally { closeSync(folder); }
+}
+
 /** Removes `path`, which must be plainly under `root`: every folder between them a real folder. A link is removed, never
  * what it points at. Returns when nothing is left there; otherwise throws after it removed what it could. */
 export async function removeTree(root: string, path: string, platform: NodeJS.Platform = process.platform): Promise<void> {
-  const base = resolve(root), rel = relative(base, resolve(path));
-  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw outside();
+  const base = resolve(root), parts = partsUnder(root, path);
   if (platform === "linux") {
     const errors: unknown[] = [];
-    await removeThroughFolders(base, rel.split(sep), errors);
+    await removeThroughFolders(base, parts, errors);
     if (errors.length) throw errors.length === 1 ? errors[0] : new AggregateError(errors, `${errors.length} entries stayed, the first: ${errors[0] instanceof Error ? errors[0].message : String(errors[0])}`);
     return;
   }
-  const target = join(base, rel);
+  const target = join(base, ...parts);
   try { await lstat(target); } catch (error) { if (gone(error)) return; throw error; }
   if (!plainlyUnder(base, target)) throw outside();
   if (await holdsMount(target, (await lstat(dirname(target))).dev)) throw mounted();

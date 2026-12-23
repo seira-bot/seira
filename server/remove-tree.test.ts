@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { removeTree } from "./remove-tree.ts";
+import { moveAside, removeTree } from "./remove-tree.ts";
 
 let sandbox: string, root: string, outside: string;
 beforeEach(() => {
@@ -53,6 +53,19 @@ describe.runIf(process.platform === "linux")("removeTree through open folders", 
     chmodSync(join(root, "work", "deep", "er"), 0o500);
     await removeTree(root, join(root, "work"));
     expect(existsSync(join(root, "work"))).toBe(false);
+  });
+
+  // A root user passes every permission check, so this one proves something only as another user.
+  it("moves a file and a read-only folder out of a read-only one", () => {
+    mkdirSync(join(root, "bot", "memory"), { recursive: true });
+    writeFileSync(join(root, "bot", "MEMORY.md"), "note");
+    chmodSync(join(root, "bot", "memory"), 0o500);
+    chmodSync(join(root, "bot"), 0o500);
+    expect(moveAside(root, join(root, "bot", "MEMORY.md"), join(root, "note"))).toBe(true);
+    chmodSync(join(root, "bot"), 0o500);
+    expect(moveAside(root, join(root, "bot", "memory"), join(root, "aside"))).toBe(true);
+    expect(existsSync(join(root, "bot", "memory"))).toBe(false);
+    expect(existsSync(join(root, "aside"))).toBe(true);
   });
 
   it("removes the rest when an entry is nested too deep, and then says so", async () => {

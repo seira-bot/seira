@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/store";
 import type { BotStorage, StorageReport } from "../../shared/storage-report";
-import { ClearHistoryButton } from "./ClearHistory";
+import { ChatCleanupSetting } from "./ChatCleanupSetting";
+import { ClearBotButton, ClearHistoryButton } from "./ClearHistory";
 import { storageSize } from "./storage-size";
 import { SettingRow, SettingsEmptyRow, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 
@@ -45,6 +46,7 @@ export function StorageReportSettings() {
         <SettingRow title={t("settings.clearHistory.title")} subtitle={t("settings.clearHistory.help")}>
           <ClearHistoryButton bot={null} onCleared={() => setRound((current) => current + 1)} />
         </SettingRow>
+        <ChatCleanupSetting />
       </SettingsRows>
     </SettingsGroup>
   );
@@ -76,7 +78,10 @@ export function BotStorageCard({ botId, name }: { botId: string; name: string })
         ))}
       </div>
       <div className="mt-2 text-[12px] text-ink-secondary">{t("settings.storage.botHelp")}</div>
-      <div className="mt-3 flex justify-end"><ClearHistoryButton bot={{ id: botId, name }} onCleared={() => setRound((current) => current + 1)} /></div>
+      <div className="mt-3 flex flex-wrap items-start justify-end gap-2">
+        <ClearHistoryButton bot={{ id: botId, name }} onCleared={() => setRound((current) => current + 1)} />
+        <ClearBotButton bot={{ id: botId, name }} onCleared={() => setRound((current) => current + 1)} />
+      </div>
     </div>
   );
 }

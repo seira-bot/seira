@@ -14,6 +14,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
     if (answer instanceof Error) throw answer;
     return answer;
   },
+  useStore: () => ({ state: { config: null }, dispatch: () => {} }),
 }));
 
 const { BotStorageCard, StorageReportSettings } = await import("./StorageReport");

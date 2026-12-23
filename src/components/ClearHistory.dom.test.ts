@@ -15,7 +15,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
     return answer;
   },
 }));
-const { ClearHistoryButton } = await import("./ClearHistory");
+const { ClearBotButton, ClearHistoryButton } = await import("./ClearHistory");
 
 const MB = 1024 * 1024;
 let host: HTMLDivElement, root: Root, cleared: number;
@@ -77,4 +77,32 @@ it("stays open with the server's reason when the clear fails, and says when file
   button("Clear for good").click();
   await settle();
   expect(host.querySelector("[role=alert]")!.textContent).toBe("1 conversation cleared, 0 B freed. Some files of 1 conversation could not be removed.");
+});
+
+const type = (value: string) => {
+  const field = dialog()!.querySelector<HTMLInputElement>("[data-clear-bot-name]")!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+  flushSync(() => field.dispatchEvent(new Event("input", { bubbles: true })));
+};
+
+it("clears everything of a bot only once its name is typed, and says what happened to its memory", async () => {
+  let memory = "kept";
+  fixture.answer = (path) => path.endsWith("/clear") ? { cleared: 1, running: 0, filesLeft: 0, pending: 0, freedBytes: MB, memory } : { threads: 1, running: 0, bytes: MB, before: 77 };
+  flushSync(() => root.render(createElement(ClearBotButton, { bot: { id: "scout", name: "Scout" }, onCleared: () => { cleared++; } })));
+  for (const [state, role, text] of [["kept", "alert", "so its memory and skills stay"], ["partly", "alert", "could not be removed"], ["cleared", "status", "Memory and skills cleared. 1 conversation cleared, 1 MB freed."]] as const) {
+    memory = state;
+    fixture.sent = [];
+    host.querySelector<HTMLButtonElement>("[data-clear-bot]")!.click();
+    await settle();
+    expect(dialog()!.textContent).toContain("Clear everything for Scout?");
+    expect(button("Clear everything").disabled).toBe(true);
+    type("scout");
+    expect(button("Clear everything").disabled).toBe(true);
+    type("Scout");
+    button("Clear everything").click();
+    await settle();
+    expect(fixture.sent).toEqual([{ path: "/api/storage/bot?bot=scout" }, { path: "/api/storage/bot/clear", body: { bot: "scout", before: 77, name: "Scout" } }]);
+    expect(host.querySelector(`[role=${role}]`)!.textContent).toContain(text);
+  }
+  expect(cleared).toBe(3);
 });

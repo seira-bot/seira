@@ -113,6 +113,18 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["clearHistory"],
   },
   {
+    id: "clear-bot",
+    name: "Clear everything for a bot",
+    place: "Usage in a bot's advanced settings, then Clear everything…",
+    does: "Removes one bot's conversations, memory and own skills for good, after the person types its name. The bot stays with its instructions, routines, keys and settings. Only someone who may delete the bot can do it; bots have no tool for it.",
+  },
+  {
+    id: "chat-cleanup",
+    name: "Clear old conversations automatically",
+    place: "Settings → Data → Space used by bots",
+    does: "Off by default. Once a person turns it on, conversations not used for 30, 90, 180 or 365 days are removed for good. Pinned, unread, snoozed, running and trashed ones stay, and on a Team Cloud each person's private ones.",
+  },
+  {
     id: "create-server-at-hetzner",
     name: "On a new server Seira makes for me at Hetzner",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server, then On a new server Seira makes for me at Hetzner (desktop app only)",
@@ -549,9 +561,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "estates-connection",
-    name: "Estates connection of a self-hosted server",
+    name: "Estates settings of a self-hosted server",
     place: "Settings → Overview → Estates in Advanced mode, for an admin of a self-hosted server",
-    does: "An admin connects the server to the Estates service with a code they enter on its page, sees when the connection ends, or disconnects it. It publishes nothing yet, and says so when the service is not available.",
+    does: "An admin sees where new Estates go and who can open them, and chooses when there is more than one way. They connect the server to the Estates service with a code, or disconnect it. The connection publishes nothing yet.",
   },
   {
     id: "own-estates",

@@ -125,6 +125,8 @@ export function createBotMoves(deps: BotMovesDeps) {
       const held = movedOf(bot);
       if (!bot || !held) return { released: true };
       if (held.team.id !== MY_CLOUD_TEAM) return { refused: botMoveRefusal(bot)! };
+      // Nobody could use its conversations here while it was away.
+      for (const task of bot.tasks ?? []) task.keptSince = now();
       deps.store.patchBot(botId, { movedTo: undefined, hidden: false } as Partial<BotRecord>);
       return { released: true };
     },

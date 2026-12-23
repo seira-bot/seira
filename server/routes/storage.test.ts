@@ -16,13 +16,23 @@ const MEMBER = { kind: "session", scopes: ["client"], session: { id: "s" } } as 
 function setup() {
   const measured: string[][] = [];
   const asked: Array<{ kind: string; botIds: readonly string[]; before: number }> = [];
+  const recorded: unknown[] = [];
   const route = createStorageRoutes({
     bots: () => BOTS,
     sees: (auth, botId) => auth === OWNER || botId !== "hidden",
     mayManage: (auth, botId) => auth === OWNER || botId === "edits",
     now: () => NOW,
     mayClear: () => () => "yes",
+    mayCleanUp: () => "yes",
+    deleteRefusal: (_auth, botId) => (botId === "views" ? "Only an admin can delete a bot that is shared." : null),
+    mayLayer: () => () => true,
+    record: (_auth, row) => { recorded.push(row); },
+    everything: {
+      preview: async ({ botId, before }) => { asked.push({ kind: "bot", botIds: [botId], before }); return { threads: 1, running: 0, bytes: 9, before }; },
+      clear: async ({ botId, before }) => { asked.push({ kind: "clear bot", botIds: [botId], before }); return before === 1 ? { refused: "It is working." } : { cleared: 1, running: 0, filesLeft: 0, pending: 0, freedBytes: 9, memory: "cleared" }; },
+    },
     history: {
+      previewCleanup: async (days) => { asked.push({ kind: "cleanup", botIds: [], before: days }); return { threads: 3, running: 0, bytes: 5, before: 1 }; },
       preview: async ({ botIds, before }) => { asked.push({ kind: "preview", botIds, before }); return { threads: 1, running: 0, bytes: 5, before }; },
       clear: async ({ botIds, before }) => { asked.push({ kind: "clear", botIds, before }); return before === 1 ? null : { cleared: 1, running: 0, filesLeft: 0, pending: 0, freedBytes: 5 }; },
     },
@@ -40,7 +50,7 @@ function setup() {
     });
     return { out, ...sent };
   };
-  return { call, measured, asked };
+  return { call, measured, asked, recorded };
 }
 
 describe("storage routes", () => {
@@ -136,5 +146,50 @@ describe("clear history routes", () => {
 
   it("says so while another clear runs", async () => {
     expect((await setup().call(clear, OWNER, "POST", { bot: null, before: 1 })).status).toBe(409);
+  });
+});
+
+describe("clear everything routes", () => {
+  const clear = "/api/storage/bot/clear";
+
+  it("previews and clears one bot once its name is typed, and records who did it", async () => {
+    const { call, asked, recorded } = setup();
+    expect((await call("/api/storage/bot?bot=mine")).body).toEqual({ threads: 1, running: 0, bytes: 9, before: NOW });
+    expect((await call(clear, OWNER, "POST", { bot: "mine", before: NOW, name: " MINE " })).body).toMatchObject({ memory: "cleared" });
+    expect(asked.map((one) => one.kind)).toEqual(["bot", "clear bot"]);
+    expect(recorded).toEqual([{ category: "bot", action: "bot.clear", target: { kind: "bot", id: "mine", name: "MINE" }, changed: ["conversations", "memory", "skills"] }]);
+    expect(requiredScope("POST", clear)).toBe("admin");
+  });
+
+  it("refuses without the bot, its cutoff or its exact name, and passes on why it cannot go now", async () => {
+    const { call, asked, recorded } = setup();
+    for (const body of [null, {}, { bot: null, before: NOW, name: "MINE" }, { bot: "mine", name: "MINE" }, { bot: "mine", before: NOW + 1, name: "MINE" }, { bot: "mine", before: NOW }, { bot: "mine", before: NOW, name: "mine" }, { bot: "mine", before: NOW, name: "EDITS" }]) {
+      expect((await call(clear, OWNER, "POST", body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await call(clear)).status).toBe(405);
+    expect((await call("/api/storage/bot?bot=mine", OWNER, "POST")).status).toBe(405);
+    expect(asked).toEqual([]);
+    expect(await call(clear, OWNER, "POST", { bot: "mine", before: 1, name: "MINE" })).toMatchObject({ status: 409, body: { error: "It is working." } });
+    expect(recorded).toEqual([]);
+  });
+
+  it("is for people who manage the bot and may delete it, never a bot's own process", async () => {
+    const { call, asked } = setup();
+    const body = (bot: string) => ({ bot, before: NOW, name: bot.toUpperCase() });
+    for (const [auth, bot, status] of [[SERVICE, "mine", 403], [SERVICE, "edits", 403], [MEMBER, "mine", 403], [MEMBER, "hidden", 404], [OWNER, "gone", 404], [OWNER, "views", 403]] as const) {
+      expect((await call(clear, auth, "POST", body(bot))).status, bot).toBe(status);
+      expect((await call(`/api/storage/bot?bot=${bot}`, auth)).status, bot).toBe(status);
+    }
+    expect((await call("/api/storage/bot")).status).toBe(404);
+    expect(asked).toEqual([]);
+  });
+
+  it("previews the automatic cleanup only at an age it offers, for the owner or an admin", async () => {
+    const { call, asked } = setup();
+    expect((await call("/api/storage/cleanup?days=90")).body).toMatchObject({ threads: 3 });
+    for (const days of ["", "1", "7", "x"]) expect((await call(`/api/storage/cleanup?days=${days}`)).status).toBe(400);
+    for (const auth of [MEMBER, SERVICE]) expect((await call("/api/storage/cleanup?days=90", auth)).status).toBe(403);
+    expect((await call("/api/storage/cleanup?days=90", OWNER, "POST")).status).toBe(405);
+    expect(asked).toEqual([{ kind: "cleanup", botIds: [], before: 90 }]);
   });
 });

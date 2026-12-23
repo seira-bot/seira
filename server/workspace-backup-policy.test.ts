@@ -33,6 +33,11 @@ describe("workspace backup data boundary", () => {
     expect(restoredWorkspaceConfig(portable, { helper: { instanceId: "openrouter" } }).helper).toEqual({ instanceId: "openrouter" });
   });
 
+  it("never brings the automatic cleanup back on, which would remove what was just restored", () => {
+    const portable = portableWorkspaceConfig({ threads: { maxConcurrentPerBot: 4, cleanupDays: 30 } });
+    expect(restoredWorkspaceConfig(portable, { threads: { maxConcurrentPerBot: 2, cleanupDays: 90 } }).threads).toEqual({ maxConcurrentPerBot: 4 });
+  });
+
   it("keeps the destination's own computer-sharing switch, whatever the backup says", () => {
     const portable = portableWorkspaceConfig({ features: { browser: true, sharedComputers: true } });
     expect(restoredWorkspaceConfig(portable, { features: { sharedComputers: false } }).features).toEqual({ browser: true, sharedComputers: false });
@@ -90,7 +95,7 @@ describe("workspace backup data boundary", () => {
   });
 
   it("never exports or restores the Estates connection", () => {
-    for (const path of ["estate-connection.json", "estate-connection.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
+    for (const path of ["estate-connection.json", "estate-target.json", "estate-connection.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
     for (const path of ["estate-connection.json.md", "workspaces/bot/estate-connection.json"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
   });
 

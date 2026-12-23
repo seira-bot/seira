@@ -223,6 +223,7 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
         if (task.pinned === true) record.pinned = true;
         const newest = task.messages.reduce((max, message) => Math.max(max, message.at), task.createdAt);
         record.updatedAt = newest;
+        record.keptSince = Date.now();
         return record;
       });
       // Own the task IDs before writing transcripts, so rollback also removes partial history.

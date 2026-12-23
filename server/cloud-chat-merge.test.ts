@@ -103,7 +103,7 @@ describe("planning across bots and rooms", () => {
     const plan = planChatMerge(desktop, cloudSide({ main: chain(["m1", 1]), r1: chain(["x1", 1]) }));
     expect(plan).toMatchObject({ conversations: 3, messages: 4, intoExisting: 0, skippedBots: 1, skippedRooms: 1, deleted: 0 });
     const added = plan.threads.find((entry) => entry.threadId === "new")!;
-    expect(added.task).toEqual({ threadId: "new", title: "Plan", createdAt: 100, projectId: "p1", pinned: true, updatedAt: 101, lastThreadOrderAt: 101, resumeCursors: {}, unread: false });
+    expect(added.task).toEqual({ threadId: "new", title: "Plan", keptSince: expect.any(Number), createdAt: 100, projectId: "p1", pinned: true, updatedAt: 101, lastThreadOrderAt: 101, resumeCursors: {}, unread: false });
     expect(plan.threads.find((entry) => entry.threadId === "in-gone-project")!.task).not.toHaveProperty("projectId");
     expect(plan.threads.find((entry) => entry.threadId === "r2")).toMatchObject({ owner: { kind: "group", id: "room" }, task: { threadId: "r2", title: "Second", updatedAt: 100 } });
     expect(plan.threads.map((entry) => entry.threadId).sort()).toEqual(["in-gone-project", "new", "r2"]);

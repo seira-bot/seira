@@ -25,6 +25,7 @@ import { pageFilePath } from "../page-files.ts";
 import { isLoopbackHost, requestSource } from "../request-auth.ts";
 import type { PageFile } from "./bundle.ts";
 import { SELF_HOSTED_MESSAGE, type PagesClient, type PagesFailure } from "./client.ts";
+import type { EstateTargetChoice } from "./estate-target.ts";
 import type { PublishedPageRecord } from "./store.ts";
 
 const PREFIX = "/e/";
@@ -82,7 +83,7 @@ const fail = (reason: PagesFailure["reason"], message: string): PagesFailure => 
 const GONE = "That page no longer exists.";
 const UNSAVED = "This server couldn't save the page. Check its free disk space, then try again.";
 
-export function createOwnEstates(options: { dir: string; address: OwnEstatesAddress | null; records: { get(id: string): PublishedPageRecord | null; list(): readonly PublishedPageRecord[] } }) {
+export function createOwnEstates(options: { dir: string; address: OwnEstatesAddress | null; target?: Pick<EstateTargetChoice, "current">; records: { get(id: string): PublishedPageRecord | null; list(): readonly PublishedPageRecord[] } }) {
   const { address, records } = options;
   const fileOf = (id: string) => join(options.dir, `${id}.estate`);
   const urlOf = (id: string) => `${address?.origin}${PREFIX}${id}/`;
@@ -158,10 +159,11 @@ export function createOwnEstates(options: { dir: string; address: OwnEstatesAddr
   return {
     client,
     on: address !== null,
-    /** A new page while this server serves its own, or one that it holds: never a page at a Seira link. */
+    /** A new page while new Estates go on this server, or one that it holds: never a page at a Seira link. */
     takes(pageId: string | undefined): boolean {
       const record = pageId ? records.get(pageId) : null;
-      return record ? record.audience !== undefined : address !== null;
+      if (record) return record.audience !== undefined;
+      return address !== null && (pageId !== undefined || !options.target || options.target.current() === "server");
     },
     /** One that this server holds, or an id only it gives out: what it can take down. */
     holds(pageId: string): boolean {

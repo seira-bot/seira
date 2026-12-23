@@ -87,6 +87,8 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & {
   deleteTasks(botId: string, threadIds: string[]): ReturnType<TaskRouteDeps["store"]["deleteTasks"]>;
   trashTasks(botId: string, threadIds: string[]): ReturnType<TaskRouteDeps["store"]["trashTasks"]>;
   deleteRefusal(auth: RequestAuth, botId: string, threadId: string): { status: 403 | 404 | 409; error: string } | null;
+  /** The part of it that is about the conversation, not the person. */
+  busyRefusal(botId: string, threadId: string): { status: 409; error: string } | null;
 } {
   const {
     store, hostedModels, coordinator, handoffs, skillReview, threadStarters, phoneSecretSubmissions, titleRegenerations,
@@ -102,7 +104,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & {
   const deleteRefusal = (auth: RequestAuth, botId: string, threadId: string): { status: 403 | 404 | 409; error: string } | null => {
     if (!store.taskByThread(botId, threadId)) return { status: 404, error: "no such task" };
     const notYours = cloudThreadRefusal(auth, threadId);
-    if (notYours) return { status: 403, error: notYours };
+    return notYours ? { status: 403, error: notYours } : busyRefusal(botId, threadId);
+  };
+  const busyRefusal = (botId: string, threadId: string): { status: 409; error: string } | null => {
     if (phoneSecretSubmissions.hasThread(threadId)) {
       return { status: 409, error: "this task is securely saving a credential — try again when it finishes" };
     }
@@ -485,5 +489,5 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & {
       }
     }
     return PASS;
-  }, { deleteTasks, trashTasks, deleteRefusal });
+  }, { deleteTasks, trashTasks, deleteRefusal, busyRefusal });
 }

@@ -50,6 +50,15 @@ With included hosting, the top of the page shows how many of your plan's apps ar
 - On your own computer, you see everything your bots published.
 - On a Team Cloud, you see an Estate only when you can read the conversation it was published in. An Admin also sees what shared bots published in shared conversations, but never someone's private project.
 
+## Where new Estates go on a self-hosted server
+
+On a server you run yourself, **Settings → Overview → Estates** (in Advanced or Panel mode) shows an admin where new Estates go:
+
+- **On this server**, when it was [started with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server): the address, and who can open a page there.
+- **Nowhere yet**, when the server has no way to publish. The page says how to turn it on.
+
+The choice of **Seira links** appears only when the server is connected and can publish over that connection. It can't do that yet, so today this server is the one place. When both work, an admin chooses. The choice is for new Estates: one that is already online stays where it is, and publishing it again updates it there. If the chosen way stops working, nothing new goes online until it works again or an admin chooses the other one.
+
 ## Connect a self-hosted server
 
 On a server you run yourself, an admin connects it to the Estates service in **Settings → Overview → Estates**, in Advanced or Panel mode. The connection publishes nothing yet. To put pages online from the server itself, without this service, [start it with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server).

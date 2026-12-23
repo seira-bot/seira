@@ -143,6 +143,7 @@ export class ThreadTrashStore {
     if (!bot || !task) return null;
     host.commitBot(bot, "the thread restore", () => {
       delete task.trashedAt;
+      task.keptSince = Date.now();
       bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
       host.refreshBotActivity(bot);
     });

@@ -1745,6 +1745,44 @@ as another user, stays in the work folder while everything else goes (on macOS
 and Windows, more of that folder can stay). The result says so and the server's
 log names the conversation, so that you can delete the folder yourself.
 
+### Clear everything for one bot
+
+**Clear everything…** under **Usage** in a bot's advanced settings removes the
+bot's conversations as above, then its memory and its own skills: `MEMORY.md`,
+`memory/` and `skills/` in its folder, the notes it keeps per channel, the
+history of its notes, and skill proposals. Type the bot's name to confirm. The
+bot stays, with its instructions, routines, workflows, keys, settings and
+database. These stay too:
+
+- Any other file in the bot's folder, since an MCP server or a routine may use
+  it.
+- Skills you brought in for every bot, since they are not the bot's own. A
+  skill that was added to this bot goes, also one from an organization's
+  library.
+- On a Team Cloud, another person's private conversations with the bot and the
+  notes from them.
+
+You need the right to delete the bot. Seira refuses while the bot works, and
+while a backup or a move runs. If the bot starts to work while its
+conversations go, its memory and skills stay and the result says so.
+
+### Clear old conversations automatically
+
+**Clear old conversations automatically** in **Settings → Data → Space used by
+bots** is off by default. Choose 30, 90, 180 or 365 days, and Seira removes
+every conversation that was not used for that long, for good and by the rules
+above. It shows what goes at once before you turn it on. Seira looks 10 minutes
+after it starts and then every 6 hours.
+
+Pinned, unread and snoozed conversations stay, and so do those in the Trash,
+which keep their own 30 days, and those of a bot that lives somewhere else now.
+An old question that you did not answer does not keep a conversation. Reading an
+unread conversation counts as use, and so does taking one out of the Trash, the
+archive, a snooze or a pin. The time of an imported conversation starts when you
+import it. Restoring a backup turns the cleanup off. On a Team Cloud, a conversation that is private to one
+person or shared with one person stays. In `config.json` this is
+`threads.cleanupDays`.
+
 ## Putting a proxy in front
 
 Any reverse proxy works, given three things:

@@ -31,6 +31,8 @@ export function restoredWorkspaceConfig(portable: unknown, destination: unknown)
   }
   if (Object.keys(features).length) restored.features = features;
   else delete restored.features;
+  // Off after a restore, or the conversations it just brought back would go again minutes later.
+  if (restored.threads) restored.threads = { ...restored.threads as Record<string, unknown>, cleanupDays: undefined };
   return restored;
 }
 
@@ -45,7 +47,7 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // This server's own connection to the Estates service: a copy would be a second holder of a credential that rotates.
-  if (/^estate-connection\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  if (/^estate-(?:connection|target)\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // The Estates this server serves itself: an old backup must never bring back one that was taken down.
   if (/^estates(?:\/|$)/.test(path)) return true;
   // Which of two copies may run after a clone, and this server's key for it: a copy would let both run, or neither.

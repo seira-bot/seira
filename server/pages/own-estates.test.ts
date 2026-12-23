@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { PAGE_MAX_BYTES, PAGE_MAX_FILES, type PublishedPageCard } from "../../shared/published-page.ts";
 import { createPagesInternalRoutes } from "../routes/published-pages.ts";
+import { createEstateTarget, type EstateTargetChoice } from "./estate-target.ts";
+import { createPagePublisher } from "./publisher.ts";
 import { createOwnEstates, MAX_OWN_ESTATES, ownEstatesAddress } from "./own-estates.ts";
 import { createPublishedPages } from "./service.ts";
 import { PublishedPagesStore } from "./store.ts";
@@ -24,11 +26,11 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function setup(origin: string | null, shared: () => boolean = () => false) {
+async function setup(origin: string | null, shared: () => boolean = () => false, target?: EstateTargetChoice) {
   const work = join(dir, "work"), dataDir = join(dir, "data");
   mkdirSync(work, { recursive: true });
   const cards: Array<{ text: string; card: PublishedPageCard }> = [];
-  const pages = createPublishedPages({ dataDir, cloudHome: null, selfHosted: true, ownAddress: origin ? ownEstatesAddress({ SEIRA_OWN_ESTATES_URL: origin }) : null, shared, patch: () => {},
+  const pages = createPublishedPages({ dataDir, cloudHome: null, selfHosted: true, ownAddress: origin ? ownEstatesAddress({ SEIRA_OWN_ESTATES_URL: origin }) : null, ...(target ? { target } : {}), shared, patch: () => {},
     fetch: async () => { throw new Error("nothing may leave this server"); } });
   const server = createServer((req, res) => {
     if (!pages.serve(req, res, new URL(req.url!, "http://x").pathname)) { res.writeHead(200, { "content-type": "text/html" }); res.end("the app"); }
@@ -354,4 +356,52 @@ it("says an Estate is online only while its record and its file are both there",
   expect(f.pages.online({ ...record, audience: undefined })).toBe(true);
   rmSync(join(f.dataDir, "estates", `${id}.estate`));
   expect(f.pages.online(record)).toBe(false);
+});
+
+it("keeps an Estate that is online where it is after the choice changes, and sends only new ones the other way", async () => {
+  let connected = true;
+  const target = createEstateTarget({ dataDir: dir, address: ownEstatesAddress({ SEIRA_OWN_ESTATES_URL: DOMAIN }), connected: () => connected, publishesOverConnection: true });
+  const f = await setup(DOMAIN, undefined, target);
+  const old = await f.publish(f.folder("old", { "index.html": "one" }));
+  expect(old.status).toBe(200);
+
+  expect(target.choose("link")).toBe(true);
+  expect(await f.get(`/e/${old.id}/`)).toMatchObject({ status: 200, body: "one" });
+  f.folder("old", { "index.html": "two" });
+  expect(await f.publish("old")).toMatchObject({ status: 200, id: old.id });
+  expect((await f.get(`/e/${old.id}/`)).body).toBe("two");
+
+  // No publish over the connection exists yet, so the hosted client refuses it; nothing opens on this server instead.
+  const fresh = f.folder("new", { "index.html": "new" });
+  expect((await f.publish(fresh)).status).toBe(503);
+  connected = false;
+  expect(await f.publish(fresh)).toMatchObject({ status: 503, text: expect.stringContaining("The place an admin chose for new Estates doesn't work right now") });
+  expect(f.pages.store.list().map((record) => record.pageId)).toEqual([old.id]);
+  expect(readdirSync(join(f.dataDir, "estates"))).toEqual([`${old.id}.estate`]);
+
+  expect(target.choose("server")).toBe(true);
+  expect((await f.publish(fresh)).status).toBe(200);
+  expect((await f.pages.publisher.unpublish({ pageId: old.id })).status).toBe(200);
+});
+
+it("sends nothing to Seira links when an admin chose this server and it no longer serves Estates", async () => {
+  const asks = (address: string | null) => createEstateTarget({ dataDir: dir, address: address ? ownEstatesAddress({ SEIRA_OWN_ESTATES_URL: address }) : null, connected: () => true, publishesOverConnection: true });
+  expect(asks(TAILNET).choose("server")).toBe(true);
+  const f = await setup(null, undefined, asks(null));
+  expect(await f.publish(f.folder("site", { "index.html": "hi" }))).toMatchObject({ status: 503, text: expect.stringContaining("The place an admin chose for new Estates doesn't work right now") });
+});
+
+it("is not live when a page that is gone elsewhere gets its new link on a server other people sign in to", async () => {
+  const site = join(dir, "site");
+  mkdirSync(site);
+  writeFileSync(join(site, "index.html"), "hi");
+  const store = new PublishedPagesStore(join(dir, "pages.json")), id = "a".repeat(40);
+  const answers = [{ ok: false, reason: "gone", message: "gone" }, { ok: true, pageId: id, url: `${TAILNET}/e/${id}/`, usage: { pages: 1, limit: 200 }, badge: false, access: "link", audience: "tailnet" }];
+  const publisher = createPagePublisher({ client: { publish: async () => answers.shift(), unpublish: async () => { throw new Error("not asked"); } } as never, store,
+    own: { on: false, takes: (page) => page === undefined, serves: () => true }, shared: () => true, patch: () => {} });
+  store.published({ pageId: "old-page-1234", url: "https://old.example.test/", title: "Site", botId: "bot-1", source: realpathSync(site), card: null, live: true, signature: null });
+  const outcome = await publisher.publish({ botId: "bot-1", threadId: "t", path: site, title: "Site", roots: [dir], post: () => "m1" });
+  expect(answers).toEqual([]);
+  expect(outcome.text).toContain("It is not live");
+  expect(store.get(id)?.live).not.toBe(true);
 });

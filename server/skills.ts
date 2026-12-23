@@ -636,6 +636,14 @@ export function removeSkill(botId: string, name: string, archive?: { sha256: str
   return folder.state !== "aside" || folder.discard() ? { removed: true } : partlyDeleted;
 }
 
+/** Empties this bot's skill records and takes back the links its engines read. What is left on disk, all of it free to
+ * go, comes back as paths: the skills folder and the state of proposals and removals. Which shared skills are on for the bot is a setting and stays. */
+export function dropSkillRecords(botId: string): string[] {
+  writeManifest(botId, {});
+  syncSkillLinks(botId);
+  return [skillsDir(botId), ...["staged.json", "reviewed-revisions", "folder-removal", "link-removal"].map((name) => join(skillStateDir(botId), name))];
+}
+
 export type StagedSkillAction = "create" | "update";
 
 export interface StagedSkillWrite {

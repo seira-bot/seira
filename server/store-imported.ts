@@ -28,6 +28,7 @@ export function createImportedThreads(store: Store, botId: string, inputs: Impor
       updatedAt: input.updatedAt,
       lastThreadOrderAt: input.updatedAt,
       archivedAt: Date.now(),
+      keptSince: Date.now(),
       imported: { kind: input.imported.kind, label: input.imported.label },
     };
     known.set(task.threadId, task);
