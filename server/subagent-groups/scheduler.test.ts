@@ -295,6 +295,33 @@ describe("stopping on a full disk", () => {
     expect(server.delivered).toHaveLength(1);
   });
 
+  it("keeps a result that came before the stop", async () => {
+    const { boot, edit } = world();
+    const server = boot();
+    const id = server.approved(reader("a"), reader("b"));
+    edit(FULL);
+    await server.finish("a");
+    server.scheduler.cancel(id);
+    edit("DROP TRIGGER full");
+    server.scheduler.tick();
+    expect(server.statuses(id)).toEqual({ a: "completed/done", b: "cancelled/stopped" });
+  });
+
+  it("ends a run at its deadline too, and no other", async () => {
+    const { boot, edit, clock } = world({ taskMs: MINUTE });
+    const server = boot();
+    const id = server.approved(reader("a")), other = server.approved(reader("c"));
+    edit(`UPDATE subagent_groups SET json = json_set(json, '$.tasks[0].deadlineAt', ${clock.now() + 10 * MINUTE}) WHERE id = '${other}'`);
+    edit(FULL);
+    clock.advance(2 * MINUTE);
+    server.scheduler.tick();
+    expect([server.live.get("a")!.signal.aborted, server.live.get("c")!.signal.aborted]).toEqual([true, false]);
+    await server.finish("a", "too late");
+    edit("DROP TRIGGER full");
+    server.scheduler.tick();
+    expect(server.statuses(id)).toEqual({ a: "failed/expired" });
+  });
+
   it("stops one task, not the others, and takes a late answer of it for stopped", async () => {
     const { boot, edit } = world();
     const server = boot();

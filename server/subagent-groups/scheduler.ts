@@ -104,8 +104,10 @@ const report = ({ plan, status, outcome, skippedFor, text }: GroupTask): TaskRep
 const taskOf = (group: SubagentGroup, id: string) => group.tasks.find((task) => task.plan.id === id);
 const runKey = (groupId: string, taskId: string) => `${groupId}/${taskId}`;
 
+const isDue = (group: SubagentGroup, task: GroupTask, now: number) => now >= Math.min(group.deadlineAt!, task.deadlineAt ?? Infinity);
+
 function expire(group: SubagentGroup, now: number): boolean {
-  const due = group.tasks.filter((task) => !ended(task) && now >= Math.min(group.deadlineAt!, task.deadlineAt ?? Infinity));
+  const due = group.tasks.filter((task) => !ended(task) && isDue(group, task, now));
   for (const task of due) endTask(task, now, "failed", { outcome: "expired" });
   return due.length > 0;
 }
@@ -150,10 +152,9 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
     for (const [taskId, { at, result }] of results.get(group.id) ?? []) {
       const task = taskOf(group, taskId);
       if (task?.status !== "running") continue;
-      const text = clip(result.text, TEXT_MAX);
-      if (at >= Math.min(group.deadlineAt!, task.deadlineAt ?? Infinity)) endTask(task, at, "failed", { outcome: "expired" });
-      else if (result.ok) endTask(task, at, "completed", { outcome: "done", text });
-      else endTask(task, at, "failed", { outcome: result.outcome, text });
+      if (isDue(group, task, at)) endTask(task, at, "failed", { outcome: "expired" });
+      else if (result.ok) endTask(task, at, "completed", { outcome: "done", text: result.text });
+      else endTask(task, at, "failed", { outcome: result.outcome, text: result.text });
       changed = true;
     }
     return changed;
@@ -286,7 +287,7 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
     // A shutdown stops engines, which reads as a failure: the next start treats the task as cut instead.
     if (cut && !result.ok) { tick(); return; }
     // An answer that comes after the person's stop does not count.
-    if (!isStopped(groupId, taskId)) results.set(groupId, (results.get(groupId) ?? new Map()).set(taskId, { at: now(), result }));
+    if (!isStopped(groupId, taskId)) results.set(groupId, (results.get(groupId) ?? new Map()).set(taskId, { at: now(), result: { ...result, text: clip(result.text, TEXT_MAX) } }));
     try {
       change(groupId, () => false);
     } catch (error) {
@@ -314,7 +315,15 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
     ticking = true;
     try {
       const stuck = new Set<string>();
-      for (const { id } of open()) attempt(id, stuck, () => change(id, (group) => [expire(group, now()), reconcile(group)].includes(true)));
+      for (const seen of open()) attempt(seen.id, stuck, () => {
+        try {
+          change(seen.id, (group) => [expire(group, now()), reconcile(group)].includes(true));
+        } catch (error) {
+          // A deadline holds when it cannot be stored, too: what the run still answers is late.
+          if (seen.phase === "running") abortRuns(seen.id, (taskId) => isDue(seen, taskOf(seen, taskId)!, now()));
+          throw error;
+        }
+      });
       while (startNext(stuck));
       for (const group of open()) if (group.phase === "done" && !delivering.has(group.id)) void deliver(group);
       if (now() - prunedAt >= PRUNE_EVERY_MS) {

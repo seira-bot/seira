@@ -43,7 +43,10 @@ export interface SubagentGroupsHost extends Pick<GroupScheduler, "propose" | "ap
 }
 
 export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): SubagentGroupsHost {
-  const { store, workspaces, held } = deps;
+  const { store, workspaces } = deps;
+  let started = false;
+  // Chats are deleted while the server still boots: what a group does about that waits for the start.
+  const held = () => !started || deps.held();
   const ticks = createHandoffTicks();
 
   function reasonOf({ status, outcome, skippedFor, text }: TaskReport, titles: ReadonlyMap<string, string>, language: string | undefined): string {
@@ -110,6 +113,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     stopBot: (botId) => scheduler.cancelChats((chat) => chat.botId === botId),
     stopInstances: (instanceIds) => scheduler.cancelTasks(({ selection }) => instanceIds.includes(selection.instanceId)),
     start() {
+      started = true;
       if (!scheduler.working()) removeTaskLogs();
       ticks.start({ tick: scheduler.tick, pace: scheduler.pace });
     },

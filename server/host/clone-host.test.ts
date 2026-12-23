@@ -28,7 +28,7 @@ function server() {
     ticking: () => state.ticking,
     handoffs: () => state.handoffs,
     burst: { working: () => state.burstWorks, open: () => state.burstOpen },
-    subagentGroups: { working: () => state.groupWorks, open: () => state.groupOpen, cut: () => { closed.push("subagent groups"); } },
+    subagentGroups: { working: () => state.groupWorks, open: () => state.groupOpen, cut: () => { closed.push("subagent groups"); state.groupWorks = false; } },
     call: { open: () => state.call, stop: async () => {} },
     signIns: { get active() { return state.signIn; }, clearInstance: () => {} },
     upkeep: () => state.upkeep,
@@ -99,5 +99,12 @@ describe("what it closes", () => {
     const { host, closed } = server();
     expect(await host.rest()).toBe(true);
     expect([closed.sort(), records.swept]).toEqual([["engines", "helpers"], 1]);
+  });
+
+  it("cuts the runs of subagent groups in a drain", async () => {
+    const { host, state, closed } = server();
+    state.groupWorks = true;
+    await host.drain.stop();
+    expect(closed).toContain("subagent groups");
   });
 });

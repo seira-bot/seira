@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 /** One start of the server on the same data folder. */
-function boot(over: Partial<SubagentGroupsHostDeps> = {}) {
+function boot(over: Partial<SubagentGroupsHostDeps> = {}, start = true) {
   const store = new Store(() => ({ instanceId: "claude", model: "opus" }));
   const runtime = openRuntimeStore(RUNTIME);
   let off = () => {};
@@ -45,7 +45,7 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}) {
     run: (run) => new Promise((end) => { live.set(run.task.id, { run, end }); }), ...over,
   });
   open.push({ runtime, host, off: () => off() });
-  host.start();
+  if (start) host.start();
   return { store, host, runtime };
 }
 /** The process ends without a word. */
@@ -194,6 +194,19 @@ describe("the timer", () => {
     await wait(45_000);
     expect(live.get("a")!.run.signal.aborted).toBe(true);
     expect(phase(host, id)).toBe("delivered");
+  });
+
+  it("starts nothing before the server is ready, whatever chat is deleted meanwhile", async () => {
+    const first = boot(), at = chat(first.store);
+    approved(first.host, at, task("a"));
+    crash();
+    live.clear();
+    const { store, host } = boot({}, false), other = chat(store);
+    store.deleteTask(other.botId, other.threadId);
+    expect(live.size).toBe(0);
+    host.start();
+    await wait();
+    expect(live.size).toBe(1);
   });
 
   it("goes on after a restart by itself", async () => {
