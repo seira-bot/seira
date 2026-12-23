@@ -61,6 +61,11 @@ export function RichMessageRow({ botId, botName, threadId, message, room }: { bo
   );
 }
 
+/** A page card (whiteboard, document or sheet) is posted as text, so its kind alone does not tell. */
+export function isRoomRichRow(message: Message): boolean {
+  return message.kind === "app" || message.kind === "widget" || Boolean(message.whiteboardCard || message.documentCard || message.sheetCard);
+}
+
 /** A page, an app or a widget a room member showed: the same row as in its own chat, view-only. */
 export function RoomRichRow({ message, from, threadId }: { message: Message; from: NonNullable<Message["from"]>; threadId: string }) {
   return (

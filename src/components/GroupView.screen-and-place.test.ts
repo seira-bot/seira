@@ -96,6 +96,28 @@ describe("GroupView: the page pane", () => {
     const markup = render([bot()], group());
     expect(markup).toMatch(/<div data-page-pane-slot="true" class="contents" style="--page-pane-bottom:\d+px"><\/div>/);
   });
+
+  const page = (patch: Partial<Message>) => render([bot()], group({
+    messages: [{ id: "page", role: "bot", kind: "text", text: "Started “Plan”.", at: 1, from: { botId: "aleta", name: "Aleta", color: "green" }, ...patch }] as Message[],
+  }));
+  const open = /<button[^>]*>(?:(?!<\/button>).)*Open<\/button>/;
+
+  it.each([
+    ["document", { documentCard: { documentId: "d1", title: "Plan", seq: 1, added: 1, changed: 0, removed: 0 } }, 'data-document-card="d1"'],
+    ["sheet", { sheetCard: { sheetId: "s1", title: "Plan", seq: 1, cells: 3, shape: 0 } }, 'data-sheet-card="s1"'],
+    ["whiteboard", { whiteboardCard: { boardId: "w1", title: "Plan", page: "p1", seq: 1, writeId: "x1", added: 1, changed: 0, removed: 0 } }, 'data-whiteboard-card="w1"'],
+  ])("draws a member's %s card with Open", (_name, patch, card) => {
+    const markup = page(patch as Partial<Message>);
+    expect(markup).toContain(card);
+    expect(markup).toMatch(open);
+    expect(markup).toContain("Aleta");
+  });
+
+  it("draws a plain text message without a card", () => {
+    const markup = page({});
+    expect(markup).toContain("Started “Plan”.");
+    expect(markup).not.toMatch(open);
+  });
 });
 
 describe("GroupView: the transcript", () => {
