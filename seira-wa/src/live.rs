@@ -16,7 +16,7 @@ use whatsapp_rust::{Client, Jid as ClientJid, Timestamp};
 use crate::client::{Network, Session, delete};
 use crate::device::DeviceData;
 use crate::event::{Event, State};
-use crate::feed::{Feed, account};
+use crate::feed::Feed;
 use crate::normalize;
 
 /// The pause before a new client after WhatsApp ended a session, and its limit. It doubles each time.
@@ -275,7 +275,7 @@ async fn read_again(client: &Client, feed: &Feed) {
             read_groups(client, feed, groups).await;
         }
     }
-    let Some(account) = account(client) else {
+    let Some(account) = feed.account(client) else {
         return;
     };
     let channels = client.newsletter().list_subscribed().await;
@@ -299,7 +299,7 @@ async fn read_again(client: &Client, feed: &Feed) {
 }
 
 async fn read_groups(client: &Client, feed: &Feed, groups: &[ClientJid]) {
-    let Some(account) = account(client) else {
+    let Some(account) = feed.account(client) else {
         return;
     };
     let found = client.groups().fetch_metadata_batch(groups).await;

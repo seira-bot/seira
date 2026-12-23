@@ -14,6 +14,8 @@ mod feed;
 #[cfg(feature = "client")]
 mod live;
 #[cfg(feature = "client")]
+pub mod media;
+#[cfg(feature = "client")]
 pub mod network;
 #[cfg(feature = "client")]
 pub mod normalize;

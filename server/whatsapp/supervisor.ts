@@ -71,6 +71,8 @@ export interface WhatsAppSupervisorOptions {
    * more to undo it.
    */
   linkTimeoutMs?: number;
+  /** `seira-wa` ends a download after 100 seconds. */
+  downloadTimeoutMs?: number;
   /** Time between the stop request and the forced kill. */
   stopGraceMs?: number;
   /** Receives a short reason code when the child breaks the contract. The code never holds data from a frame. */
@@ -111,7 +113,7 @@ interface Run {
 }
 
 const LINK_TYPES: ReadonlySet<string> = new Set(["link_qr", "link_code"]);
-const CONNECTED_ONLY: ReadonlySet<string> = new Set(["send", "revoke", "typing", "history_request"]);
+const CONNECTED_ONLY: ReadonlySet<string> = new Set(["send", "revoke", "typing", "history_request", "download"]);
 
 /**
  * Runs `seira-wa` as one child process for all numbers and restarts it when it ends. Every frame is
@@ -127,6 +129,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
   const helloTimeoutMs = options.helloTimeoutMs ?? 10_000;
   const requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
   const linkTimeoutMs = options.linkTimeoutMs ?? 420_000;
+  const downloadTimeoutMs = options.downloadTimeoutMs ?? 120_000;
   const stopGraceMs = options.stopGraceMs ?? 5_000;
 
   const numbers = new Map<string, WhatsAppNumberStatus>();
@@ -401,6 +404,11 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     run.helloTimer.unref?.();
   }
 
+  function timeoutMs(type: WhatsAppRequest["type"]): number {
+    if (LINK_TYPES.has(type)) return linkTimeoutMs;
+    return type === "download" ? downloadTimeoutMs : requestTimeoutMs;
+  }
+
   function newRequestId(): string {
     for (;;) {
       const id = randomBytes(12).toString("base64url");
@@ -500,7 +508,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
         const timer = setTimeout(() => {
           pending.delete(id);
           resolve({ ok: false, error: "timeout", uncertain: true });
-        }, LINK_TYPES.has(command.type) ? linkTimeoutMs : requestTimeoutMs);
+        }, timeoutMs(command.type));
         timer.unref?.();
         pending.set(id, { run, number: command.number, type: command.type, timer, settle: resolve });
       });

@@ -31,10 +31,13 @@ use whatsapp_rust::{
 };
 
 use crate::backend::{Backend, BackendError, Code, Events as ServerEvents};
-use crate::command::{HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState};
+use crate::command::{
+    Download, HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState,
+};
 use crate::device::DeviceData;
 use crate::feed::{Feed, Hooks};
 use crate::live::{Current, Live};
+use crate::media;
 use crate::outgoing;
 use crate::session::Sessions;
 
@@ -49,6 +52,8 @@ const LAST_MOMENT: Duration = Duration::from_secs(5);
 /// The limits of a logout. The server waits 30 seconds for the result.
 const SIGN_IN: Duration = Duration::from_secs(12);
 const SIGN_OUT: Duration = Duration::from_secs(8);
+/// How long a download may take, with the wait for the connection. The server waits 120 seconds.
+const DOWNLOAD: Duration = Duration::from_secs(100);
 /// How long a client that stopped may hold on to its store. A task that starts at sign-in holds it for
 /// 10 seconds.
 const RELEASE: Duration = Duration::from_secs(20);
@@ -412,6 +417,26 @@ impl Backend for ClientBackend {
                 feed.forget_history(id.as_str());
                 BackendError::Failed
             })
+        })
+        .await
+    }
+
+    async fn download(
+        &self,
+        cancel: CancellationToken,
+        download: &Download,
+    ) -> Result<(), BackendError> {
+        let number = download.number.as_str();
+        let references = self.sessions.references(number);
+        // The key of the handle is gone when `content.key` was lost.
+        let file = references.open(download.reference.as_str());
+        let file = file.ok_or(BackendError::NotFound)?;
+        unless(cancel, async {
+            let saved = timeout(DOWNLOAD, async {
+                let (client, _) = self.client(number).await?;
+                media::save(&client, &file, download.path.as_str().into()).await
+            });
+            saved.await.unwrap_or(Err(BackendError::Failed))
         })
         .await
     }

@@ -4,6 +4,7 @@
 pub mod person;
 
 use std::error::Error;
+use std::io::Cursor;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -20,6 +21,7 @@ use whatsapp_rust::wacore::framing::encode_frame;
 use whatsapp_rust::wacore::handshake::{NoiseCipher, NoiseHandshake};
 use whatsapp_rust::wacore::libsignal::crypto::hmac_sha256_two_part;
 use whatsapp_rust::wacore::libsignal::protocol::KeyPair;
+use whatsapp_rust::wacore::net::StreamingHttpResponse;
 use whatsapp_rust::wacore_binary::consts::{NOISE_PATTERN_XX, WA_CONN_HEADER};
 use whatsapp_rust::wacore_binary::{Node, NodeRef, marshal, util::unpack};
 use whatsapp_rust::waproto::whatsapp as wa;
@@ -644,10 +646,14 @@ impl Transport for Connection {
     }
 }
 
-/// Takes every file and keeps what it got.
+/// The files of WhatsApp. It takes every file, and gives back what a test puts in `served`.
 #[derive(Default)]
 pub struct Uploads {
     pub files: Mutex<Vec<Bytes>>,
+    /// The answer to every download: a status and the bytes.
+    pub served: Mutex<Option<(u16, Bytes)>>,
+    /// The addresses of the downloads.
+    pub asked: Mutex<Vec<String>>,
     running: AtomicUsize,
     /// The most uploads that ran at the same time.
     pub most: AtomicUsize,
@@ -664,6 +670,21 @@ impl HttpClient for Uploads {
         self.files.lock().unwrap().extend(request.body);
         let place = br#"{"url":"https://media.invalid/file","direct_path":"/file"}"#;
         Ok(HttpResponse::new(200, place.to_vec()))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn execute_streaming(
+        &self,
+        request: HttpRequest,
+    ) -> std::result::Result<StreamingHttpResponse, HttpError> {
+        self.asked.lock().unwrap().push(request.url);
+        let served = self.served.lock().unwrap().clone();
+        let (status, bytes) = served.ok_or(HttpError::StreamingUnsupported)?;
+        let body = Cursor::new(bytes);
+        Ok(StreamingHttpResponse::new(status, Box::new(body)))
     }
 }
 

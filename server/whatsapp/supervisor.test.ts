@@ -327,6 +327,25 @@ describe("requests", () => {
     expect(child.written).toEqual([]);
   });
 
+  it("waits longer for a download, and sends one only for a connected number", async () => {
+    const { driver, child } = start({ requestTimeoutMs: 30_000 });
+    const download = { type: "download", number: "n1", ref: "ab12", path: "/data/wa/media/a.part" } as const;
+    driver.register("n1");
+    await expect(driver.request(download)).resolves.toMatchObject({ error: "not_connected" });
+    connect(driver, child);
+    const refused = driver.request(download);
+    expect(child.frames()).toMatchObject([download]);
+    child.say({ type: "result", id: child.frames()[0]!.id, number: "n1", ok: false, error: "too_large" });
+    await expect(refused).resolves.toEqual({ ok: false, error: "too_large", uncertain: false });
+
+    let result: unknown;
+    void driver.request(download).then((value) => (result = value));
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(result).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(result).toMatchObject({ ok: false, error: "timeout" });
+  });
+
   it("refuses a request while no child is ready, and after stop", async () => {
     const { driver, children } = setup();
     driver.register("n1");

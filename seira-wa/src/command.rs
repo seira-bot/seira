@@ -28,6 +28,7 @@ pub enum Command {
     Revoke(Revoke),
     Typing(Typing),
     HistoryRequest(HistoryRequest),
+    Download(Download),
     Logout(Logout),
     Shutdown,
     Stored(Stored),
@@ -59,6 +60,7 @@ impl Command {
             Kind::Revoke => Self::Revoke(fields(frame)?),
             Kind::Typing => Self::Typing(fields(frame)?),
             Kind::HistoryRequest => Self::HistoryRequest(fields(frame)?),
+            Kind::Download => Self::Download(fields(frame)?),
             Kind::Logout => Self::Logout(fields(frame)?),
             Kind::Shutdown => {
                 let Shutdown { .. } = fields(frame)?;
@@ -91,6 +93,7 @@ enum Kind {
     Revoke,
     Typing,
     HistoryRequest,
+    Download,
     Logout,
     Shutdown,
     Stored,
@@ -187,6 +190,20 @@ pub struct HistoryRequest {
     pub before_at: Time,
     pub before_from_me: bool,
     pub count: HistoryCount,
+}
+
+/// Downloads the file of a message into a file that the server made.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Download {
+    #[serde(rename = "type")]
+    _type: IgnoredAny,
+    pub id: OpaqueId,
+    pub number: OpaqueId,
+    /// The handle that this process gave with the message.
+    #[serde(rename = "ref")]
+    pub reference: MediaRef,
+    pub path: MediaPath,
 }
 
 #[derive(serde::Deserialize)]
@@ -302,11 +319,13 @@ checked_string!(Text("JavaScriptString"), |value| {
 checked_string!(MediaPath("JavaScriptString"), |value| {
     (1..=4096).contains(&utf16_units(value))
 });
+checked_string!(MediaRef("String"), |value| (1..=2048)
+    .contains(&utf16_units(value)));
 checked_string!(Mime("JavaScriptString"), |value| utf16_units(value) <= 127);
 checked_string!(FileName("JavaScriptString"), |value| utf16_units(value)
     <= 255);
 
-checked_utf8!(OpaqueId, Jid, MessageId, Phone);
+checked_utf8!(OpaqueId, Jid, MessageId, Phone, MediaRef);
 checked_javascript!(Text, MediaPath, Mime, FileName);
 
 /// 1 to `longest` ASCII letters, digits and bytes that `extra` allows.

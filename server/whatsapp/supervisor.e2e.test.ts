@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,12 +6,14 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { WhatsAppNumberStatus } from "../../shared/whatsapp-number-status.ts";
+import { openChatStore } from "./chat-store.ts";
 import type { WhatsAppDriver, WhatsAppDriverEvent } from "./driver.ts";
+import { openMediaCache } from "./media-cache.ts";
 import { createWhatsAppSupervisor } from "./supervisor.ts";
 
 const fake = fileURLToPath(new URL("../testing/fake-seira-wa.mjs", import.meta.url));
 const chat = "1555010001@s.whatsapp.net";
-const message = { chat, id: "MSG1", sender: chat, from_me: false, at: 1_700_000_000_000, kind: "text", text: "hi" };
+const message = { chat, id: "MSG1", sender: chat, from_me: false, at: 1_700_000_000_000, kind: "text" as const, text: "hi" };
 
 const folders: string[] = [];
 const drivers: WhatsAppDriver[] = [];
@@ -68,6 +71,25 @@ describe("seira-wa test double", () => {
     await expect.poll(() => driver.status("n1")?.state).toBe("connected");
     await expect(driver.request({ type: "send", number: "n1", chat, text: "hello" })).resolves.toEqual({ ok: true, message: "FAKE1" });
     expect(received().map((frame) => frame.type)).toEqual(["send"]);
+  });
+
+  it("downloads a file into the cache", async () => {
+    const { driver } = run("--numbers=n1");
+    const store = openChatStore({ dir: join(folders.at(-1)!, "store") });
+    const bytes = "synthetic picture";
+    const media = { mime: "image/png", size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), ref: Buffer.from(bytes).toString("base64url") };
+    store.store("n1", { ...message, kind: "image", media }, "live");
+    const cache = openMediaCache({ store, driver });
+    try {
+      driver.register("n1");
+      driver.start();
+      await expect.poll(() => driver.status("n1")?.state).toBe("connected");
+      const file = await cache.file({ numberId: "n1", chat, id: "MSG1", sender: chat });
+      expect(file.ok && readFileSync(file.path, "utf8")).toBe(bytes);
+    } finally {
+      cache.close();
+      store.close();
+    }
   });
 
   it("reports a pairing code, then the number connects", async () => {

@@ -15,6 +15,7 @@ use whatsapp_rust::wacore::store::error::{Result, StoreError};
 use whatsapp_rust::{HistorySyncKey, Jid};
 
 use crate::device::DeviceData;
+use crate::media::References;
 use crate::seal::{Place, Seal};
 
 /// The numbers whose link is complete. The other tables belong to the client.
@@ -158,6 +159,10 @@ impl Sessions {
     pub async fn create(&self) -> Result<DeviceData> {
         let store = self.database.create_device().await?;
         Ok(DeviceData::new(store, Arc::clone(&self.seal)))
+    }
+
+    pub fn references(&self, number: &str) -> References {
+        References::new(Arc::clone(&self.seal), number.to_owned())
     }
 
     fn device(&self, device_id: i32) -> DeviceData {

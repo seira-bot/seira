@@ -306,6 +306,42 @@ describe("a message past expires_at (AC-35)", () => {
   });
 });
 
+describe("the file of a message", () => {
+  const media = { mime: "image/jpeg", size: 5, name: "a.jpg", sha256: rice, ref: "handle" };
+  const key = { numberId: number, chat: person, id: "M1", sender: person };
+
+  it("is found only for the exact message", () => {
+    const { store } = open();
+    store.store(number, msg({ kind: "image", media }), "live");
+    store.store(number, msg({ id: "M2" }), "live");
+    store.store(number, msg({ id: "M3", kind: "image", media: { mime: "image/png", size: 0 } }), "live");
+    expect(store.media(key)).toEqual(media);
+    expect(store.media({ ...key, id: "M3" })).toEqual({ mime: "image/png", size: 0, name: null, sha256: null, ref: null });
+    for (const other of [{ numberId: "n2" }, { chat: group }, { id: "M2" }, { id: "M9" }, { sender: ann }]) {
+      expect(store.media({ ...key, ...other })).toBeUndefined();
+    }
+  });
+
+  it("is hidden when the message expired, is deleted, or is in Keep private", () => {
+    let time = 1_000;
+    let isPrivate = false;
+    const { store } = open({ now: () => time, keepPrivate: () => isPrivate });
+    store.store(number, msg({ kind: "image", media, expires_at: 2_000 }), "live");
+    store.store(number, msg({ id: "M2", kind: "image", media: { ...media, sha256: noodles } }), "live");
+    expect(store.media(key)).toEqual(media);
+    time = 2_000;
+    expect(store.media(key)).toBeUndefined();
+    expect(store.usesMedia(rice)).toBe(true);
+    isPrivate = true;
+    expect(store.media({ ...key, id: "M2" })).toBeUndefined();
+    isPrivate = false;
+    expect(store.media({ ...key, id: "M2" })).toBeDefined();
+    store.store(number, msg({ id: "M2", change: "delete", text: undefined }), "live");
+    expect(store.media({ ...key, id: "M2" })).toBeUndefined();
+    expect(store.usesMedia(noodles)).toBe(false);
+  });
+});
+
 describe("edit and delete for everyone (AC-34)", () => {
   it("replaces the text of an edit and finds the new words only", () => {
     const { store } = open();

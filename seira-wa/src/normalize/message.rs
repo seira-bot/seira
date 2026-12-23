@@ -9,6 +9,7 @@ use whatsapp_rust::waproto::whatsapp::message::protocol_message::Type;
 use super::{Account, address, cut, is_broadcast, message_id};
 use crate::command::MAX_TEXT_UTF16_UNITS;
 use crate::event::{Change, Kind, Media, Message};
+use crate::media::{FileKind, Lock, RemoteFile};
 
 const MAX_MENTIONS: usize = 256;
 const MAX_MIME: usize = 127;
@@ -54,7 +55,12 @@ impl Envelope<'_> {
             };
         }
         let mut result = self.of(&self.id)?;
-        let Body { kind, text, media } = match body(content) {
+        let Body {
+            kind,
+            text,
+            media,
+            file,
+        } = match body(content) {
             Some(body) => body,
             None if self.live && is_unknown(content) => return Some(result),
             None => return None,
@@ -67,7 +73,10 @@ impl Envelope<'_> {
         let context = content.context_info();
         result.kind = kind;
         result.text = text;
-        result.media = media;
+        result.media = media.map(|media| Media {
+            reference: file.and_then(|file| (account.refer)(&file)),
+            ..media
+        });
         result.mentions = mentions(context);
         result.quoted = context
             .and_then(|context| context.stanza_id.as_deref())
@@ -234,13 +243,14 @@ struct Body {
     kind: Kind,
     text: Option<String>,
     media: Option<Media>,
+    file: Option<RemoteFile>,
 }
 
 /// `None` when the message changes another one in a way that the wire contract has no place for, or when
 /// it has no content.
 fn body(content: &wa::Message) -> Option<Body> {
     macro_rules! file {
-        ($kind:expr, $file:expr, $text:expr, $name:expr) => {
+        ($kind:expr, $type:ident, $file:expr, $text:expr, $name:expr) => {
             Body {
                 kind: $kind,
                 text: $text.as_deref().and_then(text),
@@ -253,7 +263,16 @@ fn body(content: &wa::Message) -> Option<Body> {
                     size: $file.file_length.unwrap_or(0).min(MAX_FILE_SIZE),
                     name: $name.and_then(|name: &str| cut(name, MAX_FILE_NAME)),
                     sha256: $file.file_sha256.as_deref().and_then(hex_sha256),
+                    reference: None,
                 }),
+                file: remote(
+                    FileKind::$type,
+                    $file.direct_path.as_deref(),
+                    $file.file_length,
+                    $file.file_sha256.as_deref(),
+                    $file.media_key.as_deref(),
+                    $file.file_enc_sha256.as_deref(),
+                ),
             }
         };
     }
@@ -261,6 +280,7 @@ fn body(content: &wa::Message) -> Option<Body> {
         kind,
         text,
         media: None,
+        file: None,
     };
 
     Some(
@@ -273,22 +293,22 @@ fn body(content: &wa::Message) -> Option<Body> {
         } else if let Some(extended) = content.extended_text_message.as_option() {
             plain(Kind::Text, extended.text.as_deref().and_then(text))
         } else if let Some(image) = content.image_message.as_option() {
-            file!(Kind::Image, image, image.caption, None)
+            file!(Kind::Image, Image, image, image.caption, None)
         } else if let Some(video) = content.video_message.as_option() {
-            file!(Kind::Video, video, video.caption, None)
+            file!(Kind::Video, Video, video, video.caption, None)
         } else if let Some(video) = content.ptv_message.as_option() {
-            file!(Kind::Video, video, video.caption, None)
+            file!(Kind::Video, Video, video, video.caption, None)
         } else if let Some(audio) = content.audio_message.as_option() {
             let kind = match audio.ptt {
                 Some(true) => Kind::Voice,
                 _ => Kind::Audio,
             };
-            file!(kind, audio, None::<String>, None)
+            file!(kind, Audio, audio, None::<String>, None)
         } else if let Some(document) = content.document_message.as_option() {
             let name = document.file_name.as_deref().or(document.title.as_deref());
-            file!(Kind::Document, document, document.caption, name)
+            file!(Kind::Document, Document, document, document.caption, name)
         } else if let Some(sticker) = content.sticker_message.as_option() {
-            file!(Kind::Sticker, sticker, None::<String>, None)
+            file!(Kind::Sticker, Sticker, sticker, None::<String>, None)
         } else if let Some(place) = content.location_message.as_option() {
             let spot = spot(place.degrees_latitude, place.degrees_longitude);
             let lines = [place.name.as_deref(), place.address.as_deref(), Some(&spot)];
@@ -323,6 +343,31 @@ fn body(content: &wa::Message) -> Option<Body> {
             plain(Kind::Unsupported, None)
         },
     )
+}
+
+/// `None` when a part is missing, so that nobody could download the file.
+fn remote(
+    kind: FileKind,
+    path: Option<&str>,
+    size: Option<u64>,
+    sha256: Option<&[u8]>,
+    key: Option<&[u8]>,
+    encrypted: Option<&[u8]>,
+) -> Option<RemoteFile> {
+    let lock = match key {
+        Some(key) => Some(Lock {
+            key: key.try_into().ok()?,
+            sha256: encrypted?.try_into().ok()?,
+        }),
+        None => None,
+    };
+    Some(RemoteFile {
+        kind,
+        path: path?.to_owned(),
+        size: size.unwrap_or(0),
+        sha256: sha256?.try_into().ok()?,
+        lock,
+    })
 }
 
 fn poll(content: &wa::Message) -> Option<&wa::message::PollCreationMessage> {
