@@ -1,4 +1,4 @@
-// Tracked work: a conversation that a person marked as work, for the Board. The mark is on the thread's record. A change
+// Tracked work: a conversation marked as work, by a person or by the tracking rule, for the Board. The mark is on the thread's record. A change
 // also writes one system line in the thread, which carries `tracking`. Security invariant: on this server only
 // addTrackingLine sets that field, never a message, an edit or an engine event. The words prove nothing: a bot or a person
 // can write them too. A chat moved here keeps the rows its sender gave it, so the state and its actions come from the
