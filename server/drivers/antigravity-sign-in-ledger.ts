@@ -379,10 +379,16 @@ function runPendingTransition(tokenPath: string): boolean {
   return true;
 }
 
-/** The server calls this at the end of its orderly shutdown, after it stopped accepting turns and drained its drivers,
- * and nowhere else: a process exit alone does not confirm one. It retries every pending transition, then marks this run
- * clean in each account whose state it wrote and that has nothing pending. A write that fails changes nothing, and the
- * next start finds the run cut short. */
+/** The server calls this in a graceful shutdown once every engine has stopped, and again right before it exits, and
+ * nowhere else: a process exit alone does not confirm that the engines stopped. No other shutdown job counts. It retries
+ * every pending transition, then marks this run clean in each account whose state it wrote and that has nothing pending.
+ * A write that fails changes nothing, and the next start finds the run cut short. Any later write of the state marks the
+ * run unclean again until the next call.
+ *
+ * Security: a run that ended in a crash, a kill or a power loss stays unclean, and its token is refused at the next
+ * start. Recording on disk that a refusal or sign-out begins, and refusing only then, would not do: the disk that cannot
+ * store the refusal cannot store its beginning either, and the next start could not tell such a run from one in which
+ * nothing was refused. A new sign-in costs less than a token used after its owner signed out. */
 export function finishAntigravityRun(): void {
   retryAntigravityPendingTransitions();
   for (const tokenPath of accountsWithState) {

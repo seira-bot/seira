@@ -15310,7 +15310,7 @@ function runtimeHoldsRoot(threadId: string): boolean {
   return coordinator.active().some((n) => !n.parentId && n.threadId === threadId && !ENDED.has(n.status));
 }
 
-const gracefulShutdown = createGracefulShutdown({
+let enginesStopped = false; const gracefulShutdown = createGracefulShutdown({
   cleanup: [
     () => {
       followupsReady = false;
@@ -15341,7 +15341,8 @@ const gracefulShutdown = createGracefulShutdown({
     },
     () => phoneScreen.closeAll(),
     () => shareComputer.shutdown(),
-    async () => { await managedDesktop.close(); if (!(await registry.disposeAll()).ok) throw new Error("A provider did not shut down cleanly"); },
+    // Marked here too, not only at exit: Windows can end this process while a slower job still runs.
+    async () => { await managedDesktop.close(); if (!(await registry.disposeAll()).ok) throw new Error("A provider did not shut down cleanly"); enginesStopped = true; finishAntigravityRun(); },
     async () => { await dataEngine.closeAll().catch((error) => console.warn("data: close failed", error)); },
     async () => {
       const temporaries = [...temporaryBrowserSessions.keys()].map((botId) => forgetTemporaryBrowser(botId));
@@ -15358,7 +15359,7 @@ const gracefulShutdown = createGracefulShutdown({
     () => closeMessageSearch(),
   ],
   // Release only after the concurrent cleanup jobs settle, right before exit, so no new server overlaps a still-mutating old one.
-  exit: (code, orderly) => {
+  exit: (code) => {
     let finished = false;
     const finish = (exitCode: number) => {
       if (finished) return;
@@ -15370,8 +15371,7 @@ const gracefulShutdown = createGracefulShutdown({
         console.error("Session persistence failed during shutdown; account sign-in will be required again.");
         exitCode ||= 1;
       }
-      // The end of the orderly sequence, and only that, marks the Antigravity sign-in state of this run clean.
-      if (orderly && exitCode === 0) finishAntigravityRun();
+      if (enginesStopped) finishAntigravityRun(); // again: a write since the engines stopped marked the run unclean
       flushLaterSaves(); closeMessageDb();
       mcpOAuth.dispose();
       markEngineRunClean(); releaseDataDirLeaseAtExit(); // before the lease: the next server must not sweep this run
