@@ -5282,6 +5282,7 @@
   "activity.action.estates.disconnect": "Encerrou a conexão com o Estates",
   "activity.action.owner-handoff.off": "Impediu que o painel abra o Seira",
   "activity.action.owner-handoff.on-outside-box": "Permitiu que o painel abra o Seira para o dono, com bots fora de uma caixa",
+  "activity.action.owner-handoff.new-owner": "Passou este Seira para um novo dono e encerrou todos os acessos",
   "activity.action.owner-handoff.on": "Permitiu que o painel abra o Seira para o dono",
   "activity.action.estates.target": "Mudou para onde vão os novos Estates",
   "activity.action.linked-server.invite": "Criou um convite para outro servidor",

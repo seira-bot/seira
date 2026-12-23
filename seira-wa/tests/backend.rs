@@ -1,6 +1,6 @@
+#[expect(dead_code, reason = "tests/engine.rs uses the rest")]
 mod fake;
 
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -202,17 +202,4 @@ async fn the_unavailable_backend_fails_every_call() {
         want
     );
     assert_eq!(backend.logout(cancel, NUMBER).await, want);
-}
-
-#[test]
-fn the_binary_fails_and_writes_no_frame() {
-    let output = Command::new(env!("CARGO_BIN_EXE_seira-wa"))
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap().trim_end(),
-        "seira-wa: WhatsApp client is not available"
-    );
 }

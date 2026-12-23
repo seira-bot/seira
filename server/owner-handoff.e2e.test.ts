@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -15,13 +15,14 @@ import { childEnv } from "./testing/seira-env.ts";
 import { createWorkspaceBackup, stageWorkspaceBackup } from "./workspace-backup.ts";
 
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), "index.ts");
+const CLI = join(dirname(SERVER), "seira.ts");
 const HOST = "studio.example.test", PAIRING = "/api/cloud/pairing", HANDOFF = "/api/owner-handoff";
 const key = randomBytes(32).toString("base64url");
 const tokens = { owner: "", other: "" };
 let child: ChildProcess, home: string, data: string, port: number, log = "";
 
 /** node:http, because fetch does not send a Host of one's own. */
-function send(method: string, path: string, { headers = {}, body }: { headers?: Record<string, string>; body?: string } = {}) {
+function send(method: string, path: string, { headers = {}, body, pause }: { headers?: Record<string, string>; body?: string; /** Runs while the server waits for the last byte. */ pause?: () => Promise<void> } = {}) {
   return new Promise<{ status: number; text: string; body: Record<string, any>; cookie: string }>((resolve, reject) => {
     const req = http.request({ host: "127.0.0.1", port, method, path, headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers } }, (res) => {
       let text = "";
@@ -29,7 +30,9 @@ function send(method: string, path: string, { headers = {}, body }: { headers?: 
       res.on("end", () => resolve({ status: res.statusCode!, text, body: text.startsWith("{") ? JSON.parse(text) : {}, cookie: (res.headers["set-cookie"] ?? []).map((line) => line.split(";")[0]).join("; ") }));
     });
     req.on("error", reject);
-    req.end(body);
+    if (!pause || !body) { req.end(body); return; }
+    req.write(body.slice(0, -1));
+    setTimeout(() => void pause().then(() => req.end(body.slice(-1)), reject), 300);
   });
 }
 const edge = { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" };
@@ -58,8 +61,12 @@ beforeAll(async () => {
   tokens.other = registry.issue({ label: "other", email: "other@example.test", scopes: ["admin", "client"] }).token;
   registry.close();
   port = await freePortBlock([0, 1]);
+  await start();
+}, 40_000);
+
+async function start(env: Record<string, string> = {}) {
   child = spawn(process.execPath, [SERVER], {
-    env: childEnv({ HOME: home, USERPROFILE: home, SEIRA_PORT: String(port), SEIRA_WEBHOOK_PORT: String(port + 1), SEIRA_PUBLIC_URL: `https://${HOST}`, SEIRA_BOT_BOX: "0" }),
+    env: childEnv({ HOME: home, USERPROFILE: home, SEIRA_PORT: String(port), SEIRA_WEBHOOK_PORT: String(port + 1), SEIRA_PUBLIC_URL: `https://${HOST}`, SEIRA_BOT_BOX: "0", ...env }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   for (const stream of [child.stdout!, child.stderr!]) stream.on("data", (chunk) => { log += String(chunk); });
@@ -67,7 +74,9 @@ beforeAll(async () => {
     if (child.exitCode !== null) throw new Error(`server exited before it was ready:\n${log}`);
     expect((await send("GET", "/api/health")).status).toBe(200);
   }, { timeout: 30_000, interval: 150 });
-}, 40_000);
+}
+const cli = (args: string[], input = "") => spawnSync(process.execPath, [CLI, "handoff", ...args, "--data-dir", data, "--port", String(port)], { input, encoding: "utf8", env: childEnv({ HOME: home, USERPROFILE: home }) });
+const signIn = () => JSON.parse(readFileSync(join(data, "config.json"), "utf8")).signIn;
 
 afterAll(async () => {
   await waitForExit(child, { signal: "SIGTERM" });
@@ -121,3 +130,46 @@ it("opens the server for its owner with a signed request, only after the owner a
   expect(await signed("POST", PAIRING, request)).toMatchObject({ status: 403, body: { error: "off" } });
   for (const secret of [key, credential]) expect(log).not.toContain(secret);
 }, 60_000);
+
+it("goes to a new owner with `seira handoff`: every sign-in of the previous one ends", async () => {
+  const nextKey = randomBytes(32).toString("base64url");
+  const next = JSON.stringify({ version: 1, key: nextKey, owner: { id: "acct_5678", email: "bob@example.test" }, address: `https://${HOST}` });
+  expect(cli(["place"], next)).toMatchObject({ status: 1 });
+  expect((await send("GET", HANDOFF, { headers: as("other") })).status).toBe(200);
+
+  const late = { headers: as("other"), body: JSON.stringify({ role: "admin", entries: ["late@example.test"] }), pause: async () => { placed = cli(["place", "--new-owner"], next); } };
+  let placed!: ReturnType<typeof cli>;
+  expect((await send("POST", "/api/people/invite", late)).status).toBe(401);
+  expect(placed.stderr + placed.stdout).toContain("every sign-in of the previous owner has ended");
+  expect(placed.status).toBe(0);
+  for (const who of ["owner", "other"] as const) expect((await send("GET", HANDOFF, { headers: as(who) })).status).toBe(401);
+  expect(signIn()).toMatchObject({ admins: [], members: [] });
+  expect((await signed("POST", PAIRING, request)).body).toEqual({ error: "invalid_signature" });
+  const ask = JSON.stringify({ purpose: "browser", ownerId: "acct_5678" });
+  expect(await signed("POST", PAIRING, ask, { secret: nextKey })).toMatchObject({ status: 403, body: { error: "bots_outside_box" } });
+
+  expect(cli(["remove"])).toMatchObject({ status: 0 });
+  expect(await signed("POST", PAIRING, ask, { secret: nextKey })).toMatchObject(await closed("POST"));
+  expect(log + placed.stdout + placed.stderr).not.toContain(nextKey);
+}, 60_000);
+
+it("ends the sign-ins at the next start, and not while the environment names who can sign in", async () => {
+  await waitForExit(child, { signal: "SIGTERM" });
+  const passkey = { id: "cred", publicKey: "pk", alg: -7, rpId: HOST, signCount: 0, backupEligible: false, backedUp: false, transports: [], name: "Laptop", userId: "u", createdAt: 1, lastUsedAt: null };
+  const passkeys = () => JSON.parse(readFileSync(join(data, "passkeys.json"), "utf8")).people;
+  writeFileSync(join(data, "passkeys.json"), JSON.stringify({ version: 1, people: { "bob@example.test": { handle: "h", credentials: [passkey] } } }));
+  const config = JSON.parse(readFileSync(join(data, "config.json"), "utf8"));
+  writeFileSync(join(data, "config.json"), JSON.stringify({ ...config, signIn: { admins: ["bob@example.test"] } }));
+  const placed = cli(["place", "--new-owner"], JSON.stringify({ version: 1, key: randomBytes(32).toString("base64url"), owner: { id: "acct_9012", email: "eve@example.test" }, address: `https://${HOST}` }));
+  expect(placed).toMatchObject({ status: 0, stdout: expect.stringContaining("when it next starts") });
+
+  await start({ SEIRA_SIGNIN_EMAILS: "bob@example.test" });
+  expect(log).toContain("sign_in_list_fixed");
+  expect(Object.keys(passkeys())).toEqual(["bob@example.test"]);
+  await waitForExit(child, { signal: "SIGTERM" });
+
+  await start();
+  expect(passkeys()).toEqual({});
+  expect(signIn()).toMatchObject({ admins: [], members: [] });
+  expect(JSON.parse(readFileSync(join(data, "owner-handoff.json"), "utf8")).owner.id).toBe("acct_9012");
+}, 90_000);

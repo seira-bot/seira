@@ -1,7 +1,7 @@
 // The owner hand-off of a self-hosted server: a dashboard that holds this server's own key asks, with a signed request,
 // for one browser sign-in for the owner (docs/self-hosting.md, "Open this server from a dashboard"). The request is the
 // one a Cloud home answers (cloud-home.ts), but nothing here turns on Cloud home mode.
-import { constants, closeSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, openSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
 
@@ -11,6 +11,7 @@ import {
   CLOUD_BROWSER_SIGN_IN_MAX_TTL_S, CLOUD_PAIRING_PATH, OWNER_EMAIL, cloudSignedKeyFingerprint, createCloudRequestVerifier, createCloudSignedClockStore, signInWindowFields,
   type CloudSignedClockOptions,
 } from "./cloud-home.ts";
+import { PublicError } from "./public-error.ts";
 import { isLoopbackHost } from "./request-auth.ts";
 import type { SessionRegistry } from "./sessions.ts";
 
@@ -33,19 +34,23 @@ const httpsAddress = z.string().max(300).refine((value) => {
     return url.protocol === "https:" && url.origin === value && !isLoopbackHost(url.host);
   } catch { return false; }
 });
+const accountId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/);
 const keyText = z.string().regex(/^[A-Za-z0-9_-]{43,128}$/);
 const keySchema = z.strictObject({
   version: z.literal(1),
   key: keyText,
-  owner: z.strictObject({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/), email: z.string().max(254).regex(OWNER_EMAIL) }),
+  owner: z.strictObject({ id: accountId, email: z.string().max(254).regex(OWNER_EMAIL) }),
   address: httpsAddress,
+  /** The server changed hands: the id of the owner before this one, whose sign-ins the server then ends. */
+  replacesOwner: accountId.optional(),
 });
 export type OwnerHandoffKey = z.infer<typeof keySchema>;
 
 const fingerprint = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 /** `off` outlives a new key. `accepted` and `exposed` name keys, so a new key starts without them. `unreadKeyExposed`: a
- * key file that Seira could not read was there beside a bot outside a box, so the next key it can read counts as that one. */
-const choiceSchema = z.strictObject({ version: z.literal(1), off: z.literal(true).optional(), accepted: fingerprint.optional(), exposed: z.array(fingerprint).max(MAX_EXPOSED).optional(), unreadKeyExposed: z.literal(true).optional() });
+ * key file that Seira could not read was there beside a bot outside a box, so the next key it can read counts as that one.
+ * `owner`: whose server this is, and the last key it had. It outlives the key, so a new owner is told from the same one. */
+const choiceSchema = z.strictObject({ version: z.literal(1), off: z.literal(true).optional(), accepted: fingerprint.optional(), exposed: z.array(fingerprint).max(MAX_EXPOSED).optional(), unreadKeyExposed: z.literal(true).optional(), owner: z.strictObject({ id: accountId, print: fingerprint }).optional() });
 type Choice = z.infer<typeof choiceSchema>;
 
 /** `unproven`: the box is on and its self-check has not run yet. */
@@ -163,7 +168,11 @@ function watchExposure(look: () => unknown): () => void {
   return () => clearInterval(timer);
 }
 
-export type OwnerHandoffDeps = HandoffFilesDeps & { sessions: Pick<SessionRegistry, "openPairing" | "cancelPairing"> } & Omit<CloudSignedClockOptions, "clockStore">;
+export type OwnerHandoffDeps = HandoffFilesDeps & {
+  sessions: Pick<SessionRegistry, "openPairing" | "cancelPairing">;
+  /** Ends every sign-in of the previous owner (owner-handoff-new-owner.ts). */
+  clearOwner(): "cleared" | "failed" | "fixed-list";
+} & Omit<CloudSignedClockOptions, "clockStore">;
 
 export function createOwnerHandoff(deps: OwnerHandoffDeps) {
   const files = handoffFiles(deps);
@@ -171,6 +180,8 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
   const failed = createFailureLimit(deps.monoNow ?? (() => performance.now()));
   let verifier: { print: string; verify: ReturnType<typeof createCloudRequestVerifier>["verify"] } | null = null;
   let windows: Array<{ id: string; expiresAt: number }> = [];
+  let serving = false;
+  let waiting: OwnerHandoffBlock | null = null;
 
   const closeWindows = () => {
     for (const { id } of windows) deps.sessions.cancelPairing(id);
@@ -188,17 +199,44 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
     return verifier.verify;
   };
 
+  /** Security: a key for another owner opens nothing until the previous owner's sign-ins are gone, and those go only when
+   * the key file says that the server changed hands. The new owner's id is saved last, so a cut-off run starts again. */
+  const settleOwner = ({ record, print, choice }: { record: OwnerHandoffKey; print: string; choice: Choice }): { choice: Choice; blocked: OwnerHandoffBlock | null } => {
+    const known = choice.owner, { id } = record.owner;
+    if (known?.id === id && known.print === print) return { choice, blocked: null };
+    const replaced = record.replacesOwner !== undefined && record.replacesOwner !== id && (!known || known.id === record.replacesOwner);
+    if (known && known.id !== id && !replaced) return { choice, blocked: "owner_changed" };
+    if (replaced && known?.id !== id) {
+      if (known?.print === print) return { choice, blocked: "new_key_needed" };
+      if (!serving) return { choice, blocked: "clearing_previous_owner" };
+      closeWindows();
+      const cleared = deps.clearOwner();
+      if (cleared !== "cleared") return { choice, blocked: cleared === "failed" ? "clearing_previous_owner" : "sign_in_list_fixed" };
+      const { exposed } = choice;
+      choice = { version: 1, ...(exposed ? { exposed } : {}) };
+    }
+    const next = { ...choice, owner: { id, print } };
+    try { files.save(next); } catch {
+      log(`owner hand-off: ${OWNER_HANDOFF_FILE} cannot be written`);
+      if (replaced) return { choice: next, blocked: "clearing_previous_owner" };
+    }
+    return { choice: next, blocked: null };
+  };
+
   const current = () => {
     const held = files.read();
     if (!held) { closeWindows(); return null; }
     const verify = verifierFor(held.print, held.record.key);
-    const { choice } = held, boxed = deps.boxed();
+    const settled = settleOwner(held), { choice } = settled, boxed = deps.boxed();
     let blocked: OwnerHandoffBlock | null = null;
-    if (choice.off) blocked = "off";
+    if (serving && settled.blocked && settled.blocked !== waiting) log(`owner hand-off: the key for the new owner opens nothing yet: ${settled.blocked}`);
+    if (serving) waiting = settled.blocked;
+    if (settled.blocked) blocked = settled.blocked;
+    else if (choice.off) blocked = "off";
     else if (boxed === "unproven") blocked = "box_not_checked";
     else if (boxed === "yes") blocked = choice.exposed?.includes(held.print) ? "new_key_needed" : null;
     else if (choice.accepted !== held.print) blocked = "bots_outside_box";
-    return { ...held, verify, boxed, blocked };
+    return { ...held, choice, verify, boxed, blocked };
   };
 
   const status = (): OwnerHandoffStatus => {
@@ -211,6 +249,8 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
 
   return {
     status,
+    /** Called once, when the rest of the server is ready to hear that a sign-in ended. */
+    start() { serving = true; current(); },
     ownerEmail: (): string | null => files.read()?.record.owner.email ?? null,
     /** Null when this server has no key: the route is then not there. */
     signed(input: SignedHandoffRequest): SignedHandoffAnswer | null {
@@ -242,6 +282,8 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
       if (now.blocked) return refuse(403, now.blocked);
       const opened = deps.sessions.openPairing({
         scopes: ["admin", "client"], label: fields.label ?? "Dashboard", browser: true, owner: now.record.owner.email, device: "computer",
+        // Security: the key or the choice can change in the two minutes before the browser comes.
+        consumed: () => { const then = current(); if (then?.print !== now.print || then.blocked) throw new PublicError("This sign-in has ended. Open Seira from your dashboard again.", 401); },
         ttlMs: Math.min(fields.ttlSeconds ?? CLOUD_BROWSER_SIGN_IN_MAX_TTL_S, CLOUD_BROWSER_SIGN_IN_MAX_TTL_S) * 1000,
       });
       const wall = (deps.now ?? Date.now)();
@@ -252,17 +294,17 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
     turnOn({ acceptBotsOutsideBox }: { acceptBotsOutsideBox: boolean }): OwnerHandoffStatus {
       const now = current();
       if (!now) return { key: false };
-      const { exposed, accepted } = now.choice;
+      const { exposed, accepted, owner } = now.choice;
       const next = acceptBotsOutsideBox && now.boxed === "no" ? now.print : accepted;
-      files.save({ version: 1, ...(next ? { accepted: next } : {}), ...(exposed ? { exposed } : {}) });
+      files.save({ version: 1, ...(next ? { accepted: next } : {}), ...(exposed ? { exposed } : {}), ...(owner ? { owner } : {}) });
       return status();
     },
     turnOff(): OwnerHandoffStatus {
       const now = current();
       if (!now) return { key: false };
-      const { exposed } = now.choice;
+      const { exposed, owner } = now.choice;
       closeWindows();
-      files.save({ version: 1, off: true, ...(exposed ? { exposed } : {}) });
+      files.save({ version: 1, off: true, ...(exposed ? { exposed } : {}), ...(owner ? { owner } : {}) });
       return status();
     },
     stop,
@@ -270,6 +312,22 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
 }
 
 export type OwnerHandoff = ReturnType<typeof createOwnerHandoff>;
+
+/** What the command line reads and writes, beside a running server or without one. */
+export function ownerHandoffFiles(dataDir: string) {
+  const keyFile = join(dataDir, OWNER_HANDOFF_KEY_FILE), choiceFile = join(dataDir, OWNER_HANDOFF_FILE);
+  return {
+    keyFile,
+    parse: (text: string): OwnerHandoffKey | null => (Buffer.byteLength(text) > MAX_FILE_BYTES ? null : parsed(keySchema, text)),
+    read(): { file: "absent" | "ignored" | "read"; record: OwnerHandoffKey | null; ownerId: string | null; off: boolean } {
+      const key = readPrivateFile(keyFile), choice = readPrivateFile(choiceFile);
+      const record = key.state === "read" ? parsed(keySchema, key.text) : null, known = choice.state === "read" ? parsed(choiceSchema, choice.text) : null;
+      return { file: key.state === "absent" ? "absent" : record ? "read" : "ignored", record, ownerId: known?.owner?.id ?? record?.replacesOwner ?? record?.owner.id ?? null, off: choice.state !== "absent" && (!known || known.off === true) };
+    },
+    place(record: OwnerHandoffKey): void { writeFileDurably(keyFile, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 }); },
+    remove(): void { rmSync(keyFile, { force: true }); },
+  };
+}
 
 /** Only a self-hosted server answers. The desktop app can use the same data folder with bots outside a box, so there the
  * key is only marked. */

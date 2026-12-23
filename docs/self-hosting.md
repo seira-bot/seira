@@ -1282,10 +1282,21 @@ Run `SEIRA_DEV_TRUST_LOCAL_BROWSER=0 pnpm dev:server` to try the sign-in.
 ### Open this server from a dashboard
 
 A dashboard that manages your server can open Seira in your browser with one click and no code. The server must hold a
-key that it shares with that dashboard. Without the key the route does not exist, and nothing changes. There is no
-setup command for the key yet.
+key that it shares with that dashboard. Without the key the route does not exist, and nothing changes.
 
-The key and the owner record are in one file in the data folder, `owner-handoff-key.json`. Only the server's user may
+The dashboard gives you a key record. Put it on the server as the user that runs the server. The command reads the record
+from standard input, so the key is in no argument and no shell history:
+
+```sh
+seira handoff place < key.json      # put a key here, or replace the one that is here
+seira handoff status                # for whom, and for which address
+seira handoff remove                # the dashboard cannot put it back
+```
+
+In Docker: `docker compose exec -T seira seira handoff place < key.json`. Delete `key.json` afterwards. A new key works at
+once, with no restart.
+
+The key and the owner record are then in one file in the data folder, `owner-handoff-key.json`. Only the server's user may
 read it (mode 0600). Seira ignores a file that others can read. On Windows it does not check this.
 
 ```json
@@ -1325,7 +1336,10 @@ and what it writes there can run outside the box later. Run Seira as a user of i
 |---|---|
 | `off` | An admin turned the hand-off off. |
 | `bots_outside_box` | A bot can run outside a box, and the owner has not accepted the risk. |
-| `new_key_needed` | A bot could run outside a box while this key was there. |
+| `new_key_needed` | A bot could run outside a box while this key was there, or the previous owner had this key. |
+| `owner_changed` | The key is for another owner than before, and nobody said that the server changed hands. |
+| `clearing_previous_owner` | The sign-ins of the previous owner have not ended yet. Try again. The server's log says what failed. |
+| `sign_in_list_fixed` | `SEIRA_SIGNIN_EMAILS` or `SEIRA_SIGNIN_MEMBER_EMAILS` still names who can sign in. Remove both and restart. |
 | `box_not_checked` | The server has just started and the box is not checked yet. Try again in a minute. |
 | `wrong_address`, `wrong_owner` | The request came to another address, or names another account. |
 
@@ -1335,6 +1349,27 @@ risk. Only the owner in the record can turn it on, from a signed-in session. A p
 the owner's when the sign-in list names nobody else as an admin. A local request without a session is refused, but a
 program on the server's machine can pair itself first, and so can a bot outside a box. To stop that, set
 `SEIRA_LOOPBACK_TRUST=service`. The choice is kept in `owner-handoff.json`. Admin activity records each change.
+
+**Replace or remove the key.** The old key stops at once, and a sign-in that it opened but that nobody used yet no longer
+works. Browsers that are already signed in stay signed in. The command says so, and `--end-sessions` signs them out too.
+For that the server must be running, and with `SEIRA_LOOPBACK_TRUST=service` you do it in **Settings → Phone & devices**.
+
+**A new owner.** When the server goes to somebody else, place a key for the new account with
+`seira handoff place --new-owner < key.json`. It needs a new key: never place one again that the previous owner had. The
+command first signs out of the tunnel account, unless it is already the new owner's. The server then:
+
+- empties the sign-in list, and removes all passkeys;
+- signs out every browser and paired device, and ends every access token and open pairing code;
+- forgets the previous owner's choices about the hand-off.
+
+Remove `SEIRA_SETUP_CODE` from the server's environment too: a code that nobody has used still opens an admin sign-in.
+
+If the server is not running, it does this when it next starts. Without `--new-owner` a key for another account is
+refused. A changed email with the same account id is no new owner.
+
+Everything else stays: bots, chats, AI accounts, connected apps, Bot API keys, webhooks, a linked WhatsApp, the account
+for published pages, linked servers and SSH logins. Some of these are ways in too, so check them yourself before you hand
+a server over.
 
 A Seira backup and the copy that an update makes hold neither file, and a restore or a rollback leaves the ones on the
 server as they are. A disk snapshot, or a copy of the data folder that you made yourself, can bring an old key back: after

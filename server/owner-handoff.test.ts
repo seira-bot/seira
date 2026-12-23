@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -24,10 +24,12 @@ function world({ key = newKey(), boxed = "yes" as EveryBotBoxed, install = true 
   const write = (value: unknown, mode = 0o600) => { const path = join(dataDir, OWNER_HANDOFF_KEY_FILE); writeFileSync(path, JSON.stringify(value), { mode }); chmodSync(path, mode); };
   const record = (over: object = {}) => ({ version: 1, key: state.key, owner: { id: "acct_1234", email: "ada@example.test" }, address: ADDRESS, ...over });
   if (install) write(record());
-  const deps = () => ({ dataDir, sessions, boxed: () => state.boxed, log: (line: string) => void lines.push(line), now, monoNow, startedAt: state.wall, startedMono: state.mono });
+  const clearOwner = vi.fn(() => "cleared" as "cleared" | "failed" | "fixed-list");
+  const deps = () => ({ dataDir, sessions, clearOwner, boxed: () => state.boxed, log: (line: string) => void lines.push(line), now, monoNow, startedAt: state.wall, startedMono: state.mono });
   const make = () => {
     const handoff = createOwnerHandoff(deps());
     undo.push(handoff.stop);
+    handoff.start();
     return handoff;
   };
   undo.push(() => removeTempDir(dataDir), () => removeTempDir(sessionsDir), () => sessions.close());
@@ -37,7 +39,7 @@ function world({ key = newKey(), boxed = "yes" as EveryBotBoxed, install = true 
       signature: `v1=${cloudRequestSignature(over.key ?? state.key, timestamp, nonce, "POST", over.path ?? "/api/cloud/pairing", bytes)}` };
   };
   const tick = (ms: number) => { state.wall += ms; state.mono += ms; };
-  return { dataDir, state, lines, sessions, write, record, deps, make, signed, tick };
+  return { dataDir, state, lines, sessions, write, record, deps, clearOwner, make, signed, tick };
 }
 
 describe("a signed request", () => {
@@ -233,7 +235,7 @@ describe("bots outside a box", () => {
   it("waits for the box's own check, and marks nothing meanwhile", () => {
     const { make, signed, state, dataDir } = world({ boxed: "unproven" }), handoff = make();
     expect(handoff.signed(signed())).toMatchObject({ status: 403, body: { error: "box_not_checked" } });
-    expect(existsSync(join(dataDir, OWNER_HANDOFF_FILE))).toBe(false);
+    expect(JSON.parse(readFileSync(join(dataDir, OWNER_HANDOFF_FILE), "utf8"))).not.toHaveProperty("exposed");
     state.boxed = "yes";
     expect(handoff.signed(signed())!.status).toBe(200);
   });
@@ -261,10 +263,87 @@ it("stays off once an admin turned it off, closes the open sign-ins, and outlive
   if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
 });
 
+it("a sign-in that was opened does not work once its key is gone, replaced or turned off", () => {
+  for (const end of ["gone", "replaced", "off"] as const) {
+    const { make, signed, sessions, state, write, record, dataDir } = world(), handoff = make(), other = make();
+    const code = handoff.signed(signed())!.body.credential as string;
+    if (end === "gone") rmSync(join(dataDir, OWNER_HANDOFF_KEY_FILE));
+    else if (end === "replaced") { state.key = newKey(); write(record()); }
+    else other.turnOff();
+    expect(() => sessions.exchange({ code, label: "", source: "x", browser: true, cookie: true }), end).toThrow(/has ended/);
+    expect(sessions.list()).toEqual([]);
+  }
+});
+
+describe("a key for another owner", () => {
+  const bob = { id: "acct_5678", email: "bob@example.test" };
+  const ask = { purpose: "browser", ownerId: bob.id };
+
+  it("opens nothing and ends nothing until the key file says that the server changed hands", () => {
+    const { make, signed, state, write, record, clearOwner, tick } = world(), handoff = make();
+    state.key = newKey(); write(record({ owner: bob })); tick(1_000);
+    expect(handoff.signed(signed(ask))).toMatchObject({ status: 403, body: { error: "owner_changed" } });
+    write(record({ owner: bob, replacesOwner: "acct_9999" }));
+    expect(handoff.status()).toMatchObject({ blocked: "owner_changed" });
+    expect(clearOwner).not.toHaveBeenCalled();
+    write(record({ owner: bob, replacesOwner: "acct_1234" }));
+    expect(handoff.signed(signed(ask))!.status).toBe(200);
+    expect(clearOwner).toHaveBeenCalledTimes(1);
+    make().status(); handoff.status();
+    expect(clearOwner).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the previous owner's choices, and needs a new key", () => {
+    const { make, state, write, record, clearOwner } = world(), handoff = make();
+    handoff.turnOff();
+    write(record({ owner: bob, replacesOwner: "acct_1234" }));
+    expect(handoff.status()).toMatchObject({ blocked: "new_key_needed" });
+    expect(clearOwner).not.toHaveBeenCalled();
+    state.key = newKey(); write(record({ owner: bob, replacesOwner: "acct_1234" }));
+    expect(handoff.status()).toMatchObject({ ready: true, owner: bob.email });
+  });
+
+  it("stays closed while the previous owner's sign-ins are there, and tries again", () => {
+    const { make, state, write, record, clearOwner, dataDir, lines } = world(), handoff = make();
+    state.key = newKey(); write(record({ owner: bob, replacesOwner: "acct_1234" }));
+    clearOwner.mockReturnValueOnce("failed").mockReturnValueOnce("fixed-list");
+    expect(handoff.status()).toMatchObject({ blocked: "clearing_previous_owner" });
+    expect(handoff.status()).toMatchObject({ blocked: "sign_in_list_fixed" });
+    rmSync(join(dataDir, OWNER_HANDOFF_FILE)); mkdirSync(join(dataDir, OWNER_HANDOFF_FILE));
+    expect(handoff.status()).toMatchObject({ blocked: "clearing_previous_owner" });
+    rmdirSync(join(dataDir, OWNER_HANDOFF_FILE));
+    expect(handoff.status()).toMatchObject({ ready: true });
+    expect(lines.filter((line) => line.includes("sign_in_list_fixed"))).toHaveLength(1);
+  });
+
+  it("waits until the server is ready, also when it never saw the first owner's key", () => {
+    const { deps, write, record, clearOwner } = world({ install: false });
+    write(record({ owner: bob, replacesOwner: "acct_1234" }));
+    const handoff = createOwnerHandoff(deps());
+    undo.push(handoff.stop);
+    expect(handoff.status()).toMatchObject({ blocked: "clearing_previous_owner" });
+    expect(clearOwner).not.toHaveBeenCalled();
+    handoff.start();
+    expect(clearOwner).toHaveBeenCalledTimes(1);
+    expect(handoff.status()).toMatchObject({ ready: true });
+  });
+
+  it("is told from the same owner after the key was deleted, and an email change is no new owner", () => {
+    const { make, state, write, record, dataDir, clearOwner } = world(), handoff = make();
+    rmSync(join(dataDir, OWNER_HANDOFF_KEY_FILE)); handoff.status();
+    state.key = newKey(); write(record({ owner: { id: "acct_1234", email: "ada@new.example.test" } }));
+    expect(handoff.status()).toMatchObject({ ready: true, owner: "ada@new.example.test" });
+    rmSync(join(dataDir, OWNER_HANDOFF_KEY_FILE)); handoff.status();
+    state.key = newKey(); write(record({ owner: bob }));
+    expect(handoff.status()).toMatchObject({ blocked: "owner_changed" });
+    expect(clearOwner).not.toHaveBeenCalled();
+  });
+});
+
 it("closes the open sign-ins also when the choice cannot be saved", () => {
   const { make, signed, sessions, dataDir } = world(), handoff = make();
   handoff.signed(signed());
-  mkdirSync(join(dataDir, OWNER_HANDOFF_FILE));
+  rmSync(join(dataDir, OWNER_HANDOFF_FILE)); mkdirSync(join(dataDir, OWNER_HANDOFF_FILE));
   expect(() => handoff.turnOff()).toThrow();
   expect(sessions.openPairings()).toEqual([]);
 });
