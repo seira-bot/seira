@@ -142,19 +142,19 @@ impl Envelope<'_> {
 }
 
 /// A message without its wrappers, and what they and the content say about it.
-struct Opened<'a> {
-    content: &'a wa::Message,
+pub(super) struct Opened<'a> {
+    pub content: &'a wa::Message,
     /// The sender allows it to be seen once.
-    view_once: bool,
+    pub view_once: bool,
     /// A status update that a person posted to a group.
-    group_status: bool,
+    pub group_status: bool,
 }
 
 /// Opens the same wrappers as `get_base_message` of the client. That one does not say which wrappers it
 /// opened, and `is_view_once` of the client looks into only two of them.
 ///
 /// `None` for more levels than the client can decode.
-fn open(mut message: &wa::Message) -> Option<Opened<'_>> {
+pub(super) fn open(mut message: &wa::Message) -> Option<Opened<'_>> {
     let mut view_once = false;
     let mut group_status = false;
     'levels: for _ in 0..RECURSION_LIMIT {
@@ -242,7 +242,7 @@ fn body(content: &wa::Message) -> Option<Body> {
                         .unwrap_or_default(),
                     size: $file.file_length.unwrap_or(0).min(MAX_FILE_SIZE),
                     name: $name.and_then(|name: &str| cut(name, MAX_FILE_NAME)),
-                    sha256: $file.file_sha256.as_deref().and_then(sha256),
+                    sha256: $file.file_sha256.as_deref().and_then(hex_sha256),
                 }),
             }
         };
@@ -381,7 +381,7 @@ fn spot(latitude: Option<f64>, longitude: Option<f64>) -> String {
     }
 }
 
-fn sha256(hash: &[u8]) -> Option<String> {
+pub(super) fn hex_sha256(hash: &[u8]) -> Option<String> {
     (hash.len() == 32).then(|| hash.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
