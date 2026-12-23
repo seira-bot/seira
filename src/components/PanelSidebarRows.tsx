@@ -69,7 +69,7 @@ function PanelRow({ id, kind, name, avatar, unread, muted, waiting, density, onO
   };
   const onClick = (event: MouseEvent) => {
     // The sidebar closes over a click on a row, so the end of a hold or a drag must not reach it.
-    if (phone && press.dropsLift()) return event.stopPropagation();
+    if (phone && event.detail > 0 && press.dropsLift()) return event.stopPropagation();
     if (!renaming && !(event.target instanceof HTMLInputElement)) open();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

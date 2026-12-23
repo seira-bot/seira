@@ -228,6 +228,17 @@ describe("touch and hold", () => {
     expect(sheet()).not.toBeNull();
   });
 
+  it.each([["thread", "threads" as const, () => thread("atlas-main")], ["bot", "owners" as const, () => owner("atlas")]])("a click without a finger still opens a %s after a scroll that ended without one", async (_kind, pane, row) => {
+    step(pane);
+    await mount();
+    touch(row(), "pointerdown", 100, 100);
+    touch(row(), "pointermove", 100, 140);
+    touch(row(), "pointercancel");
+    click(row());
+    await settle();
+    expect(find("main[data-look=chat]")).not.toBeNull();
+  });
+
   it("still opens a thread on a tap, and holds nothing while several are selected", async () => {
     await mount();
     click(find("[data-panel-select]"));
