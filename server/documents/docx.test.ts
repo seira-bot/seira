@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentBlockContent } from "../../shared/document.ts";
 import { unzipText } from "../testing/zip-fixture.ts";
-import { documentDocx } from "./docx.ts";
+import { DOCX_TEXT_LIMIT, DocxTooBig, documentDocx } from "./docx.ts";
 
 const parts = (blocks: DocumentBlockContent[], title = "Launch brief") => unzipText(documentDocx({ title, blocks: blocks.map((block, i) => ({ ...block, id: `b${i}`, seq: 1, by: { kind: "person", id: "p" } })) }));
 const body = (blocks: DocumentBlockContent[]) => parts(blocks)["word/document.xml"]!;
@@ -42,5 +42,25 @@ describe("documentDocx", () => {
     expect(xml).toContain('<w:bottom w:val="single"');
     expect(xml).toContain('<w:tr><w:trPr><w:tblHeader/></w:trPr>');
     expect(xml.match(/<w:tc>/g)).toHaveLength(4);
+  });
+
+  it("writes no images, fields or links to files, only web and mail links", () => {
+    const files = parts([{ type: "paragraph", text: "![logo](https://example.com/a.png) [notes](file:///etc/passwd) [x](\\\\host\\share) {INCLUDETEXT \"c:\\\\a\"} [mail](mailto:a@example.com)" }]);
+    const all = Object.values(files).join("");
+    expect(all).not.toMatch(/<w:drawing|<w:pict|w:fldSimple|w:instrText|example\.com\/a\.png|file:|host/);
+    expect(files["word/_rels/document.xml.rels"]).toContain('Target="mailto:a@example.com" TargetMode="External"');
+    expect(files["word/document.xml"]).toContain("INCLUDETEXT");
+  });
+
+  it("writes a text too dense with marks as it is, so the parser can't stall the download", () => {
+    const xml = parts([{ type: "paragraph", text: "*a*".repeat(600) }, { type: "paragraph", text: "**bold**" }])["word/document.xml"]!;
+    expect(xml).toContain("*a**a*");
+    expect(xml).toContain("<w:b/>");
+  });
+
+  it("refuses a document whose Word text would pass the limit", () => {
+    const lines = "\n".repeat(19_999);
+    expect(() => parts(Array.from({ length: 50 }, () => ({ type: "code" as const, text: lines })))).toThrow(DocxTooBig);
+    expect(DOCX_TEXT_LIMIT).toBe(20_000_000);
   });
 });

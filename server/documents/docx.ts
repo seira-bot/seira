@@ -8,12 +8,25 @@ const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PAGE_TWIPS = 9_000;
 const LINK = /^(?:https?:|mailto:)/i;
+/** Characters of document.xml one download may hold. A full document is 1 MB of JSON; Markdown marks can grow it tens of times. */
+export const DOCX_TEXT_LIMIT = 20_000_000;
+
+export class DocxTooBig extends Error {
+  constructor() { super("This document is too big to download as a Word file. Download it as Markdown instead."); }
+}
 
 interface Marks { bold?: boolean; italic?: boolean; strike?: boolean; code?: boolean; link?: boolean }
 interface Node { type: string; value?: string; url?: string; children?: Node[] }
 
+// The Markdown parser slows down on text dense with marks or line breaks, so a text with more of them than this,
+// or any text once parsing has taken PARSE_MS, is written as it is.
+const BLOCK_MARKS = 1_000;
+const PARSE_MS = 1_000;
+const MARK = /[*_~`[\]<>!\\&\n]/g;
+
 class Links {
   readonly list: string[] = [];
+  readonly parseUntil = performance.now() + PARSE_MS;
   id(url: string): string {
     const at = this.list.indexOf(url);
     if (at >= 0) return `rIdL${at + 1}`;
@@ -62,6 +75,8 @@ function runs(nodes: readonly Node[], marks: Marks, links: Links): string {
 /** A block's inline Markdown as Word runs. */
 function inline(text: string, links: Links, marks: Marks = {}): string {
   if (!text) return "";
+  const count = text.match(MARK)?.length ?? 0;
+  if (count > BLOCK_MARKS || performance.now() > links.parseUntil) return run(text, marks);
   return runs((fromMarkdown(text) as Node).children ?? [], marks, links);
 }
 
@@ -85,7 +100,9 @@ function body(doc: Pick<DocumentState, "title" | "blocks">, links: Links): { xml
   const parts: string[] = [paragraph(`<w:pStyle w:val="Title"/>`, run(doc.title, {}))];
   let lists = 0;
   let previous: string | null = null;
+  let total = 0;
   for (const block of doc.blocks) {
+    const before = parts.length;
     const text = block.text ?? "";
     switch (block.type) {
       case "heading": parts.push(paragraph(`<w:pStyle w:val="Heading${block.level ?? 1}"/>`, inline(text, links))); break;
@@ -104,6 +121,8 @@ function body(doc: Pick<DocumentState, "title" | "blocks">, links: Links): { xml
       default: parts.push(paragraph("", inline(text, links)));
     }
     previous = block.type;
+    for (let i = before; i < parts.length; i++) total += parts[i]!.length;
+    if (total > DOCX_TEXT_LIMIT) throw new DocxTooBig();
   }
   parts.push("<w:p/>");
   return { xml: parts.join(""), lists };
@@ -137,7 +156,8 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles
   + `</w:styles>`;
 
 /** The document as a Word .docx: its title, headings, lists, to-dos, quotes, code, dividers, tables and inline Markdown
- * (bold, italic, code, links to web and mail addresses). */
+ * (bold, italic, code, links to web and mail addresses). Images, fields and links to files are never written.
+ * Throws DocxTooBig. */
 export function documentDocx(doc: Pick<DocumentState, "title" | "blocks">): Buffer {
   const links = new Links();
   const content = body(doc, links);

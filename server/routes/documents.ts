@@ -3,7 +3,7 @@ import { z } from "zod";
 import { atLeast } from "../../shared/bot-access.ts";
 import { DOCUMENT_LIMITS as L, documentMarkdown, type DocumentAuthor, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import { documentDocx } from "../documents/docx.ts";
+import { DocxTooBig, documentDocx } from "../documents/docx.ts";
 import type { DocumentStore } from "../documents/store.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -103,11 +103,18 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
     if (action === "docx") {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
       const doc = store.get(documentId)!;
+      let file: Buffer;
+      try {
+        file = documentDocx(doc);
+      } catch (error) {
+        if (error instanceof DocxTooBig) return json(res, 413, { error: error.message, code: "document_too_big" });
+        throw error;
+      }
       res.writeHead(200, {
         "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "cache-control": "no-store", "x-content-type-options": "nosniff",
         "content-disposition": `attachment; filename="${fileName(doc.title)}.docx"`,
       });
-      res.end(documentDocx(doc));
+      res.end(file);
       return;
     }
 
