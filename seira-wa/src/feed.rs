@@ -160,7 +160,7 @@ impl Feed {
             }
             None => {}
         }
-        Ok(self.sessions.release_message(place).await?)
+        Ok(self.sessions.release_message(self.device_id, place).await?)
     }
 
     /// Gives the server what the client reports without waiting for an answer. WhatsApp has already the

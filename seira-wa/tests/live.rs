@@ -1144,7 +1144,7 @@ async fn what_whatsapp_does_not_repeat_is_written_down_before_its_confirmation()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_kept_message_is_given_up_only_after_its_own_tries() {
+async fn a_kept_message_is_given_up_only_after_its_tries_and_a_day() {
     let rig = Rig::linked().await;
     let mut helper = Helper::start(&rig).await;
     helper.status("connected").await;
@@ -1159,7 +1159,10 @@ async fn a_kept_message_is_given_up_only_after_its_own_tries() {
     assert_eq!(rig.rows("seira_kept"), 2);
     let mut store = rig.store();
     store
-        .batch_execute("UPDATE seira_kept SET tries = 9")
+        .batch_execute(
+            "UPDATE seira_kept SET tries = 9, kept_at = 0 WHERE place = 1;
+             UPDATE seira_kept SET tries = 9 WHERE place = 2",
+        )
         .unwrap();
     drop(store);
 
@@ -1171,6 +1174,13 @@ async fn a_kept_message_is_given_up_only_after_its_own_tries() {
     assert_eq!(rig.rows("seira_kept WHERE tries = 10"), 1);
     assert_eq!(rig.rows("seira_kept WHERE tries = 9"), 1);
 
+    let mut helper = Helper::start(&rig).await;
+    let second = helper.event("msg").await;
+    assert_eq!(second["message"]["id"], "U2");
+    assert_eq!(rig.rows("seira_kept"), 1);
+    helper.shutdown().await;
+
+    // It has had all its tries too, but not a whole day.
     let mut helper = Helper::start(&rig).await;
     let second = helper.event("msg").await;
     assert_eq!(second["message"]["id"], "U2");
@@ -1210,5 +1220,23 @@ async fn a_channel_post_that_arrives_as_a_message_reaches_the_server() {
     // It is read from the channel again, so nothing is kept.
     assert_eq!(rig.rows("seira_kept"), 0);
     helper.answer(&news, "stored");
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_cannot_be_kept_still_goes_to_the_server_once() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    sleep(SOON).await;
+    let mut store = rig.store();
+    store.batch_execute("BEGIN IMMEDIATE").unwrap();
+    rig.server.deliver(withheld("U1", Some("view_once")));
+    rig.confirmed("U1").await;
+    store.batch_execute("ROLLBACK").unwrap();
+    let message = helper.event("msg").await;
+    assert_eq!(message["message"]["id"], "U1");
+    assert_eq!(rig.rows("seira_kept"), 0);
+    helper.answer(&message, "stored");
     helper.shutdown().await;
 }

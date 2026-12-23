@@ -42,9 +42,9 @@ struct Envelope {
 const END: u8 = b'\n';
 
 /// What this process must keep of an event, because the client confirms it to WhatsApp without the hook.
-/// `None` when the event has something else.
+/// `None` when the event has something else, or something that [`Kept::read`] would not give back.
 pub fn unrepeated(event: &ClientEvent) -> Option<Vec<Vec<u8>>> {
-    match event {
+    let messages: Vec<Vec<u8>> = match event {
         ClientEvent::Messages(batch) => batch
             .iter()
             // The posts of a channel are read again after each connection.
@@ -53,13 +53,15 @@ pub fn unrepeated(event: &ClientEvent) -> Option<Vec<Vec<u8>>> {
             .into_iter()
             .filter(|arrived| !normalize::is_status(&arrived.info))
             .map(message)
-            .collect(),
+            .collect::<Option<_>>()?,
         ClientEvent::UndecryptableMessage(notice) => {
             normalize::unavailable_notice(notice)?;
-            Some(vec![envelope(&notice.info, None, None)?])
+            vec![envelope(&notice.info, None, None)?]
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    let readable = messages.iter().all(|message| Kept::read(message).is_some());
+    readable.then_some(messages)
 }
 
 fn message(arrived: &InboundMessage) -> Option<Vec<u8>> {
