@@ -6,6 +6,8 @@ import { MessageBoundary } from "./MessageBoundary";
 import { OptionCard, shouldHideOnboardingCard } from "./OptionCard";
 import { QuestionCard } from "./QuestionCard";
 import { isQuestionCard } from "@/lib/question-card";
+import { failedTurnCause } from "@/lib/failed-turn";
+import { pendingApprovals } from "./PendingApproval";
 import type { Asker } from "./AskCard";
 import { AskingLine } from "./TeamOwner";
 import { PanelNeedsYou } from "./panel/PanelNeedsYou";
@@ -17,6 +19,19 @@ import { PanelNeedsYou } from "./panel/PanelNeedsYou";
 function typedPast(card: Message, transcript: Message[]): boolean {
   const index = transcript.findIndex((entry) => entry.id === card.id);
   return index >= 0 && transcript.slice(index + 1).some((later) => later.role === "user" && later.kind === "text");
+}
+
+/**
+ * The one message whose card a phone in Panel docks above the message box: the newest that waits on the person. The
+ * others stay in the transcript, where they can be read. An approval has that place already.
+ */
+export function dockedCardId(transcript: Message[], retryableId: string | undefined): string | undefined {
+  if (pendingApprovals(transcript).length > 0) return undefined;
+  return transcript.findLast((m) => {
+    if (m.tool) return m.id === retryableId && !m.tool.notice && failedTurnCause(m.tool.name) !== null;
+    const card = m.card;
+    return Boolean(card?.requestId && isQuestionCard(card) && !m.inbox) && !card!.answered && !card!.dismissed && !card!.expired && !card!.stopped && !typedPast(m, transcript);
+  })?.id;
 }
 
 export function optionsCardRow({ message: m, transcript, botId, botName, botColor, threadId, asker }: {
@@ -46,7 +61,7 @@ export function optionsCardRow({ message: m, transcript, botId, botName, botColo
   return (
     <MessageBoundary fallbackText={m.card?.subtitle || m.card?.title || ""}>
       {waiting && <AskingLine botId={botId} threadId={threadId} />}
-      {waiting && isQuestionCard(m.card) ? <PanelNeedsYou kind="question" active dock={!typedPast(m, transcript)}>{card}</PanelNeedsYou> : card}
+      {waiting && isQuestionCard(m.card) ? <PanelNeedsYou kind="question" active cardId={m.id}>{card}</PanelNeedsYou> : card}
     </MessageBoundary>
   );
 }

@@ -145,11 +145,11 @@ function TrialCreditFailedRow({ kind, onRetry }: { kind: TrialCreditRefusal; onR
 type FailedTurnProps = { tool: NonNullable<Message["tool"]>; engine: InstanceInfo | undefined; onRetry?: () => void; botId?: string; threadId?: string; messageAt?: number; offer?: BugOffer };
 
 /** A failed turn. In Panel the newest one is a Needs-you card: it waits on the person until they try again or reply. */
-export function FailedTurnRow({ needsYou = false, ...props }: FailedTurnProps & { needsYou?: boolean }) {
+export function FailedTurnRow({ needsYou = false, messageId, ...props }: FailedTurnProps & { needsYou?: boolean; messageId?: string }) {
   const waiting = useWaitingContinuation(props.botId, props.threadId);
   const automatic = needsYou ? waiting?.automatic : undefined;
   return (
-    <PanelNeedsYou kind="failed" active={needsYou && !props.tool.notice && !automatic} botId={props.botId}>
+    <PanelNeedsYou kind="failed" active={needsYou && !props.tool.notice && !automatic} botId={props.botId} cardId={messageId}>
       <FailedTurnBody {...props} waiting={waiting !== undefined} automatic={automatic} />
     </PanelNeedsYou>
   );

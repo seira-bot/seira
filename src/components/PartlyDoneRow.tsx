@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { CircleAlert, RefreshCw } from "lucide-react";
+import { DockedQuestion } from "./panel/DockedQuestion";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
 
@@ -8,11 +9,11 @@ import { ui } from "@/lib/ui-anchor";
 export function PartlyDoneRow({ cause, onRetry, review }: { cause: string; onRetry?: () => void; review?: ReactNode }) {
   return (
     <div className="flex justify-start">
-      <div className="w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-xl border border-warning/25 bg-warning/10 px-3.5 py-2.5 text-[14px] text-warning">
-        <div className="flex items-start gap-2">
+      <div data-error-card="" className="w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-xl border border-warning/25 bg-warning/10 px-3.5 py-2.5 text-[14px] text-warning">
+        <DockedQuestion><div className="flex items-start gap-2">
           <CircleAlert size={15} className="mt-0.5 shrink-0" />
           <span className="min-w-0 break-words">{t("chat.error.partial")}</span>
-        </div>
+        </div></DockedQuestion>
         <details className="mt-2 text-[12px] text-ink-secondary"><summary className="cursor-pointer">{t("chat.error.details")}</summary><p className="mt-1 break-words">{cause}</p></details>
         {(onRetry || review) && (
           <div className="flex flex-wrap items-center gap-1.5">

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { createElement, useReducer, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -23,7 +24,7 @@ const asked = { id: "u1", role: "user", kind: "text", at: 1_000, text: "Fix the 
 const card = { id: "q1", role: "bot", kind: "options", at: 2_000, text: "", card: { title: "Question", subtitle: LONG, options: ["Yes", "No"], requestId: "req-1", requestType: "question" } };
 const question = [asked, card] as unknown as Message[];
 const failed = [asked, { id: "e1", role: "bot", kind: "activity", at: 2_000, text: "", tool: { name: "error: The deploy server refused the upload", ok: false } }] as unknown as Message[];
-const approval = [asked, { id: "a1", role: "bot", kind: "options", at: 2_000, text: "", card: { title: "Bash", subtitle: "npm run deploy", tool: "Bash", options: ["Allow", "Deny"], requestId: "req-2" } }] as unknown as Message[];
+const approval = [asked, { id: "a1", role: "bot", kind: "options", at: 2_000, text: "", card: { title: "Bash", subtitle: "npm run deploy -- --target production ".repeat(8).trim(), tool: "Bash", options: ["Allow", "Deny"], requestId: "req-2" } }] as unknown as Message[];
 
 const bot = (messages: Message[]) => ({
   id: "atlas", threadId: "atlas-main", name: "Atlas", title: "", description: "", color: "green", notifications: true, unread: false, busy: false, messages,
@@ -102,6 +103,54 @@ describe("the Needs-you card in Panel on a phone", () => {
     await waitFor("[data-ask-card=pending]");
     expect(document.querySelector("[data-needs-you-dock]")?.childElementCount).toBe(0);
     expect(document.querySelector('[role="log"] [data-ask-card=pending]')).not.toBeNull();
+  });
+
+  it("docks the newest card only and leaves the others readable in the transcript", async () => {
+    const newer = { ...card, id: "q2", at: 3_000, card: { ...card.card, subtitle: "Ship it today?", requestId: "req-3" } };
+    mount("panel", [...question, newer] as unknown as Message[]);
+    const docked = await waitFor("[data-needs-you-dock] [data-needs-you-question]");
+    expect(docked?.textContent).toContain("Ship it today?");
+    expect(document.querySelectorAll("[data-needs-you-dock] > *").length).toBe(1);
+    expect(document.querySelector('[role="log"] [data-ask-card=pending]')?.textContent).toContain(LONG);
+  });
+
+  it("leaves a question in the transcript while an approval holds the message box", async () => {
+    mount("panel", [...question, ...approval.slice(1)]);
+    await waitFor('[data-needs-you="approval"]');
+    expect(document.querySelector("[data-needs-you-dock]")?.childElementCount).toBe(0);
+    expect(document.querySelector('[role="log"] [data-ask-card=pending]')?.textContent).toContain(LONG);
+  });
+
+  it("opens the rest of a long command with Show all", async () => {
+    const tall = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(200);
+    mount("panel", approval);
+    const fixed = await waitFor("[data-needs-you-question]");
+    const more = fixed!.querySelector<HTMLButtonElement>("button[aria-expanded=false]");
+    expect(more?.textContent).toBe("Show all");
+    // The command's own fold would hide text that this button cannot open.
+    expect(fixed!.querySelector(".line-clamp-3")).toBeNull();
+    flushSync(() => more!.click());
+    expect(fixed!.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+    tall.mockRestore();
+  });
+
+  it("fits the app above a keyboard that covers the page", async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 508, offsetTop: 0, scale: 1 });
+    vi.stubGlobal("visualViewport", viewport);
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    mount("panel", question);
+    await waitFor("[data-panel-phone]");
+    expect(document.querySelector<HTMLElement>("[data-look=app]")!.style.height).toBe("508px");
+    done();
+    mount("advanced", question);
+    expect(document.querySelector<HTMLElement>("[data-look=app]")!.style.height).toBe("");
+    vi.stubGlobal("visualViewport", undefined);
+  });
+
+  it("ships the viewport rule and the phone sizes", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    expect(read("../../../index.html")).toContain("interactive-widget=resizes-content");
+    expect(read("../../styles.css")).toContain('@import "./panel-phone.css";');
   });
 
   it("keeps the card in the transcript in a wide window", async () => {

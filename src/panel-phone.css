@@ -1,8 +1,15 @@
 /* Panel on a phone: a finger needs 44 × 44 px, and iOS zooms the page into a field whose text is under 16 px. */
 @media (max-width: 767.98px) {
-  [data-panel-phone] :is(button:not([role="switch"]), [role="button"], [role="tab"], summary, a.ui-button) {
+  [data-panel-phone] :is(button:not([role="switch"], [data-corner-remove]), [role="button"], [role="tab"], summary, a.ui-button) {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  /* Grown away from the picture it removes, so a tap on the picture still opens it. */
+  [data-panel-phone] [data-corner-remove]::after {
+    position: absolute;
+    inset: -18px -18px -6px -6px;
+    content: "";
   }
 
   :is([data-panel-phone], [data-panel-sheet-host]) :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"])) {
@@ -16,11 +23,11 @@
 
 /* A message's hidden actions would take 44 px each beside its words, so they open over the page under the message. */
 @media (max-width: 767.98px) {
-  [data-panel-phone] [data-message-row] > :has(> [data-testid="message-actions"]):has(> [data-chat-bubble]) {
+  [data-panel-phone] [data-message-row] :has(> [data-testid="message-actions"]):has(> [data-chat-bubble]) {
     position: relative;
   }
 
-  [data-panel-phone] [data-message-row] > :has(> [data-chat-bubble]) > [data-testid="message-actions"] {
+  [data-panel-phone] [data-message-row] :has(> [data-chat-bubble]) > [data-testid="message-actions"] {
     position: absolute;
     top: 100%;
     inset-inline-end: 0;

@@ -9,8 +9,8 @@ import type { LocaleKey } from "@/locales";
 import { useStoreDispatch } from "@/state/store-select";
 import { DockedCard } from "./DockedQuestion";
 
-/** The box above a chat's message box that takes its Needs-you card on a phone. */
-export const NeedsYouDock = createContext<HTMLElement | null>(null);
+/** The box above a chat's message box that takes one Needs-you card on a phone, and the message whose card it takes. */
+export const NeedsYouDock = createContext<{ slot: HTMLElement | null; cardId?: string }>({ slot: null });
 
 export type NeedsYouKind = "question" | "approval" | "failed";
 
@@ -36,26 +36,27 @@ export function replyInstead(): void {
  * failure), pane 2's words and its buttons. On a phone it sits above the message box, outside the scroll, and the transcript keeps
  * a line in its place. Outside Panel, or once it is answered, the row draws as it always has.
  */
-export function PanelNeedsYou({ kind, active, botId, dock = true, children }: {
+export function PanelNeedsYou({ kind, active, botId, cardId, children }: {
   kind: NeedsYouKind;
   /** Still waiting on the person. */
   active: boolean;
   /** The chat's bot: a failure offers its Run log. */
   botId?: string;
-  /** On a phone, above the message box. False leaves the row where it is. */
-  dock?: boolean;
+  /** The message the card is for. An approval has none: it is drawn at the message box already. */
+  cardId?: string;
   children: ReactNode;
 }) {
-  const panel = usePanelLayout(), phone = usePanelPhone() && dock;
-  const slot = useContext(NeedsYouDock);
+  const panel = usePanelLayout(), phone = usePanelPhone();
+  const dock = useContext(NeedsYouDock);
+  const docks = phone && (kind === "approval" || (cardId !== undefined && cardId === dock.cardId));
   const dispatch = useStoreDispatch();
-  if (!(panel || phone) || !active) return <>{children}</>;
+  if (!(panel || docks) || !active) return <>{children}</>;
   const failed = kind === "failed";
   const Icon = failed ? CircleX : CircleAlert;
   const label = `${t("panel.section.needsYou")} · ${t(KIND_LABEL[kind])}`;
   const runLog = failed && botId !== undefined && window.ogb?.remoteClient?.active !== true;
   // An approval holds the message box until it is answered, so it offers no reply in words. A docked card sits on the box.
-  const reply = kind !== "approval" && !phone;
+  const reply = kind !== "approval" && !docks;
   const head = (
     <div data-needs-you-head="" className={cn("flex shrink-0 items-center gap-1.5 text-[0.75rem] font-semibold", failed ? "text-danger" : "text-warning")}>
       <Icon size={14} aria-hidden="true" className="shrink-0" />
@@ -65,10 +66,10 @@ export function PanelNeedsYou({ kind, active, botId, dock = true, children }: {
   const card = (
     <div role="group" aria-label={label} data-needs-you={kind}
       className={cn("flex w-full max-w-[44rem] flex-col gap-2 border border-s-4 border-hairline/40 bg-card px-3.5 forced-colors:border-[CanvasText]",
-        phone ? "pointer-events-auto max-h-[calc(var(--visible-height,100dvh)*0.5)] rounded-[18px] py-2" : "rounded-xl py-3",
+        docks ? "pointer-events-auto max-h-[calc(var(--visible-height,100dvh)*0.5)] rounded-[18px] py-2" : "rounded-xl py-3",
         failed ? "border-s-danger" : "border-s-warning")}>
       {head}
-      <div className={cn("min-w-0 [&_[data-ask-card]]:max-w-none [&_[data-ask-card]]:shadow-none", phone && DOCKED_BODY)}>{children}</div>
+      <div className={cn("min-w-0 [&_[data-ask-card]]:max-w-none [&_[data-ask-card]]:shadow-none", docks && DOCKED_BODY)}>{children}</div>
       {(runLog || reply) && (
         <div data-needs-you-actions="" className="flex flex-wrap items-center gap-2">
           {runLog && (
@@ -83,8 +84,8 @@ export function PanelNeedsYou({ kind, active, botId, dock = true, children }: {
       )}
     </div>
   );
-  if (!phone) return card;
+  if (!docks) return card;
   const docked = <DockedCard value={true}>{card}</DockedCard>;
   if (kind === "approval") return docked;
-  return <><div data-needs-you-docked="">{head}</div>{slot && createPortal(docked, slot)}</>;
+  return <><div data-needs-you-docked="">{head}</div>{dock.slot && createPortal(docked, dock.slot)}</>;
 }
