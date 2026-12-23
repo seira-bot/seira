@@ -20,7 +20,7 @@ const STEP_BUDGET = 3_000_000;
 /** How deep one formula may reach through others, in cells and in nested parts of formulas, before the chain is
  * computed from its far end first. */
 const DEPTH = 200;
-const FRAMES = 1_000;
+const FRAMES = 300;
 
 type RefNode = { k: "ref"; sheet: string | null; from: CellPosition | { col: number; row: null }; to: CellPosition | { col: number; row: null } | null };
 type Node =

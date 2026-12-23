@@ -160,5 +160,12 @@ describe("sheet formulas", () => {
     for (let i = 0; i < 200; i++) renameSheetIn(formula, "Sheet1", "Data");
     expect(Date.now() - started).toBeLessThan(2_000);
   });
+
+  it("computes a long chain of cells whose formulas nest functions", () => {
+    const cells: Record<string, string> = { A1: "0" };
+    for (let row = 2; row <= 1_000; row++) cells[`A${row}`] = `=IF(TRUE,ROUND(IF(TRUE,ROUND(A${row - 1}+1,0),0),0),0)`;
+    const v = values([tab("t1", "Sheet1", cells, 1_000)]);
+    expect(v("A1000")).toBe("999");
+  });
 });
 
