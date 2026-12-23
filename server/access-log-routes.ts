@@ -658,6 +658,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/webhooks/:id/address
 /api/webhooks/:id/rotate
 /api/webhooks/:id/test
+/api/whatsapp/install
+/api/whatsapp/install/file
 /api/window-prefs
 /api/workflow-runs/:id
 /api/workflow-runs/:id/steps/:id/run-again

@@ -51,8 +51,11 @@ export function minimalChildEnv(dataDir: string, base: NodeJS.ProcessEnv = proce
 export type SpawnWa = (file: string, args: string[], options: SpawnOptions) => ChildProcess;
 
 export interface WhatsAppSupervisorOptions {
-  /** Absolute path of the verified `seira-wa` file. The supervisor starts this file and no shell. */
-  executable: string;
+  /**
+   * Absolute path of the verified `seira-wa` file. The supervisor starts this file and no shell. A function is asked
+   * before every start, so each run gets a file that was checked just now; null means that there is none.
+   */
+  executable: string | (() => string | null);
   /** Private folder of the WhatsApp data. The child gets it as its working folder and in its environment. */
   dataDir: string;
   /** Arguments for the child. Production passes none: the child needs no port and no option. */
@@ -116,7 +119,8 @@ const CONNECTED_ONLY: ReadonlySet<string> = new Set(["send", "revoke", "typing",
  * a request with an unknown result is never sent again.
  */
 export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): WhatsAppDriver {
-  if (!isAbsolute(options.executable)) throw new Error("The seira-wa path must be absolute.");
+  const { executable } = options;
+  if (typeof executable === "string" && !isAbsolute(executable)) throw new Error("The seira-wa path must be absolute.");
   const spawnChild = options.spawn ?? nodeSpawn;
   const baseEnv = options.baseEnv ?? process.env;
   const stableMs = options.stableMs ?? 60_000;
@@ -293,8 +297,11 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
         }
         return emit(event);
       }
-      case "status":
-        return setStatus(event.number, numberStatusFromWire(event));
+      case "status": {
+        const next = numberStatusFromWire(event);
+        if (next.state === "reconnecting" && numbers.get(event.number)?.state === "updating") return;
+        return setStatus(event.number, next);
+      }
       case "msg":
       case "history":
       case "newsletter":
@@ -322,7 +329,9 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     if (current && !current.exited) return;
     let proc: ChildProcess;
     try {
-      proc = spawnChild(options.executable, [...(options.args ?? [])], {
+      const file = typeof executable === "string" ? executable : executable();
+      if (file === null || !isAbsolute(file)) throw new Error("There is no seira-wa file to start.");
+      proc = spawnChild(file, [...(options.args ?? [])], {
         shell: false,
         stdio: ["pipe", "pipe", "ignore"],
         env: minimalChildEnv(options.dataDir, baseEnv),
@@ -502,7 +511,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
 
     setUpdating(updating) {
       for (const [numberId, status] of numbers) {
-        if (updating && status.state !== "signed_out") setStatus(numberId, { state: "updating" });
+        if (updating && status.state !== "signed_out" && status.state !== "linking") setStatus(numberId, { state: "updating" });
         else if (!updating && status.state === "updating") setStatus(numberId, { state: "reconnecting" });
       }
     },

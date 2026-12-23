@@ -12,6 +12,7 @@ import { Output, processIo, type HeadlessIo } from "./output.ts";
 import { runVerb, waitVerb } from "./run.ts";
 import { teamApplyVerb, teamExportVerb } from "./team-apply.ts";
 import { tokenVerb } from "./token.ts";
+import { whatsappInstallVerb } from "./whatsapp-install.ts";
 
 const T = "TARGET is a bot or room by name or id, or --bot ID, --channel ID, --thread ID; --task ID picks one of its conversations.";
 
@@ -103,6 +104,11 @@ seira doctor --data [--fix] [--data-dir DIR]
   Then: --url URL --token-file FILE. It is listed with seira sessions too.`,
   "token list": "seira token list\n  The access tokens, their scope, when each ends and when it was last used (never the token).",
   "token revoke": "seira token revoke ID\n  End an access token at once (seira token list shows the ids).",
+  whatsapp: "seira whatsapp install FILE   (see help whatsapp install)",
+  "whatsapp install": `seira whatsapp install FILE
+  Install WhatsApp from a file, for a server without internet access. The server takes the file only when it is
+  exactly the one that this version of Seira expects for the server's system. It needs an admin token, and the
+  WhatsApp preview must be on.`,
   explain: "seira explain CODE\n  What an error code such as SEI-AUTH-101 means, which part of Seira sent it and who can fix it. It needs no server.",
 };
 
@@ -122,6 +128,7 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   interrupt, "new-bot": newBot, "new-channel": newChannel, "set-model": setModel, edit, export: exportVerb, events: eventsVerb,
   "team apply": teamApplyVerb, "team export": teamExportVerb, "engine set": engineVerb, "engine list": engineVerb, connect: connectVerb,
   "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb, explain: explainCodeVerb,
+  "whatsapp install": whatsappInstallVerb,
 };
 
 async function execute(argv: readonly string[], options: HeadlessOptions, io: HeadlessIo): Promise<{ outcome: VerbOutcome; output: Output; client?: HeadlessClient }> {

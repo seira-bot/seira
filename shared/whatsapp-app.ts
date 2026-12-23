@@ -11,6 +11,12 @@ export type WhatsAppInstall =
   | { phase: "failed"; reason: WhatsAppInstallFailure; totalMb: number }
   | { phase: "installed" };
 
+/**
+ * What the server says about the install. `unavailable`: this computer has no pinned build, or this edition of Seira
+ * must not download programs, so there is nothing to offer.
+ */
+export type WhatsAppInstallView = WhatsAppInstall | { phase: "unavailable" };
+
 /** Size of the download in MB, shown on the Install button until the server reports the real size. */
 export const WHATSAPP_PLACEHOLDER_SIZE_MB = 14;
 

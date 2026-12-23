@@ -93,7 +93,8 @@ interface CurrentPointer {
   executableSha256: string;
 }
 
-class StandaloneInstallError extends Error {}
+/** A refusal in plain words. From a download, it means that the network or the release site was at fault, or the bytes. */
+export class StandaloneInstallError extends Error {}
 
 let muslHost: boolean | undefined;
 
@@ -159,7 +160,7 @@ function programName(executable: string): string {
   return executable.split("/").at(-1)!;
 }
 
-function realFile(path: string): boolean {
+export function realFile(path: string): boolean {
   try {
     return lstatSync(path).isFile();
   } catch {
@@ -167,7 +168,7 @@ function realFile(path: string): boolean {
   }
 }
 
-function realDirectory(path: string): boolean {
+export function realDirectory(path: string): boolean {
   try {
     return lstatSync(path).isDirectory();
   } catch {
@@ -195,13 +196,13 @@ function readRecord(versionDir: string): InstallRecord | null {
   return record as InstallRecord;
 }
 
-async function hashFile(path: string): Promise<string> {
+export async function hashFile(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
   return hash.digest("hex");
 }
 
-function hashFileSync(path: string): string {
+export function hashFileSync(path: string): string {
   const hash = createHash("sha256");
   const fd = openSync(path, "r");
   try {
@@ -365,7 +366,7 @@ function trustedUrl(url: URL, hosts: readonly string[]): boolean {
   return url.protocol === "https:" && !url.username && !url.password && (url.port === "" || url.port === "443") && hosts.includes(url.hostname);
 }
 
-async function writeAll(handle: FileHandle, chunk: Uint8Array): Promise<void> {
+export async function writeAll(handle: FileHandle, chunk: Uint8Array): Promise<void> {
   let offset = 0;
   while (offset < chunk.length) {
     const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset, null);
@@ -375,7 +376,7 @@ async function writeAll(handle: FileHandle, chunk: Uint8Array): Promise<void> {
 }
 
 /** `refusal` is the error that the person gets for `detail`, when there is one. */
-function warn(release: StandaloneRelease, detail: unknown, refusal?: Error): void {
+function warn(release: Pick<StandaloneRelease, "engine">, detail: unknown, refusal?: Error): void {
   console.warn(withLogCode(loggedCode(refusal), `standalone ${release.engine}: ${detail instanceof Error ? detail.message : String(detail)}`));
 }
 
@@ -386,12 +387,25 @@ function httpRefusal(name: string, status: number): StandaloneInstallError {
   return Object.assign(new StandaloneInstallError(`${name} couldn't be downloaded. Check the internet connection and try again.`), userErrorFields(userError("serverError.install.downloadFailed", { name: name })));
 }
 
+export interface PinnedDownloadOptions extends Pick<StandaloneInstallOptions, "fetchImpl" | "timeoutMs" | "stallMs"> {
+  /** The exact size, when it is pinned. Without it a download may be up to twice `approxBytes`. */
+  maxBytes?: number;
+  signal?: AbortSignal;
+  onProgress?: (receivedBytes: number) => void;
+}
+
 /** Streams the asset to `destination` while hashing it; every hop must be HTTPS to a release host. */
-async function download(release: StandaloneRelease, asset: StandaloneAsset, destination: string, options: StandaloneInstallOptions): Promise<void> {
+export async function downloadPinned(
+  release: Pick<StandaloneRelease, "name" | "engine" | "hosts">,
+  asset: Pick<StandaloneAsset, "url" | "sha256" | "approxBytes">,
+  destination: string,
+  options: PinnedDownloadOptions,
+): Promise<void> {
   const name = release.name;
-  const cap = asset.approxBytes * 2;
+  const cap = options.maxBytes ?? asset.approxBytes * 2;
   const tooLarge = () => Object.assign(new StandaloneInstallError(`The ${name} download was larger than expected, so it was stopped. Nothing was installed.`), userErrorFields(userError("serverError.install.downloadTooLarge", { name: name })));
   const controller = new AbortController();
+  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
   let timedOut = false;
   let stalled = false;
   const timer = setTimeout(() => {
@@ -416,7 +430,7 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
         throw Object.assign(new StandaloneInstallError(`The ${name} download did not come from its official site, so it was stopped. Nothing was installed.`), userErrorFields(userError("serverError.install.unofficialDownload", { name: name })));
       }
       progressed();
-      response = await (options.fetchImpl ?? fetch)(url.href, { redirect: "manual", signal: controller.signal });
+      response = await (options.fetchImpl ?? fetch)(url.href, { redirect: "manual", signal });
       if (response.status < 300 || response.status >= 400) break;
       const location = response.headers.get("location");
       await response.body?.cancel().catch(() => {});
@@ -443,6 +457,7 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
         if (received > cap) throw tooLarge();
         hash.update(chunk);
         await writeAll(handle, chunk);
+        options.onProgress?.(received);
       }
     } finally {
       await handle.close();
@@ -837,7 +852,7 @@ async function installOnce(release: StandaloneRelease, options: StandaloneInstal
       return installed;
     }
 
-    await download(release, asset, archivePath, options);
+    await downloadPinned(release, asset, archivePath, options);
     await mkdir(staging, { mode: 0o700 });
     await unpack(release, archivePath, staging, asset);
     const stagedProgram = executableIn(staging, asset.executable);
