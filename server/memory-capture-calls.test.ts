@@ -424,6 +424,28 @@ describe("capture calls", () => {
     expect(existsSync(pending)).toBe(false);
   });
 
+  it("writes nothing for a bot that stays but was cleared while its call ran", async () => {
+    const held = gate();
+    answer = async () => {
+      await held.opened;
+      return JSON.stringify([{ text: "The person keeps bees", kind: "fact", evidence: "keeps bees on the roof" }]);
+    };
+    const upkeep = loop();
+    upkeep.noteTurn(LEAD.id, "t1", { person: note(1), bot: ACK, turnId: "turn-1" });
+    upkeep.flushThread("t1");
+    await vi.waitFor(() => expect(captures).toHaveLength(1));
+    upkeep.forgetBot(LEAD.id);
+    held.open();
+    await upkeep.idle();
+    expect(memory(LEAD.id)).not.toContain("bees");
+    expect(upkeep.status(LEAD.id).lastCapture).toBeUndefined();
+
+    upkeep.noteTurn(LEAD.id, "t2", { person: note(1), bot: ACK, turnId: "turn-2" });
+    upkeep.flushThread("t2");
+    await upkeep.idle();
+    expect(memory(LEAD.id)).toContain("bees");
+  });
+
   it("leaves nothing of a bot deleted while its call runs and another of its chats waits", async () => {
     const pending = join(DATA_DIR, "memory-capture-pending.json");
     const held = gate();

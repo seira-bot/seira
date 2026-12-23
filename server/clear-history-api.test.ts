@@ -45,3 +45,30 @@ it("clears the owner's own conversations and leaves a member's private one", asy
   expect(await trashIds(olive)).not.toContain(oliveThread);
   expect(await trashIds(bob)).toContain(bobThread);
 });
+
+it("clears everything of a bot but a member's private conversation and the notes from it", async () => {
+  const before = Date.now();
+  expect((await team.as(bob, "GET", `/api/storage/bot?bot=${botId}`)).status).toBe(403);
+  expect((await team.as(bob, "POST", "/api/storage/bot/clear", { bot: botId, before, name: "Scout" })).status).toBe(403);
+  expect((await team.as(olive, "PUT", `/api/bots/${botId}/memory/file`, { path: "memory/notes.md", text: "vendor list\n" })).status).toBe(200);
+  expect((await team.as(bob, "PUT", `/api/bots/${botId}/memory/mine/file`, { path: "memory/bob.md", text: "Bob's own\n" })).status).toBe(200);
+  expect((await team.as(olive, "POST", "/api/storage/bot/clear", { bot: botId, before, name: "Other" })).status).toBe(400);
+
+  const cleared = await team.as(olive, "POST", "/api/storage/bot/clear", { bot: botId, before, name: "Scout" });
+  expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+  expect(cleared.body).toMatchObject({ memory: "cleared", filesLeft: 0 });
+  expect(JSON.stringify((await team.as(olive, "GET", `/api/bots/${botId}/memory`)).body)).not.toContain("notes.md");
+  expect((await team.as(bob, "GET", `/api/bots/${botId}/memory/mine/file?path=memory/bob.md`)).body.text).toBe("Bob's own\n");
+  expect(await trashIds(bob)).toContain(bobThread);
+  expect((await team.as(olive, "GET", "/api/bots")).body.bots.map((bot: { id: string }) => bot.id)).toContain(botId);
+});
+
+it("saves the automatic cleanup only for an admin and only at an age it offers", async () => {
+  const save = (token: string, cleanupDays: unknown) => team.as(token, "PUT", "/api/config", { threads: { cleanupDays } });
+  expect((await team.as(olive, "GET", "/api/config")).body.threads.cleanupDays).toBeUndefined();
+  expect((await save(bob, 30)).status).toBe(403);
+  expect((await save(olive, 1)).status).toBe(400);
+  expect((await save(olive, 30)).body.threads.cleanupDays).toBe(30);
+  expect((await team.as(olive, "GET", "/api/storage/cleanup?days=30")).body).toMatchObject({ threads: 0 });
+  expect((await save(olive, null)).body.threads.cleanupDays).toBeUndefined();
+});

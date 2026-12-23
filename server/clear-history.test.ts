@@ -246,3 +246,70 @@ describe("clear chat history", () => {
     expect(await first).toMatchObject({ cleared: 1 });
   });
 });
+
+describe("automatic cleanup of old conversations", () => {
+  const NOW = Date.now() + 1000 * DAY;
+  const aged = (over: Partial<ClearHistoryDeps> = {}) => {
+    const all = fixture({ now: () => NOW, ...over });
+    const old = (owner: BotRecord, title: string, age: number) => {
+      const threadId = all.chat(owner, title);
+      all.store.bot(owner.id)!.tasks!.find((task) => task.threadId === threadId)!.updatedAt = NOW - age;
+      return threadId;
+    };
+    return { ...all, old, task: (owner: BotRecord, threadId: string) => all.store.bot(owner.id)!.tasks!.find((task) => task.threadId === threadId)! };
+  };
+
+  it("is off by default", async () => {
+    for (const cleanup of [undefined, () => null]) {
+      const { store, history, old } = aged({ cleanup });
+      const scout = bot(store, "Scout");
+      const thread = old(scout, "Ancient", 900 * DAY);
+      expect(await history.cleanUp()).toBeNull();
+      expect(threadsOf(store, scout.id)).toContain(thread);
+    }
+  });
+
+  it("takes what is exactly at the age or older, of every bot, and nothing younger", async () => {
+    const may: MayClear = () => "yes";
+    const { store, history, old } = aged({ cleanup: () => ({ days: 30, may }) });
+    const scout = bot(store, "Scout"), other = bot(store, "Other");
+    const older = old(scout, "Older", 31 * DAY), exact = old(other, "Exact", 30 * DAY), younger = old(scout, "Younger", 30 * DAY - 1);
+    expect(await history.previewCleanup(30, may)).toMatchObject({ threads: 2, before: NOW - 30 * DAY });
+    expect(await history.previewCleanup(90, may)).toMatchObject({ threads: 0 });
+    expect(await history.cleanUp()).toMatchObject({ cleared: 2 });
+    expect(threadsOf(store, scout.id)).not.toContain(older);
+    expect(threadsOf(store, other.id)).not.toContain(exact);
+    expect(threadsOf(store, scout.id)).toContain(younger);
+    expect(existsSync(work(scout.id, older))).toBe(false);
+    expect(existsSync(work(scout.id, younger, "report.pdf"))).toBe(true);
+  });
+
+  it("keeps what is pinned, unread, in the Trash or running", async () => {
+    const running = new Set<string>();
+    const { store, history, old, task } = aged({ cleanup: () => ({ days: 30, may: (_botId, threadId) => (running.has(threadId) ? "running" : "yes") }) });
+    const scout = bot(store, "Scout");
+    const [pinned, unread, trashed, runs, plain] = ["Pinned", "Unread", "Trashed", "Runs", "Plain"].map((title) => old(scout, title, 100 * DAY)) as [string, string, string, string, string];
+    task(scout, pinned).pinned = true;
+    task(scout, unread).unread = true;
+    store.trashTasks(scout.id, [trashed]);
+    running.add(runs);
+    expect(await history.cleanUp()).toMatchObject({ cleared: 1, running: 1 });
+    const stay = threadsOf(store, scout.id);
+    for (const id of [pinned, unread, trashed, runs]) expect(stay).toContain(id);
+    expect(stay).not.toContain(plain);
+    expect(store.restoreTask(scout.id, trashed)).not.toBeNull();
+  });
+
+  it("takes nothing once it is switched off while it measures, or while a backup runs", async () => {
+    let days: number | null = 30, paused = true;
+    const { store, history, old } = aged({ paused: () => paused, cleanup: () => (days === null ? null : { days, may: () => "yes" }) });
+    const scout = bot(store, "Scout");
+    const thread = old(scout, "Old", 100 * DAY);
+    expect(await history.cleanUp()).toBeNull();
+    paused = false;
+    const going = history.cleanUp();
+    days = null;
+    expect(await going).toMatchObject({ cleared: 0 });
+    expect(threadsOf(store, scout.id)).toContain(thread);
+  });
+});

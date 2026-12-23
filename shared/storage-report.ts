@@ -24,6 +24,10 @@ export interface StorageReport {
 export const HISTORY_AGES = [7, 30, 90] as const;
 export type HistoryAge = typeof HISTORY_AGES[number];
 
+/** Ages the automatic cleanup can have: conversations not used for this many days go. */
+export const CLEANUP_AGES = [30, 90, 180, 365] as const;
+export type CleanupAge = typeof CLEANUP_AGES[number];
+
 /** GET /api/storage/history: what a clear would remove now. */
 export interface HistoryPreview {
   threads: number;
@@ -43,4 +47,10 @@ export interface HistoryCleared {
   /** Conversations that are out of reach but not removed yet; Seira goes on later. */
   pending: number;
   freedBytes: number;
+}
+
+/** POST /api/storage/bot/clear: the bot's conversations, then its memory and skills. */
+export interface BotCleared extends HistoryCleared {
+  /** `kept`: the bot began to work meanwhile, so nothing of its memory went. `partly`: a file could not be removed. */
+  memory: "cleared" | "partly" | "kept";
 }

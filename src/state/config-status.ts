@@ -93,7 +93,7 @@ export interface ConfigStatus {
   decisions?: { retentionDays: number; fixed?: boolean };
   /** Memory upkeep timing: quiet milliseconds before bots note new facts from a chat, and the hour of the nightly tidy (0-23). */
   memory?: { captureQuietMs: number; tidyHour: number };
-  threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };
+  threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number; cleanupDays?: number };
   automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
   /** Tried in order after `automaticRecovery.backup`, and unused without one. Absent from older servers. */
   automaticRecoveryLaterBackups?: ModelSelection[];

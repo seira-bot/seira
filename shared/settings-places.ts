@@ -83,7 +83,7 @@ export const SETTINGS_PLACES = [
   {"id":"take-out","path":"Settings → Import & export → Take things out","words":["export","backup"]},
   {"id":"move","path":"Settings → Import & export → Move to My Cloud","words":["keep here","move back","bring back","move to cloud"],"only":"the desktop app, on this computer's own page"},
   {"id":"storage","path":"Settings → Data → Storage","words":["attachments","clear attachments"],"advanced":true},
-  {"id":"storage-report","path":"Settings → Data → Space used by bots","words":["disk space","space used","storage per bot","bot size"],"advanced":true},
+  {"id":"storage-report","path":"Settings → Data → Space used by bots","words":["disk space","space used","storage per bot","bot size","clear chat history","old conversations","automatic cleanup"],"advanced":true},
   {"id":"cleanup","path":"Settings → Data → Event log cleanup","words":["event log","cleanup","retention"],"advanced":true},
   {"id":"approval-history","path":"Settings → Data → Approval history","words":["approval history","decision log"],"advanced":true,"only":"a place that reports how long it keeps approval history"},
   {"id":"trash","path":"Settings → Data → Trash","words":["trash","bin","recycle bin","deleted","deleted threads","deleted conversations","restore","undelete","recover"],"advanced":true},

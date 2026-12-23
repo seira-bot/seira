@@ -284,7 +284,11 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
   let first: ReturnType<typeof setTimeout> | null = null;
   let generation = 0;
   let paused = false;
-  const cancelled = (started: number) => started !== generation || paused;
+  /** How often a bot's (or a layer's) notes were forgotten: a run that began before writes nothing after. */
+  const forgets = new Map<string, number>();
+  const begun = (botId: string) => ({ generation, botId, forgets: forgets.get(botId) ?? 0 });
+  const overtaken = (run: ReturnType<typeof begun>) => run.generation !== generation || run.forgets !== (forgets.get(run.botId) ?? 0);
+  const cancelled = (started: number | ReturnType<typeof begun>) => paused || (typeof started === "number" ? started !== generation : overtaken(started));
   // Flushed chats wait here, also through a backup; one worker drains it, one capture call at a time.
   const queue: Waiting[] = [];
   let worker: Promise<void> | null = null;
@@ -415,9 +419,9 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
 
   /** One model call for one bot's waiting chats, each read as its own conversation. */
   async function captureCall(batches: readonly CaptureBatch[]): Promise<CaptureReport> {
-    const started = generation;
     // The batch names where the facts go (a bot's own memory, or one of its layers on a Team Cloud); the bot record says whose.
     const id = batches[0]!.botId;
+    const started = begun(id);
     const bot = deps.bot(id);
     const at = now().getTime();
     const off: CaptureReport = { at, added: 0, topics: 0, aboutMe: 0, note: "upkeep is off" };
@@ -447,7 +451,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       today,
       topics: memoryTopicIndex(id),
     }), MODEL_TIMEOUT_MS, conversations.map((conversation) => conversation.threadId));
-    if (started !== generation) return { ...off, note: "upkeep stopped" };
+    if (overtaken(started)) return { ...off, note: "upkeep stopped" };
     if (answer === null) {
       const report = { at, added: 0, topics: 0, aboutMe: 0, note: "The capture call did not answer in time." };
       record(id, { lastCapture: report });
@@ -555,7 +559,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
   });
 
   async function organize(botId: string): Promise<number> {
-    const started = generation;
+    const started = begun(botId);
     const engine = deps.engine(botId);
     if (!engine?.generateText) return 0;
     const today = memoryDate(now());
@@ -633,7 +637,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
   }
 
   async function runTidy(botId: string): Promise<TidyReport> {
-    const started = generation;
+    const started = begun(botId);
     const bot = deps.bot(botId);
     const at = now().getTime();
     const today = memoryDate(now());
@@ -755,7 +759,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
   }
 
   async function runDream(botId: string): Promise<DreamReport> {
-    const started = generation;
+    const started = begun(botId);
     const bot = deps.bot(botId);
     const at = now().getTime();
     const report = (note: string, conversations = 0): DreamReport => ({ at, conversations, learned: [], outdated: [], ideas: [], aboutMe: 0, note });
@@ -890,6 +894,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       dropQueued(botId);
     },
     forgetBot(botId) {
+      forgets.set(botId, (forgets.get(botId) ?? 0) + 1);
       buffer.dropBot(botId);
       dropQueued(botId);
       dropPending(botId);
