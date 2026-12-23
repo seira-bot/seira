@@ -1,6 +1,6 @@
-import { crc32, deflateRawSync } from "node:zlib";
-
 import { createEvaluator, FormulaError, isFormula, plainFormula, renameSheetIn, valueText, type CellValue } from "../../shared/sheet-formula.ts";
+import { xml } from "../office-xml.ts";
+import { zipFiles } from "../zip-write.ts";
 import { cellAddress, columnIndex, csvField, usedRange, type SheetFormat, type SheetState, type SheetTab } from "../../shared/sheet.ts";
 
 /** Characters of text one download may hold. Many cells can show the same long text, so the sum is capped. */
@@ -33,9 +33,6 @@ export function sheetCsv(sheet: SheetState, tab: SheetTab): string {
   return lines.length ? `${lines.join("\r\n")}\r\n` : "";
 }
 
-// eslint-disable-next-line no-control-regex
-const XML_BAD = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
-const xml = (text: string) => text.replace(XML_BAD, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Functions newer than the first xlsx files are named with a prefix there, or Excel shows #NAME?. */
 function excelFormula(formula: string): string {
@@ -61,32 +58,6 @@ function sheetNames(tabs: readonly SheetTab[]): string[] {
     names.push(name);
   }
   return names;
-}
-
-interface ZipEntry { name: string; data: Buffer }
-
-function zip(entries: readonly ZipEntry[]): Buffer {
-  const parts: Buffer[] = [], central: Buffer[] = [];
-  let offset = 0;
-  for (const entry of entries) {
-    const name = Buffer.from(entry.name, "utf8"), body = deflateRawSync(entry.data), sum = crc32(entry.data);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
-    local.writeUInt32LE(0, 10); local.writeUInt32LE(sum, 14); local.writeUInt32LE(body.length, 18); local.writeUInt32LE(entry.data.length, 22);
-    local.writeUInt16LE(name.length, 26); local.writeUInt16LE(0, 28);
-    const head = Buffer.alloc(46);
-    head.writeUInt32LE(0x02014b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(20, 6); head.writeUInt16LE(0x0800, 8); head.writeUInt16LE(8, 10);
-    head.writeUInt32LE(0, 12); head.writeUInt32LE(sum, 16); head.writeUInt32LE(body.length, 20); head.writeUInt32LE(entry.data.length, 24);
-    head.writeUInt16LE(name.length, 28); head.writeUInt32LE(offset, 42);
-    parts.push(local, name, body);
-    central.push(head, name);
-    offset += local.length + name.length + body.length;
-  }
-  const directory = Buffer.concat(central);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...parts, directory, end]);
 }
 
 /** The whole sheet as an .xlsx workbook: every tab, its formulas with their computed values, column formats and widths.
@@ -149,12 +120,12 @@ export function sheetXlsx(sheet: SheetState): Buffer {
     + `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`
     + sheet.tabs.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("") + `</Types>`;
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
-  return zip([
+  return zipFiles([
     { name: "[Content_Types].xml", data: Buffer.from(types) },
     { name: "_rels/.rels", data: Buffer.from(rels) },
     { name: "xl/workbook.xml", data: Buffer.from(workbook) },
     { name: "xl/_rels/workbook.xml.rels", data: Buffer.from(workbookRels) },
     { name: "xl/styles.xml", data: Buffer.from(styles) },
     ...sheets.map((body, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: Buffer.from(body) })),
-  ]);
+  ], { deflate: true });
 }

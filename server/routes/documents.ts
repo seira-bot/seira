@@ -3,6 +3,7 @@ import { z } from "zod";
 import { atLeast } from "../../shared/bot-access.ts";
 import { DOCUMENT_LIMITS as L, documentMarkdown, type DocumentAuthor, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
+import { documentDocx } from "../documents/docx.ts";
 import type { DocumentStore } from "../documents/store.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -12,7 +13,8 @@ const BODY_BYTES = 2_000_000;
  * person can see are sent. */
 const RECENT_READ = 2_000;
 const RECENT_SENT = 200;
-const ROUTE = /^\/api\/documents(?:\/(doc_[0-9a-z]{16})(?:\/(write|markdown))?)?$/;
+const fileName = (title: string) => title.replace(/[^\w .-]+/g, "").trim().slice(0, 80) || "document";
+const ROUTE = /^\/api\/documents(?:\/(doc_[0-9a-z]{16})(?:\/(write|markdown|docx))?)?$/;
 
 export interface DocumentRoutesDeps {
   store(): DocumentStore | null;
@@ -90,12 +92,22 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
     if (action === "markdown") {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
       const doc = store.get(documentId)!;
-      const name = doc.title.replace(/[^\w .-]+/g, "").trim().slice(0, 80) || "document";
       res.writeHead(200, {
         "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
-        "content-disposition": `attachment; filename="${name}.md"`,
+        "content-disposition": `attachment; filename="${fileName(doc.title)}.md"`,
       });
       res.end(documentMarkdown(doc));
+      return;
+    }
+
+    if (action === "docx") {
+      if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      const doc = store.get(documentId)!;
+      res.writeHead(200, {
+        "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "cache-control": "no-store", "x-content-type-options": "nosniff",
+        "content-disposition": `attachment; filename="${fileName(doc.title)}.docx"`,
+      });
+      res.end(documentDocx(doc));
       return;
     }
 

@@ -6,9 +6,10 @@ import { t } from "@/lib/i18n";
 import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
 import { useDocument } from "@/state/documents";
 import { DocumentBody } from "./DocumentBody";
+import { InlineMenu } from "./InlineMenu";
 import { useDocumentEditor } from "./use-document-editor";
 
-/** A document open beside the chat: its title, its blocks to read or edit, and a Markdown download. */
+/** A document open beside the chat: its title, its blocks to read or edit, and a Word or Markdown download. */
 export function DocumentPane({ threadId, documentId, canWrite, onClose }: { threadId: string; documentId: string; canWrite: boolean; onClose: () => void }) {
   const { view, replace, reload } = useDocument(documentId);
   const doc = view.status === "ready" ? view.doc : null;
@@ -31,6 +32,13 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
     if (next && next !== doc?.title) void editor.rename(next, title.base);
   };
 
+  const download = (kind: "docx" | "markdown") => {
+    const link = document.createElement("a");
+    link.href = `/api/documents/${encodeURIComponent(documentId)}/${kind}`;
+    link.download = "";
+    link.click();
+  };
+
   return (
     <div role="region" aria-label={shownTitle} data-page-pane={documentId} data-document-pane
       className="absolute inset-x-0 top-0 bottom-[var(--page-pane-bottom,0px)] z-[1] flex flex-col bg-panel pt-[var(--glass-top,0px)]">
@@ -43,9 +51,12 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
           : <div className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink" title={shownTitle}><bdi dir="auto">{shownTitle}</bdi></div>}
         <span role="status" aria-live="polite" className="shrink-0 text-[12px] text-ink-tertiary">{editor.saving ? t("document.saving") : ""}</span>
         {doc && (
-          <a href={`/api/documents/${encodeURIComponent(documentId)}/markdown`} download className="ui-button ui-button-sm" title={t("document.exportHint")}>
-            <Download size={16} aria-hidden />{t("document.export")}
-          </a>
+          <InlineMenu label={t("document.download")} align="end"
+            trigger={<span className="ui-button ui-button-sm"><Download size={16} aria-hidden />{t("document.download")}</span>}
+            items={[
+              { key: "docx", label: t("document.downloadDocx"), onSelect: () => download("docx") },
+              { key: "markdown", label: t("document.downloadMarkdown"), onSelect: () => download("markdown") },
+            ]} />
         )}
         <button type="button" aria-label={t("document.close")} title={t("document.close")} onClick={onClose} className="ui-icon-button"><X size={16} aria-hidden /></button>
       </div>
