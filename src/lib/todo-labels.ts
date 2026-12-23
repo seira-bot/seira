@@ -70,12 +70,12 @@ export function todoIsScheduled(todo: Pick<Todo, "status" | "start" | "repeat" |
 }
 
 /** The todo's place in a few words, as the chip under a chat message and the bot panel show it. */
-export function todoStatusLabel(todo: Pick<Todo, "status" | "start" | "repeat" | "routineId">, picker: string | null, statusOf: (todoId: string) => Todo["status"] | undefined, now = Date.now()): string {
+export function todoStatusLabel(todo: Pick<Todo, "status" | "stuck" | "start" | "repeat" | "routineId">, statusOf: (todoId: string) => Todo["status"] | undefined, now = Date.now()): string {
   switch (todo.status) {
-    case "open": return picker ? t("todo.status.open") : t("todo.status.needsYou");
+    case "open": return t("todo.status.open");
     case "queued": return todoIsScheduled(todo, statusOf, now) ? t("todo.status.scheduled") : t("todo.status.upNext");
     case "working": return t("todo.status.working");
-    case "needs-you": return t("todo.status.needsYou");
+    case "needs-you": return t(todo.stuck === "unassigned" ? "todo.status.open" : "todo.status.needsYou");
     case "done": return t("todo.status.done");
   }
 }

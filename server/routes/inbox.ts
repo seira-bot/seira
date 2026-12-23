@@ -16,7 +16,7 @@ function optionalFlag(body: unknown, key: string): boolean | "bad" {
 export interface InboxRouteDeps {
   /** This viewer's inbox; null for someone on a team without one. */
   view(auth: RequestAuth): InboxView | null;
-  /** How many of its lines wait on them; null for someone on a team without one. */
+  /** How many things need them, from the one Needs you list; null for someone on a team without an inbox. */
   count(auth: RequestAuth): number | null;
   markDone(auth: RequestAuth, id: string): "done" | "unknown" | "an ask";
   /** The named lines of news done, or with no ids all news that is no decision; asks stay open. Null for someone on a team without an inbox. */
@@ -34,7 +34,7 @@ export interface InboxRouteDeps {
   setSummarizer(auth: RequestAuth, botId: string | null): "ok" | "unknown" | "refused" | null;
 }
 
-/** GET /api/inbox: this viewer's inbox as its panel lists it. GET /api/inbox/count: how many of its lines wait on them. POST /api/inbox/read-all: all of its lines read, POST /api/inbox/done-all with optional `{ ids }` (at most 500): those lines, or all news, done, and POST /api/inbox/<line>/read and /done: one of its
+/** GET /api/inbox: this viewer's inbox as its panel lists it. GET /api/inbox/count: how many things need them, news left out. POST /api/inbox/read-all: all of its lines read, POST /api/inbox/done-all with optional `{ ids }` (at most 500): those lines, or all news, done, and POST /api/inbox/<line>/read and /done: one of its
  * lines read, or news they need nothing more from; POST /api/inbox/<line>/not-decision: a line the person says is no decision;
  * POST /api/inbox/summary with optional `{ force }`: the summary of the news, written now when enough is unread or when forced, and the call waits for it;
  * POST /api/inbox/summary/hide with optional `{ wrong }`: the summary hidden; POST /api/inbox/summarizer with `{ botId }` (null for none): who writes it; each answers with the inbox as it lists them now. */

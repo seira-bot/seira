@@ -1,6 +1,6 @@
 import { formatQuestionAnswers, questionChoices } from "../../../shared/ask-question";
 import type { InboxRow, InboxTab, InboxView } from "../../../shared/inbox";
-import type { NeedsYouItem } from "../../../shared/today";
+import { countsAsNeed, type NeedsYouItem } from "../../../shared/today";
 import { liveCardKind } from "../../../shared/live-approval";
 import { t } from "@/lib/i18n";
 import { isDecision, isNews } from "./inbox-kind";
@@ -52,12 +52,37 @@ export function tabCounts(view: InboxView | null): Record<InboxTab, number> {
   return counts;
 }
 
-/** What the Inbox row counts: every open decision, read or not, and news they have not read. */
-export const waitingCount = (view: InboxView | null): number => (view?.rows ?? []).filter((row) => isDecision(row) || (row.tab === "info" && row.unread)).length;
+/** The inbox's open decisions that the server's list lacks: all of them before it is read, and approvals or news to decide
+ * with an older server. A question the list names by its conversation stands for one line there, and copies of one ask are one. */
+function unlistedDecisions(listed: readonly NeedsYouItem[], rows: readonly InboxRow[]): number {
+  const ids = new Set(listed.map((item) => item.id)), lines = new Set(rows.map((row) => row.id));
+  const elsewhere = new Map<string, number>();
+  for (const item of listed) if (item.kind === "question" && !lines.has(item.id)) elsewhere.set(item.threadId, (elsewhere.get(item.threadId) ?? 0) + 1);
+  const asks = new Map<string, InboxRow[]>();
+  for (const row of rows.filter(isDecision)) {
+    const key = row.card?.requestId ?? row.id;
+    asks.set(key, [...(asks.get(key) ?? []), row]);
+  }
+  return [...asks.values()].filter((copies) => {
+    if (copies.some((row) => ids.has(row.id))) return false;
+    const thread = copies.map((row) => row.origin?.threadId).find((threadId) => threadId && elsewhere.get(threadId));
+    if (thread) elsewhere.set(thread, elsewhere.get(thread)! - 1);
+    return !thread;
+  }).length;
+}
 
-/** What a team's person is told needs them beyond the inbox's lines: something to fix, or a question in their own chat. */
-export const inboxFixes = (items: readonly NeedsYouItem[] | undefined, view: InboxView | null): NeedsYouItem[] =>
-  (items ?? []).filter((item) => item.kind !== "message" && !(item.kind === "question" && view?.rows.some((row) => row.tab === "needs-you" && row.origin?.threadId === item.threadId)));
+/** How many things need the person: the server's list, without a line they just settled here, and what only the inbox lists. */
+export function waitingCount(items: readonly NeedsYouItem[] | null, view: InboxView | null): number {
+  const rows = view?.rows ?? [];
+  const settled = new Set(rows.filter((row) => !isDecision(row)).map((row) => row.id));
+  const listed = (items ?? []).filter((item) => countsAsNeed(item) && !settled.has(item.id));
+  return listed.length + unlistedDecisions(listed, rows);
+}
+
+/** What needs the person beyond the inbox's lines: something to fix, failed work, or a question with no line of its own. */
+export const inboxFixes = (items: readonly NeedsYouItem[] | null, view: InboxView | null): NeedsYouItem[] =>
+  (items ?? []).filter((item) => item.kind !== "message" && !view?.rows.some((row) =>
+    row.id === item.id || (item.kind === "question" && row.tab === "needs-you" && row.origin?.threadId === item.threadId)));
 
 /** The conversation an answer to this line goes to: a team's copy, in the inbox's own, or where it was asked anywhere else. */
 export const answerThread = (view: Pick<InboxView, "threadId"> | null, row: Pick<InboxRow, "origin">): string | null => view?.threadId ?? row.origin?.threadId ?? null;

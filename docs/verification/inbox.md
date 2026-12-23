@@ -6,7 +6,7 @@
 2. A bot's approval and question, in two threads at once, are listed with count 2, each labelled with its thread.
 3. An answer through the row's own conversation reaches the bot, its turn goes on and the count clears. A second answer to
    the same card is refused.
-4. `message_person` arrives as one line, one row and one notification, and a reply reaches the bot.
+4. `message_person` arrives as one line, one row and one notification, adds nothing to the count, and a reply reaches the bot.
 5. A question left by `NEEDS INPUT:` that the person writes past leaves Needs you and stops marking the thread as
    waiting on the person; its card stays open to answer.
 
@@ -15,6 +15,16 @@ left behind reaches the owner labelled, with its news kept away.
 
 ```sh
 pnpm exec vitest run server/place-inbox.e2e.test.ts
+```
+
+## One number
+
+`src/components/board/needs-you-count.test.ts` puts a question, a failed hand-off, a failed run, a todo with no bot and a
+line of news in one place, and reads the Inbox, the Board and `GET /api/inbox/count` through their routes. All three say 3,
+and 2 after one answer. `server/today.test.ts` checks that a team member's list holds nothing of another person's question.
+
+```sh
+pnpm exec vitest run src/components/board/needs-you-count.test.ts server/today.test.ts
 ```
 
 ## The panel

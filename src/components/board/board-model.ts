@@ -1,4 +1,5 @@
 import type { BoardCard, BoardCardState, BoardColumn, BoardTodoGroup } from "../../../shared/board";
+import { countsAsNeed, type NeedsYouItem } from "../../../shared/today";
 import { intlLocale } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import type { Bot } from "@/state/store";
@@ -32,6 +33,11 @@ export function cardsIn(cards: readonly BoardCard[], column: BoardColumn): Board
   return cards.filter((card) => card.column === column);
 }
 
+/** The number on Needs you: the things that need the person, for one bot when the Board shows one. A card can stand for
+ * several of them, and some have no card. */
+export const needsYouTotal = (items: readonly NeedsYouItem[], botId: string | null): number =>
+  items.filter((item) => countsAsNeed(item) && (!botId || ("botIds" in item ? item.botIds.includes(botId) : item.botId === botId))).length;
+
 export const isStoppable = (card: BoardCard): boolean => card.column === "working" && (card.state === "running" || card.state === "waiting-teammate");
 
 export function closerName(card: BoardCard, bots: readonly Bot[]): string | undefined {
@@ -44,7 +50,7 @@ export const canMoveToDone = (card: BoardCard, bot: Bot | undefined): boolean =>
 
 export const isTodoCard = (card: BoardCard): boolean => card.kind === "todo" && Boolean(card.todoId);
 
-/** A todo that has no bot yet, whether the bot picker works on it or it waits in Needs you. */
+/** A todo that has no bot yet, whether the bot picker works on it or the person picks. */
 export const isOpenTodo = (card: BoardCard): boolean => isTodoCard(card) && !card.botId && (card.state === "open" || card.state === "unassigned");
 
 /** Only a todo that is not running and not finished can move to another bot. */

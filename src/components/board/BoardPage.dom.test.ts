@@ -45,6 +45,7 @@ import { resetBoardForTest, setBoardFilter } from "@/state/board";
 import { resetTodosForTest } from "@/state/todos";
 import { clearBoardCardRequest, requestBoardCard } from "@/lib/board-focus";
 import { closeInbox, setInboxView } from "@/state/inbox";
+import { setNeedsYou } from "@/state/needs-you";
 import { inboxView, questionRow } from "@/testing/inbox-fixture";
 import { clearPageRequests, requestPage } from "@/lib/page-requests";
 import { BoardPage } from "./BoardPage";
@@ -106,6 +107,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  setNeedsYou(null);
   closeInbox(); setInboxView(null); setBoardFilter(null);
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
@@ -261,6 +263,17 @@ describe("the Board on a narrow window", () => {
     await key($("[role=tab][aria-selected=true]")!, "ArrowLeft");
     expect($("[role=tab][aria-selected=true]")!.id).toBe("board-tab-working");
     expect($("[data-board-column=working]")!.querySelectorAll("[data-board-card]")).toHaveLength(3);
+  });
+
+  it("counts on Needs you what needs the person, not its cards, and for one bot only that bot's", async () => {
+    media(true);
+    await mount(); await settle();
+    const base = { at: 1, text: "Which?", threadId: "scout-main" };
+    act(() => setNeedsYou([{ kind: "question", id: "a", ...base, botId: "scout" }, { kind: "question", id: "b", ...base, botId: "scout" },
+      { kind: "signed-out", id: "s", at: 1, instanceId: "claude", botIds: ["scout", "cleo"] }, { kind: "message", id: "m", ...base, botId: "scout", from: "Scout" }]));
+    expect($("#board-tab-needs-you")!.textContent).toBe("Needs you3");
+    act(() => setBoardFilter("cleo"));
+    expect($("#board-tab-needs-you")!.textContent).toBe("Needs you1");
   });
 });
 

@@ -1,4 +1,4 @@
-// Under the inbox's lines: what else is going on, each opening where it is. What a team's person has to fix, and the
+// Under the inbox's lines: what else is going on, each opening where it is. What the person has to fix, and the
 // conversations at work, with the pin that keeps them open in the sidebar.
 import { useState } from "react";
 import { Clock3, Pin, PinOff } from "lucide-react";
@@ -7,7 +7,7 @@ import { t } from "@/lib/i18n";
 import { openThread, useStore, type ThreadTarget } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { localizedTaskTitle } from "@/lib/task-title";
-import { useTeamPeople } from "@/state/team-people";
+import { useNeedsYou } from "@/state/needs-you";
 import { AttentionThreadRows, crossBotAttentionThreads, type AttentionThread } from "../SidebarBotActivity";
 import { NeedsYouLine } from "../TeamOwner";
 import { setAttentionPinned, useAttentionPinned } from "./attention-pinned";
@@ -26,11 +26,12 @@ function entryKey(entry: AttentionThread): string {
 
 export function useInboxActivity(view: InboxView | null, recent: readonly ThreadTarget[]) {
   const { state, dispatch } = useStore();
-  const team = useTeamPeople();
+  const needs = useNeedsYou();
   const showThreads = useShowThreads();
   const [kept, setKept] = useState<{ order: string[]; opened: Map<string, AttentionThread> }>({ order: [], opened: new Map() });
   const rows = view?.rows ?? [];
-  const asked = new Set(rows.filter((row) => row.tab === "needs-you").map((row) => row.origin?.threadId));
+  const fixes = inboxFixes(needs, view);
+  const asked = new Set([...rows.filter((row) => row.tab === "needs-you").map((row) => row.origin?.threadId), ...fixes.filter((item) => item.kind === "question").map((item) => item.threadId)]);
   const news = new Set(rows.filter((row) => row.tab === "info").map((row) => row.origin?.threadId));
   const atWork = (task: { busy?: boolean; activity?: string; queued?: boolean }) => task.busy === true || task.activity === "working" || task.queued === true;
   const active = crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
@@ -43,7 +44,6 @@ export function useInboxActivity(view: InboxView | null, recent: readonly Thread
     if (!opened || !threadForInbox(state, targetOf(opened))) return [];
     return [{ ...opened, task: { ...opened.task, activity: undefined, unread: false, busy: false, queued: false, waitingForTeammates: false } }];
   });
-  const fixes = inboxFixes(team?.needsYou, view);
   const recentRows = recent.flatMap((target) => {
     const current = threadForInbox(state, target);
     if (!current) return [];
