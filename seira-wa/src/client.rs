@@ -260,7 +260,7 @@ async fn sign_in(events: &mut Events) -> Result<SignIn, BackendError> {
 
 /// The client also reports a locked account and an unknown refusal as a logout. Those say nothing
 /// about the device.
-fn device_gone(end: &LoggedOut) -> bool {
+pub(crate) fn device_gone(end: &LoggedOut) -> bool {
     if end.on_connect {
         return end.reason == ConnectFailureReason::LoggedOut;
     }

@@ -1,5 +1,7 @@
 #![allow(clippy::field_reassign_with_default)]
 
+#[cfg(target_os = "linux")]
+mod sockets;
 mod whatsapp;
 
 use std::fs;
@@ -97,6 +99,22 @@ fn keys(qr: &str) -> Vec<Vec<u8>> {
         .take(3)
         .map(|key| base64::prelude::BASE64_STANDARD.decode(key).unwrap())
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_client_opens_no_listening_socket() {
+    let rig = Rig::start(&["2@first"]).await;
+    let check = || assert_eq!(sockets::listening(std::process::id()), Vec::<String>::new());
+    let mut checked = false;
+    let scan = |code: Code| {
+        check();
+        checked = true;
+        rig.server.scan(code.value());
+    };
+    rig.backend.link_qr(never(), NUMBER, scan).await.unwrap();
+    assert!(checked);
+    check();
 }
 
 #[tokio::test(start_paused = true)]

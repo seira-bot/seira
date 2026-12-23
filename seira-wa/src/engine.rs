@@ -159,6 +159,7 @@ where
         self.emit(&Event::Status {
             number,
             state: State::Pairing,
+            until: None,
         });
         match how {
             Link::Qr => {
@@ -189,6 +190,7 @@ where
         self.emit(&Event::Status {
             number,
             state: State::Connected,
+            until: None,
         });
         Ok(())
     }

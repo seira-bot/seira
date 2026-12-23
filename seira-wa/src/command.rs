@@ -226,7 +226,7 @@ pub enum Outcome {
 macro_rules! checked_string {
     ($(#[$doc:meta])* $name:ident($from:literal), $fits:expr) => {
         $(#[$doc])*
-        #[derive(Clone, PartialEq, Eq, Hash, serde::Deserialize)]
+        #[derive(Clone, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
         #[serde(try_from = $from)]
         pub struct $name(String);
 

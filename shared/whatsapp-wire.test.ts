@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -98,5 +101,17 @@ describe("WhatsApp wire events", () => {
       { type: "outdated", url: "https://example.invalid/seira-wa", sha256: "0".repeat(64) },
     ];
     for (const frame of bad) expect(parseWaEvent(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(false);
+  });
+
+  it("accepts what the native helper makes of WhatsApp events", () => {
+    // `seira-wa/tests/normalize.rs` writes this file from the real types and fails when it is not up to date.
+    const file = fileURLToPath(new URL("../seira-wa/tests/fixtures/events.jsonl", import.meta.url));
+    const frames = readFileSync(file, "utf8").trimEnd().split("\n");
+    const types = frames.map((frame) => {
+      const parsed = parseWaEvent(frame);
+      expect(parsed.ok, frame.slice(0, 200)).toBe(true);
+      return parsed.ok ? parsed.value.type : "";
+    });
+    expect([...new Set(types)].sort()).toEqual(["call", "group", "history", "msg", "newsletter", "outdated", "receipt", "status"]);
   });
 });
