@@ -2,9 +2,8 @@
 //!
 //! Everything here is pure: it stores nothing, sends nothing and logs nothing. `None` means that an
 //! event has nothing to store, so the caller may confirm it to WhatsApp.
-//!
-//! The wire contract has no place for a reaction or a poll vote in a chat, so those give `None`.
 
+mod addon;
 mod chat;
 mod history;
 mod message;
@@ -16,13 +15,15 @@ use whatsapp_rust::types::message::{EditAttribute, MessageSource};
 use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::{Jid as ClientJid, Timestamp};
 
+pub use addon::SealedVote;
 pub use chat::{group, incoming_call, missed_call, newsletter, receipts};
 pub use history::{History, Unreadable};
 
 use crate::client::device_gone;
 use crate::command::{Jid, MessageId};
-use crate::event::{Event, Kind, Message, Newsletter, State};
-use message::Envelope;
+use crate::event::{Event, Kind, Message, Newsletter, Reaction, State};
+use addon::{Addon, distinct};
+use message::{Envelope, open};
 
 /// The latest moment that the wire contract allows: the last one that a JavaScript date can hold.
 const LAST_MOMENT: i64 = 8_640_000_000_000_000;
@@ -44,6 +45,11 @@ impl Account {
                 .is_some_and(|lid| person == lid.to_user_jid())
     }
 
+    /// Every address of the account, `first` before the others.
+    fn addresses(&self, first: &ClientJid) -> Vec<ClientJid> {
+        distinct([Some(first), Some(&self.phone), self.lid.as_ref()])
+    }
+
     /// The address that the account has in `chat`.
     fn sender_in(&self, chat: &ClientJid) -> &ClientJid {
         match &self.lid {
@@ -57,6 +63,8 @@ impl Account {
 pub enum Arrived {
     Message(Message),
     Post(Newsletter),
+    Reaction(Reaction),
+    Vote(SealedVote),
 }
 
 /// A message that arrived now, or that waited for this device.
@@ -77,6 +85,9 @@ pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
     let at = moment(info.timestamp)?;
     let chat = chat_of(source)?;
     let post = chat.is_newsletter();
+    if !post && let Some(addon) = addon(arrived, chat, at, account) {
+        return addon;
+    }
     let envelope = Envelope {
         chat,
         // A channel post can have only the number that the server gave it.
@@ -114,6 +125,32 @@ pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
     } else {
         Arrived::Message(message)
     })
+}
+
+/// `None` when the message is more than a reaction or a change to a poll, or neither. The inner `None` is one that has nothing
+/// to store.
+fn addon(
+    arrived: &InboundMessage,
+    chat: &ClientJid,
+    at: i64,
+    account: &Account,
+) -> Option<Option<Arrived>> {
+    let opened = open(&arrived.message)?;
+    if opened.is_message() {
+        return None;
+    }
+    let addon = Addon {
+        chat,
+        source: &arrived.info.source,
+        at,
+    };
+    let result = if let Some(reaction) = opened.content.reaction_message.as_option() {
+        addon.reaction(reaction).map(Arrived::Reaction)
+    } else {
+        let update = opened.content.poll_update_message.as_option()?;
+        addon.vote(update, account).map(Arrived::Vote)
+    };
+    Some(result.filter(|_| !opened.group_status))
 }
 
 /// The notice of a message that WhatsApp never gives to a linked device: a view-once message, and one

@@ -524,6 +524,16 @@ describe("events that need a stored answer", () => {
     expect(child.frames().map((frame) => frame.outcome)).toEqual(["discarded", "failed"]);
   });
 
+  it("waits for an answer to a reaction and to a poll vote", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    const seen = tokens(driver);
+    child.say({ type: "reaction", number: "n1", eid: "e1", chat, message: "MSG1", sender: chat, emoji: null, at: 1 });
+    child.say({ type: "poll_vote", number: "n1", eid: "e2", chat, poll: "MSG1", voter: chat, options: [], at: 1 });
+    for (const token of seen) expect(driver.acknowledge(token, "stored")).toBe("sent");
+    expect(child.frames().map((frame) => frame.event)).toEqual(["e1", "e2"]);
+  });
+
   it("keeps an event that waits while the pipe is full, and answers it when the pipe has room", () => {
     const { driver, child, problems } = start();
     connect(driver, child);
