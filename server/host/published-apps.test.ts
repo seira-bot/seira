@@ -105,6 +105,15 @@ describe("the list on a person's own server", () => {
     expect(listed.map((app) => [app.access, app.status])).toEqual([["tailnet", undefined], ["link", "not_live"]]);
   });
 
+  it("says who can open a Seira link as it was last published, and offers its share page only for a Seira link", async () => {
+    pages = [{ ...page(PAGE_ADA, "mira", "ada-chat", 300), access: "invited" }, { ...page(PAGE_TEAM, "mira", "main", 200), access: "team" },
+      { ...page(PAGE_BEN, "mira", "ben-chat", 100), audience: "tailnet" }];
+    const shareUrl = (one: PublishedPageRecord) => `https://cloud.example/e/share?page=${one.pageId}`;
+    const listed = (await apps({ pageShareUrl: shareUrl }).list(visibleFor(OWNER, false), OWNER)).filter((app) => app.source === "page");
+    expect(listed.map((app) => [app.access, app.shareUrl])).toEqual([
+      ["invited", `https://cloud.example/e/share?page=${PAGE_ADA}`], ["team", `https://cloud.example/e/share?page=${PAGE_TEAM}`], ["tailnet", undefined]]);
+  });
+
   it("has every bot's Netlify sites and published pages, newest first, each under the bot whose folder or page it is", async () => {
     const listed = await apps().list(visibleFor(OWNER, false), OWNER);
     expect(listed.map((app) => app.title)).toEqual(["team-site site", "adas-shop site", "bens-plan site", "room-site site", "adas-diary site", "Page ada", "Page tea", "Page ben"]
@@ -164,6 +173,14 @@ describe("the list on a Team Cloud", () => {
     expect(seen.map((app) => app.title).sort()).toEqual(TEAM_SHARED);
     expect(JSON.stringify(seen)).not.toMatch(/adas-|bens-|ada-chat|ben-chat|adapage|benpage/);
     expect(seen.every((app) => app.canDelete)).toBe(true);
+  });
+
+  it("offers a Seira link's share page only to a viewer who may also take it down", async () => {
+    const seen = await apps({ pageShareUrl: (one) => `https://cloud.example/e/share?page=${one.pageId}` }).list(visibleFor(session(BEN), true), session(BEN));
+    const pagesSeen = seen.filter((app) => app.source === "page");
+    expect(pagesSeen.length).toBeGreaterThan(1);
+    for (const app of pagesSeen) expect([app.title, Boolean(app.shareUrl)]).toEqual([app.title, app.canDelete]);
+    expect(pagesSeen.some((app) => !app.canDelete)).toBe(true);
   });
 
   it("names the conversation the viewer can read, so the card opens it", async () => {

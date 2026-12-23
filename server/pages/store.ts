@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { OwnEstateAudience } from "../../shared/estate-access.ts";
+import { readEstateAccess, type EstateAccess, type OwnEstateAudience } from "../../shared/estate-access.ts";
 import { PAGE_ID } from "../../shared/published-page.ts";
 import { writeFileAtomic } from "../atomic.ts";
 
@@ -23,6 +23,8 @@ export interface PublishedPageRecord {
   uncertain?: boolean;
   /** Set on a page this server serves itself: who could open it at the address it was published for. */
   audience?: OwnEstateAudience;
+  /** Who could open a Seira link when it was last published; absent, anyone with the link. */
+  access?: Exclude<EstateAccess, "link">;
 }
 
 const MAX_RECORDS = 5_000, MAX_CARDS = 50;
@@ -44,6 +46,10 @@ export class PublishedPagesStore {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; pages?: unknown };
       if (parsed.version !== 1 || !Array.isArray(parsed.pages)) return { records: [], whole: false };
       const records = parsed.pages.filter((page): page is PublishedPageRecord => typeof page?.pageId === "string" && PAGE_ID.test(page.pageId) && typeof page.url === "string" && typeof page.botId === "string");
+      for (const record of records) {
+        const access = readEstateAccess(record.access);
+        if (!access || access === "link") delete record.access;
+      }
       return { records, whole: records.length === parsed.pages.length };
     } catch (error) {
       return { records: [], whole: (error as NodeJS.ErrnoException).code === "ENOENT" };
@@ -70,13 +76,13 @@ export class PublishedPagesStore {
 
   /** Records a publish (a new page or an update) and the card that shows it. */
   published(input: { pageId: string; url: string; title: string; botId: string; source: string; card: { threadId: string; messageId: string } | null;
-    live?: boolean; signature?: string | null; uncertain?: boolean; audience?: OwnEstateAudience }, now = Date.now()): PublishedPageRecord {
+    live?: boolean; signature?: string | null; uncertain?: boolean; audience?: OwnEstateAudience; access?: EstateAccess }, now = Date.now()): PublishedPageRecord {
     const existing = this.get(input.pageId);
     const cards = [...(existing?.cards ?? []), ...(input.card ? [input.card] : [])].slice(-MAX_CARDS);
     const record: PublishedPageRecord = { pageId: input.pageId, url: input.url, title: input.title, botId: input.botId, source: input.source, cards,
       createdAt: existing?.createdAt ?? now, updatedAt: now,
       ...(input.live ? { live: true as const, ...(input.signature ? { signature: input.signature } : {}) } : {}), ...(input.uncertain ? { uncertain: true } : {}),
-      ...(input.audience ? { audience: input.audience } : {}) };
+      ...(input.audience ? { audience: input.audience } : {}), ...(!input.audience && input.access && input.access !== "link" ? { access: input.access } : {}) };
     this.records = [...this.records.filter((each) => each.pageId !== input.pageId), record].slice(-MAX_RECORDS);
     this.save();
     return record;

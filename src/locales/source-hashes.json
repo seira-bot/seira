@@ -41563,7 +41563,11 @@
       "estateTarget.useLink": "a7a1a04ba1926447e83c9c1326c5f3abf1d732be0e47ec593d2b3a804aaa33ba",
       "estateTarget.unread": "d5e91fc6a452ab988bf07fae538f071a896dc297db0d6396777b49efb0e14d2e",
       "estateTarget.failed": "84e317d3b1b51bd3137937864c4467e89b64c26c367ff146ec7ccb9462ed0929",
-      "activity.action.estates.target": "3695a5edc082e60d59212d9b83968667bb4db550eb8fe9d29b08be54aecd84b2"
+      "activity.action.estates.target": "3695a5edc082e60d59212d9b83968667bb4db550eb8fe9d29b08be54aecd84b2",
+      "publishedApps.access.invited": "092924f5978c4548a0680e38c5f845507594454dd5eaf906f6a768e0808d422e",
+      "publishedApps.access.team": "245c108762e2060a8b0e11979d754a116f7f9e5bdc7cde3c0fa2cc7593201253",
+      "publishedApps.card.share": "29887a5ff9846ccc23327565a07e17fa6dcaea6211f1898ae825f84ae38f4223",
+      "publishedApps.card.shareHint": "90bb2395e36014b929c5235a8cf0e1de289bb523a9c68f69dde102db6be4d711"
     },
     "zh": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",

@@ -197,7 +197,7 @@ export function createPagePublisher(deps: {
     const card: PublishedPageCard = { state: "live", title, pageId: result.pageId, url: result.url, ...(result.audience ? {} : { usage: result.usage }) };
     const messageId = input.post(`${cardText(card)}${result.audience ? `. ${AUDIENCE_WORDS[result.audience]} can open it.` : ""}`, card, bundle);
     store.published({ pageId: result.pageId, url: result.url, title, botId: remembered?.botId ?? input.botId, source: bundle.source,
-      card: messageId ? { threadId: input.threadId, messageId } : null, live, signature, audience: result.audience });
+      card: messageId ? { threadId: input.threadId, messageId } : null, live, signature, audience: result.audience, access: result.access });
     const updated = Boolean(target) && result.pageId === target;
     const lines = [
       updated ? `Updated “${title}” at the same link: ${result.url}` : `Published “${title}” at ${result.url}`,

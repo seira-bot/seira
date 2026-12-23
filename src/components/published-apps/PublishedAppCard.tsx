@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { ArrowUpRight, Check, Copy, Eye, MessageSquare, Settings2, Trash2 } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Eye, MessageSquare, Settings2, Trash2, UserPlus } from "lucide-react";
 
-import type { PublishedApp } from "../../../shared/published-apps";
+import { opensWithLogin, type PublishedApp } from "../../../shared/published-apps";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
@@ -10,7 +10,8 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { SiteThumb } from "./SiteThumb";
 
 const ACCESS: Record<PublishedApp["access"], LocaleKey | null> = {
-  public: "publishedApps.access.public", "netlify-team": "publishedApps.access.netlifyTeam", link: "publishedApps.access.link", tailnet: "publishedApps.access.tailnet", unknown: null,
+  public: "publishedApps.access.public", "netlify-team": "publishedApps.access.netlifyTeam", link: "publishedApps.access.link", tailnet: "publishedApps.access.tailnet",
+  invited: "publishedApps.access.invited", team: "publishedApps.access.team", unknown: null,
 };
 
 const SOURCE: Record<PublishedApp["source"], LocaleKey> = {
@@ -49,7 +50,7 @@ export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete }: {
     <li data-published-app={app.id} data-source={app.source} className="flex flex-col overflow-hidden rounded-2xl border border-hairline/40 bg-card">
       {online ? (
         <button type="button" onClick={onPreview} aria-label={t("publishedApps.card.previewOf", { name: app.title })} className="block w-full border-b border-hairline/30 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
-          <SiteThumb url={app.url} title={app.title} loginOnly={app.access === "netlify-team"} />
+          <SiteThumb url={app.url} title={app.title} loginOnly={opensWithLogin(app)} />
         </button>
       ) : (
         <div className="border-b border-hairline/30"><SiteThumb url="" title={app.title} loginOnly /></div>
@@ -67,6 +68,11 @@ export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete }: {
         <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
           {online && <button type="button" className="ui-button ui-button-md" onClick={onPreview}><Eye size={14} aria-hidden="true" />{t("publishedApps.card.preview")}</button>}
           {online && <button type="button" className="ui-button ui-button-md" onClick={() => onOpen(app.url)}><ArrowUpRight size={14} aria-hidden="true" />{t("chat.page.open")}</button>}
+          {online && app.shareUrl && (
+            <button type="button" data-app-share className="ui-button ui-button-md" onClick={() => onOpen(app.shareUrl!)} title={t("publishedApps.card.shareHint")}>
+              <UserPlus size={14} aria-hidden="true" />{t("publishedApps.card.share")}
+            </button>
+          )}
           <span className="ml-auto flex items-center">
             {online && (
               <button type="button" className={icon} onClick={copy} aria-label={t("chat.page.copyLink")} title={t(copied === "copied" ? "chat.page.copied" : "chat.page.copyLink")}>
