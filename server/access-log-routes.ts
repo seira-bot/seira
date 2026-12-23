@@ -176,9 +176,12 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/clone
 /api/clone/confirm
 /api/clone/reserve
+/api/clone/target/cancel
 /api/clone/target/commit
+/api/clone/target/install
+/api/clone/target/offer
 /api/clone/target/open
-/api/clone/target/release
+/api/clone/target/part
 /api/clone/target/revoke
 /api/clone/target/stage
 /api/clone/target/status

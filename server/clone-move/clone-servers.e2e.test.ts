@@ -1,9 +1,10 @@
 // A whole clone between two real servers with the fake engine. A small proxy stands between them: it can lose an answer
 // that the new server gave, or let nothing through.
 import { type ChildProcess, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
@@ -21,6 +22,8 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const ENV = { ...process.env, SEIRA_TEST_LINKED_LOOPBACK: "1" };
 const OWNER = "owner@example.test";
 const MINUTE = 60_000;
+/** The fixture keeps its sign-ins in the data folder, and no backup is made of such a server. */
+const HOMES = (home: string) => ({ HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData/Local"), XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), HERMES_HOME: join(home, ".hermes") });
 
 const undone: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const undo of undone.splice(0).reverse()) await undo(); });
@@ -30,6 +33,8 @@ async function machine() {
   const fixture: VerificationServer = await launchVerificationServer(ENV);
   const { url, dataDir, logPath } = fixture.info;
   let child: ChildProcess = fixture.child;
+  const home = mkdtempSync(join(tmpdir(), "seira-clone-home-"));
+  undone.push(async () => { rmSync(home, { recursive: true, force: true }); });
   undone.push(async () => { await waitForExit(child, { signal: "SIGKILL" }); await fixture.close(); });
   const request = async (method: string, path: string, body?: unknown, token?: string): Promise<Answer> => {
     const response = await fetch(`${url}${path}`, { method, headers: { "content-type": "application/json", origin: url, ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -41,7 +46,7 @@ async function machine() {
     record: () => JSON.parse(readFileSync(join(dataDir, CLONE_MOVE_FILE), "utf8")),
     stop: () => waitForExit(child, { signal: "SIGTERM" }),
     async start() {
-      const env = { ...verificationServerEnvironment(ENV, dataDir, Number(new URL(url).port)), [RESTARTS_ON_ASK_ENV]: "1" };
+      const env = { ...verificationServerEnvironment(ENV, dataDir, Number(new URL(url).port)), ...HOMES(home), [RESTARTS_ON_ASK_ENV]: "1" };
       const log = openSync(logPath, "a", 0o600);
       child = spawn(process.execPath, verificationServerArgs(env), { cwd: ROOT, env, stdio: ["ignore", log, log] });
       closeSync(log);
@@ -84,14 +89,15 @@ function signIns({ dataDir }: Machine) {
 }
 
 async function proxyTo(target: Machine) {
-  const state = { down: false, lose: "" as string, passed: [] as string[] };
+  const state = { down: false, lose: "" as string, block: "" as string, passed: [] as string[] };
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => void (async () => {
       if (state.down) return req.socket.destroy();
-      const step = req.url!.split("/").at(-1)!;
-      const answer = await fetch(`${target.url}${req.url}`, { method: req.method, headers: { "content-type": "application/json" }, body: Buffer.concat(chunks) });
+      const step = req.url!.split("?")[0]!.split("/").at(-1)!;
+      if (state.block === step) return req.socket.destroy();
+      const answer = await fetch(`${target.url}${req.url}`, { method: req.method, headers: { "content-type": req.headers["content-type"]!, ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) }, body: Buffer.concat(chunks) });
       const text = await answer.text();
       state.passed.push(step);
       if (state.lose === step) { state.lose = ""; return req.socket.destroy(); }
@@ -108,13 +114,26 @@ async function pair() {
   await source.stop();
   const tokens = signIns(source);
   await source.start();
+  // Started again, it knows that something starts it whenever it stops by itself.
+  await target.stop();
+  await target.start();
   return { source, target, tokens, proxy: await proxyTo(target) };
+}
+
+/** Waits until this server stops to start again, and starts it. */
+async function startsAgain(of: Machine): Promise<void> {
+  await expect.poll(() => of.child().exitCode, { timeout: hostTimeout(60_000) }).toBe(RESTART_EXIT_CODE);
+  await of.start();
 }
 
 it("clones, commits and undoes through lost answers, restarts and a new server that can't be reached", async () => {
   const { source, target, tokens, proxy } = await pair();
   const bot = (await source.request("GET", "/api/bots")).body.bots[0];
   const routine = (await source.request("POST", "/api/routines", { name: "On", prompt: "On.", botId: bot.id, enabled: true, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 60 * MINUTE } })).body.routine;
+  expect(await source.says("Remember the blue door")).toBe(202);
+  const notes = ["workspaces", bot.id, "notes.md"];
+  mkdirSync(join(source.dataDir, "workspaces", bot.id), { recursive: true });
+  writeFileSync(join(source.dataDir, ...notes), "The door is blue.");
   const ask = (step: string, body: unknown, token: string | undefined = tokens.fresh) => source.request("POST", `/api/clone/${step}`, body, token);
   const at = async () => (await source.request("GET", "/api/clone", undefined, tokens.old)).body.clone;
 
@@ -144,7 +163,13 @@ it("clones, commits and undoes through lost answers, restarts and a new server t
   proxy.state.lose = "commit";
   await expect.poll(async () => (await ask("confirm", { operation })).status, { timeout: hostTimeout(60_000), interval: 500 }).toBe(200);
   expect(source.record().source).toMatchObject({ state: "frozen", automations: [`routine:${routine.id}`] });
-  expect(await at()).toMatchObject({ state: "frozen", target: "committed" });
+  await startsAgain(target);
+  await expect.poll(async () => (await at()).target, { timeout: hostTimeout(60_000), interval: 250 }).toBe("committed");
+  expect(await at()).toMatchObject({ state: "frozen", copy: null, needs: [{ kind: "routines-on", count: 1 }] });
+  expect(readFileSync(join(target.dataDir, ...notes), "utf8")).toBe("The door is blue.");
+  expect(JSON.stringify((await target.request("GET", "/api/bots")).body)).toContain("Remember the blue door");
+  expect((await target.request("GET", "/api/routines")).body.routines.map((one: { id: string; enabled: boolean }) => [one.id, one.enabled]), "a restored routine started by itself").toEqual([[routine.id, false]]);
+  expect(target.record().self, "the old server's identity came along").not.toEqual(source.record().self);
   await source.stop();
   await source.start();
   expect(await ask("confirm", { operation })).toMatchObject({ status: 200, body: { clone: { state: "frozen", target: "committed", waitsFor: [] } } });
@@ -225,4 +250,39 @@ it("refuses a server in use, and a clone that ran out of time leaves nothing and
   await expect.poll(() => target.child().exitCode, { timeout: hostTimeout(60_000) }).toBe(RESTART_EXIT_CODE);
   await target.start();
   expect(target.record().target).toMatchObject({ operation: second, state: "expired", cleaned: true });
+}, hostTimeout(300_000));
+
+it("goes on with the copy by itself after a restart, and an undo before its end leaves the new server empty", async () => {
+  const { source, target, tokens, proxy } = await pair();
+  const ask = (step: string, body: unknown) => source.request("POST", `/api/clone/${step}`, body, tokens.fresh);
+  const at = async () => (await source.request("GET", "/api/clone", undefined, tokens.old)).body.clone;
+  expect(await source.says("Remember the blue door")).toBe(202);
+  await expect.poll(async () => (await ask("reserve", { address: proxy.address, code: await target.code() })).body.error, { timeout: hostTimeout(60_000), interval: 500 }).toBeUndefined();
+  const { operation } = await at();
+  proxy.state.block = "install";
+  await expect.poll(async () => (await ask("confirm", { operation })).status, { timeout: hostTimeout(60_000), interval: 500 }).toBe(200);
+  await expect.poll(async () => { const copy = (await at())?.copy; return copy?.step === "send" && copy.sent === copy.total; }, { timeout: hostTimeout(60_000), interval: 250 }).toBe(true);
+  expect([await source.says("No"), await target.says("No")]).toEqual([409, 409]);
+
+  await source.stop();
+  await target.stop();
+  await target.start();
+  proxy.state.passed.length = 0;
+  await source.start();
+  await expect.poll(() => proxy.state.passed.includes("part"), { timeout: hostTimeout(60_000) }).toBe(true);
+  proxy.state.block = "commit";
+  await startsAgain(target);
+  await expect.poll(async () => (await at()).copy?.step, { timeout: hostTimeout(60_000), interval: 250 }).toBe("start");
+  const firstBot = ({ dataDir }: Machine) => JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8"))[0].id;
+  expect(firstBot(target)).toBe(firstBot(source));
+  expect(await target.says("Not yet")).toBe(409);
+
+  expect((await ask("undo", { operation })).body.clone).toMatchObject({ state: "resumed", copy: null });
+  await startsAgain(target);
+  expect(target.record().target).toMatchObject({ operation, state: "expired", cleaned: true });
+  expect(firstBot(target)).not.toBe(firstBot(source));
+  expect(existsSync(join(target.dataDir, ".backups")), "the copy stayed").toBe(false);
+  expect(await source.says("Back")).toBe(202);
+  proxy.state.block = "";
+  await expect.poll(async () => (await ask("reserve", { address: proxy.address, code: await target.code() })).status, { timeout: hostTimeout(60_000), interval: 500 }).toBe(200);
 }, hostTimeout(300_000));

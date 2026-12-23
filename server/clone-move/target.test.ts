@@ -18,9 +18,10 @@ function installation(name: string) {
 }
 function sides(scopes = ["admin", "client"]) {
   const old = installation("old"), move = installation("new");
-  const state = { busy: false, occupied: false, problem: null as string | null, restarts: 0, spent: 0, rest: async () => {} };
+  const state = { busy: false, occupied: false, problem: null as string | null, restarts: 0, spent: 0, here: true, rest: async () => {} };
   const target = createCloneTarget({
-    move, problem: () => state.problem, inUse: () => state.occupied ? "a room" : null, whileIdle: (work) => work(), restart: () => { state.restarts += 1; },
+    move, version: "1.2.3", copy: { here: () => state.here, view: () => ({ step: state.here ? "done" : "none" }) }, needs: () => [],
+    problem: () => state.problem, inUse: () => state.occupied ? "a room" : null, whileIdle: (work) => work(), restart: () => { state.restarts += 1; },
     host: { busy: () => state.busy, rest: async () => { await state.rest(); return true; }, waitsFor: () => ["turns"], drain: { stop: async () => {}, idle: () => true } },
     spendCode: (code) => {
       if (code === "setup") return "setup";
@@ -75,7 +76,7 @@ it("ends a staged clone at its time, once, and starts again to clean up", async 
   const { operation, source } = old.source.reserve(identity);
   const staged = await target.stage(grant, operation, source);
   vi.advanceTimersByTime(STAGE_MS - 1);
-  expect(target.status(operation)).toEqual({ state: "staged", staged });
+  expect(target.status(operation)).toEqual({ state: "staged", staged, copy: { step: "done" } });
   vi.advanceTimersByTime(1);
   expect([target.status(operation), state.restarts]).toEqual([{ state: "expired" }, 1]);
   const late = old.source.freeze(operation, { staged, busy: () => false, automations: () => [] });
@@ -85,11 +86,19 @@ it("ends a staged clone at its time, once, and starts again to clean up", async 
 });
 
 it("doesn't end a clone that took over", async () => {
-  const { old, target, state } = sides();
+  const { old, target, state, move } = sides();
   const { identity, grant } = target.open("right", "x");
   const { operation, source } = old.source.reserve(identity);
   const staged = await target.stage(grant, operation, source);
-  target.commit(operation, old.source.freeze(operation, { staged, busy: () => false, automations: () => [] }));
+  const frozen = old.source.freeze(operation, { staged, busy: () => false, automations: () => [] });
+  expect(() => target.commit(operation, frozen), "it started without the data").toThrow("data isn't here yet");
+  move.target.copying(operation, { restore: crypto.randomUUID(), freeze: crypto.randomUUID() });
+  expect(() => target.commit(operation, frozen), "it took data from before the freeze").toThrow("data isn't here yet");
+  move.target.copying(operation, { restore: crypto.randomUUID(), freeze: frozen.freeze! });
+  state.here = false;
+  expect(() => target.commit(operation, frozen), "its restore didn't run").toThrow("data isn't here yet");
+  state.here = true;
+  target.commit(operation, frozen);
   expect(() => target.cancel(operation, old.source.undo(operation))).toThrow("doesn't belong");
   vi.advanceTimersByTime(STAGE_MS * 2);
   expect([target.status(operation).state, state.restarts]).toEqual(["committed", 0]);
@@ -133,4 +142,15 @@ it("answers a stranger's request without writing a record", async () => {
   expect(() => target.cancel(operation, {})).toThrow("doesn't know");
   await expect(target.revoke(operation, {})).rejects.toThrow("doesn't know");
   expect(move.target.current()).toBeNull();
+});
+
+it("can be used again after an undo that came before the data", async () => {
+  const { old, target, state, move } = sides();
+  const { identity, grant } = target.open("right", "x");
+  const { operation, source } = old.source.reserve(identity);
+  const staged = await target.stage(grant, operation, source);
+  old.source.freeze(operation, { staged, busy: () => false, automations: () => [] });
+  const proof = await target.revoke(operation, old.source.undo(operation));
+  expect(old.source.resume(operation, proof)).toEqual([]);
+  expect([target.status(operation), move.held(), state.restarts]).toEqual([{ state: "expired" }, true, 1]);
 });

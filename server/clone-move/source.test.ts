@@ -20,7 +20,8 @@ type Reply = Response | Error;
 function old(answers: Record<string, (body: any) => Reply>) {
   const move = installation("old"), asked: string[] = [];
   const source = createCloneSource({
-    move, problem: () => null, whileIdle: (work) => work(),
+    move, problem: () => null, whileIdle: (work) => work(), version: "1.2.3",
+    data: { exportData: () => new Promise(() => {}), removeExport: () => {} },
     host: { busy: () => false, rest: async () => true, waitsFor: () => [], automations: () => [], finish: async () => {} },
     fetch: (async (url: string, { body }: { body: string }) => {
       const step = url.split("/").at(-1)!;
@@ -45,7 +46,7 @@ it("says in its own words why it doesn't ask an address", async () => {
 
 it("passes on that the new server couldn't save, and keeps the clone", async () => {
   const target = installation("new");
-  const { source, move } = old({ open: () => says(200, { identity: target.identity(), grant: "g".repeat(43) }), stage: () => says(507, { error: "Disk /srv/x is full" }) });
+  const { source, move } = old({ open: () => says(200, { identity: target.identity(), grant: "g".repeat(43), version: "1.2.3" }), stage: () => says(507, { error: "Disk /srv/x is full" }) });
   const failed = source.reserve("https://new.example.com", "code");
   await expect(failed).rejects.toThrow("Look for a full disk there");
   expect(move.source.current()?.state).toBe("reserved");
@@ -55,7 +56,7 @@ it("cancels here first, and tells the new server again when it is asked again", 
   const target = installation("new");
   let up = false;
   const { source, move, asked } = old({
-    open: () => says(200, { identity: target.identity(), grant: "g".repeat(43) }),
+    open: () => says(200, { identity: target.identity(), grant: "g".repeat(43), version: "1.2.3" }),
     stage: ({ operation, source: from }) => says(200, { staged: target.target.stage({ operation, source: from, expiresAt: Date.now() + 60_000, busy: () => false }) }),
     status: ({ operation }) => says(200, { state: target.target.state(operation) }),
     cancel: ({ operation, cancel }) => {
@@ -77,7 +78,7 @@ it("frees the new server from a cancelled clone before it asks for another one",
   const target = installation("new");
   let up = false, stages = 0;
   const { source, move } = old({
-    open: () => says(200, { identity: target.identity(), grant: "g".repeat(43) }),
+    open: () => says(200, { identity: target.identity(), grant: "g".repeat(43), version: "1.2.3" }),
     stage: ({ operation, source: from }) => { stages += 1; return says(200, { staged: target.target.stage({ operation, source: from, expiresAt: Date.now() + 60_000, busy: () => false }) }); },
     status: ({ operation }) => says(200, { state: target.target.state(operation) }),
     cancel: ({ operation, cancel }) => {
@@ -99,7 +100,7 @@ it("tells the first new server again when the owner goes to another one", async 
   const first = installation("new"), second = installation("third");
   let at = first, lost = 1;
   const { source, move } = old({
-    open: () => says(200, { identity: at.identity(), grant: "g".repeat(43) }),
+    open: () => says(200, { identity: at.identity(), grant: "g".repeat(43), version: "1.2.3" }),
     stage: ({ operation, source: from }) => says(200, { staged: at.target.stage({ operation, source: from, expiresAt: Date.now() + 60_000, busy: () => false }) }),
     status: () => says(200, { state: "staged" }),
     cancel: ({ operation, cancel }) => {
@@ -119,7 +120,7 @@ it("tells the first new server again when the owner goes to another one", async 
 it("lets an owner without a settled passkey cancel, but not start a stopped server again", async () => {
   const target = installation("new");
   const { source, move } = old({
-    open: () => says(200, { identity: target.identity(), grant: "g".repeat(43) }),
+    open: () => says(200, { identity: target.identity(), grant: "g".repeat(43), version: "1.2.3" }),
     stage: ({ operation, source: from }) => says(200, { staged: target.target.stage({ operation, source: from, expiresAt: Date.now() + 60_000, busy: () => false }) }),
     status: ({ operation }) => says(200, { state: target.target.state(operation), staged: target.target.staged(operation) }),
     commit: () => new Error("lost"),
@@ -129,8 +130,14 @@ it("lets an owner without a settled passkey cancel, but not start a stopped serv
   await source.confirm(operation);
   await expect(source.undo(operation, "Sign in with your passkey.")).rejects.toThrow("Sign in with your passkey.");
   expect(move.source.state(operation)).toBe("frozen");
-  const other = old({ open: () => says(200, { identity: installation("third").identity(), grant: "g".repeat(43) }), stage: () => new Error("lost"), status: () => new Error("lost"), cancel: () => new Error("lost") });
+  const other = old({ open: () => says(200, { identity: installation("third").identity(), grant: "g".repeat(43), version: "1.2.3" }), stage: () => new Error("lost"), status: () => new Error("lost"), cancel: () => new Error("lost") });
   await expect(other.source.reserve("https://wrong.example.com", "code")).rejects.toThrow("didn't answer");
   const reserved = other.move.source.current()!.operation;
   expect((await other.source.undo(reserved, "Sign in with your passkey."))?.state).toBe("cancelled");
+});
+
+it("doesn't stop for a new server that can't read its data", async () => {
+  const { source, move, asked } = old({ open: () => says(200, { identity: installation("new").identity(), grant: "g".repeat(43), version: "1.2.2" }) });
+  await expect(source.reserve("https://new.example.com", "code")).rejects.toThrow("runs an older version of Seira");
+  expect([move.source.current(), asked]).toEqual([null, ["open"]]);
 });

@@ -23,6 +23,18 @@ export const cloneMessage = z.strictObject({
 });
 export type CloneMessage = z.infer<typeof cloneMessage>;
 
+/** What the source sends as its data. Only the target gets to see it: the token lets its holder send the file, and the
+ * password opens it. */
+export const copyOffer = z.strictObject({
+  bytes: z.number().int().positive(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  password: z.string().regex(/^[\w-]{43}$/u),
+  token: z.string().regex(/^[\w-]{43}$/u),
+});
+export type CopyOffer = z.infer<typeof copyOffer>;
+const signedOffer = z.strictObject({ freeze: operationId, offer: copyOffer, signature: z.string().regex(/^[\w-]{86}$/u) });
+export type SignedOffer = z.infer<typeof signedOffer>;
+
 export interface CloneParties {
   operation: string;
   source: InstallationIdentity;
@@ -74,6 +86,23 @@ export function verifiedMessage(kind: CloneMessageKind, parties: CloneParties, v
   try {
     const signed = verify(null, signedBytes(kind, parties, message.data.freeze), publicKey(parties[SIGNER[kind]].key), Buffer.from(message.data.signature, "base64url"));
     return signed ? message.data : null;
+  } catch {
+    return null;
+  }
+}
+
+const offerBytes = ({ operation, source, target }: CloneParties, freeze: string, { bytes, sha256, password, token }: CopyOffer): Buffer =>
+  Buffer.from(JSON.stringify(["seira clone copy v1", operation, source.installation, source.key, target.installation, target.key, freeze, bytes, sha256, password, token]));
+
+export const signOffer = (parties: CloneParties, freeze: string, offer: CopyOffer, secret: string): SignedOffer =>
+  ({ freeze, offer, signature: sign(null, offerBytes(parties, freeze, offer), privateKey(secret)).toString("base64url") });
+
+/** The offer, when this operation's source signed it; null for any other. */
+export function verifiedOffer(parties: CloneParties, value: unknown): SignedOffer | null {
+  const read = signedOffer.safeParse(value);
+  if (!read.success) return null;
+  try {
+    return verify(null, offerBytes(parties, read.data.freeze, read.data.offer), publicKey(parties.source.key), Buffer.from(read.data.signature, "base64url")) ? read.data : null;
   } catch {
     return null;
   }

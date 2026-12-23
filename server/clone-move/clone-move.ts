@@ -1,5 +1,6 @@
 // One clone of this installation to another server, seen from either side. At most one of the two copies may run work:
-// - a target runs work only while its durable record says `committed`, which needs the source's signed freeze;
+// - a target runs work only while its durable record says `committed`, which needs the source's signed freeze and the data
+//   that the source sent after it;
 // - a source that froze runs work again only after the target's signed proof that it stopped for good.
 // A lost reply, a timeout or an unreadable record never counts as either. Every check and its write happen in one
 // synchronous step, which is the lock: one server process owns a data folder, and it creates this once.
@@ -12,7 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import { dataFormatHeld, holdDataFormat } from "../data-format.ts";
 import { serverVersion } from "../environment.ts";
 import { PublicError } from "../public-error.ts";
-import { type CloneMessage, type CloneMessageKind, type CloneParties, type InstallationIdentity, installationIdentity, newIdentityKey, operationId, signMessage, usableKey, verifiedMessage } from "./messages.ts";
+import { type CloneMessage, type CloneMessageKind, type CloneParties, type CopyOffer, type InstallationIdentity, installationIdentity, newIdentityKey, operationId, signMessage, type SignedOffer, signOffer, usableKey, verifiedMessage, verifiedOffer } from "./messages.ts";
 import { CLONE_MOVE_FILE, type CloneRecord, readCloneRecord, type SourceRecord, type TargetRecord, writeCloneRecord } from "./record.ts";
 
 export const STAGE_MAX_MS = 24 * 60 * 60_000;
@@ -30,6 +31,7 @@ const TEXT = {
   unproven: "The other server's answer doesn't belong to this move.",
   itself: "A server can't be cloned to itself.",
   movedOn: "This server was cloned on to another server. Undo that move first.",
+  uncopied: "The old server's data isn't here yet.",
   expired: "This move took too long and has ended.",
   uncleaned: "An earlier clone to this server has ended, and what it copied isn't removed yet. Restart this server, then try again.",
 } as const;
@@ -236,10 +238,23 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         if (source.state !== "frozen") throw refuse("over");
         return signed("frozen", partiesOf(source), source.freeze);
       },
+      /** The confirmation of a freeze again. The target may start on it, so it goes out only once the data is there. */
+      confirmation(operation: string): CloneMessage {
+        const source = sourceOf(operation);
+        if (source.state !== "frozen") throw refuse("over");
+        return signed("frozen", partiesOf(source), source.freeze);
+      },
+      /** What this stopped server sends as its data, for the target alone. */
+      offer(operation: string, offer: CopyOffer): SignedOffer {
+        const source = sourceOf(operation);
+        if (source.state !== "frozen") throw refuse("over");
+        return signOffer(partiesOf(source), source.freeze, offer, kept().self.secret);
+      },
       /** The signed request that the target stops for good. This server stays frozen. */
       undo(operation: string): CloneMessage {
         const source = sourceOf(operation);
         if (source.state !== "frozen") throw refuse("over");
+        if (!source.undoing) setSource({ ...source, undoing: true });
         return signed("undo", partiesOf(source), source.freeze);
       },
       /** Takes the target's proof and answers the automations that were on at the freeze. This server runs nothing until
@@ -248,7 +263,7 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         const source = sourceOf(operation);
         if (source.state !== "frozen" && source.state !== "resuming") throw refuse("over");
         if (verifiedMessage("stopped", partiesOf(source), proof)?.freeze !== source.freeze) throw refuse("unproven");
-        if (source.state === "frozen") setSource({ ...source, state: "resuming" });
+        if (source.state === "frozen") setSource({ ...placeOf(source), state: "resuming", freeze: source.freeze, automations: source.automations });
         return source.automations;
       },
       resumed(operation: string): void {
@@ -281,8 +296,23 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         if (target.state !== "staged") throw refuse("over");
         return signed("staged", partiesOf(target), null);
       },
-      /** Lets this server work, once, on the source's signed freeze. */
-      commit(operation: string, confirmation: unknown): void {
+      /** The source's signed word for the data that it sends. */
+      offered(operation: string, offer: unknown): SignedOffer {
+        const target = targetOf(operation);
+        const read = verifiedOffer(partiesOf(target), offer);
+        if (!read) throw refuse("unproven");
+        if (target.state !== "staged") throw refuse(target.state === "expired" ? "expired" : "over");
+        return read;
+      },
+      /** Notes which restore puts the source's data here, before that restore may run. */
+      copying(operation: string, copy: { restore: string; freeze: string }): void {
+        const target = targetOf(operation);
+        if (target.state !== "staged") throw refuse(target.state === "expired" ? "expired" : "over");
+        setTarget({ ...target, copy });
+      },
+      /** Lets this server work, once, on the source's signed freeze. `restored` tells whether a restore's data is what
+       * this server runs on: without the data from after that freeze it would start as another, empty server. */
+      commit(operation: string, confirmation: unknown, restored: (restore: string) => boolean): void {
         const target = targetOf(operation);
         const freeze = verifiedMessage("frozen", partiesOf(target), confirmation)?.freeze;
         if (!freeze) throw refuse("unproven");
@@ -292,6 +322,7 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
           setTarget({ ...partiesOf(target), state: "expired" });
           throw refuse("expired");
         }
+        if (target.copy?.freeze !== freeze || !restored(target.copy.restore)) throw refuse("uncopied");
         setTarget({ ...partiesOf(target), state: "committed", freeze });
       },
       /** Ends a staged clone, due or given up. True only when it ended this way: that alone allows deleting what the
@@ -315,15 +346,20 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
           if (!asked) throw refuse("unproven");
           return signed("stopped", past, asked.freeze);
         }
-        const target = targetOf(operation);
+        let target = targetOf(operation);
         const freeze = verifiedMessage("undo", partiesOf(target), request)?.freeze;
         if (!freeze || ("freeze" in target && target.freeze !== freeze)) throw refuse("unproven");
+        if (target.state === "staged") {
+          // It never ran, so nothing here is worth keeping: as an ended clone it is cleaned up and can be used again.
+          this.expire(operation);
+          target = targetOf(operation);
+        }
         if (target.state === "expired") {
           await drain(host);
           if (targetOf(operation).state !== "expired") throw refuse("over");
           return signed("stopped", partiesOf(target), freeze);
         }
-        if (target.state === "staged" || target.state === "committed") {
+        if (target.state === "committed") {
           if (!sourceRuns()) throw refuse("movedOn");
           setTarget({ ...partiesOf(target), state: "revoking", freeze });
         }

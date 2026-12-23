@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MoveAutomations } from "../move-freeze.ts";
 import { enabledAutomations, restoreAutomations } from "./automations.ts";
+import { commitWithData } from "../testing/clone-copy.ts";
 import { type CloneDrain, createCloneMove } from "./clone-move.ts";
 import { createFinisher } from "./finish.ts";
 import { createServerWork, type WorkKind } from "./work.ts";
@@ -151,7 +152,7 @@ describe("what a restart cut off", () => {
     const [one, two] = [source(), target()];
     const { operation } = one.source.reserve(two.identity());
     const staged = two.target.stage({ operation, source: one.identity(), expiresAt: Date.now() + 60_000, busy: () => false });
-    two.target.commit(operation, one.source.freeze(operation, { staged, busy: () => false, automations: () => ["routine:a"] }));
+    commitWithData(two, operation, one.source.freeze(operation, { staged, busy: () => false, automations: () => ["routine:a"] }));
     return { operation, one, two, source, target };
   }
 

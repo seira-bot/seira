@@ -75,9 +75,11 @@ function byteRange(header: string | undefined, size: number): { start: number; e
   return start >= size || !Number.isSafeInteger(start) ? "unsatisfiable" : { start, end };
 }
 
+/** What goes on while a backup is made: signing out, and giving a clone up, whose export takes long. */
 export function isWorkspaceBackupSessionControl(method: string, path: string): boolean {
   return (method === "GET" && path === "/api/auth/sessions") ||
     (method === "POST" && path === "/api/auth/logout") ||
+    (method === "GET" && path === "/api/clone") || (method === "POST" && path === "/api/clone/undo") ||
     (method === "DELETE" && /^\/api\/auth\/sessions\/[\w-]+$/.test(path));
 }
 

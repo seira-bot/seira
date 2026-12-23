@@ -1,4 +1,5 @@
 import type { CloneMove } from "../clone-move/clone-move.ts";
+import { createIncomingCopy } from "../clone-move/incoming.ts";
 import { inUse, type InUseDeps } from "../clone-move/in-use.ts";
 import { createCloneSource } from "../clone-move/source.ts";
 import { createCloneTarget } from "../clone-move/target.ts";
@@ -8,6 +9,7 @@ import { LIFECYCLE_HOLD_TEXT, type ServerLifecycle } from "../server-lifecycle.t
 import { dockerRunnerSetup, type HostRunner, serviceRunnerSetup } from "../server-update.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import type { InstallKind } from "../update-check.ts";
+import { assertLocalAuthOutsideSnapshot, createWorkspaceBackup, removeWorkspaceBackupJob, type WorkspaceRestoreResult } from "../workspace-backup.ts";
 import type { CloneHost } from "./clone-host.ts";
 
 export interface CloneWiringDeps extends InUseDeps {
@@ -21,6 +23,10 @@ export interface CloneWiringDeps extends InUseDeps {
   updates(): UpdatesFrom;
   lifecycle: Pick<ServerLifecycle, "hold" | "holdApartFromMove" | "exclusive">;
   sessions: Pick<SessionRegistry, "spendCode">;
+  /** The last restore, as this server read it at its start. */
+  restored: WorkspaceRestoreResult;
+  /** Runs `work` while nothing else uses the workspace; with `keepLocked`, nothing does until the next start. */
+  exclusive<T>(work: () => Promise<T>, keepLocked?: boolean): Promise<T>;
   /** Null where nothing starts this server again after it stops. */
   restart: (() => void) | null;
   platform?: NodeJS.Platform;
@@ -59,6 +65,8 @@ export function cloneProblem({ platform = process.platform, updates, version, da
   if (moved()) return "This server's bots moved to another place, so it can't take part in a clone.";
   const said = updateProblem(updates(), version);
   if (said) return said;
+  // The copy of the data would refuse this too, but only once the old server has stopped.
+  try { assertLocalAuthOutsideSnapshot(dataDir); } catch (error) { return (error as Error).message; }
   const [unknown] = unknownEngineRuns(dataDir);
   if (unknown) return `This server can't tell whether programs from an earlier run have ended. Restart its computer, delete the folder ${ENGINE_RUNS_DIR}/${unknown} in the server's data folder, then try again.`;
   return null;
@@ -66,8 +74,8 @@ export function cloneProblem({ platform = process.platform, updates, version, da
 
 /** Both sides of a clone for this server, or null where it can't have one. */
 export function cloneSides(deps: CloneWiringDeps) {
-  if (!deps.selfHosted) return { source: null, target: null };
-  const { move, host, lifecycle, sessions } = deps;
+  if (!deps.selfHosted) return { source: null, target: null, copy: null };
+  const { move, host, lifecycle, sessions, version, dataDir, restored, exclusive } = deps;
   const problem = () => cloneProblem(deps);
   const whileIdle = <T>(work: () => Promise<T>): Promise<T> => lifecycle.exclusive(async () => {
     // A server that an ended clone still holds counts as moving, and is free for the next one.
@@ -75,12 +83,20 @@ export function cloneSides(deps: CloneWiringDeps) {
     if (hold) throw new PublicError(LIFECYCLE_HOLD_TEXT[hold], 409);
     return work();
   });
-  const source = createCloneSource({ move, host, problem, whileIdle });
+  const restart = deps.restart ?? (() => console.warn("clone move: restart this server by hand, so that it puts a clone's data in place or removes it."));
+  const source = createCloneSource({
+    move, host, version, problem, whileIdle,
+    data: {
+      exportData: (password) => exclusive(() => createWorkspaceBackup(dataDir, { password, clientState: {}, appVersion: version })),
+      removeExport: (id) => removeWorkspaceBackupJob(dataDir, id),
+    },
+  });
+  const copy = createIncomingCopy({ dataDir, version, move, restart, restored: () => restored.restored ? restored.id ?? null : null, exclusive: (work) => exclusive(work, true) });
   const target = createCloneTarget({
-    move, host, problem, whileIdle, inUse: () => inUse(deps),
+    move, host, version, copy, problem, whileIdle, restart, inUse: () => inUse(deps),
     spendCode: (code, from) => sessions.spendCode({ code, source: from }),
-    restart: deps.restart ?? (() => console.warn("clone move: a clone to this server has ended. Restart the server to remove what it brought.")),
+    needs: () => restored.restored ? restored.needsAction ?? [] : [],
   });
   target.watch();
-  return { source, target };
+  return { source, target, copy };
 }

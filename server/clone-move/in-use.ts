@@ -38,6 +38,8 @@ const FIRST_MEMORY = /^workspaces\/[^/]+\/MEMORY\.md$/u;
 const FIRST_BOT_FIELDS = new Set<string>([
   "id", "threadId", "name", "soulHash", "notifications", "color", "unread", "modelSelection", "resumeCursors", "createdAt", "tasks", "chiefOfStaff", "hidden", "defaultBot",
   "sidebarHidden", "welcomed", "visibility", "autoApprove", "approvalMode", "lastMessageAt", "mascotFaceColor", "mascotAccessories", "mascotExpression", "mascotBody", "mascotPersonality",
+  // What it does at the moment, which a restart writes even for a bot that never did anything.
+  "activity", "busy",
 ]);
 const nothing = (value: unknown): boolean => value === undefined || value === null || value === "" || value === false || (typeof value === "object" && Object.keys(value).length === 0);
 const isFirstBot = (bot: BotRecord) => Boolean(bot.defaultBot) && Object.entries(bot).every(([field, value]) => FIRST_BOT_FIELDS.has(field) || nothing(value));

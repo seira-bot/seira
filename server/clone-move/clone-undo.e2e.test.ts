@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { launchVerificationServer, verificationServerArgs, verificationServerEnvironment, type VerificationServer } from "../../scripts/control-seira.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
+import { commitWithData } from "../testing/clone-copy.ts";
 import { type CloneDrain, createCloneMove } from "./clone-move.ts";
 import { type CloneMessage, verifiedMessage } from "./messages.ts";
 import { CLONE_MOVE_FILE } from "./record.ts";
@@ -37,7 +38,7 @@ function committed() {
   const source = elsewhere(), target = here();
   const { operation } = source.source.reserve(target.identity());
   const staged = target.target.stage({ operation, source: source.identity(), expiresAt: Date.now() + 3_600_000, busy: () => false });
-  target.target.commit(operation, source.source.freeze(operation, { staged, busy: () => false, automations: () => [] }));
+  commitWithData(target, operation, source.source.freeze(operation, { staged, busy: () => false, automations: () => [] }));
   return { operation, request: source.source.undo(operation), parties: { operation, source: source.identity(), target: target.identity() } };
 }
 
@@ -192,7 +193,7 @@ it("finishes a resume that a restart cut off: only the automations that were on 
   const { operation } = source.source.reserve(target.identity());
   const staged = target.target.stage({ operation, source: source.identity(), expiresAt: Date.now() + 3_600_000, busy: () => false });
   // "Lost" and "Stray" stand for a restore that stopped half way: one is not on again yet, one should not be on.
-  target.target.commit(operation, source.source.freeze(operation, { staged, busy: () => false, automations: () => [`routine:${on.id}`, `routine:${lost.id}`] }));
+  commitWithData(target, operation, source.source.freeze(operation, { staged, busy: () => false, automations: () => [`routine:${on.id}`, `routine:${lost.id}`] }));
   source.source.resume(operation, await target.target.revoke(operation, source.source.undo(operation), calm));
   expect(recordOf().source.state).toBe("resuming");
 

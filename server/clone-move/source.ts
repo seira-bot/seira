@@ -1,12 +1,17 @@
 // The old server's side: what its owner asks for, and the calls to the new server that each step needs. The record alone
-// says what holds. A call that got no answer changes nothing here, and every step can be asked for again.
+// says what holds. A call that got no answer changes nothing here, and every step can be asked for again. Once this server
+// has stopped, outgoing.ts copies the data and lets the new one start.
 import { z } from "zod";
 
 import { PublicError } from "../public-error.ts";
 import { MoveInAddressError, type MoveInAddressRule, moveInFetch, moveInSourceOrigin } from "../workspace-backup-move-in-address.ts";
 import type { CloneMove } from "./clone-move.ts";
 import { cloneMessage, installationIdentity, verifiedMessage } from "./messages.ts";
+import { type Answer, createOutgoingCopy, type OutgoingCopyDeps, type OutgoingView } from "./outgoing.ts";
 import type { SourceRecord } from "./record.ts";
+import type { WorkspaceNeedsAction } from "../../shared/workspace-backup.ts";
+import { NEEDS_ACTION_KINDS } from "../../shared/workspace-backup.ts";
+import { isNewerVersion } from "../update-check.ts";
 
 export const CLONE_TARGET_PATH = "/api/clone/target/";
 const ASK_MS = 20_000;
@@ -23,6 +28,8 @@ const TEXT = {
   notAsked: "This server knows no such clone.",
   gone: "The new server doesn't wait for this clone any more. Cancel it and start again.",
   odd: "The new server gave an answer that this server can't use. Update both servers, then try again.",
+  older: "The new server runs an older version of Seira than this one. Update it first, then try again.",
+  undoing: "You undid this clone already. Undo it again to finish that.",
   letGo: "The new server still waited for the clone that you cancelled. It ends that now. Make a new pairing code there in a moment, then try again.",
   notSaved: "The new server couldn't save how far the clone is. Look for a full disk there, then try again.",
 } as const;
@@ -37,7 +44,6 @@ const ADDRESS_TEXT: Readonly<Record<MoveInAddressRule, string>> = {
   redirect: "The new server sends its visitors to another address. Enter that address.",
 };
 
-type Answer = { got: "answer"; body: unknown } | { got: "refusal"; said: string } | { got: "nothing"; said?: string };
 export interface CloneSourceView {
   operation: string;
   state: SourceRecord["state"];
@@ -48,17 +54,25 @@ export interface CloneSourceView {
   problem?: string;
   /** What this server must finish before it can stop. */
   waitsFor: string[];
+  /** How far the copy of the data is, while this server stands still for it. */
+  copy: OutgoingView | null;
+  /** What a person must see to on the new server, as counts, once the data is there. */
+  needs: WorkspaceNeedsAction[];
 }
 
 export interface CloneSourceDeps {
   move: Pick<CloneMove, "source" | "refusal">;
   host: { busy(): boolean; rest(): Promise<boolean>; waitsFor(): string[]; automations(): string[]; finish(): Promise<void> };
+  /** This server's version. */
+  version: string;
+  data: Pick<OutgoingCopyDeps, "exportData" | "removeExport">;
   /** Why this server can't take part, in a sentence, or null. */
   problem(): string | null;
   /** Runs `work` while no update and no restart is under way. */
   whileIdle<T>(work: () => Promise<T>): Promise<T>;
   fetch?: typeof fetch;
   askMs?: number;
+  pause?: OutgoingCopyDeps["pause"];
 }
 
 async function textOf(response: Response): Promise<string> {
@@ -75,7 +89,7 @@ async function textOf(response: Response): Promise<string> {
 const errorBody = z.object({ error: z.string().min(1) });
 const plain = (text: string) => text.replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, MAX_SAID);
 
-export function createCloneSource({ move, host, problem, whileIdle, fetch: ask = moveInFetch(), askMs = ASK_MS }: CloneSourceDeps) {
+export function createCloneSource({ move, host, version, data, problem, whileIdle, fetch: ask = moveInFetch(), askMs = ASK_MS, pause }: CloneSourceDeps) {
   let last: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
     const next = last.then(work, work);
@@ -83,21 +97,25 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     return next;
   };
 
-  async function call(address: string, step: string, body: unknown, ms = askMs): Promise<Answer> {
+  const call: OutgoingCopyDeps["call"] = async (address, step, body, { ms = askMs, signal, part } = {}) => {
     try {
+      const late = AbortSignal.timeout(ms);
       const response = await ask(`${address}${CLONE_TARGET_PATH}${step}`, {
-        method: "POST", headers: { "content-type": "application/json", "accept-encoding": "identity" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms),
+        method: "POST", signal: signal ? AbortSignal.any([signal, late]) : late,
+        headers: { "accept-encoding": "identity", ...(part ? { "content-type": "application/octet-stream", authorization: `Bearer ${part.token}` } : { "content-type": "application/json" }) },
+        body: part ? new Uint8Array(part.bytes) : JSON.stringify(body),
       });
       if (response.status === 507) return { got: "nothing", said: TEXT.notSaved };
       const read: unknown = JSON.parse(await textOf(response));
       if (response.status === 200) return { got: "answer", body: read };
       const said = errorBody.safeParse(read);
       // A proxy in front of a server that is down answers for it.
-      return response.status < 500 && said.success ? { got: "refusal", said: plain(said.data.error) } : { got: "nothing" };
+      return response.status < 500 && said.success ? { got: "refusal", said: plain(said.data.error), status: response.status } : { got: "nothing" };
     } catch (error) {
       return error instanceof MoveInAddressError && error.rule !== "not-found" ? { got: "nothing", said: ADDRESS_TEXT[error.rule] } : { got: "nothing" };
     }
-  }
+  };
+  const outgoing = createOutgoingCopy({ move, call, ...data, ...(pause ? { pause } : {}) });
   const why = (answer: Answer) => answer.got === "nothing" ? answer.said ?? TEXT.unreachable : answer.got === "refusal" ? `The new server refused: ${answer.said}` : undefined;
   /** The answer in its one right shape; every other one is a sentence for the person. */
   function wanted<T>(answer: Answer, shape: z.ZodType<T>): T {
@@ -106,7 +124,8 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     if (!read.success) throw new PublicError(TEXT.odd, 502);
     return read.data;
   }
-  const targetStatus = z.object({ state: z.string().max(20), staged: cloneMessage.optional() });
+  const needs = z.array(z.object({ kind: z.enum(NEEDS_ACTION_KINDS), count: z.number().int().positive() })).max(NEEDS_ACTION_KINDS.length);
+  const targetStatus = z.object({ state: z.string().max(20), staged: cloneMessage.optional(), needs: needs.optional() });
   const known = (operation: string) => {
     const source = move.source.current();
     if (source?.operation !== operation) throw new PublicError(TEXT.notAsked, 404);
@@ -119,14 +138,16 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     if (!source) return null;
     const open = source.state === "reserved" || source.state === "frozen";
     const answer = !open || !source.address ? null : await call(source.address, "status", { operation: source.operation });
-    const target = answer && (answer.got === "answer" ? targetStatus.safeParse(answer.body).data?.state ?? "unreachable" : answer.got === "refusal" ? "unknown" : "unreachable");
-    const wrong = said && why(said);
+    const read = answer?.got === "answer" ? targetStatus.safeParse(answer.body).data : undefined;
+    const target = answer && (answer.got === "answer" ? read?.state ?? "unreachable" : answer.got === "refusal" ? "unknown" : "unreachable");
     // Read again: the call above took its time.
-    const now = move.source.current() ?? source;
+    const now = move.source.current() ?? source, sending = outgoing.view();
+    const wrong = (said && why(said)) ?? (now.state === "frozen" ? sending.problem : null);
     return {
       operation: now.operation, state: now.state, address: now.address ?? null, target,
       ...(wrong ? { problem: wrong } : {}),
       waitsFor: now.state === "reserved" ? host.waitsFor() : [],
+      copy: now.state === "frozen" && target !== "committed" ? sending.copy : null, needs: read?.needs ?? [],
     };
   }
 
@@ -149,7 +170,9 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     const before = move.source.current();
     if (before && !["reserved", "cancelled", "resumed"].includes(before.state)) throw new PublicError("This server is being cloned already. Undo that first.", 409);
     if (move.refusal()) throw new PublicError(move.refusal()!, 409);
-    const { identity, grant: value } = wanted(await call(address, "open", { code }), z.object({ identity: installationIdentity, grant: z.string().min(20).max(200) }));
+    const { identity, grant: value, version: theirs } = wanted(await call(address, "open", { code }), z.object({ identity: installationIdentity, grant: z.string().min(20).max(200), version: z.string().max(100) }));
+    // It would refuse the data, and only after this server had stopped for it.
+    if (isNewerVersion(version, theirs)) throw new PublicError(TEXT.older, 409);
     if (before?.state === "cancelled") {
       if (before.target.installation === identity.installation && before.target.key === identity.key) await letGo(address, before.operation);
       // Another new server: the first one hears it once more, and otherwise ends it by itself in half a day.
@@ -159,7 +182,7 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     const same = before?.state === "reserved" && before.address === address && before.target.installation === identity.installation && before.target.key === identity.key;
     const operation = same ? before.operation : move.source.reserve(identity, address).operation;
     const { source, target } = move.source.current()!;
-    const answer = await call(address, "stage", { grant: value, operation, source }, Math.max(askMs, STAGE_ASK_MS));
+    const answer = await call(address, "stage", { grant: value, operation, source }, { ms: Math.max(askMs, STAGE_ASK_MS) });
     // It said no, so it holds nothing for this clone.
     if (answer.got === "refusal" && !same) move.source.cancel(operation);
     const { staged } = wanted(answer, z.object({ staged: cloneMessage }));
@@ -169,22 +192,28 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
 
   const confirm = (operation: string) => inTurn(async () => {
     const source = known(operation);
-    let frozen = source.state === "frozen" ? move.source.freeze(operation, { staged: null, busy: () => false, automations: () => [] }) : null;
-    if (!frozen) {
+    if (source.state === "frozen" && source.undoing) throw new PublicError(TEXT.undoing, 409);
+    if (source.state !== "frozen") {
       if (source.state !== "reserved") throw new PublicError("That step of the move is no longer possible.", 409);
       const said = problem();
       if (said) throw new PublicError(said, 409);
       const { state, staged } = wanted(await call(source.address, "status", { operation }), targetStatus);
       if (state !== "staged" || !staged) throw new PublicError(TEXT.gone, 409);
-      frozen = await whileIdle(async () => {
+      await whileIdle(async () => {
         await host.rest();
         if (host.busy()) throw new PublicError(`This server is still at work (${host.waitsFor().join(", ")}). Try again when that is done.`, 409);
-        return move.source.freeze(operation, { staged, busy: host.busy, automations: host.automations });
+        move.source.freeze(operation, { staged, busy: host.busy, automations: host.automations });
       });
     }
-    const answer = await call(source.address, "commit", { operation, confirmation: frozen });
-    return (await view(answer))!;
+    outgoing.start(operation, source.address);
+    return (await view())!;
   });
+  /** Goes on with a copy that a restart cut off. The owner confirmed it, and until its end neither server works. */
+  const goOn = () => {
+    let source: ReturnType<typeof move.source.current>;
+    try { source = move.source.current(); } catch { return; }
+    if (source?.state === "frozen" && !source.undoing && source.address) outgoing.start(source.operation, source.address);
+  };
 
   /** `refusal`: why this person may not start this server again. Cancelling a clone that never stopped it needs no more. */
   const undo = (operation: string, refusal: string | null = null) => inTurn(async () => {
@@ -196,9 +225,11 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
       return (await view(answer.got === "nothing" ? answer : undefined))!;
     }
     if (source.state === "frozen") {
-      const answer = await call(source.address, "revoke", { operation, request: move.source.undo(operation) }, Math.max(askMs, REVOKE_MS));
+      const request = move.source.undo(operation);
+      outgoing.stop();
+      const answer = await call(source.address, "revoke", { operation, request }, { ms: Math.max(askMs, REVOKE_MS) });
       const proof = answer.got === "answer" ? z.object({ stopped: cloneMessage }).safeParse(answer.body).data?.stopped : undefined;
-      if (!proof) return (await view(answer.got === "answer" ? { got: "refusal", said: TEXT.odd } : answer))!;
+      if (!proof) return (await view(answer.got === "answer" ? { got: "nothing", said: TEXT.odd } : answer))!;
       move.source.resume(operation, proof);
     }
     if (move.source.state(operation) === "resuming") {
@@ -208,7 +239,7 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     return (await view())!;
   });
 
-  return { view: () => view(), reserve, confirm, undo };
+  return { view: () => view(), reserve, confirm, undo, goOn };
 }
 
 export type CloneSource = ReturnType<typeof createCloneSource>;

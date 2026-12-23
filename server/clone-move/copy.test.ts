@@ -1,0 +1,136 @@
+// The copy between two sides in one process, without a real export: what gets lost on the way, and who may send.
+import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { PublicError } from "../public-error.ts";
+import { createCloneMove } from "./clone-move.ts";
+import { createIncomingCopy, type IncomingCopyDeps } from "./incoming.ts";
+import { newIdentityKey, signOffer } from "./messages.ts";
+import { type Answer, createOutgoingCopy } from "./outgoing.ts";
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+function installation(name: string) {
+  const dataDir = mkdtempSync(join(tmpdir(), "clone-copy-"));
+  dirs.push(dataDir);
+  writeFileSync(join(dataDir, "environment-id"), name);
+  return { dataDir, move: createCloneMove({ dataDir, installation: name }) };
+}
+const SIZE = 9 * 1024 ** 2;
+
+function pair() {
+  const old = installation("old"), fresh = installation("new");
+  const { operation } = old.move.source.reserve(fresh.move.identity());
+  const staged = fresh.move.target.stage({ operation, source: old.move.identity(), expiresAt: Date.now() + 60_000, busy: () => false });
+  old.move.source.freeze(operation, { staged, busy: () => false, automations: () => [] });
+  const deps: IncomingCopyDeps = { dataDir: fresh.dataDir, version: "1.0.0", move: fresh.move, restored: () => null, exclusive: (work) => work(), restart: () => {}, freeBytes: () => 1e12, log: () => {} };
+  const state = { incoming: createIncomingCopy(deps), parts: 0, exports: 0, removed: [] as string[], asked: [] as string[], installs: 0, onCall: (_step: string): Answer | null => null };
+  const file = join(old.dataDir, "export"), bytes = randomBytes(SIZE);
+  writeFileSync(file, bytes);
+  const answered = async (work: () => unknown): Promise<Answer> => {
+    try { return { got: "answer", body: await work() }; } catch (error) {
+      return error instanceof PublicError ? { got: "refusal", said: error.message, status: error.status } : { got: "nothing" };
+    }
+  };
+  const outgoing = createOutgoingCopy({
+    move: old.move, log: () => {}, pause: () => new Promise((done) => { setImmediate(done); }),
+    exportData: async () => { state.exports += 1; return { id: `export-${state.exports}`, path: file, sha256: createHash("sha256").update(bytes).digest("hex") }; },
+    removeExport: (id) => { state.removed.push(id); },
+    call: async (_address, step, body, options) => {
+      const name = step.split("?")[0]!, sent = body as { offer: unknown; confirmation: unknown };
+      state.asked.push(name);
+      const early = state.onCall(name);
+      if (early) return early;
+      return answered(() => {
+        switch (name) {
+          case "status": { const at = fresh.move.target.state(operation); return { state: at, ...(at === "staged" ? { copy: state.incoming.view(operation) } : {}) }; }
+          case "offer": return state.incoming.offer(operation, sent.offer);
+          case "part": state.parts += 1; return state.incoming.part(operation, options!.part!.token, Number(new URLSearchParams(step.split("?")[1]).get("offset")), Readable.from([options!.part!.bytes]));
+          case "install": state.installs += 1; return { step: "checking" };
+          default: return fresh.move.target.commit(operation, sent.confirmation, () => true);
+        }
+      });
+    },
+  });
+  return { old, fresh, operation, state, outgoing, bytes, deps, uploads: () => readdirSync(join(fresh.dataDir, ".backups", "uploads")) };
+}
+
+it("sends the whole file through lost parts and a new server that starts again", async () => {
+  const { outgoing, operation, state, bytes, deps, fresh, old } = pair();
+  let lost = 0;
+  state.onCall = (step) => {
+    if (step === "part" && state.parts === 1 && lost++ === 0) { state.incoming = createIncomingCopy(deps); return { got: "nothing" }; }
+    return step === "part" && lost === 2 && lost++ === 2 ? { got: "nothing" } : null;
+  };
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(state.installs).toBeGreaterThan(0); }, 10_000);
+  expect(readFileSync(join(fresh.dataDir, ".backups", "uploads", `${operation}.seirabackup`)).equals(bytes)).toBe(true);
+  expect(state.exports, "it exported again").toBe(1);
+  expect(state.asked).not.toContain("commit");
+  // The data is in place: only now does the word go out that lets the new server start.
+  fresh.move.target.copying(operation, { restore: crypto.randomUUID(), freeze: old.move.source.confirmation(operation).freeze! });
+  state.onCall = (step) => step === "status" && fresh.move.target.state(operation) === "staged" ? { got: "answer", body: { state: "staged", copy: { step: "done" } } } : null;
+  await vi.waitFor(() => { expect(state.removed).toEqual(["export-1"]); }, 10_000);
+  expect([fresh.move.target.state(operation), old.move.held(), fresh.move.held()]).toEqual(["committed", true, false]);
+});
+
+it("stops at what a person must see to, and goes on when it is asked again", async () => {
+  const { outgoing, operation, state, deps } = pair();
+  state.incoming = createIncomingCopy({ ...deps, freeBytes: () => 10 });
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(outgoing.view()).toMatchObject({ running: false, problem: expect.stringContaining("disk is too full") }); });
+  state.incoming = createIncomingCopy(deps);
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(state.installs).toBeGreaterThan(0); }, 10_000);
+  expect([outgoing.view().problem, state.exports]).toEqual([null, 1]);
+  outgoing.stop();
+  expect(state.removed).toEqual(["export-1"]);
+});
+
+it("sends nothing more after an undo, though the export ends later", async () => {
+  const { old, operation } = pair();
+  let ready!: (made: { id: string; path: string; sha256: string }) => void;
+  const asked: string[] = [], removed: string[] = [];
+  const outgoing = createOutgoingCopy({
+    move: old.move, removeExport: (id) => { removed.push(id); }, exportData: () => new Promise((done) => { ready = done; }),
+    call: async (_address, step) => { asked.push(step); return { got: "answer", body: { state: "staged", copy: { step: "none" } } }; },
+  });
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(ready).toBeDefined(); });
+  outgoing.stop();
+  ready({ id: "late", path: join(old.dataDir, "export"), sha256: "" });
+  await vi.waitFor(() => { expect(removed).toEqual(["late"]); });
+  expect(asked).toEqual(["status"]);
+});
+
+it("takes the data only from the old server, in order, and never more than it said", async () => {
+  const { old, operation, state, fresh, uploads } = pair();
+  const token = "t".repeat(43), offer = { bytes: 10, sha256: "0".repeat(64), password: "p".repeat(43), token };
+  const signed = old.move.source.offer(operation, offer);
+  const parties = { operation, source: old.move.identity(), target: fresh.move.identity() };
+  for (const wrong of [{}, { ...signed, offer: { ...offer, token: "u".repeat(43) } }, { ...signed, freeze: crypto.randomUUID() }, signOffer(parties, signed.freeze, offer, newIdentityKey().secret)]) {
+    expect(() => state.incoming.offer(operation, wrong)).toThrow("doesn't belong");
+  }
+  const part = (at: number, text: string, with_ = token) => state.incoming.part(operation, with_, at, Readable.from([Buffer.from(text)]));
+  await expect(part(0, "early")).rejects.toThrow("doesn't wait");
+  expect(state.incoming.offer(operation, signed)).toEqual({ step: "receiving", received: 0 });
+  await expect(part(0, "01234", "u".repeat(43))).rejects.toThrow("doesn't wait");
+  await expect(part(0, "")).resolves.toMatchObject({ received: 0 });
+  await expect(part(0, "0123456789+")).rejects.toThrow("out of step");
+  expect(await part(0, "01234")).toEqual({ step: "receiving", received: 5 });
+  await expect(part(0, "01234")).rejects.toThrow("out of step");
+  expect(() => state.incoming.install(operation, signed)).toThrow("out of step");
+  expect(await part(5, "56789")).toEqual({ step: "receiving", received: 10 });
+  state.incoming.install(operation, signed);
+  await vi.waitFor(() => { expect(state.incoming.view(operation)).toMatchObject({ step: "failed", problem: expect.stringContaining("isn't what the old server sent") }); });
+  expect([uploads(), state.incoming.here(operation)]).toEqual([[], false]);
+
+  state.incoming.offer(operation, old.move.source.offer(operation, { ...offer, token: "v".repeat(43) }));
+  fresh.move.target.expire(operation);
+  await expect(part(0, "01234", "v".repeat(43))).rejects.toThrow("doesn't wait");
+  expect(() => state.incoming.offer(operation, signed)).toThrow("too long");
+});

@@ -17,14 +17,18 @@ const fromSource = { ...parties, address: z.string().min(1).max(300).optional() 
 const sourceRecord = z.discriminatedUnion("state", [
   z.strictObject({ ...fromSource, state: z.literal("reserved") }),
   z.strictObject({ ...fromSource, state: z.literal("cancelled") }),
-  z.strictObject({ ...fromSource, state: z.literal("frozen"), freeze: operationId, automations: automationKeys }),
+  z.strictObject({ ...fromSource, state: z.literal("frozen"), freeze: operationId, automations: automationKeys,
+    /** The owner asked for the undo. The copy doesn't go on by itself any more, not even after a restart. */
+    undoing: z.literal(true).optional() }),
   z.strictObject({ ...fromSource, state: z.literal("resuming"), freeze: operationId, automations: automationKeys }),
   z.strictObject({ ...fromSource, state: z.literal("resumed"), freeze: operationId }),
 ]);
 export type SourceRecord = z.infer<typeof sourceRecord>;
 
 const targetRecord = z.discriminatedUnion("state", [
-  z.strictObject({ ...parties, state: z.literal("staged"), expiresAt: z.number().int().positive() }),
+  z.strictObject({ ...parties, state: z.literal("staged"), expiresAt: z.number().int().positive(),
+    /** The restore that puts the source's data here, made after this freeze. It says nothing about whether it ran. */
+    copy: z.strictObject({ restore: operationId, freeze: operationId }).optional() }),
   /** `cleaned`: what the attempt brought is gone (clean-up.ts). Until then no other clone is staged. */
   z.strictObject({ ...parties, state: z.literal("expired"), cleaned: z.literal(true).optional() }),
   z.strictObject({ ...parties, state: z.literal("committed"), freeze: operationId }),

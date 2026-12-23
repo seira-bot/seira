@@ -72,5 +72,5 @@ it("says plainly that a record could not be saved, without the system's own word
 
 it("isn't there on a server that isn't the person's own", async () => {
   expect(await routes(null).send("", signedIn())).toBe(PASS);
-  expect(await createCloneTargetRoutes(null)(request({}), response().res, "/api/clone/target/open", "POST")).toBe(false);
+  expect(await createCloneTargetRoutes(null, null)(request({}), response().res, "/api/clone/target/open", "POST", new URLSearchParams())).toBe(false);
 });

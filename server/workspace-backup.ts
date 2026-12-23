@@ -156,7 +156,7 @@ function profileFolder(environment: Record<string, unknown>): string {
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
   return userHome({ HOME: text(environment.HOME), USERPROFILE: text(environment.USERPROFILE) });
 }
-function assertLocalAuthOutsideSnapshot(dataDir: string): void {
+export function assertLocalAuthOutsideSnapshot(dataDir: string): void {
   const configPath = join(dataDir, "config.json");
   const config = existsSync(configPath) ? privateJson(configPath) : {};
   const instances = record(config) && record(config.instances) ? config.instances : {};

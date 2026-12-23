@@ -10,6 +10,7 @@ import { launchVerificationServer, verificationServerArgs, verificationServerEnv
 import { waitForExit } from "../testing/cleanup.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
 import { DATA_FORMAT_FILE } from "../data-format.ts";
+import { commitWithData } from "../testing/clone-copy.ts";
 import { type CloneDrain, createCloneMove } from "./clone-move.ts";
 import { CLONE_MOVE_FILE } from "./record.ts";
 
@@ -49,7 +50,7 @@ async function record(dataDir: string, state: State): Promise<void> {
     return;
   }
   if (state === "unreadable") { closeSync(openSync(join(dataDir, CLONE_MOVE_FILE), "w")); return; }
-  target.target.commit(operation, source.source.freeze(operation, { staged, busy: () => false, automations: () => [] }));
+  commitWithData(target, operation, source.source.freeze(operation, { staged, busy: () => false, automations: () => [] }));
   if (state === "frozen" || state === "committed") return;
   const revoked = target.target.revoke(operation, source.source.undo(operation), state === "revoking" ? { ...calm, idle: () => false } : calm);
   if (state === "revoking") { await expect(revoked).rejects.toThrow("still working"); return; }

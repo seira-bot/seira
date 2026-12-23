@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DATA_FORMAT_FILE, dataFormatHeld, holdDataFormat } from "../data-format.ts";
 import { cleanUpEndedClone } from "./clean-up.ts";
 import { type CloneDrain, type CloneMove, createCloneMove, STAGE_MAX_MS } from "./clone-move.ts";
+import { commitWithData } from "../testing/clone-copy.ts";
 import { newIdentityKey, signMessage } from "./messages.ts";
 import { CLONE_MOVE_FILE, writeCloneRecord } from "./record.ts";
 
@@ -53,7 +54,7 @@ function ended(target: Side, operation: string) {
 }
 function committed() {
   const pair = staged();
-  pair.target.move.target.commit(pair.operation, freeze(pair.source, pair.target, pair.operation));
+  commitWithData(pair.target.move, pair.operation, freeze(pair.source, pair.target, pair.operation));
   return pair;
 }
 
@@ -63,7 +64,7 @@ describe("cutover", () => {
     expect([runs(source.move), runs(target.move)]).toEqual([true, false]);
     const confirmation = freeze(source, target, operation);
     expect([runs(source.move), runs(target.move)]).toEqual([false, false]);
-    target.move.target.commit(operation, confirmation);
+    commitWithData(target.move, operation, confirmation);
     expect([runs(source.move), runs(target.move)]).toEqual([false, true]);
     expect([runs(source.restart()), runs(target.restart())]).toEqual([false, true]);
   });
@@ -90,8 +91,9 @@ describe("cutover", () => {
   it("never starts the target when its commit can't be written", () => {
     const { source, target, operation } = staged();
     const confirmation = freeze(source, target, operation);
+    target.move.target.copying(operation, { restore: crypto.randomUUID(), freeze: confirmation.freeze! });
     target.restart(() => { throw new Error("disk full"); });
-    expect(() => target.move.target.commit(operation, confirmation)).toThrow("disk full");
+    expect(() => target.move.target.commit(operation, confirmation, () => true)).toThrow("disk full");
     expect(runs(target.move)).toBe(false);
     expect(runs(target.restart())).toBe(false);
   });
@@ -101,8 +103,8 @@ describe("cutover", () => {
     const first = freeze(source, target, operation);
     const again = source.restart().source.freeze(operation, { staged: null, busy: () => true, automations: () => [] });
     expect(again).toEqual(first);
-    target.move.target.commit(operation, first);
-    target.restart().target.commit(operation, again);
+    commitWithData(target.move, operation, first);
+    target.restart().target.commit(operation, again, () => false);
     expect(target.move.target.state(operation)).toBe("committed");
   });
 
@@ -136,11 +138,11 @@ describe("a confirmation or a proof that doesn't fit", () => {
     const parties = partiesOf({ source, target, operation });
     const forged = signMessage("frozen", parties, crypto.randomUUID(), newIdentityKey().secret);
     for (const wrong of [undefined, {}, forged, confirmAgain(other.source, other.operation), { ...confirmAgain(other.source, other.operation), operation }]) {
-      expect(() => target.move.target.commit(operation, wrong)).toThrow("doesn't belong");
+      expect(() => target.move.target.commit(operation, wrong, () => true)).toThrow("doesn't belong");
     }
     const frozen = freeze(source, target, operation);
-    expect(() => target.move.target.commit(operation, { ...frozen, freeze: crypto.randomUUID() })).toThrow("doesn't belong");
-    expect(() => target.move.target.commit(operation, source.move.source.undo(operation))).toThrow("doesn't belong");
+    expect(() => target.move.target.commit(operation, { ...frozen, freeze: crypto.randomUUID() }, () => true)).toThrow("doesn't belong");
+    expect(() => target.move.target.commit(operation, source.move.source.undo(operation), () => true)).toThrow("doesn't belong");
     expect(runs(target.move)).toBe(false);
   });
 
@@ -186,13 +188,13 @@ describe("a well-signed message about something else", () => {
     const pair = committed();
     const secret = secretOf(pair.source);
     await expect(pair.target.move.target.revoke(pair.operation, signMessage("undo", partiesOf(pair), crypto.randomUUID(), secret), calm)).rejects.toThrow("doesn't belong");
-    expect(() => pair.target.move.target.commit(pair.operation, signMessage("frozen", partiesOf(pair), crypto.randomUUID(), secret))).toThrow("no longer possible");
+    expect(() => pair.target.move.target.commit(pair.operation, signMessage("frozen", partiesOf(pair), crypto.randomUUID(), secret), () => true)).toThrow("no longer possible");
     expect(runs(pair.target.move)).toBe(true);
   });
 
   it("refuses a freeze that names none", () => {
     const pair = staged();
-    expect(() => pair.target.move.target.commit(pair.operation, signMessage("frozen", partiesOf(pair), null, secretOf(pair.source)))).toThrow("doesn't belong");
+    expect(() => pair.target.move.target.commit(pair.operation, signMessage("frozen", partiesOf(pair), null, secretOf(pair.source)), () => true)).toThrow("doesn't belong");
   });
 });
 
@@ -262,8 +264,8 @@ describe("undo", () => {
     const proof = await target.move.target.revoke(operation, source.move.source.undo(operation), calm);
     source.move.source.resume(operation, proof);
     source.move.source.resumed(operation);
-    expect(() => target.move.target.commit(operation, confirmation)).toThrow("no longer possible");
-    expect(() => target.restart().target.commit(operation, confirmation)).toThrow("no longer possible");
+    expect(() => target.move.target.commit(operation, confirmation, () => true)).toThrow("too long");
+    expect(() => target.restart().target.commit(operation, confirmation, () => true)).toThrow("too long");
     expect([runs(source.move), runs(target.move)]).toEqual([true, false]);
   });
 
@@ -281,7 +283,7 @@ describe("undo", () => {
     const third = installation("third");
     const next = target.move.source.reserve(third.move.identity());
     stage(third, target, next.operation);
-    third.move.target.commit(next.operation, freeze(target, third, next.operation));
+    commitWithData(third.move, next.operation, freeze(target, third, next.operation));
     const request = source.move.source.undo(operation);
     await expect(target.move.target.revoke(operation, request, calm)).rejects.toThrow("cloned on");
     expect([runs(source.move), runs(target.move), runs(third.move)]).toEqual([false, false, true]);
@@ -305,7 +307,7 @@ describe("commit or expire", () => {
     const { source, target, operation } = staged();
     const confirmation = freeze(source, target, operation);
     target.clock.now += 60_000;
-    expect(() => target.move.target.commit(operation, confirmation)).toThrow("too long");
+    expect(() => target.move.target.commit(operation, confirmation, () => true)).toThrow("too long");
     expect(target.restart().target.state(operation)).toBe("expired");
   });
 
@@ -313,7 +315,7 @@ describe("commit or expire", () => {
     const first = staged();
     const confirmation = freeze(first.source, first.target, first.operation);
     expect(first.target.move.target.expire(first.operation)).toBe(true);
-    expect(() => first.target.move.target.commit(first.operation, confirmation)).toThrow("too long");
+    expect(() => first.target.move.target.commit(first.operation, confirmation, () => true)).toThrow("too long");
     const second = committed();
     expect(second.target.move.target.expire(second.operation)).toBe(false);
     expect(runs(second.target.restart())).toBe(true);
@@ -425,7 +427,7 @@ describe("the record", () => {
     expect(atWrite).toBe(true);
     watched(target);
     expect(held()).toEqual([true, true]);
-    target.move.target.commit(operation, confirmation);
+    commitWithData(target.move, operation, confirmation);
     expect(atWrite).toBe(true);
     expect(held()).toEqual([true, false]);
     const proof = await target.move.target.revoke(operation, source.move.source.undo(operation), calm);
@@ -493,7 +495,7 @@ describe("work that runs only while this server may", () => {
   it("stops at the freeze, stays off across a restart, and starts again only when the undo is finished", () => {
     const { source, target, operation } = staged();
     const before = schedule(source.move), held = schedule(target.move);
-    target.move.target.commit(operation, freeze(source, target, operation));
+    commitWithData(target.move, operation, freeze(source, target, operation));
     expect([before, held]).toEqual([["start", "stop"], ["start"]]);
     const after = schedule(source.restart());
     expect(after).toEqual([]);

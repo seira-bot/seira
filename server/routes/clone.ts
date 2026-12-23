@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { AdminActionRow } from "../admin-activity.ts";
 import { CLONE_TARGET_PATH, type CloneSource } from "../clone-move/source.ts";
 import type { CloneTarget } from "../clone-move/target.ts";
+import type { IncomingCopy } from "../clone-move/incoming.ts";
 import { installationIdentity, operationId } from "../clone-move/messages.ts";
 import { json, readBody } from "../harness/http.ts";
 import { ADD_WINDOW_MS } from "../passkey-enrollment.ts";
@@ -43,21 +44,28 @@ const stageBody = z.object({ grant, operation: operationId, source: installation
 const cancelBody = z.object({ operation: operationId, cancel: message });
 const commitBody = z.object({ operation: operationId, confirmation: message });
 const revokeBody = z.object({ operation: operationId, request: message });
+const offerBody = z.object({ operation: operationId, offer: message });
 const operationBody = z.object({ operation: operationId });
 
 /** The new server's routes, before the sign-in. True when the request was one of them. */
-export function createCloneTargetRoutes(target: CloneTarget | null) {
-  return async (req: IncomingMessage, res: ServerResponse, path: string, method: string): Promise<boolean> => {
-    if (!target || !path.startsWith(CLONE_TARGET_PATH)) return false;
+export function createCloneTargetRoutes(target: CloneTarget | null, copy: IncomingCopy | null) {
+  return async (req: IncomingMessage, res: ServerResponse, path: string, method: string, query: URLSearchParams): Promise<boolean> => {
+    if (!target || !copy || !path.startsWith(CLONE_TARGET_PATH)) return false;
     const step = path.slice(CLONE_TARGET_PATH.length);
     await answered(res, async () => {
       if (method !== "POST") throw new PublicError("Send a POST request.", 405);
-      // No page can send this type to another origin without asking first.
+      // No page can send these types to another origin without asking first.
+      if (step === "part") {
+        if (req.headers["content-type"] !== "application/octet-stream") throw new PublicError("Send the part as a file.", 415);
+        return copy.part(query.get("operation") ?? "", /^Bearer ([\w-]{1,200})$/u.exec(req.headers.authorization ?? "")?.[1] ?? "", Number(query.get("offset") ?? NaN), req);
+      }
       if (!/^application\/json\b/iu.test(String(req.headers["content-type"] ?? ""))) throw new PublicError("Send the request as JSON.", 415);
       switch (step) {
         case "open": return target.open((await bodyOf(req, openBody)).code, requestSource(req));
         case "stage": { const body = await bodyOf(req, stageBody); return { staged: await target.stage(body.grant, body.operation, body.source) }; }
         case "cancel": { const body = await bodyOf(req, cancelBody); return target.cancel(body.operation, body.cancel); }
+        case "offer": { const body = await bodyOf(req, offerBody); return copy.offer(body.operation, body.offer); }
+        case "install": { const body = await bodyOf(req, offerBody); return copy.install(body.operation, body.offer); }
         case "commit": { const body = await bodyOf(req, commitBody); target.commit(body.operation, body.confirmation); return target.status(body.operation); }
         case "revoke": { const body = await bodyOf(req, revokeBody); return { stopped: await target.revoke(body.operation, body.request) }; }
         case "status": return target.status((await bodyOf(req, operationBody)).operation);

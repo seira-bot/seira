@@ -21,6 +21,7 @@ const put = (path: string, text = "x") => { mkdirSync(dirname(join(dataDir, path
 it("takes a server for new only while its one bot is as it was made", () => {
   expect(holds()).toBeNull();
   expect(holds({ bots: [] })).toBeNull();
+  expect(holds({ bots: [{ ...first, activity: "idle", busy: false }] }), "a restart makes it used").toBeNull();
   for (const more of [
     { bots: [first, { ...first, id: "c" }] }, { bots: [{ ...first, defaultBot: undefined }] }, { bots: [{ ...first, soul: "Be brief." }] }, { bots: [{ ...first, title: "Editor" }] },
     { bots: [{ ...first, cwd: "/srv/work" }] }, { groups: [{}] }, { bots: [{ ...first, tasks: [{}, { trashedAt: 1 }] }] }, { messages: [{ role: "user" }] }, { automations: 1 },

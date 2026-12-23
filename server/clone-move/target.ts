@@ -1,10 +1,13 @@
 // The new server's side of the exchange with the old one. A pairing code of this server lets the old one stage it, once;
-// from then on every step is a message that one of the two servers signed, so no sign-in is kept anywhere.
+// from then on every step is a message that one of the two servers signed, so no sign-in is kept anywhere. The data comes in
+// with incoming.ts.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
+import type { WorkspaceNeedsAction } from "../../shared/workspace-backup.ts";
 import { PublicError } from "../public-error.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import type { CloneDrain, CloneMove } from "./clone-move.ts";
+import type { CopyView, IncomingCopy } from "./incoming.ts";
 import { type CloneMessage, type InstallationIdentity, verifiedMessage } from "./messages.ts";
 
 /** How long a staged server waits for the old one to stop. */
@@ -14,6 +17,11 @@ export const GRANT_MS = 15 * 60_000;
 export interface CloneTargetDeps {
   move: Pick<CloneMove, "identity" | "target" | "refusal">;
   host: { busy(): boolean; rest(): Promise<boolean>; waitsFor(): string[]; drain: CloneDrain };
+  /** This server's version: it can't take the data of a newer one. */
+  version: string;
+  copy: Pick<IncomingCopy, "view" | "here">;
+  /** What a person must see to here after the last restore, as counts. */
+  needs(): WorkspaceNeedsAction[];
   /** Uses up a pairing code. No session comes of it. */
   spendCode(code: string, source: string): ReturnType<SessionRegistry["spendCode"]>;
   /** Why this server can't take part, in a sentence, or null. */
@@ -27,9 +35,9 @@ export interface CloneTargetDeps {
   now?: () => number;
 }
 
-export type TargetView = { state: string; staged?: CloneMessage };
+export type TargetView = { state: string; staged?: CloneMessage; copy?: CopyView; needs?: WorkspaceNeedsAction[] };
 
-export function createCloneTarget({ move, host, spendCode, problem, inUse, whileIdle, restart, now = Date.now }: CloneTargetDeps) {
+export function createCloneTarget({ move, host, version, copy, needs, spendCode, problem, inUse, whileIdle, restart, now = Date.now }: CloneTargetDeps) {
   let grant: { value: Buffer; until: number } | null = null;
   /** What `stage` is at work on: a cancel can arrive before anything is on disk. */
   const staging = new Set<{ operation: string; source: InstallationIdentity; cancelled: boolean }>();
@@ -65,7 +73,7 @@ export function createCloneTarget({ move, host, spendCode, problem, inUse, while
     watch,
     /** Says who this server is and lets the holder of an admin's pairing code stage it. The code comes first: nobody
      * else learns anything about this server. */
-    open(code: string, source: string): { identity: InstallationIdentity; grant: string } {
+    open(code: string, source: string): { identity: InstallationIdentity; grant: string; version: string } {
       const spent = spendCode(code, source);
       if (spent === "setup") throw new PublicError("That is the code that sets the new server up. Sign in to the new server with it first, then make a pairing code there.", 409);
       if (!spent.ok) throw new PublicError(spent.error, spent.status);
@@ -74,7 +82,7 @@ export function createCloneTarget({ move, host, spendCode, problem, inUse, while
       if (said) throw new PublicError(said, 409);
       const value = randomBytes(32).toString("base64url");
       grant = { value: Buffer.from(value), until: now() + GRANT_MS };
-      return { identity: move.identity(), grant: value };
+      return { identity: move.identity(), grant: value, version };
     },
     /** Holds this server for one clone. Asked again for the same one, it gives the same answer. */
     async stage(given: string, operation: string, source: InstallationIdentity): Promise<CloneMessage> {
@@ -116,7 +124,7 @@ export function createCloneTarget({ move, host, spendCode, problem, inUse, while
     commit(operation: string, confirmation: unknown): void {
       const before = move.target.state(operation);
       try {
-        move.target.commit(operation, confirmation);
+        move.target.commit(operation, confirmation, () => copy.here(operation));
       } finally {
         if (before === "staged" && move.target.state(operation) !== "staged") {
           clearTimeout(timer);
@@ -125,12 +133,17 @@ export function createCloneTarget({ move, host, spendCode, problem, inUse, while
       }
     },
     async revoke(operation: string, request: unknown): Promise<CloneMessage> {
-      return move.target.revoke(operation, request, host.drain);
+      const now = move.target.current(), before = now?.operation === operation ? now.state : null;
+      try {
+        return await move.target.revoke(operation, request, host.drain);
+      } finally {
+        if (before === "staged" && move.target.current()?.state === "expired") ended();
+      }
     },
     /** Only the two servers know the operation. `staged` is the message that the old one needs before it may stop. */
     status(operation: string): TargetView {
       const state = move.target.state(operation);
-      return state === "staged" ? { state, staged: move.target.staged(operation) } : { state };
+      return state === "staged" ? { state, staged: move.target.staged(operation), copy: copy.view(operation) } : { state, ...(state === "committed" ? { needs: needs() } : {}) };
     },
   };
 }
