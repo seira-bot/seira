@@ -31,6 +31,12 @@ use crate::session::Sessions;
 
 /// How long WhatsApp may stay silent during a link when the next step is not the person's.
 const PATIENCE: Duration = Duration::from_secs(90);
+/// The limit of a link, without the end of the client. New codes could extend it without an end. The
+/// server waits 420 seconds.
+const LINK: Duration = Duration::from_secs(370);
+/// How long a phone code still counts after its end. The person can confirm it at the last moment, and
+/// the answer of WhatsApp then comes later.
+const LAST_MOMENT: Duration = Duration::from_secs(5);
 /// The limits of a logout. The server waits 30 seconds for the result.
 const SIGN_IN: Duration = Duration::from_secs(12);
 const SIGN_OUT: Duration = Duration::from_secs(8);
@@ -95,9 +101,9 @@ impl ClientBackend {
             }
         };
         let paired = pair(&mut session.events, phone.is_some(), on_code);
-        let paired = cancel
-            .run_until_cancelled(paired)
+        let paired = timeout(LINK, cancel.run_until_cancelled(paired))
             .await
+            .unwrap_or(Some(Err(BackendError::Failed)))
             .unwrap_or(Err(BackendError::Cancelled));
         let linked = match paired {
             Ok(()) => self.keep(number, &device, &session).await,
@@ -227,7 +233,7 @@ async fn pair(
             _ => continue,
         };
         // The next QR code comes by itself, but a phone gets only this code.
-        let patience = if by_phone { Duration::ZERO } else { PATIENCE };
+        let patience = if by_phone { LAST_MOMENT } else { PATIENCE };
         deadline = Instant::now() + lifetime + patience;
         at_deadline = BackendError::CodeExpired;
         on_code(code);

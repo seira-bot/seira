@@ -374,6 +374,18 @@ describe("requests", () => {
     expect(child.written).toHaveLength(1);
   });
 
+  it("waits for a link longer than the child can need for it", async () => {
+    const { driver } = start();
+    driver.register("new", "linking");
+    const ended = vi.fn();
+    const link = driver.request({ type: "link_qr", number: "new" });
+    void link.then(ended);
+    await vi.advanceTimersByTimeAsync(410_000);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(link).resolves.toMatchObject({ ok: false, error: "timeout" });
+  });
+
   it("ends every waiting request when the child exits, and does not send them to the next child", async () => {
     const { driver, children, child } = start();
     connect(driver, child);

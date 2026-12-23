@@ -63,7 +63,10 @@ export interface WhatsAppSupervisorOptions {
   stableMs?: number;
   helloTimeoutMs?: number;
   requestTimeoutMs?: number;
-  /** Pairing waits for the person, so it has its own limit. */
+  /**
+   * Pairing waits for the person, so it has its own limit. `seira-wa` ends a link after 370 seconds and needs up to 40
+   * more to undo it.
+   */
   linkTimeoutMs?: number;
   /** Time between the stop request and the forced kill. */
   stopGraceMs?: number;
@@ -119,7 +122,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
   const stableMs = options.stableMs ?? 60_000;
   const helloTimeoutMs = options.helloTimeoutMs ?? 10_000;
   const requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
-  const linkTimeoutMs = options.linkTimeoutMs ?? 180_000;
+  const linkTimeoutMs = options.linkTimeoutMs ?? 420_000;
   const stopGraceMs = options.stopGraceMs ?? 5_000;
 
   const numbers = new Map<string, WhatsAppNumberStatus>();
