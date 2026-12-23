@@ -57,7 +57,7 @@ it("counts the task for its chat, shows nothing of its thread, and starts no oth
     expect(await runs(at), JSON.stringify(await said(at.threadId))).toBe("done");
     await stream.until((frame) => frame.kind === "notify" && frame.notification.threadId === at.threadId);
     await expect.poll(() => rows(at.threadId).length).toBe(1);
-    expect(rows(at.threadId)[0]).toMatchObject({ botId: at.botId, botName: "Ada", costUsd: 0.01, costSource: "reported", trigger: { kind: "owner" }, outcome: { status: "ok" }, turnId: expect.any(String) });
+    expect(rows(at.threadId)[0]).toMatchObject({ botId: at.botId, botName: "Ada", costUsd: 0.01, costSource: "reported", trigger: { kind: "owner" }, outcome: { status: "ok" }, turnId: expect.any(String), groupTask: true });
 
     await call("PUT", "/api/usage/caps", { stops: "everything", bots: { [at.botId]: { dailyUsd: 0.01 } } });
     expect(await runs(at)).toBe("refused");

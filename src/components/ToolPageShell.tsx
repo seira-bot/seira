@@ -21,20 +21,22 @@ export function ToolPage({ label, children }: { label?: string; children: ReactN
 }
 
 /** `besideSidebar` is false while the page has the whole window (the calendar), so the title clears the Mac window
- * buttons instead of the phone's drawer button. */
-export function ToolPageHeader({ backLabel, onBack, backRef, besideSidebar = true, children }: {
+ * buttons instead of the phone's drawer button.
+ * `phoneBack` is false on a page whose way back on a phone is that drawer button, to the home. */
+export function ToolPageHeader({ backLabel, onBack, backRef, besideSidebar = true, phoneBack = true, children }: {
   backLabel: string;
   onBack: () => void;
   backRef?: Ref<HTMLButtonElement>;
   besideSidebar?: boolean;
+  phoneBack?: boolean;
   children: ReactNode;
 }) {
   const { capabilities } = useDesktopCapabilities();
   const macInset = useMacInset();
   return (
-    <header className={cn("shrink-0 border-b border-hairline/35 bg-app py-3 pr-4", macInset && !windowFramed(capabilities) && !besideSidebar ? "pl-[86px]" : besideSidebar ? "pl-12 md:pl-4" : "pl-4")} style={macInset ? DRAG : undefined}>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" ref={backRef} onClick={onBack} aria-label={backLabel} title={backLabel} className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink" style={macInset ? NO_DRAG : undefined}><ArrowLeft size={18} /></button>
+    <header className={cn("shrink-0 border-b border-hairline/35 bg-app py-3 pr-4", macInset && !windowFramed(capabilities) && !besideSidebar ? "pl-[86px]" : !phoneBack ? "pl-14 md:pl-4" : besideSidebar ? "pl-12 md:pl-4" : "pl-4")} style={macInset ? DRAG : undefined}>
+      <div className={cn("flex flex-wrap items-center gap-2", !phoneBack && "max-md:min-h-9")}>
+        <button type="button" ref={backRef} onClick={onBack} aria-label={backLabel} title={backLabel} className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink", !phoneBack && "max-md:hidden")} style={macInset ? NO_DRAG : undefined}><ArrowLeft size={18} /></button>
         {children}
       </div>
     </header>

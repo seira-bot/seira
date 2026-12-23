@@ -153,7 +153,7 @@ describe("the Advanced composer card", () => {
     flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true })));
     expect(fixture.dispatch).not.toHaveBeenCalled();
     flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", botId: "atlas", text: "hello" }));
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", typed: true, botId: "atlas", text: "hello" }));
   });
 
   it("edits the last message with the up arrow in an empty field", () => {

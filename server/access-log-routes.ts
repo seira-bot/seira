@@ -641,6 +641,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/updates/server
 /api/usage
 /api/usage/activity
+/api/usage/annoyance
 /api/usage/caps
 /api/usage/flags
 /api/usage/review

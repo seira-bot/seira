@@ -7,6 +7,7 @@ import { ANCHOR_EFFECTS, currentStep, stepNumber, TOUR_STEPS, withTourFinished, 
 import { t } from "@/lib/i18n";
 import { hintSeenPatch } from "@/lib/onboarding";
 import { sendKeyLabel, useSendKey } from "@/lib/send-key";
+import { useSharedDesktopMember } from "@/lib/shared-desktop-member";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import type { LocaleKey } from "@/locales";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -56,6 +57,12 @@ export function EstatesOnServer() {
 
 export function PanelHold() {
   return usePanelPhone() ? <> {t("onboarding.tour.panel-hold")}</> : null;
+}
+
+export function BoardOnPhone() {
+  const phone = useMediaQuery(PHONE_LAYOUT);
+  const member = useSharedDesktopMember();
+  return phone && !member ? <> {t("onboarding.tour.board-phone")}</> : null;
 }
 
 const nativeSteps = ["tour.computer", "tour.computer-browser", "tour.apps", "tour.apps-panel"];
@@ -216,7 +223,7 @@ export function GuidedTour() {
       secondary={closing ? undefined : { label: t("onboarding.tour.skip"), onClick: finish }}
       onDone={finish}
     >
-      {copy(step, sendKeyLabel(sendKey))}{step.id === "tour.composer" && <> {t(phone ? "onboarding.tour.format-phone" : "onboarding.tour.format")}<PanelHold /></>}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}{step.id === "tour.automations-page" && ` ${t("onboarding.tour.automations-board")}`}{step.id === "tour.estates" && <EstatesOnServer />}
+      {copy(step, sendKeyLabel(sendKey))}{step.id === "tour.composer" && <> {t(phone ? "onboarding.tour.format-phone" : "onboarding.tour.format")}<PanelHold /></>}{closing && <BoardOnPhone />}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}{step.id === "tour.automations-page" && ` ${t("onboarding.tour.automations-board")}`}{step.id === "tour.estates" && <EstatesOnServer />}
       {failed && <p role="alert" className="mt-2 text-danger">{t("onboarding.tour.error")}</p>}
     </Spotlight>
   );

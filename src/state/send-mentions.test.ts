@@ -81,4 +81,11 @@ describe("a send with bots picked from the @ list", () => {
     expect(await sent({ type: "send", botId: "scout", threadId: "scout-thread", text: "ask @Quill", sendId: "s4" }))
       .toEqual([{ path: "/api/bots/scout/messages", mentions: undefined }]);
   });
+
+  it("says that the words were typed only for a composer, never for a button", async () => {
+    await sent({ type: "send", typed: true, botId: "scout", threadId: "scout-thread", text: "hi", sendId: "s5" });
+    expect(posted[0]!.body).toMatchObject({ typed: true });
+    await sent({ type: "send", botId: "scout", threadId: "scout-thread", text: "/setup", sendId: "s6" });
+    expect(posted[0]!.body).not.toHaveProperty("typed");
+  });
 });

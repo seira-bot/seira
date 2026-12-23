@@ -51,6 +51,8 @@ export interface UsageRow {
   contextTokens?: number;
   contextWindow?: number;
   usageStatus?: TraceUsageStatus;
+  /** A task of a subagent group: counted for this chat, but not one of the chat's own turns. */
+  groupTask?: true;
 }
 
 export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "source" | "thread";

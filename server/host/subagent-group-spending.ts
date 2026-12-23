@@ -44,7 +44,7 @@ export function createGroupSpending({ log = (line) => console.error("subagent gr
             deps.book({
               botId, botName, threadId, instanceId, driverKind, model, ...used, trigger, turnId,
               startedAt: new Date(startedAt).toISOString(), endedAt: new Date(endedAt).toISOString(),
-              outcome: { status, ...(reason ? { reason } : {}) }, usageStatus: !tokens ? "unavailable" : cachedInput === undefined ? "partial" : "complete",
+              outcome: { status, ...(reason ? { reason } : {}) }, groupTask: true, usageStatus: !tokens ? "unavailable" : cachedInput === undefined ? "partial" : "complete",
             }, tokens !== null);
             deps.store.addTaskUsage(botId, threadId, { ...used, besides: true });
           } catch (error) {

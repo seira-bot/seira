@@ -2042,6 +2042,22 @@ curl -H "Authorization: Bearer $TOKEN" -o usage.csv \
 Dates are inclusive, UTC, at most a year apart; without them you get the
 current month to date.
 
+**Details** also shows the owner how often their own messages sound annoyed,
+per bot and per model. Fixed lists of English and Indonesian words count the
+signs, on your server and without AI. Take the numbers as an
+estimate: a complaint about something else counts too, and annoyance without
+such a word is missed. Only what the owner types in the app or a browser, in a
+chat with one bot, counts, for the turn before it if that started in the last
+31 days. Messages from a phone app, the CLI, an MCP client or a button do not
+count, nor does a quote, a file's name or a paste that the app attaches.
+`<data dir>/usage/annoyance/YYYY-MM.jsonl`
+keeps the time, the chat's id and the number of signs of each kind, never the
+text. Other admins and members are not counted and can't read it
+(`GET /api/usage/annoyance`). A server without one single owner, such as one with
+two admins, records nothing. Recording can't be turned off. To delete what was
+recorded, delete that folder; also do so before the server gets another owner,
+who would see the numbers.
+
 ### Usage caps
 
 By default nothing limits what the bots use. The owner can cap a day's and a

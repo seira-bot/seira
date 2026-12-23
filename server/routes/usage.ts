@@ -18,6 +18,7 @@ import {
   type UsageRow,
   type UsageSplitBy,
 } from "../usage-ledger.ts";
+import { annoyanceView, type AnnoyanceRecord } from "../annoyance-record.ts";
 import { rangeBefore, timeZoneOf, usageActivity } from "../usage-activity.ts";
 import type { RunCauses } from "../run-causes.ts";
 import type { RunReview } from "../run-review.ts";
@@ -48,6 +49,8 @@ export interface UsageRouteDeps {
   /** Only the owner turns run reviews on and picks who writes them. */
   isOwner(auth: RequestAuth): boolean;
   review: Pick<RunReview, "view" | "set">;
+  /** Whose messages are counted: the same proof opens the result, so an install without one owner shows nothing. */
+  annoyance: Pick<AnnoyanceRecord, "flush"> & { owner(auth: RequestAuth): boolean };
   /** A bot that can write reviews: it exists and is not hidden. */
   reviewer(botId: string): boolean;
   /** The built-in workflow that writes causes; null until the server has it. */
@@ -134,6 +137,15 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       const causes = deps.causes?.() ?? null;
       if (causes) flagged.runs = flagged.runs.map((run) => { const cause = causes.causeOf(run.id); return cause ? { ...run, cause: { text: cause.text, at: cause.at } } : run; });
       return json(res, 200, flagged);
+    }
+    if (method === "GET" && path === "/api/usage/annoyance") {
+      // Security invariant: it comes from the owner's own private messages, so no other admin reads it.
+      if (!deps.annoyance.owner(auth)) return json(res, 403, { error: "Only the owner can see this" });
+      const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
+      if (!range) return json(res, 400, { error: "from and to must be YYYY-MM-DD, from no later than to, at most a year apart" });
+      await Promise.all([flushUsageLedger(deps.dataDir), deps.annoyance.flush()]);
+      res.setHeader("cache-control", "no-store");
+      return json(res, 200, await annoyanceView(deps.dataDir, range, deps.rowFor(auth)));
     }
     if (method === "GET" && path === "/api/usage/activity") {
       const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));

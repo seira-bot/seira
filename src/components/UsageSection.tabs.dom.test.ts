@@ -3,6 +3,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AnnoyanceView } from "../../shared/usage-annoyance";
 
 const calls: string[] = [];
 const totals = (over: Record<string, number | null>) => ({
@@ -24,6 +25,7 @@ const failedTurn = {
     error: "exit code 1", timedBy: "seira" }],
 };
 let review = { on: false, writer: null as string | null };
+let annoyance: AnnoyanceView | null = null;
 let cause: { text: string; at: number } | null = null;
 const posts: Array<{ path: string; body: unknown }> = [];
 const dispatch = vi.fn();
@@ -33,6 +35,10 @@ function reply(path: string, init?: { method?: string; body?: string }): unknown
   calls.push(path);
   if (init?.method === "POST") posts.push({ path, body: JSON.parse(init.body ?? "null") });
   if (path === "/api/usage/review") return review;
+  if (path.startsWith("/api/usage/annoyance")) {
+    if (!annoyance) throw new Error("Only the owner can see this");
+    return annoyance;
+  }
   if (path.startsWith("/api/bots/")) return { bot: storeState.bots[0], task: { threadId: "t-review" } };
   if (path.startsWith("/api/usage/traces/")) return { root: root1, turns: review.on ? [failedTurn] : [] };
   if (path.startsWith("/api/usage/flags")) {
@@ -123,6 +129,7 @@ beforeEach(() => {
   dispatch.mockClear();
   review = { on: false, writer: null };
   cause = null;
+  annoyance = null;
   storeState.bots = [];
   host = document.createElement("div");
   document.body.append(host);
@@ -143,6 +150,29 @@ async function render() {
 const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((button) => button.textContent === name)!;
 
 describe("Spending in Settings", () => {
+  it("shows the owner in Details how often their messages sound annoyed, as an estimate, and marks a small sample", async () => {
+    annoyance = { from: "", to: "", messages: 43, annoyed: 5,
+      bots: [{ key: "bot:b1", label: "Scout", messages: 40, annoyed: 4 }, { key: "bot:gone", label: "Old bot", messages: 3, annoyed: 1 }],
+      models: [{ key: "model:claude-opus-5-5", label: "claude-opus-5-5", model: "anthropic/claude-opus-5.5", messages: 43, annoyed: 5 }] };
+    await render();
+    await act(async () => { tab("Details").click(); });
+    const block = () => host.querySelector('[data-settings-block="annoyed"]')!;
+    expect(block().textContent).toContain("Estimates from fixed word lists");
+    const rows = () => [...block().querySelectorAll("[data-setting-row]")].map((row) => row.textContent);
+    expect(rows()).toEqual([expect.stringMatching(/^Scout4 of 40 messagesAbout 10%$/), expect.stringMatching(/^Old botFew messages1 of 3 messagesAbout 33%$/)]);
+    const by = block().querySelector("select")!;
+    await act(async () => { by.value = "models"; by.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(rows()).toEqual([expect.stringContaining("claude-opus-5-5")]);
+  });
+
+  it("shows no annoyed messages to anyone but the owner", async () => {
+    await render();
+    await act(async () => { tab("Details").click(); });
+    expect(calls.some((path) => path.startsWith("/api/usage/annoyance"))).toBe(true);
+    expect(host.querySelector('[data-settings-block="annoyed"]')).toBeNull();
+    expect(host.querySelector('[data-settings-block="top-chats"]')).not.toBeNull();
+  });
+
   it("opens on Overview with the totals against the same number of days before and a bar for every day", async () => {
     await render();
     expect(tab("Overview").getAttribute("aria-checked")).toBe("true");

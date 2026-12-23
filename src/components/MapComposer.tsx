@@ -84,7 +84,7 @@ export function MapComposer({ bots, teams, onTagged, onSent }: {
       ? await api<{ stop?: unknown }>("/api/stop-line", { method: "POST", body: JSON.stringify({ text: typed.words }) }).then((answer) => answer.stop === true, () => null)
       : false;
     const delivery = stop === null ? { botIds: typed.botIds } : mapDelivery(typed, visible, stop);
-    for (const botId of delivery.botIds) dispatch({ type: "send", botId, text: delivery.text || message, sendId: randomUuid() });
+    for (const botId of delivery.botIds) dispatch({ type: "send", typed: true, botId, text: delivery.text || message, sendId: randomUuid() });
     onSent(delivery.botIds);
     setSent({ botIds: delivery.botIds, expanded: false, ...(delivery.chief ? { chiefId: delivery.chief.id } : {}) });
   };
