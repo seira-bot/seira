@@ -18,6 +18,9 @@ const SELF = "1555010009@s.whatsapp.net";
 const GROUP = "120363000000000001@g.us";
 const NOW = 1_800_000_000_000;
 
+/** Each of these waits can include the start of the fake program, which takes over a second on a busy machine. */
+const eventually = <T>(read: () => T) => expect.poll(read, { timeout: 5_000 });
+
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const run of cleanup.splice(0).reverse()) await run();
@@ -111,7 +114,7 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
     }
   };
   const received = () => (existsSync(join(dataDir, "received.jsonl")) ? readFileSync(join(dataDir, "received.jsonl"), "utf8").trim().split("\n").map((row) => JSON.parse(row) as { type: string; event?: string; outcome?: string }) : []);
-  const answered = (id: string) => expect.poll(() => received().filter((row) => row.type === "stored" && row.event === `e-${id}`).map((row) => row.outcome), { timeout: 5_000 });
+  const answered = (id: string) => eventually(() => received().filter((row) => row.type === "stored" && row.event === `e-${id}`).map((row) => row.outcome));
   const push = (...events: unknown[]) => writeFileSync(join(dataDir, "unconfirmed.json"), JSON.stringify(events));
   return { host, turns, busy, logged, clock, starts, dataDir, wa, app, end, look, answered, push };
 }
@@ -184,7 +187,7 @@ describe("one turn for a new message", () => {
   it("runs in a fenced conversation, and keeps no words of the person there", async () => {
     const { host, turns, app, look, logged } = setup({ emit: [event("A1")] });
     host.start();
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
     expect(turns[0]).toMatchObject({ bot: "b1", options: { automationSource: "api", unattended: true } });
     expect(turns[0]!.prompt).toContain("[UNTRUSTED WHATSAPP MESSAGES]");
     expect(turns[0]!.prompt).toContain("words of A1");
@@ -200,12 +203,12 @@ describe("one turn for a new message", () => {
   it("gives a busy bot everything that came meanwhile in one turn", async () => {
     const { host, turns, end, busy, look } = setup({ emit: [event("A1"), event("A2"), event("A3")], auto: false });
     host.start();
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
     await settled();
     expect(turns).toHaveLength(1);
     expect(look((chats) => chats.messages("n1", ANN))).toHaveLength(3);
     end(turns[0]!.options, true);
-    await expect.poll(() => turns.length).toBe(2);
+    await eventually(() => turns.length).toBe(2);
     expect(turns[1]!.prompt).toContain("words of A3");
     expect(turns[1]!.options.threadId).toBe(turns[0]!.options.threadId);
     busy.clear();
@@ -221,7 +224,7 @@ describe("one turn for a new message", () => {
   ] satisfies [string, Options][])("leaves the chat to the person when %s", async (_name, options) => {
     const { host, turns, look, logged } = setup({ emit: [event("A1")], ...options });
     host.start();
-    await expect.poll(() => look((chats) => chats.delivery.chat("n1", ANN).waiting), { timeout: 5_000 }).toBe(true);
+    await eventually(() => look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
     expect(look((chats) => chats.delivery.dueChats())).toEqual([]);
     expect(turns).toEqual([]);
     expect(logged.join()).not.toContain("words of");
@@ -243,7 +246,7 @@ describe("one turn for a new message", () => {
     await settled();
     expect(refusals).toBe(0);
     free = true;
-    await expect.poll(() => started.length, { timeout: 5_000 }).toBe(1);
+    await eventually(() => started.length).toBe(1);
     expect(app.lines.get("t1")!.map((line) => line.id)).toEqual(started);
     expect(look((chats) => chats.delivery.dueChats())).toEqual([]);
   });
@@ -251,13 +254,13 @@ describe("one turn for a new message", () => {
   it("takes a new conversation when the known one lost its mark, because it would run without the fence", async () => {
     const { host, turns, app, push } = setup({ emit: [event("A1")] });
     host.start();
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
     await settled();
     await host.stop();
     delete app.tasks.get("b1 t1")!.whatsapp;
     push(event("A2"));
     host.start();
-    await expect.poll(() => turns.length).toBe(2);
+    await eventually(() => turns.length).toBe(2);
     expect(turns[1]!.options.threadId).toBe("t2");
     expect(app.tasks.get("b1 t2")).toMatchObject({ whatsapp: true, outside: true });
   });
@@ -274,7 +277,7 @@ describe("one turn for a new message", () => {
     if (later) look((chats) => chats.store("n1", { ...text("A3"), kind: "text" }, "live"));
     end(turns[0]!.options, true);
     if (later) {
-      await expect.poll(() => turns.length).toBe(2);
+      await eventually(() => turns.length).toBe(2);
       end(turns[1]!.options, true);
     }
     await settled();
@@ -284,7 +287,7 @@ describe("one turn for a new message", () => {
   it("waits for the person when the turn fails", async () => {
     const { host, turns, end, look } = setup({ emit: [event("A1")], auto: false });
     host.start();
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
     end(turns[0]!.options, false);
     await settled();
     expect(look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ waiting: true, owner: { bot: "b1" } });
@@ -298,7 +301,7 @@ describe("one turn for a new message", () => {
     await settled();
     expect(turns).toHaveLength(0);
     held = false;
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
   });
 
   it("starts no turn for a chat in Keep private, for history, or on a server that others joined", async () => {
@@ -315,7 +318,7 @@ describe("one turn for a new message", () => {
     await settled();
     expect(turns).toHaveLength(0);
     alone.yes = true;
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
     expect(turns[0]!.prompt).toContain("words of A1");
     expect(turns[0]!.prompt).not.toContain("words of P1");
     expect(look((chats) => chats.messages("n1", ANN))).toEqual([]);
@@ -334,7 +337,7 @@ describe("one turn for a new message", () => {
 
     const withAddress = setup({ emit: [...group, said, called, after], args: [`--account=${SELF},self@lid`], auto: false });
     withAddress.host.start();
-    await expect.poll(() => withAddress.turns.length).toBe(1);
+    await eventually(() => withAddress.turns.length).toBe(1);
     // The messages before the mention are the context. What came after it is not.
     expect(withAddress.turns[0]!.prompt).toMatch(/words of G1[\s\S]*words of G2/);
     expect(withAddress.turns[0]!.prompt).not.toContain("words of G3");
@@ -363,7 +366,7 @@ describe("takeover", () => {
     clock.now += 1;
     push(event("A3", { at: clock.now }));
     host.start();
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
   });
 
   it("ends at once with Let bots answer now (AC-15)", async () => {
@@ -378,7 +381,7 @@ describe("takeover", () => {
     await host.stop();
     push(event("A1"));
     host.start();
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
   });
 });
 
@@ -402,13 +405,13 @@ describe("a stop in the middle of a message (AC-29)", () => {
       },
     });
     host.start();
-    await expect.poll(() => host.running()).toBe(false);
+    await eventually(() => host.running()).toBe(false);
     await host.stop();
     expect(turns).toHaveLength(0);
     broken = false;
     host.start();
     await answered("A1").toEqual([first ? "duplicate" : "stored"]);
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
     await settled();
     expect(turns).toHaveLength(1);
     expect(starts.count).toBe(2);
@@ -418,7 +421,7 @@ describe("a stop in the middle of a message (AC-29)", () => {
   it("leaves the chat to the person when the stop cut the turn", async () => {
     const first = setup({ emit: [event("A1")], auto: false });
     first.host.start();
-    await expect.poll(() => first.turns.length).toBe(1);
+    await eventually(() => first.turns.length).toBe(1);
     await settled();
     await first.host.stop();
     const second = setup({ dir: first.dataDir, app: first.app });
@@ -432,7 +435,7 @@ describe("a stop in the middle of a message (AC-29)", () => {
     const app = seira();
     const first = setup({ emit: [event("A1")], app, startTurn: () => new Promise(() => {}) });
     first.host.start();
-    await expect.poll(() => app.lines.get("t1")?.length).toBe(1);
+    await eventually(() => app.lines.get("t1")?.length).toBe(1);
     await first.host.stop();
     app.store.appendMessage("t1", { role: "bot", kind: "text", text: "A suggested answer" });
     const answered = setup({ dir: first.dataDir, app });
@@ -444,7 +447,7 @@ describe("a stop in the middle of a message (AC-29)", () => {
     first.look((chats) => chats.store("n1", { ...text("A2"), kind: "text" }, "live"));
     const second = setup({ dir: first.dataDir, app });
     second.host.start();
-    await expect.poll(() => second.turns.length).toBe(1);
+    await eventually(() => second.turns.length).toBe(1);
     await settled();
     expect(second.turns).toHaveLength(1);
     expect(second.turns[0]!.prompt).toContain("words of A2");
@@ -455,11 +458,11 @@ describe("a stop in the middle of a message (AC-29)", () => {
     const app = seira();
     const first = setup({ emit: [event("A1")], app, startTurn: () => new Promise(() => {}) });
     first.host.start();
-    await expect.poll(() => app.lines.get("t1")?.length).toBe(1);
+    await eventually(() => app.lines.get("t1")?.length).toBe(1);
     await first.host.stop();
     const second = setup({ dir: first.dataDir, app });
     second.host.start();
-    await expect.poll(() => second.look((chats) => chats.delivery.dueChats().length)).toBe(0);
+    await eventually(() => second.look((chats) => chats.delivery.dueChats().length)).toBe(0);
     expect(second.turns).toHaveLength(0);
     expect(second.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
   });
@@ -472,18 +475,18 @@ describe("new chats", () => {
   it("counts a chat as new only after the phone sent its old chats", async () => {
     const early = setup({ number: scoped, emit: [event("A1")] });
     early.host.start();
-    await expect.poll(() => early.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
+    await eventually(() => early.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
     expect(early.turns).toHaveLength(0);
     await early.host.stop();
 
     const { host, turns, look, push } = setup({ number: scoped, emit: [history(true)] });
     host.start();
-    await expect.poll(() => look((chats) => chats.messages("n1", "old@lid").length)).toBe(1);
+    await eventually(() => look((chats) => chats.messages("n1", "old@lid").length)).toBe(1);
     await settled();
     await host.stop();
     push(event("O2", { chat: "old@lid", sender: "old@lid" }), event("A1"));
     host.start();
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
     expect(turns[0]!.prompt).toContain("words of A1");
     expect(look((chats) => chats.delivery.chat("n1", "old@lid"))).toMatchObject({ isNew: false, waiting: true });
   });
@@ -491,18 +494,18 @@ describe("new chats", () => {
   it("does not take the answer to a request for older messages as the end of the import, and stops waiting after a day", async () => {
     const { host, turns, look, push, clock } = setup({ number: scoped, emit: [history(true, { id: "r1" })] });
     host.start();
-    await expect.poll(() => look((chats) => chats.messages("n1", "old@lid").length)).toBe(1);
+    await eventually(() => look((chats) => chats.messages("n1", "old@lid").length)).toBe(1);
     await settled();
     await host.stop();
     push(event("A1"));
     host.start();
-    await expect.poll(() => look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
+    await eventually(() => look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
     expect(turns).toHaveLength(0);
     await host.stop();
     clock.now += WA_HISTORY_WAIT_MS + 1;
     const other = "1555010003@s.whatsapp.net";
     push(event("B1", { chat: other, sender: other, at: clock.now }));
     host.start();
-    await expect.poll(() => turns.length).toBe(1);
+    await eventually(() => turns.length).toBe(1);
   });
 });
