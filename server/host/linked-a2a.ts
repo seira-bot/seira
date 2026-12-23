@@ -433,11 +433,19 @@ export function createLinkedA2a(deps: LinkedA2aDeps) {
     /** Work of a removed peer that is still open is stopped again. A removed peer with no open work is forgotten. */
     settle(roots: Map<string, string[]>): void {
       if (!file.ended?.length) return;
-      for (const one of file.ended) for (const rootId of roots.get(one.key) ?? []) deps.cancelUnder(rootId, REMOVED);
+      for (const one of file.ended) for (const rootId of roots.get(one.key) ?? []) {
+        try { deps.cancelUnder(rootId, REMOVED); } catch {
+          log("linked agents: work of a removed agent did not stop yet; will retry");
+        }
+      }
       const kept = file.ended.filter((one) => roots.has(one.key));
       if (kept.length === file.ended.length) return;
-      file.ended = kept;
-      save();
+      try {
+        writeA2aPeers(deps.dataDir, { ...file, ended: kept });
+        file.ended = kept;
+      } catch {
+        log("linked agents: could not save removed agents; will retry");
+      }
     },
 
     /** Once the server is up: each peer's link is on, it is online, and its agent's card is read. */
