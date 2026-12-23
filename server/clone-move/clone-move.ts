@@ -2,20 +2,24 @@
 // - a target runs work only while its durable record says `committed`, which needs the source's signed freeze;
 // - a source that froze runs work again only after the target's signed proof that it stopped for good.
 // A lost reply, a timeout or an unreadable record never counts as either. Every check and its write happen in one
-// synchronous step, which is the lock: one server process owns a data folder.
+// synchronous step, which is the lock: one server process owns a data folder, and it creates this once.
+// Open risk: a record that is gone reads as a server that never took part in a clone.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { PublicError } from "../public-error.ts";
-import { type CloneMessage, type InstallationIdentity, installationIdentity, newIdentityKey, operationId, signMessage, usableKey, verifiedMessage } from "./messages.ts";
+import { type CloneMessage, type CloneMessageKind, type CloneParties, type InstallationIdentity, installationIdentity, newIdentityKey, operationId, signMessage, usableKey, verifiedMessage } from "./messages.ts";
 import { CLONE_MOVE_FILE, type CloneRecord, readCloneRecord, type SourceRecord, type TargetRecord, writeCloneRecord } from "./record.ts";
 
 export const STAGE_MAX_MS = 24 * 60 * 60_000;
+export const DRAIN_MAX_MS = 60_000;
 
 const TEXT = {
   unreadable: "This server can't read its record of a move, so it runs nothing. Restore the record or ask for help before you continue.",
   sourceHeld: "This server is being cloned to another server. Undo the move to work here again.",
   targetHeld: "This copy isn't in use. Finish the move from the old server first.",
+  ended: "This copy isn't in use. The move to it has ended.",
   otherMove: "This server already takes part in a move.",
   unknown: "This server doesn't know that move.",
   over: "That step of the move is no longer possible.",
@@ -36,26 +40,36 @@ export interface CloneDrain {
 
 export type CloneMove = ReturnType<typeof createCloneMove>;
 
-export function createCloneMove({ dataDir, installation, now = Date.now, write = writeCloneRecord }: {
+export function createCloneMove({ dataDir, installation, now = Date.now, write = writeCloneRecord, drainMs = DRAIN_MAX_MS }: {
   dataDir: string;
   installation: string;
   now?: () => number;
   write?: typeof writeCloneRecord;
+  drainMs?: number;
 }) {
   const path = join(dataDir, CLONE_MOVE_FILE);
   const read = readCloneRecord(path, installation);
-  const unreadable = read === "unreadable";
+  let unreadable = read === "unreadable";
   let record: CloneRecord | null = read === "unreadable" ? null : read;
   let running = 0;
   let quiet: Array<() => void> = [];
 
   const save = (next: CloneRecord) => {
-    write(path, next);
+    try {
+      write(path, next);
+    } catch (error) {
+      // The new record can be in place and still not be safe on disk. Then neither the old nor the new one can be trusted.
+      if (!isDeepStrictEqual(readCloneRecord(path, installation), record)) unreadable = true;
+      throw error;
+    }
     record = next;
   };
-  const kept = (): CloneRecord => {
+  const known = (): CloneRecord | null => {
     if (unreadable) throw refuse("unreadable");
-    if (!record) save({ v: 1, self: { installation, ...newIdentityKey() }, source: null, target: null, ended: [], used: [] });
+    return record;
+  };
+  const kept = (): CloneRecord => {
+    if (!known()) save({ v: 1, self: { installation, ...newIdentityKey() }, source: null, target: null, ended: [], used: [] });
     return record!;
   };
   const self = (): InstallationIdentity => {
@@ -66,12 +80,12 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
   const setTarget = (target: TargetRecord) => save({ ...kept(), target, used: withId(target.operation) });
   const withId = (operation: string) => (kept().used.includes(operation) ? kept().used : [...kept().used, operation]);
   const sourceOf = (operation: string): SourceRecord => {
-    const source = kept().source;
+    const source = known()?.source;
     if (source?.operation !== operation) throw refuse("unknown");
     return source;
   };
   const targetOf = (operation: string): TargetRecord => {
-    const target = kept().target;
+    const target = known()?.target;
     if (target?.operation !== operation) throw refuse("unknown");
     return target;
   };
@@ -90,11 +104,19 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
   const targetRuns = () => !record?.target || record.target.state === "committed";
   const refusal = (): string | null => {
     if (unreadable) return TEXT.unreadable;
-    if (!targetRuns()) return TEXT.targetHeld;
+    if (!targetRuns()) return record?.target?.state === "staged" ? TEXT.targetHeld : TEXT.ended;
     return sourceRuns() ? null : TEXT.sourceHeld;
   };
 
-  const untilQuiet = () => running === 0 ? Promise.resolve() : new Promise<void>((done) => { quiet.push(done); });
+  const signed = (kind: CloneMessageKind, parties: CloneParties, freeze: string | null) => signMessage(kind, parties, freeze, kept().self.secret);
+  const untilQuiet = () => running === 0 ? Promise.resolve() : new Promise<void>((done, fail) => {
+    const late = setTimeout(() => {
+      quiet = quiet.filter((one) => one !== ended);
+      fail(refuse("busy"));
+    }, drainMs);
+    const ended = () => { clearTimeout(late); done(); };
+    quiet.push(ended);
+  });
   async function drain({ stop, idle }: CloneDrain): Promise<void> {
     await stop();
     await untilQuiet();
@@ -105,13 +127,12 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
     const target = targetOf(operation);
     if (target.state === "revoking") setTarget({ ...partiesOf(target), state: "revoked", freeze: target.freeze });
     else if (target.state !== "revoked") throw refuse("over");
-    return signMessage("stopped", partiesOf(target), target.freeze, kept().self.secret);
+    return signed("stopped", partiesOf(target), target.freeze);
   }
 
   return {
     /** Who this installation is, for the other side to pin over a connection the owner signed in to. */
     identity: self,
-    /** Why this server may start no work now; null when it may. */
     refusal,
     /** Counts one piece of work from its admission to its end. Throws when it may not start; the returned call ends it. */
     enter(): () => void {
@@ -130,7 +151,7 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         }
       };
     },
-    /** What a side has to finish after a restart, before it takes any work. */
+    /** What to finish after a restart, before this server takes any work. */
     unfinished(): { operation: string; step: "revoking" } | { operation: string; step: "resuming"; automations: readonly string[] } | null {
       if (record?.target?.state === "revoking") return { operation: record.target.operation, step: "revoking" };
       if (record?.source?.state === "resuming") return { operation: record.source.operation, step: "resuming", automations: record.source.automations };
@@ -153,25 +174,27 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         if (source.state !== "reserved") throw refuse("over");
         setSource({ ...partiesOf(source), state: "cancelled" });
       },
-      /** Stops this server for the clone and answers the signed confirmation that lets the target start. `busy` and
+      /** Stops this server for the clone and answers the signed confirmation that lets the target start. It needs the
+       * target's `staged` message: a target that never staged could not prove later that it stopped. `busy` and
        * `automations` answer at once, so nothing starts between the check and the write. */
-      freeze(operation: string, { busy, automations }: { busy(): boolean; automations(): string[] }): CloneMessage {
+      freeze(operation: string, { staged, busy, automations }: { staged: unknown; busy(): boolean; automations(): string[] }): CloneMessage {
         let source = sourceOf(operation);
         if (source.state === "reserved") {
           if (!targetRuns()) throw refuse("over");
+          if (!verifiedMessage("staged", partiesOf(source), staged)) throw refuse("unproven");
           if (running > 0 || busy() !== false) throw refuse("busy");
           const frozen: SourceRecord = { ...partiesOf(source), state: "frozen", freeze: randomUUID(), automations: automations() };
           setSource(frozen);
           source = frozen;
         }
         if (source.state !== "frozen") throw refuse("over");
-        return signMessage("frozen", partiesOf(source), source.freeze, kept().self.secret);
+        return signed("frozen", partiesOf(source), source.freeze);
       },
       /** The signed request that the target stops for good. This server stays frozen. */
       undo(operation: string): CloneMessage {
         const source = sourceOf(operation);
         if (source.state !== "frozen") throw refuse("over");
-        return signMessage("undo", partiesOf(source), source.freeze, kept().self.secret);
+        return signed("undo", partiesOf(source), source.freeze);
       },
       /** Takes the target's proof and answers the automations that were on at the freeze. This server runs nothing until
        * `resumed` says that they are back. */
@@ -193,14 +216,21 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
     target: {
       state: (operation: string) => targetOf(operation).state,
       /** Holds this new server for one clone. It runs nothing from here until `commit`. */
-      stage({ operation, source, expiresAt, busy }: { operation: string; source: InstallationIdentity; expiresAt: number; busy(): boolean }): void {
-        if (kept().source || !["expired", undefined].includes(kept().target?.state)) throw refuse("otherMove");
+      stage({ operation, source, expiresAt, busy }: { operation: string; source: InstallationIdentity; expiresAt: number; busy(): boolean }): CloneMessage {
+        if (!["cancelled", undefined].includes(kept().source?.state) || !["expired", undefined].includes(kept().target?.state)) throw refuse("otherMove");
         freshId(operation);
         if (!Number.isSafeInteger(expiresAt) || expiresAt <= now() || expiresAt > now() + STAGE_MAX_MS) throw refuse("over");
         if (running > 0 || busy() !== false) throw refuse("busy");
         const past = kept().target;
         const target: TargetRecord = { operation, source: other(source), target: self(), state: "staged", expiresAt };
         save({ ...kept(), target, ended: past ? [...kept().ended, partiesOf(past)] : kept().ended, used: withId(operation) });
+        return signed("staged", partiesOf(target), null);
+      },
+      /** The `staged` message again, after its first answer was lost. */
+      staged(operation: string): CloneMessage {
+        const target = targetOf(operation);
+        if (target.state !== "staged") throw refuse("over");
+        return signed("staged", partiesOf(target), null);
       },
       /** Lets this server work, once, on the source's signed freeze. */
       commit(operation: string, confirmation: unknown): void {
@@ -229,7 +259,7 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         if (past) {
           const asked = verifiedMessage("undo", past, request);
           if (!asked) throw refuse("unproven");
-          return signMessage("stopped", past, asked.freeze, kept().self.secret);
+          return signed("stopped", past, asked.freeze);
         }
         const target = targetOf(operation);
         const freeze = verifiedMessage("undo", partiesOf(target), request)?.freeze;
@@ -237,7 +267,7 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         if (target.state === "expired") {
           await drain(host);
           if (targetOf(operation).state !== "expired") throw refuse("over");
-          return signMessage("stopped", partiesOf(target), freeze, kept().self.secret);
+          return signed("stopped", partiesOf(target), freeze);
         }
         if (target.state === "staged" || target.state === "committed") {
           if (!sourceRuns()) throw refuse("movedOn");

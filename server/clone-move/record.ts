@@ -1,15 +1,15 @@
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 import { z } from "zod";
 
-import { writeFileDurably } from "../atomic.ts";
+import { syncFolder, writeFileDurably } from "../atomic.ts";
 import { installationIdentity, keyPairMatches, operationId } from "./messages.ts";
 
 export const CLONE_MOVE_FILE = "clone-move.json";
 
 const parties = { operation: operationId, source: installationIdentity, target: installationIdentity };
-/** An automation's key as `switchAutomationsOff` names it. */
-const automationKeys = z.array(z.string().min(1).max(300)).max(100_000);
+const automationKeys = z.array(z.string().min(1));
 
 const sourceRecord = z.discriminatedUnion("state", [
   z.strictObject({ ...parties, state: z.literal("reserved") }),
@@ -54,12 +54,15 @@ export function readCloneRecord(path: string, installation: string): CloneRecord
   }
   try {
     const read = cloneRecord.safeParse(JSON.parse(text));
-    return read.success && read.data.self.installation === installation ? read.data : "unreadable";
+    if (!read.success || read.data.self.installation !== installation) return "unreadable";
+    // A crash can leave a renamed file that a power loss still takes back. Nothing may be signed on such a record.
+    syncFolder(dirname(path));
+    return read.data;
   } catch {
     return "unreadable";
   }
 }
 
 export function writeCloneRecord(path: string, record: CloneRecord): void {
-  writeFileDurably(path, JSON.stringify(record), { mode: 0o600 });
+  writeFileDurably(path, JSON.stringify(cloneRecord.parse(record)), { mode: 0o600 });
 }

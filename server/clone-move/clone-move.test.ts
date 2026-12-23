@@ -11,19 +11,24 @@ import { CLONE_MOVE_FILE, writeCloneRecord } from "./record.ts";
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
+const secretOf = (side: { dataDir: string }): string => JSON.parse(readFileSync(join(side.dataDir, CLONE_MOVE_FILE), "utf8")).self.secret;
+
 /** One synthetic installation whose server can restart on the same data folder. */
 function installation(name: string) {
   const dataDir = mkdtempSync(join(tmpdir(), `clone-${name}-`));
   dirs.push(dataDir);
   const clock = { now: 1_000_000 };
-  const open = (write?: typeof writeCloneRecord) => createCloneMove({ dataDir, installation: name, now: () => clock.now, ...(write ? { write } : {}) });
+  const open = (write?: typeof writeCloneRecord) => createCloneMove({ dataDir, installation: name, now: () => clock.now, drainMs: 200, ...(write ? { write } : {}) });
   const side = { dataDir, clock, move: open(), restart: (write?: typeof writeCloneRecord) => { side.move = open(write); return side.move; } };
   return side;
 }
 type Side = ReturnType<typeof installation>;
 
 const calm: CloneDrain = { stop: async () => {}, idle: () => true };
-const still = { busy: () => false, automations: () => ["routine:daily", "webhook:orders"] };
+const quietly = { busy: () => false, automations: () => ["routine:daily", "webhook:orders"] };
+const freeze = (source: Side, target: Side, operation: string) => source.move.source.freeze(operation, { ...quietly, staged: target.move.target.staged(operation) });
+const confirmAgain = (source: Side, operation: string) => source.move.source.freeze(operation, { ...quietly, staged: null });
+const partiesOf = ({ source, target, operation }: { source: Side; target: Side; operation: string }) => ({ operation, source: source.move.identity(), target: target.move.identity() });
 const runs = (move: CloneMove) => {
   try { move.enter()(); return true; } catch { return false; }
 };
@@ -35,11 +40,11 @@ function staged() {
   return { source, target, operation };
 }
 function stage(target: Side, source: Side, operation: string) {
-  target.move.target.stage({ operation, source: source.move.identity(), expiresAt: target.clock.now + 60_000, busy: () => false });
+  return target.move.target.stage({ operation, source: source.move.identity(), expiresAt: target.clock.now + 60_000, busy: () => false });
 }
 function committed() {
   const pair = staged();
-  pair.target.move.target.commit(pair.operation, pair.source.move.source.freeze(pair.operation, still));
+  pair.target.move.target.commit(pair.operation, freeze(pair.source, pair.target, pair.operation));
   return pair;
 }
 
@@ -47,7 +52,7 @@ describe("cutover", () => {
   it("runs work on one side only, before and after the target starts", () => {
     const { source, target, operation } = staged();
     expect([runs(source.move), runs(target.move)]).toEqual([true, false]);
-    const confirmation = source.move.source.freeze(operation, still);
+    const confirmation = freeze(source, target, operation);
     expect([runs(source.move), runs(target.move)]).toEqual([false, false]);
     target.move.target.commit(operation, confirmation);
     expect([runs(source.move), runs(target.move)]).toEqual([false, true]);
@@ -55,25 +60,26 @@ describe("cutover", () => {
   });
 
   it("refuses to freeze a busy source and leaves it working", () => {
-    const { source, operation } = staged();
+    const { source, target, operation } = staged();
     const end = source.move.enter();
-    expect(() => source.move.source.freeze(operation, still)).toThrow("still working");
+    expect(() => freeze(source, target, operation)).toThrow("still working");
     end();
-    expect(() => source.move.source.freeze(operation, { ...still, busy: () => true })).toThrow("still working");
+    expect(() => source.move.source.freeze(operation, { ...quietly, staged: target.move.target.staged(operation), busy: () => true })).toThrow("still working");
     expect(source.move.source.state(operation)).toBe("reserved");
     expect(runs(source.move)).toBe(true);
   });
 
   it("has the freeze on disk before it answers the confirmation", () => {
-    const { source, operation } = staged();
+    const { source, target, operation } = staged();
     source.restart(() => { throw new Error("disk full"); });
-    expect(() => source.move.source.freeze(operation, still)).toThrow("disk full");
+    expect(() => freeze(source, target, operation)).toThrow("disk full");
+    expect(runs(source.move)).toBe(true);
     expect(source.restart().source.state(operation)).toBe("reserved");
   });
 
   it("never starts the target when its commit can't be written", () => {
     const { source, target, operation } = staged();
-    const confirmation = source.move.source.freeze(operation, still);
+    const confirmation = freeze(source, target, operation);
     target.restart(() => { throw new Error("disk full"); });
     expect(() => target.move.target.commit(operation, confirmation)).toThrow("disk full");
     expect(runs(target.move)).toBe(false);
@@ -82,8 +88,8 @@ describe("cutover", () => {
 
   it("answers the same confirmation and commits once when a reply is lost", () => {
     const { source, target, operation } = staged();
-    const first = source.move.source.freeze(operation, still);
-    const again = source.restart().source.freeze(operation, { busy: () => true, automations: () => [] });
+    const first = freeze(source, target, operation);
+    const again = source.restart().source.freeze(operation, { staged: null, busy: () => true, automations: () => [] });
     expect(again).toEqual(first);
     target.move.target.commit(operation, first);
     target.restart().target.commit(operation, again);
@@ -115,12 +121,12 @@ describe("a confirmation or a proof that doesn't fit", () => {
   it("doesn't start a target on another operation's, another target's, or a forged confirmation", () => {
     const { source, target, operation } = staged();
     const other = committed();
-    const parties = { operation, source: source.move.identity(), target: target.move.identity() };
+    const parties = partiesOf({ source, target, operation });
     const forged = signMessage("frozen", parties, crypto.randomUUID(), newIdentityKey().secret);
-    for (const wrong of [undefined, {}, forged, other.source.move.source.freeze(other.operation, still), { ...other.source.move.source.freeze(other.operation, still), operation }]) {
+    for (const wrong of [undefined, {}, forged, confirmAgain(other.source, other.operation), { ...confirmAgain(other.source, other.operation), operation }]) {
       expect(() => target.move.target.commit(operation, wrong)).toThrow("doesn't belong");
     }
-    const frozen = source.move.source.freeze(operation, still);
+    const frozen = freeze(source, target, operation);
     expect(() => target.move.target.commit(operation, { ...frozen, freeze: crypto.randomUUID() })).toThrow("doesn't belong");
     expect(() => target.move.target.commit(operation, source.move.source.undo(operation))).toThrow("doesn't belong");
     expect(runs(target.move)).toBe(false);
@@ -138,11 +144,43 @@ describe("a confirmation or a proof that doesn't fit", () => {
 
   it("doesn't stop a target on a request that its source didn't sign", async () => {
     const { source, target, operation } = committed();
-    const parties = { operation, source: source.move.identity(), target: target.move.identity() };
+    const parties = partiesOf({ source, target, operation });
     const forged = signMessage("undo", parties, crypto.randomUUID(), newIdentityKey().secret);
     await expect(target.move.target.revoke(operation, forged, calm)).rejects.toThrow("doesn't belong");
-    await expect(target.move.target.revoke(operation, source.move.source.freeze(operation, still), calm)).rejects.toThrow("doesn't belong");
+    await expect(target.move.target.revoke(operation, confirmAgain(source, operation), calm)).rejects.toThrow("doesn't belong");
     expect(runs(target.move)).toBe(true);
+  });
+});
+
+describe("a well-signed message about something else", () => {
+  it("doesn't freeze a source whose target never staged, so an undo always has someone to answer it", () => {
+    const { source, target, operation } = committed();
+    const back = target.move.source.reserve(source.move.identity());
+    expect(() => stage(source, target, back.operation)).toThrow("already takes part");
+    for (const said of [undefined, {}, confirmAgain(source, operation)]) {
+      expect(() => target.move.source.freeze(back.operation, { ...quietly, staged: said })).toThrow("doesn't belong");
+    }
+    expect(runs(target.move)).toBe(true);
+  });
+
+  it("refuses a proof of another freeze", () => {
+    const pair = committed();
+    const wrong = signMessage("stopped", partiesOf(pair), crypto.randomUUID(), secretOf(pair.target));
+    expect(() => pair.source.move.source.resume(pair.operation, wrong)).toThrow("doesn't belong");
+    expect(runs(pair.source.move)).toBe(false);
+  });
+
+  it("refuses an undo and a second commit of another freeze", async () => {
+    const pair = committed();
+    const secret = secretOf(pair.source);
+    await expect(pair.target.move.target.revoke(pair.operation, signMessage("undo", partiesOf(pair), crypto.randomUUID(), secret), calm)).rejects.toThrow("doesn't belong");
+    expect(() => pair.target.move.target.commit(pair.operation, signMessage("frozen", partiesOf(pair), crypto.randomUUID(), secret))).toThrow("no longer possible");
+    expect(runs(pair.target.move)).toBe(true);
+  });
+
+  it("refuses a freeze that names none", () => {
+    const pair = staged();
+    expect(() => pair.target.move.target.commit(pair.operation, signMessage("frozen", partiesOf(pair), null, secretOf(pair.source)))).toThrow("doesn't belong");
   });
 });
 
@@ -175,6 +213,18 @@ describe("undo", () => {
     expect(runs(target.restart())).toBe(false);
   });
 
+  it("waits for every job, also when one of them is ended twice, and gives up in time", async () => {
+    const { source, target, operation } = committed();
+    const request = source.move.source.undo(operation);
+    const first = target.move.enter(), second = target.move.enter();
+    first();
+    first();
+    await expect(target.move.target.revoke(operation, request, calm)).rejects.toThrow("still working");
+    expect(target.move.target.state(operation)).toBe("revoking");
+    second();
+    expect((await target.move.target.revoke(operation, request, calm)).kind).toBe("stopped");
+  });
+
   it("gives no proof while work that this process doesn't count still runs, and finishes after a restart", async () => {
     const { source, target, operation } = committed();
     const request = source.move.source.undo(operation);
@@ -196,7 +246,7 @@ describe("undo", () => {
 
   it("rejects a delayed activation after the undo, also after a restart", async () => {
     const { source, target, operation } = staged();
-    const confirmation = source.move.source.freeze(operation, still);
+    const confirmation = freeze(source, target, operation);
     const proof = await target.move.target.revoke(operation, source.move.source.undo(operation), calm);
     source.move.source.resume(operation, proof);
     source.move.source.resumed(operation);
@@ -219,7 +269,7 @@ describe("undo", () => {
     const third = installation("third");
     const next = target.move.source.reserve(third.move.identity());
     stage(third, target, next.operation);
-    third.move.target.commit(next.operation, target.move.source.freeze(next.operation, still));
+    third.move.target.commit(next.operation, freeze(target, third, next.operation));
     const request = source.move.source.undo(operation);
     await expect(target.move.target.revoke(operation, request, calm)).rejects.toThrow("cloned on");
     expect([runs(source.move), runs(target.move), runs(third.move)]).toEqual([false, false, true]);
@@ -234,14 +284,14 @@ describe("undo", () => {
     const { source, target, operation } = committed();
     const next = target.move.source.reserve(installation("third").move.identity());
     await target.move.target.revoke(operation, source.move.source.undo(operation), calm);
-    expect(() => target.move.source.freeze(next.operation, still)).toThrow("no longer possible");
+    expect(() => target.move.source.freeze(next.operation, { ...quietly, staged: null })).toThrow("no longer possible");
   });
 });
 
 describe("commit or expire", () => {
   it("refuses a commit once the time is over, though no timer ran", () => {
     const { source, target, operation } = staged();
-    const confirmation = source.move.source.freeze(operation, still);
+    const confirmation = freeze(source, target, operation);
     target.clock.now += 60_000;
     expect(() => target.move.target.commit(operation, confirmation)).toThrow("too long");
     expect(target.restart().target.state(operation)).toBe("expired");
@@ -249,7 +299,7 @@ describe("commit or expire", () => {
 
   it("lets only the first of the two win", () => {
     const first = staged();
-    const confirmation = first.source.move.source.freeze(first.operation, still);
+    const confirmation = freeze(first.source, first.target, first.operation);
     expect(first.target.move.target.expire(first.operation)).toBe(true);
     expect(() => first.target.move.target.commit(first.operation, confirmation)).toThrow("too long");
     const second = committed();
@@ -259,7 +309,7 @@ describe("commit or expire", () => {
 
   it("proves an expired clone never ran, also after another one was staged", async () => {
     const { source, target, operation } = staged();
-    source.move.source.freeze(operation, still);
+    freeze(source, target, operation);
     target.move.target.expire(operation);
     const request = source.move.source.undo(operation);
     const proof = await target.move.target.revoke(operation, request, calm);
@@ -272,7 +322,72 @@ describe("commit or expire", () => {
   });
 });
 
+describe("an expired target", () => {
+  it("still drains before it answers, and answers nothing once another clone was staged meanwhile", async () => {
+    const { source, target, operation } = staged();
+    freeze(source, target, operation);
+    target.move.target.expire(operation);
+    const request = source.move.source.undo(operation);
+    await expect(target.move.target.revoke(operation, request, { ...calm, idle: () => false })).rejects.toThrow("still working");
+    const third = installation("third");
+    const stop = async () => { stage(target, third, third.move.source.reserve(target.move.identity()).operation); };
+    await expect(target.move.target.revoke(operation, request, { ...calm, stop })).rejects.toThrow("doesn't know");
+  });
+
+  it("answers an earlier clone only on its own source's request", async () => {
+    const pair = staged();
+    pair.target.move.target.expire(pair.operation);
+    const third = installation("third");
+    stage(pair.target, third, third.move.source.reserve(pair.target.move.identity()).operation);
+    const forged = signMessage("undo", partiesOf(pair), crypto.randomUUID(), secretOf(third));
+    await expect(pair.target.move.target.revoke(pair.operation, forged, calm)).rejects.toThrow("doesn't belong");
+  });
+});
+
+describe("who may take part", () => {
+  it("won't reserve a clone from a copy that isn't in use", () => {
+    const { target } = staged();
+    expect(() => target.move.source.reserve(installation("third").move.identity())).toThrow("already takes part");
+  });
+
+  it("lets a server whose own clone was cancelled become a target", () => {
+    const { source, operation } = staged();
+    source.move.source.cancel(operation);
+    const third = installation("third");
+    expect(stage(source, third, third.move.source.reserve(source.move.identity()).operation).kind).toBe("staged");
+    expect(runs(source.move)).toBe(false);
+  });
+
+  it("refuses an end of the stage that is over or no whole number, and its own key under another name", () => {
+    const { source } = staged();
+    const third = installation("third");
+    for (const expiresAt of [third.clock.now, third.clock.now + 0.5, Number.NaN]) {
+      expect(() => third.move.target.stage({ operation: crypto.randomUUID(), source: source.move.identity(), expiresAt, busy: () => false })).toThrow("no longer possible");
+    }
+    expect(() => third.move.source.reserve({ installation: "other", key: third.move.identity().key })).toThrow("to itself");
+  });
+});
+
 describe("the record", () => {
+  it("refuses to save what it couldn't read back, and the source works on", () => {
+    const { source, target, operation } = staged();
+    const wrong = { ...quietly, staged: target.move.target.staged(operation), automations: () => [""] };
+    expect(() => source.move.source.freeze(operation, wrong)).toThrow();
+    expect([runs(source.move), runs(source.restart())]).toEqual([true, true]);
+    const long = `webhook:${"x".repeat(5_000)}`;
+    source.move.source.freeze(operation, { ...wrong, automations: () => [long] });
+    expect(source.restart().source.state(operation)).toBe("frozen");
+  });
+
+  it("runs nothing and signs nothing when a save may or may not be on disk", () => {
+    const { source, target, operation } = staged();
+    source.restart((path, record) => { writeCloneRecord(path, record); throw new Error("sync failed"); });
+    expect(() => freeze(source, target, operation)).toThrow("sync failed");
+    expect(runs(source.move)).toBe(false);
+    expect(() => confirmAgain(source, operation)).toThrow("can't read its record");
+    expect(confirmAgain({ ...source, move: source.restart() }, operation).kind).toBe("frozen");
+  });
+
   it("runs nothing and changes nothing when it can't be read", () => {
     for (const damage of ["", "{}", "not json"]) {
       const { source, target, operation } = committed();
@@ -302,6 +417,7 @@ describe("the record", () => {
     const side = installation("plain");
     expect(runs(side.move)).toBe(true);
     expect(side.move.unfinished()).toBeNull();
+    expect(() => side.move.target.state(crypto.randomUUID())).toThrow("doesn't know");
     expect(() => readFileSync(join(side.dataDir, CLONE_MOVE_FILE))).toThrow("ENOENT");
   });
 });

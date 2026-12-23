@@ -7,15 +7,17 @@ export const operationId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{
 export const installationIdentity = z.strictObject({ installation: z.string().regex(/^[\w-]{1,100}$/u), key: z.string().regex(/^[\w-]{40,200}$/u) });
 export type InstallationIdentity = z.infer<typeof installationIdentity>;
 
-/** `frozen`: the source says that it stopped for this operation. `undo`: the source asks the target to stop for good.
+/** `staged`: the target says that it holds itself for this operation and runs nothing, so it can also answer an undo.
+ * `frozen`: the source says that it stopped for this operation. `undo`: the source asks the target to stop for good.
  * `stopped`: the target proves that no work of this operation runs there or can ever start. */
-export type CloneMessageKind = "frozen" | "undo" | "stopped";
-const SIGNER = { frozen: "source", undo: "source", stopped: "target" } as const satisfies Record<CloneMessageKind, "source" | "target">;
+export type CloneMessageKind = "staged" | "frozen" | "undo" | "stopped";
+const SIGNER = { staged: "target", frozen: "source", undo: "source", stopped: "target" } as const satisfies Record<CloneMessageKind, "source" | "target">;
 
 export const cloneMessage = z.strictObject({
-  kind: z.enum(["frozen", "undo", "stopped"]),
+  kind: z.enum(["staged", "frozen", "undo", "stopped"]),
   operation: operationId,
-  freeze: operationId,
+  /** The one freeze that the message is about; null for `staged`, which comes before it. */
+  freeze: operationId.nullable(),
   signature: z.string().regex(/^[\w-]{86}$/u),
 });
 export type CloneMessage = z.infer<typeof cloneMessage>;
@@ -55,11 +57,11 @@ export function keyPairMatches(key: string, secret: string): boolean {
   }
 }
 
-function signedBytes(kind: CloneMessageKind, { operation, source, target }: CloneParties, freeze: string): Buffer {
+function signedBytes(kind: CloneMessageKind, { operation, source, target }: CloneParties, freeze: string | null): Buffer {
   return Buffer.from(JSON.stringify(["seira clone move v1", kind, operation, source.installation, source.key, target.installation, target.key, freeze]));
 }
 
-export function signMessage(kind: CloneMessageKind, parties: CloneParties, freeze: string, secret: string): CloneMessage {
+export function signMessage(kind: CloneMessageKind, parties: CloneParties, freeze: string | null, secret: string): CloneMessage {
   return { kind, operation: parties.operation, freeze, signature: sign(null, signedBytes(kind, parties, freeze), privateKey(secret)).toString("base64url") };
 }
 
@@ -67,6 +69,7 @@ export function signMessage(kind: CloneMessageKind, parties: CloneParties, freez
 export function verifiedMessage(kind: CloneMessageKind, parties: CloneParties, value: unknown): CloneMessage | null {
   const message = cloneMessage.safeParse(value);
   if (!message.success || message.data.kind !== kind || message.data.operation !== parties.operation) return null;
+  if ((message.data.freeze === null) !== (kind === "staged")) return null;
   try {
     const signed = verify(null, signedBytes(kind, parties, message.data.freeze), publicKey(parties[SIGNER[kind]].key), Buffer.from(message.data.signature, "base64url"));
     return signed ? message.data : null;
