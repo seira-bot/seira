@@ -9,15 +9,19 @@ import { pipeline } from "node:stream/promises";
 
 import { isPublicError, PublicError } from "../public-error.ts";
 import { commitPendingWorkspaceRestore, MAX_WORKSPACE_BACKUP_UPLOAD_BYTES, removeWorkspaceBackupJob, stageWorkspaceBackup } from "../workspace-backup.ts";
+import { claimedTarBytes } from "../workspace-backup-codec.ts";
+import { unpackSpaceNeeded } from "../workspace-backup-space.ts";
 import type { CloneMove } from "./clone-move.ts";
 import type { CopyOffer } from "./messages.ts";
 import { reasonFor } from "./reason.ts";
 
 /** One part of the file; what a proxy takes in one request is often less. */
 export const MAX_PART_BYTES = 8 * 1024 ** 2;
-/** The file, its plain text and the restored files lie side by side for a while. */
+/** The file, its plain text and the restored files lie side by side for a while. A compressed file needs more, which its start tells. */
 const ROOM_FACTOR = 3;
 const MARGIN_BYTES = 512 * 1024 ** 2;
+/** The part of the file that tells its unpacked size. */
+const HEADER_BYTES = 27;
 
 /** The old server takes it as no answer yet, and asks again. */
 const LATER = 503;
@@ -57,7 +61,7 @@ export interface IncomingCopyDeps {
 const freeOn = (directory: string): number => { const { bavail, bsize } = statfsSync(directory); return Number(bavail) * Number(bsize); };
 
 export function createIncomingCopy({ dataDir, version, move, restored, exclusive, restart, freeBytes = freeOn, log = console.warn }: IncomingCopyDeps) {
-  type Copy = { operation: string; freeze: string; offer: CopyOffer; file: string; received: number; busy: boolean; step: "receiving" | "checking" | "restarting" | "failed"; problem?: string };
+  type Copy = { operation: string; freeze: string; offer: CopyOffer; file: string; received: number; busy: boolean; roomChecked?: true; step: "receiving" | "checking" | "restarting" | "failed"; problem?: string };
   let copy: Copy | null = null;
 
   const here = (operation: string) => {
@@ -80,6 +84,20 @@ export function createIncomingCopy({ dataDir, version, move, restored, exclusive
     return join(folder, `${operation}.seirabackup`);
   }
   const drop = (file: string) => rmSync(file, { force: true });
+  const tooFull = (needed: number): string | null => freeBytes(dataDir) >= needed ? null
+    : `The new server's disk is too full: the copy needs about ${Math.ceil(needed / 1024 ** 3)} GB of free space there.`;
+  /** Once, when the start of the file is here: a compressed copy that cannot be unpacked stops before the rest of it arrives. */
+  function checkRoom(taken: Copy): void {
+    if (taken.roomChecked || taken.received < Math.min(HEADER_BYTES, taken.offer.bytes)) return;
+    taken.roomChecked = true;
+    const { bytes } = taken.offer, tarBytes = claimedTarBytes(taken.file);
+    const problem = tarBytes === null ? null : tooFull(bytes - taken.received + bytes + unpackSpaceNeeded(bytes, tarBytes) + MARGIN_BYTES);
+    if (!problem) return;
+    drop(taken.file);
+    taken.step = "failed";
+    taken.problem = problem;
+    log("clone move: the disk is too full for the copy");
+  }
 
   async function install(taken: Copy): Promise<void> {
     try {
@@ -135,7 +153,8 @@ export function createIncomingCopy({ dataDir, version, move, restored, exclusive
       copy = null;
       const file = fileFor(operation);
       drop(file);
-      if (freeBytes(dataDir) < offer.bytes * ROOM_FACTOR + MARGIN_BYTES) throw new PublicError(`The new server's disk is too full: the copy needs about ${Math.ceil((offer.bytes * ROOM_FACTOR + MARGIN_BYTES) / 1024 ** 3)} GB of free space there.`, 409);
+      const problem = tooFull(offer.bytes * ROOM_FACTOR + MARGIN_BYTES);
+      if (problem) throw new PublicError(problem, 409);
       writeFileSync(file, "", { flag: "wx", mode: 0o600 });
       copy = { operation, freeze, offer, file, received: 0, busy: false, step: "receiving" };
       return view(operation);
@@ -162,6 +181,7 @@ export function createIncomingCopy({ dataDir, version, move, restored, exclusive
         try { truncateSync(taken.file, offset); } catch {}
         throw error;
       } finally { taken.busy = false; }
+      if (copy === taken) checkRoom(taken);
       return view(operation);
     },
     /** Checks the whole file and puts it in place, which outlasts the request. */

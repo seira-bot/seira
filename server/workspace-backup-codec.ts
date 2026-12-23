@@ -1,13 +1,15 @@
 // The encrypted file around a workspace backup's tar. Nothing is decompressed before the GCM tag of the whole file is checked, and never
 // more than the length the header declares. docs/design/issue-1328-design.md has the format and the reason for each limit.
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt } from "node:crypto";
-import { closeSync, constants, createReadStream, createWriteStream, fstatSync, fsyncSync, openSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, createReadStream, createWriteStream, fsyncSync, openSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import * as nodeZlib from "node:zlib";
+import { PublicError } from "./public-error.ts";
 import { readBackupMagic } from "./workspace-backup-legacy.ts";
-import { assertRestoreSpace, type FreeSpace } from "./workspace-backup-space.ts";
+import { assertRestoreSpace, type FreeSpace, unpackSpaceNeeded } from "./workspace-backup-space.ts";
 
 export const MAX_WORKSPACE_BACKUP_BYTES = 10 * 1024 ** 3;
 export const MAX_WORKSPACE_BACKUP_UPLOAD_BYTES = MAX_WORKSPACE_BACKUP_BYTES + 256 * 1024 ** 2;
@@ -128,10 +130,11 @@ async function writeOnce(path: string, source: ArchiveSource, opening: Buffer, z
 
 /** Checks and decrypts the file at `inputPath`, and writes its tar to `tarPath`. A failure can leave files beside `tarPath`: the caller removes that folder. */
 export async function openArchive(inputPath: string, tarPath: string, password: string, deps: CodecDeps = {}): Promise<void> {
-  const fd = openSync(inputPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await open(inputPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = file.fd;
   let key: Buffer | undefined;
   try {
-    const stat = fstatSync(fd);
+    const stat = await file.stat();
     const size = stat.size;
     if (!stat.isFile() || size < MAGIC_V1.length + SALT_BYTES + IV_BYTES + TAG_BYTES || size > MAX_WORKSPACE_BACKUP_UPLOAD_BYTES) throw new Error("Invalid or oversized workspace backup file.");
     const magic = readBackupMagic(fd, [MAGIC_V1, MAGIC_V2]);
@@ -149,16 +152,39 @@ export async function openArchive(inputPath: string, tarPath: string, password: 
     decipher.setAuthTag(tag);
     const payload = packed ? `${tarPath}.zst` : tarPath;
     try {
-      await pipeline(createReadStream(inputPath, { fd, autoClose: false, start: header.length, end: size - TAG_BYTES - 1 }), decipher,
+      await pipeline(bytesOf(file, header.length, size - TAG_BYTES), decipher,
         createWriteStream(payload, { flags: "wx", mode: 0o600 }));
-    } catch {
-      throw new Error("The backup password is incorrect, or the backup file is damaged. Nothing was restored.");
+    } catch (error) {
+      throw diskFull(error) ?? new Error("The backup password is incorrect, or the backup file is damaged. Nothing was restored.");
     }
     if (!packed) return;
-    assertRestoreSpace(dirname(tarPath), packed.tarBytes, deps.statfs);
+    assertRestoreSpace(dirname(tarPath), unpackSpaceNeeded(payloadBytes, packed.tarBytes), deps.statfs);
     await unpack(payload, tarPath, packed);
     rmSync(payload);
-  } finally { key?.fill(0); closeSync(fd); }
+  } finally { key?.fill(0); await file.close(); }
+}
+
+/** The bytes from `start` up to `end`. A stream would close the file under its owner when the pipeline fails. */
+async function* bytesOf(file: FileHandle, start: number, end: number): AsyncGenerator<Buffer> {
+  for (let at = start; at < end;) {
+    const { bytesRead, buffer } = await file.read(Buffer.allocUnsafe(Math.min(256 * 1024, end - at)), 0, null, at);
+    if (!bytesRead) throw new Error(UNSUPPORTED);
+    at += bytesRead;
+    yield buffer.subarray(0, bytesRead);
+  }
+}
+
+const diskFull = (error: unknown): PublicError | null =>
+  (error as NodeJS.ErrnoException).code === "ENOSPC" ? new PublicError("The disk is full. Free some space and try again. Nothing was restored.", 507) : null;
+
+/** The tar's length as a compressed file's header claims it, or null for every other file. Nobody has checked it yet: use it only to refuse. */
+export function claimedTarBytes(path: string): number | null {
+  const start = Buffer.alloc(MAGIC_V2.length + V2_FIELDS_BYTES);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try { if (readSync(fd, start, 0, start.length, 0) !== start.length) return null; } finally { closeSync(fd); }
+  if (!start.subarray(0, MAGIC_V2.length).equals(MAGIC_V2) || start.readUInt8(MAGIC_V2.length) !== CODEC_ZSTD) return null;
+  const claimed = start.readBigUInt64BE(MAGIC_V2.length + 1);
+  return claimed > BigInt(MAX_WORKSPACE_BACKUP_UPLOAD_BYTES) ? null : Number(claimed);
 }
 
 /** What a version 2 header says about its payload: null when the payload is the tar itself. Throws for a header that no export writes. */
@@ -184,7 +210,7 @@ async function unpack(payload: string, tarPath: string, { tarBytes, zstd }: { ta
     await pipeline(createReadStream(payload), decompress, exactBytes(tarBytes, WRONG_LENGTH), createWriteStream(tarPath, { flags: "wx", mode: 0o600 }));
   } catch (error) {
     // The decoder's own codes. A disk error keeps its text.
-    if (!/^Z(?:STD)?_/.test((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    if (!/^Z(?:STD)?_/.test((error as NodeJS.ErrnoException).code ?? "")) throw diskFull(error) ?? error;
     throw new Error("The compressed data in this backup is damaged or not supported. Nothing was restored.", { cause: error });
   }
 }

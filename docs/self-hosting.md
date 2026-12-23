@@ -2703,7 +2703,8 @@ runs twice. You can undo it.
 - On both servers, an [update helper](#updating) that knows about clones, if the server uses one. Seira names the command
   when it is too old.
 - Free disk space: on the old server as much as a full backup needs, up to about twice the data. On the
-  new one three times the size of the encrypted copy, plus 512 MB. It refuses with less, once both servers stand still.
+  new one up to about twice the data, plus the encrypted copy twice, plus 512 MB. It refuses with less, once both servers
+  stand still.
 
 **Steps**
 

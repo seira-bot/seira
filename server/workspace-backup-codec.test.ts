@@ -2,10 +2,11 @@ import { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Transform } from "node:stream";
 import * as zlib from "node:zlib";
 import { Header } from "tar";
-import { afterEach, describe, expect, it } from "vitest";
-import { exactBytes, MAX_WORKSPACE_BACKUP_UPLOAD_BYTES, openArchive, STORED_NOTE, writeArchive, type CodecDeps } from "./workspace-backup-codec.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { claimedTarBytes, exactBytes, MAX_WORKSPACE_BACKUP_UPLOAD_BYTES, openArchive, STORED_NOTE, writeArchive, type CodecDeps } from "./workspace-backup-codec.ts";
 import { createWorkspaceBackupSnapshot, stagedWorkspaceData, stageWorkspaceBackup } from "./workspace-backup.ts";
 
 const PASSWORD = "fixture-backup-password-only";
@@ -198,6 +199,35 @@ describe("an import of a version 2 file", () => {
     await refused(change((bytes) => { bytes[18] = 0; bytes.writeBigUInt64BE(BigInt(bytes.length - V2_HEADER_BYTES - 16), 19); }), /password is incorrect, or the backup file is damaged/);
   });
 
+  it("starts no decoder before the tag of the whole file is checked", async () => {
+    const bytes = readFileSync(sealed(zlib.zstdCompressSync(Buffer.alloc(2048)), { tarBytes: 2048 }));
+    const decoder = vi.fn(zlib.createZstdDecompress);
+    const open = (path: string) => openArchive(path, join(folder(), "archive.tar"), PASSWORD, { zlib: { ...zlib, createZstdDecompress: decoder } });
+    const path = join(folder(), "x");
+    writeFileSync(path, bytes);
+    await open(path);
+    expect(decoder).toHaveBeenCalledTimes(1);
+    decoder.mockClear();
+    bytes[bytes.length - 1] ^= 1;
+    writeFileSync(path, bytes);
+    await expect(open(path)).rejects.toThrow(/password is incorrect, or the backup file is damaged/);
+    expect(decoder).not.toHaveBeenCalled();
+  });
+
+  it("names a full disk, not a damaged backup", async () => {
+    const file = sealed(zlib.zstdCompressSync(Buffer.alloc(2048)), { tarBytes: 2048 });
+    const full = () => new Transform({ transform: (_chunk, _encoding, done) => done(Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" })) });
+    await expect(openArchive(file, join(folder(), "archive.tar"), PASSWORD, { zlib: { ...zlib, createZstdDecompress: full as never } })).rejects.toMatchObject({ message: expect.stringContaining("The disk is full"), status: 507 });
+  });
+
+  it("tells the unpacked size of a compressed file only", async () => {
+    expect(claimedTarBytes(sealed(Buffer.alloc(64), { tarBytes: 5000 }))).toBe(5000);
+    expect(claimedTarBytes(sealed(Buffer.alloc(64), { tarBytes: 5000, codec: 0 }))).toBeNull();
+    expect(claimedTarBytes(sealed(Buffer.alloc(64), { tarBytes: 2n ** 64n - 1n }))).toBeNull();
+    const other = join(folder(), "x");
+    for (const bytes of [Buffer.from("SEIRA-WORKSPACE-1\n".padEnd(80, "\x01")), Buffer.alloc(3)]) { writeFileSync(other, bytes); expect(claimedTarBytes(other)).toBeNull(); }
+  });
+
   it("refuses a file cut inside its header", async () => {
     const path = join(folder(), "x");
     writeFileSync(path, readFileSync(sealed(Buffer.alloc(2048), { tarBytes: 2048 })).subarray(0, 65));
@@ -208,8 +238,11 @@ describe("an import of a version 2 file", () => {
     const made = await createWorkspaceBackupSnapshot(textWorkspace(), { password: PASSWORD });
     const tarBytes = Number(readFileSync(made.path).readBigUInt64BE(19));
     const free = (bytes: number) => ({ statfs: () => ({ bavail: bytes, bsize: 1 }) });
-    await refused(made.path, /Opening this backup needs about \d+ MB of free disk space, and \d+ MB is free/, free(tarBytes * 2 + 64 * MIB - 1));
-    expect((await stageWorkspaceBackup(folder(), made.path, { password: PASSWORD }, free(tarBytes * 2 + 64 * MIB))).summary.files).toBe(4);
+    // The payload is gone before the files come out of the tar, so its bytes count as free by then.
+    const needed = tarBytes * 2 - (statSync(made.path).size - V2_HEADER_BYTES - 16) + 64 * MIB;
+    await refused(made.path, /Opening this backup needs about \d+ MB of free disk space, and \d+ MB is free/, free(needed - 1));
+    await expect(openArchive(made.path, join(folder(), "archive.tar"), PASSWORD, free(needed - 1))).rejects.toMatchObject({ status: 507 });
+    expect((await stageWorkspaceBackup(folder(), made.path, { password: PASSWORD }, free(needed))).summary.files).toBe(4);
   });
 
   it("refuses more entries than an import may hold", async () => {
