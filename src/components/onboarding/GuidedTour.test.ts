@@ -1,4 +1,4 @@
-import { createElement, type EffectCallback, type ReactNode } from "react";
+import { Children, createElement, isValidElement, type EffectCallback, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_ONBOARDING, WELCOME_VERSION } from "@/lib/onboarding";
@@ -26,7 +26,7 @@ const store = vi.hoisted(() => ({ state: {} as Record<string, unknown>, api: vi.
 vi.mock("@/state/store", () => ({ api: store.api, useStore: () => ({ state: store.state, dispatch: vi.fn() }) }));
 vi.mock("./Spotlight", () => ({ Spotlight: () => null }));
 vi.mock("@/lib/panel-layout", () => ({ usePanelLayout: () => false }));
-import { GuidedTour, TOUR_STEPS } from "./GuidedTour";
+import { BoardOnPhone, GuidedTour, TOUR_STEPS } from "./GuidedTour";
 import { Spotlight } from "./Spotlight";
 
 function render() {
@@ -38,7 +38,7 @@ function render() {
     return tree;
   }
   renderToStaticMarkup(createElement(Capture));
-  return tree as { type?: unknown } | null;
+  return tree as { type?: unknown; props: { children?: ReactNode } } | null;
 }
 
 beforeEach(() => {
@@ -78,5 +78,16 @@ describe("the app tour", () => {
     const scout = { botId: "scout", name: "Scout", at: 1 };
     expect(last({ ...scout, serverName: "Branch office" })).toContain("Admins see each hand-off in Settings → Data → Activity.");
     expect(last(scout)).not.toContain("other Seira");
+  });
+
+  it("names the Board on the last card only", () => {
+    const welcomed = (store.state.config as { onboarding: typeof EMPTY_ONBOARDING }).onboarding;
+    const parts = (hintsSeen: string[]) => {
+      fixture.values = [];
+      store.state = { ...store.state, tourOpen: true, config: { onboarding: { ...welcomed, hintsSeen } } };
+      return Children.toArray(render()!.props.children).map((child) => isValidElement(child) && child.type);
+    };
+    expect(parts([])).not.toContain(BoardOnPhone);
+    expect(parts(TOUR_STEPS.filter((step) => step.id !== "tour.done").map((step) => step.id))).toContain(BoardOnPhone);
   });
 });

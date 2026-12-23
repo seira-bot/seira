@@ -51,6 +51,9 @@ import { Sidebar, TeamMenuItems } from "./Sidebar";
 const drawSidebar = (Sidebar as unknown as { type: (props: import("react").ComponentProps<typeof Sidebar>) => import("react").ReactNode }).type;
 import { PinnedBotRoster } from "./PinnedCircleThreads";
 import { SidebarFooter } from "./SidebarFooter";
+import { SidebarInboxRow } from "./SidebarInboxRow";
+import { SidebarPhoneBar } from "./SidebarPhoneBar";
+import { SidebarPhoneBoardRow } from "./SidebarPhoneBoardRow";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { SidebarSectionTiles, SidebarTileGrid } from "./SidebarTiles";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "./GlassScrollFrame";
@@ -74,10 +77,10 @@ function nodes(value: ReactNode): ReactElement<Props>[] {
     return [child, ...nodes(child.props.children)];
   });
 }
-function render(collapseToIcons = false) {
+function render(collapseToIcons = false, onClose = () => {}) {
   fixture.index = 0;
   fixture.effects = [];
-  const root = drawSidebar({ open: false, onClose: () => {}, collapseToIcons }) as ReactElement<Props>;
+  const root = drawSidebar({ open: false, onClose, collapseToIcons }) as ReactElement<Props>;
   return { root, tree: [root, ...nodes(root.props.children)] };
 }
 const sectionOrder = (tree: ReactElement<Props>[]) => tree.map((node) => node.props["data-sidebar-section-id"]).filter(Boolean);
@@ -133,6 +136,20 @@ describe("Simple-mode sidebar layout", () => {
     expect(sectionTileIds(tree)).toEqual(["lead", "dodo"]);
     expect(listedBots(tree)).toEqual([]);
     expect(otherIds(tree)).toEqual(["atlas"]);
+  });
+
+  it.each([["Simple", false], ["Advanced", true]])("puts the Board under the Inbox on the phone's home in %s, and in its Tools menu", (_mode, advanced) => {
+    fixture.advanced = advanced;
+    expect(render().tree.some((node) => node.type === SidebarPhoneBoardRow || node.type === SidebarPhoneBar)).toBe(false);
+    fixture.values = [];
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { innerWidth: 400, innerHeight: 800, ogb: undefined, setTimeout, clearTimeout, matchMedia: (query: string) => ({ matches: query === PHONE_LAYOUT, addEventListener() {}, removeEventListener() {} }) }));
+    const onClose = vi.fn();
+    const { tree } = render(false, onClose);
+    const at = (type: unknown) => tree.findIndex((node) => node.type === type);
+    expect(at(SidebarInboxRow)).toBeGreaterThan(-1);
+    expect(at(SidebarPhoneBoardRow)).toBe(at(SidebarInboxRow) + 1);
+    expect(tree[at(SidebarPhoneBoardRow)]!.props).toEqual({ large: !advanced, onOpened: onClose });
+    expect(tree[at(SidebarPhoneBar)]!.props.onOpened).toBe(onClose);
   });
 
   it("keeps bot rows on the phone", () => {

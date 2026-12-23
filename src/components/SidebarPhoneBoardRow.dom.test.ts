@@ -107,7 +107,7 @@ describe("the tour's last card", () => {
   it("names the Board on a phone only, and not for a member of a shared desktop app", async () => {
     phone(true);
     await draw(createElement(BoardOnPhone));
-    expect(host.textContent).toContain("Tap Board there");
+    expect(host.textContent).toContain("tap Board");
     fixture.member = true;
     await draw(createElement(BoardOnPhone));
     expect(host.textContent).toBe("");
