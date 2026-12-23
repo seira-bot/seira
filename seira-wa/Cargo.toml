@@ -11,18 +11,26 @@ publish = false
 [features]
 default = []
 # Compiles the pinned WhatsApp client. The default build has no WhatsApp and no network code.
-client = ["dep:whatsapp-rust"]
+client = ["dep:diesel", "dep:whatsapp-rust"]
 
 [dependencies]
+diesel = { version = "2.4", default-features = false, features = ["sqlite"], optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false }
 # The licence and provenance review covers this revision only. A different one needs a new review.
-whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "f326af669b36263a23ecbf682ab64580098b1faa", version = "=0.8.0", default-features = false, optional = true }
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "f326af669b36263a23ecbf682ab64580098b1faa", version = "=0.8.0", default-features = false, features = ["sqlite-storage-bundled", "tokio-runtime"], optional = true }
 
 [dev-dependencies]
+base64 = { version = "0.23", default-features = false, features = ["std"] }
+rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
+tempfile = "3"
 tokio = { version = "1", default-features = false, features = ["macros", "test-util"] }
+
+[[test]]
+name = "client"
+required-features = ["client"]
 
 [lints.rust]
 unsafe_code = "forbid"

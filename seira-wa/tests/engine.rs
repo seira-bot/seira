@@ -92,7 +92,11 @@ fn link_qr(id: &str, number: &str) -> Value {
 }
 
 fn logout(id: &str) -> Value {
-    json!({ "type": "logout", "id": id, "number": "n1" })
+    logout_of(id, "n1")
+}
+
+fn logout_of(id: &str, number: &str) -> Value {
+    json!({ "type": "logout", "id": id, "number": number })
 }
 
 fn status(state: &str) -> Value {
@@ -215,7 +219,7 @@ async fn an_event_that_is_too_large_does_not_stop_the_loop() {
 }
 
 #[tokio::test]
-async fn a_number_has_one_link_at_a_time() {
+async fn a_number_has_one_link_or_logout_at_a_time() {
     let mut rig = Rig::start(FakeBackend::linking(&[(
         "2@code",
         HANGS / 10,
@@ -227,6 +231,8 @@ async fn a_number_has_one_link_at_a_time() {
     assert_eq!(rig.next().await["type"], "qr");
 
     rig.send(link_qr("r6", "n1"));
+    assert_eq!(rig.next().await, failed("r6", "n1", "rejected"));
+    rig.send(logout("r6"));
     assert_eq!(rig.next().await, failed("r6", "n1", "rejected"));
     assert_eq!(rig.backend.calls().len(), 1);
 
@@ -240,12 +246,12 @@ async fn a_number_has_one_link_at_a_time() {
 async fn too_many_commands_are_rate_limited() {
     let mut rig = Rig::start(FakeBackend::logging_out(HANGS, Ok(()))).await;
     for index in 0..MAX_IN_FLIGHT {
-        rig.send(logout(&format!("r{index}")));
+        rig.send(logout_of(&format!("r{index}"), &format!("n{index}")));
     }
-    rig.send(logout("more"));
-    assert_eq!(rig.next().await, failed("more", "n1", "rate_limited"));
-    rig.send(link_qr("link", "n2"));
-    assert_eq!(rig.next().await, failed("link", "n2", "rate_limited"));
+    rig.send(logout_of("more", "new"));
+    assert_eq!(rig.next().await, failed("more", "new", "rate_limited"));
+    rig.send(link_qr("link", "new"));
+    assert_eq!(rig.next().await, failed("link", "new", "rate_limited"));
     assert_eq!(rig.backend.calls().len(), MAX_IN_FLIGHT);
     rig.shutdown().await;
 }

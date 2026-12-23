@@ -30,7 +30,7 @@ pub struct Engine<B, W> {
     gate: Gate,
     stop: CancellationToken,
     free: Arc<Semaphore>,
-    linking: Linking,
+    busy: Numbers,
 }
 
 impl<B, W> Engine<B, W>
@@ -46,7 +46,7 @@ where
             gate: Gate::default(),
             stop: CancellationToken::new(),
             free: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
-            linking: Linking::default(),
+            busy: Numbers::default(),
         }))
     }
 
@@ -137,13 +137,13 @@ where
         let Ok(free) = Arc::clone(&self.free).try_acquire_owned() else {
             return self.fail(&id, &number, ResultError::RateLimited);
         };
-        let Some(link) = OneLink::begin(&self.linking, &number) else {
+        let Some(only) = OneCommand::begin(&self.busy, &number) else {
             return self.fail(&id, &number, ResultError::Rejected);
         };
         let engine = Arc::clone(self);
         commands.spawn(async move {
             let result = caught(engine.run_link(&id, &number, how)).await;
-            drop((link, free));
+            drop((only, free));
             engine.finish(&id, &number, result);
         });
     }
@@ -197,11 +197,17 @@ where
         let Ok(free) = Arc::clone(&self.free).try_acquire_owned() else {
             return self.fail(&id, &number, ResultError::RateLimited);
         };
+        let Some(only) = OneCommand::begin(&self.busy, &number) else {
+            return self.fail(&id, &number, ResultError::Rejected);
+        };
         let engine = Arc::clone(self);
         commands.spawn(async move {
-            let logout = engine.backend.logout(engine.stop.clone(), number.as_str());
+            let logout = async {
+                let stop = engine.stop.clone();
+                engine.backend.logout(stop, number.as_str()).await
+            };
             let result = caught(logout).await;
-            drop(free);
+            drop((only, free));
             engine.finish(&id, &number, result);
         });
     }
@@ -250,31 +256,31 @@ enum Link {
     Code(Phone),
 }
 
-type Linking = Arc<Mutex<HashSet<OpaqueId>>>;
+type Numbers = Arc<Mutex<HashSet<OpaqueId>>>;
 
-/// The only link attempt of a number. Another can begin when this is dropped.
-struct OneLink {
-    linking: Linking,
+/// The only link or logout of a number. Another can begin when this is dropped.
+struct OneCommand {
+    busy: Numbers,
     number: OpaqueId,
 }
 
-impl OneLink {
-    fn begin(linking: &Linking, number: &OpaqueId) -> Option<Self> {
-        lock(linking).insert(number.clone()).then(|| Self {
-            linking: Arc::clone(linking),
+impl OneCommand {
+    fn begin(busy: &Numbers, number: &OpaqueId) -> Option<Self> {
+        lock(busy).insert(number.clone()).then(|| Self {
+            busy: Arc::clone(busy),
             number: number.clone(),
         })
     }
 }
 
-impl Drop for OneLink {
+impl Drop for OneCommand {
     fn drop(&mut self) {
-        lock(&self.linking).remove(&self.number);
+        lock(&self.busy).remove(&self.number);
     }
 }
 
-fn lock(linking: &Linking) -> MutexGuard<'_, HashSet<OpaqueId>> {
-    linking.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock(busy: &Numbers) -> MutexGuard<'_, HashSet<OpaqueId>> {
+    busy.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Turns a panic of the backend into a failure, so the command still gets its result.

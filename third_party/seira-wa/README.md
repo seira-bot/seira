@@ -12,6 +12,12 @@ carry other parts:
 - `wacore-libsignal`: curve arithmetic from curve25519-dalek (BSD-3-Clause).
 - `waproto`: an ownership mechanism from buffa (Apache-2.0).
 
+`libsqlite3-sys` builds SQLite from the source that it ships. SQLite is in the
+public domain and has no licence text.
+
+`diesel_attribute_parser` ships no licence text, so the file gives the text of
+`diesel`, which comes from the same repository under the same licence.
+
 After a change to `seira-wa/Cargo.lock`, write the file again and check the
 licences:
 

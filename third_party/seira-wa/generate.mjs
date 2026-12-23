@@ -16,6 +16,8 @@ const TARGETS = [
 const LEGAL_FILE = /^(?:licen[cs]e|unlicense|copying|copyright|notice)/i;
 const LEGAL_FOLDER = /^licen[cs]es?$/i;
 const COPYLEFT = /GENERAL PUBLIC LICENSE|Mozilla Public License/i;
+// Packages without a licence text, and the package of the same project and licence that ships it.
+const TEXT_FROM = new Map([["diesel_attribute_parser", "diesel"]]);
 const RULE = "=".repeat(80);
 
 const output = join(import.meta.dirname, "THIRD_PARTY_LICENSES.txt");
@@ -58,8 +60,16 @@ function checkoutLicence(folder) {
 function render(packages) {
   const inventory = [];
   const texts = new Map();
-  for (const { name, version, license, source, manifest_path: manifestPath } of packages) {
-    const folder = dirname(manifestPath);
+  for (const { name, version, license, source, repository, manifest_path: manifestPath } of packages) {
+    let folder = dirname(manifestPath);
+    if (TEXT_FROM.has(name) && legalFiles(folder).length === 0) {
+      const other = packages.find((candidate) => candidate.name === TEXT_FROM.get(name));
+      const project = (url) => url?.replace(/\/$/, "");
+      if (!repository || project(other?.repository) !== project(repository) || other.license !== license) {
+        throw new Error(`${name} ${version} has no licence text in its own project`);
+      }
+      folder = dirname(other.manifest_path);
+    }
     const found = legalFiles(folder);
     if (source.startsWith("git+")) {
       const licence = checkoutLicence(folder);

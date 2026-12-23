@@ -1,4 +1,4 @@
-use std::io::{BufReader, stdin, stdout};
+use std::io::{BufReader, Write, stderr, stdin, stdout};
 use std::panic;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -8,9 +8,12 @@ use seira_wa::unavailable::UnavailableBackend;
 
 fn main() -> ExitCode {
     // The default hook prints the message of a panic, which can hold private text.
-    panic::set_hook(Box::new(|panic| match panic.location() {
-        Some(place) => eprintln!("seira-wa: panic at {place}"),
-        None => eprintln!("seira-wa: panic"),
+    // `eprintln!` would panic again when nobody reads stderr.
+    panic::set_hook(Box::new(|panic| {
+        let _ = match panic.location() {
+            Some(place) => writeln!(stderr(), "seira-wa: panic at {place}"),
+            None => writeln!(stderr(), "seira-wa: panic"),
+        };
     }));
     let run = async {
         let engine = Engine::start(Arc::new(UnavailableBackend), stdout())?;
