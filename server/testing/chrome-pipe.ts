@@ -24,6 +24,10 @@ export interface ChromePage {
   evaluate<T = unknown>(expression: string, timeoutMs?: number): Promise<T>;
   /** Waits until the page at `url` finished loading. */
   loaded(url: string, timeoutMs?: number): Promise<void>;
+  /** A click as a person makes it: it reaches a frame of another origin too. */
+  click(x: number, y: number): Promise<void>;
+  /** The page's colour at each point, as [red, green, blue]: also of a frame that the page itself can't read. */
+  colours(points: Array<[number, number]>): Promise<number[][]>;
 }
 
 export interface PipeChrome {
@@ -112,6 +116,18 @@ export async function launchPipeChrome(binary: string, args: string[]): Promise<
             await new Promise((resolve) => setTimeout(resolve, 50));
           }
           throw new Error(`${url} did not load`);
+        },
+        async click(x, y) {
+          for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, sessionId);
+        },
+        async colours(points) {
+          const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
+          return await evaluate(`(async () => {
+            const image = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob());
+            const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+            context.drawImage(image, 0, 0);
+            return ${JSON.stringify(points)}.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3));
+          })()`);
         },
       };
     },

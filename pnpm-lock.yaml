@@ -20,6 +20,7 @@ overrides:
   brace-expansion@5: 5.0.13
   js-yaml@4: 4.3.2
   sharp@0.35: 0.35.5
+  pdfjs-dist>@napi-rs/canvas: '-'
   source-map-js@1: 1.2.4
   tar@7: 8.0.2
   terser@5: 5.51.3
@@ -272,6 +273,9 @@ importers:
       oxlint:
         specifier: 1.80.0
         version: 1.80.0
+      pdfjs-dist:
+        specifier: 6.5.438
+        version: 6.5.438
       tailwindcss:
         specifier: ^4.1.11
         version: 4.3.3
@@ -4561,6 +4565,10 @@ packages:
 
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
+
+  pdfjs-dist@6.5.438:
+    resolution: {integrity: sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==}
+    engines: {node: '>=22.13.0 || >=24'}
 
   pe-library@0.4.1:
     resolution: {integrity: sha512-eRWB5LBz7PpDu4PUlwT0PhnQfTQJlDDdPa35urV4Osrm0t0AqQFGn+UIkU3klZvwJ8KPO3VbBFsXquA6p6kqZw==}
@@ -9931,6 +9939,8 @@ snapshots:
   path-to-regexp@6.3.0: {}
 
   pathe@2.0.3: {}
+
+  pdfjs-dist@6.5.438: {}
 
   pe-library@0.4.1: {}
 
