@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { WHATSAPP_TARGETS, whatsappReleaseSchema } from "../server/whatsapp/release.ts";
 import { buildEnv } from "./build-whatsapp-helper.mjs";
-import { buildsIn, crateVersion, fileFor, LICENSES, MANIFEST, nextManifest, pin, publish, TARGETS, urlFor } from "./whatsapp-helper-release.mjs";
+import { assetProblem, buildsIn, crateVersion, fileFor, LICENSES, MANIFEST, nextManifest, pin, publish, TARGETS, urlFor } from "./whatsapp-helper-release.mjs";
 
 const COMMIT = "a".repeat(40);
 const empty = { format: 1, version: null, builds: {}, previous: {} };
@@ -22,31 +22,32 @@ beforeEach(() => {
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
 /** A GitHub that holds one release, with the few answers that the script reads. */
-function github(options: { published?: boolean; draft?: boolean; tag?: string; corrupt?: string; lose?: string } = {}) {
+function github(options: { published?: boolean; draft?: boolean; tag?: string; corrupt?: string; lose?: string; late?: number; target?: string; badTag?: string; tagError?: boolean } = {}) {
   const calls: string[][] = [];
   let tag = options.tag;
   let release: { id: number; tag_name: string; draft: boolean; target_commitish: string } | null =
     options.published || options.draft ? { id: 1, tag_name: "seira-wa-v0.1.0", draft: !options.published, target_commitish: "b".repeat(40) } : null;
   const assets = new Map<string, Buffer>();
+  let late = options.late ?? 0;
   return {
     calls,
     api: async (path: string) => {
       if (path.includes("/assets")) return [...assets].map(([name, bytes]) => ({ name, state: "uploaded", size: bytes.length, digest: `sha256:${hash(name === options.corrupt ? "other" : bytes)}` }));
-      return release ? [release] : [];
+      return release && !(release.target_commitish === COMMIT && late-- > 0) ? [release] : [];
     },
-    tagApi: () => (tag ? { ok: true, body: JSON.stringify({ object: { type: "commit", sha: tag } }) } : { ok: false, status: 404, error: "" }),
+    tagApi: () => options.tagError ? { ok: false, status: 502, error: "bad gateway" } : (tag ? { ok: true, body: JSON.stringify({ object: { type: "commit", sha: tag } }) } : { ok: false, status: 404, error: "" }),
     run: async (args: string[]) => {
       calls.push(args);
       if (args[1] === "upload") for (const file of args.slice(args.indexOf("--clobber") + 1)) if (basename(file) !== options.lose) assets.set(basename(file), readFileSync(file));
-      if (args.includes("--target")) release = { id: 1, tag_name: args[2]!, draft: true, target_commitish: args[args.indexOf("--target") + 1]! };
+      if (args.includes("--target")) release = { id: 1, tag_name: args[2]!, draft: true, target_commitish: options.target ?? args[args.indexOf("--target") + 1]! };
       if (args.includes("--draft=false")) {
         release!.draft = false;
-        tag = release!.target_commitish;
+        tag = options.badTag ?? release!.target_commitish;
       }
     },
   };
 }
-const publishWith = (hub: ReturnType<typeof github>) => publish({ ...hub, folder, version: "0.1.0", commit: COMMIT, log: () => {} });
+const publishWith = (hub: ReturnType<typeof github>) => publish({ ...hub, folder, version: "0.1.0", commit: COMMIT, log: () => {}, sleep: async () => {} });
 const published = (hub: ReturnType<typeof github>) => hub.calls.some((args) => args.includes("--draft=false"));
 
 describe("the release of the WhatsApp program", () => {
@@ -102,6 +103,37 @@ describe("the release of the WhatsApp program", () => {
   });
 });
 
+describe("the checks before and after the release is public", () => {
+  it("waits for a draft that the list shows late", async () => {
+    const hub = github({ late: 3 });
+    await publishWith(hub);
+    expect(published(hub)).toBe(true);
+  });
+
+  it("stops for a draft on another commit, a tag that cannot be read and a wrong commit id", async () => {
+    for (const options of [{ target: "d".repeat(40) }, { tagError: true }]) {
+      const hub = github(options);
+      await expect(publishWith(hub)).rejects.toThrow(/is not on|cannot read/);
+      expect(published(hub)).toBe(false);
+      rmSync(join(folder, MANIFEST), { force: true });
+    }
+    await expect(publish({ ...github(), folder, version: "0.1.0", commit: "main" })).rejects.toThrow(/40-character/);
+  });
+
+  it("reports a tag that is not on the build commit after the release", async () => {
+    await expect(publishWith(github({ badTag: "e".repeat(40) }))).rejects.toThrow(/points at e+, not at a+/);
+  });
+
+  it("wants the state, the size and the hash of each asset", () => {
+    const expected = { a: { bytes: 3, sha256: "1".repeat(64) } };
+    const asset = { name: "a", state: "uploaded", size: 3, digest: `sha256:${"1".repeat(64)}` };
+    expect(assetProblem([asset], expected)).toBeNull();
+    for (const change of [{ state: "starter" }, { size: 4 }, { digest: `sha256:${"2".repeat(64)}` }, { digest: null }, { name: "b" }]) {
+      expect(assetProblem([{ ...asset, ...change }], expected), JSON.stringify(change)).toBeTruthy();
+    }
+  });
+});
+
 describe("the pins of the WhatsApp program", () => {
   const serve = (change: (url: string, body: string) => string = (_url, body) => body) => {
     const builds = buildsIn(folder, "0.2.0");
@@ -118,6 +150,10 @@ describe("the pins of the WhatsApp program", () => {
   it("refuses a file that is not the one that the release lists", async () => {
     const changed = serve((url, body) => (url.endsWith(fileFor("linux-arm64")) ? `${body}!` : body));
     await expect(pin({ version: "0.2.0", current: empty, fetchImpl: changed, log: () => {} })).rejects.toThrow(/seira-wa-linux-arm64 is not the build/);
+    const sameLength = serve((url, body) => (url.endsWith(fileFor("linux-arm64")) ? body.replace("p", "q") : body));
+    await expect(pin({ version: "0.2.0", current: empty, fetchImpl: sameLength, log: () => {} })).rejects.toThrow(/seira-wa-linux-arm64 is not the build/);
+    const listedSize = serve((url, body) => (url.endsWith(MANIFEST) ? body.replace('"bytes":17', '"bytes":18') : body));
+    await expect(pin({ version: "0.2.0", current: empty, fetchImpl: listedSize, log: () => {} })).rejects.toThrow(/is not the build/);
     await expect(pin({ version: "0.3.0", current: empty, fetchImpl: serve(), log: () => {} })).rejects.toThrow(/404/);
   });
 
@@ -128,6 +164,8 @@ describe("the pins of the WhatsApp program", () => {
     expect(manifest.previous["linux-x64"]!.map((entry: { version: string }) => entry.version).slice(0, 2)).toEqual(["1.0.23", "1.0.22"]);
     expect(manifest.previous["linux-x64"]).toHaveLength(20);
     expect(() => nextManifest(manifest, "1.0.24", {})).toThrow(/already pinned/);
+    const again = whatsappReleaseSchema.parse(nextManifest(manifest, "1.0.23", buildsIn(folder, "1.0.23")));
+    expect(again.previous["linux-x64"]![0]!.version).toBe("1.0.24");
   });
 });
 
@@ -139,6 +177,7 @@ describe("the build environment of the WhatsApp program", () => {
     expect(env.CARGO_ENCODED_RUSTFLAGS).toBe(`--remap-path-prefix=${join(folder, "cargo")}=/cargo\x1f--remap-path-prefix=${join(folder, "seira-wa")}=/seira-wa`);
     expect(env.CFLAGS_x86_64_unknown_linux_musl).toContain(`-ffile-prefix-map=${join(folder, "cargo")}=/cargo`);
     expect(env.CC_x86_64_unknown_linux_musl).toBe("musl-gcc");
+    expect(env.CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER).toBe("musl-gcc");
   });
 
   it("links the C runtime into the Windows program, and names the oldest macOS", () => {

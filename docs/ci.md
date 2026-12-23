@@ -240,7 +240,8 @@ removes it. [Releasing](releasing.md#the-whatsapp-program) has the steps.
 - A pull request runs the builds only when it changes the version, a dependency,
   the pinned Rust, or a build script. It runs the install of the published builds
   when it changes the pins or the installer.
-- The jobs that run pull request code hold no secret, no permission, and no cache.
+- The jobs that run pull request code hold no secret and no cache, and their token
+  can only read.
 - The `publish` job runs only from a manual start on `main`, after the release
   gate, and only when every target was built and installed. It is behind the
   `release` environment and runs only scripts of the workflow commit.

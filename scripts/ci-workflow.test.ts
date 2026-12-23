@@ -2240,7 +2240,29 @@ describe("WhatsApp helper workflows", () => {
     expect(check).toEqual({ name: "check", needs: "build", uses: `./.github/workflows/${HELPER_INSTALL}`, with: { built: true } });
   });
 
-  it("give the jobs that run pull request code no permission, secret, token, environment or cache", () => {
+  it("check the builds of the calling run when it asks for that, and the pinned builds otherwise", () => {
+    const steps = stepsOf(install.jobs.install!);
+    const download = steps.find((step) => step.uses?.startsWith("actions/download-artifact@"))!;
+    expect(download.if).toBe("${{ inputs.built }}");
+    expect(download.with).toEqual({ name: "seira-wa-${{ matrix.target }}", path: "whatsapp-build" });
+    const checks = steps.filter((step) => step.run?.includes("check-whatsapp-install.ts"));
+    expect(checks.map((step) => step.if)).toEqual(["${{ !endsWith(matrix.target, '-musl') }}", "${{ endsWith(matrix.target, '-musl') }}"]);
+    const folder = mkdtempSync(join(tmpdir(), "helper-install-"));
+    try {
+      for (const name of ["node", "docker"]) writeFileSync(join(folder, name), '#!/bin/sh\necho "$@"\n', { mode: 0o755 });
+      for (const step of checks) {
+        expect(step.env).toEqual({ FILE: "whatsapp-build/${{ matrix.file }}", BUILT: "${{ inputs.built }}" });
+        for (const [built, wanted] of [["true", "--built build/file"], ["false", "--pinned"], ["", "--pinned"]]) {
+          const result = spawnSync("bash", ["-eo", "pipefail", "-c", step.run!], { encoding: "utf8", env: { PATH: `${folder}:${process.env.PATH}`, GITHUB_WORKSPACE: folder, FILE: "build/file", BUILT: built } });
+          expect(result.stdout.trim().endsWith(`check-whatsapp-install.ts ${wanted}`), `${step.name} ${built}`).toBe(true);
+        }
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("give the jobs that run pull request code no write permission, secret, token, environment or cache", () => {
     for (const job of [build, install.jobs.install!]) {
       expect(job.permissions).toBeUndefined();
       expect(job.environment).toBeUndefined();
@@ -2286,6 +2308,8 @@ describe("WhatsApp helper workflows", () => {
   it("record the provenance before the release, and run only the release script of the workflow commit", () => {
     const steps = stepsOf(publish);
     expect(steps[0]!.with?.ref).toBe("${{ github.sha }}");
+    expect(steps[2]!.with).toEqual({ pattern: "seira-wa-*", "merge-multiple": true, path: "${{ runner.temp }}/whatsapp-helper" });
+    expect(steps[4]!.with).toEqual({ "subject-path": "${{ runner.temp }}/whatsapp-helper/seira-wa-*" });
     expect(steps.map((step) => step.uses?.split("@")[0] ?? step.run)).toEqual([
       "actions/checkout", "actions/setup-node", "actions/download-artifact",
       'cp third_party/seira-wa/THIRD_PARTY_LICENSES.txt "$RUNNER_TEMP/whatsapp-helper/"',

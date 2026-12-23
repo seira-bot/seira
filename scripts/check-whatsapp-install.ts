@@ -1,6 +1,6 @@
 // Installs the WhatsApp program with the installer of Seira on this computer, starts it, and removes it again.
-// With no argument it takes the build that `release-manifest.json` pins, from its public address.
-// With a file it takes that build in place of the download, to check a build before it is published.
+// `--pinned` takes the build that `release-manifest.json` pins, from its public address.
+// `--built <file>` takes that file in place of the download, to check a build before it is published.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -36,7 +36,11 @@ async function start(program: string, dataDir: string): Promise<void> {
   if (code !== 0 || output.trim() !== hello) throw new Error(`the program ended with ${code} and wrote ${JSON.stringify(output.slice(0, 200))}`);
 }
 
-const file = process.argv[2];
+const [mode, file, ...more] = process.argv.slice(2);
+if (more.length || !(mode === "--pinned" ? file === undefined : mode === "--built" && file)) {
+  console.error("Usage: node --experimental-strip-types scripts/check-whatsapp-install.ts --pinned | --built <file>");
+  process.exit(2);
+}
 const target = standalonePlatformKey();
 const source = file ? releaseOf(file, target) : { release: shippedWhatsAppRelease() };
 if (source.release.version === null) console.log("No WhatsApp build is pinned, so there is nothing to install.");

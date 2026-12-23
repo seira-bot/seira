@@ -11,9 +11,12 @@ on:
     paths:
       - .github/workflows/whatsapp-helper-install.yml
       - scripts/check-whatsapp-install.ts
+      - server/engine-standalone.ts
       - server/whatsapp/install.ts
       - server/whatsapp/release-manifest.json
       - server/whatsapp/release.ts
+      - server/whatsapp/supervisor.ts
+      - shared/whatsapp-wire.ts
   workflow_call:
     inputs:
       built:
@@ -61,14 +64,19 @@ jobs:
         if: ${{ !endsWith(matrix.target, '-musl') }}
         shell: bash
         env:
-          BUILD: ${{ inputs.built && format('whatsapp-build/{0}', matrix.file) || '' }}
-        run: node --experimental-strip-types scripts/check-whatsapp-install.ts ${BUILD:+"$BUILD"}
+          FILE: whatsapp-build/${{ matrix.file }}
+          BUILT: ${{ inputs.built }}
+        run: |
+          if [ "$BUILT" = true ]; then source=(--built "$FILE"); else source=(--pinned); fi
+          node --experimental-strip-types scripts/check-whatsapp-install.ts "${source[@]}"
       - name: Install, start and remove the program on Alpine
         if: ${{ endsWith(matrix.target, '-musl') }}
         shell: bash
         env:
-          BUILD: ${{ inputs.built && format('whatsapp-build/{0}', matrix.file) || '' }}
+          FILE: whatsapp-build/${{ matrix.file }}
+          BUILT: ${{ inputs.built }}
         run: |
+          if [ "$BUILT" = true ]; then source=(--built "$FILE"); else source=(--pinned); fi
           docker run --rm --volume "$GITHUB_WORKSPACE:/seira:ro" --workdir /seira \
             node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f \
-            node --experimental-strip-types scripts/check-whatsapp-install.ts ${BUILD:+"$BUILD"}
+            node --experimental-strip-types scripts/check-whatsapp-install.ts "${source[@]}"

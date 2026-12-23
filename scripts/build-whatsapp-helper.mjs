@@ -10,7 +10,7 @@ import { TARGETS, fileFor } from "./whatsapp-helper-release.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-/** The environment of the build. It replaces RUSTFLAGS and CFLAGS, so a setting of this computer cannot change the program. */
+/** The environment of the build. It drops the general compiler flags of this computer. Other Cargo and compiler settings still count. */
 export function buildEnv(target, { env = process.env, repo = root, home = homedir() } = {}) {
   const { triple } = TARGETS[target];
   const cargoHome = resolve(env.CARGO_HOME ?? join(home, ".cargo"));

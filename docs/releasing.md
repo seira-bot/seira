@@ -968,10 +968,15 @@ To publish a new version:
    It builds the eight targets, installs each one with the installer of Seira on
    its own system, and starts it. The release becomes public only when every
    target passed and GitHub holds exactly the files that were built. It is never
-   marked Latest. When a target fails, nothing is published.
-3. Write the pins, and open a pull request with the changed file:
+   marked Latest. When a target fails, nothing is published. GitHub can refuse the
+   tag when `main` moved during the run. The release then stays a draft: start the
+   workflow again.
+3. Check where the builds come from, write the pins, and open a pull request with
+   the changed file:
 
    ```sh
+   gh release download seira-wa-v<version> --repo seira-bot/seira --pattern 'seira-wa-*' --dir <folder>
+   for file in <folder>/*; do gh attestation verify "$file" --repo seira-bot/seira --signer-workflow seira-bot/seira/.github/workflows/whatsapp-helper-release.yml; done
    node scripts/whatsapp-helper-release.mjs pin <version>
    ```
 

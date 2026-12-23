@@ -91,7 +91,7 @@ export function assetProblem(assets, expected) {
 }
 
 /** Publishes the files of `folder` as the release of `version`, built from `commit`. It can run again while the release is a draft. */
-export async function publish({ api, run, tagApi, folder, version, commit, repo = REPO, log = console.log }) {
+export async function publish({ api, run, tagApi, folder, version, commit, repo = REPO, log = console.log, sleep = (ms) => new Promise((done) => setTimeout(done, ms)) }) {
   if (!SHA.test(commit ?? "")) throw new CheckError("--commit must be the 40-character commit of the build");
   const tag = tagFor(version);
   const builds = buildsIn(folder, version);
@@ -116,7 +116,12 @@ export async function publish({ api, run, tagApi, folder, version, commit, repo 
   writeFileSync(manifestFile, manifest);
   await run(["release", "upload", tag, "--repo", repo, "--clobber", ...Object.keys(expected).map((name) => join(folder, name))]);
 
-  release = await findRelease(api, repo, tag);
+  // The release list can show a new or changed draft some seconds late.
+  for (let attempt = 0; attempt < 12; attempt++) {
+    if (attempt) await sleep(5_000);
+    release = await findRelease(api, repo, tag);
+    if (release?.target_commitish === commit) break;
+  }
   if (!release?.draft || release.target_commitish !== commit) throw new CheckError(`the draft of ${tag} is not on ${commit}`);
   const problem = assetProblem(await listAssets(api, repo, release.id), expected);
   if (problem) throw new CheckError(`${problem}. ${tag} stays a draft.`);
