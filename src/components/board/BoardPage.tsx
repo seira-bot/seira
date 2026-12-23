@@ -149,7 +149,7 @@ export function BoardPage() {
   const openTodo = open && isTodoCard(open) ? todos.get(open.todoId!) : undefined;
   return (
     <ToolPage label={t("board.title")}>
-      <ToolPageHeader backLabel={t("automations.back")} onBack={() => dispatch({ type: "showChat" })}>
+      <ToolPageHeader phoneBack={false} backLabel={t("automations.back")} onBack={() => dispatch({ type: "showChat" })}>
         <h1 data-ui={ui("board.page")} className={TOOL_PAGE_TITLE}>{t("board.title")}</h1>
         <ToolPageActions>
           <div className="flex flex-wrap items-center justify-end gap-2">

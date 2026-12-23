@@ -1,7 +1,8 @@
-import { FolderOpen, LayoutGrid, Puzzle, Landmark, Search, UsersRound, X, Zap } from "lucide-react";
+import { FolderOpen, LayoutGrid, Puzzle, Landmark, Search, SquareKanban, UsersRound, X, Zap } from "lucide-react";
 
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { t } from "@/lib/i18n";
+import { useSharedDesktopMember } from "@/lib/shared-desktop-member";
 import { useStore } from "@/state/store";
 
 import { CloudRoomCard } from "./CloudRoomCard";
@@ -14,11 +15,19 @@ import { UpdateIndicator } from "./UpdateIndicator";
 
 /** The phone's bottom bar: a round button for the tools that are rows in the desktop sidebar, and a search pill. In Panel,
  * You sits beside a Search button that opens the full command palette. */
-export function SidebarPhoneBar({ query, onQuery, panel = false }: { query: string; onQuery: (query: string) => void; panel?: boolean }) {
+export function SidebarPhoneBar({ query, onQuery, onOpened, panel = false }: { query: string; onQuery: (query: string) => void; onOpened?: () => void; panel?: boolean }) {
   const { state, dispatch } = useStore();
   const automationsNeedYou = useAutomationsNeedYou();
   const filesReady = useCloudFilesReady();
+  const member = useSharedDesktopMember();
   const items: SidebarMenuItem[] = [
+    ...(member ? [] : [{
+      key: "board",
+      label: t("sidebar.nav.board"),
+      icon: <SquareKanban size={18} />,
+      active: state.activeView === "board",
+      onSelect: () => { dispatch({ type: "showBoard" }); onOpened?.(); },
+    }]),
     {
       key: "automations",
       label: t("sidebar.nav.automations"),

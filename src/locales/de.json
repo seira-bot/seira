@@ -4449,5 +4449,7 @@
   "skills.learning.candidate": "Ergebnis des Entwurfs",
   "skills.learning.phrases": "Erforderliche Ausdrücke, einer pro Zeile",
   "skills.learning.autoShare": "Wenn du den Erfolg bestätigst, kann Seira diese Version mit der Abteilung teilen.",
-  "skills.learning.archiveUnknown": "Seira hat keine Nutzungsdaten für {name}. Trotzdem archivieren?"
+  "skills.learning.archiveUnknown": "Seira hat keine Nutzungsdaten für {name}. Trotzdem archivieren?",
+  "server.document.started": "Ich habe das Dokument „{title}“ angefangen.",
+  "server.document.updated": "Ich habe das Dokument „{title}“ geändert: {added} hinzugefügt, {changed} geändert, {removed} entfernt."
 }

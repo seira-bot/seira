@@ -13,7 +13,7 @@ import { CLONE_MOVE_FILE, readCloneRecord, writeCloneRecord } from "./record.ts"
 const BACKUPS = ".backups";
 const DROPPED = ".backups-dropped";
 /** Copies of what the attempt brought, which no backup holds. A database left beside a copy keeps the last chats. */
-const COPIES = /^(?:\.backups|doctor-backups|\.?tmp|(?:messages|runtime|workflows|whiteboards)\.db-(?:wal|shm)|config\.json\.(?:bak|unreadable)[.-].*)$/u;
+const COPIES = /^(?:\.backups|doctor-backups|\.?tmp|(?:messages|runtime|workflows|whiteboards|documents)\.db-(?:wal|shm)|config\.json\.(?:bak|unreadable)[.-].*)$/u;
 /** This server's own, though a backup carries the old server's: a used setup code must never open this server again. */
 const OWN = new Set([SETUP_CODE_FILE, "moved.json", "config.json", "sessions.json.open"]);
 /** Made by the disk that holds the data folder. */

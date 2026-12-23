@@ -1,0 +1,190 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { BotAccessLevel } from "../../shared/bot-access.ts";
+import type { VisibleSet } from "../bot-visibility.ts";
+import type { InternalTriggerContext } from "../app-trigger-host.ts";
+import { callDocumentTool } from "../drivers/agents-document-tool.ts";
+import { openDocumentStore, type DocumentStore } from "../documents/store.ts";
+import { requiredScope, type RequestAuth } from "../request-auth.ts";
+import { createDocumentAgentRoutes } from "./document-agent.ts";
+import { createDocumentRoutes } from "./documents.ts";
+import { PASS, type RouteContext } from "./table.ts";
+
+interface Reply { status: number; body?: any; headers?: Record<string, string>; text?: string }
+
+let store: DocumentStore;
+let hidden: string[];
+let levels: Record<string, BotAccessLevel>;
+let changes: unknown[];
+beforeEach(() => {
+  store = openDocumentStore(":memory:");
+  hidden = [];
+  levels = {};
+  changes = [];
+});
+afterEach(() => store.close());
+
+const visible = { everything: false, thread: (id: string) => !hidden.includes(id), level: (id: string) => levels[id] ?? "chat" } as unknown as VisibleSet;
+const threadBots = (threadId: string) => (threadId.startsWith("t-") ? [`bot-${threadId.slice(2)}`] : []);
+const route = createDocumentRoutes({ store: () => store, visible: () => visible, threadBots, person: () => "p_ada", changed: (change) => void changes.push(change) });
+const auth = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
+
+async function call(method: string, path: string, body: unknown = {}): Promise<Reply> {
+  const reply: Reply = { status: 0 };
+  const res = {
+    writeHead: (status: number, sent: Record<string, string>) => { reply.status = status; reply.headers = sent; },
+    end: (text?: string) => { if (text !== undefined) reply.text = text; },
+  } as unknown as ServerResponse;
+  const out = await route({
+    req: { headers: {} } as unknown as IncomingMessage, res, url: new URL(path, "http://127.0.0.1"), path: path.split("?")[0]!, method, auth,
+    readBody: (async () => body) as RouteContext["readBody"],
+    json: ((_res: ServerResponse, status: number, sent: unknown) => { reply.status = status; reply.body = sent; }) as RouteContext["json"],
+  });
+  if (out === PASS) reply.status = -1;
+  return reply;
+}
+
+const member = (id: string) => ({ id, name: id, color: "blue" }) as unknown as InternalTriggerContext["from"];
+function agent(context: Partial<InternalTriggerContext> = {}) {
+  const posted: Array<{ added: number; created?: boolean }> = [];
+  const routes = createDocumentAgentRoutes({ store: () => store, changed: ({ added, created }) => void posted.push({ added, ...(created ? { created } : {}) }) });
+  const current: InternalTriggerContext = {
+    from: member("scout"), threadId: "t-1", ownsThread: (botId, threadId) => threadBots(threadId).includes(botId) || (botId === "scout" && threadId === "t-1"),
+    guestDriven: false, outsideDriven: () => false, canCommit: () => true, ...context,
+  };
+  const send = async (body: Record<string, unknown>) => {
+    const reply: Reply = { status: 0 };
+    await routes(current)({
+      req: {} as IncomingMessage, res: {} as ServerResponse, url: new URL("http://x/api/internal/document"), path: "/api/internal/document", method: "POST", auth,
+      readBody: (async () => body) as RouteContext["readBody"],
+      json: ((_res: ServerResponse, status: number, sent: unknown) => { reply.status = status; reply.body = sent; }) as RouteContext["json"],
+    });
+    return reply;
+  };
+  const tool = (args: Record<string, unknown>) => callDocumentTool(args as never, { botId: "scout", threadId: "t-1", client: {
+    apiResponse: async (_path: string, init: RequestInit) => {
+      const { fromBotId: _bot, fromThreadId: _thread, ...rest } = JSON.parse(String(init.body)) as Record<string, unknown>;
+      const { status, body } = await send(rest);
+      return { ok: status < 300, status, body };
+    },
+  } } as never);
+  return { send, tool, posted };
+}
+
+describe("the document routes", () => {
+  it("creates, lists, writes and downloads a document of a conversation the person can see", async () => {
+    const made = await call("POST", "/api/documents", { threadId: "t-1", title: "Notes" });
+    expect(made.status).toBe(201);
+    const id = made.body.id as string;
+    expect((await call("GET", "/api/documents?threadId=t-1")).body.documents.map((doc: { id: string }) => doc.id)).toEqual([id]);
+    const wrote = await call("POST", `/api/documents/${id}/write`, { seq: 0, ops: [{ op: "insert", block: { type: "heading", text: "Plan", level: 2 } }] });
+    expect(wrote).toMatchObject({ status: 200, body: { seq: 1, blocks: [{ type: "heading", by: { kind: "person", id: "p_ada" } }] } });
+    const markdown = await call("GET", `/api/documents/${id}/markdown`);
+    expect(markdown.status).toBe(200);
+    expect(markdown.headers).toMatchObject({ "content-type": "text/markdown; charset=utf-8", "content-disposition": 'attachment; filename="Notes.md"' });
+    expect(markdown.text).toBe("# Notes\n\n## Plan\n");
+    expect(changes).toHaveLength(2);
+    expect((await call("DELETE", `/api/documents/${id}`)).status).toBe(200);
+    expect((await call("GET", `/api/documents/${id}`)).status).toBe(404);
+  });
+
+  it("answers a hidden conversation's document as missing, everywhere, and lists none of it", async () => {
+    const id = (await call("POST", "/api/documents", { threadId: "t-2" })).body.id as string;
+    hidden = ["t-2"];
+    for (const [method, path] of [["GET", `/api/documents/${id}`], ["GET", `/api/documents/${id}/markdown`], ["POST", `/api/documents/${id}/write`], ["DELETE", `/api/documents/${id}`], ["GET", "/api/documents?threadId=t-2"]]) {
+      expect((await call(method!, path!, { seq: 0, ops: [] })).status, `${method} ${path}`).toBe(404);
+    }
+    expect((await call("GET", "/api/documents?recent=1")).body.documents).toEqual([]);
+    expect((await call("POST", "/api/documents", { threadId: "t-2" })).status).toBe(404);
+  });
+
+  it("lets a person who may only look read a document but not change it", async () => {
+    const id = (await call("POST", "/api/documents", { threadId: "t-3" })).body.id as string;
+    levels = { "bot-3": "view" };
+    expect((await call("GET", `/api/documents/${id}`)).status).toBe(200);
+    expect(await call("POST", `/api/documents/${id}/write`, { seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "x" } }] })).toMatchObject({ status: 403, body: { code: "document_read_only" } });
+    expect((await call("DELETE", `/api/documents/${id}`)).status).toBe(403);
+  });
+
+  it("answers a stale edit with the newer document, and keeps the other person's change", async () => {
+    const id = (await call("POST", "/api/documents", { threadId: "t-1" })).body.id as string;
+    const first = await call("POST", `/api/documents/${id}/write`, { seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }] });
+    const block = first.body.blocks[0].id as string;
+    store.write(id, { ops: [{ op: "update", id: block, set: { text: "one, by a bot" } }], author: { kind: "bot", id: "bot-1" }, base: 1 });
+    const stale = await call("POST", `/api/documents/${id}/write`, { seq: 1, ops: [{ op: "update", id: block, set: { text: "mine" } }] });
+    expect(stale).toMatchObject({ status: 409, body: { code: "document_refused", document: { seq: 2, blocks: [{ text: "one, by a bot" }] } } });
+    expect(stale.body.error).toBe("Someone else changed this document. It was loaded again.");
+    const shape = await call("POST", `/api/documents/${id}/write`, { seq: 2, ops: [{ op: "insert", block: { type: "heading", level: 9 } }] });
+    expect(shape).toMatchObject({ status: 409, body: { error: "This change could not be saved. The document was loaded again.", refused: [{ code: "bad_block" }] } });
+  });
+
+  it("lets a phone read documents and never change them", () => {
+    expect(requiredScope("GET", "/api/documents")).toBe("client");
+    expect(requiredScope("GET", "/api/documents/doc_0123456789abcdef")).toBe("client");
+    expect(requiredScope("GET", "/api/documents/doc_0123456789abcdef/markdown")).toBe("client");
+    expect(requiredScope("POST", "/api/documents/doc_0123456789abcdef/write")).toBe("admin");
+    expect(requiredScope("DELETE", "/api/documents/doc_0123456789abcdef")).toBe("admin");
+    expect(requiredScope("POST", "/api/documents")).toBe("admin");
+  });
+});
+
+describe("the document tool", () => {
+  it("creates a document in the turn's conversation, writes a draft in one batch and reads it back as an outline", async () => {
+    const { tool, posted } = agent();
+    const created = await tool({ action: "create", title: "Brief" });
+    expect(created.isError).toBeUndefined();
+    const id = /doc_[0-9a-z]{16}/.exec(created.text)![0];
+    expect(created.text).toContain("seq 0");
+    const wrote = await tool({ action: "write", document_id: id, seq: 0, ops: [
+      { op: "insert", block: { type: "heading", text: "Goal", level: 2 } }, { op: "insert", block: { type: "paragraph", text: "Ship it." } },
+    ] });
+    expect(wrote.text).toMatch(/^Wrote to "Brief": 2 added, 0 changed, 0 removed\. It has 2 blocks; send seq 1 with your next write\. New block ids: b1, b2\.$/);
+    expect((await tool({ action: "read", document_id: id })).text).toBe('"Brief" seq 1, 2 blocks:\nb1 h2: Goal\nb2 paragraph: Ship it.');
+    expect((await tool({ action: "list" })).text).toBe(`${id} "Brief", 2 blocks\nRead a document to get its seq before you write.`);
+    expect(posted).toEqual([{ added: 0, created: true }, { added: 2 }]);
+  });
+
+  it("tells a bot to read again when a person wrote after its read, and keeps its old seq", async () => {
+    const { tool } = agent();
+    const id = /doc_[0-9a-z]{16}/.exec((await tool({ action: "create", title: "Brief" })).text)![0];
+    await tool({ action: "write", document_id: id, seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }, { op: "insert", block: { type: "paragraph", text: "two" } }] });
+    expect(store.write(id, { author: { kind: "person", id: "ada" }, base: 1, ops: [{ op: "update", id: "b1", set: { text: "Ada's" } }] }).ok).toBe(true);
+    const next = await tool({ action: "write", document_id: id, seq: 1, ops: [{ op: "update", id: "b2", set: { text: "two!" } }] });
+    expect(next.text).toContain("send seq 1 with your next write");
+    expect(next.text).toContain("Someone else changed it since your last read");
+    expect(await tool({ action: "write", document_id: id, seq: 1, ops: [{ op: "delete", id: "b1" }] })).toMatchObject({ isError: true, text: expect.stringContaining("document_changed") });
+    expect(await tool({ action: "write", document_id: id, seq: 50, ops: [{ op: "delete", id: "b1" }] })).toMatchObject({ isError: true, text: expect.stringContaining("bad_seq") });
+    expect(store.get(id)?.blocks.map((block) => block.text)).toEqual(["Ada's", "two!"]);
+  });
+
+  it("refuses a write without seq, a batch with a wrong op, and says what to fix", async () => {
+    const { tool } = agent();
+    const id = /doc_[0-9a-z]{16}/.exec((await tool({ action: "create" })).text)![0];
+    expect(await tool({ action: "write", document_id: id, ops: [{ op: "insert", block: { type: "paragraph" } }] })).toMatchObject({ isError: true, text: expect.stringContaining("Send seq") });
+    const bad = await tool({ action: "write", document_id: id, seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "ok" } }, { op: "update", id: "b9", set: {} }] });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toContain("- op 1 (b9): block_not_found");
+    expect(bad.text).toContain("Nothing was changed.");
+    expect(store.get(id)?.blocks).toEqual([]);
+  });
+
+  it("never reaches a document of another conversation, and answers it as missing", async () => {
+    const other = store.create({ threadId: "t-2", title: "Theirs", creator: { kind: "person", id: "p" } })!;
+    const { send } = agent();
+    for (const action of ["read", "write"]) {
+      expect(await send({ action, documentId: other.id, seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "x" } }] })).toMatchObject({ status: 404, body: { code: "document_not_found" } });
+    }
+    expect((await send({ action: "list" })).body.documents).toEqual([]);
+    expect(store.get(other.id)?.blocks).toEqual([]);
+  });
+
+  it("refuses a turn that does not own its conversation, a guest's turn and a turn that ended", async () => {
+    expect((await agent({ ownsThread: () => false }).send({ action: "list" })).status).toBe(403);
+    const guest = agent({ guestDriven: true });
+    expect((await guest.send({ action: "list" })).status).toBe(200);
+    expect(await guest.send({ action: "create" })).toMatchObject({ status: 403, body: { code: "document_read_only" } });
+    expect((await agent({ canCommit: () => false }).send({ action: "create" })).status).toBe(401);
+    expect(store.list("t-1")).toEqual([]);
+  });
+});

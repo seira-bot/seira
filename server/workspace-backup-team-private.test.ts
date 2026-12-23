@@ -9,6 +9,7 @@ import { openRuntimeStore } from "./runtime/store.ts";
 import type { Workflow, WorkflowRun } from "../shared/workflows.ts";
 import { openWorkflowStore } from "./workflows/store.ts";
 import { createWhiteboardHost } from "./host/whiteboard-host.ts";
+import { openDocumentStore } from "./documents/store.ts";
 import type { Assignment } from "./runtime/types.ts";
 import type { PlannedTask } from "./subagent-groups/plan.ts";
 import { planDigest } from "./subagent-groups/store.ts";
@@ -102,6 +103,13 @@ function teamData(root: string): void {
       boards.write(board.id, { ops: [{ op: "add", element: { id: "n1", type: "sticky", x: 0, y: 0, w: 100, h: 80, text, color: "yellow" } }, { op: "add", element: image }] }, { kind: "person", id: "p" }, { attachmentOk: () => true });
     }
   } finally { boards.close(); }
+  const documents = openDocumentStore(root);
+  try {
+    for (const [threadId, text] of [["main", "team plan"], ["bob-chat", "Bob plan secret"]] as const) {
+      const doc = documents.create({ threadId, title: text, creator: { kind: "person", id: "p" } })!;
+      documents.write(doc.id, { ops: [{ op: "insert", block: { type: "paragraph", text } }], author: { kind: "person", id: "p" }, base: 0 });
+    }
+  } finally { documents.close(); }
 }
 
 const table = (path: string, sql: string) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(sql).all(); } finally { db.close(); } };
@@ -261,6 +269,9 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(table(join(team.data, "whiteboards.db"), "SELECT thread_id AS id FROM boards").map((row) => row.id)).toEqual(["main"]);
     expect(existsSync(join(team.data, "whiteboards.db-wal"))).toBe(false);
     expect(textOf(join(team.data, "whiteboards.db")).toLowerCase()).not.toContain("secret");
+    expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM documents").map((row) => row.id)).toEqual(["main"]);
+    expect(existsSync(join(team.data, "documents.db-wal"))).toBe(false);
+    expect(textOf(join(team.data, "documents.db")).toLowerCase()).not.toContain("secret");
     expect(textOf(join(team.data, "workflows.db")).toLowerCase()).not.toContain("secret");
 
     process.env.SEIRA_CLOUD_ROLE = "home";

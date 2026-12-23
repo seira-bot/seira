@@ -4358,7 +4358,9 @@
       "settings.limitReached.continueLine": "41367ac5a963ebd245341dcec889abe1d9dacabd7489a76c96e204d252020566",
       "ownerHandoff.title": "895b80806762731a777db016ef6a9fd39539a0719f18ea4d5da8d86eb3d2c621",
       "cloneServer.title": "b93fd77389d69c398aa9db6923e1d371f223ccb1373bef2522adbe70577617b9",
-      "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c"
+      "estateConnection.title": "e6bf5eab1e6ba53bc6878da145ba6151e7f611ad54fa7e37599a47a488b9555c",
+      "server.document.started": "7bd67a143c125f779935f5000d1b2801471f0ca6bb875a378073550f8ad8ce67",
+      "server.document.updated": "7e0724630a40886fc19da58adff72a6ab183c3f612a414c65799608be1045a2c"
     },
     "es": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
@@ -31270,6 +31272,7 @@
       "onboarding.tour.done": "771e7728512a2a38b24fc6d88f72ddc2adf0a072b23b4570ccc7828da3a88a1b",
       "onboarding.tour.linked-work": "542b6a90990f2b30b90231bbca1f81e60bd266327e4b46e7db1fe44e8b940fae",
       "onboarding.tour.panel-hold": "065aec76b41b99fba7837c430adb436f837808d7dbdadd3901cad331cb81a903",
+      "onboarding.tour.board-phone": "f78f90f8ff771a385f2839fd7daec7dcae833db5639e890e15f73e77a7b38b2a",
       "onboarding.tour.format": "2cdada65c1476f47797beb613a3012f8e1ebff2cfbae60ce6d45424ac1091186",
       "onboarding.tour.format-phone": "4dc958dfd9e2eb03dee73cf52ff74b71274b7b8005c2a59c0232903ab6dfa8b4",
       "onboarding.card.custom": "55919e2f60c16e21f0ad6e67b7c1a16030c61e1ef33412900b0afa20b44ec327",
@@ -40072,6 +40075,7 @@
       "termilo.description": "cb025053785dc99e2f894e9520cd9a103915829ad9076204776524768f3c31a5",
       "termilo.notice": "06e677ea492a5ca3522a74aa3a0f87c3423e5ffa76de06491d8267260cab1d20",
       "sidebar.nav.board": "4816cbfd74aa8297b9c9cdaae89e2f0d2ced6041e952dfcd114e01b4c82e9c6d",
+      "board.row.count": "1d71682f08d7315883c8e5a31954faaa8042727e84a4056d550a22d29c5e89a2",
       "board.title": "4816cbfd74aa8297b9c9cdaae89e2f0d2ced6041e952dfcd114e01b4c82e9c6d",
       "board.column.todo": "100ec1bc78a4cc8383c90b5c2e09d728972f5f45e0724782258f70dcb386ff12",
       "board.column.working": "a92f0449a9f7235bf69dc2e8ff7070bfae3f00ec8f8f26e5457a9beac53466ac",
@@ -41691,7 +41695,9 @@
       "publishedApps.access.team": "245c108762e2060a8b0e11979d754a116f7f9e5bdc7cde3c0fa2cc7593201253",
       "publishedApps.card.share": "29887a5ff9846ccc23327565a07e17fa6dcaea6211f1898ae825f84ae38f4223",
       "publishedApps.card.shareHint": "90bb2395e36014b929c5235a8cf0e1de289bb523a9c68f69dde102db6be4d711",
-      "publishedApps.preview.seiraSignInBody": "314b0d9b64270733ffa1bcfc22cb910eae7673318731e6a1018d774f26a8aa3c"
+      "publishedApps.preview.seiraSignInBody": "314b0d9b64270733ffa1bcfc22cb910eae7673318731e6a1018d774f26a8aa3c",
+      "server.document.started": "7bd67a143c125f779935f5000d1b2801471f0ca6bb875a378073550f8ad8ce67",
+      "server.document.updated": "7e0724630a40886fc19da58adff72a6ab183c3f612a414c65799608be1045a2c"
     },
     "zh": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",

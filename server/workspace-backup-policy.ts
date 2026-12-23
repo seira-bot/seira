@@ -115,7 +115,7 @@ const EXCLUDED = new Set([
   // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
   "team-slack-messages.json",
   "seira-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
-  "runtime.db-wal", "runtime.db-shm", "workflows.db-wal", "workflows.db-shm", "whiteboards.db-wal", "whiteboards.db-shm",
+  "runtime.db-wal", "runtime.db-shm", "workflows.db-wal", "workflows.db-shm", "whiteboards.db-wal", "whiteboards.db-shm", "documents.db-wal", "documents.db-shm",
   "decider-log",
   "cloud-owner.json",
   "sync",

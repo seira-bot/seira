@@ -181,7 +181,7 @@ export function teamPrivateAttachments(root: string, messages: string, privacy: 
 
 /** The snapshot copies of the message and runtime databases, without the private conversations. */
 /** Returns the ids of the workflow runs it removed: each is also a routine run id. */
-export function stripTeamPrivate(snapshot: { messages: string; runtime: string; workflows?: string; whiteboards?: string }, privacy: TeamPrivacy): Set<string> {
+export function stripTeamPrivate(snapshot: { messages: string; runtime: string; workflows?: string; whiteboards?: string; documents?: string }, privacy: TeamPrivacy): Set<string> {
   const threads = [...privacy.threads];
   strip(snapshot.messages, (db) => {
     for (const table of ["messages", "thread_state", "chat_followups", "notification_log"]) deleteWhereIn(db, table, "thread_id", threads);
@@ -208,6 +208,7 @@ export function stripTeamPrivate(snapshot: { messages: string; runtime: string; 
     for (const table of ["elements", "board_attachments", "tombstones", "writes"]) deleteWhereIn(db, table, "board_id", boards);
     deleteWhereIn(db, "boards", "id", boards);
   });
+  if (snapshot.documents) strip(snapshot.documents, (db) => deleteWhereIn(db, "documents", "thread_id", threads));
   const removed = new Set<string>();
   if (snapshot.workflows) strip(snapshot.workflows, (db) => { for (const id of stripWorkflows(db, privacy)) removed.add(id); });
   return removed;

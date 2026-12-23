@@ -115,6 +115,13 @@ afterEach(() => {
 });
 
 describe("the Board page", () => {
+  it("leaves one way back on a phone, the app's round button to the home", async () => {
+    await mount();
+    const back = $("main > header button")!;
+    expect(back.getAttribute("aria-label")).toBe("Back");
+    expect(back.className).toContain("max-md:hidden");
+  });
+
   it("shows four columns with a heading and no count", async () => {
     await mount(); await settle();
     expect([...document.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["To do", "Working", "Needs you", "Done"]);
@@ -246,6 +253,21 @@ describe("the Board page", () => {
     server.loadFails = false;
     await click(buttonNamed("Try again")); await settle();
     expect($("[data-board-column]")).not.toBeNull();
+  });
+
+  it("does not read the Board after a stop once the page is closed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await mount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await click($("[data-board-card='thread:w1']"));
+      await click(buttonNamed("Stop"));
+      const reads = () => server.calls.filter((call) => call.path === "/api/board").length;
+      const before = reads();
+      act(() => root.unmount());
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(reads()).toBe(before);
+    } finally { vi.useRealTimers(); }
   });
 });
 
