@@ -688,7 +688,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         completeStoppedTurn = complete;
         if (await stop()) return;
         emit({ ...base(threadId, turnId), type: "runtime.error", message: "codex did not shut down after termination was requested" });
-        if (!(await keepStopping(terminate, () => active.get(threadId)?.stop === stop))) unstopped.set(threadId, terminate);
+        const owned = () => active.get(threadId)?.stop === stop;
+        if (!(await keepStopping(terminate, owned)) && owned()) unstopped.set(threadId, terminate);
         complete();
       };
 
@@ -1613,9 +1614,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         await active.get(threadId)?.stop();
       },
       endSession: async (threadId) => {
-        const stop = active.get(threadId)?.stop ?? unstopped.get(threadId);
-        if (stop && !(await stop())) return false;
-        unstopped.delete(threadId);
+        const left = unstopped.get(threadId);
+        for (const stop of [active.get(threadId)?.stop, left]) if (stop && !(await stop())) return false;
+        if (unstopped.get(threadId) === left) unstopped.delete(threadId);
         return !active.has(threadId);
       },
       steer: async (threadId, text) => {

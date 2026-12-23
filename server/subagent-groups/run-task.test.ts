@@ -198,6 +198,9 @@ describe("a run that does not work out", () => {
     started();
     expect(await result).toMatchObject({ ok: false, text: "Stopped." });
     expect(one.listeners.size).toBe(0);
+    const interrupts = one.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(one.calls).toHaveLength(interrupts);
   });
 
   it("drops a turn that waits for memory when the task is aborted", async () => {
@@ -228,8 +231,8 @@ describe("a run that does not work out", () => {
     expect(interrupts).toBe(3);
   });
 
-  it("ends the run when a request could not be refused", async () => {
-    const one = played((_turn, say) => say({ type: "request.opened", requestId: "r1", requestType: "question", tool: "ask_user", summary: "Which one?" }), { respondToRequest: async () => "unavailable" });
+  it.each([["nobody took the answer", async () => "unavailable" as const], ["the answer failed", async () => { throw new Error("gone"); }]])("ends the run when a request could not be refused: %s", async (_name, respondToRequest) => {
+    const one = played((_turn, say) => say({ type: "request.opened", requestId: "r1", requestType: "question", tool: "ask_user", summary: "Which one?" }), { respondToRequest });
     expect(await runnerFor(one.adapter).run(taskRun(task()))).toEqual({ ok: false, outcome: "denied", text: "It asked for something that could not be refused (ask_user)." });
     expect(one.calls).toEqual(["interrupt"]);
   });
