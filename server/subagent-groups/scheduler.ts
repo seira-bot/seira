@@ -63,17 +63,19 @@ export type ApproveResult = { ok: true; duplicate: boolean } | { ok: false; reas
 export interface GroupScheduler {
   /** Stores a plan for the person to look at. Starts nothing, and throws for tasks that `planGroup` would not return. */
   propose(chat: SubagentGroup["chat"], tasks: readonly PlannedTask[]): SubagentGroup;
-  /** `digest` is that of the plan the person saw. Security invariant: only the person's own action may call this. */
-  approve(id: string, digest: string): ApproveResult;
+  /** `digest` is that of the plan the person saw, `by` the key of that person. Security invariant: only the person's own action may call this. */
+  approve(id: string, digest: string, by: string): ApproveResult;
   /** Ends one task, or without `taskId` the whole group, and returns whether that ended anything. A proposal ends only whole.
    * A run stops even when that cannot be stored: it is stored later, before anything else of the group. */
   cancel(id: string, taskId?: string): boolean;
-  /** Ends the running groups of these chats. With `gone`, the chats are no longer there: their proposals end too. */
-  cancelChats(of: (chat: SubagentGroup["chat"]) => boolean, options?: { gone?: boolean }): void;
+  /** Ends the running groups that match. With `gone`, their chats are no longer there: proposals that match end too. */
+  cancelGroups(of: (group: SubagentGroup) => boolean, options?: { gone?: boolean }): void;
+  /** Ends every group that runs or waits for an approval, one that cannot be read too. Throws when that could not be stored. */
+  endAll(): void;
   /** Ends the tasks of running groups that match, and what waits for them. */
   cancelTasks(of: (task: PlannedTask) => boolean): void;
-  /** Whether a group of this chat runs. */
-  runsIn(threadId: string): boolean;
+  /** Who approved the groups that run in this chat, each once. Empty when none runs. */
+  approversIn(threadId: string): string[];
   get(id: string): SubagentGroup | "unreadable" | undefined;
   /** For restarts, deadlines and deliveries to retry. Everything else moves on by itself. */
   tick(): void;
@@ -347,12 +349,12 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
       store.insert(group);
       return group;
     },
-    approve(id, digest) {
+    approve(id, digest, by) {
       if (closing || held()) return { ok: false, reason: "held" };
       const admitted = store.change(id, (group) => {
         if (group.phase !== "proposed" || group.digest !== digest) return false;
         const at = now();
-        Object.assign(group, { phase: "running", approvedAt: at, deadlineAt: at + group.limits.groupMs });
+        Object.assign(group, { phase: "running", approvedAt: at, approvedBy: by, deadlineAt: at + group.limits.groupMs });
         return true;
       });
       if (admitted) { tick(); return { ok: true, duplicate: false }; }
@@ -380,12 +382,12 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
       tick();
       return true;
     },
-    cancelChats(of, { gone = false } = {}) {
+    cancelGroups(of, { gone = false } = {}) {
       for (const id of store.stoppableIds()) {
         const group = store.get(id);
         // One that cannot be read does not say whose it is, and nothing of it may run.
         if (group === "unreadable") abortRuns(id);
-        if (!group || group === "unreadable" || !of(group.chat) || (group.phase === "proposed" && !gone)) continue;
+        if (!group || group === "unreadable" || !of(group) || (group.phase === "proposed" && !gone)) continue;
         try { scheduler.cancel(id); } catch (error) { log(`group ${id} was not withdrawn: ${String(error)}`); }
       }
       if (!gone) return;
@@ -393,10 +395,16 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
       told.clear();
       tick();
     },
+    endAll() {
+      scheduler.cancelGroups(() => true, { gone: true });
+      for (const id of store.stoppableIds()) if (store.get(id) === "unreadable") store.close(id);
+      const left = store.stoppableIds().length;
+      if (left) throw new Error(`${left} groups could not be ended`);
+    },
     cancelTasks(of) {
       for (const group of running()) for (const { plan } of group.tasks) if (of(plan)) scheduler.cancel(group.id, plan.id);
     },
-    runsIn: (threadId) => running().some((group) => group.chat.threadId === threadId),
+    approversIn: (threadId) => [...new Set(running().flatMap((group) => group.chat.threadId === threadId && group.approvedBy !== undefined ? [group.approvedBy] : []))],
     get: (id) => store.get(id),
     tick,
     pace: () => (open().length || runs.size ? "parked" : "idle"),

@@ -4,7 +4,7 @@ import type { Message } from "../store.ts";
 import { createPersonStop, type PersonStopDeps, type TypedStop } from "./person-stop.ts";
 
 function world(over: { working?: string[]; asking?: boolean; threads?: string[]; routine?: boolean } = {}) {
-  const rows: Partial<Message>[] = [], stopped: string[] = [], groups: string[] = [];
+  const rows: Partial<Message>[] = [], stopped: string[] = [], groups: Array<[string, unknown]> = [];
   const stop = createPersonStop({
     store: {
       appendMessage: (_threadId: string, row: Partial<Message>) => { rows.push(row); return row as Message; },
@@ -12,11 +12,11 @@ function world(over: { working?: string[]; asking?: boolean; threads?: string[];
       tasks: () => (over.threads ?? ["t", "other"]).map((threadId) => ({ threadId })),
     } as unknown as PersonStopDeps["store"],
     routines: () => (over.routine ? { activeBotRunForBot: () => ({ id: "r", threadId: "t" }), cancelRun: async () => null } as never : null), handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); }, stopping: () => () => {},
-    clearUnattended: () => {}, stopGroups: (threadId) => { groups.push(threadId); }, markStopped: () => {}, stopGoal: () => {},
+    clearUnattended: () => {}, stopGroups: (threadId, by) => { groups.push([threadId, by]); }, markStopped: () => {}, stopGoal: () => {},
     working: (_botId, threadId) => (over.working ?? []).includes(threadId), asking: () => over.asking === true, language: () => undefined,
   });
   const send = (text: string, input: Partial<TypedStop> = {}) => stop.stopOnTypedCommand({ botId: "b", threadId: "t", text, trigger: { kind: "user" } as TypedStop["trigger"], personPresent: true, fromApp: false, busy: false, row: {}, ...input });
-  return { send, rows, stopped, groups };
+  return { restart: () => stop.restartForPerson("b", "t", { kind: "user" }), send, rows, stopped, groups };
 }
 
 describe("a typed stop", () => {
@@ -60,8 +60,15 @@ describe("a typed stop", () => {
 
   it("ends the groups of helper tasks of a chat, also where a routine runs", async () => {
     const w = world({ working: ["t"], routine: true });
+    await w.send("stop", { by: { person: "p_ada", admin: false } });
     await w.send("stop");
-    expect([w.groups, w.stopped]).toEqual([["t"], []]);
+    expect([w.groups, w.stopped]).toEqual([[["t", { person: "p_ada", admin: false }], ["t", { admin: false }]], []]);
+  });
+
+  it("does not end groups of helper tasks by a restart of the turn", async () => {
+    const w = world({ working: ["t"] });
+    await w.restart();
+    expect([w.groups, w.stopped]).toEqual([[], ["t"]]);
   });
 
   it("leaves a real sentence, another's tag, an app's message, a routine and a spoken line alone", async () => {

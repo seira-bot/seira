@@ -101,6 +101,28 @@ describe("who asked", () => {
     expect(owners(undefined).retryRefusal("t", sender, { person: TOM, admin: true })).toBeNull();
   });
 
+  it("is, where only subagent groups run, whoever approved them", () => {
+    const refusal = (approvers: string[], by: { person?: string; admin: boolean }, request?: ReturnType<RunOwnersDeps["directRequest"]>, shared = true) => createRunOwners({
+      shared: () => shared, directRequest: () => request, roomRequestMessageId: () => undefined, isRoom: () => false, groupApprovers: () => approvers,
+      messages: () => lines, personName: (person) => (person === TOM ? "Tom" : undefined), language: () => undefined,
+    }).stopRefusal("t", by);
+    const byPriya = { person: PRIYA, admin: false }, line = "Only Tom or an admin can stop this.";
+    expect(refusal([TOM], byPriya)).toBe(line);
+    expect(refusal([TOM], byPriya, { messageId: "m1", stopped: true })).toBe(line);
+    expect(refusal([TOM], { admin: false })).toBe(line);
+    // Their own group or their own run is theirs to stop, whoever else has a group here.
+    expect(refusal([TOM, PRIYA], byPriya)).toBeNull();
+    expect(refusal([TOM], byPriya, { messageId: "m1" })).toBeNull();
+    expect(refusal([TOM], { person: PRIYA, admin: true })).toBeNull();
+    expect(refusal([TOM], byPriya, undefined, false)).toBeNull();
+    expect(refusal([], byPriya)).toBeNull();
+  });
+
+  it("lets a Stop end only the groups of the person who presses it, or all for an admin", () => {
+    const run = owners({ messageId: "m1" });
+    expect([{ person: PRIYA, admin: false }, { person: TOM, admin: false }, { person: PRIYA, admin: true }, { admin: false }].map((by) => run.mayStopGroup("t", TOM, by))).toEqual([false, true, true, false]);
+  });
+
   it("names the asker in the refusal", () => {
     expect(owners({ messageId: "m1" }).stopRefusal("t", { person: TOM, admin: false })).toBe("Only Priya or an admin can stop this.");
     expect(owners({ messageId: "m1" }).stopRefusal("t", { person: PRIYA, admin: false })).toBeNull();

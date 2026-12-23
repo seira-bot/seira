@@ -12,6 +12,7 @@ import { createGroupScheduler, DEFAULT_GROUP_LIMITS, type GroupLimits, type Grou
 import { planDigest, stopRestoredGroups, type SubagentGroup } from "./store.ts";
 
 const CHAT = { botId: "chief", threadId: "chat" };
+const ADA = "p_ada", BO = "p_bo";
 const MINUTE = 60_000;
 
 const reader = (id: string, after: string[] = []): PlannedTask => ({
@@ -68,7 +69,7 @@ class Process {
 
   approved(...tasks: PlannedTask[]): string {
     const { id, digest } = this.scheduler.propose(CHAT, tasks);
-    expect(this.scheduler.approve(id, digest)).toEqual({ ok: true, duplicate: false });
+    expect(this.scheduler.approve(id, digest, ADA)).toEqual({ ok: true, duplicate: false });
     return id;
   }
   finish(id: string, text = `${id} says`) { return this.live.get(id)!.end({ ok: true, text }); }
@@ -106,13 +107,13 @@ describe("approving a group", () => {
     const { id, digest } = server.scheduler.propose(CHAT, [reader("a")]);
     server.scheduler.tick();
     expect(server.started).toEqual([]);
-    const answers = await Promise.all([1, 2, 3].map(async () => server.scheduler.approve(id, digest)));
+    const answers = await Promise.all([1, 2, 3].map(async () => server.scheduler.approve(id, digest, ADA)));
     expect(answers.map((answer) => answer.ok && answer.duplicate)).toEqual([false, true, true]);
     expect(server.started).toEqual(["a"]);
     await server.finish("a");
-    expect(server.scheduler.approve(id, digest)).toEqual({ ok: true, duplicate: true });
+    expect(server.scheduler.approve(id, digest, ADA)).toEqual({ ok: true, duplicate: true });
     server = crash();
-    expect(server.scheduler.approve(id, digest)).toEqual({ ok: true, duplicate: true });
+    expect(server.scheduler.approve(id, digest, ADA)).toEqual({ ok: true, duplicate: true });
     expect(server.started).toEqual([]);
     expect(server.delivered).toEqual([]);
   });
@@ -122,7 +123,7 @@ describe("approving a group", () => {
     const { id, digest } = boot().scheduler.propose(CHAT, [reader("a")]);
     const server = crash();
     expect(server.started).toEqual([]);
-    expect(server.scheduler.approve(id, digest)).toEqual({ ok: true, duplicate: false });
+    expect(server.scheduler.approve(id, digest, ADA)).toEqual({ ok: true, duplicate: false });
     expect(server.started).toEqual(["a"]);
   });
 
@@ -130,8 +131,8 @@ describe("approving a group", () => {
     const server = world().boot();
     const shown = server.scheduler.propose(CHAT, [writer("a")]);
     const other = server.scheduler.propose(CHAT, [{ ...writer("a"), approvalMode: "full" }]);
-    expect(server.scheduler.approve(other.id, shown.digest)).toEqual({ ok: false, reason: "plan_changed" });
-    expect(server.scheduler.approve("nothing", shown.digest)).toEqual({ ok: false, reason: "unknown" });
+    expect(server.scheduler.approve(other.id, shown.digest, ADA)).toEqual({ ok: false, reason: "plan_changed" });
+    expect(server.scheduler.approve("nothing", shown.digest, ADA)).toEqual({ ok: false, reason: "unknown" });
     expect(server.started).toEqual([]);
   });
 
@@ -142,7 +143,7 @@ describe("approving a group", () => {
     expect(first.scheduler.cancel(id, "a")).toBe(false);
     expect(first.scheduler.cancel(id)).toBe(true);
     const server = crash();
-    expect(server.scheduler.approve(id, digest)).toEqual({ ok: false, reason: "withdrawn" });
+    expect(server.scheduler.approve(id, digest, ADA)).toEqual({ ok: false, reason: "withdrawn" });
     await settled();
     expect([server.started, server.delivered]).toEqual([[], []]);
   });
@@ -210,7 +211,7 @@ describe("order and capacity", () => {
     } });
     const group = scheduler.propose(CHAT, [reader("a"), reader("b"), reader("c")]);
     id = group.id;
-    scheduler.approve(id, group.digest);
+    scheduler.approve(id, group.digest, ADA);
     await settled();
     expect(delivered[0]!.tasks.map(({ status, text }) => [status, text])).toEqual([["failed", "Something went wrong on this server."], ["completed", "fine"], ["cancelled", undefined]]);
     store.close();
@@ -357,13 +358,66 @@ describe("stopping by chat", () => {
     const server = world().boot();
     const id = server.approved(reader("a"));
     const { id: proposal } = server.scheduler.propose(CHAT, [reader("p")]);
-    server.scheduler.cancelChats(({ threadId }) => threadId === "another", { gone: true });
+    server.scheduler.cancelGroups(({ chat: { threadId } }) => threadId === "another", { gone: true });
     expect(server.statuses(id)).toEqual({ a: "running" });
-    server.scheduler.cancelChats(({ threadId }) => threadId === CHAT.threadId);
+    server.scheduler.cancelGroups(({ chat: { threadId } }) => threadId === CHAT.threadId);
     expect(server.statuses(id)).toEqual({ a: "cancelled/stopped" });
     expect(server.group(proposal).phase).toBe("proposed");
-    server.scheduler.cancelChats(({ botId }) => botId === CHAT.botId, { gone: true });
+    server.scheduler.cancelGroups(({ chat: { botId } }) => botId === CHAT.botId, { gone: true });
     expect(server.group(proposal).phase).toBe("withdrawn");
+  });
+});
+
+describe("who approved a group", () => {
+  it("is the first person who did, over a restart too, and nobody for a proposal", () => {
+    const { boot, crash } = world();
+    let server = boot();
+    const { id, digest } = server.scheduler.propose(CHAT, [reader("a")]);
+    expect([server.group(id).approvedBy, server.scheduler.approversIn(CHAT.threadId)]).toEqual([undefined, []]);
+    server.scheduler.approve(id, digest, ADA);
+    server.scheduler.approve(id, digest, BO);
+    server = crash();
+    expect([server.group(id).approvedBy, server.scheduler.approversIn(CHAT.threadId)]).toEqual([ADA, [ADA]]);
+    server.scheduler.cancel(id);
+    expect(server.scheduler.approversIn(CHAT.threadId)).toEqual([]);
+  });
+
+  it("is on every running group: one without it does not run", () => {
+    const { boot, crash, edit } = world();
+    const id = boot().approved(reader("a"));
+    edit("UPDATE subagent_groups SET json = json_remove(json, '$.approvedBy')");
+    const server = crash();
+    expect(server.scheduler.get(id)).toBe("unreadable");
+    expect(server.started).toEqual([]);
+  });
+});
+
+describe("ending every group", () => {
+  it("ends what runs, every proposal, and one that only a later version can read", () => {
+    const { boot, crash, edit } = world();
+    const first = boot(), other = first.approved(reader("x"));
+    edit(`UPDATE subagent_groups SET json = json_set(json, '$.version', 2) WHERE id = '${other}'`);
+    const id = first.approved(reader("a")), { id: proposal, digest } = first.scheduler.propose(CHAT, [reader("p")]);
+    const { signal } = first.live.get("a")!;
+    first.scheduler.endAll();
+    expect(signal.aborted).toBe(true);
+    expect([first.statuses(id), first.group(proposal).phase]).toEqual([{ a: "cancelled/stopped" }, "withdrawn"]);
+    edit(`UPDATE subagent_groups SET json = json_set(json, '$.version', 1) WHERE id = '${other}'`);
+    const server = crash();
+    expect(server.started).toEqual([]);
+    expect(server.scheduler.get(other)).toBe("unreadable");
+    expect(server.scheduler.approve(proposal, digest, BO)).toEqual({ ok: false, reason: "withdrawn" });
+  });
+
+  it("says so when that could not be stored, and the runs stop all the same", () => {
+    const { boot, edit } = world(), server = boot(), id = server.approved(reader("a"));
+    const { signal } = server.live.get("a")!;
+    edit(FULL);
+    expect(() => server.scheduler.endAll()).toThrow("1 groups could not be ended");
+    expect(signal.aborted).toBe(true);
+    edit("DROP TRIGGER full");
+    server.scheduler.endAll();
+    expect(server.statuses(id)).toEqual({ a: "cancelled/stopped" });
   });
 });
 
@@ -374,7 +428,7 @@ describe("stopping by task", () => {
     server.scheduler.cancelTasks((task) => task.id === "a");
     expect(server.live.get("a")!.signal.aborted).toBe(true);
     expect(server.statuses(id)).toEqual({ a: "cancelled/stopped", b: "skipped", c: "running" });
-    expect([server.scheduler.runsIn(CHAT.threadId), server.scheduler.runsIn("another")]).toEqual([true, false]);
+    expect([server.scheduler.approversIn(CHAT.threadId), server.scheduler.approversIn("another")]).toEqual([[ADA], []]);
   });
 });
 
@@ -404,7 +458,7 @@ describe("a server that is held", () => {
     server.held = true;
     server.scheduler.cut();
     expect([...server.live.values()].map(({ signal }) => signal.aborted)).toEqual([true, true]);
-    expect(server.scheduler.approve(other, digest)).toEqual({ ok: false, reason: "held" });
+    expect(server.scheduler.approve(other, digest, ADA)).toEqual({ ok: false, reason: "held" });
     await server.fail("a", "Stopped.");
     expect(server.statuses(id)).toEqual({ a: "running", w: "running" });
     expect([server.scheduler.working(), server.scheduler.open()]).toEqual([true, true]);
@@ -425,7 +479,7 @@ describe("limits", () => {
     processes.pop()!.store.close();
     const later = new Process(path, clock, { group: 1, taskMs: 1, groupMs: 1 });
     processes.push(later);
-    expect(later.scheduler.approve(id, digest)).toEqual({ ok: true, duplicate: false });
+    expect(later.scheduler.approve(id, digest, ADA)).toEqual({ ok: true, duplicate: false });
     expect(later.started).toEqual(["a", "b"]);
     expect(later.group(id).deadlineAt).toBe(clock.now() + DEFAULT_GROUP_LIMITS.groupMs);
     expect(later.group(id).tasks[0]!.deadlineAt).toBe(clock.now() + DEFAULT_GROUP_LIMITS.taskMs);
@@ -590,10 +644,10 @@ describe("a restart", () => {
     server.approved(reader("a"), reader("b", ["a"]));
     edit(FULL);
     const { id: other, digest } = server.scheduler.propose(CHAT, [reader("c")]);
-    expect(() => server.scheduler.approve(other, digest)).toThrow("disk full");
+    expect(() => server.scheduler.approve(other, digest, ADA)).toThrow("disk full");
     expect(server.started).toEqual(["a"]);
     edit("DROP TRIGGER full");
-    expect(server.scheduler.approve(other, digest)).toEqual({ ok: true, duplicate: false });
+    expect(server.scheduler.approve(other, digest, ADA)).toEqual({ ok: true, duplicate: false });
     expect(server.started).toEqual(["a", "c"]);
   });
 });
@@ -641,7 +695,7 @@ describe("the result", () => {
       deliver: () => { sent += 1; return new Promise<void>((resolve) => { stored = resolve; }); }, ...quiet,
     } });
     const { id, digest } = scheduler.propose(CHAT, [reader("a")]);
-    scheduler.approve(id, digest);
+    scheduler.approve(id, digest, ADA);
     await settled();
     scheduler.tick();
     expect(sent).toBe(1);
@@ -664,7 +718,7 @@ describe("stored groups", () => {
     const server = crash();
     expect(server.started).toEqual(["d"]);
     expect(ids.slice(0, 3).map((id) => server.scheduler.get(id))).toEqual(["unreadable", "unreadable", "unreadable"]);
-    expect(server.scheduler.approve(proposal.id, proposal.digest)).toEqual({ ok: false, reason: "unreadable" });
+    expect(server.scheduler.approve(proposal.id, proposal.digest, ADA)).toEqual({ ok: false, reason: "unreadable" });
     expect(server.scheduler.cancel(ids[0]!)).toBe(false);
     server.scheduler.tick();
     expect(server.log).toHaveLength(3);
@@ -692,7 +746,7 @@ describe("stored groups", () => {
     });
     const healthy = first.scheduler.propose(CHAT, [reader("ok")]);
     const server = crash();
-    server.scheduler.approve(healthy.id, healthy.digest);
+    server.scheduler.approve(healthy.id, healthy.digest, ADA);
     expect(server.started).toEqual(["ok"]);
     expect(ids.map((id) => server.scheduler.get(id))).toEqual(broken.map(() => "unreadable"));
   });
@@ -726,13 +780,13 @@ describe("stored groups", () => {
     const server = boot();
     const id = server.approved(reader("a"));
     edit("UPDATE subagent_groups SET json = '{'");
-    server.scheduler.cancelChats(() => false);
+    server.scheduler.cancelGroups(() => false);
     expect(server.live.get("a")!.signal.aborted).toBe(true);
     server.scheduler.tick();
     await settled();
     expect(server.store.groups.openIds()).toEqual([id]);
     server.chatGone = true;
-    server.scheduler.cancelChats(() => false, { gone: true });
+    server.scheduler.cancelGroups(() => false, { gone: true });
     await settled();
     expect(server.store.groups.openIds()).toEqual([]);
     await server.fail("a", "Stopped.");
@@ -799,7 +853,7 @@ describe("stored groups", () => {
     expect(server.started).toEqual([]);
     expect(server.statuses(running)).toEqual({ a: "failed/interrupted", b: "failed/interrupted", c: "failed/interrupted" });
     expect(server.delivered).toHaveLength(1);
-    expect(server.scheduler.approve(proposed, digest)).toEqual({ ok: false, reason: "withdrawn" });
+    expect(server.scheduler.approve(proposed, digest, ADA)).toEqual({ ok: false, reason: "withdrawn" });
   });
 
   it("do not go on in a restored copy even when only a later version can read them", async () => {
@@ -816,6 +870,6 @@ describe("stored groups", () => {
     await settled();
     expect([server.started, server.delivered]).toEqual([[], []]);
     expect(server.scheduler.get(running)).toBe("unreadable");
-    expect(server.scheduler.approve(proposed, digest)).toEqual({ ok: false, reason: "unreadable" });
+    expect(server.scheduler.approve(proposed, digest, ADA)).toEqual({ ok: false, reason: "unreadable" });
   });
 });

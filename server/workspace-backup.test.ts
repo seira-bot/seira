@@ -66,7 +66,7 @@ function fixture(root: string): DatabaseSync {
   try {
     runtime.insert(RUNTIME_ROW, { kind: "enqueued", at: RUNTIME_ROW.createdAt });
     runtime.insert(RUNTIME_LIVE_ROW, { kind: "started", at: RUNTIME_LIVE_ROW.createdAt });
-    runtime.groups.insert({ version: 1, id: "group", chat: { botId: "bot", threadId: "thread" }, phase: "running", limits: GROUP_LIMITS, digest: planDigest([GROUP_TASK], GROUP_LIMITS), createdAt: 1, deadlineAt: 9e15,
+    runtime.groups.insert({ version: 1, id: "group", chat: { botId: "bot", threadId: "thread" }, phase: "running", limits: GROUP_LIMITS, digest: planDigest([GROUP_TASK], GROUP_LIMITS), createdAt: 1, approvedBy: "p_ada", deadlineAt: 9e15,
       tasks: [{ plan: GROUP_TASK, status: "running", starts: 1 }] });
   } finally { runtime.close(); }
   json(join(root, "delegation-receipts.json"), [{ id: "receipt" }]);

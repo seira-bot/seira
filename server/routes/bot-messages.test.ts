@@ -211,7 +211,7 @@ describe("POST /api/bots/:id/interrupt on a routine run", () => {
     const { base, bot } = await fixture({ ...around(), stopGroups, routineRunRefusal: () => null,
       routines: () => ({ ...manager(), activeBotRunForBot: () => ({ ...run, threadId: "run-thread" }) }) });
     expect((await stop(base, bot.id)).status).toBe(200);
-    expect(stopGroups).toHaveBeenCalledWith("run-thread");
+    expect(stopGroups).toHaveBeenCalledWith("run-thread", { admin: false });
   });
 
   it("refuses a shared desktop member and leaves the run running", async () => {

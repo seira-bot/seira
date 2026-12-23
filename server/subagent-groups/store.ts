@@ -34,6 +34,9 @@ export interface GroupTask {
 /** What the preview shows next to the tasks: runs at once in the group, and how long a task and the whole group may take. */
 export interface PlanLimits { group: number; taskMs: number; groupMs: number }
 
+/** The person at the server's own computer, who has no sign-in. No person's key looks like it. */
+export const LOCAL_APPROVER = "owner";
+
 /** proposed: waits for the person. withdrawn: never approved. done: every task ended, its result is not delivered yet. */
 const GROUP_PHASES = ["proposed", "withdrawn", "running", "done", "delivered"] as const;
 
@@ -49,6 +52,8 @@ export interface SubagentGroup {
   digest: string;
   createdAt: number;
   approvedAt?: number;
+  /** Whose approval started it: a person's key, or `LOCAL_APPROVER`. */
+  approvedBy?: string;
   deadlineAt?: number;
   finishedAt?: number;
   /** In the proposal's order. */
@@ -77,6 +82,7 @@ const groupSchema = z.object({
   digest: z.string(),
   createdAt: at,
   approvedAt: at.optional(),
+  approvedBy: z.string().min(1).optional(),
   deadlineAt: at.optional(),
   finishedAt: at.optional(),
   tasks: z.array(z.object({
@@ -94,6 +100,7 @@ const groupSchema = z.object({
   .refine((group) => groupProblems(group.tasks.map(({ plan }) => plan)).length === 0, "the tasks do not make a group")
   .refine((group) => planDigest(group.tasks.map(({ plan }) => plan), group.limits) === group.digest, "the plan is not the one its digest names")
   .refine((group) => group.phase !== "running" || group.deadlineAt !== undefined, "a running group has a deadline")
+  .refine((group) => group.phase !== "running" || group.approvedBy !== undefined, "a running group names who approved it")
   .refine((group) => (group.phase === "done" || group.phase === "delivered") === group.tasks.every(ended), "a group is done once every task ended");
 
 export const GROUP_SCHEMA = `

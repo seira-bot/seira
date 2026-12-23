@@ -50,7 +50,7 @@ describe("a conversation shown working with nothing running for it (server/host/
   it("is freed by the person's Stop, though no turn ever started there", async () => {
     const { store, bot, thread, task, settled, released, drains, stop } = fixture();
     store.setTaskActivity(bot.id, thread, "working");
-    await stop.stopThreadForPerson(bot.id, thread);
+    await stop.stopThreadForPerson(bot.id, thread, "server");
     expect(task()).toMatchObject({ activity: "idle", busy: false });
     expect(store.bot(bot.id)).toMatchObject({ activity: "idle", busy: false });
     expect(settled).toEqual([thread]);
@@ -62,7 +62,7 @@ describe("a conversation shown working with nothing running for it (server/host/
     const { store, bot, thread, task, holds, settled, released, drains, stop } = fixture();
     holds.set(thread, "setup");
     store.setTaskActivity(bot.id, thread, "working");
-    await stop.stopThreadForPerson(bot.id, thread);
+    await stop.stopThreadForPerson(bot.id, thread, "server");
     expect(task()).toMatchObject({ activity: "idle", busy: false });
     expect(settled).toEqual([thread]);
     expect(released).toEqual([thread]);
@@ -73,7 +73,7 @@ describe("a conversation shown working with nothing running for it (server/host/
     const { store, bot, thread, task, holds, released, cancelledRuns, stop } = fixture({ routineRun: true });
     holds.set(thread, "setup");
     store.setTaskActivity(bot.id, thread, "working");
-    await stop.stopThreadForPerson(bot.id, thread);
+    await stop.stopThreadForPerson(bot.id, thread, "server");
     expect(cancelledRuns).toEqual(["run-1"]);
     expect(task()).toMatchObject({ activity: "idle", busy: false });
     expect(released).toEqual([thread]);
@@ -84,7 +84,7 @@ describe("a conversation shown working with nothing running for it (server/host/
       const { store, bot, thread, task, holds, settled, released, drains, stop } = fixture({ routineRun });
       holds.set(thread, hold);
       store.setTaskActivity(bot.id, thread, "working");
-      await stop.stopThreadForPerson(bot.id, thread);
+      await stop.stopThreadForPerson(bot.id, thread, "server");
       expect(task()).toMatchObject({ activity: "working", busy: true });
       expect(settled).toEqual([]);
       expect(released).toEqual([]);
@@ -97,7 +97,7 @@ describe("a conversation shown working with nothing running for it (server/host/
     holds.set(thread, "setup");
     state.newerTurnDuringInterrupt = true;
     store.setTaskActivity(bot.id, thread, "working");
-    await stop.stopThreadForPerson(bot.id, thread);
+    await stop.stopThreadForPerson(bot.id, thread, "server");
     expect(task()).toMatchObject({ activity: "working", busy: true });
     expect(settled).toEqual([]);
     expect(released).toEqual([]);

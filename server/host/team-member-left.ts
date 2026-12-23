@@ -53,6 +53,8 @@ export interface TeamMemberLeftDeps {
   sharesLeft?(person: string): void;
   /** Ends every session and open pairing code of this address; how many sessions ended. */
   revokeSessions(email: string): number;
+  /** Ends the subagent groups that run on this person's approval, in whichever chat. */
+  stopApproved(person: string): void;
   busy(botId: string, threadId: string): boolean;
   stop(botId: string, threadId: string): Promise<void>;
   /** Stops every turn of a bot: its chats, its routine run and the room turn it is in. */
@@ -94,6 +96,7 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     if (!PERSON.test(person)) throw new Error("not a person key");
     // First, so nothing of theirs is opened, written or streamed while it goes.
     const sessions = deps.revokeSessions(email);
+    deps.stopApproved(person);
     const address = email.trim().toLowerCase();
     const botsHandedBack = deps.forgetOnBots(address);
     // Before their chats go: which routine lives in one is read from those chats.

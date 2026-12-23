@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlSeira, type VerificationServer } from "../scripts/control-seira.ts";
 import type { PlannedTask } from "./subagent-groups/plan.ts";
-import { groupStore, planDigest, type SubagentGroup } from "./subagent-groups/store.ts";
+import { groupStore, LOCAL_APPROVER, planDigest, type SubagentGroup } from "./subagent-groups/store.ts";
 
 let fixture: VerificationServer;
 beforeAll(async () => {
@@ -33,7 +33,7 @@ function groups<T>(use: (store: ReturnType<typeof groupStore>) => T): T {
 function running(chat: SubagentGroup["chat"]): string {
   const plan: PlannedTask = { id: "a", title: "Task a", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [] };
   const limits = { group: 1, taskMs: 3_600_000, groupMs: 3_600_000 }, now = Date.now(), id = randomUUID();
-  groups((store) => store.insert({ version: 1, id, chat, phase: "running", limits, digest: planDigest([plan], limits), createdAt: now, approvedAt: now, deadlineAt: now + limits.groupMs, tasks: [{ plan, status: "queued", starts: 0 }] }));
+  groups((store) => store.insert({ version: 1, id, chat, phase: "running", limits, digest: planDigest([plan], limits), createdAt: now, approvedAt: now, approvedBy: LOCAL_APPROVER, deadlineAt: now + limits.groupMs, tasks: [{ plan, status: "queued", starts: 0 }] }));
   return id;
 }
 const outcome = (id: string) => { const group = groups((store) => store.get(id)); return group && group !== "unreadable" ? group.tasks[0]!.outcome ?? group.phase : group; };

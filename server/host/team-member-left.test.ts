@@ -30,12 +30,14 @@ function fixture() {
   const handed: Array<[string, string, string | null]> = [];
   const rows: unknown[] = [];
   const vault = new VaultStore({ dataDir });
+  const stoppedFor: string[] = [];
   const deps: TeamMemberLeftDeps = {
     dataDir,
     store: { get bots() { return bots; }, messagesFor: (threadId) => messages.get(threadId) ?? [] },
     openedBy: () => ["bob-private"],
     privateTo: (threadId) => threadId === "bob-private" ? bob : null,
     revokeSessions: () => 1,
+    stopApproved: (person) => { stoppedFor.push(person); },
     busy: () => false,
     stop: async () => {},
     stopBot: async (botId) => { working.delete(botId); },
@@ -64,7 +66,7 @@ function fixture() {
     record: (row) => { rows.push(row); },
   };
   const file = (n: number) => { writeFileSync(join(attachments, name(n)), "x"); return name(n); };
-  return { dataDir, attachments, messages, bots, deleted, deletedBots, working, deps, file, routines, handed, rows, vault };
+  return { dataDir, attachments, messages, bots, deleted, deletedBots, working, deps, file, routines, handed, rows, vault, stoppedFor };
 }
 
 describe("createTeamMemberLeft", () => {
@@ -87,6 +89,12 @@ describe("createTeamMemberLeft", () => {
     ]);
     expect(fx.deleted).toEqual([own]);
     expect(result).toMatchObject({ routines: 1, routinesHandedOver: 2 });
+  });
+
+  it("ends the subagent groups that run on their approval", async () => {
+    const fx = fixture();
+    await createTeamMemberLeft(fx.deps)(BOB);
+    expect(fx.stoppedFor).toEqual([bob]);
   });
 
   it("deletes the departing member's own Seira with its chats, and counts them", async () => {

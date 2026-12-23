@@ -20,7 +20,8 @@ export interface PersonStopDeps {
   stopping(botId: string, threadId: string): () => void;
   clearUnattended(threadId: string): void;
   /** Ends the groups of helper tasks that run for this chat. */
-  stopGroups(threadId: string): void;
+  /** Ends the subagent groups that run here, those `by` may stop; all of them when the server itself stops the thread. */
+  stopGroups(threadId: string, by: Actor | "server"): void;
   /** Remembers that the person stopped the turn running in this thread, so it ends as their stop. */
   markStopped(threadId: string, by?: ResolvedSender): void;
   /** Ends a goal running in this one-on-one chat, so the interrupted turn is its last. */
@@ -53,8 +54,12 @@ export interface TypedStop {
 export function createPersonStop(deps: PersonStopDeps) {
   const { store } = deps;
 
-  async function stopThreadForPerson(botId: string, threadId: string, by?: ResolvedSender): Promise<void> {
-    deps.stopGroups(threadId);
+  async function stopThreadForPerson(botId: string, threadId: string, actor: Actor | "server", by?: ResolvedSender): Promise<void> {
+    deps.stopGroups(threadId, actor);
+    await stopTurn(botId, threadId, by);
+  }
+
+  async function stopTurn(botId: string, threadId: string, by?: ResolvedSender): Promise<void> {
     const routines = deps.routines();
     const routine = routines?.activeBotRunForBot(botId);
     const free = deps.stopping(botId, threadId);
@@ -82,17 +87,17 @@ export function createPersonStop(deps: PersonStopDeps) {
     if (input.personPresent) deps.clearUnattended(threadId);
     const message = store.appendMessage(threadId, { role: "user", kind: "text", text, ...input.row });
     const stopping = (everyone ? store.tasks(botId).map((task) => task.threadId) : [threadId]).filter((id) => ((id === threadId && busy) || deps.working(botId, id)) && refusal(id) === null);
-    for (const id of stopping) await stopThreadForPerson(botId, id, input.row.sender);
+    for (const id of stopping) await stopThreadForPerson(botId, id, input.by ?? { admin: false }, input.row.sender);
     if (!stopping.length) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(threadId), "server.stop.nothingRunning"), ok: true } });
     return { ok: true as const, threadId, message };
   }
 
   /** "Restart turn": the message already waits in the queue, ahead of all but the person's own earlier messages, and the
    * queue survives Stop, so stopping the running turn starts it over with that message. Like a typed stop, only a
-   * person's own send may end the turn. */
+   * person's own send may end the turn. Subagent groups are no part of the turn, so they go on. */
   async function restartForPerson(botId: string, threadId: string, trigger: UsageTrigger): Promise<void> {
     if (trigger.kind !== "user" && trigger.kind !== "owner") return;
-    await stopThreadForPerson(botId, threadId);
+    await stopTurn(botId, threadId);
   }
 
   return { stopThreadForPerson, stopOnTypedCommand, restartForPerson };
