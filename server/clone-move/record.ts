@@ -19,7 +19,11 @@ const sourceRecord = z.discriminatedUnion("state", [
   z.strictObject({ ...fromSource, state: z.literal("cancelled") }),
   z.strictObject({ ...fromSource, state: z.literal("frozen"), freeze: operationId, automations: automationKeys,
     /** The owner asked for the undo. The copy doesn't go on by itself any more, not even after a restart. */
-    undoing: z.literal(true).optional() }),
+    undoing: z.literal(true).optional(),
+    /** The new server said that it works. It may be silent later, and an undo then still leaves its work behind. */
+    committed: z.literal(true).optional(),
+    /** The owner goes on without the files that can't be exported. */
+    leaveOut: z.literal(true).optional() }),
   z.strictObject({ ...fromSource, state: z.literal("resuming"), freeze: operationId, automations: automationKeys }),
   z.strictObject({ ...fromSource, state: z.literal("resumed"), freeze: operationId }),
 ]);

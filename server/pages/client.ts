@@ -42,6 +42,8 @@ const accessRefused = (access: EstateAccess | undefined) => access && access !==
 const ACCESS_UNCONFIRMED = "The page was uploaded, but who can open it couldn't be confirmed. Unpublish it to remove it.";
 /** A server with no desktop app to sign in through and no Cloud home (`seira serve`): no Settings sign-in can help. */
 export const SELF_HOSTED_MESSAGE = "This server publishes no pages yet. The person who runs it can turn that on: start it with `seira serve --tailscale --estates` or `seira serve --domain HOST --estates`.";
+const NOT_PRIVATE = "The Estates service didn't confirm that the new page opens only for its owner, so nothing was published.";
+const CONNECTION_ENDED = "This server's connection to Seira Estates has ended, so nothing was published. An admin can connect again in Settings → Overview → Estates.";
 const ELSEWHERE_MESSAGE = "This server can't take down a page at a Seira link, so the page may still open. Take it down where it was published: in the Seira app or the Cloud you moved from.";
 const TOKEN_TIMEOUT_MS = 15_000, UPLOAD_TIMEOUT_MS = 60_000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -72,18 +74,33 @@ const readJson = async (response: Response): Promise<Record<string, unknown>> =>
 const callSignal = (call: PagesCall, ms: number) => call.signal ? AbortSignal.any([call.signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
 const said = (body: Record<string, unknown>, fallback: string) => typeof body.message === "string" && body.message.trim() ? body.message.trim().slice(0, 500) : fallback;
 
-export function createPagesClient(options: { access: () => PagesAccess | null; notOffered?: () => boolean; selfHosted?: boolean; fetch?: typeof fetch; now?: () => number }) {
+/** A self-hosted server's Estates connection, as the pages client uses it: where it asks for upload grants, and the
+ * connection's `withCredential`, which lends the current credential for one request or answers null without one. */
+export interface PagesConnection {
+  url: string;
+  withCredential<T>(work: (credential: string, signal: AbortSignal) => Promise<T>): Promise<T | null>;
+}
+
+export function createPagesClient(options: { access: () => PagesAccess | null; connection?: () => PagesConnection | null; notOffered?: () => boolean; selfHosted?: boolean; fetch?: typeof fetch; now?: () => number }) {
   const http = options.fetch ?? fetch, now = options.now ?? Date.now;
+
+  const mint = async (action: "create" | "update" | "delete", call: PagesCall, pageId?: string, wanted?: EstateAccess): Promise<Minted | PagesFailure> => {
+    const access = options.access();
+    if (access) return mintWith(access, action, call, pageId, wanted);
+    // Security: the credential is lent for the grant request only; the upload that follows uses the grant.
+    const link = options.connection?.();
+    if (link) {
+      const minted = await link.withCredential((token, signal) => mintWith({ kind: "connection", url: link.url, token }, action, { ...call, signal: call.signal ? AbortSignal.any([call.signal, signal]) : signal }, pageId, wanted));
+      return minted ?? fail("unavailable", CONNECTION_ENDED);
+    }
+    if (options.notOffered?.()) return fail("unavailable", NOT_TURNED_ON);
+    if (options.selfHosted && action === "delete") return fail("elsewhere", ELSEWHERE_MESSAGE);
+    return options.selfHosted ? fail("unavailable", SELF_HOSTED_MESSAGE) : fail("sign_in", SIGN_IN_MESSAGE);
+  };
 
   /** Security: a page's files leave this server only once the service has confirmed the access that was asked for. One that
    * doesn't know `access` ignores it and names none, which reads as a public link, so a narrower request ends here. */
-  const mint = async (action: "create" | "update" | "delete", call: PagesCall, pageId?: string, wanted?: EstateAccess): Promise<Minted | PagesFailure> => {
-    const access = options.access();
-    if (!access) {
-      if (options.notOffered?.()) return fail("unavailable", NOT_TURNED_ON);
-      if (options.selfHosted && action === "delete") return fail("elsewhere", ELSEWHERE_MESSAGE);
-      return options.selfHosted ? fail("unavailable", SELF_HOSTED_MESSAGE) : fail("sign_in", SIGN_IN_MESSAGE);
-    }
+  const mintWith = async (access: PagesAccess, action: "create" | "update" | "delete", call: PagesCall, pageId?: string, wanted?: EstateAccess): Promise<Minted | PagesFailure> => {
     const body = JSON.stringify({ action, ...(pageId ? { pageId } : {}), ...(wanted ? { access: wanted } : {}) });
     let response: Response;
     call.assertActive?.();
@@ -94,7 +111,12 @@ export function createPagesClient(options: { access: () => PagesAccess | null; n
       return fail("unavailable", UNAVAILABLE);
     }
     const answer = await readJson(response);
-    if (response.status === 401) return fail("sign_in", access.kind === "desktop" ? "Your Seira sign-in has ended. Sign in to Seira again in the app's Settings, then ask again." : UNAVAILABLE);
+    if (response.status === 401) {
+      return access.kind === "desktop" ? fail("sign_in", "Your Seira sign-in has ended. Sign in to Seira again in the app's Settings, then ask again.")
+        : access.kind === "connection" ? fail("unavailable", CONNECTION_ENDED) : fail("sign_in", UNAVAILABLE);
+    }
+    // A page this server's connection did not publish: the desktop or another connection did.
+    if (access.kind === "connection" && response.status === 404 && action !== "create") return fail("elsewhere", ELSEWHERE_MESSAGE);
     if (response.status === 402) {
       const usage = usageOf(answer.usage);
       return fail("limit", said(answer, "This account's pages are used up."), { ...(usage ? { usage } : {}), upgrade: answer.upgrade === true,
@@ -108,6 +130,8 @@ export function createPagesClient(options: { access: () => PagesAccess | null; n
     }
     const granted = action === "delete" ? "link" : readEstateAccess(answer.access);
     if (!granted || (wanted && granted !== wanted)) return fail("refused", accessRefused(wanted));
+    // Security: a page a self-hosted server creates over its connection starts open to its owner only.
+    if (access.kind === "connection" && action === "create" && granted !== "invited") return fail("refused", NOT_PRIVATE);
     const limit = answer.limit as Minted["limit"];
     return { token: answer.token, pageId: answer.pageId, uploadUrl, pageUrl, access: granted, limits: answer.limits as Minted["limits"], ...(typeof answer.plan === "string" ? { plan: answer.plan } : {}),
       ...(limit && typeof limit.message === "string" ? { limit: { message: limit.message, upgrade: limit.upgrade === true } } : {}) };

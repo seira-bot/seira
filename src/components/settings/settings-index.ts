@@ -244,6 +244,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "backup-export", page: "transfer", anchor: "take-out", labelKey: "backup.export", sectionKey: "settings.data.takeOut", topFor: ["backup", "backups", "export"], synonyms: ["full backup", "download"] },
   { id: "take-out", page: "transfer", anchor: "take-out", labelKey: "settings.data.takeOut", synonyms: ["export", "backup"] },
   { id: "move", page: "transfer", anchor: "move", labelKey: "settings.data.move", when: hereOnly, topFor: ["keep here", "move back", "bring back", "move to cloud"] },
+  { id: "clone", page: "transfer", anchor: "clone", labelKey: "cloneServer.title", advanced: true, when: (ctx) => !ctx.here && !ctx.cloud && !ctx.client && ctx.admin, synonyms: ["clone", "new server", "another server", "migrate", "copy server"] },
   { id: "storage", page: "data", anchor: "storage", labelKey: "settings.data.storage", when: adminPage, synonyms: ["attachments", "clear attachments"] },
   { id: "storage-report", page: "data", anchor: "storage-report", labelKey: "settings.storage.title", when: adminPage, synonyms: ["disk space", "space used", "storage per bot", "bot size", "clear chat history", "old conversations", "automatic cleanup", "free up space", "update downloads", "temporary files"] },
   { id: "cleanup", page: "data", anchor: "cleanup", labelKey: "settings.threadCleanup.title", when: adminPage, synonyms: ["event log", "cleanup", "retention"] },

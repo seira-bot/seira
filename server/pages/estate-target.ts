@@ -9,7 +9,7 @@ import type { OwnEstatesAddress } from "./own-estates.ts";
 /** In the data folder, and in no backup: the choice is about this server's own ways to publish. */
 export const ESTATE_TARGET_FILE = "estate-target.json";
 /** No publish goes over the Estates connection yet. While this is false, Seira links are never offered or used. */
-const PUBLISHES_OVER_CONNECTION = false;
+export const PUBLISHES_OVER_CONNECTION = false;
 
 const fileSchema = z.object({ version: z.literal(1), target: z.enum(ESTATE_TARGETS) });
 

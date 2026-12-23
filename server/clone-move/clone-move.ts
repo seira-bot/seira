@@ -248,6 +248,12 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
         if (source.state !== "frozen" || source.undoing) throw refuse("over");
         return signOffer(partiesOf(source), source.freeze, offer, kept().self.secret);
       },
+      /** Keeps what the copy needs to know after a restart. */
+      note(operation: string, fact: "committed" | "leaveOut"): void {
+        const source = sourceOf(operation);
+        if (source.state !== "frozen") throw refuse("over");
+        if (!source[fact]) setSource({ ...source, [fact]: true });
+      },
       /** The signed request that the target stops for good. This server stays frozen. */
       undo(operation: string): CloneMessage {
         const source = sourceOf(operation);

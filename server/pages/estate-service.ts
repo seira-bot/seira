@@ -16,6 +16,12 @@
  *   call again answers that too while that replacement is the current credential, so a lost answer can be asked for again. Any other
  *   use of a replaced credential ends the connection.
  * - `DELETE /` ends the connection or the open request. 200 `{ status: "ended" }`.
+ * - `POST /grant` with the current credential and `{ action, pageId?, access? }` answers an upload grant for the connected
+ *   account, as the desktop's token route does. A page it creates starts open to its owner only (`invited`, nobody
+ *   invited), and the connection may update or delete only the pages it created; any other page answers 404.
+ * - `POST /access` with `{ pageId, action: "get" | "set", access?: "invited" }`, for a page the connection created,
+ *   answers `{ pageId, url, access, shareUrl }`: the access label and the service's page where the signed-in owner
+ *   shares it. A server never reads who was invited, and can only make a page private.
  *
  * Any other 2xx body is no answer: the server asks again later.
  * 401 `{ error }` is final: `reused` when a replaced credential came back, else `ended`. The service also ends a
@@ -25,6 +31,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 
 const TIMEOUT_MS = 15_000;
+/** Where a connection asks for upload grants: the pages client sends its request there, with the credential. */
+export const ESTATE_GRANT_PATH = "/v1/estate-connection/grant";
 const ANSWER_MAX_BYTES = 16 * 1024;
 const CODE_MAX_SECONDS = 10 * 60;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);

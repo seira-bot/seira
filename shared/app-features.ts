@@ -578,6 +578,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Shows for whom and at which address a dashboard can open this server with one click, or why not. The owner turns it on or off and can sign out the browsers it opened. The key is placed on the server with seira handoff.",
   },
   {
+    id: "clone-server",
+    name: "Clone to another server",
+    place: "Settings → Import & export → Clone to another server in Advanced mode, for an admin of a self-hosted server who signed in with a browser",
+    does: "Copies everything on a self-hosted server to a new, empty one, which then works in its place. Only one of the two works at a time, and it can be undone. Starting and undoing need the person's passkey, so a bot can't do it.",
+  },
+  {
     id: "estates-connection",
     name: "Estates settings of a self-hosted server",
     place: "Settings → Overview → Estates in Advanced mode, for an admin of a self-hosted server",

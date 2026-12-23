@@ -3722,6 +3722,7 @@
   "settings.people.activityIn": "Die Aktivität findest du unter Daten.",
   "settings.people.members": "Mitglieder",
   "ownerHandoff.title": "Aus einem Dashboard öffnen",
+  "cloneServer.title": "Auf einen anderen Server klonen",
   "estateConnection.title": "Estates",
   "linkedServers.title": "Verknüpfte Server",
   "linkedServers.empty": "Noch keine verknüpften Server.",

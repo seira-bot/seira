@@ -6139,6 +6139,7 @@
   "settings.people.activityIn": "La actividad está en Datos.",
   "settings.people.members": "Miembros",
   "ownerHandoff.title": "Abrir desde un panel",
+  "cloneServer.title": "Clonar en otro servidor",
   "estateConnection.title": "Estates",
   "linkedServers.title": "Servidores vinculados",
   "linkedServers.empty": "Aún no hay servidores vinculados.",

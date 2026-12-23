@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
 
+import type { ClonePasskey } from "../../shared/clone.ts";
 import type { AdminActionRow } from "../admin-activity.ts";
 import { CLONE_TARGET_PATH, type CloneSource } from "../clone-move/source.ts";
 import type { CloneTarget } from "../clone-move/target.ts";
@@ -19,6 +20,11 @@ import { PASS, type RouteHandler } from "./table.ts";
 
 export const CLONE_PATH = "/api/clone";
 const MAX_BODY_BYTES = 8 * 1024;
+const NOT_THE_PERSON: Readonly<Record<ClonePasskey, string | null>> = {
+  ready: null,
+  "sign-in": "Sign in with your passkey again, then do this within 15 minutes.",
+  new: "Your passkey is new. For your safety, it can do this from 24 hours after you added it.",
+};
 const NOT_SAVED = "This server couldn't save how far the clone is. Look for a full disk, then look at the clone again before you go on.";
 
 /** The person's own sentence for each failure: one that nobody wrote is a record that didn't reach the disk. */
@@ -87,6 +93,7 @@ export interface CloneRouteDeps {
   now?: () => number;
 }
 
+const confirmBody = operationBody.extend({ leaveOut: z.boolean().default(false) });
 const reserveBody = z.object({ address: z.string().min(1).max(300), code: z.string().min(1).max(200) });
 
 /** How long a passkey has been here before it may stop this server: time for its owner to see one that isn't theirs. */
@@ -99,10 +106,10 @@ export function createCloneRoutes({ source, passkeyAddedAt, adminSession, audit,
     signedInAdmin(auth) && !auth.session.moveOut && !auth.session.moveIn && !isPairedDeviceSession(auth.session) && adminSession(auth.session.id);
   /** Security: what stops this server, or starts it again, needs the person themselves. This server knows no password, and
    * whoever reads a code sent by email, as a bot can, may add a passkey with it: one added just now proves no more. */
-  const notThePerson = ({ session }: Extract<RequestAuth, { kind: "session" }>): string | null => {
-    if (session.passkeyId === undefined || now() - session.createdAt >= ADD_WINDOW_MS) return "Sign in with your passkey again, then do this within 15 minutes.";
+  const passkeyOf = ({ session }: Extract<RequestAuth, { kind: "session" }>): ClonePasskey => {
+    if (session.passkeyId === undefined || now() - session.createdAt >= ADD_WINDOW_MS) return "sign-in";
     const added = passkeyAddedAt(session.passkeyId);
-    return added !== null && now() - added >= SETTLED_PASSKEY_MS ? null : "Your passkey is new. For your safety, it can do this from 24 hours after you added it.";
+    return added !== null && now() - added >= SETTLED_PASSKEY_MS ? "ready" : "new";
   };
 
   return async ({ req, res, path, method, auth }) => {
@@ -111,13 +118,13 @@ export function createCloneRoutes({ source, passkeyAddedAt, adminSession, audit,
     return answered(res, async () => {
       const check = () => {
         if (!owner(auth)) throw new PublicError("Only an admin who is signed in to this server in a browser can clone it.", 403);
-        const said = notThePerson(auth);
-        if (step === "confirm" && said) throw new PublicError(said, 403);
-        return said;
+        const passkey = passkeyOf(auth), refusal = NOT_THE_PERSON[passkey];
+        if (step === "confirm" && refusal) throw new PublicError(refusal, 403);
+        return { passkey, refusal };
       };
-      check();
-      if (step === "") return { clone: await source.view() };
-      const did = (operation: string) => audit(auth, req, { category: "config", action: `clone.${step}`, target: { kind: "server", id: operation } });
+      const { passkey } = check();
+      if (step === "") return { clone: await source.view(), passkey };
+      const did = (operation: string, changed?: string[]) => audit(auth, req, { category: "config", action: `clone.${step}`, target: { kind: "server", id: operation }, ...(changed ? { changed } : {}) });
       if (step === "reserve") {
         const { address, code } = await bodyOf(req, reserveBody);
         check();
@@ -125,9 +132,15 @@ export function createCloneRoutes({ source, passkeyAddedAt, adminSession, audit,
         did(clone.operation);
         return { clone };
       }
+      if (step === "confirm") {
+        const { operation, leaveOut } = await bodyOf(req, confirmBody);
+        check();
+        const clone = await source.confirm(operation, leaveOut);
+        did(operation, leaveOut ? ["leaveOut"] : undefined);
+        return { clone };
+      }
       const { operation } = await bodyOf(req, operationBody);
-      const said = check();
-      const clone = await (step === "confirm" ? source.confirm(operation) : source.undo(operation, said));
+      const clone = await source.undo(operation, check().refusal);
       did(operation);
       return { clone };
     });

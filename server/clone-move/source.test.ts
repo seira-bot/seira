@@ -17,11 +17,11 @@ function installation(name: string) {
   return createCloneMove({ dataDir, installation: name });
 }
 type Reply = Response | Error;
-function old(answers: Record<string, (body: any) => Reply>) {
-  const move = installation("old"), asked: string[] = [];
+function old(answers: Record<string, (body: any) => Reply>, move = installation("old"), leftOut: boolean[] = []) {
+  const asked: string[] = [];
   const source = createCloneSource({
     move, problem: () => null, whileIdle: (work) => work(), version: "1.2.3",
-    data: { exportData: () => new Promise(() => {}), removeExport: () => {} },
+    data: { exportData: (_operation, _password, _signal, leaveOut) => { leftOut.push(leaveOut); return new Promise(() => {}); }, removeExport: () => {} },
     host: { busy: () => false, rest: async () => true, waitsFor: () => [], automations: () => [], finish: async () => {} },
     fetch: (async (url: string, { body }: { body: string }) => {
       const step = url.split("/").at(-1)!;
@@ -134,6 +134,34 @@ it("lets an owner without a settled passkey cancel, but not start a stopped serv
   await expect(other.source.reserve("https://wrong.example.com", "code")).rejects.toThrow("didn't answer");
   const reserved = other.move.source.current()!.operation;
   expect((await other.source.undo(reserved, "Sign in with your passkey."))?.state).toBe("cancelled");
+});
+
+it("keeps through silence and a restart that the new server works, and which files stay behind", async () => {
+  const target = installation("new"), leftOut: boolean[] = [];
+  let state = "staged", up = true;
+  const answers: Parameters<typeof old>[0] = {
+    open: () => says(200, { identity: target.identity(), grant: "g".repeat(43), version: "1.2.3" }),
+    stage: ({ operation, source: from }) => says(200, { staged: target.target.stage({ operation, source: from, expiresAt: Date.now() + 60_000, busy: () => false }) }),
+    status: ({ operation }) => up ? says(200, { state, ...(state === "staged" ? { staged: target.target.staged(operation) } : {}) }) : new Error("connection refused"),
+  };
+  const { source, move } = old(answers, undefined, leftOut);
+  const { operation } = await source.reserve("https://new.example.com", "code");
+  await source.confirm(operation, true);
+  await expect.poll(() => leftOut).toEqual([true]);
+  const again = old(answers, move, leftOut);
+  again.source.goOn();
+  await expect.poll(() => leftOut).toEqual([true, true]);
+  await old(answers, move, leftOut).source.confirm(operation);
+  await expect.poll(() => leftOut).toEqual([true, true, true]);
+  state = "committed";
+  const last = old(answers, move, leftOut);
+  expect(await last.source.view()).toMatchObject({ target: "committed", committed: true, copy: null });
+  await expect.poll(() => move.source.current()).toMatchObject({ committed: true });
+  up = false;
+  const silent = old(answers, move, leftOut);
+  silent.source.goOn();
+  expect(await silent.source.view()).toMatchObject({ state: "frozen", target: "unreachable", committed: true, copy: null });
+  expect(silent.asked, "it went on with a copy that is done").toEqual(["status"]);
 });
 
 it("doesn't stop for a new server that can't read its data", async () => {

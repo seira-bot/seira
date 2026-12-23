@@ -165,7 +165,7 @@ it("clones, commits and undoes through lost answers, restarts and a new server t
   expect(source.record().source).toMatchObject({ state: "frozen", automations: [`routine:${routine.id}`] });
   await startsAgain(target);
   await expect.poll(async () => (await at()).target, { timeout: hostTimeout(60_000), interval: 250 }).toBe("committed");
-  expect(await at()).toMatchObject({ state: "frozen", copy: null, needs: [{ kind: "routines-on", count: 1 }] });
+  expect(await at()).toMatchObject({ state: "frozen", committed: true, copy: null, needs: [{ kind: "routines-on", count: 1 }] });
   expect(readFileSync(join(target.dataDir, ...notes), "utf8")).toBe("The door is blue.");
   expect(JSON.stringify((await target.request("GET", "/api/bots")).body)).toContain("Remember the blue door");
   expect((await target.request("GET", "/api/routines")).body.routines.map((one: { id: string; enabled: boolean }) => [one.id, one.enabled]), "a restored routine started by itself").toEqual([[routine.id, false]]);

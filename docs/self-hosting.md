@@ -2670,6 +2670,55 @@ curl -X POST http://127.0.0.1:8799/api/paused \
 It has no setting: the pause is kept in `paused-bots.json` in the data
 directory and lasts across restarts until it is resumed.
 
+## Clone to another server
+
+**Settings → Import & export → Clone to another server** (Advanced) moves a self-hosted server to a new one. It copies
+the data, stops the old server and starts the new one in its place. Only one of the two works at a time, so no routine
+runs twice. You can undo it.
+
+**What you need**
+
+- A new server on Linux or macOS with Seira, the same version or a newer one, that you signed in to and did not use yet.
+  A server with bots, conversations or automations of its own is refused, because a clone replaces what is there.
+- A public `https` address for the new server that the old one can reach.
+- A [passkey](#passkeys) on the old server, added at least 24 hours before. Sign in to the old server with a browser. The
+  desktop app and a phone can't start a clone.
+- On both servers, an [update helper](#updating) that knows about clones, if the server uses one. Seira names the command
+  when it is too old.
+- Free disk space: on the old server as much as a full backup needs, up to about twice the data. On the
+  new one three times the size of the encrypted copy, plus 512 MB. It refuses with less, once both servers stand still.
+
+**Steps**
+
+1. On the new server, make a pairing code in **Settings → Phone & devices**.
+2. On the old server, open **Clone to another server**, then enter the address and the code. Nothing stops yet. The new
+   server waits for up to 12 hours, and you can cancel.
+3. Select **Stop and copy** and use your passkey. Both servers now stand still while the copy is made, sent and put in
+   place. The page shows each step. You can close it, and the copy goes on, also after a restart of either server. While
+   the old server makes the copy, its pages may not open: try again in a few minutes. Where nothing starts the new server
+   again by itself, the page asks you to restart it by hand.
+4. When the page says that the new server works, sign in there. The old server keeps its data and stands still.
+
+**What comes along.** Bots, conversations, files, memory and settings. AI accounts, saved credentials, connected apps,
+paired devices and passkeys don't: sign in to them again on the new server. Routines, webhooks and app automations arrive
+paused, and the old server's page says how many were on. Pending work isn't resumed.
+
+**When something is in the way**
+
+- *The new server doesn't answer.* The old one keeps trying for an hour without progress, then stops and says why. Check
+  the new server, then select **Go on**. The copy continues where it can.
+- *Files can't be read.* The page names the first 20 and says how many more there are. Fix them and select **Go on**, or
+  select **Leave them out**: the new server gets none of the files that can't be read, and they stay on the old one. A
+  protected sign-in file is never left out this way, and has to be moved first.
+- *You want the old server back.* Select **Undo** and use your passkey. The new server has to say that it stopped before
+  the old one works again. If it doesn't answer, the old one stays still: otherwise both could work. Start the new server,
+  then select **Finish the undo**. What happened on the new server is not copied back.
+- *The clone ended early.* The new server removes what the clone brought. Its own settings, such as its name, language and
+  budgets, go back to their first values.
+
+Keep the old server until you are sure that you need no undo. Phones and computers still know the old address. Pair them
+with the new server, or move the domain name to it.
+
 ## Updating
 
 Self-hosted servers follow the **stable** channel: a released version that our

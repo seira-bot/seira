@@ -11,7 +11,9 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export type PagesAccess =
   | { kind: "desktop"; url: string; token: string }
-  | { kind: "home"; url: string; machineId: string; secret: string };
+  | { kind: "home"; url: string; machineId: string; secret: string }
+  /** A self-hosted server's Estates connection: its current credential, lent for one request (`withCredential`). */
+  | { kind: "connection"; url: string; token: string };
 
 /** Must match the Cloud service's home signature: each Admin route signs over a label of its own
  * (`seira-pages-v1` for page tokens, `seira-community-v1` for community submissions). */
@@ -22,7 +24,7 @@ export function pagesHomeSignature(secret: string, machineId: string, timestamp:
 
 /** The headers that prove a request to an Admin route comes from this account. */
 export function pagesAuthHeaders(access: PagesAccess, body: string, now = Date.now(), label = "seira-pages-v1"): Record<string, string> {
-  if (access.kind === "desktop") return { authorization: `Bearer ${access.token}` };
+  if (access.kind === "desktop" || access.kind === "connection") return { authorization: `Bearer ${access.token}` };
   const timestamp = String(Math.floor(now / 1000)), nonce = randomBytes(18).toString("base64url");
   return cloudSignedHeaders({ machineId: access.machineId, timestamp, nonce, signature: `v1=${pagesHomeSignature(access.secret, access.machineId, timestamp, nonce, body, label)}` });
 }

@@ -52,7 +52,7 @@ function pair() {
           case "offer": return state.incoming.offer(operation, sent.offer);
           case "part": state.parts += 1; return state.incoming.part(operation, options!.part!.token, Number(new URLSearchParams(step.split("?")[1]).get("offset")), Readable.from([options!.part!.bytes]));
           case "install": state.installs += 1; return { step: "checking" };
-          default: return fresh.move.target.commit(operation, sent.confirmation, () => true);
+          default: fresh.move.target.commit(operation, sent.confirmation, () => true); return { state: fresh.move.target.state(operation) };
         }
       });
     },
@@ -78,6 +78,7 @@ it("sends the whole file through lost parts and a new server that starts again",
   const removed = state.removed;
   await vi.waitFor(() => { expect(state.removed).toBe(removed + 1); }, 10_000);
   expect([fresh.move.target.state(operation), old.move.held(), fresh.move.held()]).toEqual(["committed", true, false]);
+  expect(old.move.source.current()).toMatchObject({ state: "frozen", committed: true });
 });
 
 it("stops at what a person must see to, and goes on when it is asked again", async () => {
@@ -92,6 +93,36 @@ it("stops at what a person must see to, and goes on when it is asked again", asy
   const removed = state.removed;
   outgoing.stop(operation);
   expect(state.removed).toBe(removed + 1);
+});
+
+it("doesn't take another's answer to the commit for the new server's word", async () => {
+  const { old, operation, outgoing, state } = pair();
+  let commits = 0;
+  state.onCall = (step) => step === "status" ? { got: "answer", body: { state: commits > 2 ? "committed" : "staged", copy: { step: "done" } } }
+    : step === "commit" ? { got: "answer", body: (commits += 1) && {} } : null;
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(old.move.source.current()).toMatchObject({ committed: true }); });
+  expect(commits).toBe(3);
+});
+
+it("leaves files out only when the owner says so, and offers it only for files that may stay behind", async () => {
+  const { old, operation } = pair();
+  const tries: boolean[] = [];
+  let failure: Error = Object.assign(new Error("- Cannot read file: a.txt"), { onlySkippable: true });
+  const outgoing = createOutgoingCopy({
+    move: old.move, log: () => {}, removeExport: () => {}, exportData: async (_operation, _password, _signal, leaveOut) => { tries.push(leaveOut); throw failure; },
+    call: async () => ({ got: "answer", body: { state: "staged", copy: { step: "none" } } }),
+  });
+  const ends = () => vi.waitFor(() => { expect(outgoing.view().running).toBe(false); });
+  outgoing.start(operation, "https://new.example.com");
+  await ends();
+  expect(outgoing.view()).toMatchObject({ canLeaveOut: true, problem: expect.stringContaining("a.txt") });
+  failure = new Error("- Protected path: auth.json");
+  outgoing.start(operation, "https://new.example.com", true);
+  expect(outgoing.view()).toMatchObject({ canLeaveOut: false, problem: null });
+  await ends();
+  expect(outgoing.view()).toMatchObject({ canLeaveOut: false, problem: expect.stringContaining("Protected") });
+  expect(tries).toEqual([false, true]);
 });
 
 it("sends nothing more after an undo, though the export ends later", async () => {

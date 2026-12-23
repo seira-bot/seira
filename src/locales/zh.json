@@ -8141,6 +8141,7 @@
   "settings.people.activityIn": "活动在「数据」里。",
   "settings.people.members": "成员",
   "ownerHandoff.title": "从控制台打开",
+  "cloneServer.title": "克隆到另一台服务器",
   "estateConnection.title": "Estates",
   "linkedServers.title": "已关联的服务器",
   "linkedServers.empty": "尚未关联任何服务器。",

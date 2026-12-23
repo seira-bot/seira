@@ -5639,6 +5639,7 @@
   "settings.people.activityIn": "Etkinlik Veriler bölümünde.",
   "settings.people.members": "Üyeler",
   "ownerHandoff.title": "Panodan aç",
+  "cloneServer.title": "Başka bir sunucuya klonla",
   "estateConnection.title": "Estates",
   "linkedServers.title": "Bağlı sunucular",
   "linkedServers.empty": "Henüz bağlı sunucu yok.",

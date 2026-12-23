@@ -6,6 +6,8 @@ import { open } from "node:fs/promises";
 
 import { z } from "zod";
 
+import type { CloneCopyView } from "../../shared/clone.ts";
+import { onlySkippable } from "../workspace-backup-space.ts";
 import type { CloneMove } from "./clone-move.ts";
 import { MAX_PART_BYTES } from "./incoming.ts";
 import type { CopyOffer } from "./messages.ts";
@@ -33,15 +35,14 @@ const TEXT = {
 } as const;
 
 export type Answer = { got: "answer"; body: unknown } | { got: "refusal"; said: string; status: number } | { got: "nothing"; said?: string };
-export interface OutgoingView { step: "export" | "send" | "install" | "start"; sent: number; total: number | null }
 
 export interface OutgoingCopyDeps {
   move: Pick<CloneMove, "source">;
   /** Asks the new server for one step; `part` sends bytes. */
   call(address: string, step: string, body: unknown, options?: { ms?: number; signal?: AbortSignal; part?: { token: string; bytes: Buffer } }): Promise<Answer>;
   /** Exports this server's data under the operation's id once nothing else uses it. An error with the status 409 means
-   * that something still does. */
-  exportData(operation: string, password: string, signal: AbortSignal): Promise<{ path: string; bytes: number; sha256: string }>;
+   * that something still does. `leaveOut`: without the files that can't be exported. */
+  exportData(operation: string, password: string, signal: AbortSignal, leaveOut: boolean): Promise<{ path: string; bytes: number; sha256: string }>;
   /** Removes the operation's export, also one from before a restart. */
   removeExport(operation: string): void;
   log?: (line: string) => void;
@@ -50,7 +51,10 @@ export interface OutgoingCopyDeps {
 }
 
 const statusShape = z.object({ state: z.string(), copy: z.object({ step: z.string(), received: z.number().optional(), problem: z.string().max(400).optional() }).optional() });
-class Stop extends Error {}
+class Stop extends Error {
+  readonly canLeaveOut: boolean;
+  constructor(message: string, canLeaveOut = false) { super(message); this.canLeaveOut = canLeaveOut; }
+}
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
   if (signal.aborted) return done();
   const end = () => { clearTimeout(timer); signal.removeEventListener("abort", end); done(); };
@@ -63,8 +67,9 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
   type Made = { operation: string; path: string; offer: CopyOffer; offered: boolean };
   let made: Made | null = null;
   let running: { operation: string; stop: AbortController } | null = null;
-  let progress: OutgoingView | null = null;
+  let progress: CloneCopyView | null = null;
   let problem: string | null = null;
+  let canLeaveOut = false;
   let partBytes = MAX_PART_BYTES;
 
   const drop = (operation: string) => {
@@ -72,7 +77,14 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
     try { removeExport(operation); } catch (error) { log(`clone move: could not remove the export (${reasonFor(error)})`); }
   };
 
-  async function run(operation: string, address: string, signal: AbortSignal): Promise<void> {
+  /** The new server works: nothing more goes out, also not after a restart. */
+  const finished = (operation: string) => {
+    drop(operation);
+    progress = null;
+    move.source.note(operation, "committed");
+  };
+
+  async function run(operation: string, address: string, leaveOut: boolean, signal: AbortSignal): Promise<void> {
     let last = now(), wait = FIRST_WAIT_MS, best = 0, losses = 0, installing = false;
     const further = () => { last = now(); wait = FIRST_WAIT_MS; };
     const again = async () => {
@@ -95,14 +107,18 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
       if (!(await took(asked))) continue;
       const status = statusShape.safeParse(asked.got === "answer" ? asked.body : null).data;
       if (!status) throw new Stop("The new server gave an answer that this server can't use. Update both servers, then try again.");
-      if (status.state === "committed") return drop(operation);
+      if (status.state === "committed") return finished(operation);
       if (status.state !== "staged") throw new Stop(TEXT.gone);
       const copy = status.copy ?? { step: "none" };
       const total: number | null = made?.offer.bytes ?? null;
 
       if (copy.step === "done") {
         progress = { step: "start", sent: total ?? 0, total };
-        if (await took(await call(address, "commit", { operation, confirmation: move.source.confirmation(operation) }, { signal }))) return drop(operation);
+        const answer = await call(address, "commit", { operation, confirmation: move.source.confirmation(operation) }, { signal });
+        if (!(await took(answer))) continue;
+        // Something in front of the new server can answer for it: only its own word counts.
+        if (answer.got === "answer" && statusShape.safeParse(answer.body).data?.state === "committed") return finished(operation);
+        await again();
         continue;
       }
       if (copy.step === "checking" || copy.step === "restarting") {
@@ -126,12 +142,12 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
         const password = randomBytes(32).toString("base64url");
         let out: Awaited<ReturnType<typeof exportData>>;
         drop(operation);
-        try { out = await exportData(operation, password, signal); } catch (error) {
+        try { out = await exportData(operation, password, signal, leaveOut); } catch (error) {
           if (signal.aborted) return;
           if ((error as { status?: number }).status === 409) { await again(); continue; }
           log(`clone move: could not export the data (${reasonFor(error)})`);
           // The owner needs to know which file is in the way.
-          throw new Stop(`${TEXT.export}: ${systemReason(error) ?? (error as Error).message}`);
+          throw new Stop(`${TEXT.export}: ${systemReason(error) ?? (error as Error).message}`, onlySkippable(error));
         }
         // An undo that came meanwhile has no use for it.
         if (signal.aborted) return drop(operation);
@@ -186,17 +202,19 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
 
   return {
     /** Starts the copy, or leaves the one under way alone. */
-    start(operation: string, address: string): void {
+    start(operation: string, address: string, leaveOut = false): void {
       if (running?.operation === operation) return;
       running?.stop.abort();
       const mine = { operation, stop: new AbortController() };
       running = mine;
       problem = null;
+      canLeaveOut = false;
       progress = null;
       partBytes = MAX_PART_BYTES;
-      void run(operation, address, mine.stop.signal).catch((error: unknown) => {
+      void run(operation, address, leaveOut, mine.stop.signal).catch((error: unknown) => {
         if (mine.stop.signal.aborted) return;
         problem = error instanceof Stop ? error.message : TEXT.file;
+        canLeaveOut = error instanceof Stop && error.canLeaveOut;
         if (!(error instanceof Stop)) log(`clone move: the copy stopped (${reasonFor(error)})`);
       }).finally(() => { if (running === mine) running = null; });
     },
@@ -207,10 +225,11 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
       running = null;
       progress = null;
       problem = null;
+      canLeaveOut = false;
       // One under way removes itself when it ends.
       if (exporting) made = null; else drop(operation);
     },
-    view: (): { copy: OutgoingView | null; problem: string | null; running: boolean } => ({ copy: progress, problem, running: running !== null }),
+    view: (): { copy: CloneCopyView | null; problem: string | null; canLeaveOut: boolean; running: boolean } => ({ copy: progress, problem, canLeaveOut, running: running !== null }),
   };
 }
 

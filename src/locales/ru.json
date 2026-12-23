@@ -6831,6 +6831,7 @@
   "settings.people.activityIn": "Активность — в разделе «Данные».",
   "settings.people.members": "Участники",
   "ownerHandoff.title": "Открытие из панели управления",
+  "cloneServer.title": "Клонирование на другой сервер",
   "estateConnection.title": "Estates",
   "linkedServers.title": "Связанные серверы",
   "linkedServers.empty": "Связанных серверов пока нет.",

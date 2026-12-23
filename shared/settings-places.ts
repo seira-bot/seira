@@ -83,6 +83,7 @@ export const SETTINGS_PLACES = [
   {"id":"backup-export","path":"Settings → Import & export → Take things out → Export full backup","words":["backup","backups","export","full backup","download"]},
   {"id":"take-out","path":"Settings → Import & export → Take things out","words":["export","backup"]},
   {"id":"move","path":"Settings → Import & export → Move to My Cloud","words":["keep here","move back","bring back","move to cloud"],"only":"the desktop app, on this computer's own page"},
+  {"id":"clone","path":"Settings → Import & export → Clone to another server","words":["clone","new server","another server","migrate","copy server"],"advanced":true,"only":"a self-hosted server, for admins"},
   {"id":"storage","path":"Settings → Data → Storage","words":["attachments","clear attachments"],"advanced":true},
   {"id":"storage-report","path":"Settings → Data → Space used by bots","words":["disk space","space used","storage per bot","bot size","clear chat history","old conversations","automatic cleanup","free up space","update downloads","temporary files"],"advanced":true},
   {"id":"cleanup","path":"Settings → Data → Event log cleanup","words":["event log","cleanup","retention"],"advanced":true},

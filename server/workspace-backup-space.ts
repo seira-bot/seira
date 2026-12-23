@@ -61,9 +61,15 @@ export type BackupProblem = { path: string; reason: WorkspaceBackupSkipReason | 
  * an authentication or runtime path is a safety rule, never a choice. */
 export function settleBackupProblems(problems: readonly BackupProblem[], skipProblems: boolean): WorkspaceBackupSkipped[] {
   const blocking = skipProblems ? problems.filter((problem) => problem.reason === "protected-path") : problems;
-  if (blocking.length) throw backupProblemsError(blocking.map((problem) => problem.message));
+  if (blocking.length) {
+    const error = backupProblemsError(blocking.map((problem) => problem.message));
+    throw blocking.some((problem) => problem.reason === "protected-path") ? error : Object.assign(error, { onlySkippable: true });
+  }
   return problems.flatMap(({ path, reason }) => (reason === "protected-path" ? [] : [{ path, reason }]));
 }
+
+/** An export stopped only for files that `skipProblems` leaves out. */
+export const onlySkippable = (error: unknown): boolean => Object(error).onlySkippable === true;
 
 export function skippedNote(skipped: readonly WorkspaceBackupSkipped[]): string {
   return `${skipped.length} file(s) that could not be backed up were skipped by choice. They are not in this backup, and restoring does not bring them back.`;

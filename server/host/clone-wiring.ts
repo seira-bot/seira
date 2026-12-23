@@ -89,8 +89,8 @@ export function cloneSides(deps: CloneWiringDeps) {
   const source = createCloneSource({
     move, host, version, problem, whileIdle,
     data: {
-      exportData: (operation, password, signal) => exclusive(async () => {
-        const { path, sha256 } = await createWorkspaceBackup(dataDir, { password, clientState: {}, appVersion: version }, { jobId: operation, signal });
+      exportData: (operation, password, signal, leaveOut) => exclusive(async () => {
+        const { path, sha256 } = await createWorkspaceBackup(dataDir, { password, clientState: {}, appVersion: version, skipProblems: leaveOut }, { jobId: operation, signal });
         return { path, sha256, bytes: statSync(path).size };
       }),
       removeExport: (id) => removeWorkspaceBackupJob(dataDir, id),

@@ -6,7 +6,7 @@ import type { ChatApps } from "../chat-apps.ts";
 import { createPagesInternalRoutes, createPublishedPageRoutes } from "../routes/published-pages.ts";
 import type { Store } from "../store.ts";
 import { applyIncludedPagesMessage, pagesAccess, pagesNotOffered } from "./access.ts";
-import { createPagesClient, SELF_HOSTED_MESSAGE, type PagesClient } from "./client.ts";
+import { createPagesClient, SELF_HOSTED_MESSAGE, type PagesClient, type PagesConnection } from "./client.ts";
 import type { EstateTargetChoice } from "./estate-target.ts";
 import { createOwnEstates, type OwnEstatesAddress } from "./own-estates.ts";
 import { createPagePublisher } from "./publisher.ts";
@@ -31,6 +31,8 @@ export function createPublishedPages(options: {
   ownAddress?: OwnEstatesAddress | null;
   /** Where new Estates go; without it, on this server whenever it serves its own. */
   target?: EstateTargetChoice | null;
+  /** A self-hosted server's Estates connection, which publishes at a Seira link; null while there is none to use. */
+  connection?: PagesConnection | null;
   /** Other people sign in to this server: an Estate it serves itself is then never live. */
   shared?(): boolean;
   patch: (threadId: string, messageId: string, text: string, card: PublishedPageCard) => void;
@@ -45,7 +47,7 @@ export function createPublishedPages(options: {
 }) {
   const store = new PublishedPagesStore(join(options.dataDir, "published-pages.json"));
   const hosted = createPagesClient({ access: () => pagesAccess(options.cloudHome), notOffered: () => pagesNotOffered(options.cloudHome),
-    selfHosted: options.selfHosted === true,
+    selfHosted: options.selfHosted === true, connection: () => options.connection ?? null,
     ...(options.fetch ? { fetch: options.fetch } : {}) });
   const own = options.selfHosted ? createOwnEstates({ dir: join(options.dataDir, "estates"), address: options.ownAddress ?? null, ...(options.target ? { target: options.target } : {}), records: store }) : undefined;
   if (store.whole) own?.sweep();
