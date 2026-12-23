@@ -5,6 +5,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use futures_util::{SinkExt, StreamExt};
 use rustls::crypto::{CryptoProvider, ring};
 use rustls::pki_types::CertificateDer;
 use rustls::{ClientConfig, RootCertStore};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, lookup_host};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
@@ -39,6 +40,8 @@ use crate::client::Network;
 /// The limits of one request. The client gives up on its version request after 20 seconds.
 const HTTP_CONNECT: Duration = Duration::from_secs(10);
 const HTTP_TOTAL: Duration = Duration::from_secs(20);
+/// How long one address of a chat endpoint may take to answer, before the next one gets its turn.
+const ADDRESS: Duration = Duration::from_secs(5);
 /// The largest answer. The client gets only small texts until it loads media.
 const MAX_ANSWER_BYTES: u64 = 10 << 20;
 /// The largest message from WhatsApp. One frame of the protocol has less than 16 MiB, and a message can
@@ -152,12 +155,21 @@ impl WebSocket {
     }
 
     async fn connect(&self) -> Result<Stream, NetworkError> {
+        let host = self.url.host().ok_or(NetworkError::Connect)?;
+        let port = self.url.port_u16().unwrap_or(443);
+        let addresses = lookup_host((host, port))
+            .await
+            .map_err(|_| NetworkError::Connect)?;
+        let stream = self
+            .tls
+            .wrap(host, reach(addresses).await?)
+            .await
+            .map_err(|_| NetworkError::Connect)?;
         let (stream, _) = ClientBuilder::from_uri(self.url.clone())
-            .connector(&self.tls)
             .limits(Limits::default().max_payload_len(Some(MAX_MESSAGE_BYTES)))
             .add_header(ORIGIN, HeaderValue::from_static(WHATSAPP_WEB_ORIGIN))
             .map_err(|_| NetworkError::Connect)?
-            .connect()
+            .connect_on(stream)
             .await
             .map_err(|_| NetworkError::Connect)?;
         Ok(stream)
@@ -180,6 +192,17 @@ impl TransportFactory for WebSocket {
         };
         Ok((Arc::new(open), receiver))
     }
+}
+
+/// Connects to the first address that answers. The WebSocket library tries only one, and a computer can
+/// have an IPv6 address for a name and no way to reach it.
+async fn reach(addresses: impl Iterator<Item = SocketAddr>) -> Result<TcpStream, NetworkError> {
+    for address in addresses {
+        if let Ok(Ok(stream)) = timeout(ADDRESS, TcpStream::connect(address)).await {
+            return Ok(stream);
+        }
+    }
+    Err(NetworkError::Connect)
 }
 
 type Stream = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -329,5 +352,28 @@ fn request_error(error: ureq::Error) -> HttpError {
             HttpError::timeout(NetworkError::Request)
         }
         _ => HttpError::adapter(NetworkError::Request),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_address_that_does_not_answer_gives_the_next_one_its_turn() {
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let refused = closed.local_addr().unwrap();
+        drop(closed);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let open = listener.local_addr().unwrap();
+
+        let stream = reach([refused, open].into_iter()).await.unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), open);
+        assert_eq!(
+            reach([refused].into_iter()).await.err(),
+            Some(NetworkError::Connect)
+        );
     }
 }
