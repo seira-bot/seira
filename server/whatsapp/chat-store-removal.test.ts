@@ -44,6 +44,13 @@ function fill(store: ChatStore, number: string, text = "pineapple"): void {
   const raw = new DatabaseSync(store.file);
   try {
     raw.prepare("INSERT INTO wa_contact (number_id, jid, name) VALUES (?, ?, ?)").run(number, chat, "Example");
+    // A table that this file does not know gets a row too, so a new one is part of the check without a change here.
+    for (const [table, rows] of Object.entries(rowsPerTable(store, number))) {
+      if (rows > 0) continue;
+      const columns = (raw.prepare("SELECT name, type FROM pragma_table_info(?)").all(table) as { name: string; type: string }[]);
+      raw.prepare(`INSERT INTO ${table} (${columns.map(({ name }) => name).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`)
+        .run(...columns.map(({ name, type }) => (name === "number_id" ? number : type === "INTEGER" ? 0 : "x")));
+    }
   } finally {
     raw.close();
   }
@@ -77,7 +84,7 @@ describe("removal of a number from the store (AC-43)", () => {
     fill(store, "n1");
     fill(store, "n2");
     const kept = rowsPerTable(store, "n2");
-    expect(Object.keys(kept)).toHaveLength(7);
+    expect(Object.keys(kept).length).toBeGreaterThanOrEqual(7);
     for (const rows of Object.values(rowsPerTable(store, "n1"))) expect(rows).toBeGreaterThan(0);
 
     store.removeNumber("n1");
