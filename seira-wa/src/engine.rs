@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::future::poll_fn;
 use std::io::{BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 use std::thread;
@@ -16,8 +16,8 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::ack::{Gate, Unconfirmed};
-use crate::backend::{Backend, BackendError, Code};
-use crate::command::{Command, LinkCode, LinkQr, Logout, OpaqueId, Phone};
+use crate::backend::{Backend, BackendError, Code, Events};
+use crate::command::{Command, LinkCode, LinkQr, Logout, MessageId, OpaqueId, Phone};
 use crate::event::{Event, ResultError, State};
 use crate::stdio::{FrameError, FrameReader, FrameWriter};
 
@@ -70,16 +70,20 @@ where
     ///
     /// The first frame that breaks the contract and the first event that cannot be written end it
     /// with an error. In every case it cancels the commands that still run and waits for them; they
-    /// get no result.
+    /// get no result. The numbers are connected while it runs.
     pub async fn serve(
         self: &Arc<Self>,
         input: impl BufRead + Send + 'static,
     ) -> Result<(), FrameError> {
         let mut commands = JoinSet::new();
+        self.backend
+            .start(Arc::clone(self) as Arc<dyn Events>)
+            .await;
         let end = self.read_commands(read_frames(input), &mut commands).await;
         let output_failed = self.stop.is_cancelled();
         self.stop.cancel();
         while commands.join_next().await.is_some() {}
+        self.backend.stop().await;
         if output_failed {
             return Err(FrameError::Write);
         }
@@ -109,18 +113,32 @@ where
                     id, number, phone, ..
                 }) => self.link(commands, id, number, Link::Code(phone)),
                 Command::Logout(Logout { id, number, .. }) => self.logout(commands, id, number),
-                // The backend cannot do these yet.
                 Command::Send(command) => {
-                    self.fail(&command.id, &command.number, ResultError::Failed)
+                    let (id, number) = (command.id.clone(), command.number.clone());
+                    self.spawn(commands, id, number, |backend, cancel| async move {
+                        backend.send(cancel, &command).await.map(Some)
+                    });
                 }
                 Command::Revoke(command) => {
-                    self.fail(&command.id, &command.number, ResultError::Failed)
+                    let (id, number) = (command.id.clone(), command.number.clone());
+                    self.spawn(commands, id, number, |backend, cancel| async move {
+                        backend.revoke(cancel, &command).await.map(|()| None)
+                    });
                 }
                 Command::Typing(command) => {
-                    self.fail(&command.id, &command.number, ResultError::Failed)
+                    let (id, number) = (command.id.clone(), command.number.clone());
+                    self.spawn(commands, id, number, |backend, cancel| async move {
+                        backend.typing(cancel, &command).await.map(|()| None)
+                    });
                 }
                 Command::HistoryRequest(command) => {
-                    self.fail(&command.id, &command.number, ResultError::Failed)
+                    let (id, number) = (command.id.clone(), command.number.clone());
+                    self.spawn(commands, id, number, |backend, cancel| async move {
+                        backend
+                            .history_request(cancel, &command)
+                            .await
+                            .map(|()| None)
+                    });
                 }
             }
         }
@@ -144,7 +162,7 @@ where
         commands.spawn(async move {
             let result = caught(engine.run_link(&id, &number, how)).await;
             drop((only, free));
-            engine.finish(&id, &number, result);
+            engine.finish(&id, &number, result.map(|()| None));
         });
     }
 
@@ -210,20 +228,48 @@ where
             };
             let result = caught(logout).await;
             drop((only, free));
+            engine.finish(&id, &number, result.map(|()| None));
+        });
+    }
+
+    /// Runs a command that works on one chat. A number can have more of them at the same time.
+    fn spawn<F>(
+        self: &Arc<Self>,
+        commands: &mut JoinSet<()>,
+        id: OpaqueId,
+        number: OpaqueId,
+        work: impl FnOnce(Arc<B>, CancellationToken) -> F,
+    ) where
+        F: Future<Output = Result<Option<MessageId>, BackendError>> + Send + 'static,
+    {
+        let Ok(free) = Arc::clone(&self.free).try_acquire_owned() else {
+            return self.fail(&id, &number, ResultError::RateLimited);
+        };
+        let work = work(Arc::clone(&self.backend), self.stop.clone());
+        let engine = Arc::clone(self);
+        commands.spawn(async move {
+            let result = caught(work).await;
+            drop(free);
             engine.finish(&id, &number, result);
         });
     }
 
-    fn finish(&self, id: &OpaqueId, number: &OpaqueId, result: Result<(), BackendError>) {
+    fn finish(
+        &self,
+        id: &OpaqueId,
+        number: &OpaqueId,
+        result: Result<Option<MessageId>, BackendError>,
+    ) {
         if self.stop.is_cancelled() {
             return;
         }
         match result {
-            Ok(()) => self.emit(&Event::Result {
+            Ok(message) => self.emit(&Event::Result {
                 id: id.as_str(),
                 number: number.as_str(),
                 ok: true,
                 error: None,
+                message: message.as_ref(),
             }),
             Err(error) => self.fail(id, number, error.into()),
         }
@@ -235,6 +281,7 @@ where
             number: number.as_str(),
             ok: false,
             error: Some(error),
+            message: None,
         });
     }
 
@@ -250,6 +297,25 @@ where
             self.stop.cancel();
         }
         written
+    }
+}
+
+impl<B, W> Events for Engine<B, W>
+where
+    B: Backend + 'static,
+    W: Write + Send + 'static,
+{
+    fn emit(&self, event: &Event<'_>) {
+        self.emit(event);
+    }
+
+    fn deliver<'a>(
+        &'a self,
+        number: &'a str,
+        eid: &'a str,
+        event: &'a Event<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Unconfirmed>> + Send + 'a>> {
+        Box::pin(self.deliver(number, eid, event))
     }
 }
 
@@ -300,9 +366,9 @@ fn lock(busy: &Numbers) -> MutexGuard<'_, HashSet<OpaqueId>> {
 }
 
 /// Turns a panic of the backend into a failure, so the command still gets its result.
-async fn caught(
-    command: impl Future<Output = Result<(), BackendError>>,
-) -> Result<(), BackendError> {
+async fn caught<T>(
+    command: impl Future<Output = Result<T, BackendError>>,
+) -> Result<T, BackendError> {
     let mut command = pin!(command);
     poll_fn(|cx| {
         catch_unwind(AssertUnwindSafe(|| command.as_mut().poll(cx)))

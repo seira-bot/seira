@@ -1,0 +1,308 @@
+//! What arrives for one number, on its way to the server.
+//!
+//! The client confirms a message to WhatsApp only after a hook here returns `Ok`, and a hook returns `Ok`
+//! only after the server stored the message.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+
+use tokio::sync::{Notify, mpsc};
+use whatsapp_rust::bytes::Bytes;
+use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, LazyHistorySync};
+use whatsapp_rust::wacore::history_sync::MAX_DECOMPRESSED;
+use whatsapp_rust::wacore_binary::JidExt as _;
+use whatsapp_rust::{
+    Client, HistorySyncDurabilityHook, HistorySyncKey, HistorySyncMetadata, HookResult,
+    InboundDurabilityHook, Jid as ClientJid, async_trait,
+};
+
+use crate::ack::Unconfirmed;
+use crate::backend::Events;
+use crate::command::{Jid, OpaqueId};
+use crate::event::{Event, Message, Newsletter, Source, State};
+use crate::normalize::{self, Account, Arrived, History};
+use crate::session::Sessions;
+
+pub struct Feed {
+    pub number: String,
+    pub device_id: i32,
+    pub sessions: Arc<Sessions>,
+    events: Arc<dyn Events>,
+    client: OnceLock<Mutex<Weak<Client>>>,
+    /// The `history_request` commands that the phone has not answered, by the id that the client gave them.
+    requests: Mutex<HashMap<String, OpaqueId>>,
+    /// Something is still with WhatsApp because the server did not store it.
+    pub unconfirmed: Notify,
+}
+
+impl Feed {
+    pub fn new(
+        number: String,
+        device_id: i32,
+        sessions: Arc<Sessions>,
+        events: Arc<dyn Events>,
+    ) -> Self {
+        Self {
+            number,
+            device_id,
+            sessions,
+            events,
+            client: OnceLock::new(),
+            requests: Mutex::default(),
+            unconfirmed: Notify::new(),
+        }
+    }
+
+    /// Sets the client that the hooks work for. It holds the hooks, so they must not keep it alive.
+    pub fn serve(&self, client: &Arc<Client>) {
+        let slot = self.client.get_or_init(Mutex::default);
+        *lock(slot) = Arc::downgrade(client);
+    }
+
+    pub fn emit(&self, event: &Event<'_>) {
+        self.events.emit(event);
+    }
+
+    pub fn status(&self, state: State) {
+        self.emit(&Event::Status {
+            number: &self.number,
+            state,
+            until: None,
+        });
+    }
+
+    /// Remembers which command asked for a part of the history. It must happen before the phone is asked.
+    pub fn expect_history(&self, request: String, command: OpaqueId) {
+        lock(&self.requests).insert(request, command);
+    }
+
+    pub fn forget_history(&self, request: &str) {
+        lock(&self.requests).remove(request);
+    }
+
+    /// Gives the server what the client reports without waiting for an answer. WhatsApp has already the
+    /// confirmation of each of these, so one that the server does not store is lost. A channel post is
+    /// read again after the next connection.
+    pub async fn report(&self, client: &Client, event: &ClientEvent) {
+        let Some(account) = account(client) else {
+            return;
+        };
+        match event {
+            ClientEvent::Messages(batch) => {
+                // The hook has the others.
+                for arrived in batch.iter().filter(|arrived| passes_the_hook(arrived)) {
+                    let _ = match normalize::message(arrived, &account) {
+                        Some(Arrived::Post(post)) => self.newsletter(&post).await,
+                        Some(Arrived::Message(message)) => self.message(client, message).await,
+                        None => Ok(()),
+                    };
+                }
+            }
+            ClientEvent::UndecryptableMessage(notice) => {
+                if let Some(message) = normalize::unavailable_notice(notice) {
+                    let _ = self.message(client, message).await;
+                }
+            }
+            ClientEvent::Receipt(receipt) => {
+                for receipt in &normalize::receipts(receipt) {
+                    self.emit(&Event::Receipt {
+                        number: &self.number,
+                        receipt,
+                    });
+                }
+            }
+            ClientEvent::IncomingCall(call) => self.call(normalize::incoming_call(call)).await,
+            ClientEvent::MissedCall(call) => self.call(normalize::missed_call(call)).await,
+            _ => {}
+        }
+    }
+
+    async fn call(&self, call: Option<crate::event::Call>) {
+        if let Some(call) = &call {
+            let eid = &next_eid();
+            let number = &self.number;
+            let _ = self.deliver(eid, &Event::Call { number, eid, call }).await;
+        }
+    }
+
+    pub async fn newsletter(&self, newsletter: &Newsletter) -> Result<(), Unconfirmed> {
+        let eid = &next_eid();
+        let event = Event::Newsletter {
+            number: &self.number,
+            eid,
+            newsletter,
+        };
+        self.deliver(eid, &event).await
+    }
+
+    async fn message(&self, client: &Client, mut message: Message) -> Result<(), Unconfirmed> {
+        if message.sender_alt.is_none() {
+            message.sender_alt = other_address(client, &message.sender).await;
+        }
+        let eid = &next_eid();
+        let event = Event::Msg {
+            number: &self.number,
+            eid,
+            source: Source::Live,
+            message: &message,
+        };
+        self.deliver(eid, &event).await
+    }
+
+    async fn deliver(&self, eid: &str, event: &Event<'_>) -> Result<(), Unconfirmed> {
+        self.events.deliver(&self.number, eid, event).await
+    }
+
+    fn current(&self) -> Option<Arc<Client>> {
+        lock(self.client.get()?).upgrade()
+    }
+
+    async fn store_messages(&self, client: &Client, batch: &[InboundMessage]) -> HookResult {
+        let account = account(client).ok_or(Unconfirmed::Stopped)?;
+        for arrived in batch {
+            match normalize::message(arrived, &account) {
+                Some(Arrived::Message(message)) => self.message(client, message).await?,
+                Some(Arrived::Post(post)) => self.newsletter(&post).await?,
+                None => {}
+            }
+        }
+        Ok(())
+    }
+
+    async fn store_history(
+        &self,
+        client: &Client,
+        metadata: &HistorySyncMetadata<'_>,
+        compressed: &[u8],
+    ) -> HookResult {
+        let account = account(client).ok_or(Unconfirmed::Stopped)?;
+        let request = metadata.peer_data_request_session_id;
+        let part = LazyHistorySync::new(
+            Bytes::copy_from_slice(compressed),
+            MAX_DECOMPRESSED as usize,
+            metadata.sync_type.unwrap_or(-1),
+            metadata.chunk_order,
+            metadata.progress,
+        );
+        // Reading a part is real work, so it gets a thread of its own. It waits while a batch is stored.
+        let (sender, mut batches) = mpsc::channel(1);
+        tokio::task::spawn_blocking(move || {
+            for batch in History::new(&part, &account).into_iter().flatten() {
+                if sender.blocking_send(batch).is_err() {
+                    break;
+                }
+            }
+        });
+        let command = request.and_then(|request| lock(&self.requests).get(request).cloned());
+        let mut others = HashMap::new();
+        while let Some(batch) = batches.recv().await {
+            let mut batch = batch?;
+            for message in &mut batch.messages {
+                if message.sender_alt.is_some() {
+                    continue;
+                }
+                if !others.contains_key(&message.sender) {
+                    let other = other_address(client, &message.sender).await;
+                    others.insert(message.sender.clone(), other);
+                }
+                message.sender_alt = others[&message.sender].clone();
+            }
+            let eid = &next_eid();
+            let event = Event::History {
+                number: &self.number,
+                eid,
+                id: command.as_ref().map(OpaqueId::as_str),
+                batch: &batch,
+            };
+            self.deliver(eid, &event).await?;
+        }
+        if let Some(request) = request {
+            self.forget_history(request);
+        }
+        Ok(())
+    }
+}
+
+/// The hooks of the client, which owns them.
+pub struct Hooks(pub Arc<Feed>);
+
+#[async_trait]
+impl InboundDurabilityHook for Hooks {
+    async fn on_messages(&self, client: Arc<Client>, batch: &[InboundMessage]) -> HookResult {
+        let stored = self.0.store_messages(&client, batch).await;
+        if stored.is_err() {
+            self.0.unconfirmed.notify_one();
+        }
+        stored
+    }
+}
+
+/// The client asks for a part of the history once. So its offer stays in the session store until the
+/// server has the messages.
+#[async_trait]
+impl HistorySyncDurabilityHook for Hooks {
+    async fn on_notification(
+        &self,
+        key: &HistorySyncKey,
+        _metadata: &HistorySyncMetadata<'_>,
+        notification: &[u8],
+    ) -> HookResult {
+        let Self(feed) = self;
+        let sessions = &feed.sessions;
+        Ok(sessions.retain(feed.device_id, key, notification).await?)
+    }
+
+    async fn on_compressed_chunk(
+        &self,
+        key: &HistorySyncKey,
+        metadata: &HistorySyncMetadata<'_>,
+        compressed: &[u8],
+    ) -> HookResult {
+        let Self(feed) = self;
+        let client = feed.current().ok_or(Unconfirmed::Stopped)?;
+        let stored = feed.store_history(&client, metadata, compressed).await;
+        // No later try can read a damaged part.
+        let damaged = matches!(&stored, Err(error) if error.is::<normalize::Unreadable>());
+        if stored.is_ok() || damaged {
+            feed.sessions.release(feed.device_id, key).await?;
+        } else {
+            feed.unconfirmed.notify_one();
+        }
+        stored
+    }
+}
+
+/// The client acknowledges a channel post, and a message that it got from the phone, without the hook.
+fn passes_the_hook(arrived: &InboundMessage) -> bool {
+    arrived.info.source.chat.is_newsletter() || arrived.info.unavailable_request_id.is_some()
+}
+
+pub fn account(client: &Client) -> Option<Account> {
+    Some(Account {
+        phone: client.pn()?,
+        lid: client.lid(),
+    })
+}
+
+/// The LID of a phone-number address, or the reverse, when the client has learned it.
+async fn other_address(client: &Client, person: &Jid) -> Option<Jid> {
+    let person: ClientJid = person.as_str().parse().ok()?;
+    let known = client.get_lid_pn_entry(&person).await.ok()??;
+    let other = if person.is_lid() {
+        format!("{}@s.whatsapp.net", known.phone_number)
+    } else {
+        format!("{}@lid", known.lid)
+    };
+    Jid::try_from(other).ok()
+}
+
+/// The server refuses an id that it has not answered yet, so each delivery gets a new one.
+fn next_eid() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("e{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}

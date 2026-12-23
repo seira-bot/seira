@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use fake::{Call, FakeBackend, Then};
 use seira_wa::backend::{Backend, BackendError, Code};
+use seira_wa::command::Command;
 use seira_wa::unavailable::UnavailableBackend;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -201,5 +202,17 @@ async fn the_unavailable_backend_fails_every_call() {
             .await,
         want
     );
-    assert_eq!(backend.logout(cancel, NUMBER).await, want);
+    assert_eq!(backend.logout(cancel.clone(), NUMBER).await, want);
+
+    let to = r#""id":"r1","number":"n1","chat":"1@g.us""#;
+    let send = format!(r#"{{"type":"send",{to},"text":"hi"}}"#);
+    let Ok(Command::Send(send)) = Command::parse(&send) else {
+        panic!("not send");
+    };
+    assert!(backend.send(cancel.clone(), &send).await.is_err());
+    let revoke = format!(r#"{{"type":"revoke",{to},"message":"A"}}"#);
+    let Ok(Command::Revoke(revoke)) = Command::parse(&revoke) else {
+        panic!("not revoke");
+    };
+    assert_eq!(backend.revoke(cancel, &revoke).await, want);
 }

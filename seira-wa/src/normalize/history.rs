@@ -154,6 +154,7 @@ fn message(chat: &ClientJid, stored: &wa::WebMessageInfo, account: &Account) -> 
         chat,
         id: key.id.clone()?,
         sender,
+        sender_alt: account.other(sender),
         from_me,
         at,
         by_admin: false,

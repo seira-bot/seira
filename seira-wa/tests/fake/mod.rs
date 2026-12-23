@@ -1,15 +1,42 @@
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use seira_wa::backend::{Backend, BackendError, Code};
+use seira_wa::backend::{Backend, BackendError, Code, Events};
+use seira_wa::command::{
+    HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState,
+};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
-    LinkQr { number: String },
-    LinkCode { number: String, phone: String },
-    Logout { number: String },
+    LinkQr {
+        number: String,
+    },
+    LinkCode {
+        number: String,
+        phone: String,
+    },
+    Logout {
+        number: String,
+    },
+    Send {
+        chat: String,
+        text: String,
+    },
+    Revoke {
+        chat: String,
+        message: String,
+    },
+    Typing {
+        chat: String,
+        composing: bool,
+    },
+    HistoryRequest {
+        chat: String,
+        before: String,
+        count: u8,
+    },
 }
 
 /// What happens after the fake has issued a code.
@@ -24,6 +51,8 @@ pub enum Then {
 pub struct FakeBackend {
     codes: Vec<(&'static str, Duration, Then)>,
     logout: (Duration, Result<(), BackendError>),
+    chat: (Duration, Result<(), BackendError>),
+    events: Mutex<Option<Arc<dyn Events>>>,
     calls: Mutex<Vec<Call>>,
     cancelled: AtomicUsize,
 }
@@ -33,6 +62,8 @@ impl FakeBackend {
         Self {
             codes: codes.to_vec(),
             logout: (Duration::ZERO, Ok(())),
+            chat: (Duration::ZERO, Ok(())),
+            events: Mutex::default(),
             calls: Mutex::default(),
             cancelled: AtomicUsize::default(),
         }
@@ -43,6 +74,19 @@ impl FakeBackend {
             logout: (takes, result),
             ..Self::linking(&[])
         }
+    }
+
+    /// Answers every command for a chat with `result`.
+    pub fn chatting(takes: Duration, result: Result<(), BackendError>) -> Self {
+        Self {
+            chat: (takes, result),
+            ..Self::linking(&[])
+        }
+    }
+
+    /// Where the engine wants events, from its start until its stop.
+    pub fn events(&self) -> Option<Arc<dyn Events>> {
+        self.events.lock().unwrap().clone()
     }
 
     pub fn calls(&self) -> Vec<Call> {
@@ -63,6 +107,13 @@ impl FakeBackend {
             self.cancelled.fetch_add(1, Ordering::Relaxed);
         }
         ended
+    }
+
+    async fn chat(&self, cancel: CancellationToken, call: Call) -> Result<(), BackendError> {
+        self.record(call);
+        let (takes, result) = self.chat;
+        self.wait(&cancel, takes).await?;
+        result
     }
 
     fn record(&self, call: Call) {
@@ -92,6 +143,14 @@ impl FakeBackend {
 }
 
 impl Backend for FakeBackend {
+    async fn start(&self, events: Arc<dyn Events>) {
+        *self.events.lock().unwrap() = Some(events);
+    }
+
+    async fn stop(&self) {
+        *self.events.lock().unwrap() = None;
+    }
+
     async fn link_qr(
         &self,
         cancel: CancellationToken,
@@ -127,5 +186,52 @@ impl Backend for FakeBackend {
         let (takes, result) = self.logout;
         self.wait(&cancel, takes).await?;
         result
+    }
+
+    async fn send(
+        &self,
+        cancel: CancellationToken,
+        message: &SendMessage,
+    ) -> Result<MessageId, BackendError> {
+        let text = message.text.as_ref().map_or("", |text| text.as_str());
+        let call = Call::Send {
+            chat: message.chat.as_str().into(),
+            text: text.into(),
+        };
+        self.chat(cancel, call).await?;
+        MessageId::try_from("SENT1".to_owned()).map_err(|_| BackendError::Failed)
+    }
+
+    async fn revoke(
+        &self,
+        cancel: CancellationToken,
+        message: &Revoke,
+    ) -> Result<(), BackendError> {
+        let call = Call::Revoke {
+            chat: message.chat.as_str().into(),
+            message: message.message.as_str().into(),
+        };
+        self.chat(cancel, call).await
+    }
+
+    async fn typing(&self, cancel: CancellationToken, typing: &Typing) -> Result<(), BackendError> {
+        let call = Call::Typing {
+            chat: typing.chat.as_str().into(),
+            composing: typing.state == TypingState::Composing,
+        };
+        self.chat(cancel, call).await
+    }
+
+    async fn history_request(
+        &self,
+        cancel: CancellationToken,
+        request: &HistoryRequest,
+    ) -> Result<(), BackendError> {
+        let call = Call::HistoryRequest {
+            chat: request.chat.as_str().into(),
+            before: request.before.as_str().into(),
+            count: request.count.get(),
+        };
+        self.chat(cancel, call).await
     }
 }

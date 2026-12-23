@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "linux")]
 mod sockets;
+#[expect(dead_code, reason = "tests/live.rs uses the rest")]
 mod whatsapp;
 
 use std::fs;
