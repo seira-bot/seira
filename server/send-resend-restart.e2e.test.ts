@@ -140,6 +140,7 @@ it("answers a message once when the client sends it again after a server crash",
       const [first, second] = await Promise.all([s.send(chat), s.send(chat)]);
       expect(second.message.id).toBe(first.message.id);
       expect(first.message).toMatchObject({ text: chat.text, sendId: chat.sendId });
+      expect(first.message).not.toHaveProperty("turnOwed");
     }
     await expect.poll(async () => [...saved.map(s.turns), await s.settled()], wait).toEqual([1, 1, true]);
     for (const chat of all) {

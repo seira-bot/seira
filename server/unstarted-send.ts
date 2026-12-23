@@ -35,3 +35,9 @@ export function savedWithoutTurn({ message, messages, work, starting, sender, vi
 export function settleTurnOwed(store: Pick<Store, "patchMessage">, threadId: string, message: Message): void {
   if (message.turnOwed) store.patchMessage(threadId, message.id, { turnOwed: undefined });
 }
+
+/** The line as a receipt shows it. The mark goes away when the run ends, and a repeated receipt must equal the first one. */
+export function receiptLine(message: Message): Message {
+  const { turnOwed: _turnOwed, ...line } = message;
+  return line;
+}

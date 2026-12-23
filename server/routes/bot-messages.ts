@@ -28,6 +28,7 @@ import type { ReplyTarget } from "../replies.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager, RoutineRun } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
+import { receiptLine } from "../unstarted-send.ts";
 import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
 import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, queuedSteeredMessage, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
@@ -354,7 +355,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
             }
             // The relayed line is named after the person it is for; with no key it is nobody's own line and acts for nobody.
             const message = await startTurn(bot.id, text, { threadId, replyTo, sendId, sender: onBehalfOf ? { name: onBehalfOf.name ?? onBehalfOf.email! } : sender, trigger, relayed: true, dataContext });
-            return { ok: true as const, threadId, message };
+            return { ok: true as const, threadId, message: receiptLine(message) };
           }
         : undefined;
       if (phone && sendId) notePhoneSend(sendId);

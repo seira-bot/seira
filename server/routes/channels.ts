@@ -31,7 +31,7 @@ import { parseConversationTurnTimeout } from "../room-turn-timeout.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, StopReceipts, type SendSequencer } from "../send-idempotency.ts";
 import { threadRootFor } from "../thread-membership.ts";
-import { savedWithoutTurn } from "../unstarted-send.ts";
+import { receiptLine, savedWithoutTurn } from "../unstarted-send.ts";
 import { assertTrashCleanupComplete } from "../thread-trash.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { assertWithinBudget } from "../spend.ts";
@@ -480,7 +480,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               work: deps.coordinator.inThread(threadId, { since: accepted.message.at }), starting: groupThreadIsWorking(group.id, threadId), sender: messageSender(auth), via })) {
               saved = accepted.message;
             } else if (accepted.kind === "match") {
-              return { ok: true as const, threadId, message: accepted.message };
+              return { ok: true as const, threadId, message: receiptLine(accepted.message) };
             }
             const queued = queuedChannelMessage(group.id, threadId, sendId);
             if (queued) {
@@ -534,7 +534,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
           }
           const message = startGroupTurn(current.id, text, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions, threadRootId, alsoInRoom, ...(pick ? { pointed: pick } : {}), ...(saved ? { savedMessage: saved } : {}) });
-          return { ok: true as const, threadId, message };
+          return { ok: true as const, threadId, message: receiptLine(message) };
         },
       );
       return json(res, 202, receipt);

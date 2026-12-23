@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { Message } from "./store.ts";
-import { savedWithoutTurn, settleTurnOwed, type UnstartedSendCheck } from "./unstarted-send.ts";
+import { receiptLine, savedWithoutTurn, settleTurnOwed, type UnstartedSendCheck } from "./unstarted-send.ts";
 
 const line = (extra: Partial<Message> = {}): Message =>
   ({ id: "m1", at: 1_000, role: "user", kind: "text", text: "ship it", sendId: "send_0123456789abcdef", turnOwed: true, ...extra }) as Message;
@@ -50,5 +50,13 @@ describe("settleTurnOwed", () => {
     expect(patchMessage).not.toHaveBeenCalled();
     settleTurnOwed({ patchMessage }, "t", line());
     expect(patchMessage).toHaveBeenCalledExactlyOnceWith("t", "m1", { turnOwed: undefined });
+  });
+});
+
+describe("receiptLine", () => {
+  it("is the same before and after the run ends", () => {
+    const { turnOwed: _turnOwed, ...settled } = line();
+    expect(receiptLine(line())).toStrictEqual(settled);
+    expect(receiptLine(settled)).toStrictEqual(settled);
   });
 });

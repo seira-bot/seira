@@ -261,7 +261,7 @@ import {
   type ChannelQueueItem,
 } from "./channel-queue.ts"; import { copyRoomPick, pointedResponders, roomPickBots, takeRoomPick, undeliveredPickBots, type RoomPick } from "./room-pointed.ts";
 import { acceptedSendMatch, sendFingerprint, SendSequencer } from "./send-idempotency.ts";
-import { savedWithoutTurn, settleTurnOwed } from "./unstarted-send.ts";
+import { receiptLine, savedWithoutTurn, settleTurnOwed } from "./unstarted-send.ts";
 import { EventBus } from "./harness/bus.ts"; import { publicReplyEvent } from "./harness/public-reply.ts";
 import { ENGINE_LIST_REUSE_MS, engineMemory, enginesByUse, ProviderRegistry } from "./harness/registry.ts"; import { afterFirstEngineRead, holdUntilFirstEngineRead } from "./first-engine-read.ts"; import { HANDOFF_BROWSER_NOTE, HANDOFF_BROWSER_ONLY, handoffSurface, StoppedHandoffs, stoppedHandoffResult } from "./host/handoff-browser.ts";
 import { ManagedDesktopProviders } from "./managed-desktop.ts";
@@ -6989,7 +6989,7 @@ async function startOrQueueDirectMessage(botId: string, threadId: string, text: 
     return { ok: true as const, queued: true as const, queueId: queued.id, threadId, reason: decision.reason, why: waitWords.queued(threadId, decision.reason) };
   }
   const message = await startTurn(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, allowRoomTurnElsewhere: true, ...(saved ? { userMessage: saved } : {}), ...(ownerProof ? { ownerRows: 1 } : {}), ...(recoveryTried ? { automaticRecoveryTried: [...recoveryTried] } : {}) });
-  return { ok: true as const, threadId, message };
+  return { ok: true as const, threadId, message: receiptLine(message) };
 }
 
 class DirectSendRefused extends Error {
@@ -7038,7 +7038,7 @@ async function acceptDirectSend(
         if (accepted.kind === "match" && !guardedStart && savedWithoutTurn({ message: accepted.message, messages: store.messagesFor(threadId),
           work: coordinator.inThread(threadId, { since: accepted.message.at }), starting: false, sender, via })) saved = accepted.message;
         else if (accepted.kind === "match") {
-          const canonical = { ok: true as const, threadId, message: accepted.message };
+          const canonical = { ok: true as const, threadId, message: receiptLine(accepted.message) };
           return accepted.message.steered
             ? { ...canonical, steered: true as const }
             : canonical;
