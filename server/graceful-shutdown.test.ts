@@ -28,7 +28,7 @@ describe("createGracefulShutdown", () => {
     await Promise.resolve();
     expect(exit).not.toHaveBeenCalled();
     finishProviders();
-    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0, true));
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
   });
 
   it("uses the deadline when cleanup is wedged", async () => {
@@ -44,15 +44,20 @@ describe("createGracefulShutdown", () => {
       await vi.advanceTimersByTimeAsync(49);
       expect(exit).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(exit).toHaveBeenCalledWith(0, false);
+      expect(exit).toHaveBeenCalledWith(0);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("does not call the exit orderly when a cleanup job fails", async () => {
+  it("exits when a cleanup job fails, once the other jobs have finished", async () => {
     const exit = vi.fn();
-    createGracefulShutdown({ cleanup: [() => Promise.reject(new Error("failed")), () => undefined], exit, timeoutMs: 5_000 })();
-    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0, false));
+    let finishOther!: () => void;
+    const other = new Promise<void>((resolve) => { finishOther = resolve; });
+    createGracefulShutdown({ cleanup: [() => Promise.reject(new Error("failed")), () => other], exit, timeoutMs: 5_000 })();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(exit).not.toHaveBeenCalled();
+    finishOther();
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
   });
 });

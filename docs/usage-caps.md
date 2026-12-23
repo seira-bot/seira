@@ -114,7 +114,9 @@ field; a value that is not a number is ignored:
 | `SEIRA_USAGE_CAP_MONTHLY_TOKENS` | `server.monthlyTokens` (a whole number) |
 | `SEIRA_USAGE_CAP_STOPS` | `unattended` or `everything` |
 
-Per-bot caps are set in Settings or `config.json` only.
+Per-bot caps are set in Settings or `config.json` only. Deleting a bot removes
+its cap. At start the server also removes the cap of any bot that does not
+exist.
 
 The API, for the owner:
 
@@ -126,7 +128,8 @@ The API, for the owner:
   the greyed fields, and a save there keeps `config.json`'s own values for
   them, never the environment's.
 - `PUT /api/usage/caps` with `{ stops, server, bots }` replaces the saved
-  caps. On a server other people sign in to, the change is recorded in
+  caps. A row for a bot deleted since the server started is ignored, and any
+  other unknown bot id answers `404`. On a server other people sign in to, the change is recorded in
   Settings → Data → Activity like any other settings change.
 
 ## With the licensed monthly spend limit
@@ -148,6 +151,7 @@ size or time changed (looked at most every 15 seconds).
 ```sh
 pnpm exec vitest run server/usage-caps.test.ts
 pnpm exec vitest run server/host/usage-cap-gate.test.ts
+pnpm exec vitest run server/host/gone-bot-caps.test.ts
 pnpm exec vitest run server/usage-caps.e2e.test.ts
 ```
 

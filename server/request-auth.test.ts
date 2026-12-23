@@ -1047,6 +1047,17 @@ describe("a browser on this machine is not the owner", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+  it("lets no cookie act for a part of another site's page, or of a sandboxed page on this server's own host", () => {
+    const { token } = sessions.issue({ label: "Laptop", scopes: ["admin", "client"] });
+    const signedIn = { host: "seira.example.test", "x-forwarded-proto": "https", "x-forwarded-for": "203.0.113.9", cookie: `__Host-${cookieName}=${token}` };
+    const status = (headers: Record<string, string>, method = "GET") => { const answer = check({ ...signedIn, ...headers }, "/api/bots", method); return answer.auth ? "in" : answer.status; };
+    for (const dest of ["empty", "image", "script", "iframe"]) expect(status({ "sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors", "sec-fetch-dest": dest }), dest).toBe(403);
+    expect(status({ origin: "null", "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" })).toBe(403);
+    expect(status({ origin: "null", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" }, "POST")).toBe(403);
+    expect(status({ "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" })).toBe("in");
+    expect(status({ "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" })).toBe("in");
+  });
+
   it("tells a browser request from a command-line one", () => {
     for (const headers of [page, navigation, socket, ownUi, { host: "localhost", "sec-fetch-dest": "image" }]) expect(fromBrowser(request(headers)), JSON.stringify(headers)).toBe(true);
     const programs: Record<string, string>[] = [

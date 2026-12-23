@@ -23,7 +23,7 @@ Version 0.1.51 switched from the community `agy` CLI to Google's official ACP ru
 
 Saved legacy `agy` paths, including Windows `.cmd` shims, now resolve to the official runtime. Genuine custom ACP executable paths are still respected. The migration does not copy credentials from another app, remove the old CLI, or change which Google account you authorize.
 
-The Google sign-in belongs to the engine instance, not the runtime version, so ordinary app updates do not require signing in again. Cold starts can be slow, particularly on Windows; setup and model discovery allow up to 90 seconds. If Google expires or revokes the saved session, sign in again when prompted.
+The Google sign-in belongs to the engine instance, not the runtime version, so ordinary app updates do not require signing in again. Cold starts can be slow, particularly on Windows; setup and model discovery allow up to 90 seconds. If Google expires or revokes the saved session, sign in again when prompted. You also sign in again after the Seira server is stopped by force, for example by a crash or a power loss: Seira then cannot be sure that an earlier sign-out was stored.
 
 If Seira says that the account still stores a token from a Google sign-in nobody accepted, open **Settings → AI → Providers**, choose **Sign out** in the **⋯** menu of **Google Gemini (Antigravity)**, and then select **Sign in with Google** again.
 

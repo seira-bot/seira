@@ -39,7 +39,7 @@ import { packageUrlFromCommandLine, packageUrlFromDeepLink } from "./package-lin
 import { chatLinkFrom, chatLinkFromCommandLine } from "./chat-link.mjs"; import { installPairLinks } from "./pair-link-main.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs"; import { installGlance, isWaylandSession } from "./glance-main.mjs"; import { createRemoteVisor } from "./glance-remote-visor.mjs"; import { resolveTopInset } from "./glance-top-inset.mjs"; import { spawn } from "node:child_process";
 import { createOrganizationEntry, isOrganizationDeepLink, takeOrganizationDeepLink, organizationRestartIntent, withOrganizationRestartIntent, withoutOrganizationRestartIntent } from "./organization-entry.mjs";
 import { windowBackground, windowChromeOptions } from "./window-chrome.mjs";
-import { createAllWindowsClosedQuit } from "./window-all-closed.mjs";
+import { createAllWindowsClosedQuit } from "./window-all-closed.mjs"; import { stopServerOnSessionEnd } from "./session-end.mjs";
 import { createStartupScreen } from "./startup-screen.mjs";
 import { createSystemTray } from "./system-tray.mjs";
 import { createLendingIndicator, lendingTrayShowsQuit } from "./lending-indicator.mjs";
@@ -3053,6 +3053,8 @@ const allWindowsClosedQuit = createAllWindowsClosedQuit({
   app,
   allWindows: () => appWindows(), stayOpen: () => hiddenStart || alwaysOnHome.on(),
 });
+
+stopServerOnSessionEnd({ app, quit: () => app.quit(), serverPid: () => serverProc?.pid ?? null, log: slog });
 
 // The embedded CUA daemon's async cleanup cannot run after the host exits, so the first quit waits for it (capped).
 const CUA_STOP_TIMEOUT_MS = 2500;

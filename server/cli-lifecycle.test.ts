@@ -191,6 +191,10 @@ describe("CLI startup lifecycle", () => {
     const log = vi.fn();
     await expect(runServe({ ...options, tailscale: true }, log)).rejects.toThrow("Fixture spawn failure");
     expect(started).toMatchObject({ SEIRA_TAILNET_NAME: "fixture.tail.ts.net", SEIRA_PUBLIC_URL: "http://fixture.tail.ts.net:18451" });
+    expect(started).not.toHaveProperty("SEIRA_OWN_ESTATES_URL");
+    await expect(runServe({ ...options, tailscale: true, estates: true }, log)).rejects.toThrow("Fixture spawn failure");
+    expect(started).toMatchObject({ SEIRA_OWN_ESTATES_URL: "http://fixture.tail.ts.net:18451" });
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^estates: .*anyone on your tailnet/));
     expect(log).toHaveBeenCalledWith("tailscale: listening");
     expect(mocks.tailscaleStop).not.toHaveBeenCalled();
   });
