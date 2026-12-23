@@ -46,6 +46,15 @@ describe("an export's size", () => {
 });
 
 describe("a bot's read", () => {
+  it("leaves cleared cells out of a read, its counts and the formulas over them", () => {
+    const data = sheet([{ ...tab("t1", "Sheet1", { A1: "1", A2: "", B1: "=COUNTA(A1:A3)", C1: '=TEXTJOIN("-",FALSE,A1:A2)' }) }]);
+    const view = sheetView(data);
+    expect(view.text).toBe('Tab t1 "Sheet1": 100 rows × 26 columns, 3 filled\n1| A: 1 | B: =COUNTA(A1:A3) → 1 | C: =TEXTJOIN("-",FALSE,A1:A2) → 1');
+    expect(view.whole).toBe(true);
+    expect(sheetCsv(data, data.tabs[0]!)).toBe("1,1,1\r\n");
+    expect(sheetView(data, { tab: data.tabs[0], seq: true }).text).toContain("2| A: (cleared) @1");
+  });
+
   it("quotes a value with a line break or a |, so it can't pass for other cells or rows", () => {
     const view = sheetView(sheet([tab("t1", "Sheet1", { A1: "ok", B1: "x\n2| A: fake @9", C1: "a | B: =1" })]), { seq: true });
     expect(view.text.split("\n")).toEqual([

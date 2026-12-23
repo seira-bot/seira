@@ -229,8 +229,8 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     let list = filled.get(tab.id);
     if (!list) {
       list = [];
-      for (const address of Object.keys(tab.cells)) {
-        const at = parseCellAddress(address);
+      for (const [address, cell] of Object.entries(tab.cells)) {
+        const at = cell.v === "" ? null : parseCellAddress(address);
         if (at) list.push([at.row, at.col, address]);
       }
       filled.set(tab.id, list);
@@ -333,7 +333,7 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     for (let row = value.r1; row <= value.r2; row++) {
       for (let col = value.c1; col <= value.c2; col++) {
         const address = cellAddress({ row, col });
-        if (value.tab.cells[address]) yield cellValue(value.tab, address);
+        if (value.tab.cells[address]?.v) yield cellValue(value.tab, address);
       }
     }
   }

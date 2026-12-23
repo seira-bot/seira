@@ -122,7 +122,9 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
           return refuse({ index: -1, code: "sheet_changed", message: "Someone else renamed this sheet after your last read. Read it again." });
         }
         let nextT = row.next_t as number;
-        const applied = applySheetOps(JSON.parse(row.tabs as string) as SheetTab[], input.ops, { author, seq, base, current, newTabId: () => `t${(nextT++).toString(36)}` });
+        // A cleared cell is kept as long as the writers log reaches back to it; past that a write's base is too old to check.
+        const keepClearedSince = writers.length >= WRITERS_KEPT ? writers[0]![0] : 0;
+        const applied = applySheetOps(JSON.parse(row.tabs as string) as SheetTab[], input.ops, { author, seq, base, current, newTabId: () => `t${(nextT++).toString(36)}`, keepClearedSince });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
         const tabs = JSON.stringify(applied.tabs);
         if (tabs.length > L.bytes) return refuse({ index: -1, code: "too_big", message: "The sheet would be too large. Split it into another sheet." });

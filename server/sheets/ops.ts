@@ -8,6 +8,7 @@ import {
   parseCellRange,
   SHEET_FORMATS,
   SHEET_LIMITS as L,
+  filledCount,
   type SheetAuthor,
   type SheetFormat,
   type SheetTab,
@@ -61,7 +62,7 @@ const count = (value: unknown): number | null => (value === undefined ? 1 : type
 export function applySheetOps(
   input: readonly SheetTab[],
   ops: readonly unknown[],
-  context: { author: SheetAuthor; seq: number; base: number; current: number; newTabId: () => string },
+  context: { author: SheetAuthor; seq: number; base: number; current: number; newTabId: () => string; keepClearedSince?: number },
 ): SheetApplyResult {
   const { author, seq, base } = context;
   const tabs: SheetTab[] = structuredClone(input) as SheetTab[];
@@ -150,8 +151,7 @@ export function applySheetOps(
         if (blocked.length) return refuse("sheet_changed", `${CHANGED} Cells: ${blocked.slice(0, 20).join(", ")}${blocked.length > 20 ? "…" : ""}.`, blocked[0]);
         for (const [address, value] of plan) {
           if ((tab!.cells[address]?.v ?? "") === value) continue;
-          if (value === "") delete tab!.cells[address];
-          else tab!.cells[address] = { v: value, seq, by: author };
+          tab!.cells[address] = { v: value, seq, by: author };
           cells++;
         }
         tab!.rows = Math.max(tab!.rows, at.row + rows.length);
@@ -162,6 +162,7 @@ export function applySheetOps(
         const range = typeof raw.range === "string" ? parseCellRange(raw.range, tab!.rows) : null;
         if (!range) return refuse("bad_op", "range is A1:C9, one cell such as B2, or whole columns such as B:C.");
         const inside = Object.keys(tab!.cells).filter((address) => {
+          if (tab!.cells[address]!.v === "") return false;
           const p = parseCellAddress(address)!;
           return p.row >= range.from.row && p.row <= range.to.row && p.col >= range.from.col && p.col <= range.to.col;
         });
@@ -171,7 +172,7 @@ export function applySheetOps(
         if (blocked.length) return refuse("sheet_changed", `${CHANGED} Cells: ${blocked.slice(0, 20).join(", ")}${blocked.length > 20 ? "…" : ""}.`, blocked[0]);
         written += inside.length;
         if (written > L.cellsPerWrite) return refuse("too_big", `One write fills or clears at most ${L.cellsPerWrite} cells.`);
-        for (const address of inside) delete tab!.cells[address];
+        for (const address of inside) tab!.cells[address] = { v: "", seq, by: author };
         cells += inside.length;
         return;
       }
@@ -294,7 +295,10 @@ export function applySheetOps(
   });
 
   if (refused.length) return { ok: false, refused };
-  const filled = tabs.reduce((total, tab) => total + Object.keys(tab.cells).length, 0);
+  for (const tab of tabs) {
+    for (const [address, cell] of Object.entries(tab.cells)) if (cell.v === "" && cell.seq < (context.keepClearedSince ?? 0)) delete tab.cells[address];
+  }
+  const filled = tabs.reduce((total, tab) => total + filledCount(tab), 0);
   if (filled > L.cells) return { ok: false, refused: [{ index: -1, code: "too_big", message: `A sheet holds at most ${L.cells} filled cells.` }] };
   return { ok: true, tabs, cells, shape, addedTabs };
 }

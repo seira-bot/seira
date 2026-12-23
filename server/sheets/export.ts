@@ -83,7 +83,7 @@ export function sheetXlsx(sheet: SheetState): Buffer {
       const cells: string[] = [];
       for (let col = 0; col <= used.col; col++) {
         const address = cellAddress({ row, col }), raw = tab.cells[address]?.v;
-        if (raw === undefined) continue;
+        if (!raw) continue;
         const letter = address.replace(/[0-9]+$/, "");
         const style = styleOf(tab.formats?.[letter]);
         const s = style ? ` s="${style}"` : "";

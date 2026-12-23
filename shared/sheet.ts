@@ -42,7 +42,8 @@ export interface SheetFormat {
 }
 
 export interface SheetCell {
-  /** What was typed: a value, or a formula that starts with "=". */
+  /** What was typed: a value, or a formula that starts with "=". Empty for a cell someone cleared: it stays for a while
+   * with who cleared it, so a write from before can't fill it again unseen. */
   v: string;
   /** The sheet change that last wrote this cell. */
   seq: number;
@@ -150,8 +151,8 @@ export function cellInput(value: unknown): string | null {
 /** The used part of a tab: the last row and column that hold something, or -1 when it is empty. */
 export function usedRange(tab: Pick<SheetTab, "cells">): CellPosition {
   let row = -1, col = -1;
-  for (const address of Object.keys(tab.cells)) {
-    const at = parseCellAddress(address);
+  for (const [address, cell] of Object.entries(tab.cells)) {
+    const at = cell.v === "" ? null : parseCellAddress(address);
     if (!at) continue;
     if (at.row > row) row = at.row;
     if (at.col > col) col = at.col;
@@ -165,3 +166,10 @@ export function csvField(text: string): string {
   const safe = /^[=+\-@\t\r]/.test(text) && !/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(text) ? `'${text}` : text;
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
+
+/** How many cells of a tab hold something; cleared cells don't count. */
+export const filledCount = (tab: Pick<SheetTab, "cells">): number => {
+  let n = 0;
+  for (const cell of Object.values(tab.cells)) if (cell.v !== "") n++;
+  return n;
+};
