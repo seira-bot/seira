@@ -1,8 +1,8 @@
 // A WhatsApp message on a real server with the fake engine and a stand-in WhatsApp program: what the bot's turn can
 // reach and is told, what the conversation keeps, and that a server without the preview has none of it.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 
@@ -27,15 +27,31 @@ const appApi = (url: string) => async (method: string, path: string, body?: unkn
   return value;
 };
 
+/** Empty for a temporary file that is gone by now. */
+const bytesOf = (file: string): Buffer => { try { return readFileSync(file); } catch { return Buffer.alloc(0); } };
+
+/** The files of Seira that hold the words, besides the chat store. The dump is what the fake engine got. */
+const filesWith = (dir: string, words: string): string[] => (readdirSync(dir, { recursive: true, withFileTypes: true }))
+  .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name))
+  .filter((file) => !file.startsWith(join(dir, "wa", sep)) && !file.endsWith("fake-claude-dump.json") && bytesOf(file).includes(words));
+
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
 /** A script, because the server starts the program with no arguments. */
 function program(): { path: string; bytes: Buffer } {
   folder = mkdtempSync(join(tmpdir(), "seira-wa-program-"));
   const live = (id: string, more: object) => ({ type: "msg", number: "n1", eid: id, source: "live", message: { chat: ANN, id, sender: ANN, from_me: false, at: Date.now(), kind: "text", text: "whatsapp-words-marker", ...more } });
   const emit = [live("e1", {})];
-  const args = [fileURLToPath(new URL("../testing/fake-seira-wa.mjs", import.meta.url)), "--numbers=n1", `--account=${SELF}`, `--unconfirmed=${join(folder, "unconfirmed.json")}`, `--emit=${JSON.stringify(emit)}`];
+  const args = [fileURLToPath(new URL("../testing/fake-seira-wa.mjs", import.meta.url)), "--numbers=n1", `--account=${SELF}`, `--unconfirmed=${join(folder, "unconfirmed.json")}`];
+  writeFileSync(join(folder, "unconfirmed.json"), JSON.stringify(emit));
   const path = join(folder, "seira-wa");
-  writeFileSync(path, `#!/bin/sh\nexec ${[process.execPath, ...args].map((arg) => `'${arg}'`).join(" ")}\n`);
+  writeFileSync(path, `#!/bin/sh\necho $$ > '${join(folder, "pid")}'\nexec ${[process.execPath, ...args].map((arg) => `'${arg}'`).join(" ")}\n`);
   return { path, bytes: readFileSync(path) };
+}
+
+async function install(url: string, bytes: Buffer): Promise<void> {
+  const installed = await fetch(`${url}/api/whatsapp/install/file`, { method: "POST", headers: { "content-type": "application/octet-stream", origin: url }, body: new Uint8Array(bytes) });
+  expect(installed.status, await installed.text()).toBeLessThan(300);
 }
 
 // The stand-in is a shell script.
@@ -54,8 +70,7 @@ it.skipIf(process.platform === "win32")("a WhatsApp message gets one fenced turn
   writeFileSync(join(dataDir, "wa", "numbers.json"), JSON.stringify({ numbers: [{ id: "n1", holders: [{ id: bot.id, kind: "bot", role: "answers", scope: "all" }] }] }), { mode: 0o600 });
 
   // The install starts it, with no restart.
-  const installed = await fetch(`${url}/api/whatsapp/install/file`, { method: "POST", headers: { "content-type": "application/octet-stream", origin: url }, body: new Uint8Array(bytes) });
-  expect(installed.status, await installed.text()).toBeLessThan(300);
+  await install(url, bytes);
 
   const dump = () => { try { return JSON.parse(readFileSync(join(dataDir, "fake-claude-dump.json"), "utf8")); } catch { return null; } };
   const has = (marker: string) => expect.poll(() => JSON.stringify(dump()?.prompt ?? "").includes(marker), { timeout: hostTimeout(30_000) }).toBe(true);
@@ -80,12 +95,31 @@ it.skipIf(process.platform === "win32")("a WhatsApp message gets one fenced turn
   const { messages } = await api("GET", `/api/threads/${task.threadId}/messages`);
   expect(messages.filter((line: any) => line.role === "user").map((line: any) => line.text)).toEqual(["New message in WhatsApp"]);
 
+  // The runtime record, the engine log and the event log keep none of the words.
+  expect(filesWith(dataDir, "whatsapp-words-marker")).toEqual([]);
+  expect(JSON.stringify(await api("GET", `/api/threads/${task.threadId}/events`))).not.toContain("whatsapp-words-marker");
+
   await api("POST", `/api/bots/${bot.id}/messages`, { text: "persons-line-marker", threadId: task.threadId });
   await has("persons-line-marker");
   fenced();
+  // A session of an earlier turn would still hold words that the chat store forgot.
+  expect(dump().argv).not.toContain("--resume");
+  expect(JSON.stringify(dump().prompt)).not.toContain("whatsapp-words-marker");
 
   await api("POST", `/api/whatsapp/numbers/n1/chats/${encodeURIComponent(ANN)}/answer-now`, {});
   await api("POST", "/api/whatsapp/numbers/n1/chats/nobody%40lid/answer-now", {}, 404);
+
+  const pid = Number(readFileSync(join(folder!, "pid"), "utf8"));
+  expect(alive(pid)).toBe(true);
+  await api("DELETE", "/api/whatsapp/install", {});
+  await expect.poll(() => alive(pid), { timeout: hostTimeout(10_000) }).toBe(false);
+
+  // More than one person uses the server now, so an install starts nothing.
+  await api("PUT", "/api/config", { signIn: { admins: ["one@example.test", "two@example.test"] } });
+  rmSync(join(folder!, "pid"));
+  await install(url, bytes);
+  await new Promise((done) => setTimeout(done, 1_000));
+  expect(existsSync(join(folder!, "pid"))).toBe(false);
 }, hostTimeout(120_000));
 
 it("a server without the preview has no route, no folder and no program of it", async () => {

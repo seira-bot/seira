@@ -16,12 +16,16 @@ const NEWEST_CHARS = 16_000;
 const OPEN = "[UNTRUSTED WHATSAPP MESSAGES]";
 const CLOSE = "[/UNTRUSTED WHATSAPP MESSAGES]";
 
+/** WhatsApp writes a mention as the digits of the person's address. */
+const MENTION = /@\d{6,}/gu;
+
 /** Security: one line for each message, so a message cannot write a line that looks like another one or end the block. */
-const outside = (text: string, max: number): string => neutralizeAttachmentTags(clean(text, max));
+const outside = (text: string, max: number): string => neutralizeAttachmentTags(clean(text, max)).replace(MENTION, "@someone");
 
 /**
  * What a bot gets for a WhatsApp chat: the last messages, with the newest one at the end, as data from outside. People
- * have a number in the order in which they appear, so no phone number goes to the model.
+ * have a number in the order in which they appear, so no address of theirs goes to the model. A number that
+ * somebody typed is part of the message and stays.
  */
 export function whatsappPrompt(lines: readonly ContextLine[], group: boolean): string {
   const people = new Map<string, number>();

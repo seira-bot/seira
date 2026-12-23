@@ -40,6 +40,10 @@ describe("what a bot gets for a chat", () => {
     expect(inside(prompt).length).toBeGreaterThan(1);
   });
 
+  it("hides the address behind a mention", () => {
+    expect(inside(whatsappPrompt([line(1, "ask @1555010002 or @ben at 9")], true))[0]).toContain("person 1: ask @someone or @ben at 9");
+  });
+
   it("names a file, and a message without words", () => {
     expect(inside(whatsappPrompt([line(1, null, { kind: "image", file: "roof.jpg" }), line(2, null, { kind: "location" })], false)).map((text) => text.slice(25)))
       .toEqual(["the other person: (image: roof.jpg)", "the other person: (location)"]);

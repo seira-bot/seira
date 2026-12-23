@@ -46,6 +46,8 @@ const task = z.object({
   titleFromFirstMessage: z.literal(true).optional(),
   /** Work from outside reached this conversation: it stays confined after a restore. */
   outside: z.literal(true).optional(),
+  /** A chat of the person's WhatsApp number: it keeps its fence after a restore. */
+  whatsapp: z.literal(true).optional(),
   openedBy: z.object({ botId: key, name, at: timestamp, kind: z.enum(["pair", "work"]).optional() }).optional(),
   closedBy: z.object({ botId: key, name, at: timestamp }).optional(),
   /** Only true travels; absence is unpinned. */

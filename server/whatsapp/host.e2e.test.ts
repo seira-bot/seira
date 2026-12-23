@@ -158,6 +158,18 @@ describe("start and stop", () => {
     expect(starts.count).toBe(2);
   });
 
+  it("does not start again after it was closed", async () => {
+    const { host, starts, answered } = setup({ emit: [event("A1")] });
+    host.start();
+    await answered("A1").toEqual(["stored"]);
+    const closed = host.close();
+    host.start();
+    await closed;
+    host.start();
+    expect(host.running()).toBe(false);
+    expect(starts.count).toBe(1);
+  });
+
   it("starts when an install or a failed uninstall ends", async () => {
     let started = 0;
     const installer = startAfterInstall({ install: async () => {}, installFromFile: async (_bytes: AsyncIterable<Uint8Array>) => {}, uninstall: async (): Promise<void> => { throw new Error("busy"); } }, () => void (started += 1));
@@ -213,6 +225,49 @@ describe("one turn for a new message", () => {
     expect(look((chats) => chats.delivery.dueChats())).toEqual([]);
     expect(turns).toEqual([]);
     expect(logged.join()).not.toContain("words of");
+  });
+
+  it("starts the turn later, with the same line, when the bot or its thread is not free yet", async () => {
+    let free = false, refusals = 0;
+    const started: string[] = [];
+    const { host, app, look } = setup({
+      emit: [event("A1")],
+      canStart: () => free,
+      startTurn: async (_bot, _prompt, options) => {
+        if ((refusals += 1) <= 8) throw Object.assign(new Error("busy"), { code: "thread_busy" });
+        started.push(options.userMessage.id);
+      },
+    });
+    host.start();
+    await settled();
+    expect(refusals).toBe(0);
+    free = true;
+    await expect.poll(() => started.length, { timeout: 5_000 }).toBe(1);
+    expect(app.lines.get("t1")!.map((line) => line.id)).toEqual(started);
+    expect(look((chats) => chats.delivery.dueChats())).toEqual([]);
+  });
+
+  it("takes a new conversation when the known one lost its mark, because it would run without the fence", async () => {
+    const { host, turns, app, push } = setup({ emit: [event("A1")] });
+    host.start();
+    await expect.poll(() => turns.length).toBe(1);
+    await settled();
+    await host.stop();
+    delete app.tasks.get("b1 t1")!.whatsapp;
+    push(event("A2"));
+    host.start();
+    await expect.poll(() => turns.length).toBe(2);
+    expect(turns[1]!.options.threadId).toBe("t2");
+    expect(app.tasks.get("b1 t2")).toMatchObject({ whatsapp: true, outside: true });
+  });
+
+  it("waits for the person when the turn fails", async () => {
+    const { host, turns, end, look } = setup({ emit: [event("A1")], auto: false });
+    host.start();
+    await expect.poll(() => turns.length).toBe(1);
+    end(turns[0]!.options, false);
+    await settled();
+    expect(look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ waiting: true, owner: { bot: "b1" } });
   });
 
   it("waits while no turn may start, and then starts one", async () => {
@@ -338,6 +393,36 @@ describe("a stop in the middle of a message (AC-29)", () => {
     expect(turns).toHaveLength(1);
     expect(starts.count).toBe(2);
     expect(look((chats) => chats.messages("n1", ANN))).toHaveLength(1);
+  });
+
+  it("leaves the chat to the person when the stop cut the turn", async () => {
+    const first = setup({ emit: [event("A1")], auto: false });
+    first.host.start();
+    await expect.poll(() => first.turns.length).toBe(1);
+    await settled();
+    await first.host.stop();
+    const second = setup({ dir: first.dataDir, app: first.app });
+    second.host.start();
+    await settled();
+    expect(second.turns).toHaveLength(0);
+    expect(second.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
+  });
+
+  it("gives what came after an answered line to a new turn", async () => {
+    const app = seira();
+    const first = setup({ emit: [event("A1")], app, startTurn: () => new Promise(() => {}) });
+    first.host.start();
+    await expect.poll(() => app.lines.get("t1")?.length).toBe(1);
+    await first.host.stop();
+    app.store.appendMessage("t1", { role: "bot", kind: "text", text: "A suggested answer" });
+    first.look((chats) => chats.store("n1", { ...text("A2"), kind: "text" }, "live"));
+    const second = setup({ dir: first.dataDir, app });
+    second.host.start();
+    await expect.poll(() => second.turns.length).toBe(1);
+    await settled();
+    expect(second.turns).toHaveLength(1);
+    expect(second.turns[0]!.prompt).toContain("words of A2");
+    expect(second.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(false);
   });
 
   it("does not start a second turn when the server stopped after the line was written", async () => {

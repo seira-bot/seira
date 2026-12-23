@@ -46,6 +46,8 @@ describe("messages that no bot has got", () => {
     const { chats } = setup();
     chats.store("n1", msg("mine", { from_me: true, sender: SELF }), "live");
     chats.store("n1", msg("old"), "history");
+    chats.store("n1", msg("unknown", { change: "edit", text: "better" }), "live");
+    chats.store("n1", msg("old", { change: "edit", text: "better" }), "live");
     expect(chats.delivery.dueChats()).toEqual([]);
   });
 

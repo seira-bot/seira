@@ -264,12 +264,14 @@ describe("additive portable team backups", () => {
   it("keeps a conversation that work from outside reached marked through backup and restore", () => {
     const { store, routines, chief } = fixture();
     const reached = store.createTask(chief.id, "Event chat", false)!.threadId;
-    store.patchTask(chief.id, reached, { outside: true });
+    store.patchTask(chief.id, reached, { outside: true, whatsapp: true });
     const backup = createTeamBackup(store, routines.listRoutines(), "Marked");
     const result = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     const restored = result.bots.find((bot) => bot.name === "Mira 2")!.tasks!;
     expect(restored.find((task) => task.title === "Event chat")!.outside).toBe(true);
+    expect(restored.find((task) => task.title === "Event chat")!.whatsapp).toBe(true);
     expect(restored.find((task) => task.title === "First conversation")).not.toHaveProperty("outside");
+    expect(restored.find((task) => task.title === "First conversation")).not.toHaveProperty("whatsapp");
   });
 
   it("keeps first-message title markers armed-once through backup and restore", () => {

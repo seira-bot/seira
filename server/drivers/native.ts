@@ -63,8 +63,21 @@ export function streamedFragment(source: string, msg: unknown): boolean {
   return false;
 }
 
+let withheld: (threadId: string) => boolean = () => false;
+
+/** Security: in these threads the log keeps the time, the direction and the type of a message, and not its content. */
+export function withholdNativeContent(applies: (threadId: string) => boolean): void {
+  withheld = applies;
+}
+
+function typeOnly(msg: unknown): { type?: string; withheld: true } {
+  const type = msg !== null && typeof msg === "object" ? (msg as { type?: unknown }).type : undefined;
+  return { ...(typeof type === "string" ? { type } : {}), withheld: true };
+}
+
 export function appendNative(threadId: string, entry: { dir: "in" | "out"; source: string; msg: unknown }) {
   if (streamedFragment(entry.source, entry.msg)) return;
+  if (withheld(threadId)) entry = { dir: entry.dir, source: entry.source, msg: typeOnly(entry.msg) };
   let line: string;
   try {
     // Session setup carries agent credentials (comms tokens, MCP headers) and

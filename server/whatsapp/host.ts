@@ -37,6 +37,8 @@ export interface WhatsAppHost {
   start(): void;
   /** Stops everything. It resolves when the program has ended and every file in `wa/` is closed. */
   stop(): Promise<void>;
+  /** Stops for good, because the server ends: a later start does nothing. */
+  close(): Promise<void>;
   running(): boolean;
   /** Let bots answer now: ends the quiet period of a chat. */
   endQuiet(numberId: string, chat: string): "ended" | "no_chat" | "not_running";
@@ -60,6 +62,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   let current: Running | undefined;
   let closing: Promise<void> | undefined;
   let wanted = false;
+  let closed = false;
 
   function open(): Running {
     const numbers = openNumbersConfig(dir);
@@ -103,6 +106,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   }
 
   function start(): void {
+    if (closed) return;
     wanted = true;
     if (current || closing || !deps.enabled() || !deps.available() || deps.installer.state().phase !== "installed") return;
     try {
@@ -130,6 +134,10 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   return {
     start,
     stop,
+    close() {
+      closed = true;
+      return stop();
+    },
     running: () => current !== undefined,
     endQuiet(numberId, chat) {
       if (!current) return "not_running";

@@ -8,7 +8,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { EventBus } from "../harness/bus.ts";
-import { appendNative, discardNativeLog, flushNativeLog, flushNativeLogs, streamedFragment } from "./native.ts";
+import { appendNative, discardNativeLog, flushNativeLog, flushNativeLogs, streamedFragment, withholdNativeContent } from "./native.ts";
 
 beforeAll(() => ensureDirs());
 
@@ -90,6 +90,23 @@ describe("appendNative", () => {
     const mode = statSync(join(NATIVE_DIR, "t-mode.ndjson")).mode & 0o777;
     // Windows does not implement POSIX modes; everywhere else, owner-only
     if (process.platform !== "win32") expect(mode).toBe(0o600);
+  });
+
+  it("keeps the type and no content in a thread whose words it withholds", () => {
+    withholdNativeContent((threadId) => threadId === "t-withheld");
+    try {
+      for (const thread of ["t-withheld", "t-kept"]) {
+        rmSync(join(NATIVE_DIR, `${thread}.ndjson`), { force: true });
+        appendNative(thread, { dir: "out", source: "claude.sdk.message", msg: { type: "user", message: { content: "words of a person" } } });
+        appendNative(thread, { dir: "in", source: "other", msg: "words of a person" });
+        flushNativeLog(thread);
+      }
+    } finally {
+      withholdNativeContent(() => false);
+    }
+    const lines = readFileSync(join(NATIVE_DIR, "t-withheld.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { msg: unknown });
+    expect(lines.map((line) => line.msg)).toEqual([{ type: "user", withheld: true }, { withheld: true }]);
+    expect(readFileSync(join(NATIVE_DIR, "t-kept.ndjson"), "utf8")).toContain("words of a person");
   });
 
   it("never throws, whatever it is handed", () => {

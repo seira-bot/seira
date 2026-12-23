@@ -19,6 +19,9 @@ import { routeWhatsAppMessage, type WaRoute } from "./router.ts";
  * - The log gets fixed labels only.
  */
 
+/** Starts the id of a line, before the number of the last message that its turn gets. */
+const LINE_ID = "wa:";
+
 /** Wait before the next look at a chat whose bot is busy, or whose turn could not start now. */
 export const WA_DELIVERY_RETRY_MS = 5_000;
 
@@ -83,6 +86,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
   const tries = new Map<string, number>();
   /** Lines that are in a conversation although their turn did not start yet. */
   const written = new Map<string, Message>();
+  /** Chats that were left to the person after their last turn started. */
+  const left = new Set<string>();
   let stopped = false;
   let running = false;
   let asked = false;
@@ -115,7 +120,10 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     const key = `${numberId} ${chat}`;
     const finish = (waiting: boolean): void => {
       delivery.settle(numberId, chat, last.seq);
-      if (waiting) delivery.setWaiting(numberId, chat, true);
+      if (waiting) {
+        delivery.setWaiting(numberId, chat, true);
+        left.add(key);
+      }
       tries.delete(key);
     };
     const record = numberOf(numberId);
@@ -153,12 +161,17 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
 
     let line = written.get(threadId);
     if (line === undefined) {
-      const ids = new Set(due.map(({ seq }) => `wa:${seq}`));
+      const ids = new Set(due.map(({ seq }) => `${LINE_ID}${seq}`));
       const rows = deps.store.messagesFor(threadId);
-      const before = rows.findIndex((row) => row.sendId !== undefined && ids.has(row.sendId));
-      // The server stopped after the line was written. If the bot did not answer, the person has to look.
-      if (before >= 0) return finish(!rows.slice(before + 1).some((row) => row.role === "bot"));
-      line = deps.store.appendMessage(threadId, { role: "user", kind: "text", text: deps.words().newMessage, via: "api", sendId: `wa:${last.seq}` });
+      const before = rows.findLastIndex((row) => row.sendId !== undefined && ids.has(row.sendId));
+      if (before >= 0) {
+        // The server stopped after the line was written. If the bot did not answer, the person has to look. What came
+        // after that line was in no turn yet.
+        delivery.settle(numberId, chat, Number(rows[before]!.sendId!.slice(LINE_ID.length)));
+        delivery.setWaiting(numberId, chat, !rows.slice(before + 1).some((row) => row.role === "bot"));
+        return run();
+      }
+      line = deps.store.appendMessage(threadId, { role: "user", kind: "text", text: deps.words().newMessage, via: "api", sendId: `${LINE_ID}${last.seq}` });
       written.set(threadId, line);
     }
     const group = stored.kind !== "direct";
@@ -166,9 +179,12 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     const ended = (ok: boolean): void => {
       if (stopped) return;
       delivery.setOwner(numberId, chat, bot, now());
-      if (!ok) delivery.setWaiting(numberId, chat, true);
+      if (ok && !left.has(key)) delivery.setWaiting(numberId, chat, false);
       run();
     };
+    // Until the turn ends well the chat counts as waiting, so a turn that a stop cuts is not forgotten.
+    delivery.setWaiting(numberId, chat, true);
+    left.delete(key);
     try {
       await deps.startTurn(bot, prompt, {
         threadId,
@@ -181,6 +197,7 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     } catch (error) {
       if (stopped) return;
       const code = codeOf(error);
+      delivery.setWaiting(numberId, chat, state.waiting);
       if (LATER.has(code)) return later();
       const failed = (tries.get(key) ?? 0) + 1;
       if (!REFUSED.has(code) && failed < MAX_TRIES) {
@@ -194,7 +211,6 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     written.delete(threadId);
     if (stopped) return;
     finish(false);
-    delivery.setWaiting(numberId, chat, false);
     delivery.setOwner(numberId, chat, bot, now());
     if (by !== "owner") delivery.setLastPicked(numberId, holder, bot);
   }
