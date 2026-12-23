@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { usePanelLayout, usePanelPhone } from "@/lib/panel-layout";
+import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelPhone } from "@/lib/panel-sidebar";
 import type { LocaleKey } from "@/locales";
 import { useStoreDispatch } from "@/state/store-select";
 import { DockedCard } from "./DockedQuestion";

@@ -11,9 +11,3 @@ export function usePanelLayout(includeNarrow = false): boolean {
   const chat = useStoreSelector((state) => state.activeView === "chat");
   return mode === "panel" && (wide || includeNarrow) && chat;
 }
-
-/** True when Panel shows one pane at a time on a narrow window. */
-export function usePanelPhone(): boolean {
-  const wide = usePanelLayout();
-  return usePanelLayout(true) && !wide;
-}
