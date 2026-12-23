@@ -6,7 +6,7 @@ import { withStartGate } from "./engine-starts.ts";
 function engine() {
   const ran: string[] = [];
   const listeners = new Set<(event: RuntimeEvent) => void>();
-  const running = { count: 0, held: false, ended: 0 };
+  const running = { count: 0, held: false, stuck: false, ended: 0 };
   let voiceEvent: (event: EngineLiveVoiceEvent) => void = () => {};
   const instance = withStartGate({
     adapter: {
@@ -14,6 +14,7 @@ function engine() {
       onEvent: (listener: (event: RuntimeEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
       cacheKeepWarm: { ping: async () => { ran.push("ping"); return { ok: false, reason: "x" }; }, hold: () => true, compact: async () => { ran.push("compact"); return { ok: false, reason: "x" }; } },
     },
+    dispose: async () => { if (running.stuck) throw new Error("still open"); listeners.clear(); },
     generateText: async (prompt: string) => { ran.push(`text ${prompt}`); return prompt; },
     generateMemoryText: async (prompt: string) => { ran.push(`memory ${prompt}`); return prompt; },
     reviewPermission: async () => { ran.push("review"); return "ok"; },
@@ -54,6 +55,18 @@ describe("the check at an engine's start", () => {
     await completed("other");
     expect(running.count).toBe(1);
     await completed("t2");
+    expect(running.count).toBe(0);
+  });
+
+  it("ends the count of turns that a disposed engine never completes, but not when disposing fails", async () => {
+    const { instance, running, turn } = engine();
+    await turn("t1");
+    await turn("t2");
+    running.stuck = true;
+    await expect(instance.dispose()).rejects.toThrow("still open");
+    expect(running.count).toBe(2);
+    running.stuck = false;
+    await instance.dispose();
     expect(running.count).toBe(0);
   });
 

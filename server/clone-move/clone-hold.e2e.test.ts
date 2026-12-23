@@ -115,7 +115,7 @@ it("refuses every kind of start while the record holds this server, and works ag
   }
 }, hostTimeout(240_000));
 
-it("keeps a cut turn and a waiting message through the hold, and takes them up when it ends", async () => {
+it("keeps a cut turn, a waiting message and a queued to-do through the hold, and takes them up when it ends", async () => {
   const hang = { ...ENV, FAKE_CLAUDE_MODE: "hang" };
   fixture = await launchVerificationServer(hang);
   const { dataDir } = fixture.info;
@@ -123,14 +123,20 @@ it("keeps a cut turn and a waiting message through the hold, and takes them up w
   await made("POST", `/api/bots/${bot.id}/messages`, { text: "First job", threadId: bot.threadId });
   await expect.poll(engineRan, { timeout: hostTimeout(30_000) }).toBe(true);
   await made("POST", `/api/bots/${bot.id}/messages`, { text: "Second job", threadId: bot.threadId });
+  await made("POST", "/api/todos", { todos: [{ title: "Third job", botId: bot.id, start: { kind: "free" } }] });
   await waitForExit(fixture.child, { signal: "SIGKILL" });
 
   const texts = async () => JSON.stringify((await request("GET", `/api/threads/${bot.threadId}/messages?limit=200`)).body.messages);
   await record(dataDir, "frozen");
   rmSync(fixture.fixtureDumpPath, { force: true });
   await restart();
-  await new Promise((resolve) => setTimeout(resolve, 4_000));
+  const todos = async () => (await request("GET", "/api/todos")).body.todos as any[];
+  const before = await todos();
+  expect(before.map((todo) => todo.title)).toEqual(["Third job"]);
+  // The to-do runner starts ten seconds after the server.
+  await new Promise((resolve) => setTimeout(resolve, 12_000));
   expect(engineRan()).toBe(false);
+  expect(await todos()).toEqual(before);
   expect(await texts()).not.toContain("could not start");
   await waitForExit(child, { signal: "SIGTERM" });
 

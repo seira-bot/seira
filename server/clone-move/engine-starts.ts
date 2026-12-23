@@ -43,12 +43,20 @@ export function withStartGate(instance: ProviderInstance, enter: () => () => voi
   };
   const open = instance as {
     adapter: ProviderAdapter;
+    dispose: ProviderInstance["dispose"];
     generateText?: TextCall;
     generateMemoryText?: TextCall;
     reviewPermission?: ProviderInstance["reviewPermission"];
     startLiveVoice?: ProviderInstance["startLiveVoice"];
   };
   open.adapter = gated;
+  const dispose = instance.dispose.bind(instance);
+  // A driver may drop its listeners before a turn it cuts off reports its end. One that failed to dispose may still run.
+  open.dispose = async () => {
+    await dispose();
+    for (const ending of turns.values()) for (const end of ending) end();
+    turns.clear();
+  };
   for (const name of ["generateText", "generateMemoryText"] as const) {
     const call = instance[name]?.bind(instance);
     if (call) open[name] = (prompt, options) => during(() => call(prompt, options));
