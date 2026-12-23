@@ -64,8 +64,8 @@ export interface WhatsAppSupervisorOptions {
   helloTimeoutMs?: number;
   requestTimeoutMs?: number;
   /**
-   * Pairing waits for the person, so it has its own limit. It is longer than the longest link of `seira-wa`: up to 90
-   * seconds to the first code, 185 seconds for a phone code, 90 seconds to sign in and 28 seconds to undo a failure.
+   * Pairing waits for the person, so it has its own limit. `seira-wa` ends a link after 370 seconds and needs up to 40
+   * more to undo it.
    */
   linkTimeoutMs?: number;
   /** Time between the stop request and the forced kill. */

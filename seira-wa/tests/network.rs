@@ -95,7 +95,7 @@ impl Server {
     }
 }
 
-/// Echoes each message, and closes with a private text after `bye`. Only the right `Origin` gets in.
+/// Echoes each message, closes with a private text after `bye`, and sends too much after `more`. Only the right `Origin` gets in.
 async fn chat(stream: TlsStream<TcpStream>) {
     let (request, mut socket) = ServerBuilder::new().accept(stream).await.unwrap();
     if request.headers()["origin"] != "https://web.whatsapp.com" || request.uri() != "/ws/chat" {
@@ -105,14 +105,21 @@ async fn chat(stream: TlsStream<TcpStream>) {
         if message.is_close() {
             return;
         }
-        let end = message.as_payload().as_ref() == b"bye";
-        let answer = if end {
-            Message::close(Some(CloseCode::GOING_AWAY), "synthetic private text")
-        } else {
-            message
+        let answer = match message.as_payload().as_ref() {
+            b"bye" => Message::close(Some(CloseCode::GOING_AWAY), "synthetic private text"),
+            b"more" => Message::binary(vec![0; (20 << 20) + 1]),
+            _ => message,
         };
-        socket.send(answer).await.unwrap();
+        if socket.send(answer).await.is_err() {
+            return;
+        }
     }
+}
+
+/// Accepts the socket and then never reads.
+async fn mute(stream: TlsStream<TcpStream>) {
+    let _open = ServerBuilder::new().accept(stream).await.unwrap();
+    std::future::pending().await
 }
 
 async fn pages(mut stream: TlsStream<TcpStream>) {
@@ -130,6 +137,8 @@ async fn pages(mut stream: TlsStream<TcpStream>) {
         "/moved" => ("302 Found", "location: /target\r\n", String::new()),
         "/echo" => ("200 OK", "", request),
         "/broken" => ("503 Unavailable", "", "try later".to_owned()),
+        "/large" => ("200 OK", "", "a".repeat((10 << 20) + 1)),
+        "/large-error" => ("503 Unavailable", "", "a".repeat((10 << 20) + 1)),
         "/target" => ("200 OK", "", "target".to_owned()),
         _ => panic!("an unknown page"),
     };
@@ -137,7 +146,7 @@ async fn pages(mut stream: TlsStream<TcpStream>) {
     let answer = format!(
         "HTTP/1.1 {status}\r\n{header}content-length: {length}\r\nconnection: close\r\n\r\n{body}"
     );
-    stream.write_all(answer.as_bytes()).await.unwrap();
+    let _ = stream.write_all(answer.as_bytes()).await;
     let _ = stream.shutdown().await;
 }
 
@@ -248,6 +257,47 @@ async fn a_disconnect_ends_the_socket() {
     drop(transport);
     let end = async { while events.recv().await.is_ok() {} };
     timeout(Duration::from_secs(5), end).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_message_that_is_too_large_ends_the_socket() {
+    let server = Server::start("localhost", chat).await;
+    let socket = server.socket(&server.trust());
+    let (transport, events) = socket.create_transport().await.unwrap();
+    assert!(matches!(events.recv().await, Ok(TransportEvent::Connected)));
+    transport.send(Bytes::from_static(b"more")).await.unwrap();
+    let end = events.recv().await;
+    let Ok(TransportEvent::Disconnected(DisconnectReason::ReadError(text))) = end else {
+        panic!("the message was read");
+    };
+    assert_eq!(text, "cannot read");
+}
+
+#[tokio::test]
+async fn a_disconnect_ends_a_send_that_nobody_reads() {
+    let server = Server::start("localhost", mute).await;
+    let socket = server.socket(&server.trust());
+    let (transport, _events) = socket.create_transport().await.unwrap();
+    let sender = Arc::clone(&transport);
+    let send = tokio::spawn(async move { sender.send(Bytes::from(vec![0; 40 << 20])).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!send.is_finished());
+    transport.disconnect().await;
+    let sent = timeout(Duration::from_secs(1), send).await.unwrap();
+    assert!(sent.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn an_answer_that_is_too_large_is_refused() {
+    let server = Server::start("localhost", pages).await;
+    let http = Https::new(&server.trust());
+    let large = http.execute(HttpRequest::get(server.url("/large"))).await;
+    assert!(large.is_err());
+    let error = http
+        .execute(HttpRequest::get(server.url("/large-error")))
+        .await;
+    let error = error.unwrap();
+    assert_eq!((error.status_code, error.body.len()), (503, 0));
 }
 
 #[tokio::test]

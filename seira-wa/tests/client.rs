@@ -149,6 +149,17 @@ async fn each_qr_code_reaches_the_caller_when_it_is_issued() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn new_codes_cannot_extend_a_link_beyond_the_limit_of_the_server() {
+    let refs: Vec<String> = (0..30).map(|part| format!("ref-{part}")).collect();
+    let rig = Rig::start(&refs.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let start = Instant::now();
+    let result = rig.backend.link_qr(never(), NUMBER, |_| {}).await;
+    assert_eq!(result, Err(BackendError::Failed));
+    let seconds = start.elapsed().as_secs();
+    assert!((370..420).contains(&seconds), "{seconds}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_phone_gets_a_pairing_code_and_no_qr_code() {
     let rig = Rig::start(&["ref-a"]).await;
     let mut codes = Vec::new();

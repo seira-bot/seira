@@ -19,7 +19,7 @@ use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_websockets::{
-    ClientBuilder, CloseCode, Connector, MaybeTlsStream, Message, WebSocketStream,
+    ClientBuilder, CloseCode, Connector, Limits, MaybeTlsStream, Message, WebSocketStream,
 };
 use ureq::http::{HeaderValue, Uri, header::ORIGIN};
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
@@ -41,6 +41,9 @@ const HTTP_CONNECT: Duration = Duration::from_secs(10);
 const HTTP_TOTAL: Duration = Duration::from_secs(20);
 /// The largest answer. The client gets only small texts until it loads media.
 const MAX_ANSWER_BYTES: u64 = 10 << 20;
+/// The largest message from WhatsApp. One frame of the protocol has less than 16 MiB, and a message can
+/// hold a few of them.
+const MAX_MESSAGE_BYTES: usize = 20 << 20;
 /// How long a close may wait for a peer that does not read.
 const CLOSE: Duration = Duration::from_secs(2);
 /// How many received messages may wait for the client.
@@ -151,6 +154,7 @@ impl WebSocket {
     async fn connect(&self) -> Result<Stream, NetworkError> {
         let (stream, _) = ClientBuilder::from_uri(self.url.clone())
             .connector(&self.tls)
+            .limits(Limits::default().max_payload_len(Some(MAX_MESSAGE_BYTES)))
             .add_header(ORIGIN, HeaderValue::from_static(WHATSAPP_WEB_ORIGIN))
             .map_err(|_| NetworkError::Connect)?
             .connect()
@@ -189,10 +193,12 @@ struct Open {
 #[async_trait]
 impl Transport for Open {
     async fn send(&self, data: Bytes) -> Result<(), TransportError> {
-        let mut output = self.output.lock().await;
-        let output = output.as_mut().ok_or(NetworkError::Closed)?;
-        let sent = output.send(Message::binary(data)).await;
-        Ok(sent.map_err(|_| NetworkError::Closed)?)
+        // A peer that does not read blocks this, so a disconnect ends it.
+        let sent = self.stop.token().run_until_cancelled(async {
+            let mut output = self.output.lock().await;
+            output.as_mut()?.send(Message::binary(data)).await.ok()
+        });
+        Ok(sent.await.flatten().ok_or(NetworkError::Closed)?)
     }
 
     async fn disconnect(&self) {
