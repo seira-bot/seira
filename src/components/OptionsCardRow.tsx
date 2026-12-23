@@ -46,7 +46,7 @@ export function optionsCardRow({ message: m, transcript, botId, botName, botColo
   return (
     <MessageBoundary fallbackText={m.card?.subtitle || m.card?.title || ""}>
       {waiting && <AskingLine botId={botId} threadId={threadId} />}
-      {waiting && isQuestionCard(m.card) ? <PanelNeedsYou kind="question" active>{card}</PanelNeedsYou> : card}
+      {waiting && isQuestionCard(m.card) ? <PanelNeedsYou kind="question" active dock={!typedPast(m, transcript)}>{card}</PanelNeedsYou> : card}
     </MessageBoundary>
   );
 }

@@ -4,6 +4,7 @@
 @import "@fontsource-variable/geist-mono";
 @import "./advanced-body.css";
 @import "./power.css";
+@import "./panel-phone.css";
 
 /* Phones and tablets have no hover, and Tailwind only applies `hover:` and
    `group-hover:` under `@media (hover: hover)`. A control revealed on hover

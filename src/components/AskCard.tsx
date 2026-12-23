@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, Check, Clock3, LoaderCircle, Square, X } from "lucide-react";
 import { botButton, type BotButton } from "@/lib/bot-button";
 import { cn } from "@/lib/cn";
@@ -8,6 +8,7 @@ import { imeComposing } from "@/lib/send-key";
 import type { Bot } from "@/state/store";
 import { BotAvatar } from "./Avatar";
 import { ELEVATED_CARD, ELEVATED_FLOAT } from "./elevated";
+import { DockedCard, DockedQuestion } from "./panel/DockedQuestion";
 
 /** The bot a card asks for: its face and name lead the card. */
 export type Asker = Pick<Bot, "name" | "color"> & Partial<Pick<Bot, "avatarUrl" | "avatarCrop" | "avatarZoom" | "avatarFocusX" | "avatarFocusY" | "mascotBody" | "mascotFaceColor" | "mascotAccessories">>;
@@ -68,7 +69,7 @@ export function AskCard({
       className={cn("w-full max-w-[560px] rounded-[18px] px-4 pb-3.5 pt-3 text-start", stays ? `sticky top-[60px] bottom-[72px] z-10 ${ELEVATED_FLOAT}` : ELEVATED_CARD)}
     >
       {header && <div className="mb-1.5 pe-6">{header}</div>}
-      <div className="flex min-w-0 items-start gap-2">
+      <DockedQuestion><div className="flex min-w-0 items-start gap-2">
         {icon && <span aria-hidden="true" className="mt-[3px] flex shrink-0 text-ink-secondary">{icon}</span>}
         <div className="min-w-0 flex-1 break-words text-[15px] font-medium leading-[22px] text-ink">
           <bdi dir="auto">{title}</bdi>
@@ -88,7 +89,7 @@ export function AskCard({
             <X size={15} />
           </button>
         )}
-      </div>
+      </div></DockedQuestion>
       {explanation && <div className="mt-1 text-[14px] leading-5 text-ink-secondary">{explanation}</div>}
       {children && <div className="mt-3">{children}</div>}
       {footer && <div className="mt-3 flex flex-wrap items-center justify-end gap-2">{footer}</div>}
@@ -99,7 +100,9 @@ export function AskCard({
 /** A command, a link or a quoted message beside the question: a quiet block that folds after three lines. */
 export function AskDetail({ text, mono = false, label }: { text: string; mono?: boolean; label?: string }) {
   const [open, setOpen] = useState(false);
+  const docked = useContext(DockedCard);
   const long = text.length > 180 || text.split("\n").length > 3;
+  if (docked) return <div dir="auto" aria-label={label} className={cn("text-ink [overflow-wrap:anywhere] whitespace-pre-wrap", mono ? "font-mono text-[13px]" : "text-[14px]")}>{text}</div>;
   return (
     <div className="mt-2">
       <div

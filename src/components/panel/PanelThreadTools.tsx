@@ -20,7 +20,7 @@ const TOOL = "flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg p
 export function PanelThreadTools({ sort, onSort, selecting, onSelect }: { sort: PanelSort; onSort: (sort: PanelSort) => void; selecting: boolean; onSelect: () => void }) {
   return (
     <div className="flex items-center gap-1">
-      <SidebarPopoverMenu ariaLabel={t("panel.sort")} placement="below" triggerClassName="flex shrink-0" triggerTitle={t("panel.sort")}
+      <SidebarPopoverMenu ariaLabel={t("panel.sort")} placement="below" triggerClassName="flex shrink-0 items-center" triggerTitle={t("panel.sort")}
         triggerLabel={t("panel.sort.current", { sort: t(SORT_LABEL[sort]) })}
         items={PANEL_SORTS.map((value) => ({ key: value, value, label: t(SORT_LABEL[value]), checked: value === sort, onSelect: () => onSort(value) }))}
         renderTrigger={() => <span data-panel-sort={sort} className={TOOL}><ArrowDownUp size={14} aria-hidden="true" />{t(SORT_LABEL[sort])}</span>} />

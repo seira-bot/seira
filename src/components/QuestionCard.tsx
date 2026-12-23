@@ -1,6 +1,6 @@
 // A bot's question to the person, whatever asked it: a pick from its choices, its own words, or both. The same card
 // answers in the chat, in the inbox's copy of it and in the inbox panel.
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Check } from "lucide-react";
 import { useStore, type Message } from "@/state/store";
 import { cn } from "@/lib/cn";
@@ -27,6 +27,7 @@ import {
   type Asker,
 } from "./AskCard";
 import { ExpandableText } from "./ExpandableText";
+import { DockedCard } from "./panel/DockedQuestion";
 import { useInboxOrigin } from "./InboxLine";
 import { accessRequestWords, cardAnswerFor } from "./bot-access/access-card";
 
@@ -103,6 +104,7 @@ export function QuestionCard({
   const [active, setActive] = useState(0);
   const [sent, setSent] = useState<{ answer: string; label?: string } | null>(null);
   const [failed, setFailed] = useState(false);
+  const docked = useContext(DockedCard);
 
   if (!card?.requestId || !questions.length) return null;
   if (decidedByBot(card)) return <DecidedQuestion threadId={threadId} asker={asker} card={card} questions={questions} />;
@@ -118,7 +120,7 @@ export function QuestionCard({
   const multi = Boolean(current.multiSelect);
   const freeText = current.custom !== false;
   const single = questions.length === 1;
-  const title = single && current.question.length <= TITLE_MAX ? current.question : single && current.header ? current.header : null;
+  const title = docked ? current.question : single && current.question.length <= TITLE_MAX ? current.question : single && current.header ? current.header : null;
   const update = (index: number, next: Partial<Draft>) =>
     setDrafts((previous) => ({ ...previous, [index]: { ...(previous[index] ?? EMPTY), ...next } }));
 

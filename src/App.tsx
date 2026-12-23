@@ -29,7 +29,7 @@ import { usePanelActivityOpen, usePanelActivityRouting } from "@/lib/panel-activ
 import { shownThreadId } from "@/lib/panel-threads";
 import { BotDock, useBotDockBots } from "@/components/BotDock";
 import { useBotDock } from "@/lib/sidebar-preferences";
-import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelLayout } from "@/lib/panel-layout"; import { useAboveKeyboard } from "@/hooks/use-visible-viewport";
 import { usePanelSidebar } from "@/lib/panel-sidebar";
 import { usePanelThreadListHidden } from "@/lib/panel-thread-list";
 import { panelFoldsPlaces, PANEL_THREADS_WIDTH, usePanelPaneTier, usePanelStep, useWindowWidth } from "@/lib/panel-pane";
@@ -244,6 +244,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   // Below the inline-sidebar width Panel shows the owner list, the thread list and the chat one at a time.
   const narrowPanel = narrowLayout && !sidebarInline && !firstRun && !teamWelcomeOn && !chiefStep && !(!remoteClient && localVmWorkspaceBotId);
   const narrowOwner = narrowPanel ? group ?? bot : undefined;
+  const aboveKeyboard = useAboveKeyboard(narrowPanel);
   const threadHistory = useThreadLocation(state, dispatch, showThreads, Boolean(narrowOwner), sideLists);
   const { threadOwner } = threadHistory;
   const pane = narrowOwner ? threadHistory.pane : null;
@@ -391,7 +392,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <AppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
   </>;
   return (
-    <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
+    <div data-look="app" data-panel-phone={narrowPanel ? "" : undefined} style={aboveKeyboard} className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
       <WindowFrameBar notifications={notificationTray} />
       <BotLimitPopup />
       <PowerHost />
@@ -406,7 +407,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         aria-label={t(pane ? "panel.show" : "app.openBotList")}
         aria-expanded={pane ? undefined : drawerOpen}
         onClick={pane ? threadHistory.back : openDrawer}
-        className="absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden"
+        className={cn("absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden", pane && "max-md:left-2 max-md:top-2")}
       >
         <Menu size={18} className="max-md:hidden" />
         <ChevronLeft size={20} aria-hidden="true" className="hidden max-md:block" />

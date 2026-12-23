@@ -80,7 +80,7 @@ export function PanelSheet({ owner, label, onClose, children }: { owner: Bot | G
         className="flex min-h-0 flex-col rounded-t-2xl border border-b-0 border-hairline/40 bg-panel pb-[env(safe-area-inset-bottom,0px)] shadow-2xl outline-none transition-[height] duration-200 motion-reduce:transition-none">
         <button type="button" data-panel-sheet-handle="" aria-label={handleLabel} title={handleLabel}
           onClick={() => setFull(!full)} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = null; }}
-          className="flex h-6 w-full shrink-0 cursor-grab touch-none items-center justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
+          className="relative flex h-6 w-full before:absolute before:inset-x-0 before:-top-5 before:h-11 shrink-0 cursor-grab touch-none items-center justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
           <span aria-hidden="true" className="h-1 w-10 rounded-full bg-ink/20" />
         </button>
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">

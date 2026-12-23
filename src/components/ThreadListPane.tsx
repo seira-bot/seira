@@ -306,7 +306,7 @@ export function ThreadListPane({ owner, onBack, onOpen }: { owner: Bot | Group; 
       </div>
       <div className="flex shrink-0 flex-col gap-2 px-3 pb-2">
         <input ref={searchBox} type="search" value={search} aria-keyshortcuts={singleKeys ? "/" : undefined} onChange={(event) => setSearch(event.target.value)} aria-label={t("panel.search")} placeholder={t("panel.search")} data-panel-search=""
-          className="h-8 w-full rounded-lg bg-raised px-2.5 text-[0.8125rem] text-ink placeholder:text-ink-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" />
+          className="h-8 max-md:h-11 w-full rounded-lg bg-raised px-2.5 text-[0.8125rem] text-ink placeholder:text-ink-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" />
         <PanelThreadTools sort={sort} onSort={setSort} selecting={bulk.active} onSelect={bulk.start} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">

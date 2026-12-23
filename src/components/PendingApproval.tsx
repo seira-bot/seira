@@ -1,5 +1,6 @@
 import { memo, useState, type ReactNode } from "react";
 import { ChevronDown, Send, ShieldCheck, TriangleAlert } from "lucide-react";
+import { DockedQuestion } from "./panel/DockedQuestion";
 import { useStore, type Bot, type Message } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t, tFromServer } from "@/lib/i18n";
@@ -221,8 +222,10 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
           </button>
         )}
       </div>
-      {summary && <p dir="auto" className="mt-1.5 break-words text-[15px] font-medium leading-[22px] text-ink">{summary}</p>}
-      {inline && <AskDetail text={inline} mono label={t("approval.aria.reviewDetails")} />}
+      {(summary || inline) && <DockedQuestion>
+        {summary && <p dir="auto" className="mt-1.5 break-words text-[15px] font-medium leading-[22px] text-ink">{summary}</p>}
+        {inline && <AskDetail text={inline} mono label={t("approval.aria.reviewDetails")} />}
+      </DockedQuestion>}
       {privateReviewCard(pending.message.card) && <SettingReview threadId={threadId} requestId={pending.requestId} />}
       {note && <p dir="auto" data-computer-ask-reason className="mt-1 break-words text-[13px] leading-[18px] text-ink-secondary">{note}</p>}
       {heldNote && (outbound ? (
