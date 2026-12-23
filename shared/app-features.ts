@@ -110,6 +110,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Clear chat history",
     place: "Settings → Data → Space used by bots, or Usage in a bot's advanced settings",
     does: "Removes conversations for good, of one bot or all, any age or not used in 7, 30 or 90 days, with messages, work folders and attachments. Running ones and the bot's memory, routines and settings stay. Shows the space first.",
+    releaseNotes: ["clearHistory"],
   },
   {
     id: "create-server-at-hetzner",
@@ -277,7 +278,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked servers and Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
     does: "Admins link Seira servers with a one-time invite, pick the bots each link reaches, set its approval limit, or remove it. Same for A2A agents. Bots hand off work up to the link's approval limit. Settings → Data → Activity lists each one.",
     tools: ["coordinate_bots"],
-    releaseNotes: ["linkedAgentEdit", "linkedAgents", "linkedServersList", "linkedServerWork"],
+    releaseNotes: ["linkedServersManage", "linkedAgentEdit", "linkedAgents", "linkedServersList", "linkedServerWork"],
   },
   {
     id: "a2a-agents",
@@ -306,7 +307,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Thread in a group chat",
     place: "A group chat: the replies count under a message opens its thread at the right of the chat",
     does: "The message on top, its replies below and a reply box at the bottom; Enter sends and Shift+Enter adds a line. It is for reading and replying only. The close button or Esc closes it.",
-    releaseNotes: ["roomThreadPanel"],
+    releaseNotes: ["roomThreadSteps", "roomThreadPanel"],
   },
   {
     id: "room-message-replies",
@@ -416,7 +417,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
+    releaseNotes: ["antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
@@ -451,7 +452,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Use a saved Codex reset",
     place: "the usage card of a bot on Codex; the stopped message in the chat; Settings → AI → When a limit is reached",
     does: "At a Codex limit, the owner uses a reset saved for the account and the stopped chat carries on. Bots do it by themselves only if the owner allows it in Settings, off by default; a bot can't turn that on. Claude resets stay on claude.ai.",
-    releaseNotes: ["codexSavedResets"],
+    releaseNotes: ["codexLateRefusal", "codexSavedResets"],
   },
   {
     id: "models",
@@ -530,7 +531,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Computer tab of a bot's panel; in Panel mode, Screen at the right of the chat header",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
+    releaseNotes: ["browserSteadyView", "chromeCopyEnds", "computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
   },
   {
     id: "pages-apps",

@@ -11,6 +11,15 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.234", items: [
+    { id: "antigravityBackground", icon: Plug, kind: "fixed" },
+    { id: "roomThreadSteps", icon: MessagesSquare, kind: "fixed" },
+    { id: "clearHistory", icon: Trash2, kind: "new" },
+    { id: "linkedServersManage", icon: Server, kind: "new" },
+    { id: "codexLateRefusal", icon: Timer, kind: "fixed" },
+    { id: "browserSteadyView", icon: Globe, kind: "fixed" },
+    { id: "chromeCopyEnds", icon: KeyRound, kind: "improved" },
+  ] },
   { version: "0.1.233", items: [
     { id: "appUploads", icon: Send, kind: "fixed" },
     { id: "selfHostedBrowser", icon: Globe, kind: "fixed" },
