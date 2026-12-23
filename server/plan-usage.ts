@@ -291,10 +291,10 @@ export async function fetchPlanUsage(accounts: PlanAccount[], deps: PlanUsageDep
   return { fetchedAt: new Date(now).toISOString(), providers };
 }
 
-let cachedReport: { at: number; key: string; accounts: Set<string>; report: PlanUsageReport } | null = null;
+let cachedReport: { at: number; key: string; accounts: Set<string>; report: PlanUsageReport } | null = null, cacheClears = 0; // a read that began before a clear is not kept
 
 export function clearPlanUsageCache(): void {
-  cachedReport = null;
+  cachedReport = null; cacheClears += 1;
 }
 
 export async function loadPlanUsage(input: {
@@ -307,7 +307,7 @@ export async function loadPlanUsage(input: {
   timeoutMs?: number;
 }): Promise<PlanUsageReport> {
   const now = input.now ?? Date.now();
-  const key = planUsageCacheKey(input.accounts);
+  const key = planUsageCacheKey(input.accounts), clears = cacheClears;
   if (!input.refresh && cachedReport && now - cachedReport.at < PLAN_USAGE_CACHE_MS) { // a read of more accounts serves a caller that asks for some of them (the limit clock)
     if (cachedReport.key === key) return cachedReport.report;
     if (input.accounts.every((account) => cachedReport!.accounts.has(planUsageCacheKey([account])))) return { ...cachedReport.report, providers: cachedReport.report.providers.filter((row) => input.accounts.some((account) => account.id === row.id)) };
@@ -318,7 +318,7 @@ export async function loadPlanUsage(input: {
     now: () => now,
     timeoutMs: input.timeoutMs,
   });
-  cachedReport = { at: now, key, accounts: new Set(input.accounts.map((account) => planUsageCacheKey([account]))), report };
+  if (clears === cacheClears) cachedReport = { at: now, key, accounts: new Set(input.accounts.map((account) => planUsageCacheKey([account]))), report };
   return report;
 }
 

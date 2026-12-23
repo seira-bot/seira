@@ -46,8 +46,8 @@ it("adds an account's saved resets only when they are known", () => {
 
 it("forgets an account's usage when its login changes, also from a read already on its way", async () => {
   const account = { id: "claude", name: "Claude", driver: "claude" as const, environment: {} };
-  const answers: Array<(usage: PlanUsageReport) => void> = [];
-  const clock = new LimitResetClock({ accounts: () => [account], now: () => NOW, loadUsage: () => new Promise((resolve) => { answers.push(resolve); }) });
+  const answers: Array<(usage: PlanUsageReport) => void> = [], told: Array<number | null | undefined> = [];
+  const clock: LimitResetClock = new LimitResetClock({ accounts: () => [account], now: () => NOW, loadUsage: () => new Promise((resolve) => { answers.push(resolve); }), onChange: () => { told.push(clock.limit("claude")?.usedPercent); } });
   const usage = (percent: number) => report(claude([percent, NOW + 2 * HOUR], [5, NOW + 50 * HOUR]));
   clock.noteUsage(usage(100));
   clock.loginChanged("claude");
@@ -58,6 +58,7 @@ it("forgets an account's usage when its login changes, also from a read already 
   answers[0]!(usage(100));
   await old;
   expect(clock.report().engines).toEqual([]);
+  expect(told.slice(1), "no listener hears the old login's numbers").toEqual(told.slice(1).map(() => undefined));
 
   const next = clock.ensureFresh();
   answers[1]!(usage(7));

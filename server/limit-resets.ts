@@ -384,7 +384,7 @@ export class LimitResetClock {
         this.options.history?.record(report);
         // No account answered (offline, a laptop just woke): a quiet home tries again in minutes, not in an hour.
         this.failures = report.providers.length && report.providers.every((row) => !row.ok) ? this.failures + 1 : 0;
-        this.noteUsage(report);
+        this.noteUsage(this.changedLogins.size ? { ...report, providers: report.providers.filter((row) => !this.changedLogins.has(row.id)) } : report);
       } catch {
         this.checkedAt = this.now();
         this.failures += 1;
