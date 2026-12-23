@@ -46,7 +46,8 @@ paths in the bot's working folder: the image (PNG, JPEG or WebP, up to 10 MB)
 and, optionally, a markup: a transparent PNG of the same size with marks drawn
 over the image (circles, arrows, scribbles) that point at where to change. It
 calls `/v1/images/edits` and needs a GPT-Image-2.6 model (Sunburst or Flare) on
-OpenAI as the base or the backup. A markup that is not a transparent PNG, or not
+OpenAI as the base or the backup, or a Custom provider with **Edit images** on
+(see "Custom gateway compatibility"). A markup that is not a transparent PNG, or not
 the image's size, is refused before any request. It counts toward the images per
 reply and the daily cap like `generate_image`.
 
@@ -140,6 +141,16 @@ The gateway must accept a synchronous OpenAI-style Images API request with
 response must contain `data[0].b64_json` with raw base64-encoded PNG, JPEG, or
 WebP bytes. Chat API compatibility alone is insufficient; URL-only responses,
 redirects, and asynchronous job responses are not supported.
+
+**Edit images** (under the base URL, off by default) also lets bots change an
+image through the gateway. With it off, only prompts go to the gateway. With it
+on, `edit_image` sends the image itself, and the markup if there is one, to
+`<base URL>/images/edits` as `multipart/form-data` with `model`, `prompt`,
+`n: 1`, `response_format: "b64_json"`, `image` and `markup`. This also holds
+when Custom is the backup. The setting belongs to the address it was turned on
+for: with another base URL no image is sent until an admin turns it on again.
+Bots cannot turn it on. The gateway must support edits; if it does not, the bot
+is told the HTTP status. The detail level and animated GIFs stay with OpenAI.
 
 ## Limits
 

@@ -105,6 +105,20 @@ describe("Image generation settings", () => {
     ]);
   });
 
+  it("lets bots edit images through the Custom address on screen, and offers it only once an address is saved", async () => {
+    const custom = { configured: true, ready: true, primary: { provider: "custom" as const, model: "local/image", configured: true }, fallback: null };
+    const edits = () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit images"]');
+    await mount({ ...custom, customUrl: "", customEdits: false });
+    expect(edits()).toBeNull();
+    for (const [customEdits, customEditsUrl] of [[false, "http://127.0.0.1:4000/v1"], [true, ""]] as const) {
+      await act(async () => root!.unmount());
+      await mount({ ...custom, customUrl: "http://127.0.0.1:4000/v1", customEdits });
+      expect(edits()!.getAttribute("aria-checked")).toBe(String(customEdits));
+      await act(async () => edits()!.click());
+      expect(sentPatches().at(-1)).toEqual(["/api/config", { imageGen: { customEditsUrl } }]);
+    }
+  });
+
   it("drops the backup when the base becomes the backup's provider, so no hidden backup is kept", async () => {
     await mount({ configured: true, ready: true, primary: { provider: "openai", model: "gpt-image-2", configured: true }, fallback: { provider: "xai", model: "grok-imagine-image-2.0", configured: true } });
     await choose("Base provider", "xai");

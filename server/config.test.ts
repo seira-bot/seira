@@ -242,6 +242,7 @@ describe("configuration boundaries", () => {
       expect(() => parseConfigPatch({ imageGen: { provider: "custom", customModel: pasted } })).toThrow("API key");
     }
     expect(parseConfigPatch({ imageGen: { primary: { provider: "openrouter", model: "openai/gpt-image-2" } } }).imageGen).toEqual({ primary: { provider: "openrouter", model: "openai/gpt-image-2" } });
+    expect(parseConfigPatch({ imageGen: { customEditsUrl: "http://127.0.0.1:4000/v1/" } }).imageGen).toEqual({ customEditsUrl: "http://127.0.0.1:4000/v1" });
     expect(() => parseConfigPatch({ imageGen: { customUrl: "https://user:secret@router.example/v1" } })).toThrow("customUrl");
     const childEnv = { SEIRA_CUSTOM_IMAGE_KEY: "must-not-reach-bot" };
     stripWorkspaceCredentialEnv(childEnv);

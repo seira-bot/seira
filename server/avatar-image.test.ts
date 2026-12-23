@@ -123,7 +123,7 @@ describe("avatar image generation", () => {
 
   it("reports the legacy OpenAI default and only the selected provider's readiness", () => {
     expect(avatarImageStatus({})).toEqual({
-      provider: "openai", configured: false, model: "gpt-image-2", customUrl: "", customModel: "",
+      provider: "openai", configured: false, model: "gpt-image-2", customUrl: "", customEdits: false, customModel: "",
       primary: { provider: "openai", model: "gpt-image-2", configured: false }, fallback: null, ready: false, maxPerTurn: 4,
       openaiConfigured: false, openaiShared: false, codexSignedIn: false, codexPlan: null,
       xaiConfigured: false, customKeyConfigured: false, geminiConfigured: false, openrouterConfigured: false, elevenlabsConfigured: false,

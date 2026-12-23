@@ -16,7 +16,7 @@ export const IMAGE_TOOL_DEFINITIONS = [
   {
     name: "edit_image",
     description:
-      "Change an existing image from a text instruction, optionally guided by a markup PNG: marks (circles, arrows, scribbles) drawn on a transparent background at the image's exact size, which point at where to change. Both files are paths in your working folder. The result is attached to your reply when the turn ends. Needs a GPT-Image-2.6 model on OpenAI.",
+      "Change an existing image from a text instruction, optionally guided by a markup PNG: marks (circles, arrows, scribbles) drawn on a transparent background at the image's exact size, which point at where to change. Both files are paths in your working folder. The result is attached to your reply when the turn ends. Needs a GPT-Image-2.6 model on OpenAI, or a Custom provider with Edit images on.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

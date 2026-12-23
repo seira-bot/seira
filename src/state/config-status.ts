@@ -175,6 +175,8 @@ export interface ConfigStatus {
     maxPerTurn?: number;
     complexity?: ImageComplexity;
     customUrl?: string;
+    /** Bots may send images to `customUrl` to change them. */
+    customEdits?: boolean;
     customModel?: string;
     openaiConfigured?: boolean;
     /** OpenAI images use the main OpenAI key: no image key of their own is saved. */

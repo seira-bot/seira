@@ -87,6 +87,8 @@ export interface ImageGenerationConfig {
   geminiKey?: string;
   customApiKey?: string;
   customUrl?: string;
+  /** The Custom address an admin let bots send images to for editing. It counts only while it is `customUrl`. */
+  customEditsUrl?: string;
   provider?: AvatarImageProvider;
   customModel?: string;
 }

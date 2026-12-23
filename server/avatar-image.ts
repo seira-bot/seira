@@ -3,7 +3,7 @@ import { z } from "zod";
 import { IMAGE_MAX_PER_TURN_DEFAULT } from "../shared/image-generation.ts";
 import { codexImageLogin } from "./codex-image-login.ts";
 import {
-  customImageUrl, generateImage, IMAGE_GENERATION_TIMEOUT_MS, imageGenerationReady, imageProviderKey, imageSlotConfigured, imageSlots,
+  customEditsOn, customImageUrl, generateImage, IMAGE_GENERATION_TIMEOUT_MS, imageGenerationReady, imageProviderKey, imageSlotConfigured, imageSlots,
   type GeneratedImage, type ImageCredentials, type ImageSlot,
 } from "./image-generation.ts";
 import type { BotRecord } from "./store.ts";
@@ -35,6 +35,7 @@ export function avatarImageStatus(cfg: ImageCredentials) {
     maxPerTurn: cfg.imageGen?.maxPerTurn ?? IMAGE_MAX_PER_TURN_DEFAULT,
     complexity: cfg.imageGen?.complexity,
     customUrl: customImageUrl(cfg),
+    customEdits: customEditsOn(cfg),
     customModel: [primary, fallback].find((slot) => slot?.provider === "custom")?.model ?? "",
     openaiConfigured: ownOpenaiKey,
     /** OpenAI images use the main OpenAI key, because no image key of their own is saved. */

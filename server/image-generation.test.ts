@@ -115,6 +115,48 @@ describe("image edits", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  describe("through a Custom provider", () => {
+    const URL_CUSTOM = "http://127.0.0.1:4711/v1";
+    const custom = (extra: object = {}) => ({ openai: { key: "openai-secret" }, imageGen: { customUrl: URL_CUSTOM, customEditsUrl: URL_CUSTOM, customApiKey: "custom-secret", complexity: "low" as const, primary: { provider: "custom" as const, model: "cx/gpt-image-2.6-sunburst" }, ...extra } });
+    const image = png(8, 8, 2);
+
+    it("posts the image to the address the admin allowed, with that provider's key and no GPT-Image-2.6 extras", async () => {
+      const fetchMock = vi.fn(async () => imageResponse());
+      await expect(generateImage(custom(), { prompt: "make it blue", edit: { image, markup: png(8, 8, 6) } }, { fetchImpl: fetchMock })).resolves.toMatchObject({ provider: "custom" });
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      const form = init.body as FormData;
+      expect(url).toBe(`${URL_CUSTOM}/images/edits`);
+      expect(init).toMatchObject({ redirect: "error", headers: { authorization: "Bearer custom-secret" } });
+      expect(Object.fromEntries([...form].filter(([, value]) => typeof value === "string"))).toEqual({ model: "cx/gpt-image-2.6-sunburst", prompt: "make it blue", response_format: "b64_json", n: "1" });
+      expect(Buffer.from(await (form.get("image") as Blob).arrayBuffer())).toEqual(image.bytes);
+      expect(form.has("markup")).toBe(true);
+    });
+
+    it.each([
+      ["was never turned on", { customEditsUrl: undefined }],
+      ["was turned off", { customEditsUrl: "" }],
+      ["was turned on for another address", { customUrl: "http://127.0.0.1:4712/v1" }],
+      ["has no address", { customUrl: "", customEditsUrl: "" }],
+    ])("sends nothing when editing %s", async (_name, extra) => {
+      const fetchMock = vi.fn(async () => imageResponse());
+      await expect(generateImage(custom(extra), { prompt: "x", edit: { image } }, { fetchImpl: fetchMock })).rejects.toThrow(/Edit images|custom image API URL/);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("is never the backup of an edit while it is off", async () => {
+      const fetchMock = vi.fn(async () => new Response("{}", { status: 429 }));
+      const cfg = custom({ customEditsUrl: "", primary: { provider: "openai" as const, model: "gpt-image-2.6-flare" }, fallback: { provider: "custom" as const, model: "local/image" } });
+      await expect(generateImage(cfg, { prompt: "x", edit: { image } }, { fetchImpl: fetchMock })).rejects.toThrow("Edit images");
+      expect(fetchMock.mock.calls.map((call) => (call as unknown[])[0])).toEqual(["https://api.openai.com/v1/images/edits"]);
+    });
+
+    it("sends the image once when the address refuses it: an edit has no size to try again without", async () => {
+      const fetchMock = vi.fn(async () => new Response("{}", { status: 404 }));
+      await expect(generateImage(custom(), { prompt: "x", edit: { image } }, { fetchImpl: fetchMock })).rejects.toThrow("HTTP 404");
+      expect(fetchMock).toHaveBeenCalledOnce();
+    });
+  });
+
   it("explains a markup that cannot be used", () => {
     const image = png(64, 64, 2);
     expect(markupProblem(image, png(64, 64, 6))).toBeNull();

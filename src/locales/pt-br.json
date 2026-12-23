@@ -12115,6 +12115,8 @@
   "imageGen.key.manage": "Abrir IA › Outros serviços",
   "imageGen.custom.url": "URL base",
   "imageGen.custom.help": "Qualquer API de imagens compatível com a OpenAI. localhost é o computador onde o app {app} roda.",
+  "imageGen.custom.edits.label": "Editar imagens",
+  "imageGen.custom.edits.help": "Permite que os bots enviem imagens das suas conversas e arquivos para este endereço para alterá-las. Um endereço novo desativa a opção.",
   "botIdentity.ai.openImageSettings": "Abrir as configurações de imagem",
   "imageGen.key.xai": "Chave de API do Grok (xAI)",
   "imageGen.key.openrouter": "Chave de API do OpenRouter",

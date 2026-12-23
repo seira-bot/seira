@@ -12230,6 +12230,8 @@
   "imageGen.key.manage": "Open AI › Other services",
   "imageGen.custom.url": "Base URL",
   "imageGen.custom.help": "Any OpenAI-compatible Images API. localhost is the computer running {app}.",
+  "imageGen.custom.edits.label": "Edit images",
+  "imageGen.custom.edits.help": "Lets bots send images from your chats and files to this address to change them. A new address turns it off.",
   "botIdentity.ai.openImageSettings": "Open image settings",
   "imageGen.key.xai": "Grok (xAI) API key",
   "imageGen.key.openrouter": "OpenRouter API key",

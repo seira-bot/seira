@@ -627,7 +627,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "images-voice",
     name: "Images and voice",
     place: "in the chat; choose the image provider in Settings → AI → Images",
-    does: "A bot can make an image, change an existing image from an instruction, or send a spoken voice note. Images come from OpenAI, Codex, Grok, Gemini, OpenRouter, ElevenLabs or a custom endpoint. ElevenLabs uses the same key as its voices.",
+    does: "A bot can make an image, change an existing image from an instruction, or send a spoken voice note. Images come from OpenAI, Codex, Grok, Gemini, OpenRouter, ElevenLabs or a custom endpoint. Changing an image needs a GPT-Image-2.6 model on OpenAI, or a custom endpoint with Edit images on. ElevenLabs uses the same key as its voices.",
     tools: ["generate_image", "edit_image", "send_voice_note"],
     releaseNotes: ["elevenLabsImages", "codexImages"],
   },

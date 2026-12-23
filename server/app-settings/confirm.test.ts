@@ -102,6 +102,12 @@ describe("risky values wait for the owner's tap", () => {
     expect(confirm("ai.images", { fallback: null })).toBeNull();
   });
 
+  it("a bot cannot let images go to the custom address", () => {
+    const value = entry("ai.images").value;
+    expect(value.safeParse({ customUrl: "https://img.example/v1" }).success).toBe(true);
+    expect(value.safeParse({ customEditsUrl: "https://img.example/v1" }).success).toBe(false);
+  });
+
   it("a standing rule for every bot waits when it changes, clearing included, and not when it stays", () => {
     const held = registry({ everyBotRules: "Be kind", profile: { aboutMe: "A shop owner" } });
     for (const [id, same] of [["profile.aboutMe", "A shop owner"], ["bots.everyBotRules", "Be kind"]] as const) {

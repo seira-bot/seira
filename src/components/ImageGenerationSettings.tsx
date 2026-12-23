@@ -7,7 +7,7 @@ import type { LocaleKey } from "@/locales";
 import { IMAGE_COMPLEXITIES, IMAGE_DEFAULT_MODELS, IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_MODEL_CHOICES, IMAGE_PROVIDERS, normalizeImageGenerationUrl, supportsImageComplexity, type ImageComplexity, type ImageProvider, type ImageProviderTest } from "../../shared/image-generation";
 import { openKeySettings } from "./keys/key-focus";
 import { saveCredential } from "./keys/key-save";
-import { LearnMore, SETTINGS_INLINE_INPUT, SETTINGS_INPUT, SettingRow, SettingsField, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
+import { LearnMore, SETTINGS_INLINE_INPUT, SETTINGS_INPUT, SettingRow, SettingsField, SettingsGroup, SettingsRows, StatusDot, Switch } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { productName } from "@/lib/brand";
 
@@ -403,6 +403,8 @@ function ProviderKeyCard({ provider, status }: { provider: Exclude<ImageProvider
     const normalized = customUrl.trim() ? normalizeImageGenerationUrl(customUrl.trim()) : "";
     return api("/api/config", { method: "PUT", body: JSON.stringify({ imageGen: { customUrl: normalized } }) });
   });
+  // Names the address the person sees, so a yes never covers another one.
+  const saveEdits = (on: boolean) => run(() => api("/api/config", { method: "PUT", body: JSON.stringify({ imageGen: { customEditsUrl: on ? status?.customUrl ?? "" : "" } }) }));
 
   const manage = <button type="button" onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "connections" })}
     className="cursor-pointer text-accent-text hover:underline">{t("imageGen.key.manage")}</button>;
@@ -481,6 +483,11 @@ function ProviderKeyCard({ provider, status }: { provider: Exclude<ImageProvider
             </button>
           </div>
         </div>
+        {provider === "custom" && status?.customUrl && (
+          <SettingRow title={t("imageGen.custom.edits.label")} subtitle={t("imageGen.custom.edits.help")}>
+            <Switch checked={status.customEdits === true} disabled={saving} aria-label={t("imageGen.custom.edits.label")} onClick={() => void saveEdits(status.customEdits !== true)} />
+          </SettingRow>
+        )}
       </SettingsRows>
     </SettingsGroup>
   );

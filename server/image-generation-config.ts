@@ -10,6 +10,13 @@ const imageSlotSchema = z.object({ provider: z.enum(IMAGE_PROVIDERS), model: ima
 // Stored configs keep loading; only a new save is refused, so a pasted key is never kept as a model.
 const savedModelIdSchema = imageModelIdSchema.refine((value) => !looksLikeApiKey(value), "This looks like an API key, not a model ID: paste the key in the key field instead");
 const savedImageSlotSchema = z.object({ provider: z.enum(IMAGE_PROVIDERS), model: savedModelIdSchema.optional() }).strict();
+const customUrlSchema = z.string().trim().max(2048).transform((value, ctx) => {
+  if (!value) return "";
+  try { return normalizeImageGenerationUrl(value); } catch (error) {
+    ctx.addIssue({ code: "custom", message: (error as Error).message });
+    return z.NEVER;
+  }
+});
 export const imageGenConfigSchema = z.object({
   primary: imageSlotSchema.optional(),
   fallback: imageSlotSchema.optional(),
@@ -19,13 +26,8 @@ export const imageGenConfigSchema = z.object({
   key: z.string().optional(),
   geminiKey: z.string().optional(),
   customApiKey: z.string().optional(),
-  customUrl: z.string().trim().max(2048).transform((value, ctx) => {
-    if (!value) return "";
-    try { return normalizeImageGenerationUrl(value); } catch (error) {
-      ctx.addIssue({ code: "custom", message: (error as Error).message });
-      return z.NEVER;
-    }
-  }).optional(),
+  customUrl: customUrlSchema.optional(),
+  customEditsUrl: customUrlSchema.optional(),
   customModel: imageModelIdSchema.optional(),
 });
 /** A patch from an older client names one `provider`; it becomes the base, so only `primary` decides it. */

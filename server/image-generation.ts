@@ -51,7 +51,7 @@ export interface ImageRequest {
   draft?: boolean;
   /** An animated GIF, from a GPT-Image-2.6 model only. */
   gif?: { frames?: number; frameDurationMs?: number };
-  /** Changes `image` instead of making a new one; `markup` is a transparent PNG of marks drawn over it. GPT-Image-2.6 only. */
+  /** Changes `image` instead of making a new one; `markup` is a transparent PNG of marks drawn over it. See `editUrl`. */
   edit?: { image: ImageInput; markup?: ImageInput };
 }
 
@@ -109,7 +109,9 @@ interface ProviderAccess {
 
 interface ImagesApiProvider extends ProviderAccess {
   url: (cfg: ImageCredentials) => string;
-  editUrl?: string;
+  /** Where an edit goes, or "" when this provider and model cannot take one. */
+  editUrl?: (cfg: ImageCredentials, model: string) => string;
+  noEdits?: string;
   prompt?: (request: ImageRequest) => string;
   body: (request: ImageRequest) => Record<string, unknown>;
 }
@@ -120,7 +122,7 @@ const PROVIDERS: Record<Exclude<ImageProvider, "elevenlabs">, ImagesApiProvider>
     missing: "Add an OpenAI image API key first",
     key: (cfg) => cfg.imageGen?.key?.trim() || cfg.openai?.key,
     url: () => "https://api.openai.com/v1/images/generations",
-    editUrl: "https://api.openai.com/v1/images/edits",
+    editUrl: (_cfg, model) => supportsImageComplexity({ provider: "openai", model }) ? "https://api.openai.com/v1/images/edits" : "",
     body: (request) => ({ size: OPENAI_SIZES[request.aspect ?? "1:1"], quality: request.draft ? "low" : "auto", output_format: "webp" }),
   },
   codex: {
@@ -164,6 +166,8 @@ const PROVIDERS: Record<Exclude<ImageProvider, "elevenlabs">, ImagesApiProvider>
     missing: "Set a valid custom image API URL and model first",
     key: (cfg) => cfg.imageGen?.customApiKey,
     url: (cfg) => `${customImageUrl(cfg)}/images/generations`,
+    editUrl: (cfg) => customEditsOn(cfg) ? `${customImageUrl(cfg)}/images/edits` : "",
+    noEdits: "Editing images with the Custom provider is off. An admin can turn on Edit images in Settings → AI → Images",
     body: (request) => ({ response_format: "b64_json", size: OPENAI_SIZES[request.aspect ?? "1:1"], n: 1 }),
   },
 };
@@ -187,6 +191,12 @@ export function customImageUrl(cfg: ImageCredentials): string {
     // A manually edited invalid URL must not become an outbound request.
   }
   return "";
+}
+
+/** Security: an edit sends the person's own images, so it needs an admin's yes for exactly the address that is set now. */
+export function customEditsOn(cfg: ImageCredentials): boolean {
+  const url = customImageUrl(cfg);
+  return url !== "" && cfg.imageGen?.customEditsUrl === url;
 }
 
 export function imageSlots(cfg: ImageCredentials): { primary: ImageSlot; fallback: ImageSlot | null } {
@@ -282,9 +292,10 @@ export async function generateImageWith(
   const gif = request.gif && {
     output_format: "gif", ...(frames && { frame_count: frames }), ...(frameDurationMs && { frame_duration_ms: frameDurationMs }),
   };
-  if (edit && !(gpt26 && provider.editUrl)) fail("Editing an image needs a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
+  const editUrl = edit && provider.editUrl?.(cfg, slot.model);
+  if (edit && !editUrl) fail(provider.noEdits ?? "Editing an image needs a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
   const { size: generatedSize, ...params } = provider.body(request);
-  const url = (edit && provider.editUrl) || provider.url(cfg);
+  const url = editUrl || provider.url(cfg);
   const body = {
     model: slot.model, prompt: provider.prompt?.(request) ?? request.prompt, ...(edit ? params : { ...params, size: generatedSize }),
     ...(complexity && { complexity }), ...gif,
@@ -325,7 +336,7 @@ export async function generateImageWith(
   }
 
   // Some Custom gateways accept only size "auto" for some models, so a failed exact size gets one retry with "auto".
-  if (!response.ok && slot.provider === "custom" && !NOT_STARTED_STATUSES.has(response.status)) {
+  if (!response.ok && !edit && slot.provider === "custom" && !NOT_STARTED_STATUSES.has(response.status)) {
     await response.body?.cancel().catch(() => undefined);
     // A retry that cannot connect keeps the exact size's error; only cancel and timeout end the call there.
     const retry = await send({ ...body, size: "auto" }).catch((error: unknown) => {
