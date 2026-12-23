@@ -22,6 +22,7 @@ const fixture = vi.hoisted(() => ({
   liveCall: null as unknown,
   config: undefined as unknown,
   board: vi.fn(async (_threadId: string) => ({ id: "wb1" })),
+  doc: vi.fn(async (_threadId: string) => ({ id: "doc1" })),
 }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
@@ -34,6 +35,7 @@ vi.mock("@/state/store", async (importOriginal) => {
   }) };
 });
 vi.mock("@/state/whiteboard-boards", () => ({ createAndOpenWhiteboard: (threadId: string) => fixture.board(threadId) }));
+vi.mock("@/state/documents", () => ({ createAndOpenDocument: (threadId: string) => fixture.doc(threadId) }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/lib/cloud-guest", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/cloud-guest")>(), useReactor: () => "user" }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
@@ -362,6 +364,18 @@ describe("the Advanced composer", () => {
     expect(fixture.board).toHaveBeenCalledExactlyOnceWith("atlas-thread");
     render({ group: { ...room, dm: true }, members: [bot, peer] });
     expect(container.querySelector('button[aria-label="Whiteboard"]')).toBeNull();
+  });
+
+  it("offers a document button beside it, which makes a document in this chat", () => {
+    fixture.advanced = true;
+    fixture.doc.mockClear();
+    render({ bot });
+    const doc = container.querySelector<HTMLButtonElement>('button[aria-label="Document"]');
+    expect(doc?.getAttribute("data-ui")).toBe("composer.document");
+    click(doc);
+    expect(fixture.doc).toHaveBeenCalledExactlyOnceWith("atlas-thread");
+    render({ group: { ...room, dm: true }, members: [bot, peer] });
+    expect(container.querySelector('button[aria-label="Document"]')).toBeNull();
   });
 
   it("keeps the attach button, the approval chip and the call button, with no +, on Simple's card", () => {

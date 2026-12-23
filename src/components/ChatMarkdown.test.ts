@@ -794,7 +794,7 @@ describe("ChatMarkdown attachments", () => {
       }));
       expect(html).toContain('data-github-ref="pull"');
       expect(html).toContain("<span>#7</span>");
-      expect(html).toContain('title="Save a copy"');
+      expect(html).toContain('title="Save a copy of report.pdf"');
       expect(save).toHaveBeenCalledWith("/store/delivered-report.pdf", "report.pdf", message);
       expect(html).not.toContain("/store/delivered-report.pdf");
       expect(html).not.toContain("/work/report.pdf");
@@ -974,7 +974,7 @@ describe("ChatMarkdown attachments", () => {
       text: "[Download the report](/workspace/final-report.pdf)",
       message: { threadId: "thread-1", messageId: "message-1" },
     }));
-    expect(html).toContain('title="Save a copy"');
+    expect(html).toContain('title="Save a copy of final-report.pdf"');
     expect(html).not.toContain("/workspace/final-report.pdf");
     expect(html).toContain("type=\"button\"");
   });

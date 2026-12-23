@@ -180,6 +180,18 @@ impl Rig {
         sent
     }
 
+    /// If a file of the helper has this text.
+    fn holds(&self, text: &str) -> bool {
+        let files = fs::read_dir(self.folder.path()).unwrap();
+        files
+            .map(|file| fs::read(file.unwrap().path()).unwrap())
+            .any(|bytes| {
+                bytes
+                    .windows(text.len())
+                    .any(|part| part == text.as_bytes())
+            })
+    }
+
     async fn confirmed(&self, id: &str) {
         let confirmed = async {
             while !self.server.is_confirmed(id) {
@@ -261,6 +273,72 @@ async fn a_message_is_confirmed_only_after_the_server_stored_it() {
     helper.answer(&third, "stored");
     rig.confirmed("A1").await;
     helper.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_message_without_an_answer_in_10_seconds_stays_unconfirmed() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    rig.server.write(&ann, "A1", &words("hi")).await;
+    let first = helper.event("msg").await;
+    skip(Duration::from_secs(10)).await;
+    sleep(SOON).await;
+    // The answer comes too late.
+    helper.answer(&first, "stored");
+    sleep(SOON).await;
+    assert!(!rig.server.is_confirmed("A1"));
+
+    skip(Duration::from_secs(30)).await;
+    let second = helper.event("msg").await;
+    assert_eq!(second["message"], first["message"]);
+    helper.answer(&second, "stored");
+    rig.confirmed("A1").await;
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_file_and_no_log_has_the_text_of_a_message() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    let (received, sent) = ("the roses need water", "I water them today");
+
+    rig.server.write(&ann, "A1", &words(received)).await;
+    let first = helper.event("msg").await;
+    assert_eq!(first["message"]["text"], received);
+    // The client keeps it until the server has it.
+    assert_eq!(rig.rows("pending_inbound_messages"), 1);
+    assert!(!rig.holds(received));
+    helper.answer(&first, "failed");
+    let answer = helper
+        .run(json!({ "type": "send", "chat": ANN, "text": sent }))
+        .await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(rig.rows("sent_messages"), 1);
+    assert!(!rig.holds(sent));
+    helper.shutdown().await;
+    assert_eq!(rig.rows("pending_inbound_messages"), 1);
+    assert!(!rig.holds(received) && !rig.holds(sent));
+
+    // Another process can still read it.
+    let mut helper = Helper::start(&rig).await;
+    let second = helper.event("msg").await;
+    assert_eq!(second["message"], first["message"]);
+    helper.answer(&second, "stored");
+    rig.confirmed("A1").await;
+    let deleted = async {
+        while rig.rows("pending_inbound_messages") > 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(PATIENCE, deleted).await.expect("still kept");
+    helper.shutdown().await;
+    assert!(!rig.holds(received) && !rig.holds(sent));
+    // The client writes log lines, and nobody may listen to them.
+    assert_eq!(log::max_level(), log::LevelFilter::Off);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -678,6 +756,7 @@ async fn requested_history_is_kept_until_the_server_stored_it() {
     helper.answer(&first, "failed");
     sleep(SOON).await;
     assert_eq!(rig.rows("seira_history"), 1);
+    assert!(!rig.holds("long ago"));
 
     // The phone offers it once, so the helper reads its own copy again.
     rig.server.cut();

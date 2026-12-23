@@ -15,7 +15,6 @@ use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, LazyHistorySync};
 use whatsapp_rust::wacore::history_sync::MAX_DECOMPRESSED;
 use whatsapp_rust::wacore::store::error::StoreError;
-use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::{
     Client, HistorySyncDurabilityHook, HistorySyncKey, HistorySyncMetadata, HookResult,
     InboundDurabilityHook, Jid as ClientJid, Server, async_trait,
@@ -101,9 +100,9 @@ impl Feed {
         };
         match event {
             ClientEvent::Messages(batch) => {
-                // The hook has the others.
+                // These come without the hook: channel posts, and messages that the client got from the phone.
                 let secrets = Instant::now() + SECRET_WAIT;
-                for arrived in batch.iter().filter(|arrived| passes_the_hook(arrived)) {
+                for arrived in batch.iter() {
                     let _ = self.store(client, arrived, &account, secrets).await;
                 }
             }
@@ -385,11 +384,6 @@ impl HistorySyncDurabilityHook for Hooks {
         }
         stored
     }
-}
-
-/// The client acknowledges a channel post, and a message that it got from the phone, without the hook.
-fn passes_the_hook(arrived: &InboundMessage) -> bool {
-    arrived.info.source.chat.is_newsletter() || arrived.info.unavailable_request_id.is_some()
 }
 
 pub fn account(client: &Client) -> Option<Account> {

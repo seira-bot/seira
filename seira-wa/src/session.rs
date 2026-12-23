@@ -1,16 +1,21 @@
-//! The device keys and sessions of every linked number, in one private SQLite file.
+//! The device keys and sessions of every linked number, in one private SQLite file. The content of a message
+//! is in it only for a time, and only sealed.
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{Error, ErrorKind};
 use std::path::Path;
+use std::sync::Arc;
 
 use diesel::prelude::*;
 use diesel::sql_query;
 use diesel::sql_types::{Binary, Integer, Text};
 use whatsapp_rust::store::traits::MsgSecretStore as _;
-use whatsapp_rust::store::{SqliteDatabase, SqliteDatabaseConfig, SqliteStore};
+use whatsapp_rust::store::{SqliteDatabase, SqliteDatabaseConfig};
 use whatsapp_rust::wacore::store::error::{Result, StoreError};
 use whatsapp_rust::{HistorySyncKey, Jid};
+
+use crate::device::DeviceData;
+use crate::seal::{Place, Seal};
 
 /// The numbers whose link is complete. The other tables belong to the client.
 const NUMBERS: &str = "CREATE TABLE IF NOT EXISTS seira_numbers (
@@ -58,8 +63,33 @@ struct Offer {
     offer: Vec<u8>,
 }
 
+/// A value that only the right `content.key` opens.
+const CHECK: &str = "CREATE TABLE IF NOT EXISTS seira_check (
+    id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+    sealed BLOB NOT NULL
+) STRICT";
+const CHECK_PLACE: Place<'_> = Place {
+    table: "seira_check",
+    device_id: 0,
+    row: &[],
+};
+
+#[derive(QueryableByName)]
+struct Check {
+    #[diesel(sql_type = Binary)]
+    sealed: Vec<u8>,
+}
+
+/// Deletes the content that no key opens any more.
+const UNREADABLE: [&str; 3] = [
+    "DELETE FROM pending_inbound_messages",
+    "DELETE FROM sent_messages",
+    "DELETE FROM seira_history",
+];
+
 pub struct Sessions {
     database: SqliteDatabase,
+    seal: Arc<Seal>,
 }
 
 impl Sessions {
@@ -75,15 +105,49 @@ impl Sessions {
             sql_query("PRAGMA secure_delete = ON").execute(connection)?;
             Ok(())
         });
-        let sessions = Self {
-            database: SqliteDatabase::open(url, config).await?,
+        let database = SqliteDatabase::open(url, config).await?;
+        write(&database, |connection| {
+            sql_query(NUMBERS).execute(connection)?;
+            sql_query(HISTORY).execute(connection)?;
+            sql_query(CHECK).execute(connection)
+        })
+        .await?;
+        let check = write(&database, |connection| {
+            sql_query("SELECT sealed FROM seira_check")
+                .get_result::<Check>(connection)
+                .optional()
+        })
+        .await?;
+        let fits = |seal: &Seal| {
+            let check = check.as_ref();
+            check.is_some_and(|check| seal.open(&CHECK_PLACE, &check.sealed).is_some())
         };
-        sessions
-            .write(|connection| {
-                sql_query(NUMBERS).execute(connection)?;
-                sql_query(HISTORY).execute(connection)
-            })
-            .await?;
+        let seal = match Seal::read(folder)?.filter(fits) {
+            Some(seal) => seal,
+            None => {
+                // Before the new key, so that an end of the process between the two does not keep them.
+                write(&database, |connection| {
+                    for table in UNREADABLE {
+                        sql_query(table).execute(connection)?;
+                    }
+                    Ok(())
+                })
+                .await?;
+                let seal = Seal::create(folder)?;
+                let sealed = seal.seal(&CHECK_PLACE, b"");
+                write(&database, move |connection| {
+                    sql_query("INSERT OR REPLACE INTO seira_check (id, sealed) VALUES (1, ?)")
+                        .bind::<Binary, _>(sealed)
+                        .execute(connection)
+                })
+                .await?;
+                seal
+            }
+        };
+        let sessions = Self {
+            database,
+            seal: Arc::new(seal),
+        };
         sessions.delete_incomplete_links().await?;
         // The process can end between a deletion and its checkpoint.
         sessions.empty_log().await?;
@@ -91,11 +155,16 @@ impl Sessions {
     }
 
     /// Makes the keys of a new device. They belong to no number until [`Sessions::keep`].
-    pub async fn create(&self) -> Result<SqliteStore> {
-        self.database.create_device().await
+    pub async fn create(&self) -> Result<DeviceData> {
+        let store = self.database.create_device().await?;
+        Ok(DeviceData::new(store, Arc::clone(&self.seal)))
     }
 
-    pub async fn find(&self, number: &str) -> Result<Option<SqliteStore>> {
+    fn device(&self, device_id: i32) -> DeviceData {
+        DeviceData::new(self.database.store(device_id), Arc::clone(&self.seal))
+    }
+
+    pub async fn find(&self, number: &str) -> Result<Option<DeviceData>> {
         let number = number.to_owned();
         let linked = self
             .read(move |connection| {
@@ -105,14 +174,14 @@ impl Sessions {
                     .optional()
             })
             .await?;
-        Ok(linked.map(|linked| self.database.store(linked.device_id)))
+        Ok(linked.map(|linked| self.device(linked.device_id)))
     }
 
     /// Every linked number with its device.
-    pub async fn linked(&self) -> Result<Vec<(String, SqliteStore)>> {
+    pub async fn linked(&self) -> Result<Vec<(String, DeviceData)>> {
         let linked = self.numbers().await?.into_iter();
         Ok(linked
-            .map(|linked| (linked.number, self.database.store(linked.device_id)))
+            .map(|linked| (linked.number, self.device(linked.device_id)))
             .collect())
     }
 
@@ -126,7 +195,9 @@ impl Sessions {
     /// Keeps the offer of one part of the history until [`Sessions::release`]. The same offer can come
     /// again, but not another one with the same key.
     pub async fn retain(&self, device_id: i32, key: &HistorySyncKey, offer: &[u8]) -> Result<()> {
-        let (key, offer) = (key.clone(), offer.to_vec());
+        // An offer can hold messages.
+        let offer = self.seal.seal(&place(device_id, &history_row(key)), offer);
+        let key = key.clone();
         let kept = self
             .write(move |connection| {
                 sql_query(
@@ -164,7 +235,6 @@ impl Sessions {
             .execute(connection)
         })
         .await?;
-        // An offer can hold messages.
         self.empty_log().await
     }
 
@@ -205,10 +275,15 @@ impl Sessions {
             })
             .await?;
         let offer = offers.into_iter().next().map(|offer| offer.offer);
-        if offer.is_none() {
+        let Some(sealed) = offer else {
             self.release(device_id, key).await?;
-        }
-        Ok(offer)
+            return Ok(None);
+        };
+        let offer = self
+            .seal
+            .open(&place(device_id, &history_row(key)), &sealed);
+        let unreadable = || StoreError::Validation("sealed offer does not open".into());
+        offer.map(Some).ok_or_else(unreadable)
     }
 
     /// The secret that the client keeps of a poll. It opens the votes.
@@ -225,7 +300,7 @@ impl Sessions {
     }
 
     /// Gives the number a device whose link is complete.
-    pub async fn keep(&self, number: &str, device: &SqliteStore) -> Result<()> {
+    pub async fn keep(&self, number: &str, device: &DeviceData) -> Result<()> {
         let (number, device_id) = (number.to_owned(), device.device_id());
         self.write(move |connection| {
             sql_query("INSERT INTO seira_numbers (number, device_id) VALUES (?, ?)")
@@ -292,10 +367,29 @@ impl Sessions {
         &self,
         query: impl FnOnce(&mut SqliteConnection) -> QueryResult<T> + Send + 'static,
     ) -> Result<T> {
-        let shared = self.database.shared();
-        shared
-            .run(move |connection| query(connection).map_err(database_error))
-            .await
+        write(&self.database, query).await
+    }
+}
+
+async fn write<T: Send + 'static>(
+    database: &SqliteDatabase,
+    query: impl FnOnce(&mut SqliteConnection) -> QueryResult<T> + Send + 'static,
+) -> Result<T> {
+    let shared = database.shared();
+    shared
+        .run(move |connection| query(connection).map_err(database_error))
+        .await
+}
+
+fn history_row(key: &HistorySyncKey) -> [&str; 3] {
+    [&key.chat, &key.sender, &key.id]
+}
+
+fn place<'a>(device_id: i32, row: &'a [&'a str]) -> Place<'a> {
+    Place {
+        table: "seira_history",
+        device_id,
+        row,
     }
 }
 
@@ -337,7 +431,7 @@ fn is_link() -> Error {
 }
 
 #[cfg(unix)]
-fn owner_only(path: &Path, mode: u32) -> std::io::Result<()> {
+pub(crate) fn owner_only(path: &Path, mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }

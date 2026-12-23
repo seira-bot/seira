@@ -19,7 +19,6 @@ use whatsapp_rust::features::ChatActivity;
 use whatsapp_rust::http::HttpClient;
 use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::send::RevokeType;
-use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::transport::TransportFactory;
 use whatsapp_rust::types::events::{
     ConnectFailureReason, Event, EventHandler, EventInterest, EventKind, LoggedOut,
@@ -33,6 +32,7 @@ use whatsapp_rust::{
 
 use crate::backend::{Backend, BackendError, Code, Events as ServerEvents};
 use crate::command::{HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState};
+use crate::device::DeviceData;
 use crate::feed::{Feed, Hooks};
 use crate::live::{Current, Live};
 use crate::outgoing;
@@ -96,7 +96,7 @@ pub struct ClientBackend {
     sessions: Arc<Sessions>,
     network: Arc<Network>,
     /// The numbers that were linked when the store was opened. [`Backend::start`] takes them.
-    linked: std::sync::Mutex<Vec<(String, SqliteStore)>>,
+    linked: std::sync::Mutex<Vec<(String, DeviceData)>>,
     live: Mutex<Connected>,
     uploads: Semaphore,
 }
@@ -122,7 +122,7 @@ impl ClientBackend {
     }
 
     /// Keeps a linked number connected from now on, if the backend runs.
-    async fn connect(&self, number: &str, device: SqliteStore) {
+    async fn connect(&self, number: &str, device: DeviceData) {
         let mut live = self.live.lock().await;
         let Some(events) = &live.events else {
             return;
@@ -208,7 +208,7 @@ impl ClientBackend {
     async fn keep(
         &self,
         number: &str,
-        device: &SqliteStore,
+        device: &DeviceData,
         session: &Session,
     ) -> Result<(), BackendError> {
         let keys = session.bot.client().persistence_manager();
@@ -221,7 +221,7 @@ impl ClientBackend {
 /// number goes, and the next start of the process deletes the keys.
 pub(crate) async fn delete(
     sessions: &Sessions,
-    device: &SqliteStore,
+    device: &DeviceData,
     released: bool,
 ) -> Result<(), BackendError> {
     sessions.forget(device.device_id()).await?;
@@ -536,6 +536,11 @@ struct Forward {
 
 impl EventHandler for Forward {
     fn handle_event(&self, event: Arc<Event>) {
+        // The server has these already, and nobody reads them here. In the queue their content would stay in
+        // memory while the server is slow.
+        if matches!(&*event, Event::Messages(batch) if batch.hook_committed) {
+            return;
+        }
         let _ = self.events.send(event);
     }
 
@@ -561,7 +566,7 @@ impl Session {
     /// WhatsApp.
     pub async fn start(
         network: &Network,
-        device: &SqliteStore,
+        device: &DeviceData,
         phone: Option<&str>,
         feed: Option<&Arc<Feed>>,
     ) -> Result<Self, BackendError> {
@@ -650,5 +655,36 @@ fn leave_messages(stanza: &OwnedNodeRef) -> Interception {
         Interception::Handled
     } else {
         Interception::Pass
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use whatsapp_rust::types::events::{BatchOrigin, InboundMessage, MessageBatch};
+    use whatsapp_rust::types::message::MessageInfo;
+    use whatsapp_rust::waproto::whatsapp::Message;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_message_that_the_server_has_does_not_wait_in_the_queue() {
+        let (sender, mut events) = mpsc::unbounded_channel();
+        let forward = Forward {
+            events: sender,
+            live: true,
+        };
+        for committed in [true, false] {
+            let message = InboundMessage::builder()
+                .message(Arc::new(Message::default()))
+                .info(Arc::new(MessageInfo::default()))
+                .build();
+            let batch = MessageBatch::builder()
+                .messages(Arc::from([message]))
+                .origin(BatchOrigin::Live)
+                .hook_committed(committed)
+                .build();
+            forward.handle_event(Arc::new(Event::Messages(batch)));
+            assert_eq!(events.try_recv().is_err(), committed);
+        }
     }
 }

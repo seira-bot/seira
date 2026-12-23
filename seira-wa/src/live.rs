@@ -10,11 +10,11 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
-use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::types::events::Event as ClientEvent;
 use whatsapp_rust::{Client, Jid as ClientJid, Timestamp};
 
 use crate::client::{Network, Session, delete};
+use crate::device::DeviceData;
 use crate::event::{Event, State};
 use crate::feed::{Feed, account};
 use crate::normalize;
@@ -53,7 +53,7 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn start(network: Arc<Network>, device: SqliteStore, feed: Arc<Feed>) -> Self {
+    pub fn start(network: Arc<Network>, device: DeviceData, feed: Arc<Feed>) -> Self {
         let (sender, client) = watch::channel(Current::Starting);
         let stop = CancellationToken::new();
         let keeper = Keeper {
@@ -84,7 +84,7 @@ impl Live {
 
 struct Keeper {
     network: Arc<Network>,
-    device: SqliteStore,
+    device: DeviceData,
     feed: Arc<Feed>,
     client: watch::Sender<Current>,
     stop: CancellationToken,

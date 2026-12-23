@@ -26,6 +26,8 @@ export interface ChromePage {
   loaded(url: string, timeoutMs?: number): Promise<void>;
   /** A click as a person makes it: it reaches a frame of another origin too. */
   click(x: number, y: number): Promise<void>;
+  /** A key as a person presses it: it reaches what has the focus, in a frame of another origin too. */
+  key(key: string): Promise<void>;
   /** The page's colour at each point, as [red, green, blue]: also of a frame that the page itself can't read. */
   colours(points: Array<[number, number]>): Promise<number[][]>;
 }
@@ -119,6 +121,9 @@ export async function launchPipeChrome(binary: string, args: string[]): Promise<
         },
         async click(x, y) {
           for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, sessionId);
+        },
+        async key(key) {
+          for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: { Escape: 27, End: 35 }[key] ?? 0, ...(type === "keyDown" && key.length === 1 ? { text: key } : {}) }, sessionId);
         },
         async colours(points) {
           const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);

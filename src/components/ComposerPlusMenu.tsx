@@ -182,6 +182,22 @@ export function WhiteboardButton({ threadId }: { threadId: string }) {
   );
 }
 
+export function DocumentButton({ threadId }: { threadId: string }) {
+  const make = useMakeDocument(threadId);
+  return (
+    <button
+      type="button"
+      data-ui={ui("composer.document")}
+      onClick={make}
+      aria-label={t("composer.document")}
+      title={t("composer.document")}
+      className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink"
+    >
+      <FileText size={16} strokeWidth={1.75} absoluteStrokeWidth />
+    </button>
+  );
+}
+
 export function ApprovalChip({ choice, quiet = false }: { choice: ApprovalChoice; quiet?: boolean }) {
   const { current, note, items } = approvalMenu(choice, !useAdvancedMode());
   const CurrentIcon = current.Icon;

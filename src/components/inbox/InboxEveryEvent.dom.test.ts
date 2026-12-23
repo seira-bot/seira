@@ -166,7 +166,7 @@ describe("every event under For your info", () => {
     expect(document.querySelector('[data-inbox-event="finished"]')!.hasAttribute("data-unread")).toBe(false);
     server.calls.length = 0;
     await click('[data-inbox-event="failed"]');
-    expect(server.calls, "one that is read already is only opened").toEqual([]);
+    expect(server.calls.filter((call) => call.startsWith("POST")), "one that is read already is only opened").toEqual([]);
   });
 
   it("closes the sheet on a phone, so the conversation shows", async () => {

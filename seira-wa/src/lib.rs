@@ -5,6 +5,8 @@ pub mod backend;
 #[cfg(feature = "client")]
 pub mod client;
 pub mod command;
+#[cfg(feature = "client")]
+mod device;
 pub mod engine;
 pub mod event;
 #[cfg(feature = "client")]
@@ -17,6 +19,8 @@ pub mod network;
 pub mod normalize;
 #[cfg(feature = "client")]
 mod outgoing;
+#[cfg(feature = "client")]
+mod seal;
 #[cfg(feature = "client")]
 mod session;
 pub mod stdio;

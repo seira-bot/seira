@@ -2,7 +2,7 @@
 
 /** Security: exactly this token. With allow-same-origin the frame could call the app's API as the person. */
 export const PDF_FRAME_SANDBOX = "allow-scripts";
-export const PDF_MAX_BYTES = 30 * 1024 * 1024;
+export const PDF_MAX_BYTES = 25 * 1024 * 1024;
 export const PDF_MAX_PAGES = 1_000;
 
 /** Security: no address to load anything from. The app hands over the engine, the file and any decoder that it asks for.
@@ -19,10 +19,9 @@ export function pdfFrameCsp(nonce: string): string {
 }
 
 const STYLE = `
-html { color-scheme: light; overflow-x: hidden; background: #e7e7ea; }
-body { margin: 0; padding: 12px; }
-#pages { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.page { background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); overflow: hidden; }
+html { color-scheme: light; overflow: auto scroll; background: #e7e7ea; }
+body { width: max-content; min-width: 100%; box-sizing: border-box; margin: 0; padding: 12px; }
+.page { margin: 0 auto 12px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); overflow: hidden; }
 .page canvas { display: block; width: 100%; height: 100%; }
 .page p { margin: 0; padding: 24px; text-align: center; font: 14px system-ui, sans-serif; color: #444; }
 `;
@@ -43,7 +42,7 @@ export function pdfFrameNonce(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export type PdfFailure = "size" | "signature" | "password" | "pages" | "failed";
+export type PdfFailure = "engine" | "size" | "signature" | "password" | "pages" | "failed";
 
 /** Why the bytes don't go to the engine at all, or null. Readers accept a header within the first 1,024 bytes. */
 export function pdfRefusal(data: Uint8Array): PdfFailure | null {
