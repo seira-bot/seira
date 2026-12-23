@@ -19,6 +19,8 @@ export interface PersonStopDeps {
   /** Read before the interrupt: what frees the thread once it is interrupted, when no turn's end will. */
   stopping(botId: string, threadId: string): () => void;
   clearUnattended(threadId: string): void;
+  /** Subagent groups run here and nothing else does: no turn, teammate, goal or automation. */
+  onlyGroups(threadId: string): boolean;
   /** Ends the subagent groups that run here, those `by` may stop; all of them when the server itself stops the
    * thread. Returns whether that ended any. */
   stopGroups(threadId: string, by: Actor | "server"): boolean;
@@ -55,8 +57,10 @@ export function createPersonStop(deps: PersonStopDeps) {
   const { store } = deps;
 
   async function stopThreadForPerson(botId: string, threadId: string, actor: Actor | "server", by?: ResolvedSender): Promise<void> {
+    // Read before the groups end. The chat's last request is over then, and may be someone else's: it is not stopped with them.
+    const onlyGroups = actor !== "server" && deps.onlyGroups(threadId);
     deps.stopGroups(threadId, actor);
-    await stopTurn(botId, threadId, by);
+    if (!onlyGroups) await stopTurn(botId, threadId, by);
   }
 
   async function stopTurn(botId: string, threadId: string, by?: ResolvedSender): Promise<void> {

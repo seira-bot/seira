@@ -24,7 +24,7 @@ const home = (name: string) => join(team.home, name);
 const group = (approver: string, threadId = shared) => running({ botId, threadId }, approver);
 const stop = (token: string) => team.as(token, "POST", `/api/bots/${botId}/interrupt`, { threadId: shared });
 const send = (token: string, text: string) => team.as(token, "POST", `/api/bots/${botId}/messages`, { text, threadId: shared, sendId: randomUUID() });
-const rows = async () => (await team.as(ada, "GET", `/api/threads/${shared}/messages?limit=200`)).body.messages as Array<{ kind: string; tool?: unknown }>;
+const rows = async () => (await team.as(ada, "GET", `/api/threads/${shared}/messages?limit=200`)).body.messages as Array<{ kind: string; role: string; tool?: unknown; requestCancelled?: boolean }>;
 const busy = async () => {
   const bot = ((await team.as(ada, "GET", "/api/bots?messages=0")).body.bots as Array<{ id: string; tasks?: Array<{ threadId: string; busy?: boolean }> }>).find((one) => one.id === botId);
   return Boolean(bot?.tasks?.find((task) => task.threadId === shared)?.busy);
@@ -74,6 +74,8 @@ it("after Priya's turn is over, Tom ends his own group and nobody else's, and sh
   await priyaRuns();
   release();
   await idle();
+  const asked = async () => (await rows()).findLast((row) => row.role === "user");
+  const request = await asked();
   const his = group(TOM);
   const refused = await stop(priya);
   expect([refused.status, refused.body.error]).toEqual([403, "Only Tom or an admin can stop this."]);
@@ -83,6 +85,7 @@ it("after Priya's turn is over, Tom ends his own group and nobody else's, and sh
   expect((await stop(tom)).status).toBe(200);
   expect(outcome(his)).toBe("stopped");
   expect(outcome(hers)).not.toBe("stopped");
+  expect(await asked(), "her finished request is not stopped with his group").toEqual(request);
 }, hostTimeout(120_000));
 
 it.each([["the Stop button", stop, 200], ["a typed stop", (token: string) => send(token, "stop"), 202]] as const)("next to Priya's turn, %s of Tom ends his own group and leaves her turn and her group", async (_way, press, status) => {
@@ -112,8 +115,8 @@ it("an Owner's Stop ends the groups of everyone in the chat", async () => {
   expect(all.map(outcome)).toEqual(["stopped", "stopped"]);
 }, hostTimeout(60_000));
 
-it("a routine run that is cancelled ends the groups of its own chat", async () => {
-  const routine = await team.as(ada, "POST", "/api/routines", { name: "Pay check", prompt: "Check the pay runs.", botId, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
+it("a routine run that is cancelled ends the groups in its own chat that the person who cancels approved, and only while it runs", async () => {
+  const routine = await team.as(ada, "POST", "/api/routines", { name: "Pay check", prompt: "Check the pay runs.", botId, resultsThreadId: null, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
   expect(routine.status, JSON.stringify(routine.body)).toBe(201);
   rmSync(home("release"), { force: true });
   writeFileSync(home("tool-calls.json"), JSON.stringify([{ name: "Bash", input: { command: "sleep" }, hold: true }]));
@@ -121,11 +124,17 @@ it("a routine run that is cancelled ends the groups of its own chat", async () =
   expect(ran.status, JSON.stringify(ran.body)).toBe(201);
   const run = async () => ((await team.as(ada, "GET", "/api/routines")).body.runs as Array<{ id: string; threadId?: string; status: string }>).find((one) => one.id === ran.body.run.id);
   await expect.poll(async () => (await run())?.threadId, { timeout: hostTimeout(30_000), interval: 100 }).toBeTruthy();
-  const its = group(ADA, (await run())!.threadId), other = group(ADA);
-  const cancelled = await team.as(ada, "POST", `/api/routine-runs/${ran.body.run.id}/cancel`);
+  const { threadId } = (await run())!, act = (what: "seen" | "cancel") => team.as(priya, "POST", `/api/routine-runs/${ran.body.run.id}/${what}`);
+  const hers = group(PRIYA, threadId), adas = group(ADA, threadId), elsewhere = group(PRIYA);
+  expect((await act("seen")).status).toBe(200);
+  expect(outcome(hers)).toBe("running");
+  const cancelled = await act("cancel");
   expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
-  expect(outcome(its)).toBe("stopped");
-  expect(outcome(other)).not.toBe("stopped");
+  expect(outcome(hers)).toBe("stopped");
+  for (const other of [adas, elsewhere]) expect(outcome(other)).not.toBe("stopped");
+  const later = group(PRIYA, threadId);
+  expect((await act("cancel")).status).toBe(404);
+  expect(outcome(later)).not.toBe("stopped");
 }, hostTimeout(90_000));
 
 it("the roster check ends the groups of someone whom the Admin no longer lists", async () => {
