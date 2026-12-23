@@ -208,10 +208,17 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "documents",
     name: "Documents",
-    place: "The + button of the message box, then Document; New document on the Library tab of a bot's panel; a Document card in the chat",
+    place: "The + button of the message box, then Document (Advanced mode: the document button next to the + button); New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A document of one chat in blocks (headings, text, lists, to-dos, code, tables) that the person and the bot edit together beside the chat. Downloads as Markdown. Each bot change shows as a card; a person's newer edit is never overwritten.",
     tools: ["document"],
     releaseNotes: ["documents"],
+  },
+  {
+    id: "sheets",
+    name: "Sheets",
+    place: "The + button of the message box, then Sheet (Advanced mode: the sheet button next to the + button); New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
+    does: "A spreadsheet of one chat: tabs of cells with formulas (SUM, IF, VLOOKUP and more) and column formats, edited by the person and the bot together beside the chat. Downloads as .xlsx or .csv. A person's newer edit is never overwritten.",
+    tools: ["sheet"],
   },
   {
     id: "waits",
@@ -803,8 +810,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "whatsapp-app",
     name: "WhatsApp",
-    place: "Apps → All apps, the WhatsApp card, then Install, then Link a number (shown only while the WhatsApp preview is on)",
-    does: "Installs WhatsApp on This computer with a progress line, and shows Try again when it fails. Advanced mode adds Install from a file. Once installed, Link a number shows a QR code to scan or a code to type on the phone.",
+    place: "Apps → All apps, the WhatsApp card, then Install, then Link a number (shown only while the WhatsApp preview is on and this computer can have WhatsApp)",
+    does: "Lets an owner or admin install WhatsApp on This computer, with progress. If it fails, Try again shows, and Advanced adds Install from a file. Once installed, Link a number shows a QR code to scan or a code to type on the phone.",
   },
   {
     id: "whatsapp-link",

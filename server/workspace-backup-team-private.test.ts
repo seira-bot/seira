@@ -10,6 +10,7 @@ import type { Workflow, WorkflowRun } from "../shared/workflows.ts";
 import { openWorkflowStore } from "./workflows/store.ts";
 import { createWhiteboardHost } from "./host/whiteboard-host.ts";
 import { openDocumentStore } from "./documents/store.ts";
+import { openSheetStore } from "./sheets/store.ts";
 import type { Assignment } from "./runtime/types.ts";
 import type { PlannedTask } from "./subagent-groups/plan.ts";
 import { planDigest } from "./subagent-groups/store.ts";
@@ -110,6 +111,13 @@ function teamData(root: string): void {
       documents.write(doc.id, { ops: [{ op: "insert", block: { type: "paragraph", text } }], author: { kind: "person", id: "p" }, base: 0 });
     }
   } finally { documents.close(); }
+  const sheets = openSheetStore(root);
+  try {
+    for (const [threadId, text] of [["main", "team budget"], ["bob-chat", "Bob budget secret"]] as const) {
+      const sheet = sheets.create({ threadId, title: text, creator: { kind: "person", id: "p" } })!;
+      sheets.write(sheet.id, { ops: [{ op: "set", tab: "t1", at: "A1", values: [[text]] }], author: { kind: "person", id: "p" }, base: 0 });
+    }
+  } finally { sheets.close(); }
 }
 
 const table = (path: string, sql: string) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(sql).all(); } finally { db.close(); } };
@@ -270,6 +278,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(existsSync(join(team.data, "whiteboards.db-wal"))).toBe(false);
     expect(textOf(join(team.data, "whiteboards.db")).toLowerCase()).not.toContain("secret");
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM documents").map((row) => row.id)).toEqual(["main"]);
+    expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM sheets").map((row) => row.id)).toEqual(["main"]);
     expect(existsSync(join(team.data, "documents.db-wal"))).toBe(false);
     expect(textOf(join(team.data, "documents.db")).toLowerCase()).not.toContain("secret");
     expect(textOf(join(team.data, "workflows.db")).toLowerCase()).not.toContain("secret");

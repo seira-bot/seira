@@ -1,6 +1,8 @@
 // A test double for `seira-wa`. It speaks the contract in shared/whatsapp-wire.ts over stdin and stdout
 // and touches no network and no real account.
 //
+// The `ref` of a file is its content in base64url, and `download` writes that content.
+//
 // Options (all optional):
 //   --numbers=a,b           numbers that it reports as connected after `hello`
 //   --no-hello              never sends `hello`
@@ -8,8 +10,9 @@
 //   --exit-after=<ms>       exits with code 1 this long after `hello`
 //   --link=fail             answers link commands with an error
 //   --send=silent           never answers `send`
+//   --download=<error>      answers `download` with this error, or never with `silent`
 //   --log=<path>            appends one JSON line per received frame: its type and ids, never its content
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 import { parseWaCommand } from "../../shared/whatsapp-wire.ts";
@@ -62,6 +65,17 @@ lines.on("line", (line) => {
       if (options.get("send") === "silent") return;
       sent += 1;
       return done({ message: `FAKE${sent}` });
+    case "download": {
+      const error = options.get("download");
+      if (error === "silent") return;
+      if (error) return fail(error);
+      try {
+        writeFileSync(command.path, Buffer.from(command.ref, "base64url"), { flag: "r+" });
+      } catch {
+        return fail("invalid");
+      }
+      return done();
+    }
     case "logout":
       send({ type: "status", number, state: "logged_out" });
       return done();

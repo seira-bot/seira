@@ -5,6 +5,8 @@ import { type ChatStore, HISTORY_BATCH_MESSAGES, type StoreOutcome } from "./cha
 export const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 export type HistoryImportOptions = {
+  /** Receives the media that no stored message uses any more, after each batch. */
+  removeMedia?: (hashes: string[]) => void;
   yieldToLoop?: () => Promise<void>;
 };
 
@@ -26,7 +28,8 @@ export async function importHistory(
   let duplicate = false;
   for (let start = 0; start < messages.length; start += HISTORY_BATCH_MESSAGES) {
     if (start > 0) await pause();
-    const { outcome } = store.storeMany(numberId, messages.slice(start, start + HISTORY_BATCH_MESSAGES), "history");
+    const { outcome, droppedMedia } = store.storeMany(numberId, messages.slice(start, start + HISTORY_BATCH_MESSAGES), "history");
+    if (droppedMedia.length > 0) options.removeMedia?.(droppedMedia);
     if (outcome === "stored") stored = true;
     else if (outcome === "duplicate") duplicate = true;
   }

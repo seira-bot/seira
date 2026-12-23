@@ -3,6 +3,7 @@
 import { z } from "zod";
 
 import { DOCUMENT_ID_PATTERN, type DocumentSummary } from "../shared/document.ts";
+import { SHEET_ID_PATTERN, type SheetSummary } from "../shared/sheet.ts";
 import { outlineBoard } from "../shared/whiteboard-outline.ts";
 import { WHITEBOARD_ID_PATTERN, WHITEBOARD_LIMITS, type WhiteboardViewRef } from "../shared/whiteboard.ts";
 import { appRow } from "./chat-apps.ts";
@@ -29,14 +30,34 @@ const documentShape = z.object({
   document: z.object({ documentId: z.string().regex(DOCUMENT_ID_PATTERN), seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict(),
 }).strict();
 
-export const OPEN_PAGE_BAD = "openPage must name a page in this conversation: { appId, rev }, { whiteboard: { boardId, page, seq, selected? } } or { document: { documentId, seq } }.";
+const sheetShape = z.object({
+  sheet: z.object({ sheetId: z.string().regex(SHEET_ID_PATTERN), seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict(),
+}).strict();
+
+export const OPEN_PAGE_BAD = "openPage must name a page in this conversation: { appId, rev }, { whiteboard: { boardId, page, seq, selected? } }, { document: { documentId, seq } } or { sheet: { sheetId, seq } }.";
 export interface OpenDocuments { summary(id: string): DocumentSummary | null }
+export interface OpenSheets { summary(id: string): SheetSummary | null }
 
 export type OpenWhiteboards = Pick<WhiteboardHost, "summary" | "board">;
 type OpenPageStore = Pick<AgentCardStore, "messagesFor">;
 
 const isWhiteboard = (value: unknown): boolean => typeof value === "object" && value !== null && "whiteboard" in value;
 const isDocument = (value: unknown): boolean => typeof value === "object" && value !== null && "document" in value;
+const isSheet = (value: unknown): boolean => typeof value === "object" && value !== null && "sheet" in value;
+
+function sheetBlock(sheets: OpenSheets | null | undefined, threadId: string, value: unknown): string | null | false {
+  const parsed = sheetShape.safeParse(value);
+  if (!parsed.success) return false;
+  const { sheetId, seq } = parsed.data.sheet;
+  const sheet = sheets?.summary(sheetId);
+  if (!sheet || sheet.threadId !== threadId) return null;
+  // Security: no seq here, as for a document. The bot gets one only with the cells it reads.
+  const stale = sheet.seq === seq ? "" : " It changed after the person last looked.";
+  return [
+    `The person had your sheet open beside the chat while writing this message, so "this", "here" or "the sheet" most likely means it. Sheet id "${sheet.id}".${stale} Read it with the sheet tool before you change it.`,
+    recordsBlock("the open sheet's title", [clean(sheet.title, 120)]),
+  ].join("\n") + "\n\n";
+}
 
 function documentBlock(documents: OpenDocuments | null | undefined, threadId: string, value: unknown): string | null | false {
   const parsed = documentShape.safeParse(value);
@@ -87,8 +108,9 @@ function whiteboardBlock(whiteboards: OpenWhiteboards | null | undefined, thread
 }
 
 /** null when no page is open or it is gone; false when the value is malformed. */
-export function openPageBlock(store: OpenPageStore, threadId: string, value: unknown, whiteboards?: OpenWhiteboards | null, documents?: OpenDocuments | null): string | null | false {
+export function openPageBlock(store: OpenPageStore, threadId: string, value: unknown, whiteboards?: OpenWhiteboards | null, documents?: OpenDocuments | null, sheets?: OpenSheets | null): string | null | false {
   if (value === undefined || value === null) return null;
+  if (isSheet(value)) return sheetBlock(sheets, threadId, value);
   if (isWhiteboard(value)) return whiteboardBlock(whiteboards, threadId, value);
   if (isDocument(value)) return documentBlock(documents, threadId, value);
   const parsed = appShape.safeParse(value);

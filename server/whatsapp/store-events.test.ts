@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -59,6 +59,45 @@ function setup(answers: WhatsAppAckResult[] = [], options: { fallback?: WhatsApp
 
 const message = { chat: person, id: "M1", sender: person, from_me: false, at: 1_700_000_000_000, kind: "text" as const, text: "hi" };
 const live = (id = "M1") => ({ type: "msg" as const, number: "n1", eid: "e1", source: "live" as const, message: { ...message, id }, ackToken: token("t1") });
+
+describe("the media file of a message that is deleted for everyone", () => {
+  const sha256 = "a".repeat(64);
+  const picture = (id: string) => ({ ...message, id, kind: "image" as const, media: { mime: "image/jpeg", size: 1, sha256, ref: "r" } });
+  const erase = (id: string) => ({ ...message, id, text: undefined, change: "delete" as const });
+  const say = (emit: (event: WhatsAppDriverEvent) => void, content: typeof message | ReturnType<typeof picture> | ReturnType<typeof erase>) =>
+    emit({ type: "msg", number: "n1", eid: "e1", source: "live", message: content, ackToken: token("t1") });
+
+  it("goes when no other message uses it", () => {
+    const { store, emit } = setup();
+    const file = join(store.mediaDir, sha256);
+    say(emit, picture("M1"));
+    say(emit, picture("M2"));
+    writeFileSync(file, "x");
+    say(emit, erase("M1"));
+    expect(existsSync(file)).toBe(true);
+    say(emit, erase("M2"));
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("goes when the history has the delete", async () => {
+    const { store, emit, answered } = setup();
+    const file = join(store.mediaDir, sha256);
+    say(emit, picture("M1"));
+    writeFileSync(file, "x");
+    emit({ type: "history", number: "n1", eid: "h1", progress: 1, last: true, messages: [erase("M1")], ackToken: token("h1") } as WhatsAppDriverEvent);
+    await expect.poll(() => answered.length).toBe(2);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("does not change the answer when it cannot be deleted", () => {
+    const { store, emit, answered, lines } = setup();
+    say(emit, picture("M1"));
+    mkdirSync(join(store.mediaDir, sha256));
+    say(emit, erase("M1"));
+    expect(answered.map((a) => a.outcome)).toEqual(["stored", "stored"]);
+    expect(lines).toEqual(["a media file could not be deleted"]);
+  });
+});
 
 describe("a message is stored before the engine hears `stored` (AC-29)", () => {
   it("has the row in the store at the moment of the answer", () => {

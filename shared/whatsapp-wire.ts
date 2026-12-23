@@ -27,6 +27,9 @@ export const WA_MAX_POLL_OPTIONS = 12;
 /** Characters in the text of one message, at most. */
 export const WA_MAX_TEXT_CHARS = 65_536;
 
+/** Bytes of one file that the child downloads, at most (the Rust side: `media::MAX_DOWNLOAD_BYTES`). */
+export const WA_MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024;
+
 /**
  * Opaque identifier made by the server: a number (a linked account) or a request. It carries no phone
  * number, name or address.
@@ -70,13 +73,16 @@ export const WA_MESSAGE_KINDS = [
   "unsupported",
 ] as const;
 
-/** Media that the child can download on request. `ref` is an opaque handle from the child, never a URL. */
+/** Opaque handle that the child makes for the file of a message. It is sealed: it is no URL and shows no key. */
+const mediaRef = z.string().min(1).max(2048);
+
+/** A file of a message. The child can download it with `download` when there is a `ref`. */
 const media = z.strictObject({
   mime: z.string().max(127),
   size: count,
   name: z.string().max(255).optional(),
   sha256: sha256.optional(),
-  ref: z.string().max(2048).optional(),
+  ref: mediaRef.optional(),
 });
 
 /**
@@ -103,7 +109,7 @@ const message = z.strictObject({
 });
 
 /** Why a command failed, as the child reports it. */
-export const WA_RESULT_ERRORS = ["not_linked", "not_found", "invalid", "rejected", "rate_limited", "failed"] as const;
+export const WA_RESULT_ERRORS = ["not_linked", "not_found", "invalid", "rejected", "rate_limited", "too_large", "failed"] as const;
 
 // ---- Commands: server to child ----
 
@@ -168,6 +174,20 @@ const historyRequest = z.strictObject({
   count: z.number().int().min(1).max(WA_MAX_HISTORY_REQUEST),
 });
 
+/**
+ * Download the file of a message into `path`. `ref` is the handle that came with the message, for the same number.
+ * The server makes the empty file first, and the child never creates one. `result` comes when all bytes are in the
+ * file. After an error the file can hold anything, and the server deletes it. The errors are `too_large` above `WA_MAX_DOWNLOAD_BYTES` and `not_found`
+ * when WhatsApp no longer has the file or the child cannot open the handle any more.
+ */
+const download = z.strictObject({
+  type: z.literal("download"),
+  id: opaqueId,
+  number: opaqueId,
+  ref: mediaRef,
+  path: z.string().min(1).max(4096),
+});
+
 /** Sign the number out of WhatsApp and delete its keys. */
 const logout = z.strictObject({ type: z.literal("logout"), id: opaqueId, number: opaqueId });
 
@@ -187,7 +207,7 @@ const stored = z.strictObject({
 });
 
 /** Every frame that the server may send. */
-export const waCommandSchema = z.discriminatedUnion("type", [linkQr, linkCode, send, revoke, typing, historyRequest, logout, shutdown, stored]);
+export const waCommandSchema = z.discriminatedUnion("type", [linkQr, linkCode, send, revoke, typing, historyRequest, download, logout, shutdown, stored]);
 
 // ---- Events: child to server ----
 

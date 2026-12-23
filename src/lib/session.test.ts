@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  BROWSER_SIGN_IN_FAILED, cloudOwnerOf, isConnected, isOwnerOrAdmin, previewBrowserSignIn, profileForSession, readSessionState, reasonWorthShowing, SERVICE_TRUST_REASON, signInWithBrowserGrant,
+  BROWSER_SIGN_IN_FAILED, cloudOwnerOf, isConnected, isOwnerOrAdmin, newAttemptId, previewBrowserSignIn, profileForSession, readSessionState, reasonWorthShowing, SERVICE_TRUST_REASON, signInWithBrowserGrant,
   startEmailSignIn, takeBrowserSignInFromLocation, takeInvitedEmailFromLocation, takePairingCodeFromLocation, verifyEmailSignIn,
   type SessionState,
 } from "./session";
@@ -190,5 +190,21 @@ describe("a new person on a full workspace", () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify(refusal), { status: 403, headers: { "content-type": "application/json" } }));
     expect(await startEmailSignIn("sam@example.test", fetchImpl)).toEqual({ ok: false, error: "This installation is full. Ask your admin to make room for you." });
     expect(await verifyEmailSignIn({ email: "sam@example.test", code: "12345678", label: "Laptop" }, fetchImpl)).toEqual({ ok: false, error: "This installation is full. Ask your admin to make room for you." });
+  });
+});
+
+describe("a pairing attempt id on a plain http page", () => {
+  it("uses getRandomValues when crypto.randomUUID is missing", () => {
+    const getRandomValues = vi.fn((bytes: Uint8Array) => {
+      bytes.fill(1);
+      return bytes;
+    });
+    vi.stubGlobal("crypto", { getRandomValues });
+    try {
+      expect(newAttemptId()).toBe("01010101-0101-4101-8101-010101010101");
+      expect(getRandomValues).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

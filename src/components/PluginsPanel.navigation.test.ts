@@ -8,6 +8,7 @@ import { api } from "@/state/store";
 // a finished fetch would leave it.
 const fixture = vi.hoisted(() => ({
   surface: "apps" as "apps" | "mcp",
+  config: undefined as { whatsappPreview?: boolean } | undefined,
   dispatch: vi.fn(),
   track: vi.fn(),
   bots: [] as unknown[],
@@ -39,7 +40,7 @@ vi.mock("react", async (original) => {
 vi.mock("@/state/store", () => ({
   api: vi.fn(() => new Promise(() => {})),
   useStore: () => ({
-    state: { pluginsSurface: fixture.surface, bots: fixture.bots, instances: fixture.instances },
+    state: { config: fixture.config, pluginsSurface: fixture.surface, bots: fixture.bots, instances: fixture.instances },
     dispatch: fixture.dispatch,
   }),
 }));
@@ -107,6 +108,7 @@ const bot = (id: string, extra: Partial<Bot> = {}) => ({ id, name: id, hidden: f
 beforeEach(() => {
   vi.stubGlobal("window", {});
   fixture.surface = "apps";
+  fixture.config = undefined;
   fixture.dispatch.mockReset();
   fixture.track.mockReset();
   fixture.effects = [];
@@ -200,6 +202,13 @@ describe("Apps pop-up", () => {
     fixture.overrides.set(HOSTED_CONNECTED, null);
     fixture.overrides.set(SEARCH, "tiktok");
     expect([...render().html.matchAll(/data-hosted-app="([^"]+)"/g)].map((match) => match[1]).sort()).toEqual(["repliz", "tebar", "tiktok", "tiktok-ads"]);
+  });
+  it("says that nothing matches while the WhatsApp card has nothing to offer", () => {
+    fixture.config = { whatsappPreview: true };
+    fixture.overrides.set(SEARCH, "customers number");
+    expect(render().html).toContain("No apps found");
+    fixture.overrides.set(fixture.index - 2, true);
+    expect(render().html).not.toContain("No apps found");
   });
   it("finds the two hosted cards whose text mentions a broadcast", () => {
     fixture.overrides.set(HOSTED_CONNECTED, null);

@@ -16,7 +16,7 @@ import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps
 import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
 import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.ts";
 import { parseDataContext, type DataContext } from "../data-context.ts";
-import { OPEN_PAGE_BAD, openPageBlock, openWhiteboardView, type OpenDocuments, type OpenWhiteboards } from "../open-page.ts";
+import { OPEN_PAGE_BAD, openPageBlock, openWhiteboardView, type OpenDocuments, type OpenSheets, type OpenWhiteboards } from "../open-page.ts";
 import { preparePointed } from "../pointed.ts";
 import type { Handoffs } from "../delta-context.ts";
 import type { OneOnOneGoals } from "../host/one-on-one-goals.ts";
@@ -71,6 +71,7 @@ export interface BotMessageRouteDeps {
   whiteboards?(): OpenWhiteboards | null;
   /** The documents a person can have open beside a chat. */
   documents?(): OpenDocuments | null;
+  sheets?(): OpenSheets | null;
   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
   noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null;
   routines(): RoutineManager | null;
@@ -310,7 +311,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (appSent && !appSent.ok) return json(res, appSent.status, { error: appSent.error });
       const pointed = pointing ? preparePointed(store, threadId, body.pointed) : null;
       if (pointed && !pointed.ok) return json(res, pointed.status, refusalBody(pointed));
-      const openPage = pageOpen ? openPageBlock(store, threadId, body.openPage, deps.whiteboards?.(), deps.documents?.()) : null;
+      const openPage = pageOpen ? openPageBlock(store, threadId, body.openPage, deps.whiteboards?.(), deps.documents?.(), deps.sheets?.()) : null;
       const whiteboardView = openPage ? openWhiteboardView(deps.whiteboards?.(), threadId, body.openPage) : null;
       if (openPage === false) return json(res, 400, { error: OPEN_PAGE_BAD });
       const text = press ? press.text : appSent ? appSent.text : typed;

@@ -5,6 +5,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::io::{self, Read};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,8 +31,8 @@ use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::http::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use whatsapp_rust::transport::{Transport, TransportError, TransportEvent, TransportFactory};
 use whatsapp_rust::wacore::net::{
-    DisconnectReason, RacingTransportFactory, WHATSAPP_WEB_ORIGIN, WHATSAPP_WEB_WS_URL,
-    WHATSAPP_WEB_WS_URL_FALLBACK,
+    DisconnectReason, RacingTransportFactory, StreamingHttpResponse, WHATSAPP_WEB_ORIGIN,
+    WHATSAPP_WEB_WS_URL, WHATSAPP_WEB_WS_URL_FALLBACK,
 };
 use whatsapp_rust::{ClientOptions, TokioRuntime};
 
@@ -42,8 +43,11 @@ const HTTP_CONNECT: Duration = Duration::from_secs(10);
 const HTTP_TOTAL: Duration = Duration::from_secs(20);
 /// How long one address of a chat endpoint may take to answer, before the next one gets its turn.
 const ADDRESS: Duration = Duration::from_secs(5);
-/// The largest answer. The client gets only small texts until it loads media.
+/// The largest answer to a request that is not for a file.
 const MAX_ANSWER_BYTES: u64 = 10 << 20;
+/// The limits of one try to download a file.
+const FILE_TOTAL: Duration = Duration::from_secs(90);
+const MAX_FILE_BYTES: u64 = 20 << 20;
 /// The largest message from WhatsApp. One frame of the protocol has less than 16 MiB, and a message can
 /// hold a few of them.
 const MAX_MESSAGE_BYTES: usize = 20 << 20;
@@ -307,6 +311,35 @@ impl HttpClient for Https {
         tokio::task::spawn_blocking(move || send(&agent, &request))
             .await
             .map_err(|_| HttpError::adapter(NetworkError::Request))?
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    /// The client calls this only for the files of messages and of the history, each with a GET.
+    fn execute_streaming(&self, request: HttpRequest) -> Result<StreamingHttpResponse, HttpError> {
+        if request.method != "GET" {
+            return Err(HttpError::adapter(NetworkError::Request));
+        }
+        let headers = request.headers.iter();
+        let get = headers.fold(self.0.get(&request.url), |get, (name, value)| {
+            get.header(name, value)
+        });
+        let get = get.config().timeout_global(Some(FILE_TOTAL)).build();
+        let (head, body) = get.call().map_err(request_error)?.into_parts();
+        let body = body.into_with_config().limit(MAX_FILE_BYTES).reader();
+        let status = head.status.as_u16();
+        Ok(StreamingHttpResponse::new(status, Box::new(Body(body))))
+    }
+}
+
+/// The library error can hold the address of the request, so only its kind goes on.
+struct Body<R>(R);
+
+impl<R: Read> Read for Body<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.0.read(bytes).map_err(|error| error.kind().into())
     }
 }
 

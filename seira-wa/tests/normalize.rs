@@ -3,10 +3,11 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use seira_wa::event::{Event, HistoryBatch, Message, Newsletter, PollVote, Reaction, Source};
+use seira_wa::media::{FileKind, Lock, RemoteFile};
 use seira_wa::normalize::{
     Account, Arrived, History, SealedVote, Unreadable, connection, group, incoming_call, message,
     missed_call, newsletter, post, receipts, unavailable_notice,
@@ -57,6 +58,7 @@ fn account() -> Account {
     Account {
         phone: jid("10000000001:7@s.whatsapp.net"),
         lid: Some(jid("20000000001:7@lid")),
+        refer: Arc::new(|_| Some("handle".into())),
     }
 }
 
@@ -126,7 +128,9 @@ fn image() -> wa::message::ImageMessage {
     image.file_sha256 = Some(vec![0xAB; 32]);
     image.caption = Some("the garden".into());
     image.url = Some("https://example.invalid/file".into());
+    image.direct_path = Some("/v/file".into());
     image.media_key = Some(vec![7; 32]);
+    image.file_enc_sha256 = Some(vec![8; 32]);
     image
 }
 
@@ -254,7 +258,9 @@ fn a_file_has_its_details_but_no_address_and_no_key() {
     assert_eq!(picture["text"], "the garden");
     assert_eq!(
         picture["media"],
-        json!({ "mime": "image/jpeg", "size": 2048, "sha256": "ab".repeat(32) })
+        json!({
+            "mime": "image/jpeg", "size": 2048, "sha256": "ab".repeat(32), "ref": "handle"
+        })
     );
 
     let mut file = wa::message::DocumentMessage::default();
@@ -272,6 +278,73 @@ fn a_file_has_its_details_but_no_address_and_no_key() {
         document["media"],
         json!({ "mime": "m".repeat(127), "size": 1_000_000_000, "name": "n".repeat(255) })
     );
+}
+
+/// The files that a message from Ann with this content asks a handle for.
+fn files(content: wa::Message) -> Vec<RemoteFile> {
+    let files = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&files);
+    let account = Account {
+        refer: Arc::new(move |file| {
+            seen.lock().unwrap().push(file.clone());
+            None
+        }),
+        ..account()
+    };
+    let Some(Arrived::Message(message)) = message(&arrived(info(ANN, ANN), content), &account)
+    else {
+        panic!("not a message");
+    };
+    assert!(json!(message)["media"].get("ref").is_none());
+    let files = files.lock().unwrap();
+    files.clone()
+}
+
+#[test]
+fn a_file_gets_a_handle_only_when_it_can_be_downloaded() {
+    let whole = RemoteFile {
+        kind: FileKind::Image,
+        path: "/v/file".into(),
+        size: 2048,
+        sha256: [0xAB; 32],
+        lock: Some(Lock {
+            key: [7; 32],
+            sha256: [8; 32],
+        }),
+    };
+    let with = |change: fn(&mut wa::message::ImageMessage)| {
+        let mut image = image();
+        change(&mut image);
+        files(content(|message| {
+            message.image_message = Some(image).into()
+        }))
+    };
+    assert!(with(|_| {}) == [whole.clone()]);
+    // A channel post is not encrypted.
+    let plain = with(|image| {
+        image.media_key = None;
+        image.file_enc_sha256 = None;
+    });
+    assert!(
+        plain
+            == [RemoteFile {
+                lock: None,
+                ..whole
+            }]
+    );
+    let broken: [fn(&mut wa::message::ImageMessage); 5] = [
+        |image| image.direct_path = None,
+        |image| image.file_sha256 = None,
+        |image| image.file_sha256 = Some(vec![1; 31]),
+        |image| image.file_enc_sha256 = None,
+        |image| image.media_key = Some(vec![1; 33]),
+    ];
+    for change in broken {
+        assert!(with(change).is_empty());
+    }
+    for (_, once) in seen_once() {
+        assert!(files(once).is_empty());
+    }
 }
 
 #[test]

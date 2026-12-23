@@ -214,5 +214,10 @@ async fn the_unavailable_backend_fails_every_call() {
     let Ok(Command::Revoke(revoke)) = Command::parse(&revoke) else {
         panic!("not revoke");
     };
-    assert_eq!(backend.revoke(cancel, &revoke).await, want);
+    assert_eq!(backend.revoke(cancel.clone(), &revoke).await, want);
+    let download = r#"{"type":"download","id":"r1","number":"n1","ref":"ab","path":"/a"}"#;
+    let Ok(Command::Download(download)) = Command::parse(download) else {
+        panic!("not download");
+    };
+    assert_eq!(backend.download(cancel, &download).await, want);
 }

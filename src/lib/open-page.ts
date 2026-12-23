@@ -3,12 +3,13 @@ import type { WhiteboardViewRef } from "../../shared/whiteboard";
 // The page the person has open in the chat's page pane. It travels with what they type, so the bot knows which page
 // "this" means while the page sits beside the conversation.
 export type OpenPage =
-  | { appId: string; rev: number; whiteboard?: undefined; document?: undefined }
-  | { appId?: undefined; whiteboard: WhiteboardViewRef; document?: undefined }
-  | { appId?: undefined; whiteboard?: undefined; document: { documentId: string; seq: number } };
+  | { appId: string; rev: number; whiteboard?: undefined; document?: undefined; sheet?: undefined }
+  | { appId?: undefined; whiteboard: WhiteboardViewRef; document?: undefined; sheet?: undefined }
+  | { appId?: undefined; whiteboard?: undefined; document: { documentId: string; seq: number }; sheet?: undefined }
+  | { appId?: undefined; whiteboard?: undefined; document?: undefined; sheet: { sheetId: string; seq: number } };
 
-/** What names an open page: the message id of an app page, or the id of a whiteboard or a document. */
-export const openPageKey = (page: OpenPage): string => page.appId ?? page.whiteboard?.boardId ?? page.document!.documentId;
+/** What names an open page: the message id of an app page, or the id of a whiteboard, a document or a sheet. */
+export const openPageKey = (page: OpenPage): string => page.appId ?? page.whiteboard?.boardId ?? page.document?.documentId ?? page.sheet!.sheetId;
 
 const open = new Map<string, OpenPage>();
 const listeners = new Set<() => void>();

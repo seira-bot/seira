@@ -23,6 +23,7 @@ const fixture = vi.hoisted(() => ({
   config: undefined as unknown,
   board: vi.fn(async (_threadId: string) => ({ id: "wb1" })),
   doc: vi.fn(async (_threadId: string) => ({ id: "doc1" })),
+  sheet: vi.fn(async (_threadId: string) => ({ id: "sht1" })),
 }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
@@ -36,6 +37,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 });
 vi.mock("@/state/whiteboard-boards", () => ({ createAndOpenWhiteboard: (threadId: string) => fixture.board(threadId) }));
 vi.mock("@/state/documents", () => ({ createAndOpenDocument: (threadId: string) => fixture.doc(threadId) }));
+vi.mock("@/state/sheets", () => ({ createAndOpenSheet: (threadId: string) => fixture.sheet(threadId) }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/lib/cloud-guest", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/cloud-guest")>(), useReactor: () => "user" }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
@@ -132,8 +134,8 @@ describe("the Simple composer in a bot chat", () => {
     const tone = userBubbleTone("purple");
     expect(fixture.call).toMatchObject({ bot: { id: "atlas" }, placement: "composer", fill: tone.background, ink: tone.ink });
     openPlus();
-    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["attach", "goal", "teach", "whiteboard", "document"]);
-    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.textContent)).toEqual(["Attach files", "Work until done", "Teach a task", "Whiteboard", "Document"]);
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["attach", "goal", "teach", "whiteboard", "document", "sheet"]);
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.textContent)).toEqual(["Attach files", "Work until done", "Teach a task", "Whiteboard", "Document", "Sheet"]);
     const row = menu()!.querySelector("[data-menu-key='attach']")!.className.split(" ");
     expect(row).toEqual(expect.arrayContaining(["min-h-[30px]", "gap-2", "px-2", "text-[14px]"]));
     expect(menu()!.className.split(" ")).toEqual(expect.arrayContaining(["popover-surface", "bg-menu", "w-max", "min-w-[220px]", "max-w-[280px]"]));
@@ -336,7 +338,7 @@ describe("the Simple composer in a group chat", () => {
     restoreComposerDraft(`group:${room.id}:${room.threadId}`, { text: "", attachments: [] });
     render({ group: room, members: [bot, peer] });
     openPlus();
-    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["attach", "goal", "teach", "whiteboard", "document"]);
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["attach", "goal", "teach", "whiteboard", "document", "sheet"]);
     click(item("goal"));
     const chip = container.querySelector("[data-goal-chip]");
     expect(chip?.getAttribute("aria-label")).toBe("Turn off Finish together");
@@ -376,6 +378,18 @@ describe("the Advanced composer", () => {
     expect(fixture.doc).toHaveBeenCalledExactlyOnceWith("atlas-thread");
     render({ group: { ...room, dm: true }, members: [bot, peer] });
     expect(container.querySelector('button[aria-label="Document"]')).toBeNull();
+  });
+
+  it("offers a sheet button too, which makes a sheet in this chat", () => {
+    fixture.advanced = true;
+    fixture.sheet.mockClear();
+    render({ bot });
+    const sheet = container.querySelector<HTMLButtonElement>('button[aria-label="Sheet"]');
+    expect(sheet?.getAttribute("data-ui")).toBe("composer.sheet");
+    click(sheet);
+    expect(fixture.sheet).toHaveBeenCalledExactlyOnceWith("atlas-thread");
+    render({ group: { ...room, dm: true }, members: [bot, peer] });
+    expect(container.querySelector('button[aria-label="Sheet"]')).toBeNull();
   });
 
   it("keeps the attach button, the approval chip and the call button, with no +, on Simple's card", () => {

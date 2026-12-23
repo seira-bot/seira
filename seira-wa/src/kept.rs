@@ -192,6 +192,7 @@ mod tests {
         let account = Account {
             phone: "10000000001@s.whatsapp.net".parse().unwrap(),
             lid: None,
+            refer: Arc::new(|_| None),
         };
         match normalize::message(arrived, &account) {
             Some(Arrived::Message(message)) => json!(message),

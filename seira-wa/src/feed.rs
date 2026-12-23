@@ -77,6 +77,16 @@ impl Feed {
         *lock(slot) = Arc::downgrade(client);
     }
 
+    /// The account that `client` serves, once it is linked.
+    pub fn account(&self, client: &Client) -> Option<Account> {
+        let references = self.sessions.references(&self.number);
+        Some(Account {
+            phone: client.pn()?,
+            lid: client.lid(),
+            refer: Arc::new(move |file| references.of(file)),
+        })
+    }
+
     pub fn emit(&self, event: &Event<'_>) {
         self.events.emit(event);
     }
@@ -145,7 +155,7 @@ impl Feed {
     }
 
     async fn store_kept(&self, client: &Client, place: i64, secrets: Instant) -> HookResult {
-        let account = account(client).ok_or(Unconfirmed::Stopped)?;
+        let account = self.account(client).ok_or(Unconfirmed::Stopped)?;
         let Some(bytes) = self.sessions.begin_message(self.device_id, place).await? else {
             return Ok(());
         };
@@ -167,7 +177,7 @@ impl Feed {
     /// confirmation of each of these, so one that the server does not store is lost. A channel post is
     /// read again after the next connection.
     pub async fn report(&self, client: &Client, event: &ClientEvent) {
-        let Some(account) = account(client) else {
+        let Some(account) = self.account(client) else {
             return;
         };
         match event {
@@ -323,7 +333,7 @@ impl Feed {
     }
 
     async fn store_messages(&self, client: &Client, batch: &[InboundMessage]) -> HookResult {
-        let account = account(client).ok_or(Unconfirmed::Stopped)?;
+        let account = self.account(client).ok_or(Unconfirmed::Stopped)?;
         let secrets = Instant::now() + SECRET_WAIT;
         for arrived in batch {
             self.store(client, arrived, &account, secrets).await?;
@@ -337,7 +347,7 @@ impl Feed {
         metadata: &HistorySyncMetadata<'_>,
         compressed: &[u8],
     ) -> HookResult {
-        let account = account(client).ok_or(Unconfirmed::Stopped)?;
+        let account = self.account(client).ok_or(Unconfirmed::Stopped)?;
         let request = metadata.peer_data_request_session_id;
         let part = LazyHistorySync::new(
             Bytes::copy_from_slice(compressed),
@@ -456,13 +466,6 @@ impl HistorySyncDurabilityHook for Hooks {
         }
         stored
     }
-}
-
-pub fn account(client: &Client) -> Option<Account> {
-    Some(Account {
-        phone: client.pn()?,
-        lid: client.lid(),
-    })
 }
 
 /// The LID of a phone-number address, or the reverse, when the client has learned it.

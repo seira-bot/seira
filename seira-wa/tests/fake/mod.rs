@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use seira_wa::backend::{Backend, BackendError, Code, Events};
 use seira_wa::command::{
-    HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState,
+    Download, HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -36,6 +36,10 @@ pub enum Call {
         chat: String,
         before: String,
         count: u8,
+    },
+    Download {
+        reference: String,
+        path: String,
     },
 }
 
@@ -231,6 +235,18 @@ impl Backend for FakeBackend {
             chat: request.chat.as_str().into(),
             before: request.before.as_str().into(),
             count: request.count.get(),
+        };
+        self.chat(cancel, call).await
+    }
+
+    async fn download(
+        &self,
+        cancel: CancellationToken,
+        download: &Download,
+    ) -> Result<(), BackendError> {
+        let call = Call::Download {
+            reference: download.reference.as_str().into(),
+            path: download.path.as_str().into(),
         };
         self.chat(cancel, call).await
     }

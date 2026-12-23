@@ -108,6 +108,20 @@ export type StoredMessage = {
   reactions: ReactionCount[];
 };
 
+/** Names one stored message. Two people can use the same message id in a chat. */
+export type MessageKey = Pick<StoredMessage, "numberId" | "chat" | "id" | "sender">;
+
+/** The file of a message. `name` and `mime` are what the sender wrote. */
+export type StoredMedia = {
+  mime: string;
+  /** What the sender says about the size, in bytes. */
+  size: number;
+  name: string | null;
+  sha256: string | null;
+  /** The handle of the engine for a `download`. */
+  ref: string | null;
+};
+
 export type StoredChat = {
   numberId: string;
   chat: string;
@@ -159,6 +173,10 @@ export interface ChatStore {
   makePrivate(numberId: string, chat: string): Pick<StoreResult, "droppedMedia">;
   chat(numberId: string, chat: string): StoredChat | undefined;
   messages(numberId: string, chat: string): StoredMessage[];
+  /** The file of a message that `messages` returns now, so not of a private, deleted or expired one. */
+  media(message: MessageKey): StoredMedia | undefined;
+  /** If any stored message has this file. */
+  usesMedia(sha256: string): boolean;
   search(numberId: string, query: string, limit?: number): StoredMessage[];
   close(): void;
 }
@@ -217,6 +235,7 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS wa_message_chat_at ON wa_message (number_id, chat_jid, at);
   CREATE INDEX IF NOT EXISTS wa_message_expires ON wa_message (expires_at) WHERE expires_at IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS wa_message_media ON wa_message (media_sha256) WHERE media_sha256 IS NOT NULL;
   CREATE TABLE IF NOT EXISTS wa_reaction (
     number_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
@@ -360,6 +379,10 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   const deleteReactionsOf = db.prepare("DELETE FROM wa_reaction WHERE number_id = ? AND chat_jid = ? AND message_id = ?");
   const deleteVotesOf = db.prepare("DELETE FROM wa_vote WHERE number_id = ? AND chat_jid = ? AND poll_id = ?");
   const mediaInUse = db.prepare("SELECT 1 FROM wa_message WHERE media_sha256 = ? LIMIT 1");
+  const findMedia = db.prepare(
+    `SELECT media_mime AS mime, media_size AS size, media_name AS name, media_sha256 AS sha256, media_ref AS ref FROM wa_message
+     WHERE number_id = ? AND chat_jid = ? AND id = ? AND sender = ? AND media_mime IS NOT NULL AND (expires_at IS NULL OR expires_at > ?)`,
+  );
   const log = db.prepare("INSERT INTO wa_log (at, number_id, event, detail) VALUES (?, ?, ?, ?)");
   const setGroup = db.prepare(
     `INSERT INTO wa_chat (number_id, chat_jid, kind, title, parent_jid, member_count, we_admin, admins_only, ephemeral_secs)
@@ -658,6 +681,14 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         .prepare("SELECT * FROM wa_message WHERE number_id = ? AND chat_jid = ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY at, seq")
         .all(numberId, chat, now()) as Row[];
       return rows.map(toMessage);
+    },
+    media({ numberId, chat, id, sender }) {
+      if (keepPrivate(numberId, chat)) return undefined;
+      const row = findMedia.get(numberId, chat, id, sender, now()) as StoredMedia | undefined;
+      return row && { ...row };
+    },
+    usesMedia(sha256) {
+      return mediaInUse.get(sha256) !== undefined;
     },
     search(numberId, query, limit = 20) {
       // The phrase is quoted, so a search word cannot act as an FTS operator.

@@ -1,6 +1,6 @@
 //! The network code against TLS servers on this computer.
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -138,6 +138,8 @@ async fn pages(mut stream: TlsStream<TcpStream>) {
         "/echo" => ("200 OK", "", request),
         "/broken" => ("503 Unavailable", "", "try later".to_owned()),
         "/large" => ("200 OK", "", "a".repeat((10 << 20) + 1)),
+        "/file" => ("200 OK", "", "a".repeat((10 << 20) + 1)),
+        "/large-file" => ("200 OK", "", "a".repeat((20 << 20) + 1)),
         "/large-error" => ("503 Unavailable", "", "a".repeat((10 << 20) + 1)),
         "/target" => ("200 OK", "", "target".to_owned()),
         _ => panic!("an unknown page"),
@@ -298,6 +300,44 @@ async fn an_answer_that_is_too_large_is_refused() {
         .await;
     let error = error.unwrap();
     assert_eq!((error.status_code, error.body.len()), (503, 0));
+}
+
+#[tokio::test]
+async fn a_file_is_read_as_it_comes() {
+    let server = Server::start("localhost", pages).await;
+    let trusted = server.trust();
+    // The status, how many bytes came, and if they ended without an error.
+    let read = async |trust: &Trust, request: HttpRequest| {
+        let http = Https::new(trust);
+        assert!(http.supports_streaming());
+        let read = tokio::task::spawn_blocking(move || {
+            let mut answer = http.execute_streaming(request).map_err(|e| e.to_string())?;
+            let end = answer.body.read_to_end(&mut Vec::new());
+            Ok::<_, String>((answer.status_code, end.map_err(|error| error.to_string())))
+        });
+        read.await.unwrap()
+    };
+    let get = |path: &str| HttpRequest::get(server.url(path));
+
+    let file = read(&trusted, get("/file")).await;
+    assert_eq!(file, Ok((200, Ok((10 << 20) + 1))));
+    // A redirect is not followed.
+    assert_eq!(read(&trusted, get("/moved")).await, Ok((302, Ok(0))));
+    let accepted = server.accepted.load(Ordering::SeqCst);
+    assert_eq!(accepted, 2);
+
+    let (status, end) = read(&trusted, get("/large-file")).await.unwrap();
+    assert_eq!(status, 200);
+    // The error of the library stays out, because it can hold the address.
+    let hidden = io::Error::from(io::ErrorKind::Other).to_string();
+    assert_eq!(end, Err(hidden));
+
+    let refused = Err("the request failed".to_owned());
+    assert_eq!(read(&system(), get("/file")).await, refused);
+    let open = HttpRequest::get(format!("http://localhost:{}/file", server.port));
+    assert_eq!(read(&trusted, open).await, refused);
+    let post = HttpRequest::post(server.url("/echo"));
+    assert_eq!(read(&trusted, post).await, refused);
 }
 
 #[tokio::test]

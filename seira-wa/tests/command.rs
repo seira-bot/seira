@@ -83,6 +83,12 @@ fn reads_every_command() {
         assert_eq!(command.count.get(), want);
     }
 
+    let Command::Download(command) = parse(&download("ab12", "/data/a.part")) else {
+        panic!("not download");
+    };
+    assert_eq!(command.reference.as_str(), "ab12");
+    assert_eq!(command.path.as_str(), "/data/a.part");
+
     assert!(matches!(
         parse(r#"{"number":"n1","id":"r1","type":"logout"}"#),
         Command::Logout(_)
@@ -103,6 +109,11 @@ fn reads_every_command() {
         assert_eq!(command.event.as_str(), "e1");
         assert_eq!(command.outcome, want);
     }
+}
+
+fn download(reference: &str, path: &str) -> String {
+    json!({ "type": "download", "id": "r1", "number": "n1", "ref": reference, "path": path })
+        .to_string()
 }
 
 fn history(count: &str) -> String {
@@ -154,6 +165,8 @@ fn refuses_a_wrong_type_or_shape() {
         r#"{"type":"typing","id":"r1","number":"n1","chat":"1@g.us","state":"recording"}"#,
         r#"{"type":"history_request","id":"r1","number":"n1","chat":"1@g.us","before":"A","before_from_me":false,"count":1}"#,
         r#"{"type":"history_request","id":"r1","number":"n1","chat":"1@g.us","before":"A","before_at":1,"count":1}"#,
+        r#"{"type":"download","id":"r1","number":"n1","path":"/a"}"#,
+        r#"{"type":"download","id":"r1","number":"n1","ref":"ab"}"#,
         r#"{"type":"logout","id":"r1"}"#,
         r#"{"type":"stored","number":"n1","outcome":"stored"}"#,
         r#"{"type":"stored","number":"n1","event":"e1"}"#,
@@ -198,6 +211,7 @@ fn refuses_an_extra_field_in_every_command() {
         json!({ "type": "revoke", "id": "r1", "number": "n1", "chat": "1@g.us", "message": "A" }),
         json!({ "type": "typing", "id": "r1", "number": "n1", "chat": "1@g.us", "state": "paused" }),
         json!({ "type": "history_request", "id": "r1", "number": "n1", "chat": "1@g.us", "before": "A", "before_at": 0, "before_from_me": true, "count": 1 }),
+        json!({ "type": "download", "id": "r1", "number": "n1", "ref": "ab", "path": "/a" }),
         json!({ "type": "logout", "id": "r1", "number": "n1" }),
         json!({ "type": "shutdown" }),
         json!({ "type": "stored", "number": "n1", "event": "e1", "outcome": "stored" }),
@@ -254,6 +268,15 @@ fn keeps_the_limits_of_each_field() {
         &format!("{user}@{server}g"),
     ] {
         refuses(&revoke(chat, "ABC"));
+    }
+    parse(&download(&"a".repeat(2048), &"p".repeat(4096)));
+    for (reference, path) in [
+        ("", "/a"),
+        (&*"a".repeat(2049), "/a"),
+        ("ab", ""),
+        ("ab", &"p".repeat(4097)),
+    ] {
+        refuses(&download(reference, path));
     }
     for message in ["", "A B", "A:B", &"A".repeat(129)] {
         refuses(&revoke("1@g.us", message));

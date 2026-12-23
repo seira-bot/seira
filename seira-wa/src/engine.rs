@@ -131,6 +131,12 @@ where
                         backend.typing(cancel, &command).await.map(|()| None)
                     });
                 }
+                Command::Download(command) => {
+                    let (id, number) = (command.id.clone(), command.number.clone());
+                    self.spawn(commands, id, number, |backend, cancel| async move {
+                        backend.download(cancel, &command).await.map(|()| None)
+                    });
+                }
                 Command::HistoryRequest(command) => {
                     let (id, number) = (command.id.clone(), command.number.clone());
                     self.spawn(commands, id, number, |backend, cancel| async move {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use crate::backend::{Backend, BackendError, Code, Events};
-use crate::command::{HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing};
+use crate::command::{Download, HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing};
 
 /// The backend of a build without a WhatsApp client: every call fails with
 /// [`BackendError::Unavailable`].
@@ -66,6 +66,14 @@ impl Backend for UnavailableBackend {
         &self,
         _cancel: CancellationToken,
         _request: &HistoryRequest,
+    ) -> Result<(), BackendError> {
+        Err(BackendError::Unavailable)
+    }
+
+    async fn download(
+        &self,
+        _cancel: CancellationToken,
+        _download: &Download,
     ) -> Result<(), BackendError> {
         Err(BackendError::Unavailable)
     }

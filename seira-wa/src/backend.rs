@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use crate::ack::Unconfirmed;
-use crate::command::{HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing};
+use crate::command::{Download, HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing};
 use crate::event::Event;
 
 /// Where a backend reports what happens on its numbers.
@@ -107,6 +107,15 @@ pub trait Backend: Send + Sync {
         cancel: CancellationToken,
         request: &HistoryRequest,
     ) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Downloads the file of a message into the file that the server made for it.
+    ///
+    /// Returns [`BackendError::NotFound`] when WhatsApp no longer has the file.
+    fn download(
+        &self,
+        cancel: CancellationToken,
+        download: &Download,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send;
 }
 
 /// Why a backend call failed. It carries no detail, so no private text can leave with it.
@@ -118,6 +127,7 @@ pub enum BackendError {
     Invalid,
     Rejected,
     RateLimited,
+    TooLarge,
     CodeExpired,
     Cancelled,
     /// This build or process has no WhatsApp client.
@@ -133,6 +143,7 @@ impl fmt::Display for BackendError {
             Self::Invalid => "invalid request",
             Self::Rejected => "rejected",
             Self::RateLimited => "rate limited",
+            Self::TooLarge => "too large",
             Self::CodeExpired => "linking code expired",
             Self::Cancelled => "cancelled",
             Self::Unavailable => "WhatsApp client is not available",

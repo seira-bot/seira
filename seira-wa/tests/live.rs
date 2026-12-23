@@ -26,6 +26,7 @@ use tokio::time::{Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use whatsapp::person::Person;
 use whatsapp::{DEVICE, Dial, Uploads, WhatsApp, attribute};
+use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::handshake::NoiseCertPolicy;
 use whatsapp_rust::protobuf::Message as _;
 use whatsapp_rust::wacore::poll::{compute_option_hash, encrypt_poll_vote_with_secret};
@@ -605,6 +606,79 @@ async fn a_file_is_uploaded_and_sent() {
     assert_eq!(image.mimetype.as_deref(), Some("image/png"));
     assert_eq!(image.file_length, Some(17));
     assert_eq!(image.direct_path.as_deref(), Some("/file"));
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_is_downloaded_into_a_file_that_exists() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    let garden = rig.folder.path().join("garden.png");
+    fs::write(&garden, b"synthetic picture").unwrap();
+    let send = json!({
+        "type": "send", "chat": ANN, "media": { "path": garden, "mime": "image/png" }
+    });
+    assert_eq!(helper.run(send).await["ok"], true);
+    let encrypted = rig.uploads.files.lock().unwrap()[0].clone();
+    let sent = rig.sent("message");
+    let message = ann.decrypt(&DEVICE.parse().unwrap(), &sent[0]).await;
+
+    let mut large = message.clone();
+    let image = large.image_message.as_option_mut().unwrap();
+    image.file_length = Some((16 << 20) + 1);
+    let mut handles = Vec::new();
+    for (id, message) in [("A1", &message), ("A2", &large)] {
+        rig.server.write(&ann, id, message).await;
+        let event = helper.event("msg").await;
+        helper.answer(&event, "stored");
+        let handle = event["message"]["media"]["ref"].as_str();
+        handles.push(handle.unwrap().to_owned());
+    }
+    let [handle, large] = &handles[..] else {
+        panic!("not two handles");
+    };
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("a.part");
+    let download = |handle: &str| json!({ "type": "download", "ref": handle, "path": path });
+    let serve = |status, bytes: &Bytes| {
+        *rig.uploads.served.lock().unwrap() = Some((status, bytes.clone()));
+    };
+
+    // The file is not there, so no new one comes.
+    serve(200, &encrypted);
+    let missing = helper.run(download(handle)).await;
+    assert_eq!(missing["error"], "invalid");
+    assert!(!path.exists());
+    assert!(rig.uploads.asked.lock().unwrap().is_empty());
+
+    fs::write(&path, b"").unwrap();
+    let saved = helper.run(download(handle)).await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(fs::read(&path).unwrap(), b"synthetic picture");
+    let asked = rig.uploads.asked.lock().unwrap().clone();
+    assert!(asked[0].starts_with("https://media.invalid/file"));
+
+    let mut changed = encrypted.to_vec();
+    changed[0] ^= 1;
+    for (status, bytes, error) in [
+        (404, Bytes::new(), "not_found"),
+        (410, Bytes::new(), "not_found"),
+        (500, Bytes::new(), "failed"),
+        (200, changed.into(), "failed"),
+        // More bytes than the sender said, and than the limit.
+        (200, vec![7; (17 << 20) + 10].into(), "too_large"),
+    ] {
+        fs::write(&path, b"").unwrap();
+        serve(status, &bytes);
+        assert_eq!(helper.run(download(handle)).await["error"], error);
+        assert_eq!(fs::read(&path).unwrap(), b"", "{status}");
+    }
+    let asked = rig.uploads.asked.lock().unwrap().len();
+    assert_eq!(helper.run(download(large)).await["error"], "too_large");
+    assert_eq!(helper.run(download("ab12")).await["error"], "not_found");
+    assert_eq!(rig.uploads.asked.lock().unwrap().len(), asked);
     helper.shutdown().await;
 }
 

@@ -288,6 +288,7 @@ export function PluginsPanel() {
 
   const { suggestions, picking, pick } = useSuggestedApps(cards !== null && configured && inventoryPhase === "ready", `${cardsRefresh}:${Object.keys(status).filter((slug) => status[slug]?.connected).sort().join()}`);
   const [disconnecting, setDisconnecting] = useState<{ slug: string; label: string; account: ConnectorAccount; name: string } | null>(null); disconnectingRef.current = disconnecting;
+  const [whatsappShown, setWhatsappShown] = useState(false);
   const [featuredSlot, setFeaturedSlot] = useState<HTMLElement | null>(null);
   const [githubDialog, setGithubDialog] = useReducer((_open: boolean, next: boolean) => next, false);
   const usage = useAppUsage(cards !== null, cardsRefresh);
@@ -424,7 +425,7 @@ export function PluginsPanel() {
   const categoryInMore = category !== null && moreCategories.includes(category);
   const inCategoryView = filter === "all" && category !== null && !searching;
   const showWhatsApp = state.config?.whatsappPreview === true && listing !== "connected" && (!inCategoryView || category === "communication") && searchMatches(`${WHATSAPP_CARD_SEARCH} ${t("apps.whatsapp.description")}`);
-  const nativeCardsShown = (!inCategoryView && (shownHosted.size > 0 || showEmail || showX || showGithub)) || showWhatsApp || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
+  const nativeCardsShown = (!inCategoryView && (shownHosted.size > 0 || showEmail || showX || showGithub)) || (showWhatsApp && whatsappShown) || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
   const lastCard = github !== null && !isConnected("github") ? visible.find((card) => card.slug === "github") : undefined;
   const withoutLast = lastCard ? visible.filter((card) => card !== lastCard) : visible;
   const categoryCards = inCategoryView ? visible.filter((card) => inCategory(card, category) && card !== lastCard).concat(lastCard && inCategory(lastCard, category) ? [lastCard] : []) : visible;
@@ -732,7 +733,7 @@ export function PluginsPanel() {
                 <McpServersPanel hostedCards={{ shown: (id) => !inCategoryView && shownHosted.has(id), featured: sectioned ? featuredSlot : null, onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
                 <div data-native-card="x" className={showX && !inCategoryView ? "contents" : "hidden"}><XCard refreshKey={cardsRefresh} onConnection={setXConnected} /></div>
                 <div data-native-card="email" className={showEmail && !inCategoryView ? "contents" : "hidden"}><EmailCard refreshKey={cardsRefresh} onConnection={setEmailConnected} /></div>
-                {showWhatsApp && <div data-native-card="whatsapp" className="contents"><WhatsAppAppsCard /></div>}
+                {showWhatsApp && <div data-native-card="whatsapp" className="contents"><WhatsAppAppsCard onShown={setWhatsappShown} /></div>}
                 {allShown.map((card) => renderTile(card))}
               </AppsSection>
             </div>

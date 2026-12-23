@@ -131,6 +131,7 @@ export function createTeamFiles(options: TeamFilesOptions) {
   const uploadMax = options.uploadMax ?? TEAM_FILES_UPLOAD_MAX_BYTES;
   let usage: { bytes: number; at: number } | null = null;
   let activity: ActivityFile | null = null;
+  let inflight = 0;
 
   const ensure = (): string => {
     mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -319,34 +320,61 @@ export function createTeamFiles(options: TeamFilesOptions) {
       if (target.stat?.isDirectory()) throw new TeamFilesError(409, "exists", "A folder with that name is already there.");
       if (target.stat && !mayRemove(path, actor)) throw new TeamFilesError(409, "exists", "A file with that name is already there, and it isn't yours to replace.");
       if (declared !== null && declared > uploadMax) throw new TeamFilesError(413, "too_large", `A file may be at most ${Math.round(uploadMax / 1024 ** 2)} MB.`);
-      const room = cap - used() + (target.stat?.size ?? 0);
-      if (room <= 0 || (declared !== null && declared > room)) throw new TeamFilesError(507, "full", `Team files are full (${Math.round(cap / 1024 ** 3)} GB). Remove files to make room.`);
-      const staging = join(options.dataDir, STAGING);
-      mkdirSync(staging, { recursive: true, mode: 0o700 });
-      const temp = join(staging, `${randomBytes(8).toString("hex")}.part`);
-      let taken = 0;
-      const limit = Math.min(uploadMax, room);
-      const capped = new Transform({ transform(chunk: Buffer, _encoding, done) { taken += chunk.length; done(taken > limit ? new TeamFilesError(taken > uploadMax ? 413 : 507, "too_large", "") : null, chunk); } });
+      const tooLarge = () => new TeamFilesError(413, "too_large", `A file may be at most ${Math.round(uploadMax / 1024 ** 2)} MB.`);
+      const full = () => new TeamFilesError(507, "full", `Team files are full (${Math.round(cap / 1024 ** 3)} GB). Remove files to make room.`);
+      const room = () => cap - used() + (target.stat?.size ?? 0) - inflight;
+      let reserved = 0;
+      const reserve = (bytes: number) => {
+        reserved += bytes;
+        inflight += bytes;
+      };
       try {
-        await pipeline(body, capped, createWriteStream(temp, { mode: 0o600 }));
-      } catch (error) {
-        rmSync(temp, { force: true });
-        if (taken > uploadMax) throw new TeamFilesError(413, "too_large", `A file may be at most ${Math.round(uploadMax / 1024 ** 2)} MB.`);
-        if (taken > limit) throw new TeamFilesError(507, "full", `Team files are full (${Math.round(cap / 1024 ** 3)} GB). Remove files to make room.`);
-        throw error instanceof TeamFilesError ? error : new TeamFilesError(400, "incomplete", "The file did not arrive whole.");
+        if (declared !== null) {
+          const available = room();
+          if (available <= 0 || declared > available) throw full();
+          reserve(declared);
+        } else if (room() <= 0) {
+          throw full();
+        }
+        const staging = join(options.dataDir, STAGING);
+        mkdirSync(staging, { recursive: true, mode: 0o700 });
+        const temp = join(staging, `${randomBytes(8).toString("hex")}.part`);
+        let taken = 0;
+        const capped = new Transform({
+          transform(chunk: Buffer, _encoding, done) {
+            taken += chunk.length;
+            if (taken > uploadMax) return done(tooLarge());
+            const extra = taken - reserved;
+            if (extra > 0) {
+              const available = room();
+              if (extra > available) return done(full());
+              reserve(extra);
+            }
+            done(null, chunk);
+          },
+        });
+        try {
+          await pipeline(body, capped, createWriteStream(temp, { mode: 0o600 }));
+        } catch (error) {
+          rmSync(temp, { force: true });
+          if (taken > uploadMax) throw tooLarge();
+          throw error instanceof TeamFilesError ? error : new TeamFilesError(400, "incomplete", "The file did not arrive whole.");
+        }
+        // Checked again just before it lands: the folder may have changed while the file arrived.
+        const again = resolve(path, "maybe");
+        if (again.stat?.isDirectory()) { rmSync(temp, { force: true }); throw new TeamFilesError(409, "exists", "A folder with that name is already there."); }
+        try { settledParent(again.full); } catch (error) { rmSync(temp, { force: true }); throw error; }
+        renameSync(temp, again.full);
+        changedSize();
+        const file = readActivity();
+        file.owners[path] = actor.person;
+        record([{ at: now(), path, action: "uploaded", person: actor.person }]);
+        settle([path]);
+        const stat = statSync(again.full);
+        return { name, path, kind: "file", size: stat.size, modifiedAt: Math.round(stat.mtimeMs), owner: actor.person, last: file.changes.at(-1)! };
+      } finally {
+        inflight -= reserved;
       }
-      // Checked again just before it lands: the folder may have changed while the file arrived.
-      const again = resolve(path, "maybe");
-      if (again.stat?.isDirectory()) { rmSync(temp, { force: true }); throw new TeamFilesError(409, "exists", "A folder with that name is already there."); }
-      try { settledParent(again.full); } catch (error) { rmSync(temp, { force: true }); throw error; }
-      renameSync(temp, again.full);
-      changedSize();
-      const file = readActivity();
-      file.owners[path] = actor.person;
-      record([{ at: now(), path, action: "uploaded", person: actor.person }]);
-      settle([path]);
-      const stat = statSync(again.full);
-      return { name, path, kind: "file", size: stat.size, modifiedAt: Math.round(stat.mtimeMs), owner: actor.person, last: file.changes.at(-1)! };
     },
 
     folder(rel: string, actor: TeamFilesActor): void {

@@ -102,6 +102,7 @@ pub enum ResultError {
     Invalid,
     Rejected,
     RateLimited,
+    TooLarge,
     Failed,
 }
 
@@ -183,6 +184,9 @@ pub struct Media {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// Names the file in a `download` command. It holds no address and no key that anyone else can read.
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
 }
 
 /// The delivery state of messages that the number sent.
@@ -336,6 +340,7 @@ impl From<BackendError> for ResultError {
             BackendError::Invalid => Self::Invalid,
             BackendError::Rejected => Self::Rejected,
             BackendError::RateLimited => Self::RateLimited,
+            BackendError::TooLarge => Self::TooLarge,
             BackendError::CodeExpired
             | BackendError::Cancelled
             | BackendError::Unavailable

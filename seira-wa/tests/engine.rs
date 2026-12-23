@@ -268,7 +268,7 @@ async fn a_finished_command_makes_room() {
     rig.shutdown().await;
 }
 
-fn chat_commands() -> [Value; 4] {
+fn chat_commands() -> [Value; 5] {
     let chat = "123@s.whatsapp.net";
     [
         json!({ "type": "send", "chat": chat, "text": "hi" }),
@@ -278,6 +278,7 @@ fn chat_commands() -> [Value; 4] {
             "type": "history_request", "chat": chat, "before": "ABC",
             "before_at": 1_700_000_000_000_i64, "before_from_me": false, "count": 5
         }),
+        json!({ "type": "download", "ref": "ab12", "path": "/data/a.part" }),
     ]
     .map(|mut command| {
         command["id"] = "r8".into();
@@ -325,6 +326,10 @@ async fn a_command_for_a_chat_goes_to_the_backend() {
                 before: "ABC".into(),
                 count: 5
             },
+            Call::Download {
+                reference: "ab12".into(),
+                path: "/data/a.part".into()
+            },
             Call::Send {
                 chat: "1@g.us".into(),
                 text: "cut \u{fffd}".into()
@@ -336,16 +341,17 @@ async fn a_command_for_a_chat_goes_to_the_backend() {
 
 #[tokio::test]
 async fn a_failed_command_for_a_chat_has_no_message_id() {
-    let mut rig = Rig::start(FakeBackend::chatting(
-        Duration::ZERO,
-        Err(BackendError::NotLinked),
-    ))
-    .await;
-    for command in chat_commands() {
-        rig.send(command);
-        assert_eq!(rig.next().await, failed("r8", "n1", "not_linked"));
+    for (error, code) in [
+        (BackendError::NotLinked, "not_linked"),
+        (BackendError::TooLarge, "too_large"),
+    ] {
+        let mut rig = Rig::start(FakeBackend::chatting(Duration::ZERO, Err(error))).await;
+        for command in chat_commands() {
+            rig.send(command);
+            assert_eq!(rig.next().await, failed("r8", "n1", code));
+        }
+        rig.shutdown().await;
     }
-    rig.shutdown().await;
 }
 
 #[tokio::test]

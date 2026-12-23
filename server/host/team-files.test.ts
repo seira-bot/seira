@@ -9,6 +9,17 @@ import { compareSnapshots, createTeamFiles, teamFileName, teamFilePath, TEAM_FIL
 const MIRA = { person: "p_mira", admin: false }, BEN = { person: "p_ben", admin: false }, ADA = { person: "p_ada", admin: true };
 let dataDir = "", files: TeamFiles, clock = 1_000;
 const body = (text: string) => Readable.from([Buffer.from(text)]);
+const waiting = (text: string, gate: Promise<void>) => {
+  let sent = false;
+  return new Readable({
+    read() {
+      if (sent) return;
+      sent = true;
+      this.push(text);
+      void gate.then(() => this.push(null));
+    },
+  });
+};
 const refused = async (work: () => unknown): Promise<{ status: number; code: string }> => {
   try { await work(); } catch (error) { if (error instanceof TeamFilesError) return { status: error.status, code: error.code }; throw error; }
   throw new Error("not refused");
@@ -89,6 +100,59 @@ describe("the folder", () => {
     expect(files.full()).toBe(false);
     expect(files.list("", MIRA).entries.map((entry) => entry.name)).toEqual(["a.bin", "b.bin"]);
     expect(files.used()).toBe(60);
+  });
+
+  it("keeps the cap when two uploads run side by side", async () => {
+    await files.upload("", "base.bin", body("b".repeat(30)), 30, MIRA);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const uploads = Promise.allSettled([
+      files.upload("", "a.bin", waiting("a".repeat(20), gate), 20, MIRA),
+      files.upload("", "b.bin", waiting("b".repeat(20), gate), 20, MIRA),
+    ]);
+    release();
+    const results = await uploads;
+    const rejected = results.find((result) => result.status === "rejected");
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(rejected?.status === "rejected" && rejected.reason instanceof TeamFilesError ? rejected.reason.status : null).toBe(507);
+    expect(files.used()).toBeLessThanOrEqual(64);
+  });
+
+  it("lets two uploads that fit run side by side", async () => {
+    await files.upload("", "base.bin", body("b".repeat(30)), 30, MIRA);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const uploads = Promise.allSettled([
+      files.upload("", "a.bin", waiting("a".repeat(15), gate), 15, MIRA),
+      files.upload("", "b.bin", waiting("b".repeat(15), gate), 15, MIRA),
+    ]);
+    release();
+    const results = await uploads;
+    expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(files.used()).toBe(60);
+  });
+
+  it("keeps the cap for chunked uploads that run side by side", async () => {
+    await files.upload("", "base.bin", body("b".repeat(30)), 30, MIRA);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const uploads = Promise.allSettled([
+      files.upload("", "a.bin", waiting("a".repeat(20), gate), null, MIRA),
+      files.upload("", "b.bin", waiting("b".repeat(20), gate), null, MIRA),
+    ]);
+    release();
+    const results = await uploads;
+    const rejected = results.find((result) => result.status === "rejected");
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(rejected?.status === "rejected" && rejected.reason instanceof TeamFilesError ? rejected.reason.status : null).toBe(507);
+    expect(files.used()).toBeLessThanOrEqual(64);
+  });
+
+  it("reserves bytes that arrive beyond what the upload declared", async () => {
+    await files.upload("", "base.bin", body("b".repeat(30)), 30, MIRA);
+    const entry = await files.upload("", "a.bin", body("a".repeat(20)), 5, MIRA);
+    expect(entry.size).toBe(20);
+    expect(files.used()).toBe(50);
   });
 
   it("refuses names that are taken, and a folder into itself", async () => {

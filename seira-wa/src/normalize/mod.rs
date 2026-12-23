@@ -8,6 +8,7 @@ mod chat;
 mod history;
 mod message;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, UndecryptableMessage};
@@ -22,16 +23,22 @@ pub use history::{History, Unreadable};
 use crate::client::device_gone;
 use crate::command::{Jid, MessageId, Time};
 use crate::event::{Event, Kind, Message, Newsletter, Reaction, State};
+use crate::media::RemoteFile;
 use addon::{Addon, distinct};
 use message::{Envelope, open};
 
 const LAST_MOMENT: i64 = Time::LAST;
 
-/// The addresses of the linked account. WhatsApp uses either one, depending on the chat.
+/// Makes the handle by which the server names a file. `None` when the file gets none.
+pub type Refer = Arc<dyn Fn(&RemoteFile) -> Option<String> + Send + Sync>;
+
+/// The linked account: its addresses, of which WhatsApp uses either one, depending on the chat, and the
+/// handles of its files.
 #[derive(Clone)]
 pub struct Account {
     pub phone: ClientJid,
     pub lid: Option<ClientJid>,
+    pub refer: Refer,
 }
 
 impl Account {

@@ -21,6 +21,7 @@ export type WhatsAppRequestError =
   | "not_found"
   | "rejected"
   | "rate_limited"
+  | "too_large"
   | "failed";
 
 /**

@@ -1,6 +1,7 @@
-import type { ChatStore, StoreOutcome } from "./chat-store.ts";
+import type { ChatStore, StoreOutcome, StoreResult } from "./chat-store.ts";
 import type { WhatsAppDriver, WhatsAppDriverEvent, WhatsAppEventToken } from "./driver.ts";
 import { importHistory, yieldToEventLoop } from "./history-import.ts";
+import { deleteMediaFiles } from "./media-files.ts";
 
 /** Waits between two tries to answer an event while the pipe to the engine is full. */
 const BUSY_RETRY_MS = 100;
@@ -28,6 +29,8 @@ export type ChatStoreEventsOptions = {
  * event loop between two chunks. Batches run one after another, in the order they came, and a live message
  * is stored at once between two chunks. The answer comes after the whole batch is stored.
  *
+ * When a message is deleted for everyone, its media file is deleted too, unless another message uses it.
+ *
  * When an answer does not reach the engine, the store writes one fixed-label line to the log. The event then
  * stays unconfirmed until the engine restarts.
  *
@@ -36,6 +39,20 @@ export type ChatStoreEventsOptions = {
 export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, options: ChatStoreEventsOptions = {}): () => void {
   let stopped = false;
   const log = options.log ?? ((line: string) => console.warn(`whatsapp store: ${line}`));
+
+  /** The messages are gone from the store already, so a file that stays must not change the answer to the engine. */
+  function removeMedia(hashes: string[]): void {
+    try {
+      deleteMediaFiles(store.mediaDir, hashes);
+    } catch {
+      log("a media file could not be deleted");
+    }
+  }
+
+  function stored({ outcome, droppedMedia }: StoreResult): StoreOutcome {
+    removeMedia(droppedMedia);
+    return outcome;
+  }
 
   function answer(token: WhatsAppEventToken, outcome: "stored" | "duplicate" | "discarded" | "failed", tries = 0): void {
     if (stopped) return;
@@ -52,15 +69,15 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
   function storeEvent(event: Extract<WhatsAppDriverEvent, { type: "msg" | "newsletter" | "call" | "reaction" | "poll_vote" }>): StoreOutcome {
     switch (event.type) {
       case "msg":
-        return store.store(event.number, event.message, event.source).outcome;
+        return stored(store.store(event.number, event.message, event.source));
       case "newsletter":
-        return store.storeNewsletter(event.number, {
+        return stored(store.storeNewsletter(event.number, {
           chat: event.chat,
           title: event.title,
           weAdmin: event.role === undefined ? undefined : event.role === "owner" || event.role === "admin",
           post: event.post,
           reactions: event.reactions,
-        }).outcome;
+        }));
       case "call":
         // WhatsApp does not always say who called in a group, so the chat stands for the caller.
         return store.store(event.number, { chat: event.chat, id: event.id, sender: event.chat, from_me: false, at: event.at, kind: "call" }, "live").outcome;
@@ -79,7 +96,7 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
       if (stopped) return;
       let outcome: "stored" | "duplicate" | "discarded" | "failed";
       try {
-        outcome = await importHistory(store, event.number, event.messages, { yieldToLoop: options.yieldToLoop ?? yieldToEventLoop });
+        outcome = await importHistory(store, event.number, event.messages, { removeMedia, yieldToLoop: options.yieldToLoop ?? yieldToEventLoop });
       } catch {
         outcome = "failed";
       }
@@ -97,7 +114,7 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
   const stop = driver.onEvent((event: WhatsAppDriverEvent) => {
     if (event.type === "group") {
       try {
-        store.upsertGroup(event.number, {
+        const { droppedMedia } = store.upsertGroup(event.number, {
           chat: event.chat,
           kind: event.kind,
           title: event.title,
@@ -108,6 +125,7 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
           ephemeralSecs: event.ephemeral_secs,
           members: event.members,
         });
+        removeMedia(droppedMedia);
       } catch {
         // The next group event repeats the details. The log has no content to add.
       }
