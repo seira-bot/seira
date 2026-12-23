@@ -137,6 +137,8 @@ it("a routine run that is cancelled ends the groups in its own chat that the per
   const later = group(PRIYA, threadId);
   expect((await act("cancel")).status).toBe(404);
   expect(outcome(later)).not.toBe("stopped");
+  // Ends it, so that its result cannot come in the middle of the next test.
+  expect((await team.as(ada, "POST", `/api/bots/${botId}/interrupt`, { threadId })).status).toBe(200);
 }, hostTimeout(90_000));
 
 it("tells only the person who approved about the result", async () => {
