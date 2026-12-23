@@ -210,10 +210,11 @@ export function watchAntigravityAccountRuntime(tokenPath: string, exited: Promis
   if (accountHeld(tokenPath)) return none;
   const stamp = acceptedTokens.get(tokenPath) ?? null;
   const started = stamp === null ? null : tokenSnapshot(tokenPath);
-  if (stamp === null || started === null) return none;
-  if (started.stamp === stamp) acceptedGrants.set(tokenPath, { stamp, grant: started.grant });
-  else if (!refreshOfAccepted(tokenPath, started)) return none;
-  const watcher: TokenWatcher = { stamp, vouching, refused: false, ownOnly: started.stamp !== stamp };
+  if (stamp === null) return none;
+  if (started?.stamp === stamp) acceptedGrants.set(tokenPath, { stamp, grant: started.grant });
+  // Security: a runtime that vouches for nothing yet is watched over any token file, so a refusal of it always counts.
+  else if (vouching && !(started && refreshOfAccepted(tokenPath, started))) return none;
+  const watcher: TokenWatcher = { stamp, vouching, refused: false, ownOnly: started?.stamp !== stamp };
   const generation = signInGenerations.get(tokenPath) ?? 0;
   const watchers = tokenWatchers.get(tokenPath) ?? new Set<TokenWatcher>();
   watchers.add(watcher);
@@ -372,6 +373,8 @@ export function noteAntigravitySignInRequired(
     refuseToken(tokenPath, stamp);
     if (own) acceptedTokens.set(tokenPath, null);
   }
+  // Security: a turn was refused, so the accepted sign-in ends, whatever the token file holds at this moment.
+  if (!seen) acceptedTokens.set(tokenPath, null);
   if (!refused && !endedConfirmation) return void persistSignInState(tokenPath);
   commitTransition(tokenPath, { stamp: refused ? stamp : null, revoke: endedConfirmation });
 }

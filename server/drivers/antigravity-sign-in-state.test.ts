@@ -835,6 +835,35 @@ describe("a refresh of the accepted Google sign-in that no turn vouched for", ()
     expect(await reads()).toBe(false);
   });
 
+  it("ends the accepted sign-in when a turn is refused over an unfinished token file", async () => {
+    const { tokenPath, reads } = signedIn("turn-refused-torn-file");
+    let endTurn = () => {};
+    watchAntigravityAccountRuntime(tokenPath, new Promise<void>((resolve) => { endTurn = resolve; }));
+    writeFileSync(tokenPath, '{"client_id":');
+    noteAntigravitySignInRequired(tokenPath, undefined);
+    writeFileSync(tokenPath, token("own", "written later"));
+    expect(await reads()).toBe(false);
+    endTurn();
+    await settle();
+    expect(await reads()).toBe(false);
+  });
+
+  it("keeps a refresh of a lookup that started over an unfinished token file out once it is refused", async () => {
+    const { tokenPath, lookup, reads } = signedIn("lookup-torn-file");
+    writeFileSync(tokenPath, '{"client_id":');
+    const seen = antigravitySignInSeen(tokenPath);
+    const running = lookup();
+    writeFileSync(tokenPath, token("own", "refreshed by the lookup"));
+    expect(await reads()).toBe(true);
+    noteAntigravitySignInRequired(tokenPath, runtime, seen);
+    running.watch.refuse();
+    expect(await reads()).toBe(false);
+    await running.end();
+    expect(await reads()).toBe(false);
+    restart();
+    expect(await reads()).toBe(false);
+  });
+
   it("does not let a turn that started on a refresh not stored yet vouch for another sign-in's token", async () => {
     const { tokenPath, reads, running, refuse } = refusedLookup("own-only-turn");
     expect(await reads()).toBe(true);
