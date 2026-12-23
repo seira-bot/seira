@@ -122,6 +122,8 @@
   "html.openFailed": "Não foi possível abrir esta página no navegador.",
   "pdf.loading": "Abrindo o PDF…",
   "pdf.frameTitle": "Prévia de {name}",
+  "pdf.fitWidth": "Ajustar à largura. O zoom está em {percent}%.",
+  "pdf.loadFailed": "Não foi possível abrir este PDF. Verifique sua conexão e tente novamente.",
   "pdf.page": "Página {page} de {total}",
   "pdf.pageFailed": "Não é possível mostrar esta página.",
   "pdf.tooLarge": "Este PDF é grande demais para a prévia (máximo de {size} MB).",

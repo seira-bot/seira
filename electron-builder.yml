@@ -79,6 +79,9 @@ extraResources:
     to: licenses/models-dev-LICENSE.txt
   - from: third_party/opencode/LICENSE
     to: licenses/opencode-LICENSE.txt
+  # PDF.js, its two image decoders and its character maps, which the PDF preview carries.
+  - from: third_party/pdfjs
+    to: licenses/pdfjs
   # Code adapted from T3 Code (MIT): the bots' browser egress gate, the Antigravity runtime, citations.
   - from: third_party/t3-code/LICENSE
     to: licenses/t3-code-LICENSE.txt

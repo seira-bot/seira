@@ -621,7 +621,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "files",
     name: "Files",
     place: "Files in the sidebar",
-    does: "A bot attaches a finished file to the chat so the person can preview and download it.",
+    does: "A bot attaches a finished file to the chat so the person can preview and download it. Its name opens text, Markdown, HTML and PDF files.",
     tools: ["attach_file"],
     releaseNotes: ["textPreview", "htmlPreviewErrors"],
   },

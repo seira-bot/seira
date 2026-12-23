@@ -11,10 +11,17 @@ const MAX_IMAGE_PIXELS = 36_000_000;
 const MAX_PAGE_HEIGHT = 6_000;
 
 const list = document.getElementById("pages");
+/** The padding of the page around the pages, left and right. */
+const PADDING = 24;
+const KEYS = ["Escape", "+", "=", "-", "0"];
+
 /** The frame around this one runs no script; the app is the window around both. */
 const app = parent.parent;
 const tell = (message) => app.postMessage(message, "*");
+const root = document.documentElement;
 const asked = new Map();
+let zoom = 1;
+let layOut = () => {};
 let nextId = 1;
 
 /** PDF.js asks here for a decoder or a character map; the app answers from the files that it carries. */
@@ -60,8 +67,8 @@ function show(pdf, firstSize, labels) {
     box.setAttribute("aria-label", labels.page.replace("{page}", String(index + 1)).replace("{total}", String(pdf.numPages)));
     return { number: index + 1, box, size: firstSize, near: false, task: null, run: 0 };
   });
-  const width = () => Math.max(1, list.clientWidth);
-  const scaleOf = (size) => Math.min(width() / size.width, MAX_PAGE_HEIGHT / size.height);
+  const width = () => Math.max(1, root.clientWidth - PADDING);
+  const scaleOf = (size) => Math.min(width() / size.width, MAX_PAGE_HEIGHT / size.height) * zoom;
   const place = (page) => {
     const scale = scaleOf(page.size);
     page.box.style.width = `${page.size.width * scale}px`;
@@ -114,19 +121,40 @@ function show(pdf, firstSize, labels) {
   }, { rootMargin: AHEAD });
   for (const page of pages) observer.observe(page.box);
 
-  let drawnAt = width();
+  let current = 0;
+  const report = () => {
+    const middle = root.scrollTop + root.clientHeight / 2;
+    let low = 0;
+    for (let high = pages.length - 1; low < high;) {
+      const at = Math.ceil((low + high) / 2);
+      if (pages[at].box.offsetTop <= middle) low = at;
+      else high = at - 1;
+    }
+    if (current === low + 1) return;
+    current = low + 1;
+    tell({ type: "page", number: current, total: pages.length });
+  };
+  report();
+  addEventListener("scroll", report, { passive: true });
+
+  let drawnAt = `${width()} ${zoom}`;
+  layOut = () => {
+    if (`${width()} ${zoom}` === drawnAt) return;
+    drawnAt = `${width()} ${zoom}`;
+    // What is in the middle of the screen stays there.
+    const x = (root.scrollLeft + root.clientWidth / 2) / root.scrollWidth;
+    const y = (root.scrollTop + root.clientHeight / 2) / root.scrollHeight;
+    for (const page of pages) {
+      place(page);
+      if (page.near) void draw(page);
+    }
+    root.scrollTo(x * root.scrollWidth - root.clientWidth / 2, y * root.scrollHeight - root.clientHeight / 2);
+  };
   let timer = 0;
-  new ResizeObserver(() => {
+  addEventListener("resize", () => {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (width() === drawnAt) return;
-      drawnAt = width();
-      for (const page of pages) {
-        place(page);
-        if (page.near) void draw(page);
-      }
-    }, 150);
-  }).observe(list);
+    timer = setTimeout(() => layOut(), 150);
+  });
 }
 
 let opened = false;
@@ -136,12 +164,21 @@ addEventListener("message", (event) => {
   if (message?.type === "open" && !opened) {
     opened = true;
     open(message).catch(fail);
+  } else if (message?.type === "zoom") {
+    zoom = message.value;
+    layOut();
   } else if (message?.type === "file") {
     const waiting = asked.get(message.id);
     asked.delete(message.id);
     if (message.data) waiting?.resolve(message.data);
     else waiting?.reject(new Error("not carried"));
   }
+});
+// The app sees no key that is pressed in here.
+addEventListener("keydown", (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || !KEYS.includes(event.key)) return;
+  event.preventDefault();
+  tell({ type: "key", key: event.key });
 });
 if (pdfjs) tell({ type: "ready" });
 else fail();

@@ -14,6 +14,10 @@ export function isHtmlFile(name: string): boolean {
   return /\.html?$/i.test(name);
 }
 
+export function isPdfFile(name: string): boolean {
+  return /\.pdf$/i.test(name);
+}
+
 export function isMarkdownFile(name: string): boolean {
   return /\.(md|markdown)$/i.test(name);
 }
@@ -27,9 +31,10 @@ export function isTextFile(name: string): boolean {
 
 // Lazy, so the chat's Markdown renderer (which uses this file's chips) is not imported back into it.
 const MarkdownFileContent = lazy(() => import("./MarkdownFilePreview"));
+const PdfFileContent = lazy(() => import("./pdf/PdfFilePreview"));
 
 // React 19 caches a rejected lazy import until the page reloads; without a boundary it would replace the whole message.
-class MarkdownPreviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+class MarkdownPreviewBoundary extends Component<{ children: ReactNode; pdf?: ReactNode }, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -38,8 +43,21 @@ class MarkdownPreviewBoundary extends Component<{ children: ReactNode }, { faile
 
   render() {
     if (!this.state.failed) return this.props.children;
+    if (this.props.pdf) return this.props.pdf;
     return <div className="p-8 text-center text-sm"><p role="alert" className="mb-3 text-ink-secondary">{t("markdown.loadFailed")}</p><button type="button" className="rounded-lg border border-hairline px-3 py-2 hover:bg-raised" onClick={() => location.reload()}>{t("page.broken.reload")}</button></div>;
   }
+}
+
+function PdfPreviewFailed({ path, name, message }: { path: string; name: string; message: MessageAttachmentContext }) {
+  const save = useLocalFileSave(path, name, message);
+  return <div className="p-8 text-center text-sm">
+    <p role="alert" className="text-ink-secondary">{t("pdf.loadFailed")}</p>
+    <div className="mt-3 flex flex-wrap justify-center gap-2">
+      <button type="button" className="max-w-full break-all rounded-lg border border-hairline px-3 py-2 hover:bg-raised" disabled={save.state === "saving"} onClick={() => void save.save()}>{t("attach.saveAria", { name })}</button>
+      <button type="button" className="rounded-lg border border-hairline px-3 py-2 hover:bg-raised" onClick={() => location.reload()}>{t("page.broken.reload")}</button>
+    </div>
+    {save.state === "failed" && <p role="alert" className="mt-2 text-[12px] text-danger">{save.reason}</p>}
+  </div>;
 }
 
 /** Security: `<base target="_blank">` turns every link into a popup, which the empty sandbox blocks, so the frame never navigates. */
@@ -54,14 +72,15 @@ export function htmlBrowserBridge(): ((source: string, name: string) => Promise<
   return ogb?.remoteClient?.active ? undefined : ogb?.openHtmlInBrowser;
 }
 
-/** The preview dialog for an HTML, Markdown or plain text file in a message, opened by the eye button or by the file's name. */
+/** The preview dialog for an HTML, Markdown, PDF or plain text file in a message, opened by the eye button or by the file's name. */
 export function useHtmlPreview(path: string, name: string, message?: MessageAttachmentContext) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const kind = message === undefined ? null
     : isHtmlFile(name) || isHtmlFile(path) ? "html"
       : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown"
-        : isTextFile(name) || isTextFile(path) ? "text" : null;
+        : isPdfFile(name) || isPdfFile(path) ? "pdf"
+          : isTextFile(name) || isTextFile(path) ? "text" : null;
   const key = message ? `${message.threadId}:${message.messageId}:${path}` : "";
   return {
     opens: kind !== null,
@@ -74,7 +93,9 @@ export function useHtmlPreview(path: string, name: string, message?: MessageAtta
       ? <TableDialog title={name} closeLabel={t("teamFiles.closePreview")} returnFocus={opener.current} onClose={() => setOpen(false)}>
         {kind === "html"
           ? <HtmlFileContent key={key} path={path} name={name} message={message} />
-          : <MarkdownPreviewBoundary><Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>}><MarkdownFileContent key={key} path={path} name={name} message={message} plain={kind === "text"} /></Suspense></MarkdownPreviewBoundary>}
+          : <MarkdownPreviewBoundary pdf={kind === "pdf" && <PdfPreviewFailed path={path} name={name} message={message} />}><Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>}>{kind === "pdf"
+            ? <PdfFileContent key={key} path={path} name={name} message={message} onClose={() => setOpen(false)} />
+            : <MarkdownFileContent key={key} path={path} name={name} message={message} plain={kind === "text"} />}</Suspense></MarkdownPreviewBoundary>}
       </TableDialog>
       : null,
   };

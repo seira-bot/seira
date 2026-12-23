@@ -139,6 +139,8 @@
   "html.openFailed": "Could not open this page in your browser.",
   "pdf.loading": "Opening PDF…",
   "pdf.frameTitle": "Preview of {name}",
+  "pdf.fitWidth": "Fit to width. Zoom is {percent}%.",
+  "pdf.loadFailed": "Could not open this PDF. Check your connection and try again.",
   "pdf.page": "Page {page} of {total}",
   "pdf.pageFailed": "This page can't be shown.",
   "pdf.tooLarge": "This PDF is too large for a preview ({size} MB at most).",

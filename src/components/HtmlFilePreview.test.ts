@@ -65,10 +65,13 @@ describe("file chip preview button", () => {
     expect(chip("config.json")).toContain("Preview: config.json");
   });
 
-  it("leaves a PDF with a name that saves it", () => {
+  it("opens a PDF from the name, and leaves an Office file with a name that saves it", () => {
     const pdf = chip("report.pdf");
-    expect(pdf).toMatch(/aria-label="Save a copy of report.pdf"/);
-    expect(pdf).not.toContain("Preview");
+    expect(pdf).toMatch(/aria-label="Preview: report.pdf"[^>]*>[^]*report\.pdf/);
+    expect(pdf).toMatch(/class="table-action" aria-label="Save a copy of report.pdf"/);
+    const office = chip("report.docx");
+    expect(office).toMatch(/aria-label="Save a copy of report.docx"/);
+    expect(office).not.toContain("Preview");
   });
 
   it("offers no preview for files outside a message or not shared privately", () => {
