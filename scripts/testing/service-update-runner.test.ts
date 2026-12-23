@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LEGACY_APP_NAME } from "../../electron/legacy-names.mjs";
@@ -554,7 +555,10 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.tarList(copy)).not.toContain("./owner-handoff-key.json");
     // A copy from an earlier runner can hold them.
     writeFileSync(choice, "on");
-    const added = spawnSync("bash", ["-c", 'gzip -d <"$1" >"$1.tar" && tar -C "$2" -rf "$1.tar" ./owner-handoff-key.json ./owner-handoff.json && gzip <"$1.tar" >"$1"', "_", box.copyPath(copy), box.data], { encoding: "utf8" });
+    const copyFile = box.copyPath(copy), unpacked = `${copyFile}.tar`;
+    writeFileSync(unpacked, gunzipSync(readFileSync(copyFile)));
+    const added = spawnSync("tar", ["-C", box.data, "-rf", unpacked, "./owner-handoff-key.json", "./owner-handoff.json"], { encoding: "utf8" });
+    writeFileSync(copyFile, gzipSync(readFileSync(unpacked)));
     expect(added.status, added.stderr).toBe(0);
     expect(box.tarList(copy)).toContain("./owner-handoff-key.json");
     writeFileSync(key, "new key");
