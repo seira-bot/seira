@@ -407,6 +407,7 @@ async fn a_silent_server_does_not_confirm_a_message() {
 fn the_binary_speaks_the_contract_without_a_client() {
     let run = |input: &str| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_seira-wa"))
+            .env_remove("SEIRA_WA_DATA_DIR")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

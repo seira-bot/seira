@@ -14,6 +14,7 @@ use sockets::listening;
 #[test]
 fn the_process_opens_no_listening_socket() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_seira-wa"))
+        .env_remove("SEIRA_WA_DATA_DIR")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
