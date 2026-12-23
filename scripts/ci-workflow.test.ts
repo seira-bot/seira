@@ -2157,31 +2157,33 @@ describe("CI seira-wa job", () => {
     expect(rust).toEqual({
       name: "Install Rust",
       "working-directory": "${{ runner.temp }}",
-      env: { RUST_VERSION: version, RUST_SHA256: expect.any(String) },
       run: [
-        "while read -r sha256 component; do",
-        '  name="$component-$RUST_VERSION-x86_64-unknown-linux-gnu"',
+        "while read -r sha256 archive; do",
+        '  name="${archive%.tar.xz}"',
         `  curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$name.tar.xz" "https://static.rust-lang.org/dist/$name.tar.xz"`,
         '  echo "$sha256  $name.tar.xz" | sha256sum --check --strict',
         '  tar -xJf "$name.tar.xz"',
         '  "./$name/install.sh" --prefix="$RUNNER_TEMP/rust" --disable-ldconfig',
-        'done <<< "$RUST_SHA256"',
+        'done < "$GITHUB_WORKSPACE/seira-wa/ci/rust.sha256"',
         'echo "$RUNNER_TEMP/rust/bin" >> "$GITHUB_PATH"',
         'echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"',
         "",
       ].join("\n"),
     });
-    const components = String(rust.env?.RUST_SHA256).split("\n").map((line) => /^[0-9a-f]{64} ([a-z-]+)$/.exec(line)?.[1]);
-    expect(components).toEqual(["rustc", "rust-std", "cargo", "clippy", "rustfmt"]);
+    const pins = (file: string) => readFileSync(new URL(`../seira-wa/ci/${file}`, import.meta.url), "utf8").trimEnd().split(/\r?\n/);
+    const archives = pins("rust.sha256").map((line) => /^[0-9a-f]{64} {2}([a-z-]+)-(\d+\.\d+\.\d+)-x86_64-unknown-linux-gnu\.tar\.xz$/.exec(line));
+    expect(archives.map((match) => match?.[1])).toEqual(["rustc", "rust-std", "cargo", "clippy", "rustfmt"]);
+    expect(new Set(archives.map((match) => match?.[2])).size).toBe(1);
+    expect(pins("cargo-deny.sha256")).toEqual([expect.stringMatching(new RegExp(`^[0-9a-f]{64}  cargo-deny-${deny.env?.DENY_VERSION}-x86_64-unknown-linux-musl\\.tar\\.gz$`))]);
     expect(deny).toEqual({
       name: "Install cargo-deny",
       if: IN_SCOPE,
       "working-directory": "${{ runner.temp }}",
-      env: { DENY_VERSION: version, DENY_SHA256: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      env: { DENY_VERSION: version },
       run: [
         'name="cargo-deny-$DENY_VERSION-x86_64-unknown-linux-musl"',
         `curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY_VERSION/$name.tar.gz"`,
-        'echo "$DENY_SHA256  $name.tar.gz" | sha256sum --check --strict',
+        'sha256sum --check --strict "$GITHUB_WORKSPACE/seira-wa/ci/cargo-deny.sha256"',
         'tar -xzf "$name.tar.gz"',
         'install "$name/cargo-deny" "$RUNNER_TEMP/rust/bin/"',
         "",

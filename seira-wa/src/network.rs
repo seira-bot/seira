@@ -155,7 +155,9 @@ impl WebSocket {
     }
 
     async fn connect(&self) -> Result<Stream, NetworkError> {
+        // The URL has brackets around an IPv6 address, and an address has none.
         let host = self.url.host().ok_or(NetworkError::Connect)?;
+        let host = host.trim_start_matches('[').trim_end_matches(']');
         let port = self.url.port_u16().unwrap_or(443);
         let addresses = lookup_host((host, port))
             .await
@@ -363,11 +365,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_address_that_does_not_answer_gives_the_next_one_its_turn() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let open = listener.local_addr().unwrap();
         let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let refused = closed.local_addr().unwrap();
         drop(closed);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let open = listener.local_addr().unwrap();
 
         let stream = reach([refused, open].into_iter()).await.unwrap();
         assert_eq!(stream.peer_addr().unwrap(), open);
