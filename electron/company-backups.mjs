@@ -7,11 +7,12 @@ import { LEGACY_BACKUP_MAGIC } from "./legacy-names.mjs";
 import { pipeline } from "node:stream/promises";
 
 const MAX_BYTES = 10 * 1024 ** 3;
+const MAX_TAR_BYTES = MAX_BYTES + 256 * 1024 ** 2;
 const PART_BYTES = 64 * 1024 ** 2;
 const SPACE_MARGIN = 64 * 1024 ** 2;
-const MAGIC = Buffer.from("SEIRA-WORKSPACE-1\n");
+const MAGICS = [Buffer.from("SEIRA-WORKSPACE-1\n"), Buffer.from("SEIRA-WORKSPACE-2\n")];
 const LEGACY_MAGIC = Buffer.from(LEGACY_BACKUP_MAGIC);
-const HEADER_BYTES = MAGIC.length + 16 + 12;
+const HEADER_BYTES = MAGICS[0].length + 16 + 12;
 const MIN_BYTES = HEADER_BYTES + 16;
 const UUID = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/;
 const HASH = /^[a-f\d]{64}$/;
@@ -26,6 +27,14 @@ export class CompanyBackupError extends Error {
 const fail = (code, message) => { throw new CompanyBackupError(code, message); };
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const archiveSize = value => Number.isSafeInteger(value) && value >= MIN_BYTES && value <= MAX_BYTES;
+/** What the server needs to open the archive, besides the uploaded copy: the tar and the files from it, and for a compressed archive
+ * its decrypted payload too. The header's length is not checked yet, so it is used only to refuse. */
+function unpackBytes(prefix, sizeBytes) {
+  if (!prefix.subarray(0, MAGICS[1].length).equals(MAGICS[1]) || prefix[MAGICS[1].length] !== 1) return sizeBytes * 2;
+  const tarBytes = prefix.readBigUInt64BE(MAGICS[1].length + 1);
+  if (tarBytes > BigInt(MAX_TAR_BYTES)) fail("invalid_archive", "This is not a supported encrypted installation backup.");
+  return sizeBytes + Math.max(Number(tarBytes), Number(tarBytes) * 2 - sizeBytes);
+}
 const identifier = value => typeof value === "string" && UUID.test(value);
 const checkPassword = password => {
   if (typeof password !== "string" || password.length < 12 || password.length > 1024) fail("invalid_password", "Use a backup password between 12 and 1,024 characters.");
@@ -83,6 +92,7 @@ export function createCompanyBackups({ localRequest, portalRequest, tempRoot, fe
       await discard(response);
       if (response.status === 401 || response.status === 403) fail("access_changed", "Access to this installation changed. Reopen Backups and try again.");
       if (preview && response.status === 400) fail("invalid_archive", "The backup password is incorrect, or the archive is damaged or unsupported. Nothing was restored.");
+      if (preview && response.status === 507) fail("no_space", "There is not enough free disk space to open this backup.");
       if ([409, 503].includes(response.status)) fail("workspace_busy", "Wait for this installation to finish its current work before backing up or restoring.");
       fail("local_backup_failed", "The local backup operation could not be completed. Check Backups in the desktop app and try again.");
     }
@@ -117,8 +127,8 @@ export function createCompanyBackups({ localRequest, portalRequest, tempRoot, fe
       }
     }, createWriteStream(file, { flags: "wx", mode: 0o600 }), { signal });
     if (bytes !== expectedBytes) fail("invalid_archive", "The archive download was incomplete.");
-    if (!prefix.subarray(0, MAGIC.length).equals(MAGIC) && !prefix.subarray(0, LEGACY_MAGIC.length).equals(LEGACY_MAGIC)) fail("invalid_archive", "This is not a supported encrypted installation backup.");
-    return hash.digest("hex");
+    if (![...MAGICS, LEGACY_MAGIC].some(magic => prefix.subarray(0, magic.length).equals(magic))) fail("invalid_archive", "This is not a supported encrypted installation backup.");
+    return { sha256: hash.digest("hex"), unpackBytes: unpackBytes(prefix, expectedBytes) };
   }
   async function storageRequest(url, init) {
     const response = await fetchImpl(url, { ...init, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" });
@@ -167,7 +177,7 @@ export function createCompanyBackups({ localRequest, portalRequest, tempRoot, fe
         const response = await localRequest(`${LOCAL}/download/${exported.id}`, { method: "GET", signal: operationSignal, redirect: "error" });
         const file = join(directory, "workspace.seirabackup");
         report("reading", 0, exported.bytes);
-        const sha256 = await transferToFile(response, file, exported.bytes, operationSignal, report, "reading");
+        const { sha256 } = await transferToFile(response, file, exported.bytes, operationSignal, report, "reading");
         let pendingId = null;
         try {
           operationSignal.throwIfAborted();
@@ -218,15 +228,15 @@ export function createCompanyBackups({ localRequest, portalRequest, tempRoot, fe
         if (backup.id !== input.id) fail("invalid_response", "The backup service returned a different archive.");
         liveExpiry(signed.expiresAt);
         const url = signedUrl(signed.url, allowLoopbackForTests);
-        // Version 1 is uncompressed tar: transfer, upload, decrypted tar and staging can coexist during preview.
+        // Transfer, upload, decrypted tar and staging can coexist during preview. A compressed archive tells its real need once it is here.
         await checkSpace(directory, backup.sizeBytes * 4);
         report("downloading", 0, backup.sizeBytes);
         const downloaded = await storageRequest(url, { method: "GET", signal: operationSignal });
         const file = join(directory, "workspace.seirabackup");
-        const sha256 = await transferToFile(downloaded, file, backup.sizeBytes, operationSignal, report, "downloading");
+        const { sha256, unpackBytes: needed } = await transferToFile(downloaded, file, backup.sizeBytes, operationSignal, report, "downloading");
         report("validating", backup.sizeBytes, backup.sizeBytes);
         if (sha256 !== backup.sha256) fail("checksum_mismatch", "The downloaded backup checksum did not match. Nothing was uploaded locally or restored.");
-        await checkSpace(directory, backup.sizeBytes * 3); operationSignal.throwIfAborted();
+        await checkSpace(directory, backup.sizeBytes + needed); operationSignal.throwIfAborted();
         report("preparing", 0, backup.sizeBytes);
         const stream = bodyStream(file);
         let response;
@@ -235,7 +245,7 @@ export function createCompanyBackups({ localRequest, portalRequest, tempRoot, fe
         if (!response.ok) { await discard(response); fail("local_backup_failed", "The verified archive could not be staged in this installation."); }
         const receipt = await readUploadReceipt(response, operationSignal);
         if (!identifier(receipt.id)) fail("invalid_response", "This installation returned an invalid upload receipt.");
-        await checkSpace(directory, backup.sizeBytes * 2); operationSignal.throwIfAborted();
+        await checkSpace(directory, needed); operationSignal.throwIfAborted();
         const preview = await localJson(`${LOCAL}/preview`, { id: receipt.id, password }, operationSignal, true);
         if (!identifier(preview.id) || !record(preview.summary) || preview.summary.format !== "seira.workspace-backup" || preview.summary.version !== 1 ||
             !identifier(preview.summary.id) || !Number.isSafeInteger(preview.summary.bytes) || preview.summary.bytes < 0 || preview.summary.bytes > MAX_BYTES) fail("invalid_response", "This installation returned an invalid restore preview.");

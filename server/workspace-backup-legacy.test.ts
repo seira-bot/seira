@@ -47,7 +47,7 @@ describe("a workspace backup an earlier version wrote", () => {
   it("opens, and reads as the current format with the current browser keys", async () => {
     const root = directory();
     writeFileSync(join(root, "config.json"), JSON.stringify({ language: "en" }));
-    const made = await createWorkspaceBackupSnapshot(root, { password: PASSWORD, appVersion: "test" });
+    const made = await createWorkspaceBackupSnapshot(root, { password: PASSWORD, appVersion: "test" }, undefined, { zlib: {} });
     const legacy = await asEarlierVersionWroteIt(made.path);
     const destination = directory();
     const staged = await stageWorkspaceBackup(destination, legacy, { password: PASSWORD, currentAppVersion: "test" });

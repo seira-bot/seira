@@ -1,5 +1,6 @@
 import { statfsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { PublicError } from "./public-error.ts";
 import { omittedFromWorkspaceBackup } from "./workspace-backup-policy.ts";
 import { partSizes, type BackupPart } from "./workspace-backup-parts.ts";
 import { WORKSPACE_BACKUP_SKIP_REASONS, type WorkspaceBackupSkipped, type WorkspaceBackupSkipReason } from "../shared/workspace-backup.ts";
@@ -44,6 +45,23 @@ export function assertBackupSpace(directory: string, dataRoot: string, statfs: F
   const needed = backupSpaceNeeded(dataBytes(dataRoot, leaveOut) + pending, databaseBytes(dataRoot, databases) + pending);
   if (free >= needed) return;
   throw new Error(`This backup needs about ${sizeText(needed)} of free disk space, and ${sizeText(free)} is free. Free some space and try again.`);
+}
+
+/** What a decrypted payload still needs next to it: its tar, and after the payload is removed, the tar and the files from it. */
+export function unpackSpaceNeeded(payloadBytes: number, tarBytes: number): number {
+  return Math.max(tarBytes, tarBytes * 2 - payloadBytes);
+}
+
+/** Throws before a backup is unpacked when the disk cannot hold what comes out of it. A failed disk query lets the restore go on. */
+export function assertRestoreSpace(directory: string, bytes: number, statfs: FreeSpace = statfsSync): void {
+  let free: number;
+  try {
+    const stats = statfs(directory);
+    free = Number(stats.bavail) * Number(stats.bsize);
+  } catch { return; }
+  const needed = bytes + MARGIN_BYTES;
+  if (!Number.isFinite(free) || free >= needed) return;
+  throw new PublicError(`Opening this backup needs about ${sizeText(needed)} of free disk space, and ${sizeText(free)} is free. Free some space and try again.`, 507);
 }
 
 const MAX_LISTED = 20;

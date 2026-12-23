@@ -142,14 +142,30 @@ function* fileBytes(path: string, entry: ArchiveEntry, from: StreamSource): Gene
   } finally { closeSync(input); }
 }
 
-/** The tar the archive holds: `manifest.json`, then `data/`, then every entry, written from the files themselves. */
-export async function* archiveBlocks(manifest: HashedFile, entries: readonly ArchiveEntry[], streams: ReadonlyMap<string, StreamSource>): AsyncGenerator<Buffer> {
+/** The header blocks of one tar entry. The length and the bytes of the tar both come from here. */
+async function tarHeaders(): Promise<(path: string, type: "File" | "Directory", mode: number, size: number) => Buffer[]> {
   const { Header, Pax } = await import("tar");
-  const header = (path: string, type: "File" | "Directory", mode: number, size: number): Buffer[] => {
+  return (path, type, mode, size) => {
     const head = new Header({ path, type, mode, size, uid: 0, gid: 0 });
     const long = head.encode() ? [Buffer.from(new Pax({ path, size }).encode())] : [];
     return [...long, Buffer.from(head.block!)];
   };
+}
+const END_BYTES = 1024;
+
+/** The exact length of what `archiveBlocks` gives for the same manifest and entries. */
+export async function archiveBytes(manifest: HashedFile, entries: readonly ArchiveEntry[]): Promise<number> {
+  const header = await tarHeaders();
+  const padded = (size: number) => Math.ceil(size / 512) * 512;
+  const taken = (...of: Parameters<typeof header>) => header(...of).reduce((sum, block) => sum + block.length, padded(of[3]));
+  let total = taken("manifest.json", "File", 0o600, manifest.copied.size) + taken("data/", "Directory", 0o700, 0) + END_BYTES;
+  for (const entry of entries) total += entry.type === "directory" ? taken(`data/${entry.path}/`, "Directory", 0o700, 0) : taken(`data/${entry.path}`, "File", entry.mode, entry.size);
+  return total;
+}
+
+/** The tar the archive holds: `manifest.json`, then `data/`, then every entry, written from the files themselves. */
+export async function* archiveBlocks(manifest: HashedFile, entries: readonly ArchiveEntry[], streams: ReadonlyMap<string, StreamSource>): AsyncGenerator<Buffer> {
+  const header = await tarHeaders();
   yield* header("manifest.json", "File", 0o600, manifest.copied.size);
   yield* fileBytes("manifest.json", { path: "manifest.json", type: "file", ...manifest.copied }, manifest.stream);
   yield* header("data/", "Directory", 0o700, 0);
@@ -160,5 +176,5 @@ export async function* archiveBlocks(manifest: HashedFile, entries: readonly Arc
     yield* header(`data/${entry.path}`, "File", entry.mode, entry.size);
     yield* fileBytes(entry.path, entry, from);
   }
-  yield Buffer.alloc(1024);
+  yield Buffer.alloc(END_BYTES);
 }

@@ -3,11 +3,12 @@ import { currentFormat, currentStateKeys, LEGACY_BACKUP_MAGIC } from "../electro
 
 const LEGACY_MAGIC = Buffer.from(LEGACY_BACKUP_MAGIC);
 
-/** The magic that opens the file: the current one or the one an earlier version wrote. Throws for any other file. */
-export function readBackupMagic(fd: number, current: Buffer): Buffer {
-  const opening = Buffer.alloc(current.length);
+/** The magic that opens the file: one of the `known` ones, or the one an earlier version wrote. Throws for any other file. */
+export function readBackupMagic(fd: number, known: readonly Buffer[]): Buffer {
+  const opening = Buffer.alloc(Math.max(...known.map((magic) => magic.length)));
   readSync(fd, opening, 0, opening.length, 0);
-  if (opening.equals(current)) return current;
+  const found = known.find((magic) => opening.subarray(0, magic.length).equals(magic));
+  if (found) return found;
   if (opening.subarray(0, LEGACY_MAGIC.length).equals(LEGACY_MAGIC)) return LEGACY_MAGIC;
   throw new Error("This is not a supported encrypted workspace backup.");
 }

@@ -95,6 +95,22 @@ it("stops at what a person must see to, and goes on when it is asked again", asy
   expect(state.removed).toBe(removed + 1);
 });
 
+it("stops a compressed copy that has no room to be unpacked, as soon as its start tells the size", async () => {
+  const { outgoing, operation, state, bytes, deps, old, uploads } = pair();
+  const GIB = 1024 ** 3;
+  bytes.write("SEIRA-WORKSPACE-2\n\x01", "latin1");
+  bytes.writeBigUInt64BE(BigInt(8 * GIB), 19);
+  writeFileSync(join(old.dataDir, "export"), bytes);
+  state.incoming = createIncomingCopy({ ...deps, freeBytes: () => 16 * GIB });
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(outgoing.view()).toMatchObject({ running: false, problem: expect.stringMatching(/The new server says: .*disk is too full: the copy needs about 17 GB/) }); });
+  // The old server hears of it when its next part is refused.
+  expect([state.parts, state.installs, uploads()]).toEqual([2, 0, []]);
+  state.incoming = createIncomingCopy({ ...deps, freeBytes: () => 17 * GIB });
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(state.installs).toBeGreaterThan(0); }, 10_000);
+});
+
 it("doesn't take another's answer to the commit for the new server's word", async () => {
   const { old, operation, outgoing, state } = pair();
   let commits = 0;

@@ -10,7 +10,7 @@ import { LEGACY_BACKUP_MAGIC } from "./legacy-names.mjs";
 
 const PART_BYTES = 64 * 1024 * 1024;
 const MAX_BYTES = 10 * 1024 * 1024 * 1024;
-const MAGIC = Buffer.from("SEIRA-WORKSPACE-1\n");
+const MAGIC = Buffer.from("SEIRA-WORKSPACE-2\n");
 const BACKUP_ID = "11111111-1111-4111-8111-111111111111";
 const EXPORT_ID = "22222222-2222-4222-8222-222222222222";
 const UPLOAD_ID = "33333333-3333-4333-8333-333333333333";
@@ -243,16 +243,18 @@ test("restore verifies the downloaded archive and prepares only a local preview,
   await f.clean();
 });
 
-test("restore accepts an archive that an earlier version made", async t => {
-  magic = Buffer.from(LEGACY_BACKUP_MAGIC);
-  try {
-    const f = await fixture(t);
-    assert.deepEqual(await f.restore(), { id: UPLOAD_ID, summary: SUMMARY });
-    await f.clean();
-  } finally {
-    magic = MAGIC;
-  }
-});
+for (const earlier of ["SEIRA-WORKSPACE-1\n", LEGACY_BACKUP_MAGIC]) {
+  test(`restore accepts an archive that an earlier version made: ${earlier.trim()}`, async t => {
+    magic = Buffer.from(earlier);
+    try {
+      const f = await fixture(t);
+      assert.deepEqual(await f.restore(), { id: UPLOAD_ID, summary: SUMMARY });
+      await f.clean();
+    } finally {
+      magic = MAGIC;
+    }
+  });
+}
 
 for (const corruption of ["short", "long", "hash", "magic"]) {
   test(`restore rejects ${corruption} download before any local upload or preview`, async t => {
@@ -517,6 +519,32 @@ for (const [stage, checkNumber, multiplier, localUploads, storageRequests] of [
     await f.clean();
   });
 }
+
+for (const [stage, checkNumber, copies, localUploads] of [["local upload", 3, 2, 0], ["preview", 4, 1, 1]]) {
+  test(`restore reserves the unpacked size of a compressed archive before ${stage}`, async t => {
+    const tarBytes = 40_960, needed = 4096 * copies + tarBytes * 2 - 4096;
+    magic = Buffer.concat([MAGIC, Buffer.from([1]), Buffer.alloc(8)]);
+    magic.writeBigUInt64BE(BigInt(tarBytes), 19);
+    try {
+      for (const missing of [1, 0]) {
+        let checks = 0;
+        const f = await fixture(t, { availableBytes: async () => ++checks === checkNumber ? PART_BYTES + needed - missing : 1_000_000_000_000 });
+        if (missing) {
+          await assert.rejects(f.restore(), { code: "no_space" });
+          assert.equal(f.localCalls.filter(call => call.route.endsWith("/upload")).length, localUploads);
+          assert(!f.localCalls.some(call => call.route.endsWith("/preview")));
+        } else assert.deepEqual(await f.restore(), { id: UPLOAD_ID, summary: SUMMARY });
+        await f.clean();
+      }
+    } finally { magic = MAGIC; }
+  });
+}
+
+test("restore names a full disk that the installation reports, not a wrong password", async t => {
+  const f = await fixture(t, { local: route => route.endsWith("/preview") ? Response.json({ error: "full" }, { status: 507 }) : undefined });
+  await assert.rejects(f.restore(), { code: "no_space" });
+  await f.clean();
+});
 
 for (const [stage, limit] of [["upload", 4096], ["preview", 2 * 1024 * 1024]]) {
   test(`restore bounds the local ${stage} JSON response and cancels its oversized stream`, async t => {

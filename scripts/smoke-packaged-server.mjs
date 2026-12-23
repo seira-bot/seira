@@ -279,7 +279,7 @@ if (listening) {
     assert.equal(download.status, 200);
     const bytes = Buffer.from(await download.arrayBuffer());
     assert.equal(bytes.length, archive.bytes);
-    assert.equal(bytes.subarray(0, "SEIRA-WORKSPACE-1\n".length).toString(), "SEIRA-WORKSPACE-1\n");
+    assert.equal(bytes.subarray(0, 18).toString("latin1"), "SEIRA-WORKSPACE-2\n", "The packaged runtime has no zstd");
     backupReport = { ok: true, bytes: bytes.length };
   } catch (error) { backupReport = { error: String(error) }; }
 }
