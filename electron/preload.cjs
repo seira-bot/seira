@@ -894,7 +894,7 @@ const bridge = {
     },
   },
   // The strip of pinned bots above other apps: the page tells main who is in it. As with Glance, a server's page turns it on
-  // or off only from the person's click.
+  // or off only just after the person clicked or pressed a key on it.
   deskStrip: {
     feed: (feed) => { try { ipcRenderer.send("desk-strip:feed", feed); } catch {} },
     state: () => ipcRenderer.invoke("desk-strip:state"),

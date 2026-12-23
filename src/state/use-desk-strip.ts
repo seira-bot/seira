@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { useBotDockBots } from "@/components/BotDock";
 import { botShowsUnread } from "@/lib/bot-unread";
-import { activeLocale, t } from "@/lib/i18n";
 import { DESK_STRIP_LIMITS, type DeskStripFeed, type DeskStripState } from "../../shared/desk-strip";
 import { glanceBotInputs } from "./glance-feed";
 import type { AppState, Bot } from "./store";
@@ -25,7 +24,6 @@ export function buildDeskStripFeed(bots: readonly Bot[], queued: AppState["pendi
       state: bot.status.waiting ? "waiting" : bot.status.working ? "working" : "idle",
       unread: botShowsUnread(shown[index]!),
     })),
-    labels: { strip: t("botDock.aria"), hide: t("botDock.hide"), working: t("chat.activity.working"), waiting: t("sidebar.preview.waiting"), unread: t("task.unread") },
   };
 }
 
@@ -45,13 +43,15 @@ export function useDeskStripState(): DeskStripState | null {
 
 /** Tells the desktop app who is in the strip above other apps. Nothing is sent while the strip is off. */
 export function useDeskStrip(bots: Bot[]): void {
-  const on = useDeskStripState()?.on === true;
+  const state = useDeskStripState(), on = state?.on === true;
   const shown = useBotDockBots(bots, on).bots;
   const queued = useStoreSelector((state) => state.pendingQueued);
-  const lang = activeLocale();
-  const sent = useRef("");
+  const sent = useRef(""), told = useRef(state);
   useEffect(() => {
-    if (!on) { sent.current = ""; return; }
+    // The desktop app says its state again when it has no feed, so the same one goes once more.
+    if (!on || told.current !== state) sent.current = "";
+    told.current = state;
+    if (!on) return;
     const timer = setTimeout(() => {
       const feed = buildDeskStripFeed(shown, queued), json = JSON.stringify(feed);
       if (json === sent.current) return;
@@ -59,5 +59,5 @@ export function useDeskStrip(bots: Bot[]): void {
       window.ogb?.deskStrip?.feed(feed);
     }, SEND_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [on, shown, queued, lang]);
+  }, [state, on, shown, queued]);
 }

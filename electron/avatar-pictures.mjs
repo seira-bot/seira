@@ -1,10 +1,11 @@
-const AVATAR_PX = 64, AVATAR_CACHE = 32, AVATAR_WAIT_MS = 1_500;
+const AVATAR_PX = 64, AVATAR_WAIT_MS = 1_500;
 
 /**
  * Bot pictures as data URLs, for a window that has no network of its own. `find(url)` gives the picture of a path on the
  * page's origin, or null while it loads; `onLoaded` runs when one arrives. `reset(origin)` starts over for another page.
+ * `keep`: never fewer than one view can show, or each arrival drops a picture that the next draw fetches again.
  */
-export function createAvatarPictures({ fetch, nativeImage, onLoaded }) {
+export function createAvatarPictures({ fetch, nativeImage, onLoaded, keep = 32 }) {
   let pageOrigin = null;
   const pictures = new Map(), loading = new Set();
   return {
@@ -36,7 +37,7 @@ export function createAvatarPictures({ fetch, nativeImage, onLoaded }) {
           loading.delete(href);
           if (origin !== pageOrigin) return;
           pictures.set(href, picture);
-          while (pictures.size > AVATAR_CACHE) pictures.delete(pictures.keys().next().value);
+          while (pictures.size > keep) pictures.delete(pictures.keys().next().value);
           if (picture) onLoaded();
         })();
       }

@@ -12,19 +12,20 @@ import { personWindows } from "./single-instance.mjs";
 const ORIGIN = "https://studio.example.com";
 const labels = { strip: "Pinned bots", hide: "Hide", working: "Working", waiting: "Needs you", unread: "Unread" };
 const bot = (id, extra = {}) => ({ botId: id, threadId: `t-${id}`, name: id, avatarUrl: null, color: "#123456", state: "idle", unread: false, ...extra });
-const feed = (...bots) => ({ version: 1, bots, labels });
+const words = { "botDock.aria": labels.strip, "botDock.hide": labels.hide, "chat.activity.working": labels.working, "sidebar.preview.waiting": labels.waiting, "task.unread": labels.unread };
+const feed = (...bots) => ({ version: 1, bots });
 
-function world({ on = true, supported = true, focused = false, hides } = {}) {
+function world({ on = true, supported = true, focused = false, hides, picture } = {}) {
   const app = new EventEmitter(), handlers = { on: {}, handle: {} }, sent = [], saved = [], reveals = [], timers = [], fetched = [];
-  let front = focused ? {} : null, hiddenByButton = 0;
+  let front = focused ? {} : null, hiddenByButton = 0, loading = false;
   const mainFrame = { url: `${ORIGIN}/` };
-  const contents = Object.assign(new EventEmitter(), { mainFrame, isLoadingMainFrame: () => false, getURL: () => `${ORIGIN}/x`, send: (channel, payload) => sent.push({ channel, payload }) });
+  const contents = Object.assign(new EventEmitter(), { mainFrame, isLoadingMainFrame: () => loading, getURL: () => `${ORIGIN}/x`, send: (channel, payload) => sent.push({ channel, payload }) });
   const stripContents = { mainFrame: { url: "data:text/html" } };
   const strips = [];
   installDeskStrip({
-    app, ipcMain: { on: (c, f) => { handlers.on[c] = f; }, handle: (c, f) => { handlers.handle[c] = f; } }, screen: {}, nativeImage: {},
-    BrowserWindow: { getFocusedWindow: () => front }, fetch: async (href) => { fetched.push(href); return { ok: false }; },
-    getMainWindow: () => ({ isDestroyed: () => false, webContents: contents }), prefs: { deskStripOn: () => on, setDeskStripOn: (v) => saved.push(v) },
+    app, ipcMain: { on: (c, f) => { handlers.on[c] = f; }, handle: (c, f) => { handlers.handle[c] = f; } }, screen: {}, nativeImage: { createFromBuffer: () => picture },
+    BrowserWindow: { getFocusedWindow: () => front }, fetch: async (href) => { fetched.push(href); return { ok: Boolean(picture), arrayBuffer: async () => new ArrayBuffer(1) }; },
+    getMainWindow: () => ({ isDestroyed: () => false, webContents: contents }), t: (key) => words[key], prefs: { deskStripOn: () => on, setDeskStripOn: (v) => saved.push(v) },
     revealChat: (target) => reveals.push(target), supported, onHidden: () => { hiddenByButton++; }, ...(hides ? { hides } : {}),
     setTimer: (fn) => { timers.push(fn); return timers.length; }, clearTimer: (id) => { timers[id - 1] = () => {}; },
     createWindow: () => { const strip = { views: [], shown: false, closed: false, show(v) { strip.views.push(v); strip.shown = true; }, hide() { strip.shown = false; }, close() { strip.closed = true; strip.shown = false; }, contents: () => stripContents }; strips.push(strip); return strip; },
@@ -33,6 +34,7 @@ function world({ on = true, supported = true, focused = false, hides } = {}) {
   return {
     app, contents, mainFrame, page, strips, saved, sent, reveals, fetched,
     hiddenByButton: () => hiddenByButton,
+    loading(value) { loading = value; if (!value) contents.emit("did-stop-loading"); },
     front(value) { front = value ? {} : null; app.emit(value ? "browser-window-focus" : "browser-window-blur"); },
     wait() { for (const fn of timers.splice(0)) fn(); },
     send: (raw, event = page) => handlers.on["desk-strip:feed"](event, raw),
@@ -49,15 +51,16 @@ test("the limits are the ones the page keeps to", () => {
 test("only a name, a picture path, a colour and a mark pass: a message sent along stays behind", () => {
   const clean = validStripFeed({ ...feed(bot("a", { line: "secret words", ask: { title: "rm" }, messages: ["x"] })), extra: "secret words" });
   assert.deepEqual(clean, feed(bot("a")));
+  assert.deepEqual(validStripFeed({ ...feed(bot("a")), labels: { working: "Call this number" } }), feed(bot("a")));
   assert.equal(validStripFeed(feed(bot("a", { name: "Ada\u202e\u0000" }))).bots[0].name, "Ada");
   assert.equal(validStripFeed(feed(bot("a", { avatarUrl: "https://evil.example/x.png" }))).bots[0].avatarUrl, null);
   assert.equal(validStripFeed(feed(bot("a", { color: "red;background:url(x)" }))).bots[0].color, null);
   assert.equal(validStripFeed(feed(bot("a"), bot("a"))).bots.length, 1);
 });
 
-test("a feed that breaks a limit or a type is refused whole", () => {
-  for (const bad of [null, {}, { ...feed(), version: 2 }, { ...feed(), labels: { ...labels, hide: "" } }, feed(bot("a", { name: "x".repeat(81) })), feed(bot("a", { state: "failed" })), feed(bot("a", { unread: 1 })),
-    feed(...Array.from({ length: 41 }, (_, i) => bot(`b${i}`)))]) assert.equal(validStripFeed(bad), null);
+test("a feed over the limit is refused, and a bot that breaks a limit or a type is left out", () => {
+  for (const bad of [bot("b", { name: "x".repeat(81) }), bot("b", { name: "\u200b" }), bot("b", { state: "failed" }), bot("b", { unread: 1 }), null]) assert.deepEqual(validStripFeed(feed(bad, bot("a"))), feed(bot("a")));
+  for (const bad of [null, {}, { ...feed(), version: 2 }, feed(...Array.from({ length: 41 }, (_, i) => bot(`b${i}`)))]) assert.equal(validStripFeed(bad), null);
 });
 
 test("it is off until the person turns it on, and then takes no feed", () => {
@@ -139,6 +142,50 @@ test("the strip opens only a bot it shows, and its hide button turns it off", ()
   assert.equal(w.call("desk-strip-window:hide", undefined, w.strip), true);
   assert.deepEqual(w.saved, [false]);
   assert.equal(w.hiddenByButton(), 1);
+});
+
+test("a feed sent while the page loads is asked for again once it has loaded", () => {
+  const w = world();
+  w.loading(true);
+  w.send(feed(bot("a")));
+  assert.equal(w.strips.length, 0);
+  w.loading(false);
+  assert.deepEqual(w.sent, [{ channel: "desk-strip:changed", payload: { on: true, supported: true } }]);
+  w.send(feed(bot("a")));
+  assert.equal(w.strips[0].shown, true);
+  w.contents.emit("did-stop-loading");
+  assert.equal(w.sent.length, 1, "with a feed in hand it asks for nothing");
+});
+
+test("a page that crashed or shows another origin than its frame feeds nothing, and a frame inside it changes no switch", () => {
+  const w = world();
+  w.send(feed(bot("a")));
+  w.contents.emit("render-process-gone");
+  assert.equal(w.strips[0].shown, false);
+  w.mainFrame.url = "https://other.example.com/";
+  w.send(feed(bot("a")));
+  assert.equal(w.strips[0].shown, false);
+  assert.throws(() => w.call("desk-strip:set", false, { sender: w.contents, senderFrame: { url: `${ORIGIN}/` } }));
+  assert.deepEqual(w.saved, []);
+});
+
+test("quitting takes the strip away at once", () => {
+  const w = world();
+  w.send(feed(bot("a")));
+  w.app.emit("before-quit");
+  assert.equal(w.strips[0].closed, true);
+  w.front(false);
+  w.wait();
+  assert.equal(w.strips.length, 1, "the app's windows lose the focus as they close");
+});
+
+test("each picture of a full strip is fetched once", async () => {
+  const picture = { isEmpty: () => false, resize: () => ({ toDataURL: () => "data:image/png;base64,AA==" }) };
+  const w = world({ picture });
+  w.send(feed(...Array.from({ length: DESK_STRIP_LIMITS.bots }, (_, i) => bot(`b${i}`, { avatarUrl: `/api/attachments/b${i}.png` }))));
+  for (let turn = 0; turn < 50; turn++) await new Promise((done) => setImmediate(done));
+  assert.equal(w.fetched.length, DESK_STRIP_LIMITS.bots);
+  assert.ok(w.strips[0].views.at(-1).bots.every((entry) => entry.avatar));
 });
 
 test("a picture comes only from the page's own origin", () => {

@@ -73,6 +73,16 @@ describe("the strip of pinned bots above other apps", () => {
     expect(feed).toHaveBeenCalledTimes(2);
   });
 
+  it("sends the same bots again when the desktop app says its state once more, because it has none", async () => {
+    saved = { on: true, supported: true };
+    await mount([bot("ada")]);
+    await wait();
+    await act(async () => { changed({ on: true, supported: true }); });
+    await wait();
+    expect(feed).toHaveBeenCalledTimes(2);
+    expect(feed.mock.calls[1]).toEqual(feed.mock.calls[0]);
+  });
+
   it("says why it cannot be turned on where a window cannot stay above others", async () => {
     saved = { on: false, supported: false };
     await mount([bot("ada")]);

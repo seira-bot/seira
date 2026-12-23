@@ -166,8 +166,8 @@ const __APP_VERSION__: string;
         set?(on: boolean): Promise<{ on: boolean }>;
         onChange?(cb: (state: { on: boolean }) => void): () => void;
       };
-      /** Desktop app only: the strip of pinned bots above other apps, this desktop's choice. `set` from a server's page needs
-       * the person's click. Absent on an older app. */
+      /** Desktop app only: the strip of pinned bots above other apps, this desktop's choice. `set` from a server's page works
+       * only just after a click or key press on it. Absent on an older app. */
       deskStrip?: {
         feed(feed: import("../../shared/desk-strip").DeskStripFeed): void;
         state(): Promise<import("../../shared/desk-strip").DeskStripState>;
