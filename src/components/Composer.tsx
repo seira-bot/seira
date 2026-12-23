@@ -10,8 +10,8 @@ import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { OneRowComposer } from "@/lib/composer-dock";
 import { useMenuMotion } from "./MenuMotion";
 import { ELEVATED_CARD, ELEVATED_FLOAT } from "./elevated";
-import { uploadDraftImage } from "@/lib/composer-uploads";
-import { intakeFilesWithNotice } from "@/lib/attach-notice";
+import { useComposerFiles } from "./use-composer-files";
+import { useMentionPicker } from "./use-mention-picker";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode"; import { usePanelLayout } from "@/lib/panel-layout";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
@@ -20,7 +20,6 @@ import { alternateSend, alternateSendLabel, useFollowUpDefault } from "@/lib/fol
 import {
   draftRevision, draftWorkspace,
   appendDraftAttachments,
-  changeDraftAttachmentPending,
   forgetFailedComposerSend, keepDraftWorkspace,
   markDraftEdited,
   prependComposerDraft,
@@ -30,46 +29,32 @@ import {
   restoredRequestText,
   useComposerDraft,
   useComposerChannelMode,
-  useDraftAttachmentPending,
   useFailedComposerSends,
   type ComposerSendSnapshot,
   type FailedComposerSend,
 } from "@/lib/drafts";
-import { roomDepartments } from "../../shared/room-mentions"; import { DEVS_CHOICE, MentionMenu, roomChoices, teammateChoices, type MentionChoice } from "./MentionMenu"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
+import { MentionMenu } from "./MentionMenu"; import { useMayAct } from "./SharedQueueLine";
 import { todoSlashCommand, useTodoCommand } from "./todo/TodoCommand";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { MentionTextarea } from "./MentionTextarea"; import { EmojiMenu, useEmojiShortcodes } from "./EmojiMenu";
-import { ComposerAttachments, pathForFile } from "./ComposerAttachments";
+import { ComposerAttachments } from "./ComposerAttachments";
 import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
 import { takePointedChips } from "@/lib/pointed-chips";
 import { openPageFor } from "@/lib/open-page";
-import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
+import { splitTranscriptCitations } from "@/lib/citations";
 import { PlaceChip } from "./PlaceChip";
 import { ApprovalModeSelector } from "./ApprovalModeSelector";
 import { approvalModeFor } from "../../shared/approval-mode";
 import { useOnCall } from "@/lib/call";
 import { isLiveCallRunning, useLiveMedia } from "@/lib/live-call-media";
 import {
-  appendPastedText,
-  clipboardFilesToAttach,
-  clipboardHasImages,
-  clipboardImageFiles,
   composeMessage,
   dataContextFor,
-  discardUnsentUpload,
-  composerShouldRefocus,
   composerTakesFocusOnOpen,
-  imageBytesLeft,
-  imageSlotsLeft,
-  imagesThatFit,
   replyTargetTakesFocus,
-  isLongPaste,
-  pasteAttachment,
-  releaseAttachmentImagePreview,
   type Attachment,
-  type PasteAttachment,
 } from "@/lib/composer-attachments";
-import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer } from "@/lib/group-routing";
+import { botTakesImages, goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomTakesImages } from "@/lib/group-routing";
 import { composerPlaceholder, QUIET_CALL, sendLabels, SIMPLE_CARD_ONE_LINE, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSlot, type SlotState } from "./ComposerSlot"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
 import { ConnectedInstallLine } from "./ConnectedInstallLine";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval"; import { PanelNeedsYou } from "./panel/PanelNeedsYou";
@@ -90,8 +75,8 @@ import {
   roomSteersQueued,
 } from "./ComposerQueuedMessages";
 import { skillAuthoringEnabled } from "@/lib/feature-flags";
-import { mentionChoicesForQuery, mentionQueryAt } from "@/lib/mentions"; import { mentionPicksFor, restoreMentionPicks } from "@/lib/mention-picks";
-import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@/lib/thread-refs";
+import { mentionPicksFor, restoreMentionPicks } from "@/lib/mention-picks";
+import { serializeThreadRefs } from "@/lib/thread-refs";
 import {
   composerSlashTrigger,
   goalTextFromComposer,
@@ -102,7 +87,6 @@ import {
   type ComposerSlashCommand,
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
-import { useMentionTools } from "@/lib/use-mention-tools";
 import { randomUuid } from "@/lib/random-uuid"; import { useGhostSuggestion } from "@/lib/ghost-suggestion";
 
 const supportsAgents = (instances: InstanceInfo[], candidate?: Bot) =>
@@ -182,7 +166,6 @@ export function Composer({
     draftId,
     !group && bot && !state.config?.team ? `bot:${bot.id}` : undefined,
   );
-  const attachmentPending = useDraftAttachmentPending(draftId);
   const failedSends = useFailedComposerSends(draftId); const picks = mentionPicksFor(draftId);
   const [channelMode, setChannelMode] = useComposerChannelMode(draftId);
   const editText = useCallback(
@@ -207,57 +190,16 @@ export function Composer({
     },
     [onRestoreReply],
   );
-  const addAttachments = useCallback(
-    (next: Attachment[]) => appendDraftAttachments(draftId, next),
-    [draftId],
-  );
-  const removeAttachment = useCallback(
-    (id: string) => {
-      const removed = attachments.find((attachment) => attachment.id === id);
-      if (removed?.kind === "image") releaseAttachmentImagePreview(removed);
-      if (removed) discardUnsentUpload(removed);
-      editAttachments((prev) => prev.filter((attachment) => attachment.id !== id));
-    },
-    [attachments, editAttachments],
-  );
-  const displayPasteInChatBox = useCallback(
-    function displayPasteInChatBox(attachment: PasteAttachment) {
-      const nextText = appendPastedText(text, attachment.text);
-      editText(nextText);
-      editAttachments((prev) => prev.filter((a) => a.id !== attachment.id));
-      setCaret(nextText.length);
-      setDismissedAt(null);
-      requestAnimationFrame(() => {
-        const input = inputRef.current;
-        if (!input) return;
-        input.focus();
-        input.setSelectionRange(nextText.length, nextText.length);
-      });
-    },
-    [text, editText, editAttachments],
-  );
   const { recording, ready: micReady, speechError, toggle: toggleMic, stop: stopDictation } = useComposerDictation({ draftId, text, onText: editText });
   const [caret, setCaret] = useState(0);
   const shellRef = useRef<HTMLDivElement>(null);
   const tall = useTallPill(shellRef, card, SIMPLE_CARD_ONE_LINE);
   const multiline = card && (tall || text.includes("\n"));
   const [highlight, setHighlight] = useState(0);
-  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [dismissedSlashAt, setDismissedSlashAt] = useState<number | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null), groupTag = useGroupTagConfirm(group);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
-  const caretRef = useRef(0);
-  caretRef.current = caret;
-  const refocusInput = useCallback(() => {
-    requestAnimationFrame(() => {
-      const input = inputRef.current;
-      if (!input || input.disabled || !composerShouldRefocus(document.activeElement, input)) return;
-      const at = Math.min(caretRef.current, input.value.length);
-      input.focus();
-      input.setSelectionRange(at, at);
-    });
-  }, []);
   // Touch screens are skipped: focusing there pops the on-screen keyboard over the conversation.
   useEffect(() => {
     if (window.matchMedia?.("(hover: none) and (pointer: coarse)").matches) return;
@@ -284,21 +226,14 @@ export function Composer({
     });
     return () => cancelAnimationFrame(frame);
   }, [replyToId]);
-  const mentionListRef = useRef<HTMLDivElement>(null);
   const commandListRef = useRef<HTMLDivElement>(null);
 
-  const botSupportsImages = (candidate?: Bot) =>
-    Boolean(
-      candidate &&
-        state.instances.find((i) => i.instanceId === candidate.modelSelection.instanceId)?.capabilities?.images,
-    );
   const imageTargetsSupport = (message: string, mode: "chat" | "goal") => {
-    if (!group) return botSupportsImages(bot);
+    if (!group) return botTakesImages(state.instances, bot);
     if (mode === "goal") {
-      return botSupportsImages(goalCoordinatorForComposer(message, members ?? [], group, picks.ids(message)) ?? undefined);
+      return botTakesImages(state.instances, goalCoordinatorForComposer(message, members ?? [], group, picks.ids(message)) ?? undefined);
     }
-    const route = roomRouteForComposer(message, members ?? [], group, picks.ids(message));
-    return route.ambiguous || (route.responders.length > 0 && route.responders.every(botSupportsImages));
+    return roomTakesImages(message, members ?? [], group, state.instances, picks.ids(message));
   };
   const typedGoalText = !group?.dm ? goalTextFromComposer(text) : null;
   const effectiveText = typedGoalText ?? text;
@@ -340,29 +275,18 @@ export function Composer({
   }, [slash, dismissedSlashAt, group, bot, canLearn, state.instances, locale, slashSkills]);
   const commandPickerOpen = commandCandidates.length > 0;
 
-  const mention = mentionQueryAt(text, caret); const teammates = useTeammates(); const viewer = useViewerEmail();
-  const mentionTools = useMentionTools(group ? undefined : bot, Boolean(mention) && mention?.start !== dismissedAt);
-  const candidates = useMemo(() => {
-    if (!mention || mention.start === dismissedAt) return [];
-    const pool: MentionChoice[] = group
-      ? [
-          ...(!group.dm ? roomChoices(members ?? []) : []),
-          ...(members ?? []).map((member) => ({ id: member.id, name: member.name, bot: member })),
-        ]
-      : bots
-          .filter((member) => member.id !== bot?.id && !member.hidden && !hiddenFromSidebar(member, viewer))
-          .map((member) => ({ id: member.id, name: member.name, bot: member }));
-    return mentionChoicesForQuery([...pool, ...(group ? [] : mentionTools), ...teammateChoices(teammates.people), ...(state.config?.macAppStore ? [] : [DEVS_CHOICE])], mention.query);
-  }, [mention, dismissedAt, bots, bot?.id, group, members, teammates, viewer, mentionTools, state.config?.macAppStore]);
-  const mentionEveryoneCount = (members ?? []).filter((member) => !member.hidden).length;
-  const mentionPickerOpen = candidates.length > 0;
-  const emoji = useEmojiShortcodes({ text, caret, blocked: commandPickerOpen || mentionPickerOpen, inputRef, onEdit: (next, at) => { editText(next); setCaret(at); } });
+  const editAt = (next: string, at: number) => { editText(next); setCaret(at); };
+  const mention = useMentionPicker({ text, caret, onEdit: editAt, inputRef, picks, bot, group, members });
+  const files = useComposerFiles({
+    draftId, text, caret, onEdit: (next, at) => { editAt(next, at); mention.reopen(); }, attachments, setAttachments: editAttachments,
+    allowImages: engineSupportsImages, inputRef, onError: (message) => dispatch({ type: "error", message }),
+  });
+  const emoji = useEmojiShortcodes({ text, caret, blocked: commandPickerOpen || mention.open, inputRef, onEdit: editAt });
   const commandMotion = useMenuMotion(commandPickerOpen);
-  const mentionMotion = useMenuMotion(mentionPickerOpen);
 
   useEffect(
     () => setHighlight(0),
-    [mention?.start, mention?.query, slash?.start, slash?.query],
+    [slash?.start, slash?.query],
   );
 
   useEffect(() => {
@@ -376,27 +300,6 @@ export function Composer({
       ?.querySelector<HTMLElement>(`[data-command-index="${highlight}"]`)
       ?.scrollIntoView({ block: "nearest" });
   }, [highlight, commandPickerOpen]);
-
-  useEffect(() => {
-    if (!mentionPickerOpen) return;
-    mentionListRef.current
-      ?.querySelector<HTMLElement>(`[data-mention-index="${highlight}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [highlight, mentionPickerOpen]);
-
-  const pickMention = (peer: MentionChoice) => {
-    if (!mention) return;
-    const after = text.slice(caret);
-    const next = `${text.slice(0, mention.start)}@${peer.name} ${after}`;
-    picks.pick(peer); editText(next);
-    const newCaret = mention.start + peer.name.length + 2;
-    setCaret(newCaret);
-    setDismissedAt(mention.start);
-    requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.setSelectionRange(newCaret, newCaret);
-    });
-  };
 
   const pickCommand = (command: ComposerSlashCommand | undefined) => {
     if (!slash || !command) return;
@@ -491,30 +394,8 @@ export function Composer({
     const timeout = window.setTimeout(() => setSteering(false), 20_000);
     return () => window.clearTimeout(timeout);
   }, [busy, pendingCount, steering]);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const modeBot = group ? undefined : bot;
   const { choice: approvalChoice, dialogs: approvalDialogs } = useThreadApproval(modeBot);
-  const uploadImage = useCallback((file: File) => uploadDraftImage(draftId, file), [draftId]);
-  const pickFiles = async (picked: FileList | readonly File[] | null) => {
-    if (!picked?.length) return; const inPlace = keepDraftWorkspace();
-    changeDraftAttachmentPending(draftId, true);
-    try {
-      const { attachments: added, notice } = await intakeFilesWithNotice(Array.from(picked), {
-        allowImages: engineSupportsImages,
-        getPath: pathForFile,
-        uploadImage: (file) => inPlace(() => uploadImage(file)),
-        imageSlots: imageSlotsLeft(attachments),
-        imageBytes: imageBytesLeft(attachments),
-      });
-      if (added.length) inPlace(() => addAttachments(added));
-      if (notice) setAttachmentNotice(notice);
-    } finally {
-      changeDraftAttachmentPending(draftId, false);
-    }
-    refocusInput();
-  };
-
   const hasContent = Boolean(effectiveText.trim()) || attachments.length > 0;
   const todo = useTodoCommand({ text, bots, botId: group ? undefined : bot?.id, groupId: group?.id, threadId, onDone: () => { editText(""); picks.clear(); } });
   const onCall = useOnCall();
@@ -561,7 +442,7 @@ export function Composer({
     }
   };
   const send = (followUp: FollowUp | undefined = followUpFor(false), confirmed = false) => {
-    if (locked || attachmentPending) return;
+    if (locked || files.pending) return;
     if (todo.run()) return;
     if (
       attachments.some((attachment) => attachment.kind === "image") &&
@@ -618,74 +499,6 @@ export function Composer({
     setChannelMode("chat");
   };
 
-  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pastedFiles = clipboardFilesToAttach(e.clipboardData);
-    if (pastedFiles.length > 0) {
-      e.preventDefault();
-      void pickFiles(pastedFiles);
-      return;
-    }
-    const imageFiles = clipboardImageFiles(e.clipboardData);
-    if (imageFiles.length > 0 || clipboardHasImages(e.clipboardData)) {
-      e.preventDefault();
-      if (!engineSupportsImages) {
-        dispatch({
-          type: "error",
-          message: t("composer.error.noImages"),
-        });
-        return;
-      }
-      if (!imageFiles.length) {
-        dispatch({ type: "error", message: t("composer.error.clipboardImage") });
-        return;
-      }
-      const kept = imagesThatFit(imageFiles, imageSlotsLeft(attachments), setAttachmentNotice, imageBytesLeft(attachments));
-      changeDraftAttachmentPending(draftId, true);
-      void (async () => {
-        try {
-          const results = await Promise.allSettled(kept.map(uploadImage));
-          for (const result of results) {
-            if (result.status === "rejected") {
-              dispatch({
-                type: "error",
-                message: result.reason instanceof Error ? result.reason.message : "image upload failed",
-              });
-            }
-          }
-        } finally {
-          changeDraftAttachmentPending(draftId, false);
-        }
-      })();
-      return;
-    }
-    const pasted = e.clipboardData.getData("text/plain");
-    const reference = threadTokenFromPaste(pasted, threads, currentBotId);
-    if (reference) {
-      e.preventDefault();
-      const start = e.currentTarget.selectionStart ?? text.length;
-      const end = e.currentTarget.selectionEnd ?? start;
-      const { lead, trail } = threadTokenSpacing(text, start, end);
-      const token = lead + reference.token + trail;
-      editText(text.slice(0, start) + token + text.slice(end));
-      const at = start + token.length;
-      setCaret(at);
-      requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        inputRef.current?.setSelectionRange(at, at);
-      });
-      return;
-    }
-    if (!isLongPaste(pasted)) return;
-    e.preventDefault();
-    const start = e.currentTarget.selectionStart;
-    const end = e.currentTarget.selectionEnd;
-    if (start !== end) {
-      editText(`${text.slice(0, start)}${text.slice(end)}`);
-      setCaret(start);
-    }
-    editAttachments((prev) => [...prev, pasteAttachment(pasted)]);
-  };
-
   const toggleGoal = () => {
     markDraftEdited(draftId);
     if (typedGoalText !== null) {
@@ -716,7 +529,7 @@ export function Composer({
   );
   const sendControl = hasContent && !locked && (
     <ComposerSendButton compact={card} waits={busy && !steersNow} label={sendNames.label} title={sendNames.title} look={slot.button}
-      disabled={attachmentPending} onSend={(alternate) => send(followUpFor(alternate))} onChoose={send}
+      disabled={files.pending} onSend={(alternate) => send(followUpFor(alternate))} onChoose={send}
       menu={followUpFor(false) && { choices: followUpChoices(followUpDefault, canSteer), name: busyName, sendKey: sendLabel, alternateKey: alternateSendLabel(sendKey) }} />
   );
   const formatEdit = (edit: ComposerFormatEdit) => { editText(edit.text); setCaret(edit.end); }, formatId = useId();
@@ -725,8 +538,8 @@ export function Composer({
 
   const leading = !locked && !singleRow && (
     <div className={cn("flex items-center gap-1", card ? "col-start-1 -ms-2 min-w-0 flex-wrap" : "flex-wrap")}>
-      {simpleDock && <ComposerPlusMenu onAttach={() => fileInput.current?.click()} threadId={group?.dm ? undefined : threadId || undefined} goal={goal} teach={canLearn ? teachTask : undefined} />}
-      {advanced && <AttachButton onClick={() => fileInput.current?.click()} />}
+      {simpleDock && <ComposerPlusMenu onAttach={files.browse} threadId={group?.dm ? undefined : threadId || undefined} goal={goal} teach={canLearn ? teachTask : undefined} />}
+      {advanced && <AttachButton onClick={files.browse} />}
       <FormatToolbarButton controls={formatId} />
       {advanced && canLearn && <TeachTaskButton onClick={teachTask} />}
       {advanced && !group?.dm && threadId && <WhiteboardButton threadId={threadId} />}
@@ -787,8 +600,7 @@ export function Composer({
         ))}
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight} advanced={advanced}
           onPick={pickCommand} onHighlight={setHighlight} />
-        <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight}
-          everyoneCount={mentionEveryoneCount} onPick={pickMention} onHighlight={setHighlight} />
+        <MentionMenu {...mention.menu} />
         <EmojiMenu {...emoji.menu} />
         {approval && (
           <div className={cn("mb-2 overflow-hidden rounded-[18px]", panelChat ? "bg-app" : advanced ? ELEVATED_FLOAT : ELEVATED_CARD)}><PanelNeedsYou kind="approval" active>
@@ -806,18 +618,7 @@ export function Composer({
           </div>
         )}
         <PointedChips threadId={threadId} />{!group && bot && <SetupRequestChip bot={bot} threadId={threadId} />}
-        <ComposerAttachments
-          items={attachments}
-          onAdd={addAttachments}
-          onRemove={removeAttachment}
-          onChangeCitation={(citation: CitationAttachment) => editAttachments((current) => current.map((attachment) => attachment.id === citation.id ? citation : attachment))}
-          onDisplayInChatBox={displayPasteInChatBox}
-          allowImages={engineSupportsImages}
-          notice={attachmentNotice}
-          onNotice={setAttachmentNotice}
-          onPendingChange={(pending) => changeDraftAttachmentPending(draftId, pending)}
-          uploadImage={uploadImage}
-        />
+        <ComposerAttachments {...files.tray} />
         <QueuedComposerMessages
           items={queuedMessages}
           oneThreadPerBot={state.config?.cloudStarter === true}
@@ -841,7 +642,7 @@ export function Composer({
         {singleRow && !locked && (
           <div className="flex shrink-0 items-center">
             <PhonePlus
-              onAttach={() => fileInput.current?.click()} threadId={group?.dm ? undefined : threadId || undefined}
+              onAttach={files.browse} threadId={group?.dm ? undefined : threadId || undefined}
               goal={goal}
               teach={canLearn ? teachTask : undefined}
               approval={approvalChoice && modeBot && { name: modeBot.name, choice: approvalChoice }}
@@ -858,24 +659,14 @@ export function Composer({
         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
         {replyTo && <ComposerReplyStrip message={replyTo} fallbackName={bot?.name} onClear={onClearReply} />}
         <div data-composer-row className={card ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5" : "flex items-end gap-1"}>
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              void pickFiles(e.target.files);
-              // Reset so picking the same file again still fires onChange.
-              e.target.value = "";
-            }}
-          />
+          <input {...files.picker} />
           {singleRow && leading}
           <MentionTextarea
           wrapperClassName={card ? "col-span-2 mb-2" : undefined}
           inputRef={inputRef}
           maxRows={card ? 8 : 6}
-          peers={[...(group ? members ?? [] : bots.filter((member) => member.id !== bot?.id)), ...(group ? group.dm ? [] : roomDepartments(members ?? []).map(({ name }) => ({ name })) : mentionTools.map(({ name }) => ({ name }))), ...teammates.peers]}
-          everyone={group && !group.dm ? "room" : false}
+          peers={mention.peers}
+          everyone={mention.everyone}
           dir="auto"
           rows={1}
           value={text}
@@ -883,17 +674,17 @@ export function Composer({
           onChange={(e) => {
             if (recording) stopDictation();
             emoji.change(e.target.value, e.target.selectionStart ?? e.target.value.length, (e.nativeEvent as Partial<InputEvent>).inputType);
-            setDismissedAt(null);
+            mention.reopen();
             setDismissedSlashAt(null);
           }}
-          onPaste={handlePaste}
+          onPaste={files.onPaste}
           onKeyUp={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
           onClick={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
           onKeyDown={(e) => {
             // An input method's confirming Enter and arrows pick its own candidates, not a mention or command.
             if (imeComposing(e.nativeEvent)) return;
             if (runComposerFormat(e, text, formatEdit)) return;
-            if (emoji.keyDown(e) || (!commandPickerOpen && !mentionPickerOpen && ghost.keyDown(e, text, (next) => { editText(next); setCaret(next.length); }))) return;
+            if (emoji.keyDown(e) || (!commandPickerOpen && !mention.open && ghost.keyDown(e, text, (next) => { editText(next); setCaret(next.length); }))) return;
             if (commandPickerOpen) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
@@ -914,24 +705,7 @@ export function Composer({
                 return;
               }
             }
-            if (mentionPickerOpen) {
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault();
-                const delta = e.key === "ArrowDown" ? 1 : -1;
-                setHighlight((h) => (h + delta + candidates.length) % candidates.length);
-                return;
-              }
-              if (e.key === "Enter" || e.key === "Tab") {
-                e.preventDefault();
-                pickMention(candidates[highlight]);
-                return;
-              }
-              if (e.key === "Escape") {
-                e.preventDefault();
-                setDismissedAt(mention?.start ?? null);
-                return;
-              }
-            }
+            if (mention.keyDown(e)) return;
             if (onClearReply && escapeCancelsReply(e.nativeEvent, { replying: Boolean(replyTo), recording })) {
               e.preventDefault();
               onClearReply();
@@ -960,8 +734,8 @@ export function Composer({
           // is pending.
           disabled={blocking || locked}
           aria-busy={bot?.awaitingThreadSnapshot || undefined}
-          placeholder={(!replyTo && !recording && !attachmentPending && ghost.placeholder) || composerPlaceholder({
-            simple: !advanced, locked: setupLocked, approval: blocking, attaching: attachmentPending, listening: recording,
+          placeholder={(!replyTo && !recording && !files.pending && ghost.placeholder) || composerPlaceholder({
+            simple: !advanced, locked: setupLocked, approval: blocking, attaching: files.pending, listening: recording,
             replying: Boolean(replyTo), busy, canSteer: steersNow, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
             jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
             setupHint: group ? null : setupRequestPlaceholder(bot, threadId),

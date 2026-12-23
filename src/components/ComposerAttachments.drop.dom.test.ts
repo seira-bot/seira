@@ -7,13 +7,14 @@ import { ComposerAttachments } from "./ComposerAttachments";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const fileDrop = () => {
-  const event = new Event("drop", { bubbles: true, cancelable: true });
+const fileDrag = (type: string) => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
   Object.defineProperty(event, "dataTransfer", {
     value: { types: ["Files"], files: [new File(["x"], "cat.png", { type: "image/png" })] },
   });
   return event;
 };
+const fileDrop = () => fileDrag("drop");
 
 let host: HTMLDivElement;
 let root: Root;
@@ -54,5 +55,33 @@ describe("a file dropped anywhere in the window", () => {
     await act(async () => { zone.dispatchEvent(fileDrop()); });
     expect(uploadImage).not.toHaveBeenCalled();
     zone.remove();
+  });
+
+  it("goes to the message box of the part of the page it is dropped on", async () => {
+    const pane = document.createElement("aside");
+    pane.setAttribute("data-file-drop-zone", "");
+    const slot = pane.appendChild(document.createElement("div"));
+    document.body.append(pane);
+    const paneRoot = createRoot(slot);
+    const paneUpload = vi.fn(async (_file: File) => null);
+    const noop = () => {};
+    await act(async () => {
+      paneRoot.render(createElement(ComposerAttachments, {
+        items: [], onAdd: noop, onRemove: noop, onChangeCitation: noop, onDisplayInChatBox: noop,
+        notice: null, onNotice: noop, uploadImage: paneUpload, dropZone: { current: pane },
+      }));
+    });
+    const covers = () => [...document.querySelectorAll("[data-drop-cover]")].map((cover) => cover.getAttribute("data-drop-cover"));
+    await act(async () => { pane.dispatchEvent(fileDrag("dragenter")); });
+    expect(covers()).toEqual(["elsewhere", "here"]);
+    await act(async () => { host.dispatchEvent(fileDrag("dragover")); });
+    expect(covers()).toEqual(["here", "elsewhere"]);
+    await act(async () => { pane.dispatchEvent(fileDrop()); });
+    expect(covers()).toEqual([]);
+    expect([uploadImage.mock.calls.length, paneUpload.mock.calls.length]).toEqual([0, 1]);
+    await act(async () => { host.dispatchEvent(fileDrop()); });
+    expect([uploadImage.mock.calls.length, paneUpload.mock.calls.length]).toEqual([1, 1]);
+    act(() => paneRoot.unmount());
+    pane.remove();
   });
 });

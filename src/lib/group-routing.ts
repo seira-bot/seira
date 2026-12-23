@@ -1,4 +1,4 @@
-import type { Bot, ConfigStatus, Group, GroupDefaultResponder } from "@/state/store";
+import type { Bot, ConfigStatus, Group, GroupDefaultResponder, InstanceInfo } from "@/state/store";
 import { resolveRoomMentions } from "../../shared/room-mentions";
 import { t } from "./i18n";
 
@@ -79,6 +79,16 @@ export function roomRespondersForComposer<T extends { id: string; name: string; 
   picked: readonly string[] = [],
 ): T[] {
   return roomRouteForComposer(text, members, group, picked).responders;
+}
+
+export function botTakesImages(instances: readonly InstanceInfo[], bot: Pick<Bot, "modelSelection"> | null | undefined): boolean {
+  return Boolean(bot && instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId)?.capabilities?.images);
+}
+
+/** True when every bot that would answer this line can see images. */
+export function roomTakesImages(text: string, members: Bot[], group: Pick<Group, "defaultResponder">, instances: readonly InstanceInfo[], picked: readonly string[]): boolean {
+  const route = roomRouteForComposer(text, members, group, picked);
+  return route.ambiguous || (route.responders.length > 0 && route.responders.every((bot) => botTakesImages(instances, bot)));
 }
 
 export function goalCoordinatorForComposer<

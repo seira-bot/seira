@@ -89,6 +89,32 @@ it("stores which thread a room message belongs to and counts the replies on the 
   expect(whole.find((message) => message.id === root.id)?.replyCount).toBe(6);
 }, 180_000);
 
+it("takes a file and a picked bot in a thread reply as in a room line, and refuses the same lines", async () => {
+  const made = await control(["new-bot", "--name", "Mira"]);
+  const miraId = made.bot.id as string;
+  await control(["set-model", "--bot", miraId, "--instance", "openaiCompat", "--model", "fixture-model"]);
+  const room = (await api("POST", "/api/groups", { name: "Thread files", memberIds: [botId, miraId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } })).group as Room;
+  const root = await send(room, "the parent line.");
+
+  prompts.length = 0;
+  const text = '@Mira check this.\n\n<attached-file path="/uploads/plan.pdf" name="plan.pdf" />';
+  const reply = await send(room, text, { threadRootId: root.id, mentions: [miraId] }, false);
+  expect(reply).toMatchObject({ text, threadRootId: root.id });
+  expect(prompts.at(-1)).toContain("/uploads/plan.pdf");
+  const answers = (await messages(room)).filter((message) => message.role === "bot" && message.kind === "text" && message.threadRootId === root.id);
+  expect(answers.map((message) => message.from?.botId)).toEqual([miraId]);
+
+  const before = (await messages(room)).length;
+  for (const bad of [{ text: "" }, { text: "a\0b" }, { text: "hello", mentions: "Mira" }]) {
+    const statuses = [];
+    for (const place of [{}, { threadRootId: root.id }]) {
+      statuses.push((await request("POST", `/api/groups/${room.id}/messages`, { threadId: room.threadId, ...bad, ...place })).status);
+    }
+    expect(statuses).toEqual([400, 400]);
+  }
+  expect((await messages(room)).length).toBe(before);
+}, 120_000);
+
 it("refuses a thread that is not in this room", async () => {
   const room = (await api("POST", "/api/groups", { name: "Thread refusal", memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } })).group as Room;
   const refused = await request("POST", `/api/groups/${room.id}/messages`, { text: "@Atlas hello", threadId: room.threadId, threadRootId: "no-such-message" });

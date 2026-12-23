@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import type { Action, Group, Message } from "@/state/store";
+import type { Action, Bot, Group, Message } from "@/state/store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,8 +17,13 @@ class FixtureEventSource {
 }
 
 const line = (id: string, text: string, extra: Partial<Message> = {}): Message => ({ id, role: "user", kind: "text", text, at: 1, ...extra });
+const bot = (id: string, name: string, title: string): Bot => ({
+  id, threadId: `${id}-thread`, name, title, description: "", color: "blue", notifications: false, unread: false, busy: false, messages: [],
+  modelSelection: { instanceId: "fixture", model: "fake" },
+});
+const bots = [bot("mira", "Mira", "Support"), bot("quill-analyst", "Quill", "Analyst"), bot("quill-editor", "Quill", "Editor")];
 const room = {
-  id: "room", threadId: "room-thread", name: "Launch", memberIds: [], defaultResponder: { kind: "mentions" }, bulletin: "",
+  id: "room", threadId: "room-thread", name: "Launch", memberIds: bots.map(({ id }) => id), defaultResponder: { kind: "mentions" }, bulletin: "",
   unread: false, createdAt: 1,
   messages: [
     line("root", "Who checks the export numbers?", { replyCount: 2 }),
@@ -44,7 +49,7 @@ function Room() {
   const open = state.roomThreadRoot?.threadId === group.threadId ? state.roomThreadRoot.rootId : null;
   return createElement("div", null,
     createElement(RoomThreadPill, { threadId: group.threadId, message: group.messages[0]!, dispatch }),
-    open && createElement(RoomThreadPanel, { group, rootId: open, focusRequest: state.roomThreadRoot?.focusRequest, dispatch }));
+    open && createElement(RoomThreadPanel, { group, members: state.bots, rootId: open, focusRequest: state.roomThreadRoot?.focusRequest, dispatch }));
 }
 
 let host: HTMLDivElement;
@@ -62,7 +67,8 @@ const type = async (value: string) => {
 beforeAll(async () => {
   vi.stubGlobal("EventSource", FixtureEventSource);
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
-    if (path.startsWith("/api/bots?")) return json({ bots: [], groups: [room] });
+    if (path.startsWith("/api/bots?")) return json({ bots, groups: [room] });
+    if (path.startsWith("/api/files")) return json({ path: "/uploads/plan.pdf" });
     if (init?.method === "POST" && path === "/api/groups/room/messages") {
       posted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       if (refuse) return Promise.resolve(new Response(JSON.stringify({ error: "no" }), { status: 409 }));
@@ -167,6 +173,81 @@ it("keeps an unsent reply for its thread when the pane closes", async () => {
   expect(host.querySelector<HTMLTextAreaElement>("[data-room-thread-box]")!.value).toBe("Half a thought");
 });
 
+const box = () => host.querySelector<HTMLTextAreaElement>("[data-room-thread-box]")!;
+const sendReply = async () => { await act(async () => { host.querySelector<HTMLButtonElement>("[data-room-thread-send]")!.click(); }); await settle(); };
+const plan = () => [new File(["%PDF"], "plan.pdf", { type: "application/pdf" })];
+const attachPlan = async () => {
+  const picker = panel()!.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(picker, "files", { configurable: true, value: plan() });
+  await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+  await settle();
+};
+const chips = () => panel()!.querySelectorAll('[aria-label="Remove file"]').length;
+const pickQuillEditor = async () => {
+  await type("@Qu");
+  const rows = [...panel()!.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining("Analyst"), expect.stringContaining("Editor")]);
+  await act(async () => { rows[1]!.click(); });
+};
+
+it("sends a file from the attach button into the thread, also with no words, and shows it there", async () => {
+  await type("");
+  posted.length = 0;
+  await attachPlan();
+  expect(chips()).toBe(1);
+  await sendReply();
+  expect(posted).toEqual([expect.objectContaining({ text: '<attached-file path="/uploads/plan.pdf" name="plan.pdf" />', threadId: "room-thread", threadRootId: "root" })]);
+  expect(chips()).toBe(0);
+});
+
+it("shows a reply's file by its name", async () => {
+  await attachPlan();
+  await type("The plan");
+  await act(async () => { host.querySelector<HTMLButtonElement>("[data-room-thread-send]")!.click(); });
+  expect([...panel()!.querySelectorAll("[data-room-thread-line]")].at(-1)?.textContent).toContain("plan.pdf");
+  expect(panel()!.textContent).not.toContain("<attached-file");
+  await settle();
+});
+
+it.each(["paste", "drop"])("attaches a file from a %s in the pane", async (type) => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, type === "paste" ? "clipboardData" : "dataTransfer", { value: {
+    types: ["Files"], files: plan(), items: plan().map((file) => ({ kind: "file", type: file.type, getAsFile: () => file })), getData: () => "",
+  } });
+  await act(async () => { (type === "paste" ? box() : panel()!).dispatchEvent(event); });
+  await settle();
+  expect(chips()).toBe(1);
+  await act(async () => { panel()!.querySelector<HTMLButtonElement>('[aria-label="Remove file"]')!.click(); });
+  expect(chips()).toBe(0);
+});
+
+it("sends the bot picked from the @ list with the reply, and Escape closes the list before the pane", async () => {
+  posted.length = 0;
+  await type("@Qu");
+  await act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  expect(panel()).not.toBeNull();
+  await type("");
+  await pickQuillEditor();
+  expect(box().value).toBe("@Quill ");
+  await sendReply();
+  expect(posted).toEqual([expect.objectContaining({ text: "@Quill", mentions: ["quill-editor"], threadRootId: "root" })]);
+});
+
+it("keeps the words, the file and the picked bot of a reply the server refused", async () => {
+  posted.length = 0;
+  await pickQuillEditor();
+  await attachPlan();
+  refuse = true;
+  await sendReply();
+  refuse = false;
+  expect(box().value).toBe("@Quill");
+  expect(chips()).toBe(1);
+  await sendReply();
+  expect(posted).toHaveLength(2);
+  expect(posted[1]).toMatchObject({ text: posted[0]!.text, mentions: ["quill-editor"], threadRootId: "root" });
+  expect(posted[1]!.text).toContain("plan.pdf");
+});
+
 it("puts a reply the server refused back in the box", async () => {
   refuse = true;
   await type("Do not lose me");
@@ -206,7 +287,7 @@ it("shows a failed turn and a stopped turn of the thread in the pane, with Retry
   const other = document.createElement("div");
   document.body.append(other);
   const otherRoot = createRoot(other);
-  await act(async () => { otherRoot.render(createElement(StoreProvider, null, createElement(RoomThreadPanel, { group, rootId: "root", dispatch: (action: Action) => { sent.push(action); } }))); });
+  await act(async () => { otherRoot.render(createElement(StoreProvider, null, createElement(RoomThreadPanel, { group, members: bots, rootId: "root", dispatch: (action: Action) => { sent.push(action); } }))); });
   expect(other.querySelector('[data-room-thread-step="failed"]')?.textContent).toContain("The model is unavailable");
   const retry = [...other.querySelectorAll('[data-room-thread-step="stopped"] button')].find((button) => button.textContent?.includes("Retry")) as HTMLButtonElement;
   await act(async () => { retry.click(); });

@@ -121,7 +121,7 @@ describe("the group chat's message box", () => {
 });
 
 describe("a thread's reply box", () => {
-  beforeEach(() => flushSync(() => root.render(createElement(RoomThreadPanel, { group: room, rootId: "root", dispatch: fixture.dispatch }))));
+  beforeEach(() => flushSync(() => root.render(createElement(RoomThreadPanel, { group: room, members: bots, rootId: "root", dispatch: fixture.dispatch }))));
 
   it("asks too, and Escape keeps the reply and the open thread", () => {
     say(threadDraft, "@all check this");

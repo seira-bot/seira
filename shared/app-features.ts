@@ -330,7 +330,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "room-thread-pane",
     name: "Thread in a group chat",
     place: "A group chat: the replies count under a message opens its thread at the right of the chat",
-    does: "The message on top, its replies below and a reply box at the bottom; Enter sends and Shift+Enter adds a line. It is for reading and replying only. The close button or Esc closes it.",
+    does: "The message on top, its replies below and a reply box at the bottom, which takes files (+ button, paste or drop) and has the @ list. Enter sends and Shift+Enter adds a line. The close button or Esc closes it.",
     releaseNotes: ["roomThreadSteps", "roomThreadPanel"],
   },
   {

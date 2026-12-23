@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ClipboardPaste, File as FileIcon, Image as ImageIcon, LoaderCircle, MessageSquareText, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
@@ -21,6 +21,16 @@ export function pathForFile(file: File): string {
   return window.ogb?.getPathForFile?.(file) ?? "";
 }
 
+const DROP_ZONE = "[data-file-drop-zone]";
+/** The part of the page under the pointer that takes files for itself, also below the "drop to attach" cover; null is the rest of the window. */
+function dropZoneAt(e: DragEvent): Element | null {
+  for (const element of document.elementsFromPoint?.(e.clientX, e.clientY) ?? []) {
+    const zone = element.closest(DROP_ZONE);
+    if (zone) return zone;
+  }
+  return e.target instanceof Element ? e.target.closest(DROP_ZONE) : null;
+}
+
 export function ComposerAttachments({
   items,
   onAdd,
@@ -32,6 +42,7 @@ export function ComposerAttachments({
   onNotice,
   onPendingChange,
   uploadImage,
+  dropZone,
 }: {
   items: Attachment[];
   onAdd: (attachments: Attachment[]) => void;
@@ -43,8 +54,10 @@ export function ComposerAttachments({
   onNotice: (notice: string | null) => void;
   onPendingChange?: (pending: boolean) => void;
   uploadImage: (file: File) => Promise<Attachment | null>;
+  /** A positioned element with `data-file-drop-zone`: only files dropped on it come here. Absent: files dropped outside every such element. */
+  dropZone?: RefObject<HTMLElement | null>;
 }) {
-  const [dragging, setDragging] = useState(false);
+  const [dragging, setDragging] = useState<"here" | "elsewhere" | null>(null);
   const [preview, setPreview] = useState<PreviewImage | null>(null);
   // dragenter/dragleave fire once per element crossed, so the overlay tracks depth.
   const depth = useRef(0);
@@ -58,25 +71,30 @@ export function ComposerAttachments({
   useEffect(() => {
     const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
+    const place = (e: DragEvent) => dropZoneAt(e) === (dropZone?.current ?? null) ? "here" : "elsewhere";
+
     const onEnter = (e: DragEvent) => {
       if (!carriesFiles(e)) return;
       depth.current += 1;
-      setDragging(true);
+      setDragging(place(e));
     };
     const onLeave = (e: DragEvent) => {
       if (!carriesFiles(e)) return;
       depth.current = Math.max(0, depth.current - 1);
-      if (depth.current === 0) setDragging(false);
+      if (depth.current === 0) setDragging(null);
     };
     // Without preventDefault the window navigates to the dropped file.
     const onOver = (e: DragEvent) => {
-      if (carriesFiles(e)) e.preventDefault();
+      if (!carriesFiles(e)) return;
+      const over = place(e);
+      if (over === "here") e.preventDefault();
+      setDragging(over);
     };
     const onDrop = async (e: DragEvent) => {
       if (!carriesFiles(e)) return;
       depth.current = 0;
-      setDragging(false);
-      if (e.defaultPrevented) return;
+      setDragging(null);
+      if (e.defaultPrevented || place(e) === "elsewhere") return;
       e.preventDefault();
       const files = Array.from(e.dataTransfer?.files ?? []);
       const inPlace = keepDraftWorkspace(), { uploadImage: upload } = callbacks.current;
@@ -109,12 +127,13 @@ export function ComposerAttachments({
       window.removeEventListener("dragover", onOver);
       window.removeEventListener("drop", onDrop);
     };
-  }, []);
+  }, [dropZone]);
 
   return (
     <>
       {dragging && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-10">
+        // Hidden, not removed, while the pointer is elsewhere: a browser sends no dragleave from a removed element.
+        <div data-drop-cover={dragging} className={cn("inset-0 z-50 flex items-center justify-center bg-black/45 p-10", dropZone ? "absolute" : "fixed", dragging === "elsewhere" && "invisible")}>
           <div className="rounded-2xl border-2 border-dashed border-accent/70 bg-panel/90 px-8 py-6 text-[14px] font-medium text-ink shadow-2xl">
             {t("composer.dropToAttach")}
           </div>

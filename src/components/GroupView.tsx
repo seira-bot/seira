@@ -640,7 +640,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
       )}
       {state.roomThreadRoot?.threadId === group.threadId && (
-        <RoomThreadPanel key={state.roomThreadRoot.rootId} group={group} rootId={state.roomThreadRoot.rootId} focusRequest={state.roomThreadRoot.focusRequest} dispatch={dispatch} />
+        <RoomThreadPanel key={state.roomThreadRoot.rootId} group={group} members={members} rootId={state.roomThreadRoot.rootId} focusRequest={state.roomThreadRoot.focusRequest} dispatch={dispatch} />
       )}
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
       {/* z-[25]: above the room set-up card (z-20), below the GroupCallOverlay (z-30). */}

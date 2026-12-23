@@ -103,7 +103,7 @@ it("puts a failed cloud setup job back in the workspace it was given in", () => 
 });
 
 it("puts a failed room thread reply back in the workspace it was sent from", () => {
-  act(() => root.render(createElement(RoomThreadPanel, { group: room, rootId: "root", dispatch: fixture.dispatch })));
+  act(() => root.render(createElement(RoomThreadPanel, { group: room, members: [scout], rootId: "root", dispatch: fixture.dispatch })));
   act(() => restoreComposerDraft(REPLY, { text: "Reply in A", attachments: [] }));
   pressEnter();
   open(B);

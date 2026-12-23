@@ -139,15 +139,16 @@ export function TeachTaskButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function AttachButton({ onClick }: { onClick: () => void }) {
+export function AttachButton({ onClick, disabled, anchored = true }: { onClick: () => void; disabled?: boolean; anchored?: boolean }) {
   return (
     <button
       type="button"
-      data-ui={ui("composer.attach")}
+      data-ui={anchored ? ui("composer.attach") : undefined}
       onClick={onClick}
+      disabled={disabled}
       aria-label={t("composer.attach")}
       title={t("composer.attach")}
-      className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.08]"
+      className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.08] disabled:pointer-events-none disabled:opacity-40"
     >
       <Plus size={18} strokeWidth={1.75} absoluteStrokeWidth />
     </button>
