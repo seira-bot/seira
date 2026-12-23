@@ -556,7 +556,8 @@ async fn next(events: &mut Events, deadline: Instant) -> Option<Result<Arc<Event
 
 struct Forward {
     events: mpsc::UnboundedSender<Arc<Event>>,
-    live: bool,
+    /// Present on the client of a number that stays connected.
+    feed: Option<Arc<Feed>>,
 }
 
 impl EventHandler for Forward {
@@ -566,11 +567,14 @@ impl EventHandler for Forward {
         if matches!(&*event, Event::Messages(batch) if batch.hook_committed) {
             return;
         }
+        if self.feed.as_ref().is_some_and(|feed| feed.keep(&event)) {
+            return;
+        }
         let _ = self.events.send(event);
     }
 
     fn interest(&self) -> EventInterest {
-        if self.live {
+        if self.feed.is_some() {
             EventInterest::of(&[KINDS, LIVE_KINDS].concat())
         } else {
             EventInterest::of(KINDS)
@@ -609,7 +613,7 @@ impl Session {
             .with_device_props(DevicePropsOverride::new().with_os("Seira"))
             .with_event_handler(Forward {
                 events: sender,
-                live: feed.is_some(),
+                feed: feed.cloned(),
             });
         if let Some(feed) = feed {
             builder = builder
@@ -696,7 +700,7 @@ mod tests {
         let (sender, mut events) = mpsc::unbounded_channel();
         let forward = Forward {
             events: sender,
-            live: true,
+            feed: None,
         };
         for committed in [true, false] {
             let message = InboundMessage::builder()

@@ -76,6 +76,7 @@
 //     systemPrompt, mcpConfig, settings} here and answers with a new session; FAKE_CLAUDE_COMPACT_RESULT is its raw answer
 //   FAKE_CLAUDE_CONTEXT_TOKENS  latest-prompt size reported in a scripted room-plan reply
 //   FAKE_CLAUDE_AUTH  in (default) | out | unsupported | malformed | inherited-api-key: what `auth status` says
+//   FAKE_CLAUDE_AUTH_EMAIL  the account that a signed-in `auth status` names (default: none)
 //     | api-key: signed in on the CLI's own API key (authMethod "api_key")
 //     | file: signed in while <CLAUDE_CONFIG_DIR or ~/.claude>/fake-auth.json exists; `auth login` prints a
 //     claude.ai link and writes it from the pasted code (`alice-…` signs in alice@example.com, `bad-…` is refused),
@@ -449,7 +450,7 @@ if (argv[0] === "auth" && argv[1] === "status") {
   }
   const loggedIn = auth === "in" || auth === "api-key" || (auth === "inherited-api-key" && Boolean(process.env.ANTHROPIC_API_KEY));
   process.stdout.write(
-    JSON.stringify({ loggedIn, authMethod: !loggedIn ? "none" : auth === "api-key" ? "api_key" : "claude.ai", apiProvider: "firstParty" }) + "\n",
+    JSON.stringify({ loggedIn, authMethod: !loggedIn ? "none" : auth === "api-key" ? "api_key" : "claude.ai", apiProvider: "firstParty", ...(loggedIn && process.env.FAKE_CLAUDE_AUTH_EMAIL ? { email: process.env.FAKE_CLAUDE_AUTH_EMAIL, orgId: "org-fixture" } : {}) }) + "\n",
     () => process.exit(auth === "out" ? 1 : 0),
   );
 }

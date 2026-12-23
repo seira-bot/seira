@@ -1,4 +1,6 @@
 // The server's one scheduler of subagent groups: its timer, where a result lands, and what ends a group from outside it.
+import { isDeepStrictEqual } from "node:util";
+
 import type { Command } from "../commands.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { createHandoffTicks } from "../handoff-ticks.ts";
@@ -9,7 +11,8 @@ import { createTaskRunner, removeTaskLogs, type TaskRunnerOptions } from "../sub
 import { createGroupScheduler, type GroupLimits, type GroupResult, type GroupRunner, type GroupScheduler, type TaskReport, type ApproveResult } from "../subagent-groups/scheduler.ts";
 import type { TaskSpending } from "../subagent-groups/spending.ts";
 import type { GroupGrants } from "../subagent-groups/grants.ts";
-import { authorityProblem, planGroup, type GroupAuthority, type GroupProblem, type SubagentEngine } from "../subagent-groups/plan.ts";
+import { authorityProblem, planGroup, providerProblem, startProblem, type GroupAuthority, type GroupProblem, type PlannedTask, type SettledTask, type StartProblem, type SubagentEngine } from "../subagent-groups/plan.ts";
+import { createProviderBinder } from "../subagent-groups/provider-binding.ts";
 import type { GroupStore, SubagentGroup } from "../subagent-groups/store.ts";
 import type { GroupWorkspaces } from "../subagent-groups/workspaces.ts";
 import { createGroupNotice, type GroupNoticeDeps } from "./subagent-group-notice.ts";
@@ -19,7 +22,11 @@ export interface SubagentGroupsHostDeps {
   store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "appendMessage">;
   /** Called with each change of the chats and bots. */
   onChange(listener: (change: StoreChange) => void): unknown;
-  registry: { get(instanceId: string): ProviderInstance | null };
+  registry: {
+    get(instanceId: string): ProviderInstance | null;
+    /** Called for each provider that is removed or made anew, before it stops. */
+    onReplaced(listener: (instanceId: string) => void): void;
+  };
   /** The AI providers as they are now. */
   engines(): Promise<readonly SubagentEngine[]>;
   /** What this person may do in the group's chat now, apart from the models they allow. Null when the chat or its bot is
@@ -50,6 +57,11 @@ export interface SubagentGroupsHostDeps {
 
 export type ProposeResult = { ok: true; group: SubagentGroup } | { ok: false; reason: "held" | "not_here" } | { ok: false; reason: "problems"; problems: GroupProblem[] };
 
+export type GroupApproval = ApproveResult
+  | { ok: false; reason: "not_yours" }
+  /** These tasks would not reach what the plan was made with. Nothing started, and only a new proposal can. */
+  | { ok: false; reason: "provider_changed"; tasks: Array<{ taskId: string; reason: StartProblem["reason"] }> };
+
 export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get" | "working" | "approversIn" | "open" | "cut" | "endAll"> {
   /** Checks a proposal and stores its plan for the person to look at. Starts nothing. */
   propose(chat: SubagentGroup["chat"], proposal: unknown): Promise<ProposeResult>;
@@ -59,14 +71,14 @@ export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get
    * longer do, and forgets what people who left allowed. Never throws, so a sign-out can call it. */
   review(): void;
   /** Starts the group whose plan has this digest for the person who sent the request. "not_yours": the chat is not theirs. */
-  approve(id: string, digest: string, auth: RequestAuth): ApproveResult | { ok: false; reason: "not_yours" };
+  approve(id: string, digest: string, auth: RequestAuth): Promise<GroupApproval>;
   /** What the person's Stop does: it ends the running groups whose approver they may stop, or all of them without `may`.
    * A proposal runs nothing, so it stays for the person to decide on. Returns whether that ended any. */
   stopChat(threadId: string, may?: (approver: string) => boolean): boolean;
   stopBot(botId: string): void;
   /** This person is no longer here: ends the running groups that they approved, and forgets what they allowed. */
   approverLeft(person: string): void;
-  /** Ends the tasks that run on these AI providers, or would. */
+  /** Ends the tasks that run on these AI providers, or would. Never throws. */
   stopInstances(instanceIds: readonly string[]): void;
   /** Starts the timer. Its first tick picks up what the last run of the server left. */
   start(): void;
@@ -77,6 +89,8 @@ export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get
 
 export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): SubagentGroupsHost {
   const { store, workspaces } = deps;
+  const log = deps.log ?? ((line: string) => console.error("subagent groups:", line));
+  const { bind } = createProviderBinder(deps.groups.providers, deps.registry, log);
   const notice = createGroupNotice(deps.notice);
   let started = false;
   // Chats are deleted while the server still boots: what a group does about that waits for the start.
@@ -110,13 +124,45 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     const standing = grants.madeFor() === deps.keysOf() ? deps.standing(chat, person) : null;
     return standing && { ...standing, models: grants.get(person) };
   }
-  /** Security invariant: what the person allows is read after the providers, which can take seconds to answer. */
-  async function current(chat: SubagentGroup["chat"], person: string) {
-    const engines = await deps.engines(), now = deps.paused(chat.botId) ? null : authority(chat, person);
-    return now && { engines, authority: now };
+  const allowed = (chat: SubagentGroup["chat"], person: string) => deps.paused(chat.botId) ? null : authority(chat, person);
+  /** Asks each provider once for each model, however many tasks use it. */
+  function bindOnce(): (selection: PlannedTask["selection"]) => ReturnType<typeof bind> {
+    const asked = new Map<string, ReturnType<typeof bind>>();
+    return ({ instanceId, model }) => {
+      const key = JSON.stringify([instanceId, model]), answer = asked.get(key) ?? bind({ instanceId, model });
+      asked.set(key, answer);
+      return answer;
+    };
+  }
+  /** Security invariant: what the person allows is read after the providers, which can take seconds to answer, and the
+   * task's own provider after the list of them, which can be a minute old. */
+  async function current(chat: SubagentGroup["chat"], person: string, task?: PlannedTask, cwd?: string) {
+    const engines = await deps.engines(), before = allowed(chat, person);
+    // A task that is refused anyway asks no provider.
+    const bound = task && before && !startProblem(task, engines, before) ? await bind(task.selection, cwd) : null;
+    const now = allowed(chat, person);
+    return now && { engines, bound, authority: now };
+  }
+  /** The plan with what each provider reaches now, or the tasks whose provider cannot say. */
+  async function withProviders(tasks: readonly SettledTask[]): Promise<{ tasks: PlannedTask[]; problems: GroupProblem[] }> {
+    const planned: PlannedTask[] = [], problems: GroupProblem[] = [], ask = bindOnce();
+    for (const task of tasks) {
+      const { instanceId, model } = task.selection, bound = await ask(task.selection);
+      if (bound) planned.push({ ...task, provider: bound.binding });
+      else problems.push({ code: "no_model", taskId: task.id, refused: [{ choice: { provider: instanceId, model }, reason: "account_unknown" }] });
+    }
+    return { tasks: planned, problems };
+  }
+  async function changedProviders({ tasks }: SubagentGroup) {
+    const changed: Array<{ taskId: string; reason: StartProblem["reason"] }> = [], ask = bindOnce();
+    for (const { plan } of tasks) {
+      const problem = providerProblem(plan, (await ask(plan.selection))?.binding);
+      if (problem) changed.push({ taskId: plan.id, reason: problem.reason });
+    }
+    return changed;
   }
 
-  const { run } = deps.run ? { run: deps.run } : createTaskRunner({ registry: deps.registry, current, folder: deps.folder, workspaces, spending: deps.spending, ...(deps.log ? { log: deps.log } : {}) });
+  const { run } = deps.run ? { run: deps.run } : createTaskRunner({ registry: deps.registry, current, bind, folder: deps.folder, workspaces, spending: deps.spending, ...(deps.log ? { log: deps.log } : {}) });
   const scheduler = createGroupScheduler({
     store: deps.groups, held,
     ...(deps.limits ? { limits: deps.limits } : {}), ...(deps.now ? { now: deps.now } : {}), ...(deps.log ? { log: deps.log } : {}),
@@ -151,7 +197,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     }
     for (const person of grants.people()) if (!deps.known(person)) grants.forget(person);
   }
-  const notChecked = (what: string, error: unknown) => (deps.log ?? console.error)(`subagent groups: ${what} was not checked: ${String(error)}`);
+  const notChecked = (what: string, error: unknown) => log(`${what} was not checked: ${String(error)}`);
   function review(): void {
     if (!started) return;
     try { settlePeople(); } catch (error) { notChecked("who may still come here", error); }
@@ -178,6 +224,16 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     queueMicrotask(() => { reviewing = false; review(); });
   }
 
+  let closed = false, owners = 0;
+  // At a shutdown the providers stop too, and the next start goes on with their tasks.
+  function stopInstances(instanceIds: readonly string[]): void {
+    if (closed) return;
+    try {
+      scheduler.cancelTasks(({ selection }) => instanceIds.includes(selection.instanceId));
+    } catch (error) { log(`the tasks on a changed AI provider were not all stopped: ${String(error)}`); }
+  }
+  deps.registry.onReplaced((instanceId) => stopInstances([instanceId]));
+
   deps.onChange((change) => {
     if (change.type === "bot") reviewSoon();
     if (change.type === "bot.deleted") scheduler.cancelGroups(({ chat }) => chat.botId === change.botId, { gone: true });
@@ -187,11 +243,22 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   return {
     async propose(chat, proposal) {
       settlePeople();
-      const now = await current(chat, deps.proposer(chat.threadId));
+      const person = deps.proposer(chat.threadId), owner = owners;
+      const now = await current(chat, person);
       if (held()) return { ok: false, reason: "held" };
-      if (!now) return { ok: false, reason: "not_here" };
-      const plan = planGroup(proposal, now.engines, now.authority);
-      return plan.ok ? { ok: true, group: scheduler.propose(chat, plan.tasks) } : { ok: false, reason: "problems", problems: plan.problems };
+      if (!now || owner !== owners) return { ok: false, reason: "not_here" };
+      for (let plan = planGroup(proposal, now.engines, now.authority); ;) {
+        if (!plan.ok) return { ok: false, reason: "problems", problems: plan.problems };
+        const { tasks, problems } = await withProviders(plan.tasks);
+        if (held()) return { ok: false, reason: "held" };
+        // The providers can take seconds to answer: what is stored is what the person and the chat allow after that.
+        settlePeople();
+        const authority = owner === owners ? allowed(chat, person) : null;
+        if (!authority) return { ok: false, reason: "not_here" };
+        const again = planGroup(proposal, now.engines, authority);
+        if (isDeepStrictEqual(again, plan)) return problems.length ? { ok: false, reason: "problems", problems } : { ok: true, group: scheduler.propose(chat, tasks) };
+        plan = again;
+      }
     },
     grants: {
       get(person) { settlePeople(); return grants.get(person); },
@@ -199,15 +266,26 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     },
     review: reviewSoon,
     get: scheduler.get, cancel: scheduler.cancel, working: scheduler.working, approversIn: scheduler.approversIn, open: scheduler.open, cut: scheduler.cut,
-    endAll() { try { scheduler.endAll(); } finally { grants.clear(); } },
-    approve(id, digest, auth) {
-      const group = scheduler.get(id);
-      if (!group || group === "unreadable") return { ok: false, reason: group ?? "unknown" };
-      const by = deps.approver(auth, group);
-      if (by === null) return { ok: false, reason: "not_yours" };
-      if (deps.paused(group.chat.botId)) return { ok: false, reason: "held" };
+    endAll() { owners += 1; try { scheduler.endAll(); } finally { grants.clear(); deps.groups.providers.clear(); } },
+    async approve(id, digest, auth) {
+      const asks = (): { group: SubagentGroup; by: string } | Extract<GroupApproval, { ok: false }> => {
+        const group = scheduler.get(id);
+        if (!group || group === "unreadable") return { ok: false, reason: group ?? "unknown" };
+        const by = deps.approver(auth, group);
+        if (by === null) return { ok: false, reason: "not_yours" };
+        return deps.paused(group.chat.botId) ? { ok: false, reason: "held" } : { group, by };
+      };
+      const first = asks();
+      if ("ok" in first) return first;
+      if (first.group.phase === "proposed" && first.group.digest === digest) {
+        const tasks = await changedProviders(first.group);
+        if (tasks.length) return { ok: false, reason: "provider_changed", tasks };
+      }
+      // The providers can take seconds to answer, and the person can leave meanwhile.
+      const now = asks();
+      if ("ok" in now) return now;
       settlePeople();
-      const answer = scheduler.approve(id, digest, by);
+      const answer = scheduler.approve(id, digest, now.by);
       // The timer may be set for an idle server, an hour ahead.
       ticks.kick();
       return answer;
@@ -220,13 +298,13 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     },
     stopBot: (botId) => scheduler.cancelGroups(({ chat }) => chat.botId === botId),
     approverLeft(person) { scheduler.cancelGroups(({ approvedBy }) => approvedBy === person); grants.forget(person); },
-    stopInstances: (instanceIds) => scheduler.cancelTasks(({ selection }) => instanceIds.includes(selection.instanceId)),
+    stopInstances,
     start() {
       started = true;
       if (!scheduler.working()) removeTaskLogs();
       ticks.start({ tick() { review(); scheduler.tick(); }, pace: scheduler.pace });
     },
     stop: ticks.stop,
-    close() { scheduler.close(); ticks.stop(); },
+    close() { closed = true; scheduler.close(); ticks.stop(); },
   };
 }

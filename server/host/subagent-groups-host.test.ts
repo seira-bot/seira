@@ -15,10 +15,17 @@ import { planDigest, type SubagentGroup } from "../subagent-groups/store.ts";
 import type { TaskRun, TaskRunResult } from "../subagent-groups/scheduler.ts";
 import { createGroupWorkspaces } from "../subagent-groups/workspaces.ts";
 import { createSubagentGroupsHost, type SubagentGroupsHost, type SubagentGroupsHostDeps } from "./subagent-groups-host.ts";
+import type { ProviderRegistry } from "../harness/registry.ts";
+import { BINDING } from "../testing/provider-binding.ts";
+
+vi.mock("../subagent-groups/provider-binding.ts", async (actual) => ({
+  ...await actual<typeof import("../subagent-groups/provider-binding.ts")>(),
+  createProviderBinder: (_records: unknown, registry: Pick<ProviderRegistry, "get">) => ({ bind: async (route: { instanceId: string }) => ({ instance: registry.get(route.instanceId), binding: BINDING }) }),
+}));
 
 const task = (id: string, more: Partial<PlannedTask> = {}): PlannedTask => ({
   id, title: `Task ${id}`, instructions: "Look.", job: "research", access: "none", writes: [], after: [],
-  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [], ...more,
+  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", provider: BINDING, skipped: [], ...more,
 });
 const ADA = "p_ada", BO = "p_bo";
 /** A request of this person. */
@@ -48,7 +55,7 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}, start = true) {
   const runtime = openRuntimeStore(RUNTIME);
   let off = () => {};
   const host = createSubagentGroupsHost({
-    groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null },
+    groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null, onReplaced: () => {} },
     engines: async () => [], standing: () => EVERYTHING, known: () => true, keysOf: () => "several", proposer: () => ADA, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), language: () => "en", log: () => {},
     workspaces: createGroupWorkspaces({ storeDir: FILES, workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
     spending: { start: () => ({ ok: true, count: () => {} }) }, notice: { route: (notification) => notification, announce: (notification) => { announced.push(notification); } },
@@ -81,9 +88,9 @@ function chat(store: Store) {
   return { botId: bot.id, threadId };
 }
 const EVERYTHING = { approvalMode: "full" as const, mayWrite: true };
-function approved(host: SubagentGroupsHost, at: { botId: string; threadId: string }, ...tasks: PlannedTask[]) {
+async function approved(host: SubagentGroupsHost, at: { botId: string; threadId: string }, ...tasks: PlannedTask[]): Promise<string> {
   const { id, digest } = propose(at, tasks);
-  expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
+  expect(await host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
   return id;
 }
 const said = (store: Store, threadId: string) => store.messagesFor(threadId).filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text);
@@ -91,7 +98,7 @@ const said = (store: Store, threadId: string) => store.messagesFor(threadId).fil
 describe("the result of a subagent group", () => {
   it("is one message of the bot, in the order of the plan, with why a task has no result", async () => {
     const { store, host } = boot(), at = chat(store);
-    const id = approved(host, at, task("a"), task("b"), task("c", { after: ["b"] }));
+    const id = await approved(host, at, task("a"), task("b"), task("c", { after: ["b"] }));
     live.get("b")!.end({ ok: false, outcome: "provider_error", text: "out of credit" });
     live.get("a")!.end({ ok: true, text: "It says hello." });
     await wait();
@@ -104,7 +111,7 @@ describe("the result of a subagent group", () => {
 
   it("is in the chat once when the server ended between the message and the note that it was delivered", async () => {
     const first = boot(), at = chat(first.store);
-    const id = approved(first.host, at, task("a"));
+    const id = await approved(first.host, at, task("a"));
     sql("CREATE TRIGGER cut BEFORE UPDATE ON subagent_groups WHEN NEW.phase = 'delivered' BEGIN SELECT RAISE(ABORT, 'cut'); END");
     live.get("a")!.end({ ok: true, text: "Once." });
     await wait();
@@ -120,7 +127,7 @@ describe("the result of a subagent group", () => {
 
   it("goes nowhere when the chat is gone, and the group is over", async () => {
     const { store, host } = boot(), at = chat(store);
-    const id = approved(host, at, task("a"));
+    const id = await approved(host, at, task("a"));
     const { id: proposal } = propose(at, [task("p")]);
     expect(store.deleteTask(at.botId, at.threadId)).not.toBeNull();
     expect(live.get("a")!.run.signal.aborted).toBe(true);
@@ -139,7 +146,7 @@ describe("the notification of a result", () => {
     const people: unknown[] = [];
     const notice: SubagentGroupsHostDeps["notice"] = { route: (notification, person) => { people.push(person); return notification; }, announce: (notification) => { announced.push(notification); } };
     const first = boot({ notice }), at = chat(first.store);
-    approved(first.host, at, task("a"));
+    await approved(first.host, at, task("a"));
     sql("CREATE TRIGGER cut BEFORE UPDATE ON subagent_groups WHEN NEW.phase = 'delivered' BEGIN SELECT RAISE(ABORT, 'cut'); END");
     live.get("a")!.end({ ok: true, text: "Once." });
     await wait();
@@ -154,7 +161,7 @@ describe("the notification of a result", () => {
 
   it("still comes once when the server ended between the message and the notification", async () => {
     const first = boot({ notice: { route: () => { throw new Error("cut"); }, announce: () => {} } }), at = chat(first.store);
-    const id = approved(first.host, at, task("a"));
+    const id = await approved(first.host, at, task("a"));
     live.get("a")!.end({ ok: true, text: "Once." });
     await wait();
     expect(phase(first.host, id)).toBe("done");
@@ -171,15 +178,15 @@ describe("the notification of a result", () => {
     const { store, host } = boot({ notice: { route: (notification) => (seen ? notification : null), announce: (notification) => { announced.push(notification); } } });
     const muted = chat(store), at = chat(store);
     store.patchBot(muted.botId, { notifications: false });
-    approved(host, muted, task("a"));
+    await approved(host, muted, task("a"));
     live.get("a")!.end({ ok: true, text: "Quiet." });
     await wait();
-    approved(host, at, task("b"));
+    await approved(host, at, task("b"));
     host.stopChat(at.threadId);
     live.get("b")!.end({ ok: false, outcome: "provider_error", text: "Stopped." });
     await wait();
     seen = false;
-    approved(host, at, task("c"));
+    await approved(host, at, task("c"));
     live.get("c")!.end({ ok: true, text: "Hidden." });
     await wait();
     expect([said(store, muted.threadId).length, said(store, at.threadId).length]).toEqual([1, 2]);
@@ -189,11 +196,11 @@ describe("the notification of a result", () => {
 });
 
 describe("what the person allows", () => {
-  const both = () => { const world = boot(), at = chat(world.store); return { ...world, at, id: approved(world.host, at, task("a"), task("b", { selection: { instanceId: "claude", model: "haiku" } }), task("c", { after: ["a"] })) }; };
+  const both = async () => { const world = boot(), at = chat(world.store); return { ...world, at, id: await approved(world.host, at, task("a"), task("b", { selection: { instanceId: "claude", model: "haiku" } }), task("c", { after: ["a"] })) }; };
   const ended = (...ids: string[]) => ids.map((id) => live.get(id)!.run.signal.aborted);
 
-  it("ends the task that runs, and what waits for it, on a model that is taken back meanwhile", () => {
-    const { host, id } = both();
+  it("ends the task that runs, and what waits for it, on a model that is taken back meanwhile", async () => {
+    const { host, id } = await both();
     host.grants.set(BO, []);
     expect(ended("a", "b")).toEqual([false, false]);
     host.grants.set(ADA, [{ instanceId: "claude", model: "haiku" }]);
@@ -204,7 +211,7 @@ describe("what the person allows", () => {
   it("ends the tasks above a level that is lowered meanwhile, and no other", async () => {
     let level: "full" | "ask" = "full";
     const { host, store } = boot({ standing: () => ({ ...EVERYTHING, approvalMode: level }) }), at = chat(store);
-    approved(host, at, task("a"), task("w", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
+    await approved(host, at, task("a"), task("w", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
     level = "ask";
     store.patchBot(at.botId, { approvalMode: "ask" });
     await wait(0);
@@ -214,7 +221,7 @@ describe("what the person allows", () => {
   it("ends every task that changes files once the chat runs without a shell", async () => {
     let mayWrite = true;
     const { host, store } = boot({ standing: () => ({ ...EVERYTHING, mayWrite }) }), at = chat(store);
-    approved(host, at, task("a"), task("w", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
+    await approved(host, at, task("a"), task("w", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
     mayWrite = false;
     host.review();
     await wait(0);
@@ -224,9 +231,9 @@ describe("what the person allows", () => {
   it("is nothing once the person who approved may no longer use the chat, which the timer sees too", async () => {
     const gone = new Set<string>();
     const { host, store } = boot({ standing: (_chat, person) => gone.has(person) ? null : EVERYTHING }), at = chat(store);
-    approved(host, at, task("a"));
+    await approved(host, at, task("a"));
     const { id, digest } = propose(at, [task("b")]);
-    host.approve(id, digest, asked(BO));
+    await host.approve(id, digest, asked(BO));
     // Past the check that the new chat itself asked for.
     await wait(0);
     gone.add(ADA);
@@ -240,7 +247,7 @@ describe("what the person allows", () => {
     let broken = true;
     const log = vi.fn();
     const { host, store } = boot({ log, standing: () => { if (broken) throw new Error("no access file"); return EVERYTHING; } }), at = chat(store);
-    approved(host, at, task("a"));
+    await approved(host, at, task("a"));
     host.review();
     await wait(0);
     expect(ended("a")).toEqual([false]);
@@ -252,8 +259,8 @@ describe("what the person allows", () => {
     let broken = "", gone = false;
     const { host, store } = boot({ standing: ({ threadId }) => { if (threadId === broken) throw new Error("no access file"); return gone ? null : EVERYTHING; } });
     const first = chat(store), second = chat(store);
-    approved(host, first, task("a"));
-    approved(host, second, task("b"));
+    await approved(host, first, task("a"));
+    await approved(host, second, task("b"));
     for (const [at, answer] of [[first, [false, true]], [second, [true, true]]] as const) {
       [broken, gone] = [at.threadId, true];
       host.review();
@@ -265,7 +272,7 @@ describe("what the person allows", () => {
   it("is forgotten, and the running groups end, when the keys come to stand for other people, also while the server is stopped", async () => {
     let keys = "own:";
     const { host, store, runtime } = boot({ keysOf: () => keys }), at = chat(store);
-    approved(host, at, task("a"));
+    await approved(host, at, task("a"));
     const { id: proposal } = propose(at, [task("p")]);
     host.review();
     await wait(0);
@@ -283,7 +290,7 @@ describe("what the person allows", () => {
   it("does not fail a sign-out when it cannot be forgotten, and is forgotten later", async () => {
     const here = new Set([ADA, BO]), log = vi.fn();
     const { host, store, runtime } = boot({ log, known: (person) => here.has(person) }), at = chat(store);
-    approved(host, at, task("a"));
+    await approved(host, at, task("a"));
     sql("CREATE TRIGGER full BEFORE DELETE ON subagent_group_grants BEGIN SELECT RAISE(ABORT, 'full'); END");
     here.delete(BO);
     expect(() => host.review()).not.toThrow();
@@ -308,14 +315,14 @@ describe("what the person allows", () => {
     expect(runtime.groups.grants.people()).toEqual([]);
   });
 
-  it("is forgotten when the server gets a new owner", () => {
-    const { host, at } = both(), { id } = propose(at, [task("p")]);
+  it("is forgotten when the server gets a new owner", async () => {
+    const { host, at } = await both(), { id } = propose(at, [task("p")]);
     host.endAll();
     expect([host.grants.get(ADA), host.approversIn(at.threadId), phase(host, id)]).toEqual([[], [], "withdrawn"]);
   });
 
-  it("does not keep the groups running for a new owner when it cannot be forgotten", () => {
-    const { host, at } = both();
+  it("does not keep the groups running for a new owner when it cannot be forgotten", async () => {
+    const { host, at } = await both();
     sql("CREATE TRIGGER full BEFORE DELETE ON subagent_group_grants BEGIN SELECT RAISE(ABORT, 'full'); END");
     expect(() => host.endAll()).toThrow("full");
     expect([ended("a", "b"), host.approversIn(at.threadId)]).toEqual([[true, true], []]);
@@ -364,35 +371,35 @@ describe("a proposal", () => {
 });
 
 describe("an approval", () => {
-  it("counts only from the person whose chat it is, and names them", () => {
+  it("counts only from the person whose chat it is, and names them", async () => {
     const { store, host } = boot(), at = chat(store), { id, digest } = propose(at, [task("a")]);
-    expect(host.approve(id, digest, { kind: "loopback", scopes: [] })).toEqual({ ok: false, reason: "not_yours" });
+    expect(await host.approve(id, digest, { kind: "loopback", scopes: [] })).toEqual({ ok: false, reason: "not_yours" });
     expect(phase(host, id)).toBe("proposed");
     expect(live.size).toBe(0);
-    expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
+    expect(await host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
     expect(host.get(id)).toMatchObject({ approvedBy: ADA });
-    expect(host.approve("nothing", digest, asked(ADA))).toEqual({ ok: false, reason: "unknown" });
+    expect(await host.approve("nothing", digest, asked(ADA))).toEqual({ ok: false, reason: "unknown" });
   });
 });
 
 describe("what ends a group from outside", () => {
-  it("is a Stop only of the groups whose approver may be stopped", () => {
+  it("is a Stop only of the groups whose approver may be stopped", async () => {
     const { store, host } = boot(), at = chat(store);
-    approved(host, at, task("a"));
+    await approved(host, at, task("a"));
     const { id, digest } = propose(at, [task("b")]);
-    host.approve(id, digest, asked(BO));
+    await host.approve(id, digest, asked(BO));
     expect(host.stopChat(at.threadId, () => false)).toBe(false);
     expect(host.stopChat(at.threadId, (approver) => approver === BO)).toBe(true);
     expect([live.get("a")!.run.signal.aborted, live.get("b")!.run.signal.aborted]).toEqual([false, true]);
     expect(host.approversIn(at.threadId)).toEqual([ADA]);
   });
 
-  it("is that its approver left, in whichever chat, which leaves proposals", () => {
+  it("is that its approver left, in whichever chat, which leaves proposals", async () => {
     const { store, host } = boot(), at = chat(store), other = chat(store);
-    approved(host, at, task("a"));
-    approved(host, other, task("b"));
+    await approved(host, at, task("a"));
+    await approved(host, other, task("b"));
     const { id, digest } = propose(at, [task("c")]), { id: proposal } = propose(at, [task("p")]);
-    host.approve(id, digest, asked(BO));
+    await host.approve(id, digest, asked(BO));
     host.approverLeft(ADA);
     expect(["a", "b", "c"].map((name) => live.get(name)!.run.signal.aborted)).toEqual([true, true, false]);
     expect(phase(host, proposal)).toBe("proposed");
@@ -400,7 +407,7 @@ describe("what ends a group from outside", () => {
 
   it("is the end of its bot", async () => {
     const { store, host } = boot(), at = chat(store), other = chat(store);
-    const id = approved(host, at, task("a")), kept = approved(host, other, task("b"));
+    const id = await approved(host, at, task("a")), kept = await approved(host, other, task("b"));
     store.deleteBot(at.botId);
     await wait();
     expect(live.get("a")!.run.signal.aborted).toBe(true);
@@ -410,14 +417,14 @@ describe("what ends a group from outside", () => {
   it("is the person's Stop of the chat or the bot, which leaves a proposal to decide on", async () => {
     const { store, host } = boot(), at = chat(store);
     const { id: proposal } = propose(at, [task("p")]);
-    approved(host, at, task("a"));
+    await approved(host, at, task("a"));
     host.stopChat("another");
     expect(live.get("a")!.run.signal.aborted).toBe(false);
     host.stopChat(at.threadId);
     expect(live.get("a")!.run.signal.aborted).toBe(true);
     await wait();
     expect(said(store, at.threadId)[0]).toContain("**Task a**: was stopped");
-    approved(host, at, task("b"));
+    await approved(host, at, task("b"));
     host.stopBot(at.botId);
     expect(live.get("b")!.run.signal.aborted).toBe(true);
     expect(phase(host, proposal)).toBe("proposed");
@@ -425,7 +432,7 @@ describe("what ends a group from outside", () => {
 
   it("is the Trash, which also ends proposals", async () => {
     const { store, host } = boot(), at = chat(store);
-    const id = approved(host, at, task("a")), { id: proposal } = propose(at, [task("p")]);
+    const id = await approved(host, at, task("a")), { id: proposal } = propose(at, [task("p")]);
     store.trashTasks(at.botId, [at.threadId]);
     expect(live.get("a")!.run.signal.aborted).toBe(true);
     expect(phase(host, proposal)).toBe("withdrawn");
@@ -433,25 +440,25 @@ describe("what ends a group from outside", () => {
     expect(phase(host, id)).toBe("delivered");
   });
 
-  it("is the end of an AI provider's connection, for the tasks that use it", () => {
+  it("is the end of an AI provider's connection, for the tasks that use it", async () => {
     const { store, host } = boot(), at = chat(store);
-    approved(host, at, task("a"), task("b", { selection: { instanceId: "other", model: "m" } }));
+    await approved(host, at, task("a"), task("b", { selection: { instanceId: "other", model: "m" } }));
     host.stopInstances(["other"]);
     expect([live.get("a")!.run.signal.aborted, live.get("b")!.run.signal.aborted]).toEqual([false, true]);
   });
 
-  it("is a pause of the bot: nothing is approved until it is over", () => {
+  it("is a pause of the bot: nothing is approved until it is over", async () => {
     let paused = true;
     const { store, host } = boot({ paused: () => paused }), at = chat(store);
     const { id, digest } = propose(at, [task("a")]);
-    expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: false, reason: "held" });
+    expect(await host.approve(id, digest, asked(ADA))).toEqual({ ok: false, reason: "held" });
     paused = false;
-    expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
+    expect(await host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
   });
 
   it("is the shutdown, after which a failure of a run counts as cut", async () => {
     const { store, host } = boot(), at = chat(store);
-    const id = approved(host, at, task("a"));
+    const id = await approved(host, at, task("a"));
     host.close();
     live.get("a")!.end({ ok: false, outcome: "provider_error", text: "engine stopped" });
     await wait();
@@ -461,12 +468,12 @@ describe("what ends a group from outside", () => {
 
 it("puts no raw error of this server in the chat", async () => {
   const { store, host } = boot({ run: async () => { throw new Error("ENOENT: /private/place"); } }), at = chat(store);
-  approved(host, at, task("a"));
+  await approved(host, at, task("a"));
   await wait();
   expect(said(store, at.threadId)[0]).toContain("did not finish (Something went wrong on this server.)");
 });
 
-it("removes the engines' logs of tasks that a crash cut, and no other log", () => {
+it("removes the engines' logs of tasks that a crash cut, and no other log", async () => {
   mkdirSync(NATIVE_DIR, { recursive: true });
   const [cut, other] = ["subagent-task-1-a", "chat"].map((name) => join(NATIVE_DIR, `${name}.ndjson`));
   for (const file of [cut!, other!]) writeFileSync(file, "{}");
@@ -479,7 +486,7 @@ describe("the timer", () => {
     const { store, host } = boot(), at = chat(store);
     await wait(60_000);
     const { id, digest } = propose(at, [task("a")], 30_000);
-    expect(host.approve(id, digest, asked(ADA))).toMatchObject({ ok: true });
+    expect(await host.approve(id, digest, asked(ADA))).toMatchObject({ ok: true });
     await wait(45_000);
     expect(live.get("a")!.run.signal.aborted).toBe(true);
     expect(phase(host, id)).toBe("delivered");
@@ -487,7 +494,7 @@ describe("the timer", () => {
 
   it("starts nothing before the server is ready, whatever chat is deleted meanwhile", async () => {
     const first = boot(), at = chat(first.store);
-    approved(first.host, at, task("a"));
+    await approved(first.host, at, task("a"));
     crash();
     live.clear();
     const { store, host } = boot({}, false), other = chat(store);
@@ -500,7 +507,7 @@ describe("the timer", () => {
 
   it("goes on after a restart by itself", async () => {
     const first = boot(), at = chat(first.store);
-    approved(first.host, at, task("a"));
+    await approved(first.host, at, task("a"));
     crash();
     live.clear();
     boot();
@@ -511,7 +518,7 @@ describe("the timer", () => {
 
 it("tells the person once that a group cannot be read, over restarts too", async () => {
   const first = boot(), at = chat(first.store);
-  approved(first.host, at, task("a"));
+  await approved(first.host, at, task("a"));
   crash();
   sql("UPDATE subagent_groups SET json = json_set(json, '$.version', 2)");
   boot();
@@ -525,7 +532,7 @@ it("tells the person once that a group cannot be read, over restarts too", async
 it("removes the stored files of a group once it is over", async () => {
   const { store, host } = boot(), at = chat(store);
   await wait();
-  const id = approved(host, at, task("a"));
+  const id = await approved(host, at, task("a"));
   for (const name of [id, randomUUID()]) mkdirSync(join(FILES, name), { recursive: true });
   live.get("a")!.end({ ok: true, text: "Done." });
   await wait();

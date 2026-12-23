@@ -258,7 +258,7 @@ async function launch({ onePasswordToken, cloudOnePasswordToken = onePasswordTok
     const cli = join(home, "fixture-claude.mjs");
     const tools = calls ? JSON.stringify(Array.from({ length: calls }, (_, i) => ({ name: "Bash", input: { command: `echo step ${i}` } }))) : "";
     writeFileSync(cli, `#!/usr/bin/env node
-if (process.argv[2] === "auth") { console.log(JSON.stringify(${signedIn ? '{ loggedIn: true, email: "person@example.test" }' : '{ loggedIn: false, authMethod: "none" }'})); process.exit(0); }
+if (process.argv[2] === "auth") { console.log(JSON.stringify(${signedIn ? '{ loggedIn: true, authMethod: "claude.ai", email: "person@example.test", orgId: "org-fixture" }' : '{ loggedIn: false, authMethod: "none" }'})); process.exit(0); }
 process.env.FAKE_CLAUDE_VERSION = "2.1.284";
 process.env.FAKE_CLAUDE_FIXTURE_DIR = ${JSON.stringify(home)};
 ${tools ? `process.env.FAKE_CLAUDE_TOOL_CALLS = ${JSON.stringify(tools)};` : ""}

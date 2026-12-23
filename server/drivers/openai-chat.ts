@@ -77,6 +77,8 @@ interface RuntimeOptions<Config> {
   driverKind: string;
   apiKey: string;
   apiUrl: string;
+  /** The provider behind a router that every request is pinned to. */
+  upstream?: string;
   models: () => ModelCatalog;
   requestBody(model: string, messages: OpenAIChatMessage[], stream: boolean, variant?: string, threadId?: string): Record<string, unknown>;
   httpErrorLabel: string;
@@ -891,6 +893,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         return () => listeners.delete(listener);
       },
     },
+    identity: async () => options.apiKey ? { endpoint: JSON.stringify([options.apiUrl, options.upstream ?? null]), account: JSON.stringify(["key", options.apiKey]) } : null,
     generateText: async (prompt, { signal, onUsage, model: named } = {}) => {
       const model = named ?? options.generateModel?.() ?? options.models().default;
       const { text, reasoning, toolCalls } = await complete([{ role: "user", content: prompt }], model, false, signal, undefined, [], onUsage);

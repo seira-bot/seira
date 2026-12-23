@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, UndecryptableMessage};
-use whatsapp_rust::types::message::{EditAttribute, MessageSource};
+use whatsapp_rust::types::message::{EditAttribute, MessageInfo, MessageSource};
 use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::{Jid as ClientJid, Timestamp};
 
@@ -102,7 +102,7 @@ pub enum Arrived {
 pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
     let info = &arrived.info;
     let source = &info.source;
-    if info.is_status_stanza || info.meta().is_group_status {
+    if is_status(info) {
         return None;
     }
     let at = moment(info.timestamp)?;
@@ -184,15 +184,23 @@ fn addon(
 /// `None` for every other message that the client cannot decrypt: WhatsApp or the phone can still send
 /// that one, so it must not be confirmed because of this result.
 pub fn unavailable_notice(notice: &UndecryptableMessage) -> Option<Message> {
-    let info = &notice.info;
-    let source = &info.source;
     if !notice.is_unavailable
         || !notice.unavailable_type.is_unrecoverable_fanout()
-        || info.is_status_stanza
-        || info.meta().is_group_status
+        || is_status(&notice.info)
     {
         return None;
     }
+    unreadable(&notice.info)
+}
+
+/// If a message is a status update, also one that a person posted to a group.
+pub(crate) fn is_status(info: &MessageInfo) -> bool {
+    info.is_status_stanza || info.meta().is_group_status
+}
+
+/// The message without a body that takes the place of one that nobody can read.
+pub(crate) fn unreadable(info: &MessageInfo) -> Option<Message> {
+    let source = &info.source;
     Some(Message {
         chat: address(chat_of(source)?)?,
         id: message_id(&info.id)?,

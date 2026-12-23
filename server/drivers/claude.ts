@@ -12,7 +12,7 @@ import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath, findCliCandidates, userHome } from "../env-path.ts"; import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
 import { boxAudienceKey, brokerSocketPath, describeSpawnFailure, execCli, killCliTree, spawnCli } from "../procs.ts"; import { stopEngineTree, stopEngineTrees } from "../engine-stop.ts";
 import { cliToLaunch, cliVersionProbe } from "../cli-version-probe.ts";
-import { claudeAuthStatus } from "./claude-auth-status.ts";
+import { claudeAuthStatus } from "./claude-auth-status.ts"; import { claudeIdentity } from "./claude-identity.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
 import { FOLDERS_HELD_BY_BOX } from "../folder-access.ts"; import { claudeFolderArgs, claudeFolderKey, claudeFolderLimitRefusal, claudeFolderPermissions } from "./claude-folder-access.ts";
 import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { claudeHookSettings } from "./claude-hooks.ts";
@@ -1881,7 +1881,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     };
 
     const login = new ClaudeLoginController({ cli: config.cli, environment, onAuthenticated: async () => { await refreshModels(); } });
-    let lastAuth: Awaited<ReturnType<typeof claudeAuthStatus>> = {};
+    let lastAuth: Awaited<ReturnType<typeof claudeAuthStatus>> = {}; const identityOf = async (model: string, cwd?: string) => { await ensureCliVersion(environment()); const own = config.managed || Boolean(config.endpointModels), turnModel = own ? undefined : await resolveClaudeTurnModel(model, environment()), env = environment(turnModel); return claudeIdentity({ cli: config.cli, env, cwd, configDir: resolveClaudeConfigDir(undefined, env), loadsUserSettings: inheritsUserConfig(env) || cliVersion === null || !claudeCliSupports(cliVersion, "--setting-sources"), settings: !own && applyClaudeInject({ ...env }, turnModel).injected ? {} : readClaudeAuthSettings(env, input.environment) }); };
 
     const snapshot = async (): Promise<ProviderSnapshot> => {
       const env = environment();
@@ -1993,7 +1993,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       },
       refreshModels,
       ...(startupModelRefresh ? { startupModelRefresh } : {}),
-      snapshot,
+      snapshot, identity: ({ model, cwd }) => identityOf(model, cwd),
       startAuthentication: () => login.start(),
       getAuthentication: (flowId) => login.get(flowId),
       completeAuthentication: (flowId, code) => login.complete(flowId, code),

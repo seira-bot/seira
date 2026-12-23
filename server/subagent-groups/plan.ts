@@ -4,6 +4,7 @@ import { ENGINE_KINDS, engineCapabilities } from "../runtime/capabilities.ts";
 import { signedOut, type SelectableInstance } from "../default-model-selection.ts";
 import type { ThreadModelContext } from "../thread-model.ts";
 import { supportsWorkspaceFiles } from "../workspace.ts";
+import type { ProviderBinding } from "./provider-binding.ts";
 import { checkProposal, type ModelChoice, type ProposalProblem, type SubagentAccess, type SubagentTask } from "./proposal.ts";
 
 export type SubagentEngine = SelectableInstance & {
@@ -11,15 +12,18 @@ export type SubagentEngine = SelectableInstance & {
   guestTurns?: ProviderAdapter["capabilities"]["guestTurns"];
   /** Its driver can say that no process of a thread is left. */
   endsSession?: boolean;
+  /** Its driver can say which endpoint and account a turn uses. */
+  namesAccount?: boolean;
 };
 
-/** The registry's description of each provider, with whether it can run a turn without a shell and end its processes. */
+/** The registry's description of each provider, with whether it can run a turn without a shell, end its processes and
+ * name its account. */
 export function subagentEngines<T extends SelectableInstance & { displayName?: string }>(
   described: readonly T[], registry: { get(instanceId: string): ProviderInstance | null },
 ): Array<T & SubagentEngine> {
   return described.map((engine) => {
-    const adapter = registry.get(engine.instanceId)?.adapter;
-    return { ...engine, guestTurns: adapter?.capabilities.guestTurns, endsSession: Boolean(adapter?.endSession) };
+    const instance = registry.get(engine.instanceId), adapter = instance?.adapter;
+    return { ...engine, guestTurns: adapter?.capabilities.guestTurns, endsSession: Boolean(adapter?.endSession), namesAccount: Boolean(instance?.identity) };
   });
 }
 
@@ -38,23 +42,28 @@ export interface GroupAuthority extends Pick<ThreadModelContext, "refusal" | "al
 export type ChoiceProblem =
   | "unknown_provider" | "model_not_offered" | "ambiguous" | "not_approved" | "denied_by_policy"
   | "unavailable" | "signed_out" | "model_blocked" | "cli_update_needed"
-  | "effort_unsupported" | "variant_unsupported" | "access_unsupported" | "level_unsupported";
+  | "effort_unsupported" | "variant_unsupported" | "access_unsupported" | "level_unsupported"
+  | "account_unknown";
 
 export type RefusedChoice = { choice: ModelChoice; reason: ChoiceProblem; /** What an ambiguous choice could mean. */ matches?: Array<{ instanceId: string; model: string }>; detail?: string };
 
 export type PlannedTask = Omit<SubagentTask, "models" | "approvalMode"> & {
   selection: ModelSelection;
   approvalMode: ApprovalMode;
+  /** The endpoint and the account that its provider had when it was planned. */
+  provider: ProviderBinding;
   /** The choices before the one used, for the preview to explain. */
   skipped: RefusedChoice[];
 };
+/** A task whose model is settled, before its provider was asked what it reaches. */
+export type SettledTask = Omit<PlannedTask, "provider">;
 
 export type GroupProblem = ProposalProblem
   | { code: "level_not_allowed"; taskId: string; approvalMode: ApprovalMode }
   | { code: "writes_not_allowed"; taskId: string }
   | { code: "no_model"; taskId: string; refused: RefusedChoice[] };
 
-export type GroupPlan = { ok: true; tasks: PlannedTask[] } | { ok: false; problems: GroupProblem[] };
+export type GroupPlan = { ok: true; tasks: SettledTask[] } | { ok: false; problems: GroupProblem[] };
 
 type Match = { engine: SubagentEngine; model: string };
 
@@ -124,6 +133,7 @@ function choiceProblem(match: Match, selection: ModelSelection, access: Subagent
     (option?.variants?.length && !option.variants.some((variant) => variant.id === selection.variant)))) return { reason: "variant_unsupported" };
   if (!canHold(engine, access)) return { reason: "access_unsupported" };
   if (!canRunAt(engine, access, level)) return { reason: "level_unsupported" };
+  if (engine.namesAccount === false) return { reason: "account_unknown" };
   return null;
 }
 
@@ -155,7 +165,7 @@ export function planGroup(raw: unknown, engines: readonly SubagentEngine[], auth
   const proposal = checkProposal(raw);
   if (!proposal.ok) return proposal;
   const problems: GroupProblem[] = [];
-  const planned: PlannedTask[] = [];
+  const planned: SettledTask[] = [];
   for (const { models, approvalMode, ...task } of proposal.tasks) {
     if (task.access === "write" && !authority.mayWrite) {
       problems.push({ code: "writes_not_allowed", taskId: task.id });
@@ -174,10 +184,10 @@ export function planGroup(raw: unknown, engines: readonly SubagentEngine[], auth
   return problems.length ? { ok: false, problems } : { ok: true, tasks: planned };
 }
 
-export type StartProblem = { reason: ChoiceProblem | "level_not_allowed" | "writes_not_allowed"; detail?: string };
+export type StartProblem = { reason: ChoiceProblem | "level_not_allowed" | "writes_not_allowed" | "endpoint_changed" | "account_changed"; detail?: string };
 
 /** Whether the person still allows a task approved earlier. Reads no provider, so a task that runs can be asked too. */
-export function authorityProblem({ selection, access, approvalMode: level }: PlannedTask, authority: GroupAuthority): StartProblem | null {
+export function authorityProblem({ selection, access, approvalMode: level }: SettledTask, authority: GroupAuthority): StartProblem | null {
   if (access === "write" && !authority.mayWrite) return { reason: "writes_not_allowed" };
   if (!levelWithin(level, authority.approvalMode) || (access !== "write" && level !== "ask")) return { reason: "level_not_allowed" };
   if (!granted(selection, authority.models)) return { reason: "not_approved" };
@@ -186,7 +196,7 @@ export function authorityProblem({ selection, access, approvalMode: level }: Pla
 
 /** Whether a task approved earlier may still start, on exactly the model it was approved with. Security invariant: ask it
  * at every start, with what the provider and the person's grants say then. Nothing stands in for a refused model. */
-export function startProblem(task: PlannedTask, engines: readonly SubagentEngine[], authority: GroupAuthority): StartProblem | null {
+export function startProblem(task: SettledTask, engines: readonly SubagentEngine[], authority: GroupAuthority): StartProblem | null {
   const { selection, access, approvalMode: level } = task;
   const refused = authorityProblem(task, authority);
   if (refused) return refused;
@@ -196,4 +206,12 @@ export function startProblem(task: PlannedTask, engines: readonly SubagentEngine
   if (problem) return problem;
   const { default: standard, options } = engine.models;
   return selection.model === standard || options.some(({ id }) => id === selection.model) ? null : { reason: "model_not_offered" };
+}
+
+/** Whether a provider still reaches what a task was planned with. Security invariant: ask it at the approval, at every
+ * start, and before a result counts. A provider that cannot say what it reaches is not the approved one. */
+export function providerProblem({ provider }: PlannedTask, now: ProviderBinding | undefined): StartProblem | null {
+  if (!now) return { reason: "account_unknown" };
+  if (now.endpoint !== provider.endpoint) return { reason: "endpoint_changed" };
+  return now.account === provider.account ? null : { reason: "account_changed" };
 }

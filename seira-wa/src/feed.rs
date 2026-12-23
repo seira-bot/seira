@@ -24,6 +24,7 @@ use crate::ack::Unconfirmed;
 use crate::backend::Events;
 use crate::command::{Jid, OpaqueId};
 use crate::event::{Event, Message, Newsletter, PollVote, Source, State};
+use crate::kept::{self, Kept};
 use crate::normalize::{self, Account, Arrived, History, SealedVote};
 use crate::session::Sessions;
 
@@ -41,6 +42,10 @@ pub struct Feed {
     requests: Mutex<HashMap<String, OpaqueId>>,
     /// Something is still with WhatsApp because the server did not store it.
     pub unconfirmed: Notify,
+    /// [`Feed::deliver_kept`] has something to do.
+    kept: Notify,
+    /// The server gets every kept message again, not only the new ones.
+    again: AtomicBool,
     /// The server hears nothing more from this process.
     ended: AtomicBool,
 }
@@ -60,6 +65,8 @@ impl Feed {
             client: OnceLock::new(),
             requests: Mutex::default(),
             unconfirmed: Notify::new(),
+            kept: Notify::new(),
+            again: AtomicBool::new(false),
             ended: AtomicBool::new(false),
         }
     }
@@ -101,6 +108,71 @@ impl Feed {
         lock(&self.requests).remove(request);
     }
 
+    /// Writes down what the client confirms to WhatsApp without the hook. The client confirms it after this
+    /// returns, so no end of the process can lose it. Returns false for every other event, and when the
+    /// store fails.
+    pub fn keep(&self, event: &ClientEvent) -> bool {
+        let Some(messages) = kept::unrepeated(event) else {
+            return false;
+        };
+        let keep = |message: &Vec<u8>| self.sessions.keep_message(self.device_id, message);
+        let all = messages.iter().all(|message| keep(message).is_ok());
+        self.kept.notify_one();
+        all
+    }
+
+    /// Makes [`Feed::deliver_kept`] start again with the oldest message.
+    pub fn deliver_again(&self) {
+        self.again.store(true, Ordering::Relaxed);
+        self.kept.notify_one();
+    }
+
+    /// Gives the server each kept message once, in their order, and all of them once more after each
+    /// [`Feed::deliver_again`].
+    pub async fn deliver_kept(&self, client: &Client) {
+        let mut last = 0;
+        loop {
+            self.kept.notified().await;
+            if self.again.swap(false, Ordering::Relaxed) {
+                last = 0;
+            }
+            let secrets = Instant::now() + SECRET_WAIT;
+            let places = self.sessions.kept_messages(self.device_id, last).await;
+            if places.is_err() {
+                self.unconfirmed.notify_one();
+            }
+            for place in places.unwrap_or_default() {
+                // The messages that follow keep their tries when the process ends.
+                if self.has_ended() {
+                    return;
+                }
+                last = place;
+                if self.store_kept(client, place, secrets).await.is_err() {
+                    self.unconfirmed.notify_one();
+                }
+            }
+        }
+    }
+
+    async fn store_kept(&self, client: &Client, place: i64, secrets: Instant) -> HookResult {
+        let account = self.account(client).ok_or(Unconfirmed::Stopped)?;
+        let Some(bytes) = self.sessions.begin_message(self.device_id, place).await? else {
+            return Ok(());
+        };
+        match Kept::read(&bytes) {
+            Some(Kept::Message(arrived)) => {
+                self.store(client, &arrived, &account, secrets).await?;
+            }
+            Some(Kept::Notice(info)) => {
+                if let Some(message) = normalize::unreadable(&info) {
+                    self.message(client, message).await?;
+                }
+            }
+            None => {}
+        }
+        Ok(self.sessions.release_message(self.device_id, place).await?)
+    }
+
     /// Gives the server what the client reports without waiting for an answer. WhatsApp has already the
     /// confirmation of each of these, so one that the server does not store is lost. A channel post is
     /// read again after the next connection.
@@ -110,7 +182,7 @@ impl Feed {
         };
         match event {
             ClientEvent::Messages(batch) => {
-                // These come without the hook: channel posts, and messages that the client got from the phone.
+                // These come without the hook: channel posts, and what [`Feed::keep`] could not write down.
                 let secrets = Instant::now() + SECRET_WAIT;
                 for arrived in batch.iter() {
                     let _ = self.store(client, arrived, &account, secrets).await;

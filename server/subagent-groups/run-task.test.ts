@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect, type AddressInfo } from "node:net";
@@ -16,9 +17,11 @@ import { withEngineMemory, type EngineMemory } from "../engine-memory.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import type { GroupAuthority, PlannedTask, SubagentEngine } from "./plan.ts";
 import { EventBus } from "../harness/bus.ts";
+import type { ProviderBinding } from "./provider-binding.ts";
 import { createTaskRunner, isGroupTaskThread, type TaskRunnerOptions } from "./run-task.ts";
 import type { TaskRun } from "./scheduler.ts";
 import { createGroupWorkspaces, type GroupWorkspaces } from "./workspaces.ts";
+import { BINDING, bound } from "../testing/provider-binding.ts";
 
 const CHAT = { botId: "chief", threadId: "chat" };
 const FAKE = (name: string) => join(dirname(fileURLToPath(import.meta.url)), "..", "testing", name);
@@ -44,7 +47,7 @@ afterEach(async () => {
 
 const task = (more: Partial<PlannedTask> = {}): PlannedTask => ({
   id: "look", title: "Look", instructions: "Say what the notes say.", job: "research", access: "read", writes: [], after: [],
-  selection: { instanceId: "one", model: "m" }, approvalMode: "ask", skipped: [], ...more,
+  selection: { instanceId: "one", model: "m" }, approvalMode: "ask", provider: BINDING, skipped: [], ...more,
 });
 const taskRun = (plan: PlannedTask, more: Partial<TaskRun> = {}): TaskRun =>
   ({ groupId: "group", chat: CHAT, approvedBy: "p_ada", task: plan, start: 1, prerequisites: [], writers: [], signal: new AbortController().signal, ...more });
@@ -84,10 +87,20 @@ const answers = (text: string) => (_turn: SendTurnInput, say: (event: Said) => v
   say({ type: "item.completed", itemType: "assistant_text", text });
   say({ type: "turn.completed", ok: true });
 };
-const runnerFor = (adapter: ProviderAdapter | null, more: Partial<TaskRunnerOptions> = {}, engines = [engine()], authority = allowed) => createTaskRunner({
-  registry: { get: (id) => id === "one" && adapter ? { adapter } as ProviderInstance : null },
-  current: async () => ({ engines, authority }), folder: () => folder, workspaces, spending: { start: () => ({ ok: true, count: () => {} }) }, log: () => {}, ...more,
-});
+const providers = new WeakMap<ProviderAdapter, ProviderInstance>();
+/** The one provider with this adapter. */
+function providerOf(adapter: ProviderAdapter): ProviderInstance {
+  const known = providers.get(adapter) ?? { adapter } as ProviderInstance;
+  providers.set(adapter, known);
+  return known;
+}
+function runnerFor(adapter: ProviderAdapter | null, more: Partial<TaskRunnerOptions> = {}, engines = [engine()], authority = allowed) {
+  const one = adapter && providerOf(adapter);
+  return createTaskRunner({
+    registry: { get: (id) => id === "one" ? one : null }, bind: async () => bound(one),
+    current: async () => ({ engines, bound: bound(one), authority }), folder: () => folder, workspaces, spending: { start: () => ({ ok: true, count: () => {} }) }, log: () => {}, ...more,
+  });
+}
 
 describe("running a task that changes no files", () => {
   it("sends one confined turn in a copy of the folder, with nothing of the chat, and returns its last message", async () => {
@@ -321,7 +334,7 @@ describe("a run that does not work out", () => {
     const order: string[] = [];
     const run = taskRun(task());
     const start = vi.fn(() => { order.push("limits"); return { ok: false as const, text: "Not started: too much." }; });
-    const current = async () => { order.push("current"); return { engines: [engine()], authority: allowed }; };
+    const current = async () => { order.push("current"); return { engines: [engine()], bound: bound(providerOf(one.adapter)), authority: allowed }; };
     expect(await runnerFor(one.adapter, { current, spending: { start } }).run(run)).toEqual({ ok: false, outcome: "refused", text: "Not started: too much." });
     expect(order).toEqual(["current", "limits"]);
     expect(start).toHaveBeenCalledWith(run);
@@ -396,11 +409,38 @@ describe("what is checked at every start", () => {
     expect([...one.turns, ...open.turns]).toEqual([]);
   });
 
+  it("refuses a provider that no longer reaches what was approved, also when a task starts again, and says why", async () => {
+    const one = played(answers("No.")), instance = providerOf(one.adapter);
+    const reaching = (binding: ProviderBinding | null) => runnerFor(one.adapter, { current: async () => ({ engines: [engine()], bound: binding && { instance, binding }, authority: allowed }) });
+    for (const [binding, why] of [
+      [{ ...BINDING, endpoint: randomUUID() }, "the address of its AI provider is not the approved one"],
+      [{ ...BINDING, account: randomUUID() }, "the account or key of its AI provider is not the approved one"],
+      [null, "its AI provider could not confirm which account it uses"],
+    ] as const) for (const start of [1, 2]) expect(await reaching(binding).run(taskRun(task(), { start }))).toEqual({ ok: false, outcome: "refused", text: `Not started: ${why}.` });
+    expect(one.turns).toEqual([]);
+  });
+
+  it("sends nothing to an instance that took the place of the one that was checked", async () => {
+    const checked = played(answers("No.")), next = played(answers("No."));
+    const { run } = runnerFor(next.adapter, { current: async () => ({ engines: [engine()], bound: bound(providerOf(checked.adapter)), authority: allowed }) });
+    expect(await run(taskRun(task()))).toMatchObject({ outcome: "refused" });
+    expect([...checked.turns, ...next.turns]).toEqual([]);
+  });
+
+  it("does not keep the result of a turn whose account was another one by its end", async () => {
+    const one = played(answers("Secret."));
+    const now = { instance: providerOf(one.adapter), binding: { ...BINDING, account: randomUUID() } };
+    const bind = vi.fn(async () => now);
+    expect(await runnerFor(one.adapter, { bind }).run(taskRun(task()))).toEqual({ ok: false, outcome: "denied", text: "Its result was not kept: the account or key of its AI provider is not the approved one." });
+    expect(bind).toHaveBeenCalledWith(task().selection, one.turns[0]!.cwd);
+    expect(await runnerFor(one.adapter, { bind: async () => null }).run(taskRun(task()))).toMatchObject({ outcome: "denied" });
+  });
+
   it("asks only once the folder is ready, and says why a folder cannot be used", async () => {
     const order: string[] = [];
     const one = played(answers("Ok."));
     const openReader: GroupWorkspaces["openReader"] = async (...args) => { const open = await workspaces.openReader(...args); order.push("folder"); return open; };
-    await runnerFor(one.adapter, { workspaces: { ...workspaces, openReader }, current: async () => { order.push("check"); return { engines: [engine()], authority: allowed }; } }).run(taskRun(task()));
+    await runnerFor(one.adapter, { workspaces: { ...workspaces, openReader }, current: async () => { order.push("check"); return { engines: [engine()], bound: bound(providerOf(one.adapter)), authority: allowed }; } }).run(taskRun(task()));
     expect(order).toEqual(["folder", "check"]);
     expect(await runnerFor(one.adapter, { folder: () => root }).run(taskRun(task(), { groupId: "other" }))).toMatchObject({ outcome: "refused", text: expect.stringContaining("Seira's own data") });
   });

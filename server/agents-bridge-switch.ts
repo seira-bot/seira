@@ -15,9 +15,12 @@ import { codexDefersTools } from "./drivers/codex-tool-search.ts";
 import { decodeInjectId } from "./drivers/local-inject.ts";
 import { onThisNetwork } from "./drivers/openai-compat.ts";
 import { claudeCliSupports, parseClaudeCliVersion, resolveClaudeConfigDir } from "./drivers/claude.ts";
+import { claudeManagedPolicyFiles } from "./drivers/claude-managed-policy.ts";
 import { claudeToolSearchOn, claudeToolSearchSetting } from "./drivers/claude-tool-search.ts";
 import { AGENTS_NODE_FLAG, ownNode, SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { settingsFileText } from "./settings-file-text.ts";
+
+export { claudeManagedPolicyFiles };
 
 export { TOOL_BRIDGE_ENV };
 
@@ -114,14 +117,6 @@ function wildcardInToolName(rule: string): boolean {
  * may hold several patterns and both tests read the whole entry; an entry that is not text counts. */
 function namesAgentsTools(entry: unknown): boolean {
   return typeof entry !== "string" || namesAgentsServer(entry) || wildcardInToolName(entry);
-}
-
-/** Claude Code's documented managed-policy files for a platform; the CLI applies them whatever
- * --setting-sources says. */
-export function claudeManagedPolicyFiles(platform: NodeJS.Platform = process.platform): string[] {
-  if (platform === "darwin") return ["/Library/Application Support/ClaudeCode/managed-settings.json"];
-  if (platform === "win32") return ["C:\\Program Files\\ClaudeCode\\managed-settings.json", "C:\\ProgramData\\ClaudeCode\\managed-settings.json"];
-  return ["/etc/claude-code/managed-settings.json"];
 }
 
 /** The files of a managed policy's `managed-settings.d` drop-in folder, or "unreadable". */

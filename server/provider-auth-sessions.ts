@@ -34,8 +34,13 @@ export class ProviderAuthSessions {
   /** Its login is gone: what was read with it says nothing about the next one. */
   private readonly signedOut: (instanceId: string) => void;
 
-  constructor(options: { signedIn?: (instanceId: string) => void; signedOut?: (instanceId: string) => void } = {}) {
-    this.signedIn = options.signedIn ?? (() => {});
+  /** Its account changes now, or may just have: called before a sign-out, after it whether it worked or not, and after a sign-in. */
+  private readonly accountChanging: (instanceId: string) => void;
+
+  constructor(options: { signedIn?: (instanceId: string) => void; signedOut?: (instanceId: string) => void; accountChanging?: (instanceId: string) => void } = {}) {
+    this.accountChanging = options.accountChanging ?? (() => {});
+    const signedIn = options.signedIn ?? (() => {});
+    this.signedIn = (instanceId) => { this.accountChanging(instanceId); signedIn(instanceId); };
     this.signedOut = options.signedOut ?? (() => {});
   }
 
@@ -171,9 +176,11 @@ export class ProviderAuthSessions {
     this.flows.set(instance.instanceId, flow);
     try {
       if (existing) await existing.instance.cancelAuthentication?.();
+      this.accountChanging(instance.instanceId);
       await instance.signOut();
       this.signedOut(instance.instanceId);
     } finally {
+      this.accountChanging(instance.instanceId);
       if (this.flows.get(instance.instanceId) === flow) this.flows.delete(instance.instanceId);
     }
   }

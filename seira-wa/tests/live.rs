@@ -1037,3 +1037,280 @@ async fn a_new_link_connects_and_a_logout_ends_it() {
     assert_eq!(rig.server.connections(), before);
     helper.shutdown().await;
 }
+
+fn now() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap().as_secs()
+}
+
+/// A stanza that says that this device does not get the message.
+fn withheld(id: &str, kind: Option<&'static str>) -> Node {
+    let mut unavailable = NodeBuilder::new("unavailable");
+    if let Some(kind) = kind {
+        unavailable = unavailable.attr("type", kind);
+    }
+    NodeBuilder::new("message")
+        .attr("from", ANN)
+        .attr("id", id)
+        .attr("t", now().to_string())
+        .attr("type", "text")
+        .children([unavailable.build()])
+        .build()
+}
+
+/// The phone sends a message of Ann again.
+fn copy(request: &str, id: &str, message: wa::Message) -> wa::Message {
+    use wa::message::peer_data_operation_request_response_message::PeerDataOperationResult;
+    use wa::message::peer_data_operation_request_response_message::peer_data_operation_result::PlaceholderMessageResendResponse;
+    let mut key = key(id);
+    key.from_me = Some(false);
+    key.remote_jid = Some(ANN.into());
+    let mut found = wa::WebMessageInfo::default();
+    found.key = key.into();
+    found.message = Some(message).into();
+    found.message_timestamp = Some(now());
+    let mut resend = PlaceholderMessageResendResponse::default();
+    resend.web_message_info_bytes = Some(found.encode_to_vec());
+    let mut result = PeerDataOperationResult::default();
+    result.placeholder_message_resend_response = Some(resend).into();
+    let mut response = wa::message::PeerDataOperationRequestResponseMessage::default();
+    response.stanza_id = Some(request.into());
+    response.peer_data_operation_result = vec![result];
+    let mut protocol = wa::message::ProtocolMessage::default();
+    protocol.r#type = Some(Type::PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE);
+    protocol.peer_data_operation_request_response_message = Some(response).into();
+    let mut message = wa::Message::default();
+    message.protocol_message = Some(protocol).into();
+    message
+}
+
+const PHONE: &str = "10000000000@s.whatsapp.net";
+const COPIED: &str = "the roses need water";
+
+/// The two kinds of messages that the client confirms before the server has them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Unrepeated {
+    Notice,
+    Copy,
+}
+
+impl Unrepeated {
+    async fn arrive(self, rig: &Rig, phone: &Person, id: &str) {
+        if self == Self::Notice {
+            rig.server.deliver(withheld(id, Some("view_once")));
+            return;
+        }
+        let before = rig.sent("message").len();
+        rig.server.deliver(withheld(id, None));
+        // The client asks the phone for it.
+        let asked = async {
+            loop {
+                if let Some(question) = rig.sent("message").get(before) {
+                    return attribute(question, "id").unwrap();
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let request = timeout(PATIENCE, asked).await.expect("did not ask");
+        let copy = copy(&request, id, words(COPIED));
+        rig.server.write(phone, &format!("{id}-COPY"), &copy).await;
+    }
+
+    fn check(self, event: &Value, id: &str) {
+        assert_eq!(event["source"], "live", "{self:?}");
+        let message = &event["message"];
+        assert_eq!(message["id"], id, "{self:?}");
+        assert_eq!(message["sender"], ANN, "{self:?}");
+        match self {
+            Self::Notice => assert_eq!(message["kind"], "unsupported"),
+            Self::Copy => assert_eq!(message["text"], COPIED),
+        }
+    }
+}
+
+async fn released(rig: &Rig) {
+    let released = async {
+        while rig.rows("seira_kept") > 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(PATIENCE, released).await.expect("still kept");
+}
+
+/// It needs a runtime with one thread, for `skip`.
+async fn comes_again_until_the_server_has_it(kind: Unrepeated) {
+    let rig = Rig::linked().await;
+    rig.server.person(ANN).await;
+    let phone = rig.server.person(PHONE).await;
+    rig.server.person("100000000000001@lid").await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+
+    kind.arrive(&rig, &phone, "U1").await;
+    let first = helper.event("msg").await;
+    kind.check(&first, "U1");
+    // WhatsApp has its confirmation and does not send it again.
+    rig.confirmed("U1").await;
+    rig.confirmed("U1-COPY").await;
+    helper.answer(&first, "failed");
+    sleep(SOON).await;
+    assert_eq!(rig.rows("seira_kept"), 1);
+    assert!(!rig.holds(COPIED));
+
+    skip(Duration::from_secs(30)).await;
+    let second = helper.event("msg").await;
+    assert_eq!(second["message"], first["message"]);
+    assert_ne!(second["eid"], first["eid"]);
+    skip(Duration::from_secs(10)).await;
+    sleep(SOON).await;
+    // This answer comes too late.
+    helper.answer(&second, "stored");
+    sleep(SOON).await;
+    assert_eq!(rig.rows("seira_kept"), 1);
+
+    skip(Duration::from_secs(60)).await;
+    let third = helper.event("msg").await;
+    assert_eq!(third["message"], first["message"]);
+    // The process ends before the answer.
+    helper.shutdown().await;
+    assert_eq!(rig.rows("seira_kept"), 1);
+    assert!(!rig.holds(COPIED));
+
+    let mut helper = Helper::start(&rig).await;
+    let fourth = helper.event("msg").await;
+    assert_eq!(fourth["message"], first["message"]);
+    helper.answer(&fourth, "stored");
+    released(&rig).await;
+    helper.shutdown().await;
+    assert!(!rig.holds(COPIED));
+    assert_eq!(log::max_level(), log::LevelFilter::Off);
+}
+
+#[tokio::test]
+async fn the_notice_of_a_message_comes_again_after_a_failure_a_timeout_and_a_restart() {
+    comes_again_until_the_server_has_it(Unrepeated::Notice).await;
+}
+
+#[tokio::test]
+async fn the_copy_from_the_phone_comes_again_after_a_failure_a_timeout_and_a_restart() {
+    comes_again_until_the_server_has_it(Unrepeated::Copy).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_whatsapp_does_not_repeat_is_written_down_before_its_confirmation() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    sleep(SOON).await;
+    // Nobody else can write to the store.
+    let mut store = rig.store();
+    store.batch_execute("BEGIN IMMEDIATE").unwrap();
+    rig.server.deliver(withheld("U1", Some("view_once")));
+    sleep(SOON).await;
+    assert!(!rig.server.is_confirmed("U1"));
+    store.batch_execute("ROLLBACK").unwrap();
+    rig.confirmed("U1").await;
+    let message = helper.event("msg").await;
+    assert_eq!(rig.rows("seira_kept"), 1);
+    helper.answer(&message, "stored");
+    released(&rig).await;
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_message_is_given_up_only_after_its_tries_and_a_day() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    for id in ["U1", "U2"] {
+        rig.server.deliver(withheld(id, Some("view_once")));
+        let message = helper.event("msg").await;
+        assert_eq!(message["message"]["id"], id);
+        helper.answer(&message, "failed");
+    }
+    sleep(SOON).await;
+    helper.shutdown().await;
+    assert_eq!(rig.rows("seira_kept"), 2);
+    let mut store = rig.store();
+    store
+        .batch_execute(
+            "UPDATE seira_kept SET tries = 9, kept_at = 0 WHERE place = 1;
+             UPDATE seira_kept SET tries = 9 WHERE place = 2",
+        )
+        .unwrap();
+    drop(store);
+
+    // The process ends while the server has the first one, so the second one keeps its tries.
+    let mut helper = Helper::start(&rig).await;
+    let first = helper.event("msg").await;
+    assert_eq!(first["message"]["id"], "U1");
+    helper.shutdown().await;
+    assert_eq!(rig.rows("seira_kept WHERE tries = 10"), 1);
+    assert_eq!(rig.rows("seira_kept WHERE tries = 9"), 1);
+
+    let mut helper = Helper::start(&rig).await;
+    let second = helper.event("msg").await;
+    assert_eq!(second["message"]["id"], "U2");
+    assert_eq!(rig.rows("seira_kept"), 1);
+    helper.shutdown().await;
+
+    // It has had all its tries too, but not a whole day.
+    let mut helper = Helper::start(&rig).await;
+    let second = helper.event("msg").await;
+    assert_eq!(second["message"]["id"], "U2");
+    helper.answer(&second, "stored");
+    released(&rig).await;
+
+    // A logout leaves nothing behind.
+    rig.server.deliver(withheld("U3", Some("view_once")));
+    let third = helper.event("msg").await;
+    helper.answer(&third, "failed");
+    let logout = helper.run(json!({ "type": "logout" })).await;
+    assert_eq!(logout["ok"], true, "{logout}");
+    assert_eq!(rig.rows("seira_kept"), 0);
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_post_that_arrives_as_a_message_reaches_the_server() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    let content = NodeBuilder::new("plaintext")
+        .bytes(words("news").encode_to_vec())
+        .build();
+    let post = NodeBuilder::new("message")
+        .attr("from", NEWS)
+        .attr("id", "P1")
+        .attr("server_id", "42")
+        .attr("t", "1700000000")
+        .attr("type", "text")
+        .children([content]);
+    rig.server.deliver(post.build());
+    let news = helper.event("newsletter").await;
+    assert_eq!(news["chat"], NEWS);
+    assert_eq!(news["post"]["id"], "P1");
+    assert_eq!(news["post"]["text"], "news");
+    // It is read from the channel again, so nothing is kept.
+    assert_eq!(rig.rows("seira_kept"), 0);
+    helper.answer(&news, "stored");
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_cannot_be_kept_still_goes_to_the_server_once() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    sleep(SOON).await;
+    let mut store = rig.store();
+    store.batch_execute("BEGIN IMMEDIATE").unwrap();
+    rig.server.deliver(withheld("U1", Some("view_once")));
+    rig.confirmed("U1").await;
+    store.batch_execute("ROLLBACK").unwrap();
+    let message = helper.event("msg").await;
+    assert_eq!(message["message"]["id"], "U1");
+    assert_eq!(rig.rows("seira_kept"), 0);
+    helper.answer(&message, "stored");
+    helper.shutdown().await;
+}

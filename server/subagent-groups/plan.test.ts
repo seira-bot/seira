@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ProviderRegistry } from "../harness/registry.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
-import { planGroup, startProblem, subagentEngines, type GroupAuthority, type SubagentEngine } from "./plan.ts";
+import { BINDING } from "../testing/provider-binding.ts";
+import { planGroup, providerProblem, startProblem, subagentEngines, type GroupAuthority, type SubagentEngine } from "./plan.ts";
 
 const engine = (instanceId: string, driverKind: string, models: string[], more: Partial<SubagentEngine> = {}): SubagentEngine => ({
   instanceId, driverKind, displayName: instanceId, enabled: true, snapshot: { state: "available", authenticated: true },
@@ -154,6 +155,8 @@ describe("what a provider can hold a task to", () => {
     const asked = [task("a", [{ provider: "main", model: "claudeAgent-1" }]), task("b", [{ provider: "later", model: "x" }])];
     expect(reasons(plan(asked, authority, subagentEngines(await registry.describe(), registry)))).toEqual(["access_unsupported", "unavailable"]);
     Object.assign(capabilities, { guestTurns: "confined" });
+    expect(reasons(plan(asked.slice(0, 1), authority, subagentEngines(await registry.describe(), registry)))).toEqual(["account_unknown"]);
+    Object.assign(registry.get("main")!, { identity: async () => null });
     expect(plan(asked.slice(0, 1), authority, subagentEngines(await registry.describe(), registry)).ok).toBe(true);
     const ends = async () => subagentEngines(await registry.describe(), registry).map(({ endsSession }) => endsSession);
     expect(await ends()).toEqual([false, false]);
@@ -178,4 +181,19 @@ it("plans and starts no task that changes files where the chat may not", () => {
   if (!made.ok) throw new Error("no plan");
   expect(plan(raw, { mayWrite: false })).toEqual({ ok: false, problems: [{ code: "writes_not_allowed", taskId: "w" }] });
   expect(startProblem(made.tasks[0]!, engines, { ...everything, mayWrite: false })).toEqual({ reason: "writes_not_allowed" });
+});
+
+it("skips a provider that cannot name its account, for one that can", () => {
+  const result = plan([task("a", [{ provider: "claude", model: "opus" }, { provider: "codex", model: "gpt" }])], {}, [{ ...claude, namesAccount: false }, codex]);
+  expect(result).toMatchObject({ ok: true, tasks: [{ selection: { instanceId: "codex" }, skipped: [{ reason: "account_unknown" }] }] });
+});
+
+it("takes a provider for the approved one only while its endpoint and its account are both the same", () => {
+  const made = plan([task("a", [{ provider: "claude", model: "opus" }])]);
+  if (!made.ok) throw new Error("no plan");
+  const approved = { ...made.tasks[0]!, provider: BINDING };
+  expect(providerProblem(approved, { ...BINDING })).toBeNull();
+  expect(providerProblem(approved, { ...BINDING, endpoint: BINDING.account })).toEqual({ reason: "endpoint_changed" });
+  expect(providerProblem(approved, { ...BINDING, account: BINDING.endpoint })).toEqual({ reason: "account_changed" });
+  expect(providerProblem(approved, undefined)).toEqual({ reason: "account_unknown" });
 });

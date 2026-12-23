@@ -6,19 +6,26 @@ import { DatabaseSync } from "node:sqlite";
 
 import type { ModelGrant, PlannedTask } from "../subagent-groups/plan.ts";
 import { groupStore, planDigest, type SubagentGroup } from "../subagent-groups/store.ts";
+import { BINDING } from "./provider-binding.ts";
 
 export function runningGroups(dataDir: () => string) {
   function groups<T>(use: (store: ReturnType<typeof groupStore>) => T): T {
     const db = new DatabaseSync(join(dataDir(), "runtime.db"));
     try { db.exec("PRAGMA busy_timeout = 5000"); return use(groupStore(db, (run) => run())); } finally { db.close(); }
   }
+  /** What the server says that this provider reaches, once a first group has made it look. */
+  const reached = (store: ReturnType<typeof groupStore>, plan: Pick<PlannedTask, "selection">) => {
+    const record = store.providers.get(plan.selection);
+    return record ? { endpoint: record.endpoint.id, account: record.account.id } : BINDING;
+  };
   /** With `allows` null, what this person chose in the server stays as it is. */
   function running(chat: SubagentGroup["chat"], approvedBy: string, more: Partial<PlannedTask> = {}, allows: ModelGrant[] | null = [{ instanceId: "claude" }]): string {
-    const plan: PlannedTask = { id: "a", title: "Task a", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "not-offered" }, approvalMode: "ask", skipped: [], ...more };
+    const plan: Omit<PlannedTask, "provider"> = { id: "a", title: "Task a", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "not-offered" }, approvalMode: "ask", skipped: [], ...more };
     const limits = { group: 1, taskMs: 3_600_000, groupMs: 3_600_000 }, now = Date.now(), id = randomUUID();
     groups((store) => {
+      const tasks: PlannedTask[] = [{ provider: reached(store, plan), ...plan }];
       if (allows) store.grants.set(approvedBy, allows);
-      store.insert({ version: 1, id, chat, phase: "running", limits, digest: planDigest([plan], limits), createdAt: now, approvedAt: now, approvedBy, deadlineAt: now + limits.groupMs, tasks: [{ plan, status: "queued", starts: 0 }] });
+      store.insert({ version: 1, id, chat, phase: "running", limits, digest: planDigest(tasks, limits), createdAt: now, approvedAt: now, approvedBy, deadlineAt: now + limits.groupMs, tasks: tasks.map((task) => ({ plan: task, status: "queued", starts: 0 })) });
     });
     return id;
   }

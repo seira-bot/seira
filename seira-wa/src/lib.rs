@@ -12,6 +12,8 @@ pub mod event;
 #[cfg(feature = "client")]
 mod feed;
 #[cfg(feature = "client")]
+mod kept;
+#[cfg(feature = "client")]
 mod live;
 #[cfg(feature = "client")]
 pub mod media;

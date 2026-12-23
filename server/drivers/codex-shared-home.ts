@@ -128,7 +128,7 @@ const MANAGED_CODEX_CONFIGS = process.platform === "win32" ? [] : ["/etc/codex/m
 /** `cli_auth_credentials_store = "keyring"` or `"auto"`: Codex may keep the login in the system keyring under a name made
  * from the home's path, which another home cannot reach, and a refresh there could leave the person's own copy stale.
  * Any system-wide setting about the login store counts too: it can choose the keyring without the home saying so. */
-function keyringLogin(home: string, managedConfigs: readonly string[]): boolean {
+export function keyringLogin(home: string, managedConfigs: readonly string[] = MANAGED_CODEX_CONFIGS): boolean {
   const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
   if (managedConfigs.some(path => read(path).includes("credentials_store"))) return true;
   const topLevel = read(join(home, "config.toml")).split(/^\s*\[/m)[0] ?? "";

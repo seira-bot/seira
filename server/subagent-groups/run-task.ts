@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { autoVerdict } from "../auto-approve.ts";
 import type { ProviderAdapter, ProviderInstance, RuntimeEvent, SendTurnInput } from "../contracts.ts";
-import { startProblem, type GroupAuthority, type PlannedTask, type StartProblem, type SubagentEngine } from "./plan.ts";
+import { providerProblem, startProblem, type GroupAuthority, type PlannedTask, type StartProblem, type SubagentEngine } from "./plan.ts";
+import type { BoundProvider, ProviderBinder } from "./provider-binding.ts";
 import { removeNativeLogs } from "../drivers/native.ts";
 import { safetyFloorBlock, safetyFloorClears, safetyFloorOn } from "../safety-floor-gate.ts";
 import type { GroupRunner, TaskRun, TaskRunResult } from "./scheduler.ts";
@@ -21,9 +22,10 @@ const INTERRUPT_AGAIN_MS = 500;
 
 export interface TaskRunnerOptions {
   registry: { get(instanceId: string): ProviderInstance | null };
-  /** The providers as they are now, and what the person who approved the group allows now. Null when the chat or its bot is
-   * gone, the bot is paused, or that person may no longer use the chat. */
-  current(chat: TaskRun["chat"], approvedBy: string): Promise<{ engines: readonly SubagentEngine[]; authority: GroupAuthority } | null>;
+  /** The providers as they are now, what the task's own one reaches now, and what the person who approved the group allows
+   * now. Null when the chat or its bot is gone, the bot is paused, or that person may no longer use the chat. */
+  current(chat: TaskRun["chat"], approvedBy: string, task: PlannedTask, cwd: string): Promise<{ engines: readonly SubagentEngine[]; bound: BoundProvider | null; authority: GroupAuthority } | null>;
+  bind: ProviderBinder["bind"];
   /** The folder the group's chat works in. */
   folder(chat: TaskRun["chat"]): string;
   workspaces: Pick<GroupWorkspaces, "freeze" | "openReader" | "openEmpty" | "openWriter" | "holds" | "collect" | "discard">;
@@ -47,6 +49,9 @@ const NOT_STARTED: Record<StartProblem["reason"], string> = {
   level_unsupported: "its AI provider does not offer the approval level",
   writes_not_allowed: "tasks in this chat may not change files",
   level_not_allowed: "the approval level is no longer allowed in this chat",
+  endpoint_changed: "the address of its AI provider is not the approved one",
+  account_changed: "the account or key of its AI provider is not the approved one",
+  account_unknown: "its AI provider could not confirm which account it uses",
 };
 
 const systemFor = (task: PlannedTask) => [
@@ -133,7 +138,7 @@ async function endEngine(adapter: ProviderAdapter, threadId: string, log: (line:
 
 /** Runs each task as one turn in a folder of its own: without a shell, or for a task that changes files, in a box that can
  * change only its paths. */
-export function createTaskRunner({ registry, current, folder, workspaces, spending, log = (line) => console.error("subagent groups:", line) }: TaskRunnerOptions): Pick<GroupRunner, "run"> {
+export function createTaskRunner({ registry, current, bind, folder, workspaces, spending, log = (line) => console.error("subagent groups:", line) }: TaskRunnerOptions): Pick<GroupRunner, "run"> {
   async function open({ groupId, chat, task, writers }: TaskRun): Promise<OpenWorkspace> {
     if (task.access === "none") return workspaces.openEmpty(groupId, task.id);
     await workspaces.freeze(groupId, folder(chat));
@@ -144,12 +149,13 @@ export function createTaskRunner({ registry, current, folder, workspaces, spendi
     const { groupId, chat, approvedBy, task, signal } = run;
     const { cwd, folders } = workspace, writes = task.access === "write";
     // Asked last, right before the turn: opening the folder can take minutes.
-    const now = await current(chat, approvedBy);
+    const now = await current(chat, approvedBy, task, cwd);
     if (!now) return refused("Not started: its chat is gone, its bot is paused, or the person who approved it may no longer use the chat.");
-    const problem = startProblem(task, now.engines, now.authority);
+    const problem = startProblem(task, now.engines, now.authority) ?? providerProblem(task, now.bound?.binding);
     if (problem) return refused(`Not started: ${NOT_STARTED[problem.reason]}.${problem.detail ? ` ${problem.detail}` : ""}`);
-    const adapter = registry.get(task.selection.instanceId)?.adapter;
-    if (!adapter) return refused(`Not started: ${NOT_STARTED.unknown_provider}.`);
+    // Security invariant: nothing is awaited from here to the turn, which goes to the very instance that was checked.
+    const instance = registry.get(task.selection.instanceId), adapter = instance?.adapter;
+    if (!adapter || instance !== now.bound?.instance) return refused(`Not started: ${NOT_STARTED.unknown_provider}.`);
     if (writes ? !adapter.endSession : adapter.capabilities.guestTurns !== "confined") return refused(`Not started: ${NOT_STARTED.access_unsupported}.`);
     if (signal.aborted) return stopped;
     const spend = spending.start(run);
@@ -183,6 +189,12 @@ export function createTaskRunner({ registry, current, folder, workspaces, spendi
     }
   }
 
+  /** A sign-in that changes outside the app shows only when it is asked for, so it is asked for again: the turn read it after the check. */
+  async function confirmed({ task }: TaskRun, { cwd }: OpenWorkspace, result: TaskRunResult): Promise<TaskRunResult> {
+    const problem = providerProblem(task, (await bind(task.selection, cwd))?.binding);
+    return problem ? { ok: false, outcome: "denied", text: `Its result was not kept: ${NOT_STARTED[problem.reason]}.` } : result;
+  }
+
   /** Security invariant: called only after every process of the task has stopped, for a run that succeeded. */
   async function collect({ groupId, task, signal }: TaskRun, result: TaskRunResult): Promise<TaskRunResult> {
     if (signal.aborted) return stopped;
@@ -199,7 +211,9 @@ export function createTaskRunner({ registry, current, folder, workspaces, spendi
     async run(run) {
       const { groupId, task } = run;
       try {
-        const result = await turn(run, await open(run));
+        const workspace = await open(run), ran = await turn(run, workspace);
+        const result = ran.ok ? await confirmed(run, workspace, ran) : ran;
+        if (run.signal.aborted && result.ok) return stopped;
         return result.ok && task.access === "write" ? await collect(run, result) : result;
       } catch (error) {
         if (error instanceof WorkspaceRefusal) return refused(`Not started: ${error.message}.`);

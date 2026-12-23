@@ -64,7 +64,7 @@ export type ApproveResult = { ok: true; duplicate: boolean } | { ok: false; reas
 
 export interface GroupScheduler {
   /** Stores a plan for the person to look at. Starts nothing. Security invariant: `tasks` are what
-   * `planGroup` returned. */
+   * `planGroup` returned, each with what its provider reached then. */
   propose(chat: SubagentGroup["chat"], tasks: readonly PlannedTask[]): SubagentGroup;
   /** `digest` is that of the plan the person saw, `by` the key of that person. Security invariant: only the person's own action may call this. */
   approve(id: string, digest: string, by: string): ApproveResult;
