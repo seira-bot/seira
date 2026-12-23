@@ -32,6 +32,7 @@ import { ensureCaddy, normalizeDomainOption, startCaddy, type RunningCaddy } fro
 import { runServiceCommand } from "./service-cli.ts";
 import { runSentinelCli } from "./sentinel/cli.ts";
 import { runConfigCli } from "./config-cli.ts";
+import { runHandoffCli } from "./cli-handoff.ts";
 import { runFleetCommand, type FleetInput } from "./fleet-cli.ts";
 import { startFleetAgent } from "./fleet-agent.ts"; import { fleetLayout } from "./fleet.ts";
 import { migrateBeforeFirstWrite } from "./cli-data-move.ts";
@@ -52,7 +53,7 @@ import { runningServerLine } from "./data-dir-lease.ts";
 import { isLoopbackHost } from "../electron/server-address.mjs";
 import { parseDuration } from "./headless/args.ts";
 import { signInFromEnv, type AppConfig } from "./config.ts";
-import { cleanupTunnelOrigin, controlPlaneProblem, createTunnelAccount, describeTunnelAccount, describeTunnelState, FLEET_CREDENTIAL_ENV, fleetCredential, startTunnel, type RunningTunnel } from "./tunnel.ts";
+import { cleanupTunnelOrigin, controlPlaneProblem, createTunnelAccount, describeTunnelAccount, describeTunnelState, openTunnelCredentials, FLEET_CREDENTIAL_ENV, fleetCredential, startTunnel, type RunningTunnel } from "./tunnel.ts";
 import { planTunnel, type TunnelPlan } from "./cli-tunnel-plan.ts";
 import { acceptedWireNames, sentWireName } from "../electron/phone-wire-names.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -947,6 +948,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   migrateBeforeFirstWrite(argv);
   if (argv[0] === "sentinel") return runSentinelCli(argv.slice(1));
   if (argv[0] === "config") return runConfigCli(argv.slice(1));
+  if (argv[0] === "handoff") return runHandoffCli(argv.slice(1), {
+    api, running: (port, dataDir) => isWorkspaceRunning({ command: "status", port, dataDir, tailscale: false, tunnel: false, client: false, pair: false, json: false }),
+    tunnelAccount: (dataDir) => { const held = openTunnelCredentials(dataDir); return held.status === "unavailable" ? { unreadable: held.file } : { email: describeTunnelAccount(held.read()).email }; },
+    logout: (dataDir) => runLogout({ command: "logout", port: 8799, dataDir, tailscale: false, tunnel: false, client: false, pair: false, json: false }),
+  });
   if (HEADLESS_VERB_NAMES.has(argv[0] ?? "") || (argv[0] === "help" && HEADLESS_VERB_NAMES.has(argv[1] ?? ""))) return (await import("./headless/main.ts")).runHeadless(argv);
   const options = parseArgs(argv);
   if ("error" in options) {

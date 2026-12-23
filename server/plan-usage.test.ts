@@ -501,6 +501,21 @@ describe("plan usage fetcher", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
+  it("does not keep a read that began before the cache was cleared", async () => {
+    let answer!: (response: PlanResponse) => void;
+    const late = new Promise<PlanResponse>((resolve) => { answer = resolve; });
+    const usage = () => jsonResponse({ five_hour: { utilization: 25, resets_at: "2026-09-26T12:00:00.000Z" } });
+    const fetchImpl = vi.fn<PlanFetch>().mockReturnValueOnce(late).mockImplementation(async () => usage());
+    const input = { accounts: [account("claude")], now: NOW, fetch: fetchImpl, credentials: { read: () => ({ token: SECRET, accountId: null, expired: false }) } };
+    const reading = loadPlanUsage(input);
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+    clearPlanUsageCache();
+    answer(usage());
+    await reading;
+    await loadPlanUsage(input);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("serves a caller that asks for some of a report's accounts from that read, and reads again for one it does not hold", async () => {
     const fetchImpl = vi.fn<PlanFetch>(async () => jsonResponse({
       five_hour: { utilization: 25, resets_at: "2026-09-26T12:00:00.000Z" },

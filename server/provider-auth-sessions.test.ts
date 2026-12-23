@@ -17,6 +17,17 @@ function fixture() {
   return { sessions: new ProviderAuthSessions(), instance, auth };
 }
 
+it("tells a finished sign-out, and not one that failed", async () => {
+  const { instance } = fixture();
+  const signedOut = vi.fn();
+  const sessions = new ProviderAuthSessions({ signedOut });
+  instance.signOut.mockRejectedValueOnce(new Error("no"));
+  await expect(sessions.signOut(instance, "owner")).rejects.toThrow("no");
+  expect(signedOut).not.toHaveBeenCalled();
+  await sessions.signOut(instance, "owner");
+  expect(signedOut.mock.calls).toEqual([["codex"]]);
+});
+
 describe("a finished sign-in", () => {
   it("is told for the AI it signed in to, whichever way it finished, and never for a flow still waiting or one that failed", async () => {
     const { instance, auth } = fixture();

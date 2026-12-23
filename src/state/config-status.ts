@@ -219,6 +219,8 @@ export interface ConfigStatus {
   /** `no-bwrap`: every bot's commands were meant to run in the bot box, and it is off because this computer has no
    * bubblewrap. Absent otherwise. */
   boxMissing?: "no-bwrap";
+  /** Every bot's commands run in the bot box. Absent otherwise, and from an older server. */
+  botsBoxed?: true;
   /** A Team Cloud: the team this server is the home of, and the Plan page (Seira Cloud) where its people and plan
    * are managed. Absent everywhere else. */
   team?: { id: string; name: string; cloudPage?: string };

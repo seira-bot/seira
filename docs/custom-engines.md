@@ -157,10 +157,18 @@ either.
   of this.
 - A server can hold more Command Code accounts, each with its own name, API key
   and home folder below `<data dir>/providers/command-code/`. Each is an AI of
-  its own in the model menus. For now they are added through the API, by the
-  owner or an admin: `POST /api/instances/command-code-accounts` with
-  `{"displayName": "Work"}`, then sign in with a key from Command Code Studio
-  (`auth/start` and `auth/complete` of the new instance).
+  its own in the model menus. The owner or an admin adds one in **Settings → AI →
+  Providers**: open Command Code, choose **Add another Command Code account**,
+  then paste a key from Command Code Studio. The API does the same with
+  `POST /api/instances/command-code-accounts` and `{"displayName": "Work"}`, then
+  `auth/start` and `auth/complete` of the new instance.
+- Seira reads each account's 5-hour and weekly usage from `api.commandcode.ai`
+  with that account's own key, for the usage display and the AI pool. It reads
+  none when `COMMANDCODE_API_ENV`, `COMMANDCODE_API_URL` or
+  `COMMANDCODE_SANDBOX` points the CLI elsewhere.
+- As with Claude and ChatGPT accounts, one Command Code account at a time can be
+  in the AI pool, and at a usage limit a conversation moves from one account to
+  another only after you turn on **Rotate accounts at the usage limit**.
 - Added accounts work only where every bot runs in
   [the bot box](bot-box.md): on Seira Cloud, or on Linux with
   `SEIRA_BOT_BOX=1`. Elsewhere a bot's commands could read the other accounts'

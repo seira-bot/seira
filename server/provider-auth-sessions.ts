@@ -31,8 +31,12 @@ export class ProviderAuthSessions {
   /** A sign-in to this AI finished: whatever waited on it being signed out may use it again. */
   private readonly signedIn: (instanceId: string) => void;
 
-  constructor(options: { signedIn?: (instanceId: string) => void } = {}) {
+  /** Its login is gone: what was read with it says nothing about the next one. */
+  private readonly signedOut: (instanceId: string) => void;
+
+  constructor(options: { signedIn?: (instanceId: string) => void; signedOut?: (instanceId: string) => void } = {}) {
     this.signedIn = options.signedIn ?? (() => {});
+    this.signedOut = options.signedOut ?? (() => {});
   }
 
   /** A sign-in under way, until it expires: one whose provider call never returns stops counting then too. */
@@ -168,6 +172,7 @@ export class ProviderAuthSessions {
     try {
       if (existing) await existing.instance.cancelAuthentication?.();
       await instance.signOut();
+      this.signedOut(instance.instanceId);
     } finally {
       if (this.flows.get(instance.instanceId) === flow) this.flows.delete(instance.instanceId);
     }

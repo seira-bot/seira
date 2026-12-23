@@ -12,17 +12,20 @@ import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
 import { EngineCard, engineReady, providerName, type EngineCardSummary } from "./EngineLibrary";
 import { CommandRow, EngineSetup, EngineUpdateNotice, EngineWarningNotice } from "./EngineSetup";
+import { loadLimits } from "@/lib/limit-resets";
 import { MENU_SHEET } from "./menu-recipe";
-import { ProviderMenuBody, ProviderOffItems, useProviderOff } from "./ProviderMenu";
+import { ProviderUsage } from "./settings/pages/SettingsProviderTools";
+import { ProviderMenu, ProviderMenuBody, ProviderOffItems, useProviderOff } from "./ProviderMenu";
 import { blockedUses, ProviderBlockers } from "./ProviderBlockers";
 import type { ProviderUse } from "../../shared/provider-uses";
 
 /** Providers whose accounts are listed together on one card, each signed in on its own. */
-export type AccountGroup = "claude" | "chatgpt";
+export type AccountGroup = "claude" | "chatgpt" | "command-code";
 
 export function accountGroupOf(instance: InstanceInfo): AccountGroup | null {
   if (instance.readOnly || instance.trialCredit || instance.access === "custom" || instance.access === "api") return null;
   if (instance.driverKind === "claudeAgent") return "claude";
+  if (instance.driverKind === "commandCodeAgent") return "command-code";
   const method = instance.authentication?.method;
   return instance.snapshot.chatgptPlan === true || ((method === "device-code" || method === "browser-pkce") && deviceSignInProvider(instance.driverKind) === "codex")
     ? "chatgpt" : null;
@@ -38,14 +41,16 @@ function accountState(instance: InstanceInfo): AccountState {
 const COPY: Record<AccountGroup, Record<"title" | "add" | "removeBody", LocaleKey>> = {
   claude: { title: "accounts.claude", add: "accounts.addClaude", removeBody: "accounts.removeBodyClaude" },
   chatgpt: { title: "accounts.chatgpt", add: "accounts.addChatgpt", removeBody: "accounts.removeBodyChatgpt" },
+  "command-code": { title: "accounts.commandCode", add: "accounts.addCommandCode", removeBody: "accounts.removeBodyCommandCode" },
 };
 
 export const accountGroupTitle = (group: AccountGroup): string => t(COPY[group].title);
 
 /** What an account's menu offers. Only accounts added here can be removed; each provider's first account stays, and
- * the built-in rows (Claude, Codex, ChatGPT plan) can be hidden instead. */
+ * the built-in rows (Claude, Codex, ChatGPT plan, Command Code) can be hidden instead. */
 export function accountActions(group: AccountGroup, instance: InstanceInfo): { signOut: boolean; remove: boolean; hide: boolean } {
-  const remove = group === "claude" ? instance.instanceId !== "claude" && instance.claudeAccount?.isDefault !== true : instance.instanceId.startsWith("chatgpt-");
+  const remove = group === "claude" ? instance.instanceId !== "claude" && instance.claudeAccount?.isDefault !== true
+    : instance.instanceId.startsWith(group === "chatgpt" ? "chatgpt-" : "commandcode-");
   return {
     signOut: accountState(instance) === "signedIn" && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key",
     remove,
@@ -83,6 +88,7 @@ function AccountMenu({ group, instance, onRename }: { group: AccountGroup; insta
   const [removeBlocked, setRemoveBlocked] = useState<ProviderUse[]>([]);
   const menuRef = useRef<HTMLDivElement>(null);
   const { signOut: canSignOut, remove: canRemove, hide: canHide } = accountActions(group, instance);
+  const canRename = group !== "command-code" || canRemove;
   const off = useProviderOff(instance, { hide: canHide });
   const usedBy = state.bots.filter((bot) => bot.modelSelection.instanceId === instance.instanceId || bot.fallback?.some((backup) => backup.instanceId === instance.instanceId)).length;
 
@@ -138,7 +144,7 @@ function AccountMenu({ group, instance, onRename }: { group: AccountGroup; insta
       {open && (
         <div role="menu" className={cn("absolute right-0 top-full z-40 mt-1 w-[260px] overflow-hidden text-[13px]", MENU_SHEET)}>
           <ProviderMenuBody off={off} onDone={() => setOpen(false)}>{(choose) => <>
-          <button type="button" role="menuitem" className={cn(item, "text-ink")} onClick={() => { setOpen(false); onRename(); }}>{t("accounts.rename")}</button>
+          {canRename && <button type="button" role="menuitem" className={cn(item, "text-ink")} onClick={() => { setOpen(false); onRename(); }}>{t("accounts.rename")}</button>}
           {canSignOut && <button type="button" role="menuitem" className={cn(item, "text-ink")} onClick={() => { setOpen(false); setConfirm("signOut"); }}>{t("accounts.signOut")}</button>}
           {(canHide || canRemove) && <ProviderOffItems off={off} onDone={() => setOpen(false)} onChoose={choose} />}
           </>}</ProviderMenuBody>
@@ -246,6 +252,7 @@ function AccountRow({ group, instance, signingIn, onSignIn, onSignInDone }: {
                 {t("accounts.signIn")}
               </button>
             )}
+            {group === "command-code" && state === "signedIn" && <ProviderUsage instance={instance} />}
             <AccountMenu group={group} instance={instance} onRename={() => setRenaming(true)} />
           </>
         )}
@@ -262,6 +269,10 @@ function AccountRow({ group, instance, signingIn, onSignIn, onSignInDone }: {
                 </details>
               )}
             </>
+            : group === "command-code"
+            ? instance.authentication?.method === "paste-code"
+              ? <ClaudeSignIn service="command-code" instanceId={instance.instanceId} autoStart onDone={onSignInDone} />
+              : <EngineSetup instance={instance} unframed className="mt-3" />
             : <DeviceSignIn instanceId={instance.instanceId} provider="codex" browserPkce={instance.authentication?.method === "browser-pkce"} autoStart onDone={onSignInDone} />}
         </div>
       )}
@@ -343,27 +354,42 @@ export function AddAccount({ label, endpoint, extra, folder: offerFolder = false
 
 /** One card for a provider's accounts: who is signed in, one button for whoever is not, and one way to add another. */
 export function AccountsCard({ group, accounts, advanced, bare = false }: { group: AccountGroup; accounts: InstanceInfo[]; advanced?: ReactNode; bare?: boolean }) {
+  const { state } = useStore();
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const primary = accounts[0]!;
   const installed = accounts.some((instance) => instance.snapshot.state === "available");
   const policy = accounts.find((instance) => instance.policy)?.policy;
   const noteId = useId();
+  // The server refuses to add one there: any bot could read the other accounts' keys.
+  const needsBox = group === "command-code" && state.config?.botsBoxed !== true;
   return (
     <EngineCard instance={primary} summary={summaryFor(group, accounts)} bare={bare}>
       {policy && <p className="mb-3 text-[12px] leading-relaxed text-ink-secondary">
         <span className="font-medium text-ink">{t("policy.managedBy", { organization: policy.organizationName })}</span> · {policy.reason}
       </p>}
-      {!installed ? <EngineSetup instance={primary} unframed /> : (
+      {!installed ? <>
+        {group === "command-code" && !bare && <div className="mb-2 flex justify-end"><ProviderMenu instance={primary} /></div>}
+        <EngineSetup instance={primary} unframed />
+        {/* Without the CLI, an added account can still be removed with its saved key. */}
+        {group === "command-code" && accounts.some((instance) => accountActions(group, instance).remove) && (
+          <ul data-accounts={group} className="mt-3 divide-y divide-hairline/40 rounded-xl border border-hairline/50 bg-panel/40">
+            {accounts.filter((instance) => accountActions(group, instance).remove).map((instance) => (
+              <AccountRow key={instance.instanceId} group={group} instance={instance} signingIn={false} onSignIn={() => {}} onSignInDone={() => {}} />
+            ))}
+          </ul>
+        )}
+      </> : (
         <div className="space-y-2">
           <ul data-accounts={group} className="divide-y divide-hairline/40 rounded-xl border border-hairline/50 bg-panel/40">
             {accounts.map((instance) => (
               <AccountRow key={instance.instanceId} group={group} instance={instance}
                 signingIn={signingIn === instance.instanceId}
                 onSignIn={() => setSigningIn(instance.instanceId)}
-                onSignInDone={() => setSigningIn((current) => current === instance.instanceId ? null : current)} />
+                onSignInDone={() => { setSigningIn((current) => current === instance.instanceId ? null : current); if (group === "command-code") void loadLimits(); }} />
             ))}
           </ul>
-          {!primary.snapshot.authenticationUnavailableReason && <>
+          {needsBox && <p data-accounts-need-box className="px-2 text-[12px] leading-relaxed text-ink-secondary">{t("accounts.commandCodeNeedsBox")}</p>}
+          {!primary.snapshot.authenticationUnavailableReason && !needsBox && <>
             <AddAccount label={t(COPY[group].add)} endpoint={`/api/instances/${group}-accounts`} folder={group === "claude"}
               describedBy={group === "chatgpt" ? noteId : undefined} onAdded={setSigningIn} />
             {group === "chatgpt" && <p id={noteId} className="px-2 text-[12px] leading-relaxed text-ink-secondary">{t("accounts.addChatgptWorkspaceNote")}</p>}

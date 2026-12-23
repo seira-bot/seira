@@ -17,13 +17,14 @@ export const MANIFEST_PATH = join(root, MANIFEST_RELATIVE_PATH);
 const MAX_BYTES = 128 * 1024;
 
 /** A Claude default that a newer model of its own family (listed newest first) already replaces: new bots would start
- * on the older one. */
+ * on the older one. A newer model with a CLI floor does not count: on an older CLI, installs already in use would replace
+ * that default with the first model on the list, which costs more. */
 function supersededClaudeDefault(manifest) {
   const claude = manifest.engines.claude;
   if (!claude) return [];
   const family = (id) => /^claude-([a-z]+)-/.exec(id)?.[1];
   const wanted = family(claude.default);
-  const newest = claude.models.find((model) => model.status === "current" && family(model.id) === wanted);
+  const newest = claude.models.find((model) => model.status === "current" && !model.minCliVersion && family(model.id) === wanted);
   return newest && newest.id !== claude.default
     ? [`engines.claude.default is ${claude.default}, but ${newest.id} is newer in the same family; new bots should start on the newest`]
     : [];

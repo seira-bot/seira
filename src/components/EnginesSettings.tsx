@@ -447,7 +447,7 @@ function ProviderRow({ instance, accounts, title, ready, open, onToggle, compact
         className="ui-button ui-button-md shrink-0 rounded-full after:absolute after:inset-0" onClick={onToggle}>
         {action}
       </button>
-      {accountGroupOf(instance) === null && <div className="relative"><ProviderMenu instance={instance} /></div>}
+      {(accountGroupOf(instance) === null || (accountGroupOf(instance) === "command-code" && accounts.every((account) => account.snapshot.state !== "available"))) && <div className="relative"><ProviderMenu instance={instance} /></div>}
     </div>
     {open && <div data-provider-fold={instance.instanceId} className="px-4 pb-4 pt-3 @min-[480px]/rows:ps-[60px]">{children}</div>}
   </>;
@@ -469,7 +469,7 @@ function SimpleEngines({ rows, titleOf, accountsOf, isReady, renderEngine, more,
     && !rows.some((instance) => instance.claudeEndpoint?.preset === "zai-coding-plan");
   // A hidden provider is gone from the instance list, so without these rows nothing in Settings brings it back.
   const allHidden = useHiddenProviders(), hidden = accountsOnly ? [] : allHidden;
-  const featured = rows.filter((instance) => accountsOnly || isReady(instance) || instance.authentication !== undefined);
+  const featured = rows.filter((instance) => accountsOnly || isReady(instance) || accountsOf(instance).some((account) => account.authentication !== undefined));
   const others = rows.filter((instance) => !featured.includes(instance));
   const candidates = accountsOnly ? [] : rows.filter((instance) => !instance.readOnly && !isReady(instance));
   const list = useRef<HTMLDivElement>(null);
@@ -518,7 +518,7 @@ function SimpleEngines({ rows, titleOf, accountsOf, isReady, renderEngine, more,
 export function AiSignInSettings() {
   const { state } = useStore();
   if (state.config?.macAppStore) return <AdminOnly><MacAppStoreProviders /></AdminOnly>;
-  const { groups, groupOf, titleOf, rows, accountsOf, isReady } = groupedAccounts(state.instances.filter((instance) => accountGroupOf(instance) !== null || (instance.driverKind === "antigravityAgent" && !instance.readOnly)));
+  const { groups, groupOf, titleOf, rows, accountsOf, isReady } = groupedAccounts(state.instances.filter((instance) => ["claude", "chatgpt"].includes(accountGroupOf(instance) ?? "") || (instance.driverKind === "antigravityAgent" && !instance.readOnly)));
   const renderEngine = (instance: InstanceInfo, bare = false) => {
     const group = groupOf(instance);
     return group ? <AccountsCard group={group} accounts={groups.get(group)!} bare={bare} /> : <EngineRow instance={instance} bare={bare} />;
@@ -543,7 +543,7 @@ export function EnginesSettings({ simple = false, more }: { simple?: boolean; mo
     const group = groupOf(instance);
     return group
       ? <AccountsCard group={group} accounts={groups.get(group)!} bare={bare}
-        advanced={<>{group === "claude" ? <><ClaudeEndpoints /><ClaudeBedrockEndpoints /></> : <CodexEndpoints />}<EngineAdvanced instance={instance} /></>} />
+        advanced={<>{group === "claude" ? <><ClaudeEndpoints /><ClaudeBedrockEndpoints /></> : group === "chatgpt" && <CodexEndpoints />}<EngineAdvanced instance={instance} /></>} />
       : <EngineRow instance={instance} bare={bare} />;
   };
 

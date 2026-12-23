@@ -933,6 +933,18 @@ export class SessionRegistry {
     return true;
   }
 
+  /** Ends every session and every open code. It always writes, so a call after a failed write saves. */
+  revokeAll(): void {
+    const ended = this.sessions;
+    this.sessions = [];
+    this.pairings = [];
+    try {
+      for (const { id } of ended) this.forget(id);
+    } finally {
+      this.persist();
+    }
+  }
+
   issueStreamTicket(sessionId: string): { ticket: string; expiresAt: number } {
     this.prune();
     const mine = [...this.tickets].filter(([, t]) => t.sessionId === sessionId).sort((a, b) => a[1].expiresAt - b[1].expiresAt);

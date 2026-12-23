@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LEGACY_APP_NAME } from "../../electron/legacy-names.mjs";
@@ -172,6 +173,7 @@ printf '{"name":"${PACKAGE}","version":"%s"}\\n' "$spec" > "$prefix/lib/node_mod
     npm: () => read(join(root, "npm.log")).trim().split("\n").filter(Boolean),
     npmEnv: () => read(join(root, "npm.env")),
     blocked: () => read(join(state, "blocked")),
+    copyPath: (name: string) => join(backups, name),
     tarList: (name: string) => spawnSync("tar", ["-tzf", join(backups, name)], { encoding: "utf8" }).stdout.trim().split("\n").sort(),
     stickVersion: (version: string) => writeFileSync(join(root, `stuck-${version}`), ""),
     changeRecordAt: (version: string, text: string) => writeFileSync(join(root, `record-${version}`), text),
@@ -543,6 +545,26 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(readFileSync(join(box.data, "cache"), "utf8")).toBe("regular file");
     expect(readFileSync(join(box.data, ".cache", "big"), "utf8")).toBe("kept out of the copy\n");
     expect(box.blocked()).toBe(`installed=${OLD}\ntarget=${NEW}\n`);
+  });
+
+  it("never copies the owner hand-off's key and choices, and a rollback leaves the ones that are there", () => {
+    const box = host(), key = join(box.data, "owner-handoff-key.json"), choice = join(box.data, "owner-handoff.json");
+    writeFileSync(key, "old key");
+    expect(box.run(["--now"]).status).toBe(0);
+    const copy = box.copies()[0]!;
+    expect(box.tarList(copy)).not.toContain("./owner-handoff-key.json");
+    // A copy from an earlier runner can hold them.
+    writeFileSync(choice, "on");
+    const copyFile = box.copyPath(copy), unpacked = `${copyFile}.tar`;
+    writeFileSync(unpacked, gunzipSync(readFileSync(copyFile)));
+    const added = spawnSync("tar", ["-C", box.data, "-rf", unpacked, "./owner-handoff-key.json", "./owner-handoff.json"], { encoding: "utf8" });
+    writeFileSync(copyFile, gzipSync(readFileSync(unpacked)));
+    expect(added.status, added.stderr).toBe(0);
+    expect(box.tarList(copy)).toContain("./owner-handoff-key.json");
+    writeFileSync(key, "new key");
+    writeFileSync(choice, "off");
+    expect(box.run(["--rollback", "--yes"]).status).toBe(0);
+    expect([readFileSync(key, "utf8"), readFileSync(choice, "utf8")]).toEqual(["new key", "off"]);
   });
 
   it("goes back only with the clone record as it is now", () => {

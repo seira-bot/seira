@@ -4,20 +4,37 @@ import { api, ApiError, useStore } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { engineSignedIn } from "@/lib/product-events";
+import type { LocaleKey } from "@/locales";
 import { type DeviceSignInStatus } from "./DeviceSignIn";
 
-const SIGN_IN_HOSTS = ["claude.com", "claude.ai", "console.anthropic.com", "platform.claude.com"];
+type PasteService = "claude" | "command-code";
+
+const SIGN_IN_HOSTS: Record<PasteService, readonly string[]> = {
+  claude: ["claude.com", "claude.ai", "console.anthropic.com", "platform.claude.com"],
+  "command-code": ["commandcode.ai"],
+};
+
+const COPY = {
+  claude: {
+    step1: "accounts.claude.step1", openAgain: "accounts.claude.openAgain", step2: "accounts.claude.step2", placeholder: "accounts.claude.codePlaceholder",
+    security: "accounts.claude.security", connected: "engineSetup.claude.connected", invalid: "engineSetup.claude.invalidChallenge", start: "engineSetup.claude.start", finishing: "engineSetup.claude.finishing",
+  },
+  "command-code": {
+    step1: "accounts.commandCode.step1", openAgain: "accounts.commandCode.openAgain", step2: "accounts.commandCode.step2", placeholder: "accounts.commandCode.keyPlaceholder",
+    security: "accounts.commandCode.security", connected: "engineSetup.commandCode.connected", invalid: "engineSetup.commandCode.invalidChallenge", start: "engineSetup.commandCode.start", finishing: "engineSetup.commandCode.finishing",
+  },
+} as const satisfies Record<PasteService, Record<string, LocaleKey>>;
 
 /**
- * Security: never turn arbitrary process output into a link; only Anthropic's own sign-in pages over https. The server
+ * Security: never turn arbitrary process output into a link; only the service's own sign-in pages over https. The server
  * applies the same rule first.
  */
-export function claudeSignInLink(value: string | null | undefined): string | null {
+export function claudeSignInLink(value: string | null | undefined, service: PasteService = "claude"): string | null {
   if (!value) return null;
   try {
     const url = new URL(value);
     const host = url.hostname.toLowerCase();
-    const trusted = SIGN_IN_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+    const trusted = SIGN_IN_HOSTS[service].some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
     return url.protocol === "https:" && trusted && !url.username && !url.password ? url.href : null;
   } catch {
     return null;
@@ -28,9 +45,11 @@ function ended(phase: "expired" | "failed", message?: string): DeviceSignInStatu
   return { phase, flowId: null, authorizationUrl: null, expiresAt: null, ...(message ? { message } : {}) };
 }
 
-/** `autoStart` begins at once and opens Anthropic's page; `onDone` hears the outcome so an account list can close it. */
-export function ClaudeSignIn({ instanceId, autoStart = false, onDone }: {
+/** A sign-in that opens the service's page and takes back what it shows: Claude's code, or a Command Code API key.
+ * `autoStart` begins at once and opens the page; `onDone` hears the outcome so an account list can close it. */
+export function ClaudeSignIn({ instanceId, service = "claude", autoStart = false, onDone }: {
   instanceId: string;
+  service?: PasteService;
   autoStart?: boolean;
   onDone?: (signedIn: boolean) => void;
 }) {
@@ -41,12 +60,14 @@ export function ClaudeSignIn({ instanceId, autoStart = false, onDone }: {
   const [error, setError] = useState<string | null>(null);
   const started = useRef(false);
   const base = `/api/instances/${encodeURIComponent(instanceId)}/auth`;
-  const link = claudeSignInLink(auth?.authorizationUrl);
+  const link = claudeSignInLink(auth?.authorizationUrl, service);
+  const copy = COPY[service];
+  const mark = { [`data-${service}-sign-in`]: true };
 
   const succeeded = async () => {
     setAuth({ phase: "succeeded", flowId: null, authorizationUrl: null, expiresAt: null });
     setCode("");
-    engineSignedIn("claude", "code");
+    if (service === "claude") engineSignedIn("claude", "code");
     // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
     try { await refreshInstances(); } catch {}
     try { await refreshModels(instanceId); } catch {}
@@ -69,7 +90,7 @@ export function ClaudeSignIn({ instanceId, autoStart = false, onDone }: {
       setCode("");
       if (next.phase === "succeeded") return await succeeded();
       setAuth(next);
-      const opened = claudeSignInLink(next.authorizationUrl);
+      const opened = claudeSignInLink(next.authorizationUrl, service);
       if (opened) await openExternalLink(opened).catch(() => {});
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("engineSetup.device.failed"));
@@ -122,46 +143,47 @@ export function ClaudeSignIn({ instanceId, autoStart = false, onDone }: {
   };
 
   if (auth?.phase === "succeeded") {
-    return <p role="status" data-claude-sign-in className="mt-3 text-[12px] text-success">{t("engineSetup.claude.connected")}</p>;
+    return <p role="status" {...mark} className="mt-3 text-[12px] text-success">{t(copy.connected)}</p>;
   }
 
   if (auth?.phase === "waiting" && !link) {
-    return <p role="alert" data-claude-sign-in className="mt-3 text-[12px] text-danger">{t("engineSetup.claude.invalidChallenge")}</p>;
+    return <p role="alert" {...mark} className="mt-3 text-[12px] text-danger">{t(copy.invalid)}</p>;
   }
 
   if (auth?.phase === "waiting" && link) {
     return (
-      <form data-claude-sign-in className="mt-3 space-y-3 rounded-xl border border-hairline/50 bg-app p-3" onSubmit={(event) => { event.preventDefault(); void finish(); }}>
+      <form {...mark} className="mt-3 space-y-3 rounded-xl border border-hairline/50 bg-app p-3" onSubmit={(event) => { event.preventDefault(); void finish(); }}>
         <div className="space-y-1.5">
-          <p className="text-[12px] font-medium text-ink">{t("accounts.claude.step1")}</p>
+          <p className="text-[12px] font-medium text-ink">{t(copy.step1)}</p>
           <a href={link} target="_blank" rel="noopener noreferrer" onClick={(event) => {
             if (window.ogb?.openExternal) { event.preventDefault(); void openExternalLink(link); }
           }} className="flex w-fit items-center gap-1.5 rounded-lg bg-control px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-raised-hover">
-            {t("accounts.claude.openAgain")} <ExternalLink size={12} />
+            {t(copy.openAgain)} <ExternalLink size={12} />
           </a>
         </div>
         <div className="space-y-1.5">
-          <label className="block text-[12px] font-medium text-ink" htmlFor={`claude-code-${instanceId}`}>{t("accounts.claude.step2")}</label>
+          <label className="block text-[12px] font-medium text-ink" htmlFor={`claude-code-${instanceId}`}>{t(copy.step2)}</label>
           <div className="flex gap-2">
             <input
               id={`claude-code-${instanceId}`}
+              type={service === "command-code" ? "password" : "text"}
               value={code}
               onChange={(event) => setCode(event.target.value)}
               autoComplete="off"
               spellCheck={false}
               autoFocus
-              placeholder={t("accounts.claude.codePlaceholder")}
+              placeholder={t(copy.placeholder)}
               className="min-w-0 flex-1 rounded-lg border border-hairline/40 bg-inset px-3 py-2 font-mono text-[13px] text-ink outline-none focus:border-accent-border"
             />
             <button type="submit" disabled={busy !== null || code.trim().length < 8} className="flex shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white hover:brightness-110 disabled:opacity-50">
               {busy === "finish" && <Loader2 size={13} className="animate-spin" />}
-              {busy === "finish" ? t("engineSetup.claude.finishing") : t("accounts.claude.finish")}
+              {busy === "finish" ? t(copy.finishing) : t("accounts.claude.finish")}
             </button>
           </div>
         </div>
         {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
         <div className="flex items-center justify-between gap-3">
-          <p className="text-[11px] leading-relaxed text-ink-secondary">{t("accounts.claude.security")}</p>
+          <p className="text-[11px] leading-relaxed text-ink-secondary">{t(copy.security)}</p>
           <button type="button" disabled={busy !== null} onClick={() => void cancel()} className="shrink-0 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50">
             {t("common.cancel")}
           </button>
@@ -173,7 +195,7 @@ export function ClaudeSignIn({ instanceId, autoStart = false, onDone }: {
   const outcome = auth?.phase === "expired" ? t("engineSetup.device.expired")
     : auth?.phase === "failed" ? auth.message || t("engineSetup.device.failed") : null;
   return (
-    <div className="mt-3 space-y-2" data-claude-sign-in>
+    <div className="mt-3 space-y-2" {...mark}>
       {outcome && <p role="status" className="text-[12px] text-ink-secondary">{outcome}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -183,7 +205,7 @@ export function ClaudeSignIn({ instanceId, autoStart = false, onDone }: {
           className="flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white hover:brightness-110 disabled:opacity-50"
         >
           {busy === "start" ? <Loader2 size={14} className="animate-spin" /> : <LogIn size={14} />}
-          {busy === "start" ? t("engineSetup.claude.starting") : auth || error ? t("engineSetup.device.tryAgain") : t("engineSetup.claude.start")}
+          {busy === "start" ? t("engineSetup.claude.starting") : auth || error ? t("engineSetup.device.tryAgain") : t(copy.start)}
         </button>
         {onDone && (auth || error) && busy === null && (
           <button type="button" onClick={() => onDone(false)} className="rounded-lg px-2.5 py-2 text-[12px] text-ink-secondary hover:bg-control hover:text-ink">{t("common.cancel")}</button>

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { NEAR_LIMIT_PERCENT, type EngineLimit, type EngineLimitsReport, type LimitWindowName, type SavedResets } from "../shared/limit-reset.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { LIMIT_ACTIVE_MS, LIMIT_POLL_MS, limitReadDue } from "./limit-poll.ts";
-import { claudeHasExtraUsageRoom, loadPlanUsage, MONTHLY, type PlanAccount, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
+import { claudeHasExtraUsageRoom, clearPlanUsageCache, loadPlanUsage, MONTHLY, type PlanAccount, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../shared/opencode-model-id.ts";
 
@@ -18,7 +18,7 @@ const SOON_AFTER_REFUSAL_MS = 5_000;
 type Driver = EngineLimit["driver"];
 
 /** The drivers whose plan usage gives a limit to show and to route around. */
-const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "grok", "opencode", "antigravity"]);
+const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "grok", "opencode", "antigravity", "commandCode"]);
 
 interface WindowReading { window: LimitWindowName; used: number; resetsAt: number | null; decides: boolean }
 
@@ -50,8 +50,9 @@ export function engineLimitFromUsage(row: PlanProviderRow): EngineLimit | null {
   const full = deciding.filter((line) => line.used >= 100);
   if (full.length) {
     const latest = full.reduce((left, right) => (right.resetsAt ?? 0) > (left.resetsAt ?? 0) ? right : left);
-    // Claude goes on past a full window on its paid extra usage while that has room; its own refusal still holds it.
-    return { ...base, window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt, blocked: !claudeHasExtraUsageRoom(row) };
+    // Claude goes on past a full window on its paid extra usage while that has room, and Command Code on bought credits,
+    // which its row does not count; their own refusal still holds them.
+    return { ...base, window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt, blocked: row.driver !== "commandCode" && !claudeHasExtraUsageRoom(row) };
   }
   const fullest = [...deciding].sort((left, right) => right.used - left.used || (left.resetsAt ?? Infinity) - (right.resetsAt ?? Infinity))[0]!;
   return { ...base, window: fullest.window, usedPercent: fullest.used, resetsAt: fullest.resetsAt, blocked: false };
@@ -91,6 +92,7 @@ const PRODUCT_NAMES: Record<string, string> = {
   grokAgent: "Grok",
   opencodeGo: "OpenCode",
   antigravityAgent: "Antigravity",
+  commandCodeAgent: "Command Code",
 };
 
 /** "Claude", "Codex", or the name the person gave that engine. */
@@ -166,6 +168,8 @@ export class LimitResetClock {
   /** Reads in a row that failed: a quiet home retries them sooner than its hourly read (limit-poll.ts). */
   private failures = 0;
   private loading: Promise<void> | null = null;
+  /** Engines whose login changed while a read was on its way: that read may hold the old login's numbers. */
+  private readonly changedLogins = new Set<string>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private soon: ReturnType<typeof setTimeout> | null = null;
 
@@ -350,6 +354,19 @@ export class LimitResetClock {
     if (!this.release(engine)) this.options.onChange?.();
   }
 
+  /** Another login may be another account: its usage is read again the next time someone looks. */
+  loginChanged(engine: string): void {
+    if (this.loading) this.changedLogins.add(engine);
+    this.forgetUsage([engine]);
+    this.options.onChange?.();
+  }
+
+  private forgetUsage(engines: Iterable<string>): void {
+    for (const engine of engines) this.usage.delete(engine);
+    this.checkedAt = 0;
+    clearPlanUsageCache();
+  }
+
   /** Reads usage again when what is known is older than `maxAgeMs`; one read at a time. */
   async ensureFresh(maxAgeMs = LIMIT_POLL_MS): Promise<void> {
     if (this.now() - this.checkedAt < maxAgeMs) return;
@@ -367,13 +384,15 @@ export class LimitResetClock {
         this.options.history?.record(report);
         // No account answered (offline, a laptop just woke): a quiet home tries again in minutes, not in an hour.
         this.failures = report.providers.length && report.providers.every((row) => !row.ok) ? this.failures + 1 : 0;
-        this.noteUsage(report);
+        this.noteUsage(this.changedLogins.size ? { ...report, providers: report.providers.filter((row) => !this.changedLogins.has(row.id)) } : report);
       } catch {
         this.checkedAt = this.now();
         this.failures += 1;
       }
     })().finally(() => {
       this.loading = null;
+      if (this.changedLogins.size) this.forgetUsage(this.changedLogins);
+      this.changedLogins.clear();
     });
     return this.loading;
   }

@@ -62,6 +62,7 @@ afterEach(async () => {
 
 it("adds no account where bots run outside the box", async () => {
   await launch("0");
+  expect((await api("GET", "/api/config")).body).not.toHaveProperty("botsBoxed");
   const saved = readFileSync(join(home, "config.json"), "utf8");
   for (const body of [{}, { displayName: " " }, { displayName: "x".repeat(81) }, { displayName: "Work", environment: { KEY: "no" } }]) {
     expect((await api("POST", PATH, body)).status).toBe(400);
@@ -80,6 +81,7 @@ it("adds no account where bots run outside the box", async () => {
 
 it.skipIf(!bwrap)("adds accounts that sign in, rename, sign out and go one by one", async () => {
   await launch("1");
+  expect((await api("GET", "/api/config")).body.botsBoxed).toBe(true);
   const ids: string[] = [];
   for (const _ of [1, 2]) {
     const created = await api("POST", PATH, { displayName: " Work " });

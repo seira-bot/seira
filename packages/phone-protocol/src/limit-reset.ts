@@ -58,7 +58,7 @@ export interface EngineLimit {
   engine: string;
   /** The engine's display name ("Claude", "Codex", or the instance's own name). */
   name: string;
-  driver: "claude" | "codex" | "grok" | "opencode" | "antigravity";
+  driver: "claude" | "codex" | "grok" | "opencode" | "antigravity" | "commandCode";
   /** The address the account is signed in with, when its own sign-in says one. */
   email?: string;
   /** The window that decides the reset: the fullest, or the one refusing work. */

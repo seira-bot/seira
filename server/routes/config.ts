@@ -69,7 +69,7 @@ export interface ConfigRouteDeps {
   store: Pick<Store, "bots" | "patchBot" | "clearVoiceSelections">;
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get" | "forgetSnapshots">;
-  sessions: Pick<SessionRegistry, "revalidateEmailSessions">;
+  sessions: Pick<SessionRegistry, "isLive" | "revalidateEmailSessions">;
   people: Pick<PeopleLimit, "listsChanging">;
   browserCleanup: Pick<BrowserCleanupCoordinator, "hasPendingProfile" | "prepare" | "abort" | "commit" | "ensure">;
   browserLive: Pick<BrowserLive, "closeAll" | "closeForSession">;
@@ -403,6 +403,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         const conflict = providerOperationConflict(provider);
         if (conflict) return json(res, 409, { error: conflict });
       }
+      if (patch.signIn && auth.kind === "session" && !sessions.isLive(auth.session.id)) return json(res, 401, { error: "Your session ended. Sign in again." });
       // Asked again after the awaits: someone who signed in meanwhile may now hold the last place.
       if (listsAsked) peopleChange = people.listsChanging(listsAsked);
       if (peopleChange && "refusal" in peopleChange) return peopleFull(peopleChange.refusal.limit);
