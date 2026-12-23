@@ -4,17 +4,23 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { launchVerificationServer, runControlSeira, type VerificationServer } from "../../scripts/control-seira.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
+import { launchRestartableServer, type RestartableServer } from "../testing/restartable-server.ts";
+import { openChatStore } from "./chat-store.ts";
 
 const ANN = "1555010001@s.whatsapp.net", SELF = "1555010009@s.whatsapp.net";
 let fixture: VerificationServer | undefined;
 let folder: string | undefined;
+let restartable: RestartableServer | undefined;
 afterEach(async () => {
   await fixture?.close();
   fixture = undefined;
+  await restartable?.close();
+  restartable = undefined;
+  vi.unstubAllEnvs();
   if (folder) rmSync(folder, { recursive: true, force: true });
   folder = undefined;
 });
@@ -120,6 +126,34 @@ it.skipIf(process.platform === "win32")("a WhatsApp message gets one fenced turn
   await install(url, bytes);
   await new Promise((done) => setTimeout(done, 1_000));
   expect(existsSync(join(folder!, "pid"))).toBe(false);
+}, hostTimeout(120_000));
+
+it.skipIf(process.platform === "win32")("starts with the server, and a restart in the middle of a turn leaves the chat to the person and runs no turn without its words", async () => {
+  const { path, bytes } = program();
+  for (const [name, value] of Object.entries({ FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: "hang", SEIRA_TEST_WHATSAPP_PROGRAM: path })) vi.stubEnv(name, value);
+  restartable = await launchRestartableServer();
+  const { url, dataDir } = restartable, api = appApi(url), wa = join(dataDir, "wa"), dump = join(dataDir, "fake-claude-dump.json");
+  const bot = (await runControlSeira(["new-bot", "--name", "Desk", "--url", url]) as any).bot;
+  mkdirSync(wa, { mode: 0o700 });
+  writeFileSync(join(wa, "numbers.json"), JSON.stringify({ numbers: [{ id: "n1", holders: [{ id: bot.id, kind: "bot", role: "answers", scope: "all" }] }] }), { mode: 0o600 });
+  await install(url, bytes);
+  await expect.poll(() => bytesOf(dump).includes("whatsapp-words-marker"), { timeout: hostTimeout(30_000) }).toBe(true);
+  await restartable.stop();
+  for (const file of [dump, join(folder!, "pid")]) rmSync(file);
+  await restartable.start();
+  await expect.poll(() => existsSync(join(folder!, "pid")), { timeout: hostTimeout(15_000) }).toBe(true);
+  const thread = async () => ((await api("GET", "/api/bots")).bots as any[]).find((one) => one.id === bot.id).tasks.find((one: any) => one.whatsapp);
+  await expect.poll(async () => (await thread()).busy, { timeout: hostTimeout(15_000) }).toBe(false);
+  await new Promise((done) => setTimeout(done, 3_000));
+  expect(existsSync(dump)).toBe(false);
+  await restartable.stop();
+  const chats = openChatStore({ dir: wa });
+  try {
+    expect(chats.delivery.chat("n1", ANN).waiting).toBe(true);
+    expect(chats.delivery.dueChats()).toEqual([]);
+  } finally {
+    chats.close();
+  }
 }, hostTimeout(120_000));
 
 it("a server without the preview has no route, no folder and no program of it", async () => {

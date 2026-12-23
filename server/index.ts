@@ -3851,6 +3851,7 @@ function runRootTurn(node: HandoffView, bot: BotRecord, signal: AbortSignal, com
   if (composed.turn === "rerun" && node.goalRunId && !oneOnOneGoals.isLive(node.threadId, node.goalRunId)) {
     return Promise.resolve({ ok: false, text: "The goal run this step belonged to ended with the restart." });
   }
+  if (composed.turn === "rerun" && whatsappThread(node.threadId)) return Promise.resolve({ ok: false, text: "The restart ended the turn. Its record has none of the chat's words, so the chat waits for the person." });
   if (composed.turn === "rerun") store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: noticeTool("chat.notice.resumingAfterRestart", undefined, { ok: true }) });
   parkedSeats.delete(node.id);
   const owner = directRequestOwners.get(node.threadId);

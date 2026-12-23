@@ -230,7 +230,7 @@ describe("one turn for a new message", () => {
   it("starts the turn later, with the same line, when the bot or its thread is not free yet", async () => {
     let free = false, refusals = 0;
     const started: string[] = [];
-    const { host, app, look } = setup({
+    const { host, app, look, answered } = setup({
       emit: [event("A1")],
       canStart: () => free,
       startTurn: async (_bot, _prompt, options) => {
@@ -239,6 +239,7 @@ describe("one turn for a new message", () => {
       },
     });
     host.start();
+    await answered("A1").toEqual(["stored"]);
     await settled();
     expect(refusals).toBe(0);
     free = true;
@@ -259,6 +260,25 @@ describe("one turn for a new message", () => {
     await expect.poll(() => turns.length).toBe(2);
     expect(turns[1]!.options.threadId).toBe("t2");
     expect(app.tasks.get("b1 t2")).toMatchObject({ whatsapp: true, outside: true });
+  });
+
+  it.each([["and no later message came", false], ["until a later turn ends well", true]])("keeps the chat waiting for a message that no bot could take, %s", async (_name, later) => {
+    let asked = 0;
+    // Only the second message finds an AI that cannot be confined.
+    const { host, turns, end, look, answered } = setup({ emit: [event("A1"), event("A2")], auto: false, canConfine: () => (asked += 1) !== 2 });
+    host.start();
+    await answered("A2").toEqual(["stored"]);
+    await settled();
+    expect(turns).toHaveLength(1);
+    // The end of the turn makes the host look again, so it finds this one then.
+    if (later) look((chats) => chats.store("n1", { ...text("A3"), kind: "text" }, "live"));
+    end(turns[0]!.options, true);
+    if (later) {
+      await expect.poll(() => turns.length).toBe(2);
+      end(turns[1]!.options, true);
+    }
+    await settled();
+    expect(look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(!later);
   });
 
   it("waits for the person when the turn fails", async () => {
@@ -415,6 +435,12 @@ describe("a stop in the middle of a message (AC-29)", () => {
     await expect.poll(() => app.lines.get("t1")?.length).toBe(1);
     await first.host.stop();
     app.store.appendMessage("t1", { role: "bot", kind: "text", text: "A suggested answer" });
+    const answered = setup({ dir: first.dataDir, app });
+    answered.host.start();
+    await settled();
+    await answered.host.stop();
+    expect(answered.turns).toHaveLength(0);
+    expect(answered.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(false);
     first.look((chats) => chats.store("n1", { ...text("A2"), kind: "text" }, "live"));
     const second = setup({ dir: first.dataDir, app });
     second.host.start();
