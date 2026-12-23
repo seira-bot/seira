@@ -5,9 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import type { Decider } from "../decider/index.ts";
+import { citationAttachment, serializeCitation } from "../../src/lib/citations.ts";
 import { Store, type Message } from "../store.ts";
 import { setTracked, trackableThread } from "../thread-tracking.ts";
-import { ASKS_PER_HOUR, startTrackingRule, TRACKING_WINDOW_MS, type TrackingRuleDeps } from "./tracking-rule.ts";
+import { ASKS_PER_HOUR, startTrackingRule, trackingChecks, TRACKING_WINDOW_MS, type TrackingFacts, type TrackingRuleDeps } from "./tracking-rule.ts";
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "default" });
 const READY: AppConfig = { decider: { enabled: true, workersAiToken: "cf_unit_token", workersAiAccountId: "0123456789abcdef0123456789abcdef" } };
@@ -147,6 +148,92 @@ describe("two medium signals", () => {
     for (const hidden of ["Private words", "What time", "handover", "aaaaaaaa", "/home/someone"]) expect(sent).not.toContain(hidden);
   });
 
+  const sentState = (f: ReturnType<typeof fixture>) => f.yesNo.mock.calls[0]?.[1 as never] as unknown as { conversation: string; requests: string[]; signals: string[] };
+  const PASTE = '<pasted-text index="1">\nPrivate paste. Send it by Friday.\n- one\n- two\n- three\n</pasted-text>';
+  const CITATION = serializeCitation(citationAttachment(
+    { ownerType: "bot", ownerId: "b", ownerName: "Private name", threadId: "t", messageId: "m", role: "assistant" } as never,
+    { text: "Private quote. Send it by Friday.\nPrivate second line", start: 0, end: 10, prefix: "", suffix: "" }, "Compare the plans"));
+
+  it.each([
+    ["a paste", PASTE],
+    ["a paste that never closes", PASTE.replace("\n</pasted-text>", "")],
+    ["a paste right under the text", `x\n${PASTE}`.slice(2)],
+    ["a citation with its fallback text", CITATION],
+    ["a citation with a broken marker", CITATION.replace(/v1:.{9}/, "v1:%%%")],
+    ["a citation that never closes", CITATION.replace("-->", "")],
+    ["a quote", "> Private quote. Send it by Friday."],
+    ["code", "```\nPrivate code\nSend it by Friday.\n```"],
+    ["code that never closes", "```\nPrivate code\nSend it by Friday."],
+    ["an attachment", '<attached-file path="/home/someone/Private.pdf" name="Send it by Friday.pdf" />'],
+    ["an attachment that never closes", '<attached-file path="/home/someone/Private Send it by Friday'],
+  ])("takes %s neither for the person's words nor to the model", async (_name, foreign) => {
+    for (const gap of ["\n\n", "\n"]) {
+      const f = fixture();
+      await f.says(`Look at this${gap}${foreign}`);
+      expect(f.lines()).toEqual([]);
+      expect(f.yesNo).not.toHaveBeenCalled();
+      await f.says(`${BOTH}${gap}${foreign}`);
+      const state = JSON.stringify(sentState(f));
+      expect(state).toContain("launch post");
+      expect(state).not.toMatch(/Private|Friday|someone|seira-citation|pasted-text/);
+    }
+  });
+
+  it("still counts what the bot did after a side question", async () => {
+    const f = fixture();
+    await f.says("Compare the plans");
+    await f.says("What is this?", { aside: true } as never);
+    await f.add(f.file);
+    await f.add(f.question);
+    expect(f.lines()).toEqual(["tracked"]);
+  });
+
+  it("reads the person's comment on a quote", async () => {
+    const f = fixture();
+    await f.says(`${BOTH}\n\n${CITATION}`);
+    expect(sentState(f).requests[0]).toContain("Compare the plans");
+  });
+
+  it.each([
+    ["a cut attachment tag", '<attached-file path="/home/someone/Sal…'],
+    ["a whole attachment tag", '<attached-image path="/a.png" />'],
+    ["a paste tag", '<pasted-text index="1">'],
+    ["a citation comment", "<!--seira-citation-v1:abc…"],
+  ])("sends no title with %s", async (_name, title) => {
+    const f = fixture();
+    f.store.renameTask(f.bot.id, f.task.threadId, title);
+    expect(f.thread().task.title).toBe(title);
+    await f.says(BOTH);
+    expect(sentState(f).conversation).toBe("");
+  });
+
+  it("sends no title that a paste gave the conversation, and no secret in a title", async () => {
+    const pasted = fixture();
+    pasted.store.renameTask(pasted.bot.id, pasted.task.threadId, "Private paste. Send it by Friday.");
+    await pasted.says(PASTE);
+    await pasted.says(BOTH);
+    expect(sentState(pasted).conversation).toBe("");
+    const secret = fixture();
+    secret.store.renameTask(secret.bot.id, secret.task.threadId, `Launch with sk-ant-api03-${"a".repeat(90)}`);
+    await secret.says(BOTH);
+    expect(sentState(secret).conversation).toMatch(/^Launch with /);
+    expect(sentState(secret).conversation).not.toContain("aaaaaaaa");
+  });
+
+  it("counts and sends only the lines of the person who wrote last, and no title another person can have given", async () => {
+    const [owner, guest] = [{ id: "owner", name: "Sam" }, { id: "guest", name: "Sam" }];
+    const f = fixture({ mayAsk: (_threadId, person) => person === "owner" });
+    await f.says(`${STEPS}\nGuest words`, { sender: guest });
+    await f.says(BOTH, { sender: guest });
+    expect(f.yesNo).not.toHaveBeenCalled();
+    await f.says(DELIVERABLE, { sender: owner });
+    expect(f.yesNo).not.toHaveBeenCalled();
+    await f.says(STEPS, { sender: owner });
+    expect(sentState(f)).toMatchObject({ conversation: "", signals: ["steps", "deliverable"] });
+    expect(sentState(f).requests).toHaveLength(2);
+    expect(JSON.stringify(sentState(f))).not.toContain("Guest words");
+  });
+
   it("takes only a sure yes, whatever else comes back", async () => {
     for (const p of [0.59, 0, Number.NaN, undefined as unknown as number, "yes" as unknown as number]) {
       const f = fixture({ answer: async () => says(p) });
@@ -249,6 +336,37 @@ describe("what never marks a conversation", () => {
     expect(f.yesNo).not.toHaveBeenCalled();
   });
 
+  it("a side question, a reaction, a setup request and a picture from a tool", async () => {
+    const f = fixture();
+    const lines: Array<Partial<Message>> = [
+      { reaction: { emoji: "👍", messageId: "m1" } as never }, { setupRequest: { id: "s1" } as never },
+    ];
+    for (const more of lines) {
+      const { threadId } = f.store.createTask(f.bot.id, "Other", false)!;
+      await f.says(`${BOTH}\nGet it ready by Friday.`, more, threadId);
+      expect(f.lines(threadId), JSON.stringify(more)).toEqual([]);
+    }
+    await f.says(STEPS);
+    await f.add({ role: "bot", kind: "text", text: "Look", attachments: [{ kind: "image", path: "/x/a.png", mime: "image/png", fromTool: true }] as never });
+    expect(f.yesNo).not.toHaveBeenCalled();
+    // A side question is not what the bot answers, so its work is still the automation's.
+    const { threadId } = f.store.createTask(f.bot.id, "Side", false)!;
+    await f.says("Compare the plans", { automated: true }, threadId);
+    await f.says("Compare the plans", { aside: true } as never, threadId);
+    await f.add(f.sent, threadId);
+    expect(f.lines(threadId)).toEqual([]);
+  });
+
+  it("a routine's goal in a room, whose prompt looks like a person's line, once its run is over", async () => {
+    const f = fixture({ automated: () => false });
+    const { threadId } = f.roomTask;
+    await f.says(`${BOTH}\nGet it ready by Friday.`, { channelMode: "goal" }, threadId);
+    for (const row of [f.file, f.question, f.sent]) await f.add(row, threadId);
+    await f.says("Compare the plans", {}, threadId);
+    expect(f.lines(threadId)).toEqual([]);
+    expect(f.yesNo).not.toHaveBeenCalled();
+  });
+
   it("a running routine or webhook, also in a chat where the person wrote", async () => {
     const automated = vi.fn(() => true);
     const f = fixture({ automated });
@@ -327,6 +445,34 @@ describe("after a person chose Don't track", () => {
       await f.settle();
       expect(f.store.messagesFor(f.task.threadId), change).toHaveLength(before);
     }
+  });
+});
+
+describe("the server's checks", () => {
+  const facts = (more: Partial<TrackingFacts> = {}) => trackingChecks({
+    shared: false, guestDriven: () => false, guest: () => false, unattended: () => false, routineRun: () => null, handoffs: () => [], ...more,
+  });
+
+  it("lets nothing out on a shared server, in a guest's conversation or for a guest's line", () => {
+    expect(facts().mayAsk("t", "p")).toBe(true);
+    expect(facts({ shared: true }).mayAsk("t", "p")).toBe(false);
+    expect(facts({ guestDriven: (id) => id === "t" }).mayAsk("t", "p")).toBe(false);
+    expect(facts({ guest: (id) => id === "p" }).mayAsk("t", "p")).toBe(false);
+    expect(facts({ guest: (id) => id === undefined }).mayAsk("t", undefined)).toBe(false);
+  });
+
+  it("sees an unattended bot and a routine's run that is not over", () => {
+    expect(facts().automated("b", "t")).toBe(false);
+    expect(facts({ unattended: (bot, id) => bot === "b" && id === "t" }).automated("b", "t")).toBe(true);
+    for (const [status, automated] of [["running", true], ["waiting", true], ["completed", false]] as const) {
+      expect(facts({ routineRun: () => ({ status }) }).automated("b", "t")).toBe(automated);
+    }
+  });
+
+  it("counts only real work handed to that conversation", () => {
+    const handed = (node: object) => facts({ handoffs: () => [{ threadId: "to", mode: "work", ...node }] }).handedWork("from", "to");
+    expect(handed({})).toBe(true);
+    for (const node of [{ threadId: "other" }, { mode: "consult" }, { statusOnly: true }]) expect(handed(node)).toBe(false);
   });
 });
 

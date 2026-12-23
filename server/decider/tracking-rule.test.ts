@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { asksForDeliverable, asksForWork, givesDeadline, namesSteps, TRACKING_INSTRUCTIONS, trackingRequest } from "./tracking-rule.ts";
+import { asksForDeliverable, asksForWork, givesDeadline, namesSteps, ownWords, TRACKING_INSTRUCTIONS, trackingRequest } from "./tracking-rule.ts";
 
 describe("reading a person's message for signs of work", () => {
   it.each([
@@ -17,6 +17,16 @@ describe("reading a person's message for signs of work", () => {
     "Preciso da planilha até as 17h",
     "Mach die Folien bis Freitag fertig",
     "Der Bericht muss spätestens am 12. Mai fertig sein",
+    "Get it done by today",
+    "This is due today",
+    "By Friday, get the launch ready",
+    "@Ana please send the prices no later than Monday",
+    "1. Update the page by noon",
+    "I need the slides by tomorrow",
+    "The report must be ready by Friday",
+    "Bitte die Folien bis zum 12. fertig machen",
+    "Schick mir die Liste bis 12. Mai",
+    "O relatório precisa estar pronto até sexta",
   ])("finds the deadline in: %s", (text) => expect(givesDeadline(text)).toBe(true));
 
   it.each([
@@ -30,6 +40,30 @@ describe("reading a person's message for signs of work", () => {
     "Cut the price by 10 and go step by step",
     "A book by May Smith",
     "> Please answer by Friday\nMake this shorter",
+    "Zähle von 1 bis 10.",
+    "Lies Seite 5 bis 12.",
+    "Erstelle Seite 5 bis 12. Danke",
+    "The shop closes by 5pm",
+    "My flight leaves before 9am",
+    "I finished it by Friday",
+    "We moved house before March 3",
+    "He was born before 1999-01-01",
+    "This happened within two days",
+    "See you before Friday!",
+    "no need to finish by Friday",
+    "Don't send it by Friday",
+    "Deadline: none",
+    "The deadline is unclear",
+    "The report was due on Friday",
+    "If the report is due on Friday, we are late",
+    "Der Laden hat bis 20 Uhr offen",
+    "A loja fica aberta até 22h",
+    "I need to leave by 5pm",
+    "I must be ready by noon",
+    "Nothing needs to be ready by Friday",
+    "If it has to be ready by Friday, tell me",
+    "Get me the flights that leave before 9am",
+    "Please note the shop closes by 5pm",
     "Explain this:\n```\nfinish by Friday\n```",
   ])("finds none in: %s", (text) => expect(givesDeadline(text)).toBe(false));
 
@@ -55,6 +89,17 @@ describe("reading a person's message for signs of work", () => {
     expect(asksForDeliverable("Erstelle eine Präsentation")).toBe(true);
     expect(asksForDeliverable("Who can write a report?")).toBe(false);
     expect(asksForDeliverable("Read the report")).toBe(false);
+  });
+
+  it("leaves out quotes and code, also when a block never closes", () => {
+    expect(ownWords("Mine\n  > quoted\n~~~\ncode\n~~~\nalso mine\n```\nnever closed").replace(/\s+/g, " ").trim()).toBe("Mine also mine");
+  });
+
+  it("reads thousands of empty lines once, not once for each of them", () => {
+    const text = `${"\n".repeat(3_999)}x`;
+    const started = process.cpuUsage().user;
+    for (let run = 0; run < 100; run += 1) namesSteps(text);
+    expect((process.cpuUsage().user - started) / 1_000).toBeLessThan(500);
   });
 
   it("stays quick on a long hostile text", () => {

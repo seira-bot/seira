@@ -327,7 +327,8 @@ Seira marks a conversation as tracked work by itself and writes **Tracking this
 as work.** in it. One strong signal is enough, and no model is asked:
 
 - a bot hands work to another bot;
-- you give a deadline ("by Friday");
+- you ask for something by a date ("Send it by Friday") or name the deadline
+  ("Deadline: Monday");
 - a goal (**Work until done** or `/goal`) starts.
 
 Two of these weaker signals in the last 7 days ask the decision model for a yes
@@ -340,22 +341,35 @@ or a no, with the `threadTracking` job:
 - you came back with a request on a second day.
 
 A question to be answered, small talk, a routine or webhook run, and a question
-that one bot asks another for advice never mark a conversation. Deadlines, steps
-and results in your words are recognised in English, Portuguese and German.
+that one bot asks another for advice never mark a conversation. Text that you
+paste or quote, code and attachments do not count as your words. Deadlines, steps
+and results in your words are recognised in English, Portuguese and German. A
+date alone ("The shop closes by 5pm") is no deadline, and Seira misses some
+deadlines rather than mark a wrong one.
 
 No screen has a button to undo the mark yet; `POST /api/threads/<id>/untrack`
 takes it away ("Don't track"). Seira then never marks that conversation again by
 itself. After 3 such choices in the conversations of one bot or room, weaker
 signals do nothing there.
 
-The job sends the conversation's title, up to 5 of your own messages from the
-last 7 days (600 characters each, without secrets and attachments) and the names
-of the signals to the provider whose key decides. It never sends the bot's words.
+The job sends three things to the provider whose key decides:
+
+- up to 5 requests from the last 7 days, 600 characters each, all from the person
+  who wrote last;
+- the conversation's title, or an empty one when it holds the markup of an
+  attachment, a paste or a quote, when it repeats a first message that is not only
+  that person's typed words, or when another person wrote in the conversation too;
+- the names of the signals.
+
+Pasted text, quotes, code, attachments and recognised secrets are taken out
+first. It never sends the bot's messages or another person's. A title that you or
+a model gave the conversation later is sent as it is, without recognised secrets.
 It asks once for each new combination of signals, and at most 30 times an hour in
 all. When it is off, late or fails, the conversation stays as it was.
 
-The job does not run on a team's server, in a conversation that a guest drives,
-or for a bot that may not use the helper model. Cloud's included account does not
+The job does not run on a server that a team shares (a team's Cloud or a hosted
+one), in a conversation that a guest drives, for a line that a guest wrote on your
+Cloud, or for a bot that may not use the helper model. Cloud's included account does not
 take this job: add your own decision-model key to use it. To turn it off, set
 `"jobs": { "threadTracking": false }` in `config.json`. Strong signals still
 count then.

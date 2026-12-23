@@ -638,7 +638,7 @@ import { hostFileRoots, hostFilesIntegration } from "./host-files-roots.ts";
 import { createToolTimingRoute, createUsageRoutes, type UsageRouteDeps } from "./routes/usage.ts"; import { usageChat } from "./usage-chats.ts"; import { createPrivateRecords } from "./host/private-records.ts"; import { createPublishedApps } from "./host/published-apps.ts"; import { savedNetlifyToken } from "./host/netlify-sites.ts"; import { createIncludedHosting } from "./host/included-hosting.ts"; import { createAppPublisher } from "./host/app-publisher.ts"; import { createPublishedAppsRoutes } from "./routes/published-apps.ts"; import { createRunReview } from "./run-review.ts"; import { createRunCauses, runCauseFacts, type RunCauses } from "./run-causes.ts"; import { createTraceService } from "./usage-trace/service.ts";
 import { createBotMessageRoutes } from "./routes/bot-messages.ts";
 import { clearInternalTurn, isInternalTurn, markInternalTurn } from "./internal-turns.ts"; import { createFirstReplyRescue } from "./first-reply-rescue.ts";
-import { createReactionRoutes } from "./routes/reactions.ts"; import { createThreadTrackingRoutes } from "./routes/thread-tracking.ts"; import { startTrackingRule } from "./host/tracking-rule.ts";
+import { createReactionRoutes } from "./routes/reactions.ts"; import { createThreadTrackingRoutes } from "./routes/thread-tracking.ts"; import { startTrackingRule, trackingChecks } from "./host/tracking-rule.ts";
 import { createReactions, withReactionNotes, type Reactor } from "./reactions.ts";
 import { createPersonReplies } from "./person-replies.ts";
 import { lendingPerson, lendingPersonKey, personKey, relayedPersonKey } from "./person-key.ts";
@@ -12225,7 +12225,7 @@ const taskRoutes = createTaskRoutes({
   revokeInternalCapabilitiesForThread,
   stagedSkillCleanupsForThread,
   rejectDeletedThreadSkillStages,
-}); ROUTES.push(taskRoutes); startTrackingRule({ store, decider, config: () => cfg, language: threadLanguage, mayAsk: (threadId) => !CLOUD_TEAM && !cloudGuestDriven(threadId), handedWork: (from, to) => coordinator.outstandingFor(from).some((node) => node.threadId === to && node.mode === "work" && !node.statusOnly), automated: (botId, threadId) => isUnattended(botId, threadId) || ["running", "waiting"].includes(routines?.runForThread(threadId)?.status ?? "") });
+}); ROUTES.push(taskRoutes); startTrackingRule({ store, decider, config: () => cfg, language: threadLanguage, ...trackingChecks({ shared: HOSTED_WORKSPACE || CLOUD_TEAM !== null, guestDriven: cloudGuestDriven, guest: (person) => CLOUD_PERSONAL && cloudHome?.solo() !== true && !cloudOwnerPerson(person), unattended: isUnattended, routineRun: (threadId) => routines?.runForThread(threadId), handoffs: (threadId) => coordinator.outstandingFor(threadId) }) });
 ROUTES.push(createThreadTrackingRoutes({ store, cloudThreadRefusal, groupThreadIsWorking, language: threadLanguage }), createThreadTrashRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)), cloudThreadRefusal, publicBot, wireTask: (task, botModel) => wireTask(task, botModel),
   groupState: (group, auth) => personRooms.groupForAuth(auth, publicGroupState(group)) }));
 const threadTrash = createThreadTrash({ store, log: (line) => console.log(`[trash] ${line}`) }); threadTrash.start(); clearHistory.start(moveFreeze); void clearBot.sweep();
