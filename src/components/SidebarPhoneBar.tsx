@@ -6,12 +6,15 @@ import { useStore } from "@/state/store";
 
 import { CloudRoomCard } from "./CloudRoomCard";
 import { CloudUsageCard } from "./CloudUsageMeter";
+import { openCommandPalette } from "./CommandPalette";
 import { useAutomationsNeedYou } from "./SidebarFooterNav";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
+import { SidebarProfileMenu } from "./SidebarProfileMenu";
 import { UpdateIndicator } from "./UpdateIndicator";
 
-/** The phone's bottom bar: a round button for the tools that are rows in the desktop sidebar, and a search pill. */
-export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
+/** The phone's bottom bar: a round button for the tools that are rows in the desktop sidebar, and a search pill. In Panel,
+ * You sits beside a Search button that opens the full command palette. */
+export function SidebarPhoneBar({ query, onQuery, panel = false }: { query: string; onQuery: (query: string) => void; panel?: boolean }) {
   const { state, dispatch } = useStore();
   const automationsNeedYou = useAutomationsNeedYou();
   const filesReady = useCloudFilesReady();
@@ -53,23 +56,51 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
       onSelect: () => dispatch({ type: "togglePlugins", open: true }),
     }]),
   ];
+  const toolsButton = (
+    <SidebarPopoverMenu
+      items={items}
+      ariaLabel={t("sidebar.tools")}
+      triggerClassName="shrink-0 rounded-full"
+      triggerTitle={t("sidebar.tools")}
+      renderTrigger={({ open }) => (
+        <span className={`relative flex size-11 items-center justify-center rounded-full border border-hairline text-ink ${open ? "bg-raised" : "bg-card"}`}>
+          <LayoutGrid size={19} aria-hidden="true" />
+          {automationsNeedYou && <span aria-hidden className="absolute right-1 top-1 size-2.5 rounded-full bg-danger ring-2 ring-app" />}
+        </span>
+      )}
+    />
+  );
+  if (panel) {
+    return (
+      <div data-sidebar-phone-bar="panel" className="px-3 pb-3 pt-1">
+        <CloudRoomCard />
+        <CloudUsageCard />
+        <div className="flex items-center gap-2 not-first:mt-2">
+          <div className="shrink-0">
+            <SidebarProfileMenu iconOnly circle viewFirst />
+          </div>
+          {toolsButton}
+          <button
+            type="button"
+            data-panel-phone-search=""
+            onClick={openCommandPalette}
+            aria-label={t("sidebar.searchAria")}
+            className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-hairline bg-card px-3.5 text-left text-[15px] text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            <Search size={17} aria-hidden="true" className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{t("sidebar.search")}</span>
+          </button>
+          <UpdateIndicator />
+        </div>
+      </div>
+    );
+  }
   return (
     <div data-sidebar-phone-bar className="px-3 pb-3 pt-1">
       <CloudRoomCard />
       <CloudUsageCard />
       <div className="flex items-center gap-2 not-first:mt-2">
-        <SidebarPopoverMenu
-          items={items}
-          ariaLabel={t("sidebar.tools")}
-          triggerClassName="shrink-0 rounded-full"
-          triggerTitle={t("sidebar.tools")}
-          renderTrigger={({ open }) => (
-            <span className={`relative flex size-11 items-center justify-center rounded-full border border-hairline text-ink ${open ? "bg-raised" : "bg-card"}`}>
-              <LayoutGrid size={19} aria-hidden="true" />
-              {automationsNeedYou && <span aria-hidden className="absolute right-1 top-1 size-2.5 rounded-full bg-danger ring-2 ring-app" />}
-            </span>
-          )}
-        />
+        {toolsButton}
         <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-hairline bg-card pl-3.5 pr-1.5 text-ink-secondary focus-within:border-focus">
           <Search size={17} aria-hidden="true" className="shrink-0" />
           <input

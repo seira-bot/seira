@@ -1,4 +1,4 @@
-import { Archive, Check, ChevronLeft, ChevronRight, CircleAlert, CircleX, Clock, Loader2, Lock, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, type LucideIcon } from "lucide-react";
+import { Archive, Check, ChevronLeft, ChevronRight, CircleAlert, CircleX, Clock, Loader2, Lock, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, Search, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
@@ -20,6 +20,7 @@ import { openThread } from "@/state/thread-navigation";
 import type { Bot, Group } from "@/state/store";
 import { threadRecency, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
 import { deleteThreadsInBulk, useBulkSelect } from "./BulkSelectBar";
+import { openCommandPalette } from "./CommandPalette";
 import { PanelDeleteDialog, PanelRenameDialog, PanelThreadMenu } from "./panel/PanelThreadMenu";
 import { PanelSelectBar, PanelThreadTools } from "./panel/PanelThreadTools";
 import { useLongPress } from "./tile-long-press";
@@ -313,6 +314,9 @@ export function ThreadListPane({ owner, onBack, onOpen }: { owner: Bot | Group; 
           <ChevronLeft size={20} aria-hidden="true" />
         </button>}
         <h2 className="min-w-0 truncate text-[0.875rem] font-semibold text-ink" title={owner.name}>{owner.name}</h2>
+        {onBack && <button type="button" data-panel-header-search="" aria-label={t("sidebar.searchAria")} title={t("sidebar.searchAria")} onClick={openCommandPalette} className={ICON_BUTTON}>
+          <Search size={14} aria-hidden="true" />
+        </button>}
         <button type="button" data-panel-new-thread="" disabled={busy} title={t(busy ? "task.newBusy" : "task.newShort")} aria-keyshortcuts={singleKeys ? "N" : undefined}
           onClick={newThread}
           className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40">

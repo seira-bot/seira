@@ -251,6 +251,15 @@ export function minCliVersionFor(engine: ManifestEngine, modelId: string, manife
   return manifest.engines[engine]?.models.find((model) => model.id === modelId)?.minCliVersion ?? null;
 }
 
+/** The model that stands in for a default that cannot run: the newest usable one of its own Claude family, so a person on
+ * Sonnet is not moved to a model that costs more, else the first usable one. */
+export function standInDefault(wanted: string, options: ModelCatalog["options"]): string | undefined {
+  const family = (id: string) => /^claude-([a-z]+)-/.exec(id)?.[1];
+  const usable = options.filter((option) => !option.orgBlocked && !option.needsCliUpdate && !option.custom);
+  const own = family(wanted);
+  return (own ? usable.find((option) => family(option.id) === own) : undefined)?.id ?? usable[0]?.id;
+}
+
 /** Marks models the installed CLI is too old for, so the picker offers the update instead of a turn that fails. An
  * unknown version marks nothing: the CLI's own "does not support this model" reply still reaches the update card. */
 export function withCliVersionGate(catalog: ModelCatalog, engine: ManifestEngine, version: VersionTriple | null, source: ModelManifestStore = modelManifest()): ModelCatalog {
@@ -262,8 +271,7 @@ export function withCliVersionGate(catalog: ModelCatalog, engine: ManifestEngine
     return needed && floor && !versionAtLeast(version, needed) ? { ...option, needsCliUpdate: floor } : option;
   });
   const usable = (id: string) => options.some((option) => option.id === id && !option.needsCliUpdate);
-  const fallback = options.find((option) => !option.needsCliUpdate && !option.custom)?.id;
-  return { ...catalog, default: usable(catalog.default) ? catalog.default : fallback ?? catalog.default, options };
+  return { ...catalog, default: usable(catalog.default) ? catalog.default : standInDefault(catalog.default, options) ?? catalog.default, options };
 }
 
 /** The manifest's list prices and the model each alias names (Antigravity's thinking-level ids). */
