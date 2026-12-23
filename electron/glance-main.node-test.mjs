@@ -201,6 +201,17 @@ test("a server's page reads Glance but turns it on or off only from the person's
   assert.deepEqual(clicked.invoked, [["glance:set", false]]);
 });
 
+test("a server's page reads the strip of pinned bots but turns it on or off only just after a click or key press", async () => {
+  const remote = preloadPage(ORIGIN);
+  await remote.bridge.deskStrip.state();
+  for (const on of [true, false]) await assert.rejects(remote.bridge.deskStrip.set(on), /Choose to turn the strip on or off/);
+  assert.deepEqual(remote.invoked, [["desk-strip:state"]]);
+  const clicked = preloadPage(ORIGIN, { activation: true });
+  await clicked.bridge.deskStrip.set(true);
+  await clicked.bridge.deskStrip.set("yes");
+  assert.deepEqual(clicked.invoked, [["desk-strip:set", true], ["desk-strip:set", false]], "only a real true turns it on");
+});
+
 test("this computer's own page turns Glance on or off directly, and only a real true turns it on", async () => {
   const local = preloadPage(LOCAL);
   await local.bridge.glance.set(false);
