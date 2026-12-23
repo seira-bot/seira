@@ -1634,7 +1634,7 @@ the chat, but it still downloads, and so does a file a bot links to, up to
 
 ## Clear chat history
 
-**Settings → Data → Space used by bots → Clear chat history…** removes the
+**Clear chat history…** in **Settings → Data → Space used by bots** removes the
 conversations of every bot; the same button under **Usage** in a bot's advanced
 settings removes that bot's. Choose all conversations, or only those not used
 in the last 7, 30 or 90 days. Seira shows how many conversations go and how
