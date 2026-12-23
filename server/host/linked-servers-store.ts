@@ -46,6 +46,12 @@ const linkSchema = z.object({
   exposed: z.array(botIdSchema).max(500),
   cap: z.enum(APPROVAL_CAPS),
   tokenHash: hex64.optional(),
+  /** On the inviter of a relayed link: the hash of the credential that is about to replace the one in `tokenHash`. */
+  nextHash: hex64.optional(),
+  /** On the inviter: when the credential in `tokenHash` replaced another one. */
+  renewedAt: z.number().optional(),
+  /** On the inviter: an admin asked for a new credential, which has not gone out yet. */
+  renew: z.boolean().optional(),
   /** On the inviter: the link was made through Seira Relay, so its joiner may open sessions there. */
   relayed: z.boolean().optional(),
   /** On the joiner: the relay route its invite named. Absent: the link goes over https. Kept as it was read, so a route

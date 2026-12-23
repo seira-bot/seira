@@ -48,11 +48,14 @@ const id = z.string().min(1).max(200);
 const botId = z.string().regex(/^[\w-]{1,128}$/u);
 /** What each side can read, said in a header on every exchange (older versions ignore a header they do not know). A side
  * sends the other only what its level reads. 1: the first version, whose hello takes a bot's id, name, title,
- * description, model and level and nothing else. 2: a bot's look, Chief mark and own thread too. */
+ * description, model and level and nothing else. 2: a bot's look, Chief mark and own thread too. 3: `refresh` in an
+ * answer, on a link through Seira Relay. */
 export const LEVEL_HEADER = "x-seira-bot-link";
 /** On a guest link's exchange: how many of the frames it carried, from the first, were taken. The rest are sent again. */
 export const TAKEN_HEADER = "x-seira-bot-link-taken";
-export const PROTOCOL_LEVEL = 2;
+export const PROTOCOL_LEVEL = 3;
+/** The first level that reads `refresh`: an answer with it does not parse for an older one. */
+export const REFRESH_LEVEL = 3;
 export const levelOf = (header: string | string[] | null | undefined): number => { const said = Number(Array.isArray(header) ? header[0] : header); return Number.isInteger(said) && said >= 1 ? Math.min(said, PROTOCOL_LEVEL) : 1; };
 const name = z.string().trim().min(1).max(120);
 export const placeSchema = z.object({ id, name }).strict();
@@ -111,4 +114,8 @@ export const syncRequest = z.object({
   frames: z.array(z.unknown()).max(500),
   wait: z.number().int().min(0).max(HOLD_MS),
 }).strict();
-export const syncAnswer = z.object({ session: z.string().min(1).max(80), frames: z.array(numbered).max(2_000) }).strict();
+export const syncAnswer = z.object({ session: z.string().min(1).max(80), frames: z.array(numbered).max(2_000),
+  /** What the joiner of a link through Seira Relay opens its next session with. */
+  refresh: z.unknown().optional() }).strict();
+/** `token`: the link's new credential. `h` and `r`: the inviter's relay host id and nodes now. */
+export interface SyncRefresh { token?: string; h?: string; r?: string[] }

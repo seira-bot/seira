@@ -19,8 +19,10 @@ import { http, json as jsonOf } from "../../companion/test/e2e/rig.ts";
 import type { AdminActionRow } from "../admin-activity.ts";
 import { linkAdmission, linkPsk, type LinkSecret } from "../bot-link/relay-keys.ts";
 import { createCoordinator, type Coordinator, type CoordinatorHost } from "../coordinator.ts";
-import { MAX_GUEST_SESSIONS, MAX_SESSIONS_PER_GUEST, startPhoneRelay, type PhoneRelay } from "../phone-relay.ts";
+import { MAX_GUEST_SESSIONS, MAX_SESSIONS_PER_GUEST, PHONE_RELAY_KEY_FILE, startPhoneRelay, type PhoneRelay } from "../phone-relay.ts";
 import { resolveRequestAuth } from "../request-auth.ts";
+import { createLinkedServerRoutes } from "../routes/linked-servers.ts";
+import type { RouteContext } from "../routes/table.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { makeTestTls, TEST_TLS_HOST } from "../testing/test-tls.ts";
@@ -53,27 +55,31 @@ const QUIET: CoordinatorHost = { validate: () => undefined, busy: () => false, r
   names: () => ({ requester: "a", assignee: "b" }), park: () => {}, levelOf: () => ({ level: "ask" }), chiefOf: () => false };
 const CLI = { kind: "cli" } as const;
 
-function links(label: string, relay: FakeRelay, more: Partial<LinkedServersDeps> = {}) {
+/** `run`: the bot of this server does the work it is handed with it. */
+function links(label: string, relay: FakeRelay, { run, ...more }: Partial<LinkedServersDeps> & { run?: CoordinatorHost["run"] } = {}) {
   const dataDir = more.dataDir ?? tempDir(label);
   const rows: Array<Omit<AdminActionRow, "at">> = [], failed: string[] = [];
   let coordinator: Coordinator | undefined;
   const bot = { id: `${label}-bot`, name: `Bot of ${label}` };
+  const theirs = (): Coordinator => (coordinator ??= createCoordinator({ dataDir, host: run ? made.host({ ...QUIET, run }) : QUIET, log: () => {} }));
   const made = createLinkedServers({
-    dataDir, coordinator: () => (coordinator ??= createCoordinator({ dataDir, host: QUIET, log: () => {} })),
+    dataDir, coordinator: theirs,
     bots: () => [bot], bot: (id) => (id === bot.id ? bot : undefined), level: () => "full",
-    openThread: () => undefined, hasThread: () => false, personName: () => undefined, sentRow: () => {}, resultRow: () => {}, kick: () => {},
+    openThread: () => (run ? "work" : undefined), hasThread: () => run !== undefined, personName: () => undefined, sentRow: () => {}, resultRow: () => {}, kick: () => {},
     serverName: () => label, selfId: () => `${label}-environment`, publicOrigin: () => null,
     audit: (row) => { rows.push(row); }, attemptAllowed: () => true, attemptFailed: (key) => { failed.push(key); },
     timing: { holdMs: 300, firstRetryMs: 30, seenMs: 1_500, pace: { gapMs: 20, freshMs: 20 } }, limits: { exchanges: 5_000, sessions: 500 }, allowLoopback: true, relay: { baseUrl: () => relay.url },
     ...more,
   });
-  const close = () => { made.close(); try { coordinator?.close(); } catch { /* closed */ } };
+  const ticker = run && setInterval(() => theirs().tick(), 15);
+  const close = () => { clearInterval(ticker); made.close(); try { coordinator?.close(); } catch { /* closed */ } };
   cleanup.push(close);
-  return { made, rows, failed, dataDir, bot, close, view: () => made.list()[0] as Exclude<LinkedServerView, { kind: "a2a" }> | undefined };
+  return { made, rows, failed, dataDir, bot, close, coordinator: theirs, view: () => made.list()[0] as Exclude<LinkedServerView, { kind: "a2a" }> | undefined };
 }
 
 /** A server whose relay connection carries its phones and its links. `reached` holds what got to its own router. */
-async function inviter(relay: FakeRelay, more: Partial<LinkedServersDeps> = {}, hostId = randomBytes(16)) {
+async function inviter(relay: FakeRelay, more: Parameters<typeof links>[2] = {}, hostId = randomBytes(16)) {
+  const account = { hostId, nodes: [NODE] };
   const side = links("head", relay, more);
   const sessions = new SessionRegistry({ file: join(side.dataDir, "sessions.json") });
   cleanup.push(() => sessions.close());
@@ -89,7 +95,7 @@ async function inviter(relay: FakeRelay, more: Partial<LinkedServersDeps> = {}, 
     serverName: () => "head", publicOrigin: () => null, version: "0.1.152", refusal: null, log: () => {},
     fetchGrant: async () => {
       const iat = Math.floor(Date.now() / 1000);
-      return { token: mintRelayToken({ v: 1, kid: "k1", hid: b64u(hostId), iid: "test-install", iat, exp: iat + 43_200 }, signingKey), hostId: b64u(hostId), nodes: [NODE], expiresAt: (iat + 43_200) * 1000, refreshAfter: (iat + 3_600) * 1000 };
+      return { token: mintRelayToken({ v: 1, kid: "k1", hid: b64u(account.hostId), iid: "test-install", iat, exp: iat + 43_200 }, signingKey), hostId: b64u(account.hostId), nodes: account.nodes, expiresAt: (iat + 43_200) * 1000, refreshAfter: (iat + 3_600) * 1000 };
     },
   }) as PhoneRelay;
   cleanup.push(() => phoneRelay.stop());
@@ -100,7 +106,9 @@ async function inviter(relay: FakeRelay, more: Partial<LinkedServersDeps> = {}, 
     return { text: answer.invite, ...decodeInvite(answer.invite)! } as { text: string; code: string; origin?: string; e2e: RelayDescriptor };
   };
   const admitted = (kind: LinkSecret, secret: string) => relay.admitted(b64u(hostId)).has(admissionHash(linkAdmission(kind, credentialHash(secret), hostId)));
-  return { ...side, sessions, hostId, reached, phoneRelay, invite, admitted };
+  /** The relay refuses the server's token, and the next one is for another account or names other nodes. */
+  const moveTo = (next: Partial<typeof account>) => { const at = relay.hosts.get(b64u(account.hostId))!; Object.assign(account, next); at.control.close(4401); };
+  return { ...side, sessions, hostId, reached, phoneRelay, invite, admitted, moveTo };
 }
 type Inviter = Awaited<ReturnType<typeof inviter>>;
 
@@ -242,7 +250,7 @@ describe("a guest of the relay host", () => {
 
   it("passes on only the headers that a link's requests need", async () => {
     let seen: IncomingMessage["headers"] = {};
-    const { guests } = createRelayGuests({ file: { v: 1, links: [], invites: [] }, now: Date.now, live: () => true, tooMany: "", accept: async () => {}, evicted: () => {}, exchange: async ({ req }) => { seen = req.headers; } });
+    const { guests } = createRelayGuests({ file: { v: 1, links: [], invites: [] }, now: Date.now, live: () => true, tooMany: "", accept: async () => {}, evicted: () => {}, moved: () => {}, exchange: async ({ req }) => { seen = req.headers; } });
     const kept = { authorization: "Bearer lsk_x", "content-type": "application/json", "content-length": "2", "transfer-encoding": "chunked", "x-seira-bot-link": "2" };
     const headers: Record<string, string> = { ...kept, host: "127.0.0.1", cookie: "seira_session=x", origin: "https://a.example", "x-forwarded-for": "127.0.0.1", "x-seira-cli-owner": "x", "accept-encoding": "gzip" };
     await guests.serve("link:0123456789abcdef", { method: "POST", url: "/api/linked-servers/sync", headers, resume: () => {} } as unknown as IncomingMessage, {} as ServerResponse);
@@ -563,7 +571,7 @@ describe("the joiner's requests through the relay", () => {
     const dataDir = tempDir("host"), hostId = randomBytes(16);
     const sessions = new SessionRegistry({ file: join(dataDir, "sessions.json") });
     let descriptor: () => unknown = () => null;
-    const guests: LinkGuests = { serve, evicted: () => {}, attach: (one) => { descriptor = () => one.descriptor(); },
+    const guests: LinkGuests = { serve, evicted: () => {}, moved: () => {}, attach: (one) => { descriptor = () => one.descriptor(); },
       named: (id, hid) => secrets.map(([kind, secret]) => ({ id: `${kind}:x`, psk: linkPsk(kind, credentialHash(secret), id), admHash: admissionHash(linkAdmission(kind, credentialHash(secret), hid)), once: false })) };
     const iat = Math.floor(Date.now() / 1000);
     const phoneRelay = startPhoneRelay({ env: { SEIRA_PHONE_RELAY: "1", SEIRA_PHONE_RELAY_URL: relay.url }, dataDir, sessions, handle: () => {}, links: guests, ...(streamDeadlines ? { streamDeadlines } : {}), serverName: () => "h", publicOrigin: () => null, version: "0.1.152", refusal: null, log: () => {},
@@ -739,3 +747,183 @@ it("finishes a removal when the other side never answers", async () => {
   expect(existsSync(join(dir, "linked-servers", id))).toBe(false);
   expect(side.rows.map((row) => row.action)).toEqual(["linked-server.remove"]);
 }, 5_000);
+
+describe("a new credential for a link through Seira Relay", () => {
+  const tokenOf = (branch: ReturnType<typeof links>) => branch.made.instances()[0]!.link.dial()!.token;
+  const recordOf = (side: { dataDir: string }) => readLinks(side.dataDir).links[0]!;
+  const renewals = (side: { rows: Array<Omit<AdminActionRow, "at">> }) => side.rows.filter((row) => row.action.startsWith("linked-server.renew")).map((row) => [row.action, row.actor?.kind, row.after?.used]);
+  const askAs = async (session: E2ESession<never>, token: string, level: string, fresh = false) => {
+    const answer = await http(session, "POST", "/api/linked-servers/sync", { token, body: JSON.stringify({ ack: 0, frames: [], wait: 0, fresh }), headers: { ...JSON_TYPE, "x-seira-bot-link": level } });
+    return { status: answer.status, refresh: answer.status === 200 ? (jsonOf(answer) as { refresh?: { token?: string; h?: string; r?: string[] } }).refresh : undefined };
+  };
+  async function joined(relay: FakeRelay, head: Inviter, more: Parameters<typeof links>[2] = {}) {
+    const branch = links("branch", relay, more);
+    await branch.made.join(head.invite().text, CLI);
+    await until(() => branch.view()?.state === "online" && head.view()?.state === "online", "both online");
+    return branch;
+  }
+
+  it("crosses in a live session on an admin's request while a hand-off runs, which goes on and runs once", async () => {
+    let release = () => {}, runs = 0;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const relay = await fakeRelay(), head = await inviter(relay, { run: async () => { runs += 1; await gate; return { ok: true, text: "the answer" }; } });
+    const branch = await joined(relay, head, { run: async () => ({ ok: true, text: "" }) }), old = tokenOf(branch), link = head.view()!;
+    head.made.update(link.id, { exposed: [head.bot.id] }, CLI);
+    const far = (await until(() => branch.view()!.bots[0], "the exposed bot")).id, address = { botId: branch.bot.id, threadId: "chat" }, work = branch.coordinator();
+    work.beginTurn({ id: "turn", address, brief: "Ask", level: "full", origin: { kind: "user", request: "Ask" } });
+    const { node } = work.enqueue(address, "turn", undefined, { botId: far, threadId: far }, "Do it", {});
+    await until(() => runs === 1, "the work at the other side");
+
+    const states = new Set<string>(), watch = setInterval(() => { states.add(branch.view()!.state); }, 2);
+    cleanup.push(() => clearInterval(watch));
+    expect(head.made.renew(link.id, CLI)).toMatchObject({ id: link.id });
+    await until(() => recordOf(head).renewedAt !== undefined, "the new credential in use");
+    const next = tokenOf(branch);
+    expect(next).not.toBe(old);
+    expect(recordOf(head)).toMatchObject({ tokenHash: hashSecret(next) });
+    expect(recordOf(head).nextHash).toBeUndefined();
+    expect(readFileSync(join(head.dataDir, "linked-servers", "links.json"), "utf8")).not.toMatch(/lsk_/u);
+    await until(() => head.admitted("link", next) && !head.admitted("link", old), "only the new value in the admission set", 15_000);
+    release();
+    await until(() => work.node(node.id)?.result === "the answer", "the result");
+    expect([runs, [...states]]).toEqual([1, ["online"]]);
+    expect(renewals(head)).toEqual([["linked-server.renew", "cli", undefined], ["linked-server.renewed", "worker", true]]);
+    expect(head.failed).toEqual([]);
+  }, 40_000);
+
+  it("comes every 90 days, for one link at a time", async () => {
+    let skew = 0;
+    const relay = await fakeRelay(), head = await inviter(relay, { now: () => Date.now() + skew }), a = await linked(relay, head, "a"), b = await linked(relay, head, "b");
+    // The link counts as in use only while its joiner comes back within 30 days.
+    for (let day = 0; day < 89; day += 20) { skew = day * 86_400_000; for (const one of [a, b]) expect((await askAs(one.session, one.token, "3")).refresh?.token).toBeUndefined(); }
+    skew = 90 * 86_400_000;
+    const first = (await askAs(a.session, a.token, "3")).refresh!.token!;
+    expect(first).toMatch(/^lsk_/u);
+    expect((await askAs(b.session, b.token, "3")).refresh?.token).toBeUndefined();
+    // Until it is used, each answer has it, and the old one still works.
+    expect((await askAs(a.session, a.token, "3")).refresh?.token).toBe(first);
+    const session = await until(() => openAs(relay, head, a.e2e, "link", first).catch(() => null), "a session with the new credential");
+    expect(await sync(session, first)).toBe(200);
+    expect(await sync(session, a.token)).toBe(401);
+    expect((await askAs(session, first, "3")).refresh?.token).toBeUndefined();
+    expect((await askAs(b.session, b.token, "3")).refresh?.token).toMatch(/^lsk_/u);
+  }, 40_000);
+
+  it("ends the old one after the window, also for a joiner that never took the new one", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay, { timing: { renewMs: 800 } }), away = await linked(relay, head, "away");
+    head.made.renew(away.id, CLI);
+    const { refresh } = await askAs(away.session, away.token, "3");
+    expect(head.admitted("link", away.token)).toBe(true);
+    await away.session.closed;
+    expect(away.session.removed).toBe(false);
+    await until(() => !head.admitted("link", away.token), "the old value out of the admission set");
+    await expect(openAs(relay, head, away.e2e, "link", away.token)).rejects.toMatchObject({ code: 4404 });
+    expect(renewals(head).at(-1)).toEqual(["linked-server.renewed", "worker", false]);
+    // One that had stored it comes back with it at any time.
+    expect(await sync(await openAs(relay, head, away.e2e, "link", refresh!.token!), refresh!.token!)).toBe(200);
+  }, 30_000);
+
+  it("ends the sessions that the old one opened once the window is over, though the new one is in use", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay, { timing: { renewMs: 1_500 } }), link = await linked(relay, head);
+    head.made.renew(link.id, CLI);
+    const token = (await askAs(link.session, link.token, "3")).refresh!.token!;
+    const session = await until(() => openAs(relay, head, link.e2e, "link", token).catch(() => null), "a session with the new credential");
+    expect(await sync(session, token)).toBe(200);
+    expect(link.session.state).toBe("open");
+    await expect(openAs(relay, head, link.e2e, "link", link.token)).rejects.toMatchObject({ code: expect.toBeOneOf([4001, 4404]) });
+    await link.session.closed;
+    expect([session.state, await sync(session, token)]).toEqual(["open", 200]);
+  }, 30_000);
+
+  it("waits for a joiner that can read it, and for room on the relay", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay), link = await linked(relay, head);
+    head.made.renew(link.id, CLI);
+    expect(await askAs(link.session, link.token, "2", true)).toEqual({ status: 200, refresh: undefined });
+    const host = { room: 0 }, attached: Parameters<LinkGuests["attach"]>[0] = { descriptor: () => link.e2e, room: () => host.room, added: () => {}, dropped: () => {}, outdated: () => {}, removed: () => {} };
+    head.made.relayGuests.attach(attached);
+    expect((await askAs(link.session, link.token, "3")).refresh?.token).toBeUndefined();
+    expect(recordOf(head)).toMatchObject({ renew: true, tokenHash: hashSecret(link.token) });
+    host.room = 1;
+    expect((await askAs(link.session, link.token, "3")).refresh?.token).toMatch(/^lsk_/u);
+  }, 30_000);
+
+  it("is made again after a restart that lost it, and works on after one that did not", async () => {
+    const relay = await fakeRelay(), before = await inviter(relay), link = await linked(relay, before);
+    before.made.renew(link.id, CLI);
+    const lost = (await askAs(link.session, link.token, "3")).refresh!.token!;
+    before.phoneRelay.stop();
+    before.close();
+    const dataDir = tempDir("again");
+    for (const kept of ["linked-servers", PHONE_RELAY_KEY_FILE]) cpSync(join(before.dataDir, kept), join(dataDir, kept), { recursive: true });
+    const head = await inviter(relay, { dataDir }, before.hostId);
+    await until(() => head.admitted("link", lost) && head.admitted("link", link.token), "both values");
+    const session = await openAs(relay, head, link.e2e, "link", link.token), again = (await askAs(session, link.token, "3")).refresh!.token!;
+    expect(again).not.toBe(lost);
+    await until(() => head.admitted("link", again), "the newer value");
+    expect(await sync(await openAs(relay, head, link.e2e, "link", again), again)).toBe(200);
+    expect(recordOf(head)).toMatchObject({ tokenHash: hashSecret(again) });
+  }, 30_000);
+
+  it("is only for a relayed link whose invite was made here", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay), branch = await joined(relay, head);
+    expect(head.made.renew("0123456789abcdef", CLI)).toBeNull();
+    expect(() => branch.made.renew(branch.view()!.id, CLI)).toThrow(/whose invite was made here/u);
+    expect(branch.rows.map((row) => row.action)).toEqual(["linked-server.join"]);
+    const route = async (side: typeof branch.made, scopes: string[]) => {
+      const answers: Array<{ status: number; body: unknown }> = [], path = `/api/linked-servers/${side.list()[0]!.id}/token`;
+      await createLinkedServerRoutes({ manager: side, knownBot: () => true, actor: () => CLI })({ req: { resume: () => {} }, res: { setHeader: () => {} }, path, method: "POST", auth: { kind: "session", scopes }, json: (_res: unknown, status: number, body: unknown) => { answers.push({ status, body }); } } as unknown as RouteContext);
+      return answers[0];
+    };
+    expect(await route(head.made, ["client"])).toMatchObject({ status: 403 });
+    expect(recordOf(head).renew).toBeUndefined();
+    expect(await route(branch.made, ["admin"])).toMatchObject({ status: 409 });
+    expect(await route(head.made, ["admin"])).toMatchObject({ status: 200, body: { server: { route: "relay" } } });
+  }, 30_000);
+
+  it("follows the inviter to another relay host that it named inside a session", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay), branch = await joined(relay, head), id = branch.view()!.id;
+    const { k } = relayDescriptor(recordOf(branch).relay)!, hostId = randomBytes(16);
+    head.moveTo({ hostId, nodes: [NODE, "relay2.seira.bot"] });
+    await until(() => relayDescriptor(recordOf(branch).relay)?.h === b64u(hostId), "the new route on record");
+    expect(recordOf(branch).relay).toEqual({ v: 1, k, h: b64u(hostId), r: [NODE, "relay2.seira.bot"] });
+    await until(() => (relay.hosts.get(b64u(hostId))?.sessions.size ?? 0) > 0, "a session at the new host");
+    await until(() => branch.view()?.state === "online" && head.view()?.state === "online", "both online");
+    branch.close();
+    const again = links("branch", relay, { dataDir: branch.dataDir });
+    again.made.start();
+    await until(() => again.view()?.state === "online", "online after a restart");
+    expect(again.view()?.id).toBe(id);
+  }, 40_000);
+
+  it("changes nothing when the other side sends a credential, a key or a route that breaks the rules", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay), branch = await joined(relay, head), kept = recordOf(branch).relay, token = tokenOf(branch);
+    const real = head.made.relayGuests.serve;
+    const said: unknown[] = [{ token: "slt_x" }, { h: "AAAA", r: [NODE] }, { h: b64u(randomBytes(16)), r: ["relay1.example.com"] }, { h: b64u(randomBytes(16)) }, "x", [], { k: b64u(generateKeyPair().publicKey) }];
+    let sent = 0;
+    head.made.relayGuests.serve = async (guest, req, res) => {
+      const end = res.end.bind(res);
+      if (sent < said.length) res.end = ((text: string) => {
+        const body = Buffer.from(JSON.stringify({ ...(JSON.parse(String(text)) as object), refresh: said[sent++] }));
+        return end(body);
+      }) as typeof res.end;
+      const head = res.writeHead.bind(res);
+      res.writeHead = ((status: number, headers: Record<string, string>) => { const { "content-length": _length, ...rest } = headers ?? {}; return head(status, rest); }) as typeof res.writeHead;
+      return real(guest, req, res);
+    };
+    await until(() => sent === said.length, "every answer");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect([recordOf(branch).relay, tokenOf(branch), branch.view()?.state]).toEqual([kept, token, "online"]);
+  }, 30_000);
+
+  it("is not read from an answer over https", async () => {
+    const dir = tempDir("https"), relay = await fakeRelay(), id = "0123456789abcdef";
+    writeLinks(dir, { v: 1, invites: [], links: [{ id, role: "joiner", place: { id: "far", name: "Far" }, exposed: [], cap: "ask", createdAt: 1 }] });
+    let asked = 0;
+    const refresh = { token: `lsk_${"N".repeat(43)}`, h: b64u(randomBytes(16)), r: [NODE] };
+    const side = links("branch", relay, { dataDir: dir, fetch: (async () => { asked += 1; return Response.json({ session: "s", frames: [], refresh }); }) as typeof fetch });
+    side.made.instances()[0]!.link.turnOn({ self: { id: "branch", name: "Branch" }, origin: "https://far.example", token: "lsk_y", peer: { id: "far", name: "Far" } });
+    side.made.start();
+    await until(() => asked > 2, "a few answers");
+    expect([tokenOf(side), recordOf(side).relay]).toEqual(["lsk_y", undefined]);
+  });
+});

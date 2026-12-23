@@ -9,7 +9,7 @@ import { pipeline } from "node:stream/promises";
 
 import { isWorkFrame, type SendPace } from "../bot-link/dial.ts";
 import type { BotLink } from "../bot-link/link.ts";
-import { LEVEL_HEADER, PROTOCOL_LEVEL, SEEN_MS, TAKEN_HEADER, fileWay, levelOf, syncRequest, type Numbered } from "../bot-link/protocol.ts";
+import { LEVEL_HEADER, PROTOCOL_LEVEL, SEEN_MS, TAKEN_HEADER, fileWay, levelOf, syncRequest, type Numbered, type SyncRefresh } from "../bot-link/protocol.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
 import { answerAsleep } from "../cloud-power.ts";
 import type { RouteContext } from "./table.ts";
@@ -41,6 +41,9 @@ export interface LinkExchangeOptions {
   fileName?(name: string): string;
   log?(line: string): void;
 }
+
+/** What an answer tells the peer to open its next session with, read when the answer goes out. `fresh`: the peer began a new session. */
+type Refresh = (fresh: boolean) => SyncRefresh | undefined;
 
 /** An error of reading the request body keeps its own status and text; it holds nothing about this server. */
 class BodyRefused { error: unknown; constructor(error: unknown) { this.error = error; } }
@@ -120,14 +123,14 @@ export function createLinkExchange({ link, paths, power: powerOf, seenMs, level,
     return json(res, 200, { ok: true });
   }
 
-  async function sync(ctx: RouteContext, peer: string, stillLinked: () => boolean): Promise<void> {
-    try { await syncOf(ctx, peer, stillLinked); } catch (error) {
+  async function sync(ctx: RouteContext, peer: string, stillLinked: () => boolean, refresh?: Refresh): Promise<void> {
+    try { await syncOf(ctx, peer, stillLinked, refresh); } catch (error) {
       if (error instanceof BodyRefused) throw error.error;
       unavailable(ctx, "an exchange could not be served", "the frames could not be taken now; try again later", error);
     }
   }
 
-  async function syncOf({ req, res, method, json, readBody }: RouteContext, peer: string, stillLinked: () => boolean): Promise<void> {
+  async function syncOf({ req, res, method, json, readBody }: RouteContext, peer: string, stillLinked: () => boolean, refresh?: Refresh): Promise<void> {
     if (method !== "POST") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
     if (pace && !pace.exchange()) { req.resume(); return json(res, 429, { error: TOO_MANY }); }
     const declared = Number(req.headers["content-length"] ?? Number.NaN);
@@ -181,7 +184,8 @@ export function createLinkExchange({ link, paths, power: powerOf, seenMs, level,
     if (res.writableEnded || res.destroyed) return;
     if (!stillLinked()) return json(res, 403, { error: "This link is off. Turn it on again in the app." });
     seen(peer);
-    return json(res, 200, { session, frames: answer(peer, waiting ?? link.outgoing(peer, ack)) });
+    const news = refresh?.(body.data.fresh === true);
+    return json(res, 200, { session, frames: answer(peer, waiting ?? link.outgoing(peer, ack)), ...(news ? { refresh: news } : {}) });
   }
 
   /** What of `waiting` the answer carries: all of it, or with `sends`, what may go now. */
@@ -196,8 +200,8 @@ export function createLinkExchange({ link, paths, power: powerOf, seenMs, level,
 
   return {
     /** Answers a request on one of `paths`, from a peer the caller has already identified. `stillLinked` says whether that peer's link is still the one in use. */
-    serve(ctx: RouteContext, peer: string, stillLinked: () => boolean): Promise<void> {
-      return ctx.path === paths.file ? file(ctx, peer) : sync(ctx, peer, stillLinked);
+    serve(ctx: RouteContext, peer: string, stillLinked: () => boolean, refresh?: Refresh): Promise<void> {
+      return ctx.path === paths.file ? file(ctx, peer) : sync(ctx, peer, stillLinked, refresh);
     },
     /** Ends the peer's held wait, so its next request starts at once. */
     release(peer: string): void { held.get(peer)?.(); },

@@ -29,6 +29,9 @@
 // - A cancel for work the link does not know leaves no trace. Refusals write at most one activity row a minute.
 // - An invite may go through Seira Relay when the admin turns that on for it. The link then runs inside end-to-end
 //   encrypted sessions that only its own credential opens, at most RELAY_LINKS_MAX of them here, with one such invite open at a time. No close code or failed handshake ends a link.
+// - The inviter of such a link replaces its credential inside a live session, every RENEW_EVERY_MS and when an admin asks
+//   (linked-servers-renew.ts), and says there what its relay host id and nodes are now. The joiner takes these from an
+//   answer inside a relay session only, and never another key.
 // - Over the relay, a hand-off that the other side has not taken within UNSENT_MS fails here and does not go out after
 //   that. The sender decides, because the other side cannot trust this side's clock.
 // - Another server is asked only at https or at this machine's loopback, never through a redirect. Its answers and
@@ -57,7 +60,7 @@ import type { EgressDeps } from "../a2a/egress.ts";
 import { serveA2a } from "../a2a/inbound.ts";
 import { FILE_IDLE_MS, createDialer, readCapped, type SendPace } from "../bot-link/dial.ts";
 import { SPOOL, createBotLink, type BotLink, type BotLinkDeps, type LinkEvent, type LinkPolicy } from "../bot-link/link.ts";
-import { GUEST_EXCHANGE_MAX, LINK_PREFIX, isLinkedId, parseLinked, peerKey, type Place } from "../bot-link/protocol.ts";
+import { GUEST_EXCHANGE_MAX, LEVEL_HEADER, LINK_PREFIX, REFRESH_LEVEL, isLinkedId, levelOf, parseLinked, peerKey, type Place, type SyncRefresh } from "../bot-link/protocol.ts";
 import type { CoordinatorHost, HandoffView } from "../coordinator.ts";
 import { ensurePrivateDir } from "../data-dir.ts";
 import { json, readBody } from "../harness/http.ts";
@@ -71,6 +74,7 @@ import { FULL_HERE, LinkedServerError, a2aKey, createLinkedA2a, type A2aInput, t
 import { LinkedServerDestinationError, publicFetch } from "./linked-servers-egress.ts";
 import { ACCEPT_PATH, GUEST_PATHS, RELAY_LINKS_MAX, createRelayGuests, type EvictReason, type RelayPeer } from "./linked-servers-relay.ts";
 import { RELAY_ORIGIN, createRelayRoute, relayDescriptor, type RelayDescriptor, type RelayRoute, type RelayRouteOptions } from "./linked-servers-relay-dial.ts";
+import { createLinkRenewal } from "./linked-servers-renew.ts";
 import { createSpoolRoom, type SpoolLimits } from "./linked-servers-spool.ts";
 import { farFileName, farFrame, readFar } from "./linked-servers-text.ts";
 import {
@@ -94,6 +98,7 @@ const TOO_MANY = "Too many tries. Wait a minute and try again.";
 const ONLY_LINK = "This sign-in works only for a link between two Seiras.";
 const NOT_VALID = "That invite is not valid any more. Ask for a new one.";
 const ONLY_A2A = "This sign-in works only for the calls of an A2A agent.";
+const NOT_RENEWED = "Only a link through Seira Relay whose invite was made here can get a new credential.";
 const PEER_ONLY = "Only an A2A agent has an address, a token or a name to change here.";
 const NO_ANSWER = "The other side could not be reached. Try again later.";
 const NO_ANSWER_RELAY = "The other side could not be reached through Seira Relay. Check that the invite is not used or expired, or try again later.";
@@ -122,7 +127,9 @@ const NO_AUTH: RequestAuth = { kind: "loopback", scopes: [] };
 
 const farPlace = z.object({ id: z.string().min(1).max(200), name: z.string().max(1_000) }).strict();
 const acceptBody = z.object({ code: z.string().max(100), place: farPlace }).strict();
-const acceptAnswer = z.object({ token: z.string().regex(/^lsk_[A-Za-z0-9_-]{43}$/u), place: farPlace });
+const linkToken = z.string().regex(/^lsk_[A-Za-z0-9_-]{43}$/u);
+const acceptAnswer = z.object({ token: linkToken, place: farPlace });
+const refreshed = z.object({ token: linkToken.optional(), h: z.unknown().optional(), r: z.unknown().optional() });
 
 const CAP_RANK: Record<ApprovalCap, number> = { ask: 0, edits: 1, auto: 2 };
 /** The approval mode work from a linked server runs at: the bot's own, but never above the link's cap. */
@@ -185,8 +192,8 @@ export interface LinkedServersDeps extends InstanceDeps {
   now?: () => number;
 
   log?(line: string): void;
-  /** Shorter waits for tests: how long an exchange is held, a joiner's first retry, when a peer counts as gone, and how long an answer may take to arrive. */
-  timing?: { holdMs?: number; firstRetryMs?: number; seenMs?: number; tellMs?: number; answerMs?: number; pace?: { gapMs: number; freshMs: number } };
+  /** Shorter waits for tests: how long an exchange is held, a joiner's first retry, when a peer counts as gone, how long an answer may take to arrive, and how long a replaced credential still works. */
+  timing?: { holdMs?: number; firstRetryMs?: number; seenMs?: number; tellMs?: number; answerMs?: number; renewMs?: number; pace?: { gapMs: number; freshMs: number } };
   /** Smaller limits for tests: a link's files waiting here, its work frames, hellos and characters to clean in a window, its frames
    * waiting here, its joiner's exchanges and new sessions in a window, and the bytes this side reads from it and sends it in
    * a window. */
@@ -205,6 +212,8 @@ type Instance = {
   exchange: ReturnType<typeof createLinkExchange> | null;
   /** The joiner's way to the other server when it is Seira Relay. */
   route?: RelayRoute | undefined;
+  /** On the inviter: the relay route its joiner was last told, as text. */
+  told?: string;
 };
 
 /** Why no invite was made. */
@@ -224,7 +233,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     const descriptor = relayDescriptor(saved);
     if (descriptor) return relayRoute(descriptor, "link", token, removed);
     log("linked servers: a saved link has a relay route that cannot be used; it stays offline");
-    return { fetch: () => Promise.reject(new Error("no usable relay route")), close: () => {} };
+    return { fetch: () => Promise.reject(new Error("no usable relay route")), move: () => {}, close: () => {} };
   };
   const timing = deps.timing ?? {};
   const file = readLinks(deps.dataDir, log);
@@ -239,7 +248,10 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   const evictions = createRefusalRecord(now);
   const pace = createPace(now, { exchanges: deps.limits?.exchanges, sessions: deps.limits?.sessions });
   const outboxMax = deps.limits?.outbox ?? ADMIT.outbox;
-  const relay = createRelayGuests({ file, now, live: (id) => live(instances.get(id)), tooMany: TOO_MANY, accept: (ctx, peer) => accept(ctx, peer), exchange: (ctx, peer) => exchange(ctx, peer), evicted: (peer, reason) => evicted(peer, reason) });
+  const relay = createRelayGuests({ file, now, live: (id) => live(instances.get(id)), tooMany: TOO_MANY, accept: (ctx, peer) => accept(ctx, peer), exchange: (ctx, peer) => exchange(ctx, peer), evicted: (peer, reason) => evicted(peer, reason),
+    moved: () => { for (const entry of instances.values()) if (recordOf(entry.id)?.relayed) entry.exchange?.release(entry.key); } });
+  const renewal = createLinkRenewal({ file, now, log, save: () => save(), room: relay.room, changed: relay.added, outdated: relay.outdated, windowMs: deps.timing?.renewMs,
+    done: (record, used) => deps.audit({ category: "linked-server", action: "linked-server.renewed", target: targetOf(record), actor: { kind: "worker" }, after: { used } }) });
   let upkeep: NodeJS.Timeout | undefined;
 
   const save = () => writeLinks(deps.dataDir, file);
@@ -377,7 +389,38 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     took: (work, taken) => sendPace.took(id, work, taken),
   });
 
-  function dialerFor(id: string, key: string, dataDir: string, link: BotLink, linkLog: (line: string) => void, send: typeof fetch) {
+  /** What an answer of the inviter says about the link's next session. Another server wrote it: a part that breaks the
+   * rules, or that cannot be saved, changes nothing. */
+  function takeRefresh(id: string, link: BotLink, route: RelayRoute, linkLog: (line: string) => void, said: unknown): void {
+    const read = refreshed.safeParse(said), record = recordOf(id), saved = relayDescriptor(record?.relay);
+    if (!read.success || !record || !saved) return linkLog("linked servers: another Seira sent a new credential or route that cannot be used");
+    const { token, h, r } = read.data;
+    try {
+      if (token !== undefined && token !== link.dial()?.token) link.renew(token);
+      if (h === undefined && r === undefined) return;
+      const next = relayDescriptor({ v: 1, k: saved.k, h, r });
+      if (!next) return linkLog("linked servers: another Seira sent a relay route that cannot be used");
+      if (JSON.stringify(next) === JSON.stringify(saved)) return;
+      const before = record.relay;
+      record.relay = next;
+      try { save(); } catch (error) { record.relay = before; throw error; }
+      route.move(next);
+    } catch (error) { linkLog(`linked servers: a new credential or route of a link could not be kept (${error instanceof Error ? error.message : String(error)})`); }
+  }
+
+  /** What the inviter's answer tells the joiner about its next session: a new credential while one waits to be used, and
+   * the relay route when a session begins or the route changed. Only for a request that brought the credential in use. */
+  function refreshFor(entry: Instance, hash: string, fresh: boolean): SyncRefresh | undefined {
+    const record = recordOf(entry.id);
+    if (!record?.relayed || !live(entry) || record.tokenHash !== hash) return undefined;
+    const token = renewal.next(record), at = relay.descriptor(), told = at ? JSON.stringify([at.h, at.r]) : undefined;
+    const tell = at && told && (fresh || told !== entry.told);
+    if (tell) entry.told = told;
+    return token || tell ? { ...(token ? { token } : {}), ...(tell ? { h: at.h!, r: at.r! } : {}) } : undefined;
+  }
+
+  function dialerFor(id: string, key: string, dataDir: string, link: BotLink, linkLog: (line: string) => void, route?: RelayRoute) {
+    const send = route?.fetch ?? dial;
     const watched = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       let response: Response;
       try { response = await send(input, init); }
@@ -393,6 +436,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       takes: (frames) => intakeOf(id, frames, link.backlog(key, 0) >= outboxMax),
       budget: { left: () => sent.left(id), spend: (frames) => sent.spend(id, frames) },
       reads: { left: () => bytesIn.left(id), spend: (bytes) => { bytesIn.spend(id, bytes); }, waitFor: (bytes) => bytesIn.waitFor(id, bytes) }, sends: sendsOf(id),
+      ...(route ? { refreshed: (said: unknown) => takeRefresh(id, link, route, linkLog, said) } : {}),
       room: createSpoolRoom(join(dataDir, SPOOL), deps.limits?.spool), answerMax: GUEST_EXCHANGE_MAX, answerMs: timing.answerMs ?? ANSWER_MS, pace: timing.pace ?? JOINER_PACE, fileIdleMs: FILE_IDLE_MS,
       ...(timing.holdMs ? { holdMs: timing.holdMs } : {}), ...(timing.firstRetryMs ? { firstRetryMs: timing.firstRetryMs } : {}) });
   }
@@ -427,7 +471,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     const takes = (frames: readonly unknown[], ack: number) => intakeOf(id, frames, link.backlog(key, ack) >= outboxMax);
     const entry: Instance = {
       id, key, link, cap, route,
-      dialer: record.role === "joiner" ? dialerFor(id, key, dataDir, endsOnBye, linkLog, route?.fetch ?? dial) : null,
+      dialer: record.role === "joiner" ? dialerFor(id, key, dataDir, endsOnBye, linkLog, route) : null,
       exchange: record.role === "inviter"
         ? createLinkExchange({ link: endsOnBye, paths: GUEST_PATHS, power: deps.power ?? (() => null), room: createSpoolRoom(join(dataDir, SPOOL), deps.limits?.spool), takes,
           pace: { exchange: () => pace.exchange(id), session: () => pace.session(id) },
@@ -532,11 +576,10 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     }
   }
 
-  /** The instance whose credential this is. Every stored hash is compared, in constant time each. */
-  function byToken(token: string): Instance | undefined {
-    const hash = hashSecret(token);
+  /** The instance whose credential has this hash. Every stored hash is compared, in constant time each. */
+  function byHash(hash: string): Instance | undefined {
     let found: string | undefined;
-    for (const record of file.links) if (record.tokenHash && sameHash(record.tokenHash, hash)) found = record.id;
+    for (const record of file.links) for (const own of [record.tokenHash, record.nextHash]) if (own && sameHash(own, hash)) found = record.id;
     return found ? instances.get(found) : undefined;
   }
 
@@ -544,9 +587,9 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     const { req, res } = ctx;
     res.setHeader("cache-control", "no-store");
     const token = bearerToken(req.headers.authorization);
-    const found = token?.startsWith(GUEST_TOKEN_PREFIX) ? byToken(token) : undefined;
+    const hash = token?.startsWith(GUEST_TOKEN_PREFIX) ? hashSecret(token) : undefined, found = hash ? byHash(hash) : undefined;
     const entry = !via || found?.id === via.id ? found : undefined;
-    if (!entry?.exchange) {
+    if (!hash || !entry?.exchange) {
       req.resume();
       if (!mayTry(req, via)) return json(res, 429, { error: TOO_MANY });
       tryFailed(req, via);
@@ -554,7 +597,10 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     }
     const stillLinked = () => instances.get(entry.id) === entry && entry.link.has(entry.key);
     if (!stillLinked()) { req.resume(); return json(res, 401, { error: LINK_OFF }); }
-    return entry.exchange.serve({ ...ctx, auth: NO_AUTH, json, readBody }, entry.key, stillLinked);
+    const record = recordOf(entry.id);
+    if (record) renewal.used(record, hash);
+    const refresh = via && levelOf(req.headers[LEVEL_HEADER]) >= REFRESH_LEVEL ? (fresh: boolean) => refreshFor(entry, hash, fresh) : undefined;
+    return entry.exchange.serve({ ...ctx, auth: NO_AUTH, json, readBody }, entry.key, stillLinked, refresh);
   }
 
   /** Security invariant: no part of the other server's answer but a parsed token and place leaves this function. */
@@ -608,6 +654,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   });
 
   for (const record of file.links) open(record);
+  renewal.resume();
 
   return {
     list(): LinkedServerView[] { return [...file.links.map(view), ...a2a.list()]; },
@@ -677,6 +724,19 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     /** A new token for an A2A agent that calls this server. Null: no such agent. The old token stops at once. */
     rotateA2a: (id: string, actor: AdminActor): { server: A2aPeerView; token: string; urls: CardUrl[] } | null => a2a.rotate(id, actor),
 
+    /** An admin wants a new credential for a relayed link whose invite was made here: it crosses in the next exchange of
+     * a live session. Null: no such link. Throws a LinkedServerError whose message the person can read. */
+    renew(id: string, actor: AdminActor): LinkedServerView | null {
+      const record = recordOf(id);
+      if (!record) return null;
+      const entry = instances.get(id);
+      if (!record.relayed || !live(entry)) throw new LinkedServerError(NOT_RENEWED, 409);
+      renewal.ask(record);
+      deps.audit({ category: "linked-server", action: "linked-server.renew", target: targetOf(record), actor });
+      entry.exchange?.release(entry.key);
+      return view(record);
+    },
+
     async remove(id: string, actor: AdminActor): Promise<boolean> {
       if (a2a.has(id)) return a2a.remove(id, actor);
       const record = recordOf(id);
@@ -704,6 +764,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       heldBack.forget(id);
       evictions.forget(id);
       pace.forget(id);
+      renewal.forget(id);
       rmSync(instanceDir(deps.dataDir, id), { recursive: true, force: true });
       deps.audit({ category: "linked-server", action: "linked-server.remove", target, actor });
       return true;
@@ -772,6 +833,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     close(): void {
       if (upkeep) clearInterval(upkeep);
       upkeep = undefined;
+      renewal.close();
       a2a.close();
       for (const entry of instances.values()) shut(entry);
       instances.clear();

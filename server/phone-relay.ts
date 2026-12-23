@@ -313,8 +313,11 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
       relay?.stop();
       relay = null;
     }
+    const before = JSON.stringify(descriptor());
     e2e.setRelay(grant && hostId ? { hostId, nodes: grant.nodes } : null);
     if (!grant || !hostId) return;
+    // The relay keeps the sessions of a host that went away, so a link with an open one still hears of the new host in it.
+    if (JSON.stringify(descriptor()) !== before) options.links?.moved();
     if (relay) return relay.setToken(grant.token, grant.nodes);
     relay = new RelayClient({
       nodes: grant.nodes,
@@ -405,6 +408,7 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
   e2e.onAdmissionChange(() => relay?.refreshAdmission());
   /** Guests an admin removed that may not have been told yet. No other close may reach them first. */
   const leaving = new Set<string>();
+  const namedGuests = () => (e2e.relay && options.links?.named(keyId(key.publicKey), e2e.relay.hostId)) || [];
   options.links?.attach({
     descriptor,
     room: () => e2e.guestRoom(),
@@ -417,9 +421,13 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
         relay?.refreshAdmission();
       }, ADMISSION_SETTLE_MS).unref();
     },
+    outdated: (id) => {
+      const own = new Set(namedGuests().filter((guest) => guest.id === id).map((guest) => guest.admHash));
+      e2e.closeGuests((one, admHash) => one === id && own.size > 0 && !own.has(admHash));
+      setTimeout(() => relay?.refreshAdmission(), ADMISSION_SETTLE_MS).unref();
+    },
     dropped: () => void setTimeout(() => {
-      const identity = e2e.relay;
-      const named = new Set(identity ? options.links?.named(keyId(key.publicKey), identity.hostId).map((guest) => guest.id) : []);
+      const named = new Set(namedGuests().map((guest) => guest.id));
       e2e.closeGuests((id) => !named.has(id) && !leaving.has(id));
       relay?.refreshAdmission();
     }, ADMISSION_SETTLE_MS).unref(),

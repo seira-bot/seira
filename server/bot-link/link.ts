@@ -864,6 +864,8 @@ export function createBotLink(deps: BotLinkDeps) {
     cloudPeer,
     /** For the transport: where to ask, and as whom. */
     dial: () => (state?.role === "dialer" && state.origin && state.token ? { origin: state.origin, token: state.token } : null),
+    /** For the transport: the other side replaced the sign-in there. Throws, with the old one kept, when it cannot be saved. */
+    renew(token: string): void { const was = state; if (state?.role !== "dialer") return; state = { ...state, token }; try { save(); } catch (error) { state = was; throw error; } },
     /** On the Cloud: the computer whose link this session is. */
     peerOfSession: (sessionId: string) => (state?.role === "acceptor" ? Object.entries(state.peers).find(([, known]) => known.sessionId === sessionId)?.[0] ?? null : null),
     status: () => (state ? { on: true as const, role: state.role, online: [...live.values()].some((one) => one.online), self: state.self,

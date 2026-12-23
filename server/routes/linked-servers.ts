@@ -1,7 +1,7 @@
 // The admin's routes for links to servers of other owners (server/host/linked-servers.ts): the list, a new invite, the
-// use of another server's invite, a new link to an A2A agent and a new token for it, what a link exposes and at which
-// approval cap, and its removal. The linked servers' and A2A agents' own requests reach the manager before sign-in and
-// never come here.
+// use of another server's invite, a new link to an A2A agent, a new token for it or for a relayed link, what a link
+// exposes and at which approval cap, and its removal. The linked servers' and A2A agents' own requests reach the manager
+// before sign-in and never come here.
 //
 // Security invariant: each route here answers an admin only.
 import type { IncomingMessage } from "node:http";
@@ -47,7 +47,7 @@ const updateBody = z.object({
 
 export interface LinkedServerRouteDeps {
   /** Without `addA2a` and `rotateA2a`, the routes for A2A agents are not here. */
-  manager: Pick<LinkedServers, "list" | "invite" | "join" | "update" | "remove"> & Partial<Pick<LinkedServers, "addA2a" | "rotateA2a">>;
+  manager: Pick<LinkedServers, "list" | "invite" | "join" | "update" | "remove"> & Partial<Pick<LinkedServers, "addA2a" | "rotateA2a" | "renew">>;
   /** Whether a bot of this server has this id. */
   knownBot(id: string): boolean;
   /** Who did it, for the activity record. */
@@ -94,7 +94,9 @@ export function createLinkedServerRoutes(deps: LinkedServerRouteDeps): RouteHand
       if (tokenOf !== undefined && rotateA2a) {
         req.resume();
         const made = rotateA2a(tokenOf, actor);
-        return made ? json(res, 200, made) : json(res, 404, { error: NOT_HERE });
+        if (made) return json(res, 200, made);
+        const server = manager.renew?.(tokenOf, actor);
+        return server ? json(res, 200, { server }) : json(res, 404, { error: NOT_HERE });
       }
 
       if (!id) return PASS;

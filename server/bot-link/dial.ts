@@ -101,6 +101,8 @@ export interface DialerOptions {
   reads?: { left(): number; spend(bytes: number): void; waitFor(bytes: number): number };
   /** A guest link's pace for what this side sends. */
   sends?: SendPace;
+  /** What an answer says this link's next session is opened with. Absent: not read. */
+  refreshed?(refresh: unknown): void;
   /** The least time from one answer that came at once to the next exchange, and between two new sessions. Absent: none. */
   pace?: { gapMs: number; freshMs: number };
   /** How long a file's bytes may stop before the file is given up. Absent: only the time limit of the whole file. */
@@ -108,7 +110,7 @@ export interface DialerOptions {
 }
 
 export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, holdMs = HOLD_MS, firstRetryMs = FIRST_RETRY_MS, level = PROTOCOL_LEVEL, paths = { sync: SYNC_PATH, file: FILE_PATH }, farText = true,
-  takes, budget, room, answerMax, answerMs, reads, sends, pace, fileIdleMs }: DialerOptions) {
+  takes, budget, room, answerMax, answerMs, reads, sends, refreshed, pace, fileIdleMs }: DialerOptions) {
   let running = false, stopped = true, asleep = false, needsPairing = false;
   let lastStart = 0, lastEnd = 0, lastFresh = Number.NEGATIVE_INFINITY, roomAt = 0, paceWait = 0;
   let session = "", ack = 0, fresh = true, retryMs = firstRetryMs, slowMs = firstRetryMs, narrow = Number.POSITIVE_INFINITY;
@@ -263,6 +265,7 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
     const answer = syncAnswer.safeParse(body);
     if (!answer.success) throw new Error("the Cloud's answer did not parse");
     const taken = sent(peer, sending, response);
+    if (answer.data.refresh !== undefined) refreshed?.(answer.data.refresh);
     if (answer.data.session !== session) {
       const restarted = session !== "";
       session = answer.data.session; ack = 0;

@@ -8,6 +8,7 @@
 //   FAILED_TRIES in TRIES_MS lock that link or invite out of the relay for LOCK_MS.
 // - The relay admits only the invites and links named here now, and those whose session is still open: a used, expired,
 //   ended, removed or locked one is not, and no key here opens a new session for it.
+// - While a link's credential is being replaced (linked-servers-renew.ts), both the old and the new one open its sessions.
 // - A removed link hears so inside its session. Nothing outside a session ends a link.
 // Open risk: a handshake that no key here opens is not counted, since nothing in it says which link it was for.
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -44,6 +45,8 @@ export interface LinkRelayHost {
   added(): void;
   /** One may be named no more: its sessions end once the answers in them have gone out, and the relay forgets it. */
   dropped(): void;
+  /** This guest's sessions that a value it no longer has opened end now, and the relay forgets that value. */
+  outdated(guest: string): void;
   /** An admin removed this link: as `dropped`, and its joiner is told inside its sessions that the link is over. */
   removed(guest: string): void;
 }
@@ -57,6 +60,8 @@ export interface LinkGuests {
   named: E2EGuests;
   serve(guest: string, req: IncomingMessage, res: ServerResponse): Promise<void>;
   attach(host: LinkRelayHost): void;
+  /** `descriptor()` answers something new: another relay host id or other nodes. */
+  moved(): void;
   /** One of this guest's open sessions was ended to make room. */
   evicted(guest: string, reason: EvictReason): void;
 }
@@ -102,10 +107,11 @@ export interface RelayGuestsDeps {
   accept(ctx: Request, peer: RelayPeer): Promise<void>;
   exchange(ctx: Request, peer: RelayPeer): Promise<void>;
   evicted(peer: RelayPeer, reason: EvictReason): void;
+  moved(): void;
   tooMany: string;
 }
 
-export function createRelayGuests({ file, now, live, accept, exchange, evicted, tooMany }: RelayGuestsDeps) {
+export function createRelayGuests({ file, now, live, accept, exchange, evicted, moved, tooMany }: RelayGuestsDeps) {
   let host: LinkRelayHost | null = null;
   const tries = new Map<string, { count: number; since: number; lockedUntil: number }>();
   const locked = (peer: RelayPeer) => (tries.get(guestId(peer))?.lockedUntil ?? 0) > now();
@@ -118,7 +124,7 @@ export function createRelayGuests({ file, now, live, accept, exchange, evicted, 
 
   const guests: LinkGuests = {
     named: (keyId, hostId) => [
-      ...relayed().map((one) => ({ peer: { kind: "link", id: one.id } as const, hash: one.tokenHash! })),
+      ...relayed().flatMap((one) => [one.tokenHash!, ...(one.nextHash ? [one.nextHash] : [])].map((hash) => ({ peer: { kind: "link", id: one.id } as const, hash }))),
       ...openInvites().map((one) => ({ peer: { kind: "invite", id: one.hash } as const, hash: one.hash })),
     ].filter(({ peer }) => !locked(peer)).map(({ peer, hash }) => guest(peer, hash, keyId, hostId)),
     async serve(id, req, res) {
@@ -131,6 +137,7 @@ export function createRelayGuests({ file, now, live, accept, exchange, evicted, 
       return peer.kind === "invite" ? accept(ctx, peer) : exchange(ctx, peer);
     },
     attach(next) { host = next; },
+    moved,
     evicted(id, reason) { const peer = peerOf(id); if (peer) evicted(peer, reason); },
   };
 
@@ -157,5 +164,6 @@ export function createRelayGuests({ file, now, live, accept, exchange, evicted, 
     removed(peer: RelayPeer): void { tries.delete(guestId(peer)); host?.removed(guestId(peer)); },
     added(): void { host?.added(); },
     dropped(): void { host?.dropped(); },
+    outdated(id: string): void { host?.outdated(guestId({ kind: "link", id })); },
   };
 }

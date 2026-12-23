@@ -8,6 +8,9 @@
 // - Every request goes out inside a session that proved it holds the private half of the key the invite pinned. A close
 //   code or a failed handshake is an error of the request, never an answer: a relay can write any close code. Only what
 //   the inviter says inside a session (`removed`) means that the link is over.
+// - The credential in a request is always the one its session was opened with. After the link got a new credential or a
+//   new relay route, requests stay on the open session until one opened with the new values is there, and what still
+//   runs on the older session then ends there. A refusal of a replaced credential says nothing about the link.
 import type { LookupAddress } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import type { LookupFunction } from "node:net";
@@ -31,6 +34,8 @@ const CONNECT_MS = 10_000;
 /** The relay's close codes that ask for a wait, and the least wait after each. */
 const RATE_LIMITED = 4429, BUSY = 4503;
 const RATE_LIMITED_MS = 30_000, BUSY_MS = 5_000, WAIT_MAX_MS = 60_000;
+/** The wait between two tries to replace a session that still works, and before a replaced one with nothing on it ends. */
+const REPLACE_RETRY_MS = 2_000, RETIRE_MS = 1_000;
 
 export type RelayDescriptor = Required<Pick<E2EDescriptor, "v" | "k" | "h" | "r">>;
 
@@ -70,19 +75,31 @@ function retryAfter(code: number, reason: string): number {
   return asked > 0 ? Math.min(asked, WAIT_MAX_MS) : BUSY_MS;
 }
 
-export interface RelayRoute { fetch: typeof fetch; close(): void }
+export interface RelayRoute {
+  fetch: typeof fetch;
+  /** The other side is at this route now, with the same key: the next session goes there. */
+  move(to: RelayDescriptor): void;
+  close(): void;
+}
 
-export function createRelayRoute({ descriptor, kind, secret, removed, baseUrl, ca, bodyIdleMs = FILE_IDLE_MS, ...destination }: RelayRouteOptions): RelayRoute {
-  let current: E2ESession<never> | null = null, opening: Promise<E2ESession<never>> | null = null;
-  let closed = false, notBefore = 0;
+/** One open session, what it was opened with, and how many of its requests still run. */
+interface Held { session: E2ESession<never>; token: string; host: string; active: number; retired: boolean }
 
-  async function dialNode(node: string, waits: (ms: number) => void): Promise<E2ESession<never>> {
-    const token = secret();
-    if (!token) throw new Error("not linked");
+export function createRelayRoute({ descriptor: first, kind, secret, removed, baseUrl, ca, bodyIdleMs = FILE_IDLE_MS, ...destination }: RelayRouteOptions): RelayRoute {
+  let descriptor = first, current: Held | null = null, opening: Promise<Held> | null = null;
+  let closed = false, notBefore = 0, replaceAt = 0;
+  const all = new Set<Held>();
+
+  const endIdle = (one: Held) => { if (one.retired && one.active === 0) one.session.shutdown(); };
+  function retire(one: Held): void {
+    setTimeout(() => { one.retired = true; endIdle(one); }, RETIRE_MS).unref();
+  }
+
+  async function dialNode(node: string, at: RelayDescriptor, token: string, waits: (ms: number) => void): Promise<E2ESession<never>> {
     const url = new URL(`${baseUrl ? baseUrl(node) : `wss://${node}`}/v1/phone`);
     if (url.protocol !== "wss:" && !(destination.allowLoopback ?? loopbackAllowed())) throw new Error("the relay is reached over TLS only");
     const addresses = await resolveDialable(url.hostname, destination);
-    const remoteStatic = Buffer.from(descriptor.k, "base64url"), hostId = Buffer.from(descriptor.h, "base64url"), hash = credentialHash(token);
+    const remoteStatic = Buffer.from(at.k, "base64url"), hostId = Buffer.from(at.h, "base64url"), hash = credentialHash(token);
     return dial({
       url: url.href, transportByte: TRANSPORT_RELAY, remoteStatic, psk: linkPsk(kind, hash, keyId(remoteStatic)), app: "seira-link/1",
       relay: { hostId, adm: linkAdmission(kind, hash, hostId) },
@@ -94,28 +111,38 @@ export function createRelayRoute({ descriptor, kind, secret, removed, baseUrl, c
     });
   }
 
-  async function open(): Promise<E2ESession<never>> {
+  async function open(): Promise<Held> {
     if (Date.now() < notBefore) throw new Error("the relay asked this server to wait");
+    const token = secret(), at = descriptor;
+    if (!token) throw new Error("not linked");
     let failure: unknown = new Error("the link is closed"), wait = 0;
-    for (const node of descriptor.r) {
+    for (const node of at.r) {
       if (closed) break;
       let settled = false;
       try {
-        const session = await dialNode(node, (ms) => { if (settled) notBefore = Math.max(notBefore, Date.now() + ms); else wait = Math.max(wait, ms); });
+        const session = await dialNode(node, at, token, (ms) => { if (settled) notBefore = Math.max(notBefore, Date.now() + ms); else wait = Math.max(wait, ms); });
         settled = true;
         if (closed) { session.shutdown(); break; }
-        current = session;
-        void session.closed.then(() => { if (current === session) current = null; if (session.removed && !closed) removed?.(); });
-        return session;
+        const held: Held = { session, token, host: at.h, active: 0, retired: false }, older = current;
+        current = held;
+        all.add(held);
+        if (older) retire(older);
+        void session.closed.then(() => { all.delete(held); if (current === held) current = null; if (session.removed && !closed) removed?.(); });
+        return held;
       } catch (error) { failure = error; }
     }
     notBefore = Date.now() + wait;
     throw failure;
   }
 
-  const session = (): Promise<E2ESession<never>> => {
-    if (current?.state === "open") return Promise.resolve(current);
-    return opening ??= open().finally(() => { opening = null; });
+  /** The link has another credential now. One that is over has none, which replaces nothing. */
+  const replaced = (one: Held) => { const token = secret(); return token !== undefined && token !== one.token; };
+  const start = (): Promise<Held> => opening ??= open().finally(() => { opening = null; });
+  const session = (): Promise<Held> => {
+    if (current?.session.state !== "open") return start();
+    const stale = replaced(current) || current.host !== descriptor.h;
+    if (stale && !opening && Date.now() >= Math.max(replaceAt, notBefore)) start().catch(() => { replaceAt = Date.now() + REPLACE_RETRY_MS; });
+    return Promise.resolve(current);
   };
 
   async function send(input: Parameters<typeof fetch>[0], init: RequestInit = {}): Promise<Response> {
@@ -126,8 +153,15 @@ export function createRelayRoute({ descriptor, kind, secret, removed, baseUrl, c
     const via = await untilAborted(session(), signal);
     signal?.throwIfAborted();
     const headers = Object.fromEntries(new Headers(init.headers));
+    if (headers.authorization !== undefined) headers.authorization = `Bearer ${via.token}`;
     return new Promise<Response>((resolve, reject) => {
-      const request = httpRequest({ method: init.method ?? "GET", path: `${url.pathname}${url.search}`, host: url.hostname, createConnection: () => via.openStream(),
+      const openStream = () => {
+        const stream = via.session.openStream();
+        via.active += 1;
+        stream.once("close", () => { via.active -= 1; endIdle(via); });
+        return stream;
+      };
+      const request = httpRequest({ method: init.method ?? "GET", path: `${url.pathname}${url.search}`, host: url.hostname, createConnection: openStream,
         headers: { ...headers, ...(body ? { "content-length": String(body instanceof Blob ? body.size : body.length) } : {}) } });
       const abort = () => { reject(signal!.reason); request.destroy(); };
       const settle = () => signal?.removeEventListener("abort", abort);
@@ -136,6 +170,7 @@ export function createRelayRoute({ descriptor, kind, secret, removed, baseUrl, c
       // Node ends a request that got 101 with only this event.
       request.on("close", () => { settle(); reject(new Error("the other side gave no answer")); });
       request.on("response", (answer: IncomingMessage) => {
+        if ((answer.statusCode === 401 || answer.statusCode === 403) && replaced(via)) { reject(new Error("the credential of this session was replaced")); request.destroy(); return via.session.shutdown(); }
         try { resolve(responseOf(answer, init.redirect, bodyIdleMs)); } catch (error) { reject(error); request.destroy(); }
       });
       if (body instanceof Blob) Readable.fromWeb(body.stream() as import("node:stream/web").ReadableStream).on("error", (error) => request.destroy(error)).pipe(request);
@@ -145,7 +180,8 @@ export function createRelayRoute({ descriptor, kind, secret, removed, baseUrl, c
 
   return {
     fetch: send as typeof fetch,
-    close(): void { closed = true; current?.shutdown(); current = null; },
+    move(to): void { descriptor = to; },
+    close(): void { closed = true; for (const one of all) one.session.shutdown(); current = null; },
   };
 }
 

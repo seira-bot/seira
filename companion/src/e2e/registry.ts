@@ -274,8 +274,8 @@ export class E2ERegistry {
   }
 
   /** Ends the relay sessions of every guest that `gone` names. */
-  closeGuests(gone: (id: string) => boolean): void {
-    for (const live of this.#live) if (live.context.peer.kind === "guest" && gone(live.context.peer.id)) live.session.shutdown();
+  closeGuests(gone: (id: string, admHash: string) => boolean): void {
+    for (const { context: { peer }, session } of this.#live) if (peer.kind === "guest" && gone(peer.id, peer.admHash)) session.shutdown();
   }
 
   /** Removal: the guest hears inside its sessions that it was removed, and stays admitted for `ms`, so the relay does not
