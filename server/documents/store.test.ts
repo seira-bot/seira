@@ -91,6 +91,11 @@ describe("a document", () => {
     expect(store.write(doc.id, { author: BOT, base: 3, ops: [{ op: "insert", after: Object.create(null), block: { type: "paragraph", text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "block_not_found" }] });
   });
 
+  it("writes a pipe inside a table cell so it can't split the cell", () => {
+    expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "table", rows: [["a|b", "c\\"], ["1", "2"]] }] }))
+      .toBe("# T\n\n| a&#124;b | c\\ |\n| --- | --- |\n| 1 | 2 |\n");
+  });
+
   it("fences code so backticks inside can't close it", () => {
     expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "code", text: "a\n```\nb", language: "md" }] })).toBe("# T\n\n````md\na\n```\nb\n````\n");
   });
