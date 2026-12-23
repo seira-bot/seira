@@ -33,10 +33,12 @@ const bot = (messages: Message[]) => ({
 }) as unknown as Bot;
 
 let done = () => {};
+let arrive: (message: Message) => void = () => {};
 let width = 390;
 
 function Host({ start }: { start: AppState }) {
   const [state, dispatch] = useReducer(reducer, start);
+  arrive = (message) => flushSync(() => dispatch({ type: "messageAdded", threadId: "atlas-main", message }));
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   return createElement(BotEditorStore, { value, children: createElement(App) });
 }
@@ -119,6 +121,24 @@ describe("the Needs-you card in Panel on a phone", () => {
     await waitFor('[data-needs-you="approval"]');
     expect(document.querySelector("[data-needs-you-dock]")?.childElementCount).toBe(0);
     expect(document.querySelector('[role="log"] [data-ask-card=pending]')?.textContent).toContain(LONG);
+  });
+
+  it.each([
+    ["an approval", { ...approval[1]!, id: "a9", at: 9_000, parentId: "q1" }],
+    ["a newer question", { ...card, id: "q9", at: 9_000, parentId: "q1", card: { ...card.card, requestId: "req-9" } }],
+    ["the person's own message", { id: "u9", role: "user", kind: "text", at: 9_000, text: "Later", parentId: "q1" }],
+  ] as const)("keeps a half-written answer and the caret when %s takes the box", async (_what, message) => {
+    const linked = [{ ...asked, parentId: null }, { ...card, parentId: "u1" }] as unknown as Message[];
+    mount("panel", linked);
+    const field = await waitFor("[data-needs-you-dock] [data-ask-card=pending] textarea") as HTMLTextAreaElement;
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Only half");
+    flushSync(() => field.dispatchEvent(new Event("input", { bubbles: true })));
+    arrive(message as unknown as Message);
+    const kept = document.querySelector<HTMLTextAreaElement>('[role="log"] [data-ask-card=pending] textarea');
+    expect(kept).toBe(field);
+    expect(kept!.value).toBe("Only half");
+    expect(document.activeElement).toBe(field);
   });
 
   it("opens the rest of a long command with Show all", async () => {

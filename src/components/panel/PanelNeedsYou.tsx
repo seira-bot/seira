@@ -1,5 +1,5 @@
 import { CircleAlert, CircleX } from "lucide-react";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { cn } from "@/lib/cn";
@@ -33,6 +33,23 @@ export function replyInstead(): void {
 }
 
 /**
+ * One card that moves between its row and the box above the message box. It keeps its element, so a half-written answer
+ * and the caret stay when another card takes the box. `left` marks its row while it is away.
+ */
+function MovingCard({ slot, left, children }: { slot: HTMLElement | null; left: ReactNode; children: ReactNode }) {
+  const [host] = useState(() => Object.assign(document.createElement("div"), { className: "contents" }));
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    const held = focused instanceof HTMLElement && host.contains(focused) ? focused : null;
+    (slot ?? row.current)?.append(host);
+    held?.focus({ preventScroll: true });
+  }, [host, slot]);
+  useLayoutEffect(() => () => host.remove(), [host]);
+  return <>{slot && <div data-needs-you-docked="">{left}</div>}<div ref={row} className="empty:hidden" />{createPortal(children, host)}</>;
+}
+
+/**
  * Panel's Needs-you card: a question, an approval or a failure that waits on the person, with an amber edge (red for a
  * failure), pane 2's words and its buttons. On a phone it sits above the message box, outside the scroll, and the transcript keeps
  * a line in its place. Outside Panel, or once it is answered, the row draws as it always has.
@@ -51,7 +68,7 @@ export function PanelNeedsYou({ kind, active, botId, cardId, children }: {
   const dock = useContext(NeedsYouDock);
   const docks = phone && (kind === "approval" || (cardId !== undefined && cardId === dock.cardId));
   const dispatch = useStoreDispatch();
-  if (!(panel || docks) || !active) return <>{children}</>;
+  if (!(panel || phone) || !active) return <>{children}</>;
   const failed = kind === "failed";
   const Icon = failed ? CircleX : CircleAlert;
   const label = `${t("panel.section.needsYou")} · ${t(KIND_LABEL[kind])}`;
@@ -85,8 +102,7 @@ export function PanelNeedsYou({ kind, active, botId, cardId, children }: {
       )}
     </div>
   );
-  if (!docks) return card;
-  const docked = <DockedCard value={true}>{card}</DockedCard>;
-  if (kind === "approval") return docked;
-  return <><div data-needs-you-docked="">{head}</div>{dock.slot && createPortal(docked, dock.slot)}</>;
+  if (!phone) return card;
+  if (kind === "approval") return <DockedCard value={true}>{card}</DockedCard>;
+  return <MovingCard slot={docks ? dock.slot : null} left={head}><DockedCard value={docks}>{card}</DockedCard></MovingCard>;
 }
