@@ -2026,7 +2026,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         },
         sendTurn: (turn) => authRecovery.send(turn, sendTurn),
         steer,
-        interruptTurn: async (threadId) => active.get(threadId)?.stop(),
+        interruptTurn: async (threadId) => active.get(threadId)?.stop(), endSession: async (threadId) => { active.get(threadId)?.stop(); const s = sessions.get(threadId); if (!s) return !active.has(threadId); closeSession(threadId, "ended"); if (!(await stopEngineTree(s.child))) return false; await s.closed; await s.finishClose?.(); return true; },
         respondToRequest: async (threadId, requestId, decision) => {
           const elicited = await sessions.get(threadId)?.elicit.answer(requestId, decision.behavior);
           if (elicited === "failed") return "unavailable";

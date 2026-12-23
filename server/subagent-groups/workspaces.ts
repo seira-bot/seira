@@ -76,6 +76,8 @@ export interface GroupWorkspaces {
   /** The frozen files with the outputs of `writers`, in a folder that is this reader's alone. Name only tasks the scheduler
    * reports as completed: an output can be stored for a run that was stopped a moment later. */
   openReader(groupId: string, taskId: string, writers: readonly string[]): Promise<OpenWorkspace & { revision: string; changed: string[] }>;
+  /** An empty folder for a task that sees no files. The group need not be frozen. */
+  openEmpty(groupId: string, taskId: string): Promise<OpenWorkspace>;
   /** Removes one task's folder. Its stored output stays. */
   discard(groupId: string, taskId: string): Promise<void>;
   /** Removes everything kept for a group. */
@@ -552,6 +554,12 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
         removeTree(cwd);
         throw error;
       }
+    }),
+
+    openEmpty: (groupId, taskId) => inTurn(groupId, async () => {
+      const cwd = emptyWorkspace(groupId, taskId);
+      makeReadOnly(cwd);
+      return { cwd, folders: { limited: true, grants: [{ path: cwd, write: false }] } };
     }),
 
     discard: (groupId, taskId) => inTurn(groupId, async () => removeTree(workspaceOf(groupId, taskId))),

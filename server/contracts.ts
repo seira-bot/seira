@@ -353,6 +353,9 @@ export interface ProviderAdapter {
    * A driver that cannot read an attached image refuses the whole steer. */
   steer?(threadId: ThreadId, text: string, images?: readonly TurnImageInput[]): Promise<SteerOutcome>;
   hasSession(threadId: ThreadId): boolean;
+  /** Stops the thread's turn, if one runs, and ends the engine process kept for its next one. False when a process of it may
+   * still run: call it again. A driver whose guestTurns is "confined" has it, unless no process outlives a turn there. */
+  endSession?(threadId: ThreadId): Promise<boolean>;
   /** The local process running this thread's engine, while there is one: a long tool call's own processes are under it. */
   enginePid?(threadId: ThreadId): number | undefined;
   stopAll(): Promise<void>;

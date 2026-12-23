@@ -30,6 +30,8 @@ export interface TaskRun {
   start: number;
   /** The tasks it waited for, all completed, in the proposal's order. */
   prerequisites: TaskReport[];
+  /** Those of them that write files. */
+  writers: string[];
   signal: AbortSignal;
 }
 
@@ -175,8 +177,9 @@ export function createGroupScheduler({ store, runner, now = Date.now, log = (lin
     const { plan, starts } = taskOf(group, taskId)!;
     const abort = new AbortController();
     runs.set(runKey(groupId, taskId), { groupId, taskId, abort });
-    const prerequisites = group.tasks.filter((task) => plan.after.includes(task.plan.id)).map(report);
-    void (async () => runner.run({ groupId, chat: group.chat, task: plan, start: starts, prerequisites, signal: abort.signal }))()
+    const waitedFor = group.tasks.filter((task) => plan.after.includes(task.plan.id));
+    const writers = waitedFor.filter((task) => task.plan.access === "write").map((task) => task.plan.id);
+    void (async () => runner.run({ groupId, chat: group.chat, task: plan, start: starts, prerequisites: waitedFor.map(report), writers, signal: abort.signal }))()
       .catch((error: unknown): TaskRunResult => ({ ok: false, outcome: "provider_error", text: String(error) }))
       .then((result) => finish(groupId, taskId, result));
   }

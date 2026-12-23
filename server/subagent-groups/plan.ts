@@ -160,3 +160,18 @@ export function planGroup(raw: unknown, engines: readonly SubagentEngine[], auth
   }
   return problems.length ? { ok: false, problems } : { ok: true, tasks: planned };
 }
+
+export type StartProblem = { reason: ChoiceProblem | "level_not_allowed"; detail?: string };
+
+/** Whether a task approved earlier may still start, on exactly the model it was approved with. Security invariant: ask it
+ * at every start, with what the provider and the person's grants say then. Nothing stands in for a refused model. */
+export function startProblem(task: PlannedTask, engines: readonly SubagentEngine[], authority: GroupAuthority): StartProblem | null {
+  const { selection, access, approvalMode: level } = task;
+  if (!levelWithin(level, authority.approvalMode) || (access !== "write" && level !== "ask")) return { reason: "level_not_allowed" };
+  const engine = engines.find(({ instanceId }) => instanceId === selection.instanceId);
+  if (!engine) return { reason: "unknown_provider" };
+  const problem = choiceProblem({ engine, model: selection.model }, selection, access, level, authority);
+  if (problem) return problem;
+  const { default: standard, options } = engine.models;
+  return selection.model === standard || options.some(({ id }) => id === selection.model) ? null : { reason: "model_not_offered" };
+}

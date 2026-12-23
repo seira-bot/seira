@@ -146,6 +146,7 @@ describe("order and capacity", () => {
       { id: "api", title: "Task api", status: "completed", outcome: "done", text: "api says" },
       { id: "form", title: "Task form", status: "completed", outcome: "done", text: "form says" },
     ]);
+    expect(server.live.get("review")!.writers).toEqual(["api", "form"]);
   });
 
   it("holds each group and the whole server to their limits", async () => {
