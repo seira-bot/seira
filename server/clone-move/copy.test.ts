@@ -78,6 +78,7 @@ it("sends the whole file through lost parts and a new server that starts again",
   const removed = state.removed;
   await vi.waitFor(() => { expect(state.removed).toBe(removed + 1); }, 10_000);
   expect([fresh.move.target.state(operation), old.move.held(), fresh.move.held()]).toEqual(["committed", true, false]);
+  expect(old.move.source.current()).toMatchObject({ state: "frozen", committed: true });
 });
 
 it("stops at what a person must see to, and goes on when it is asked again", async () => {

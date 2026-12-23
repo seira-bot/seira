@@ -53,7 +53,7 @@ it("confirms and undoes only for an admin who signed in with a passkey a moment 
 
 it("tells the screen whether this sign-in may stop the server, and passes on that files may stay behind", async () => {
   const confirm = vi.fn(async () => ({ operation }) as never);
-  const { send } = routes({ view: async () => null, confirm });
+  const { send, audit } = routes({ view: async () => null, confirm });
   const told = async (auth: RequestAuth) => (await send("", auth) as { body: unknown }).body;
   expect(await told(signedIn())).toEqual({ clone: null, passkey: "ready" });
   expect(await told(signedIn({ passkeyId: "new" }))).toEqual({ clone: null, passkey: "new" });
@@ -61,6 +61,7 @@ it("tells the screen whether this sign-in may stop the server, and passes on tha
   await send("confirm", signedIn());
   await send("confirm", signedIn(), { operation, leaveOut: true });
   expect(confirm.mock.calls).toEqual([[operation, false], [operation, true]]);
+  expect(audit.mock.calls.map(([, , row]) => row.changed)).toEqual([undefined, ["leaveOut"]]);
 });
 
 it("says plainly that a new passkey must wait", async () => {

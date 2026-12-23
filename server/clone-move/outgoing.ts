@@ -77,6 +77,13 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
     try { removeExport(operation); } catch (error) { log(`clone move: could not remove the export (${reasonFor(error)})`); }
   };
 
+  /** The new server works: nothing more goes out, also not after a restart. */
+  const finished = (operation: string) => {
+    drop(operation);
+    progress = null;
+    move.source.note(operation, { committed: true });
+  };
+
   async function run(operation: string, address: string, leaveOut: boolean, signal: AbortSignal): Promise<void> {
     let last = now(), wait = FIRST_WAIT_MS, best = 0, losses = 0, installing = false;
     const further = () => { last = now(); wait = FIRST_WAIT_MS; };
@@ -100,14 +107,14 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
       if (!(await took(asked))) continue;
       const status = statusShape.safeParse(asked.got === "answer" ? asked.body : null).data;
       if (!status) throw new Stop("The new server gave an answer that this server can't use. Update both servers, then try again.");
-      if (status.state === "committed") return drop(operation);
+      if (status.state === "committed") return finished(operation);
       if (status.state !== "staged") throw new Stop(TEXT.gone);
       const copy = status.copy ?? { step: "none" };
       const total: number | null = made?.offer.bytes ?? null;
 
       if (copy.step === "done") {
         progress = { step: "start", sent: total ?? 0, total };
-        if (await took(await call(address, "commit", { operation, confirmation: move.source.confirmation(operation) }, { signal }))) return drop(operation);
+        if (await took(await call(address, "commit", { operation, confirmation: move.source.confirmation(operation) }, { signal }))) return finished(operation);
         continue;
       }
       if (copy.step === "checking" || copy.step === "restarting") {

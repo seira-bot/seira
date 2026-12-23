@@ -124,7 +124,7 @@ export function createCloneRoutes({ source, passkeyAddedAt, adminSession, audit,
       };
       const { passkey } = check();
       if (step === "") return { clone: await source.view(), passkey };
-      const did = (operation: string) => audit(auth, req, { category: "config", action: `clone.${step}`, target: { kind: "server", id: operation } });
+      const did = (operation: string, changed?: string[]) => audit(auth, req, { category: "config", action: `clone.${step}`, target: { kind: "server", id: operation }, ...(changed ? { changed } : {}) });
       if (step === "reserve") {
         const { address, code } = await bodyOf(req, reserveBody);
         check();
@@ -136,7 +136,7 @@ export function createCloneRoutes({ source, passkeyAddedAt, adminSession, audit,
         const { operation, leaveOut } = await bodyOf(req, confirmBody);
         check();
         const clone = await source.confirm(operation, leaveOut);
-        did(operation);
+        did(operation, leaveOut ? ["leaveOut"] : undefined);
         return { clone };
       }
       const { operation } = await bodyOf(req, operationBody);

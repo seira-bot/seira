@@ -2685,7 +2685,8 @@ runs twice. You can undo it.
   desktop app and a phone can't start a clone.
 - On both servers, an [update helper](#updating) that knows about clones, if the server uses one. Seira names the command
   when it is too old.
-- Free disk space on both servers for an encrypted copy of the data.
+- Free disk space: on the old server as much as a full backup needs, up to about twice the data. On the
+  new one three times the size of the encrypted copy, plus 512 MB. It refuses with less, once both servers stand still.
 
 **Steps**
 
@@ -2693,7 +2694,9 @@ runs twice. You can undo it.
 2. On the old server, open **Clone to another server**, then enter the address and the code. Nothing stops yet. The new
    server waits for up to 12 hours, and you can cancel.
 3. Select **Stop and copy** and use your passkey. Both servers now stand still while the copy is made, sent and put in
-   place. The page shows each step. You can close it, and the copy goes on, also after a restart of either server.
+   place. The page shows each step. You can close it, and the copy goes on, also after a restart of either server. While
+   the old server makes the copy, its pages may not open: try again in a few minutes. Where nothing starts the new server
+   again by itself, the page asks you to restart it by hand.
 4. When the page says that the new server works, sign in there. The old server keeps its data and stands still.
 
 **What comes along.** Bots, conversations, files, memory and settings. AI accounts, saved credentials, connected apps,
@@ -2704,8 +2707,9 @@ paused, and the old server's page says how many were on. Pending work isn't resu
 
 - *The new server doesn't answer.* The old one keeps trying for an hour without progress, then stops and says why. Check
   the new server, then select **Go on**. The copy continues where it can.
-- *Files can't be read.* The page names them. Fix them and select **Go on**, or select **Leave them out**: the new server
-  doesn't get them, and they stay on the old one.
+- *Files can't be read.* The page names the first 20 and says how many more there are. Fix them and select **Go on**, or
+  select **Leave them out**: the new server gets none of the files that can't be read, and they stay on the old one. A
+  protected sign-in file is never left out this way, and has to be moved first.
 - *You want the old server back.* Select **Undo** and use your passkey. The new server has to say that it stopped before
   the old one works again. If it doesn't answer, the old one stays still: otherwise both could work. Start the new server,
   then select **Finish the undo**. What happened on the new server is not copied back.

@@ -97,7 +97,7 @@ describe("before a clone", () => {
     await press("Next");
     expect(sent().at(-1)).toEqual(["reserve", { address: NEW, code: "ABCD-EFGH-JKLM" }]);
     expect(document.querySelector("[role=dialog]")).toBeNull();
-    for (const said of [`${NEW} is ready`, "Nothing has stopped yet", "About 3.0 GB", "AI accounts, connected apps", "arrive paused", "go back to their first values"]) expect(text()).toContain(said);
+    for (const said of [`${NEW} is ready`, "Nothing has stopped yet", "About 3.0 GB", "AI accounts, saved credentials, connected apps", "arrive paused", "go back to their first values"]) expect(text()).toContain(said);
   });
 });
 
@@ -156,11 +156,18 @@ describe("while it copies", () => {
     await wait(2_000);
     expect(text()).toContain("puts the data in place");
     expect(text()).toContain("Check that it runs");
-    clone = { ...frozen, target: "committed", needs: [{ kind: "routines-on", count: 3 }, { kind: "webhooks-on", count: 1 }] };
+    clone = { ...frozen, target: "committed", committed: true, needs: [{ kind: "routines-on", count: 3 }, { kind: "webhooks-on", count: 1 }] };
     await wait(2_000);
     expect(text()).toContain(`${NEW} works now`);
     expect(text()).toContain("Routines to turn on again there: 3");
     expect(text()).toContain("Webhooks to turn on again there: 1");
+    // It worked for weeks, and is silent for a moment: an undo still leaves that work behind.
+    clone = { ...frozen, target: "unreachable", committed: true };
+    await wait(10_000);
+    expect(text()).toContain(`${NEW} works now`);
+    expect(text()).toContain("Check that it runs");
+    await press("Undo…");
+    expect(text()).toContain("What happened on the new server since then is not copied back");
   });
 
   it("keeps what it knew when this server doesn't answer", async () => {
@@ -173,6 +180,27 @@ describe("while it copies", () => {
     reading = () => ({ clone, passkey });
     await wait(2_000);
     expect(text()).not.toContain("This is how it was last.");
+  });
+
+  it("says of an undo that it waits for the new server, and may leave work behind", async () => {
+    clone = { ...frozen, target: "unreachable", copy: { step: "start", sent: 1, total: 1 } };
+    await open();
+    await press("Undo…");
+    expect(text()).toContain("once the new one says that it stopped");
+    expect(text()).toContain("If the new one worked already");
+  });
+
+  it("drops the word of a lost answer once the clone went on", async () => {
+    clone = base;
+    await open();
+    await press("Stop and copy…");
+    steps.confirm = () => { throw new TypeError("Failed to fetch"); };
+    await answer("Stop and copy");
+    expect(text()).toContain("No answer came");
+    clone = { ...frozen, copy: { step: "export", sent: 0, total: null } };
+    await wait(10_000);
+    expect(text()).toContain("Making the copy");
+    expect(text()).not.toContain("No answer came");
   });
 
   it("goes on after a stop, and leaves files out only when the person says so", async () => {
@@ -190,7 +218,7 @@ describe("while it copies", () => {
 
 describe("the undo", () => {
   it("says what is lost, and shows why the new server hasn't stopped until it has", async () => {
-    clone = { ...frozen, target: "committed" };
+    clone = { ...frozen, target: "committed", committed: true };
     await open();
     await press("Undo…");
     expect(text()).toContain("is not copied back");
@@ -209,12 +237,12 @@ describe("the undo", () => {
   });
 
   it("shows the outcome when only the answer was lost", async () => {
-    clone = { ...frozen, target: "committed" };
+    clone = { ...frozen, target: "committed", committed: true };
     await open();
     await press("Undo…");
     steps.undo = () => { clone = { ...frozen, state: "resumed", target: null }; throw new TypeError("Failed to fetch"); };
     await answer("Undo the clone");
     expect(text()).toContain("This server works again.");
-    expect(text()).toContain("Look at how the clone is now");
+    expect(text()).not.toContain("No answer came");
   });
 });

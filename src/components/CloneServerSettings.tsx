@@ -37,10 +37,11 @@ function stageOf(clone: CloneSourceView | null): Stage {
   if (!clone || clone.state === "cancelled" || clone.state === "resumed") return "none";
   if (clone.state === "reserved") return "reserved";
   if (clone.state === "resuming" || clone.undoing) return "undoing";
-  return clone.target === "committed" ? "done" : clone.problem ? "stopped" : "copying";
+  return clone.committed ? "done" : clone.problem ? "stopped" : "copying";
 }
 const statusIn = (seen: Seen | null): CloneStatus | null => (seen !== null && typeof seen === "object" ? seen : null);
-const messageOf = (cause: unknown) => (cause instanceof ApiError && typeof cause.body?.error === "string" ? cause.message : t("cloneServer.noAnswer"));
+/** The server's own words, or null when no answer came. */
+const messageOf = (cause: unknown) => (cause instanceof ApiError && typeof cause.body?.error === "string" ? cause.message : null);
 
 /** Moves everything on this server to another one, which then works in its place (docs/self-hosting.md). For an admin in
  * a browser; `quiet` shows it only while a clone is under way. */
@@ -49,7 +50,8 @@ export function CloneServerSettings({ sought = false, quiet = false }: { sought?
   /** The last question got no answer, and what is shown is from before. */
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /** Why the last step failed, and where the clone was then: it says nothing about a later stage. */
+  const [failed, setFailed] = useState<{ why: string; at: Stage } | null>(null);
   const [form, setForm] = useState(false);
   const [asking, setAsking] = useState<"start" | "undo" | null>(null);
   const [armed, setArmed] = useState(false);
@@ -80,6 +82,7 @@ export function CloneServerSettings({ sought = false, quiet = false }: { sought?
   useEffect(() => { void read(); }, []);
 
   const status = statusIn(seen), clone = status?.clone ?? null, stage = stageOf(clone);
+  const error = failed?.at === stage ? failed.why : null;
   const every = busy || stage === "none" ? 0 : stage === "copying" || stage === "undoing" ? FAST_MS : SLOW_MS;
   useEffect(() => {
     if (!every) return;
@@ -92,14 +95,16 @@ export function CloneServerSettings({ sought = false, quiet = false }: { sought?
   const act = async (work: () => Promise<string | null>): Promise<boolean> => {
     if (busy) return false;
     setBusy(true);
-    setError(null);
+    setFailed(null);
     asked.current += 1;
-    let said: string | null;
-    try { said = await work(); } catch (cause) { said = messageOf(cause); }
+    let said: string | null, lost = false;
+    try { said = await work(); } catch (cause) { said = messageOf(cause); lost = said === null; }
     // An answer can be lost after the step was done, so what holds is read again.
-    await read();
+    const now = statusIn(await read());
     if (!alive.current) return false;
-    setError(said);
+    const at = now ? stageOf(now.clone) : stage;
+    if (lost && at === stage) said = t("cloneServer.noAnswer");
+    setFailed(said === null ? null : { why: said, at });
     setBusy(false);
     setAsking(null);
     return said === null;
@@ -132,7 +137,7 @@ export function CloneServerSettings({ sought = false, quiet = false }: { sought?
   const guide = <LearnMore href={CLONE_GUIDE_URL} />;
   const address = clone?.address ?? "";
   const undoButton = (label: LocaleKey) => (
-    <button ref={control} type="button" disabled={busy} onClick={() => { setError(null); setAsking("undo"); }} className="ui-button">{t(label)}</button>
+    <button ref={control} type="button" disabled={busy} onClick={() => { setFailed(null); setAsking("undo"); }} className="ui-button">{t(label)}</button>
   );
   const silent = clone?.target === "unreachable" && <SettingsEmptyRow>{t("cloneServer.unreachable")}</SettingsEmptyRow>;
 
@@ -149,7 +154,7 @@ export function CloneServerSettings({ sought = false, quiet = false }: { sought?
     if (!clone || stage === "none") {
       return <>
         <SettingRow title={t("cloneServer.row")} subtitle={<>{t("cloneServer.rowLine")}{" "}{guide}</>}>
-          <button ref={control} type="button" disabled={busy} onClick={() => { setError(null); setForm(true); }} className="ui-button">{t("cloneServer.open")}</button>
+          <button ref={control} type="button" disabled={busy} onClick={() => { setFailed(null); setForm(true); }} className="ui-button">{t("cloneServer.open")}</button>
         </SettingRow>
         {clone && <SettingsEmptyRow>{t(clone.state === "resumed" ? "cloneServer.undone" : "cloneServer.cancelled", { address })}</SettingsEmptyRow>}
       </>;
@@ -161,7 +166,7 @@ export function CloneServerSettings({ sought = false, quiet = false }: { sought?
           subtitle={waits ? <><StatusDot tone="success" />{t("cloneServer.reservedLine")}</> : clone.target === "unreachable" ? t("cloneServer.unreachable") : t("cloneServer.gone")}>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" disabled={busy} onClick={() => void undo(clone.operation, false)} className="ui-button">{t("common.cancel")}</button>
-            {waits && <button ref={control} type="button" disabled={busy} onClick={() => { setError(null); setAsking("start"); }} className="ui-button ui-button-primary">{t("cloneServer.start")}</button>}
+            {waits && <button ref={control} type="button" disabled={busy} onClick={() => { setFailed(null); setAsking("start"); }} className="ui-button ui-button-primary">{t("cloneServer.start")}</button>}
           </div>
         </SettingRow>
         {waits && <Summary />}
@@ -173,6 +178,7 @@ export function CloneServerSettings({ sought = false, quiet = false }: { sought?
         <SettingRow title={t("cloneServer.done", { address })} subtitle={<><StatusDot tone="success" />{t("cloneServer.doneLine")}</>}>
           {undoButton("cloneServer.undo")}
         </SettingRow>
+        {silent}
         <SettingsEmptyRow>
           <div className="flex flex-col gap-1">
             <span>{t("cloneServer.signInThere")}</span>
@@ -221,7 +227,7 @@ export function CloneServerSettings({ sought = false, quiet = false }: { sought?
         {stale && status && <SettingsEmptyRow><span role="status">{t("cloneServer.stale")}</span></SettingsEmptyRow>}
         {error && !form && <SettingsEmptyRow><span role="alert" className="break-words text-danger">{error}</span></SettingsEmptyRow>}
       </SettingsRows>
-      {form && <ReserveDialog busy={busy} error={error} onClose={() => { setForm(false); setError(null); }}
+      {form && <ReserveDialog busy={busy} error={error} onClose={() => { setForm(false); setFailed(null); }}
         onSend={async (where, code) => { if (await act(async () => { await step("reserve", { address: where, code }); return null; })) setForm(false); }} />}
       {asking && clone && (
         <Layer modal>

@@ -125,14 +125,18 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
     const target = answer && (answer.got === "answer" ? read?.state ?? "unreachable" : answer.got === "refusal" ? "unknown" : "unreachable");
     // Read again: the call above took its time.
     const now = move.source.current() ?? source, sending = outgoing.view();
-    const wrong = (said && why(said)) ?? (now.state === "frozen" ? sending.problem : null);
+    const kept = now.state === "frozen" && now.committed === true, committed = kept || (now.state === "frozen" && target === "committed");
+    // The copy gave up before it could hear this. It looks once more, tidies up and keeps it.
+    if (committed && !kept && now.state === "frozen" && !now.undoing && now.address) outgoing.start(now.operation, now.address);
+    const wrong = (said && why(said)) ?? (now.state === "frozen" && !committed ? sending.problem : null);
     return {
       operation: now.operation, state: now.state, address: now.address ?? null, target,
       ...(now.state === "frozen" && now.undoing ? { undoing: true as const } : {}),
+      ...(committed ? { committed: true as const } : {}),
       ...(wrong ? { problem: wrong } : {}),
-      ...(now.state === "frozen" && !now.undoing && sending.canLeaveOut ? { canLeaveOut: true as const } : {}),
+      ...(now.state === "frozen" && !now.undoing && !committed && sending.canLeaveOut ? { canLeaveOut: true as const } : {}),
       waitsFor: now.state === "reserved" ? host.waitsFor() : [],
-      copy: now.state === "frozen" && target !== "committed" ? sending.copy : null, needs: read?.needs ?? [],
+      copy: now.state === "frozen" && !committed ? sending.copy : null, needs: read?.needs ?? [],
     };
   }
 
@@ -191,6 +195,7 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
         move.source.freeze(operation, { staged, busy: host.busy, automations: host.automations });
       });
     }
+    move.source.note(operation, { leaveOut });
     outgoing.start(operation, source.address, leaveOut);
     return (await view())!;
   });
@@ -198,7 +203,7 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
   const goOn = () => {
     let source: ReturnType<typeof move.source.current>;
     try { source = move.source.current(); } catch { return; }
-    if (source?.state === "frozen" && !source.undoing && source.address) outgoing.start(source.operation, source.address);
+    if (source?.state === "frozen" && !source.undoing && !source.committed && source.address) outgoing.start(source.operation, source.address, source.leaveOut === true);
   };
 
   /** `refusal`: why this person may not start this server again. Cancelling a clone that never stopped it needs no more. */

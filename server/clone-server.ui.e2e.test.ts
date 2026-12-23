@@ -64,7 +64,7 @@ it.skipIf(!ready).each(WIDTHS)("goes from the form to the finished clone on a $n
     await section.getByText(says).first().waitFor({ timeout: 15_000 });
     await section.scrollIntoViewIfNeeded();
     const cut = await section.evaluate((box: any, screen: number) => [box, ...box.querySelectorAll("*")]
-      .filter((one: any) => { const at = one.getBoundingClientRect(); return at.width > 0 && (at.right > screen + 0.5 || at.left < -0.5 || (one.tagName !== "INPUT" && one.scrollWidth > one.clientWidth + 1 && one.clientWidth > 0 && getComputedStyle(one).display !== "inline")); })
+      .filter((one: any) => { const at = one.getBoundingClientRect(); return at.width > 0 && (at.right > screen + 0.5 || at.left < -0.5 || (one.tagName !== "INPUT" && one.scrollWidth > one.clientWidth + 1 && one.clientWidth > 0 && one.ownerDocument.defaultView.getComputedStyle(one).display !== "inline")); })
       .map((one: any) => `${one.tagName}: ${one.textContent.slice(0, 60)}`), width);
     expect(cut, shot).toEqual([]);
     if (shots) await page.screenshot({ path: join(shots, `${name}-${shot}.png`) });
@@ -85,7 +85,7 @@ it.skipIf(!ready).each(WIDTHS)("goes from the form to the finished clone on a $n
   await look("copying", "Sending the copy");
   clone = { ...frozen, problem: `This server couldn't make the copy of its data: 1 item cannot be backed up. Fix it and try again:\n- Cannot read file: workspaces/${"long-folder-name-".repeat(5)}/notes.txt`, canLeaveOut: true };
   await look("stopped", "Go on without these files");
-  clone = { ...frozen, target: "committed", needs: [{ kind: "routines-on", count: 3 }, { kind: "webhooks-on", count: 1 }] };
+  clone = { ...frozen, target: "committed", committed: true, needs: [{ kind: "routines-on", count: 3 }, { kind: "webhooks-on", count: 1 }] };
   await section.getByRole("button", { name: "Go on", exact: true }).click();
   await look("done", "This server stands still");
   await context.close();

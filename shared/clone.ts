@@ -12,6 +12,8 @@ export interface CloneSourceView {
   target: string | null;
   /** The owner asked for the undo, and it hasn't reached its end. */
   undoing?: true;
+  /** The new server said that it works in this one's place. It stays so when that server is silent later. */
+  committed?: true;
   /** Why the last step didn't reach its end, in a sentence. */
   problem?: string;
   /** Files are in the way that the clone can go on without, when the owner says so. */
