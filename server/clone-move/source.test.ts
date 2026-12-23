@@ -151,6 +151,8 @@ it("keeps through silence and a restart that the new server works, and which fil
   const again = old(answers, move, leftOut);
   again.source.goOn();
   await expect.poll(() => leftOut).toEqual([true, true]);
+  await old(answers, move, leftOut).source.confirm(operation);
+  await expect.poll(() => leftOut).toEqual([true, true, true]);
   state = "committed";
   const last = old(answers, move, leftOut);
   expect(await last.source.view()).toMatchObject({ target: "committed", committed: true, copy: null });

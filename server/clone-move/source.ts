@@ -179,7 +179,7 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
     return (await view())!;
   });
 
-  /** `leaveOut`: go on without the files that can't be exported. */
+  /** `leaveOut`: go on without the files that can't be exported. It holds until this clone ends. */
   const confirm = (operation: string, leaveOut = false) => inTurn(async () => {
     const source = known(operation);
     if (source.state === "frozen" && source.undoing) throw new PublicError(TEXT.undoing, 409);
@@ -195,8 +195,8 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
         move.source.freeze(operation, { staged, busy: host.busy, automations: host.automations });
       });
     }
-    move.source.note(operation, { leaveOut });
-    outgoing.start(operation, source.address, leaveOut);
+    if (leaveOut) move.source.note(operation, "leaveOut");
+    outgoing.start(operation, source.address, leaveOut || (source.state === "frozen" && source.leaveOut === true));
     return (await view())!;
   });
   /** Goes on with a copy that a restart cut off. The owner confirmed it, and until its end neither server works. */

@@ -81,7 +81,7 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
   const finished = (operation: string) => {
     drop(operation);
     progress = null;
-    move.source.note(operation, { committed: true });
+    move.source.note(operation, "committed");
   };
 
   async function run(operation: string, address: string, leaveOut: boolean, signal: AbortSignal): Promise<void> {
@@ -114,7 +114,11 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
 
       if (copy.step === "done") {
         progress = { step: "start", sent: total ?? 0, total };
-        if (await took(await call(address, "commit", { operation, confirmation: move.source.confirmation(operation) }, { signal }))) return finished(operation);
+        const answer = await call(address, "commit", { operation, confirmation: move.source.confirmation(operation) }, { signal });
+        if (!(await took(answer))) continue;
+        // Something in front of the new server can answer for it: only its own word counts.
+        if (answer.got === "answer" && statusShape.safeParse(answer.body).data?.state === "committed") return finished(operation);
+        await again();
         continue;
       }
       if (copy.step === "checking" || copy.step === "restarting") {
