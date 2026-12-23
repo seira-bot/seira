@@ -38,7 +38,7 @@ export class ProviderError extends Error {
   }
 }
 
-/** The attempt never reached a prompt or client-side action and its process stopped, so the harness may recover it. */
+/** The attempt never reached a prompt or client-side action and its process, unless other sessions share it, stopped, so the harness may recover it. */
 export class TurnNotStartedError extends Error {
   readonly turnId: TurnId;
 

@@ -8,7 +8,7 @@ export interface WorkKind {
   /** Work that is accepted and hasn't started. A freeze waits for it; a drain leaves it, because nothing starts it any more. */
   waiting?(): boolean;
   /** Stops what runs. It may be called again while it is still at work. `goOn` turns false once work begins that this stop
-   * must not cut off, so a stop with several steps asks before each. */
+   * must not cut off: a stop that takes a while asks again before it closes what such work could use. */
   stop?(goOn: () => boolean): unknown;
   /** The longest one `stop` is waited for. */
   limitMs?: number;
@@ -58,7 +58,7 @@ export function createServerWork({ kinds, settleMs = SETTLE_MAX_MS, log = consol
     /** Whether anything runs or waits to start, for a freeze or a stage: it answers at once, and yes when it can't tell. */
     busy: () => underWay().length > 0,
     /** Closes what stays open between two pieces of work (an idle engine session), so that `busy` can answer no. False
-     * while there is work, or once some begins: nothing is closed after that. */
+     * while there is work, or once some begins: no further stop starts after that. */
     async rest(): Promise<boolean> {
       const others = kinds.filter((kind) => !kind.rests), free = () => underWay(others).length === 0;
       return free() && (await settle(kinds.filter((kind) => kind.rests), () => underWay(), free)).length === 0;
