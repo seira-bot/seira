@@ -1,9 +1,10 @@
+import { memo } from "react";
 import { AlertTriangle, AtSign, CheckCircle2, CircleHelp, HandHelping, Info, KeyRound, LogIn, Newspaper, RotateCcw, Wallet, type LucideIcon } from "lucide-react";
 import type { NotificationLogEntry, NotifyKind } from "../../../shared/notification";
 import { plainPreviewText } from "../../../shared/plain-preview";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useStore, type AppState } from "@/state/store";
+import type { AppState, Bot } from "@/state/store";
 import type { LocaleKey } from "@/locales";
 import { BotAvatar } from "../Avatar";
 import { threadUpdatedLabel } from "../SidebarThreadRow";
@@ -26,18 +27,21 @@ const KIND_LOOK: Record<NotifyKind, { Icon: LucideIcon; className: string; statu
   notice: { Icon: Info, className: "text-accent", status: "notifications.status.notice" },
 };
 
-/** The conversation an event is about, by its name now; null for one that is unknown or deleted. */
-export function eventThreadName(threadId: string, state: Pick<AppState, "bots" | "groups">): string | null {
-  const group = state.groups.find((one) => one.threadId === threadId || one.tasks?.some((task) => task.threadId === threadId));
-  const tasks = group ? group.tasks : state.bots.find((bot) => bot.tasks?.some((task) => task.threadId === threadId))?.tasks;
-  return tasks?.find((task) => task.threadId === threadId)?.title || group?.name || null;
+/** The conversations events can be about, by id, with their names now; one that is missing is unknown or deleted. */
+export function threadNames(bots: AppState["bots"], groups: AppState["groups"]): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const bot of bots) for (const task of bot.tasks ?? []) if (task.title) names.set(task.threadId, task.title);
+  for (const group of groups) {
+    names.set(group.threadId, group.name);
+    for (const task of group.tasks ?? []) names.set(task.threadId, task.title || group.name);
+  }
+  return names;
 }
 
-export function InboxEventRow({ entry, now, onOpen }: { entry: NotificationLogEntry; now: number; onOpen(entry: NotificationLogEntry): void }) {
-  const { state } = useStore();
+export const InboxEventRow = memo(function InboxEventRow({ entry, bot, thread, now, onOpen }: {
+  entry: NotificationLogEntry; bot?: Bot; thread?: string; now: number; onOpen(entry: NotificationLogEntry): void;
+}) {
   const { Icon, className, status } = KIND_LOOK[entry.kind] ?? KIND_LOOK.done;
-  const bot = state.bots.find((one) => one.id === entry.botId);
-  const thread = eventThreadName(entry.threadId, state);
   return (
     <button type="button" data-inbox-event={entry.id} data-tab="info" data-unread={entry.read ? undefined : ""} title={entry.title} onClick={() => onOpen(entry)}
       className={cn("flex w-full min-w-0 items-start gap-3 rounded-xl p-3 text-start text-[13px] ring-1 ring-inset ring-ink/[0.07] outline-none hover:bg-raised/70 focus-visible:ring-2 focus-visible:ring-accent/60",
@@ -59,4 +63,4 @@ export function InboxEventRow({ entry, now, onOpen }: { entry: NotificationLogEn
       </span>
     </button>
   );
-}
+});

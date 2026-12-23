@@ -13,7 +13,7 @@ vi.mock("../../state/api", () => ({
 }));
 
 import { reducer, initialState, StoreContext, type Action, type AppState, type Bot } from "@/state/store";
-import { closeInbox, openInbox, setInboxView } from "@/state/inbox";
+import { closeInbox, currentInboxPanel, openInbox, setInboxView } from "@/state/inbox";
 import { setInboxEveryEvent } from "@/lib/notification-preferences";
 import { INBOX_NOW, approvalRow, inboxView, questionRow, reportRow } from "@/testing/inbox-fixture";
 import type { NotificationLogEntry, NotifyKind } from "../../../shared/notification";
@@ -70,6 +70,7 @@ afterEach(() => {
   closeInbox();
   setInboxView(null);
   document.body.innerHTML = "";
+  vi.unstubAllGlobals();
 });
 
 describe("every event under For your info", () => {
@@ -101,6 +102,24 @@ describe("every event under For your info", () => {
     expect(row.textContent).toContain("Done");
     expect(all("[data-inbox-section]").map((label) => label.textContent)).toEqual(["Needs your decision", "For your info"]);
     expect(document.querySelector("[data-inbox-active]"), "an unread thread is not listed again beside its own event").toBeNull();
+  });
+
+  it("keeps a thread's own row when its events are read or it waits", async () => {
+    setInboxEveryEvent(true);
+    const active = () => document.querySelector("[data-inbox-active]")?.textContent ?? "";
+    const show = async (read: boolean, task: Record<string, unknown>) => {
+      const work = { threadId: "scout-work", title: "Speed check", createdAt: 1, ...task };
+      state = { ...state, notifications: [event("old", "done", 20 * 24 * 60, { read })], bots: state.bots.map((one) => (one.id === "scout" ? { ...one, tasks: [one.tasks![0]!, work] } as Bot : one)) };
+      await draw();
+    };
+    await show(true, { unread: true });
+    expect(active()).toContain("Speed check");
+    await show(false, { unread: true });
+    expect(active()).toBe("");
+    await show(false, { waitingForTeammates: true });
+    expect(active()).toContain("Speed check");
+    await show(false, { activity: "waiting-on-you" });
+    expect(active()).toContain("Speed check");
   });
 
   it("never changes what needs the person", async () => {
@@ -145,6 +164,17 @@ describe("every event under For your info", () => {
     expect(server.calls).toContain("POST /api/notifications/finished/read");
     expect(actions).toContainEqual({ type: "switchTask", botId: "scout", threadId: "scout-work" });
     expect(document.querySelector('[data-inbox-event="finished"]')!.hasAttribute("data-unread")).toBe(false);
+    server.calls.length = 0;
+    await click('[data-inbox-event="failed"]');
+    expect(server.calls, "one that is read already is only opened").toEqual([]);
+  });
+
+  it("closes the sheet on a phone, so the conversation shows", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width"), addEventListener() {}, removeEventListener() {} }));
+    setInboxEveryEvent(true);
+    await draw();
+    await click('[data-inbox-event="finished"]');
+    expect(currentInboxPanel().open).toBe(false);
   });
 
   it("says so when an event's conversation is gone", async () => {
@@ -162,8 +192,11 @@ describe("every event under For your info", () => {
     expect(server.calls).toContain("POST /api/inbox/read-all");
     expect(server.calls).not.toContain("POST /api/notifications/read-all");
     setInboxEveryEvent(true);
+    server.calls.length = 0;
+    act(() => setInboxView(inboxView([{ ...messageRow, unread: false }])));
     await draw();
     await click("[data-inbox-mark-all]");
+    expect(server.calls, "the lines are read already").not.toContain("POST /api/inbox/read-all");
     expect(server.calls).toContain("POST /api/notifications/read-all");
     expect(state.notifications.every((one) => one.read)).toBe(true);
   });
@@ -175,7 +208,7 @@ describe("every event under For your info", () => {
     expect(localStorage.getItem("seira-inbox-every-event")).toBe("1");
     expect(listed()).toContain("finished");
     await click('button[aria-label="Inbox options"]');
-    expect(document.querySelector('[data-menu-key="every-event"][aria-checked="true"] svg')).not.toBeNull();
+    expect(document.querySelector('[data-menu-key="every-event"][role="menuitemcheckbox"][aria-checked="true"] svg')).not.toBeNull();
     await click('[data-menu-key="every-event"]');
     expect(listed()).toEqual(LINES);
   });

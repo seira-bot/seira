@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { CheckCheck, Inbox, ListChecks, Maximize2, Minimize2, Search, X } from "lucide-react";
 import type { InboxRow } from "../../../shared/inbox";
@@ -11,7 +11,7 @@ import { closeInbox, doneAllInboxNews, markAllInboxRead, readInboxLine, readInbo
 import { InboxActive, useInboxActivity } from "./InboxActive";
 import { openThread, useStore, type ThreadTarget } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { eventThreadName, InboxEventRow } from "./InboxEventRow";
+import { InboxEventRow, threadNames } from "./InboxEventRow";
 import { InboxGroup } from "./InboxGroup";
 import { InboxMenu } from "./InboxMenu";
 import { InboxSummaryCard } from "./InboxSummaryCard";
@@ -35,7 +35,7 @@ export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }
   const { state, dispatch } = useStore();
   const showThreads = useShowThreads();
   const { shown: everyEvent, events: allEvents } = useInboxEvents(view);
-  const activity = useInboxActivity(view, recent, useMemo(() => new Set(allEvents.map((entry) => entry.threadId)), [allEvents]));
+  const activity = useInboxActivity(view, recent, useMemo(() => new Set(allEvents.filter((entry) => !entry.read).map((entry) => entry.threadId)), [allEvents]));
   const panel = useInboxPanel();
   const markingAll = useInboxMarkingAll();
   const summarizing = useInboxSummarizing();
@@ -61,8 +61,9 @@ export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }
   const bots = everyEvent ? infoBots(listed.filter((row) => !isDecision(row)), allEvents) : [];
   const from = bots.some((bot) => bot.id === botFilter) ? botFilter : ALL_BOTS;
   const rows = listed.filter((row) => (from === ALL_BOTS || isDecision(row) || row.from.botId === from) && matchesSearch(row, query));
+  const names = useMemo(() => threadNames(state.bots, state.groups), [state.bots, state.groups]);
   const events = allEvents.filter((entry) => (from === ALL_BOTS || entry.botId === from)
-    && matchesWords([entry.botName, entry.title, entry.body, eventThreadName(entry.threadId, state)], query));
+    && (!query.trim() || matchesWords([entry.botName, entry.title, entry.body, names.get(entry.threadId)], query)));
   const items = inboxItems(rows);
   const decisions = items.filter((item) => isDecision(item.kind === "row" ? item.row : item.rows[0]!));
   const info = withEvents(items.filter((item) => !decisions.includes(item)), events);
@@ -97,6 +98,9 @@ export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }
     if (phone) closeInbox();
     openThread(dispatch, { botId: entry.botId, threadId: entry.threadId }, state, showThreads);
   };
+  const latestOpenEvent = useRef(openEvent);
+  useEffect(() => { latestOpenEvent.current = openEvent; });
+  const onOpenEvent = useCallback((entry: NotificationLogEntry) => latestOpenEvent.current(entry), []);
   const unreadRows = view?.rows.some((row) => row.unread) ?? false;
   const unreadEvents = allEvents.some((entry) => !entry.read);
   const markAllRead = () => {
@@ -105,7 +109,8 @@ export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }
     dispatch({ type: "notificationsMarkAllRead" });
     void postNotificationRead("/api/notifications/read-all", dispatch);
   };
-  const itemRow = (item: InfoItem) => (item.kind === "event" ? <InboxEventRow key={`event:${item.entry.id}`} entry={item.entry} now={now} onOpen={openEvent} />
+  const itemRow = (item: InfoItem) => (item.kind === "event" ? <InboxEventRow key={`event:${item.entry.id}`} entry={item.entry} now={now} onOpen={onOpenEvent}
+      bot={state.bots.find((bot) => bot.id === item.entry.botId)} thread={names.get(item.entry.threadId)} />
     : item.kind === "row" ? <InboxRowItem key={item.row.id} row={item.row} now={now} onOpen={open} onAction={run} />
       : <InboxGroup key={item.key} rows={item.rows} now={now} onOpen={open} onAction={run} />);
   const listedAnything = listed.length > 0 || allEvents.length > 0;

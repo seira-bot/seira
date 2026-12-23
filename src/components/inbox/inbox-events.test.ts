@@ -58,7 +58,7 @@ describe("events the Inbox does not list yet", () => {
     expect(ids(unlistedEvents(feed, listed, null))).toEqual([own]);
   });
 
-  it("never brings back a line the person marked done", () => {
+  it("leaves out a line marked done that the server still lists", () => {
     expect(unlistedEvents([entry("mention")], view([row({ tab: "done" })]), null)).toEqual([]);
   });
 
@@ -77,6 +77,25 @@ describe("events the Inbox does not list yet", () => {
     expect(ids(unlistedEvents([now, before], view([card]), null))).toEqual([before.id]);
   });
 
+  it("claims no event from long before or after its line", () => {
+    const far = entry("mention", { at: AT - 20 * 60_000 });
+    expect(ids(unlistedEvents([far], view([row()]), null))).toEqual([far.id]);
+  });
+
+  it("knows a password card by its own id, and leaves another ask of the same conversation listed", () => {
+    const secret = row({ id: "card", kind: "ask", tab: "needs-you", text: "API key", at: AT - 60 * 60_000 });
+    const own = entry("secret", { body: "For the report", requestId: "card" });
+    expect(unlistedEvents([own], view([secret]), null)).toEqual([]);
+    const recent = row({ ...secret, at: AT }), other = entry("question", { body: "Which page?", requestId: "other" });
+    expect(ids(unlistedEvents([other], view([recent]), null))).toEqual([other.id]);
+  });
+
+  it("shows an ask that no longer waits as read, once the Inbox is known", () => {
+    const asked = entry("question", { requestId: "answered" }), done = entry("done");
+    expect(unlistedEvents([asked, done], view([]), null).map((one) => one.read)).toEqual([true, false]);
+    expect(unlistedEvents([asked], null, null)[0]!.read).toBe(false);
+  });
+
   it("claims one event for one line: the same words sent again, elsewhere or cut short by chance stay", () => {
     const same = entry("mention"), again = entry("mention", { at: AT + 5 * 60_000 }), elsewhere = entry("done", { threadId: "other" }), longer = entry("done", { body: "The table is ready. Two rows are new." });
     expect(ids(unlistedEvents([same, again, elsewhere, longer], view([row()]), null))).toEqual([again.id, elsewhere.id, longer.id]);
@@ -86,6 +105,9 @@ describe("events the Inbox does not list yet", () => {
     const failed: NeedsYouItem = { kind: "failed-run", id: "run", at: AT + 30_000, botId: "eli", routineId: "weekly", threadId: "run-1", text: "Weekly report", error: "Sheet not found" };
     const older = entry("routine-failed", { threadId: "run-1", at: AT - 60_000 }), told = entry("routine-failed", { threadId: "run-1" }), done = entry("done", { threadId: "run-1" });
     expect(ids(unlistedEvents([done, told, older], view([]), [failed]))).toEqual([done.id, older.id]);
+    const question: NeedsYouItem = { kind: "question", id: "ask", at: AT, botId: "eli", threadId: "run-1", text: "Which sheet?" } as NeedsYouItem;
+    const asked = entry("question", { threadId: "run-1", at: AT - 60_000 });
+    expect(ids(unlistedEvents([told, asked], view([]), [question]))).toEqual([told.id]);
   });
 });
 

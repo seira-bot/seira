@@ -47,9 +47,11 @@ pnpm exec vitest run src/components/inbox/InboxReading.dom.test.ts src/component
 - `src/lib/notification-preferences.test.ts`: the choice is kept on the device, and a device that had the older
   Notifications feed on starts with it on.
 - `src/components/inbox/inbox-events.test.ts`: an event the Inbox already lists, as a line, a question, a failure or a
-  settled line, is left out, against rows the real server code builds.
+  settled line it still returns, is left out, against rows the real server code builds. The server returns at most 200
+  lines, so an event older than those can show again. An ask that was answered never shows as unread.
 - `src/components/inbox/InboxEveryEvent.dom.test.ts`: off shows the Inbox as before, on adds one row per event, the
-  Needs you number stays, the bot filter covers lines and events, and opening an event reads it.
+  Needs you number stays, the bot filter covers lines and events, and opening an event reads it. A thread that
+  waits, or whose events are all read, keeps its row under Active threads.
 
 ```sh
 pnpm exec vitest run src/lib/notification-preferences.test.ts src/components/inbox/inbox-events.test.ts src/components/inbox/InboxEveryEvent.dom.test.ts

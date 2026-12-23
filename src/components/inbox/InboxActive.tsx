@@ -24,7 +24,7 @@ function entryKey(entry: AttentionThread): string {
   return JSON.stringify([botId, threadId]);
 }
 
-export function useInboxActivity(view: InboxView | null, recent: readonly ThreadTarget[], eventThreads: ReadonlySet<string>) {
+export function useInboxActivity(view: InboxView | null, recent: readonly ThreadTarget[], unreadEventThreads: ReadonlySet<string>) {
   const { state, dispatch } = useStore();
   const needs = useNeedsYou();
   const showThreads = useShowThreads();
@@ -32,10 +32,11 @@ export function useInboxActivity(view: InboxView | null, recent: readonly Thread
   const rows = view?.rows ?? [];
   const fixes = inboxFixes(needs, view);
   const asked = new Set([...rows.filter((row) => row.tab === "needs-you").map((row) => row.origin?.threadId), ...fixes.filter((item) => item.kind === "question").map((item) => item.threadId)]);
-  const news = new Set([...eventThreads, ...rows.filter((row) => row.tab === "info").map((row) => row.origin?.threadId)]);
+  const news = new Set(rows.filter((row) => row.tab === "info").map((row) => row.origin?.threadId));
   const atWork = (task: { busy?: boolean; activity?: string; queued?: boolean }) => task.busy === true || task.activity === "working" || task.queued === true;
+  const waits = (task: { activity?: string; waitingForTeammates?: boolean }) => task.activity === "waiting-on-you" || task.waitingForTeammates === true;
   const active = crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
-    .filter((entry) => !asked.has(entry.task.threadId) && (atWork(entry.task) || !news.has(entry.task.threadId)));
+    .filter((entry) => !asked.has(entry.task.threadId) && (atWork(entry.task) || (!news.has(entry.task.threadId) && (waits(entry.task) || !unreadEventThreads.has(entry.task.threadId)))));
   const live = new Map(active.map((entry) => [entryKey(entry), entry]));
   const entries = [...new Set([...kept.order, ...live.keys()])].flatMap((key) => {
     const current = live.get(key);

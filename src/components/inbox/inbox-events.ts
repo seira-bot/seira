@@ -39,7 +39,7 @@ function eventOfFix(item: NeedsYouItem, entries: readonly NotificationLogEntry[]
   return nearest(entries.filter((entry) => entry.threadId === item.threadId && kinds.has(entry.kind)), item.at);
 }
 
-/** The events the Inbox does not list yet, whether as a line (a settled one included) or as something to fix. */
+/** The events that no line in this view stands for, whether as a line (a settled one included) or as something to fix. */
 export function unlistedEvents(entries: readonly NotificationLogEntry[], view: InboxView | null, needs: readonly NeedsYouItem[] | null): NotificationLogEntry[] {
   const listed = new Set<string>();
   for (const row of view?.rows ?? []) for (const entry of eventsOfRow(row, view?.threadId ?? null, entries)) listed.add(entry.id);
@@ -47,7 +47,9 @@ export function unlistedEvents(entries: readonly NotificationLogEntry[], view: I
     const entry = eventOfFix(item, entries);
     if (entry) listed.add(entry.id);
   }
-  return entries.filter((entry) => !listed.has(entry.id));
+  // With the Inbox known, an ask it no longer lists waits on nobody, so it is not unread news.
+  return entries.filter((entry) => !listed.has(entry.id))
+    .map((entry) => (view && !entry.read && entry.requestId && ASKS.has(entry.kind) ? { ...entry, read: true } : entry));
 }
 
 const NO_EVENTS: NotificationLogEntry[] = [];
