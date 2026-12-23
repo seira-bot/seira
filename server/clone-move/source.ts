@@ -109,8 +109,8 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
       const read: unknown = JSON.parse(await textOf(response));
       if (response.status === 200) return { got: "answer", body: read };
       const said = errorBody.safeParse(read);
-      // A proxy in front of a server that is down answers for it, or asks to slow down.
-      return response.status < 500 && ![408, 425, 429].includes(response.status) && said.success ? { got: "refusal", said: plain(said.data.error), status: response.status } : { got: "nothing" };
+      // A proxy in front of a server that is down answers for it.
+      return response.status < 500 && said.success ? { got: "refusal", said: plain(said.data.error), status: response.status } : { got: "nothing" };
     } catch (error) {
       return error instanceof MoveInAddressError && error.rule !== "not-found" ? { got: "nothing", said: ADDRESS_TEXT[error.rule] } : { got: "nothing" };
     }

@@ -21,6 +21,9 @@ const PATIENCE_MS = 60 * 60_000;
 /** How often the new server may lose the whole file while it puts it in place. */
 const MAX_LOSSES = 3;
 
+/** A proxy that asks to slow down, not the new server's own no. */
+const LATER = new Set([408, 425, 429]);
+
 const TEXT = {
   stuck: "The copy to the new server got no further for an hour. Check that server, then confirm the clone again, or undo it.",
   gone: "The new server doesn't wait for this clone any more. Undo it, then start again.",
@@ -81,8 +84,8 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
     const took = async (answer: Answer): Promise<boolean> => {
       if (signal.aborted) return false;
       if (answer.got === "answer") return true;
-      if (answer.got === "refusal") throw new Stop(`The new server refused: ${answer.said}`);
-      if (answer.said) throw new Stop(answer.said);
+      if (answer.got === "refusal" && !LATER.has(answer.status)) throw new Stop(`The new server refused: ${answer.said}`);
+      if (answer.got === "nothing" && answer.said) throw new Stop(answer.said);
       await again();
       return false;
     };
@@ -148,7 +151,10 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
         if (at > best) { best = at; further(); }
       });
       if (sent === "again") { await again(); continue; }
-      if (sent === "all" && await took(await call(address, "install", { operation, offer: move.source.offer(operation, made.offer) }, { signal }))) further();
+      if (sent === "all" && await took(await call(address, "install", { operation, offer: move.source.offer(operation, made.offer) }, { signal }))) {
+        further();
+        installing = true;
+      }
     }
   }
 
@@ -196,7 +202,7 @@ export function createOutgoingCopy({ move, call, exportData, removeExport, log =
     },
     /** Gives the copy up: nothing more goes out, and the export goes. */
     stop(operation: string): void {
-      const exporting = running !== null && progress?.step === "export";
+      const exporting = running !== null && progress?.step === "export" && !made;
       running?.stop.abort();
       running = null;
       progress = null;

@@ -2,7 +2,7 @@ import { isPublicError } from "../public-error.ts";
 
 /** What the system said, without the file that it names; null for every other error. */
 export function systemReason(error: unknown): string | null {
-  const code = (error as NodeJS.ErrnoException | null)?.code ?? /\b(E[A-Z0-9]{2,}):/u.exec(error instanceof Error ? error.message : "")?.[1];
+  const code = (error as NodeJS.ErrnoException | null)?.code ?? /^(E[A-Z0-9]{2,}):/u.exec(error instanceof Error ? error.message : "")?.[1];
   return code === "ENOSPC" ? "the disk is full" : typeof code === "string" ? `the system answered ${code}` : null;
 }
 

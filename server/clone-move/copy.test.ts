@@ -48,7 +48,7 @@ function pair() {
       if (early) return early;
       return answered(() => {
         switch (name) {
-          case "status": { const at = fresh.move.target.state(operation); return { state: at, ...(at === "staged" ? { copy: state.incoming.view(operation) } : {}) }; }
+          case "status": { const at = fresh.move.target.state(operation); return { state: at, ...(at === "staged" ? { copy: state.installs > 0 ? { step: "checking" } : state.incoming.view(operation) } : {}) }; }
           case "offer": return state.incoming.offer(operation, sent.offer);
           case "part": state.parts += 1; return state.incoming.part(operation, options!.part!.token, Number(new URLSearchParams(step.split("?")[1]).get("offset")), Readable.from([options!.part!.bytes]));
           case "install": state.installs += 1; return { step: "checking" };
@@ -141,33 +141,34 @@ it("takes the data only from the old server, in order, and never more than it sa
 
 it("stops when the new server gets all of it and loses it again and again", async () => {
   const { outgoing, operation, state, deps } = pair();
-  let checking = false;
+  let installs = 0;
   state.onCall = (step) => {
-    if (step === "install") { checking = true; state.installs += 1; return { got: "answer", body: { step: "checking" } }; }
-    if (step === "status" && checking) { checking = false; state.incoming = createIncomingCopy(deps); return { got: "answer", body: { state: "staged", copy: { step: "checking" } } }; }
-    return null;
+    if (step !== "install") return null;
+    installs += 1;
+    state.incoming = createIncomingCopy(deps);
+    return { got: "answer", body: { step: "checking" } };
   };
   outgoing.start(operation, "https://new.example.com");
   await vi.waitFor(() => { expect(outgoing.view()).toMatchObject({ running: false, problem: expect.stringContaining("lost it again each time") }); }, 20_000);
-  expect([state.installs, state.exports]).toEqual([3, 1]);
+  expect([installs, state.exports]).toEqual([3, 1]);
 }, 30_000);
 
 it("keeps the names of files out of the log, and tells the owner which one is in the way", async () => {
   const { old, operation } = pair();
   const said: string[] = [];
-  let error = new Error("Cannot read file: work/salary.xlsx");
+  let error = new Error("Cannot read file: work/EXPENSES: salary.xlsx");
   const outgoing = createOutgoingCopy({
     move: old.move, log: (line) => { said.push(line); }, removeExport: () => {}, exportData: async () => { throw error; },
     call: async () => ({ got: "answer", body: { state: "staged", copy: { step: "none" } } }),
   });
   outgoing.start(operation, "https://new.example.com");
-  await vi.waitFor(() => { expect(outgoing.view().problem).toContain("work/salary.xlsx"); });
+  await vi.waitFor(() => { expect(outgoing.view().problem).toContain("work/EXPENSES: salary.xlsx"); });
   error = new Error("ENOSPC: no space left on device, open '/srv/work/salary.xlsx'");
   await vi.waitFor(() => { expect(outgoing.view().running).toBe(false); });
   outgoing.start(operation, "https://new.example.com");
   await vi.waitFor(() => { expect(outgoing.view().problem).toBe("This server couldn't make the copy of its data: the disk is full"); });
   expect(said).toHaveLength(2);
-  expect(said.join()).not.toContain("salary");
+  expect(said.join()).not.toMatch(/salary|EXPENSES/u);
 });
 
 it("signs nothing that lets the new server start once the undo is asked for, not even after a restart", () => {
@@ -188,4 +189,18 @@ it("ends an export at once when it is given up, and leaves nothing of it", async
   stop.abort();
   await expect(made).rejects.toThrow("stopped before completing");
   expect(readdirSync(join(old.dataDir, ".backups"))).toEqual([]);
+});
+
+it("removes a finished export that the new server never got to hear of, and waits when a proxy asks it to", async () => {
+  const { outgoing, operation, state } = pair();
+  let slow = true;
+  state.onCall = (step) => {
+    if (step === "status" && slow) { slow = false; return { got: "refusal", said: "Too many requests", status: 429 }; }
+    return step === "offer" ? { got: "nothing" } : null;
+  };
+  outgoing.start(operation, "https://new.example.com");
+  await vi.waitFor(() => { expect(state.asked).toContain("offer"); });
+  const removed = state.removed;
+  outgoing.stop(operation);
+  expect(state.removed).toBe(removed + 1);
 });
