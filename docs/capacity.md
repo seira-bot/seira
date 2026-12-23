@@ -52,7 +52,7 @@ A job also costs CPU after its reply:
 - **Memory upkeep reads the chat.** Two minutes after a 1:1 chat goes quiet,
   one short model call reads the new turns and files new facts. On OpenCode
   this starts a new engine process and uses up to one core for about 20 to
-  30 seconds.
+  30 seconds. `seira run --no-memory-upkeep` leaves this out for one job.
 
 Two runs on 1 vCPU measured the whole cost of one `seira run` job:
 
@@ -155,7 +155,7 @@ it on there.
 | `SEIRA_BROWSER_MAX_RUNNING` | Up to 40% of the memory and of the process limit | The browsers that are open at once. |
 | `threads.maxConcurrentPerBot` in `config.json` | 16 with the turn limit; else 1 for each 2 GB of memory (3 to 16) | The conversations that one bot runs at once. |
 | `burst.maxParallel` in `config.json` | 10 | The burst tasks that run at once. |
-| `memory.captureQuietMs` in `config.json` | 120000 (2 minutes) | When memory upkeep reads a quiet chat. **Bot Settings → Memory → Memory upkeep** turns it off for one bot. |
+| `memory.captureQuietMs` in `config.json` | 120000 (2 minutes) | When memory upkeep reads a quiet chat. **Bot Settings → Memory → Memory upkeep** turns it off for one bot, and `seira run --no-memory-upkeep` for one job. |
 
 ## Plan a server
 
@@ -171,7 +171,9 @@ it on there.
 
 - [#856](https://github.com/seira-bot/seira/issues/856): memory upkeep on
   OpenCode starts a new engine process and costs about as much CPU as the job
-  it reads.
+  it reads. For a scripted job that has nothing to remember, use
+  `seira run --no-memory-upkeep`. An API send can say `"memoryUpkeep": false`
+  for the same effect.
 - The engine of an API job, or of a `seira run` without `--json` or
   `--unwatched`, stays loaded for 10 minutes, also with the turn limit on.
   An API send can say `"unwatched": true` for the same effect as

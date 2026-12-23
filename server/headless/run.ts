@@ -169,6 +169,13 @@ export function runsUnwatched(ctx: Pick<VerbContext, "flags">): boolean {
   return ctx.flags.unwatched === true || (ctx.flags.json === true && ctx.flags.watched !== true);
 }
 
+/** Whether memory upkeep leaves this run's turn alone. Only a bot's own conversation can say so. */
+function keptOutOfUpkeep(ctx: Pick<VerbContext, "flags">, target: { type: string }): boolean {
+  if (ctx.flags["no-memory-upkeep"] !== true) return false;
+  if (target.type !== "bot") throw usageError("--no-memory-upkeep works for a bot's own conversation, not for a room");
+  return true;
+}
+
 export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const named = Boolean(flag(ctx.flags, "bot") ?? flag(ctx.flags, "channel") ?? flag(ctx.flags, "thread"));
   const [first, second] = ctx.positionals;
@@ -180,13 +187,14 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
   if (out) exportFolder(out, ctx.flags.force === true);
   const task = flag(ctx.flags, "task")?.trim() || (flag(ctx.flags, "thread") ? undefined : "new");
   const target = await resolveTarget({ ...ctx, flags: { ...ctx.flags, task: undefined } }, named ? undefined : first);
+  const keptOut = keptOutOfUpkeep(ctx, target);
   const client = await ctx.client();
   const threadId = target.taskId ?? await conversationFor(client, target, task!, conversationTitle(ctx, text));
   const since = Number((await readJob(client, threadId)).now);
   const sendId = flag(ctx.flags, "send-id") ?? newSendId();
   const tool = target.type === "bot" ? "send_bot_message" : "send_channel_message";
   // A room's send never counts as someone watching it, so only a bot's send says so.
-  const args = { [`${target.type}_id`]: target.id, task_id: threadId, text, send_id: sendId, ...(unwatched && target.type === "bot" ? { unwatched: true } : {}) };
+  const args = { [`${target.type}_id`]: target.id, task_id: threadId, text, send_id: sendId, ...(unwatched && target.type === "bot" ? { unwatched: true } : {}), ...(keptOut ? { memory_upkeep: false } : {}) };
   let sent: Rec | undefined;
   for (let attempt = 1; !sent; attempt++) {
     try {
@@ -199,9 +207,13 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
   }
   ctx.output.progress({ event: "started", threadId, target: { type: target.type, id: target.id, ...(target.name ? { name: target.name } : {}) },
     sendId, ...(sent.messageId ? { messageId: sent.messageId } : {}), ...(sent.queued ? { queued: true } : {}), since });
+  const upkeep = keptOut ? { memoryUpkeep: sent.memoryUpkeep !== false } : {};
+  if (upkeep.memoryUpkeep) {
+    ctx.output.progress({ event: "warning", message: "the server did not confirm --no-memory-upkeep, so memory upkeep can read this job: update Seira on the server" });
+  }
   if (mode === "none") {
     return {
-      result: { ok: true, exitCode: EXIT.done, threadId, sendId, since, ...sent },
+      result: { ok: true, exitCode: EXIT.done, threadId, sendId, since, ...sent, ...upkeep },
       exitCode: EXIT.done,
       human: [`Sent. Thread: ${threadId}`, `Wait for it with: seira wait --thread ${threadId} --since ${since}`],
     };
@@ -225,7 +237,7 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
       exported = { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   }
-  const { result, human } = report(waited, threadId, { sendId, since, ...(exported ? { export: exported } : {}) });
+  const { result, human } = report(waited, threadId, { sendId, since, ...upkeep, ...(exported ? { export: exported } : {}) });
   if (exported) human.push(exported.ok === false ? `Export failed: ${exported.error}` : `Exported to ${exported.out} (${exported.files?.length ?? 0} files, ${exported.transcripts?.length ?? 0} transcripts).`);
   const exitCode = exported?.ok === false && waited.exitCode === EXIT.done ? EXIT.failed : waited.exitCode;
   return { result: { ...result, ok: exitCode === EXIT.done, exitCode }, exitCode, human };

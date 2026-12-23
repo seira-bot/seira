@@ -151,6 +151,10 @@ running there.
 nobody reads the conversation after, as from a script: the turn it starts is not a sighting, so with the
 turn limit on the bot's engine closes soon after the work ([capacity](capacity.md#turn-limit)).
 
+`memory_upkeep: false` (the HTTP send takes `"memoryUpkeep": false`) keeps [memory upkeep](memory.md#memory-upkeep)
+from reading the turn this message starts. The result then has `memoryUpkeep: false`; an older server ignores the
+field and does not say so.
+
 ## Safety and data scope
 
 Transcript reads are paged and capped at 200 messages. Search is capped at 100 hits. Screenshot pixels and

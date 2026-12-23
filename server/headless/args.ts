@@ -68,7 +68,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   "send-channel": { options: { ...TARGET, ...TEXT, title: { type: "string" }, "send-id": { type: "string" }, "dry-run": { type: "boolean" } }, positionals: 2 },
   run: {
     options: { ...TARGET, ...TEXT, ...WAITING, title: { type: "string" }, wait: { type: "string" }, export: { type: "string" }, force: { type: "boolean" },
-      "send-id": { type: "string" }, unwatched: { type: "boolean" }, watched: { type: "boolean" } },
+      "send-id": { type: "string" }, unwatched: { type: "boolean" }, watched: { type: "boolean" }, "no-memory-upkeep": { type: "boolean" } },
     positionals: 2,
   },
   wait: { options: { ...TARGET, ...WAITING, for: { type: "string" }, since: { type: "string" } }, positionals: 1 },

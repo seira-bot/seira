@@ -16,9 +16,10 @@ import { createRunOwners } from "../host/run-owner.ts";
 import { promptWithReply } from "../replies.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
-import { _queuedCount, drainSteeredMessages, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
+import { _queuedCount, drainSteeredMessages, holdSteeredQueue, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { forgetPresence, takeUnwatchedSend } from "../thread-presence.ts";
+import { takeKeptOut } from "../memory-chat-turn.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages.ts";
@@ -504,6 +505,48 @@ describe("POST /api/bots/:id/messages sent unwatched", () => {
     expect(pressed.status).toBe(400);
     expect(state.accepted).toEqual([]);
     expect(takeUnwatchedSend(threadId, SEND)).toBe(false);
+  });
+});
+
+describe("POST /api/bots/:id/messages kept out of memory upkeep", () => {
+  it("marks that send for the line it becomes, and says so", async () => {
+    let marked: unknown;
+    const { store, threadId, post } = await fixture({ acceptDirectSend: async (input: AcceptInput) => {
+      marked = takeKeptOut(input.threadId, input.sendId);
+      return { ok: true as const, threadId: input.threadId, message: store.appendMessage(input.threadId, { role: "user", kind: "text", text: input.text, sendId: input.sendId, ...(marked as object) }) };
+    } });
+    const kept = await post({ threadId, sendId: SEND, text: "Nightly report", memoryUpkeep: false });
+    expect(kept).toMatchObject({ status: 202, body: { memoryUpkeep: false, message: { memoryUpkeep: false } } });
+    // one with no send id gets one, so its line can be known
+    expect((await post({ threadId, text: "No id", memoryUpkeep: false })).body).toMatchObject({ memoryUpkeep: false });
+    const plain = await post({ threadId, sendId: OTHER_SEND, text: "Typed in the app" });
+    expect(marked).toEqual({});
+    expect(plain.body).not.toHaveProperty("memoryUpkeep");
+  });
+
+  it("keeps the mark on a queued line, and drops it with a refused send", async () => {
+    const { store, bot, threadId, post, state } = await fixture();
+    state.busy = true;
+    const queued = await post({ threadId, sendId: SEND, text: "Nightly report", memoryUpkeep: false });
+    expect(queued.body).toMatchObject({ queued: true, memoryUpkeep: false });
+    const held = holdSteeredQueue(bot.id, threadId, queued.body.queueId)!;
+    expect(held.items).toMatchObject([{ memoryUpkeep: false }]);
+
+    state.refuse = new DirectSendRefused(409, { error: "over the limit" });
+    expect((await post({ threadId, sendId: OTHER_SEND, text: "Refused", memoryUpkeep: false })).status).toBe(409);
+    state.refuse = null;
+    const retried = await post({ threadId, sendId: OTHER_SEND, text: "Refused" });
+    expect(retried.body).not.toHaveProperty("memoryUpkeep");
+    expect(holdSteeredQueue(bot.id, threadId, retried.body.queueId)!.items[0]).not.toHaveProperty("memoryUpkeep");
+    expect(store.messagesFor(threadId).some((message) => message.memoryUpkeep === false)).toBe(false);
+  });
+
+  it("refuses a value that is not true or false, a press and a goal", async () => {
+    const { threadId, post, show, state } = await fixture();
+    expect((await post({ threadId, text: "Go", memoryUpkeep: "off" })).status).toBe(400);
+    expect((await post({ threadId, text: "Go", memoryUpkeep: false, mode: "goal" })).status).toBe(400);
+    expect((await post({ threadId, sendId: SEND, memoryUpkeep: false, widgetAction: { messageId: show("routineForm"), ref: "confirm", values: {} } })).status).toBe(400);
+    expect(state.accepted).toEqual([]);
   });
 });
 

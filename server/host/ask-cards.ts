@@ -11,6 +11,7 @@ import type { OptionCardData } from "../../shared/wire.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { markRoomThreadUnread } from "../group-task-state.ts";
+import { keptOutField } from "../memory-chat-turn.ts";
 import { buildNotification, type Notification } from "../notify.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { isStopCommand } from "../room-holds.ts";
@@ -254,7 +255,7 @@ export function createAskCards(deps: AskCardsDeps) {
   /** A person's line answers an inbox copy it replies to, or, in work a teammate handed on, the question card the bot's
    * turn waits on, as a tap would; null leaves the line to be sent (steered or queued) as usual. */
   async function typed(auth: RequestAuth, threadId: string, text: string, target: Message | undefined,
-    line: { sendId?: string; sender?: Message["sender"] }): Promise<{ status: number; message?: Message; error?: string } | null> {
+    line: Pick<Message, "sendId" | "sender" | "memoryUpkeep">): Promise<{ status: number; message?: Message; error?: string } | null> {
     if (store.groupByThread(threadId) || isStopCommand(text)) return null;
     const delegator = delegatorOf(threadId);
     const handedOn = Boolean(delegator && delegator.threadId !== threadId);
@@ -270,7 +271,7 @@ export function createAskCards(deps: AskCardsDeps) {
     const answered = await deps.answerCard({ auth, threadId, requestId, behavior: "answer", message: typedAnswer(asked.card, text) });
     if (!answered.ok) return { status: answered.status, error: answered.error };
     const posted = store.appendMessage(threadId, { role: "user", kind: "text", text, replyToId: asked.id,
-      ...(line.sendId ? { sendId: line.sendId } : {}), ...(line.sender ? { sender: line.sender } : {}) });
+      ...(line.sendId ? { sendId: line.sendId } : {}), ...(line.sender ? { sender: line.sender } : {}), ...keptOutField(line) });
     return { status: 202, message: posted };
   }
 

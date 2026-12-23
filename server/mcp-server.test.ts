@@ -209,9 +209,9 @@ describe("MCP tool execution", () => {
         expect(body).toEqual(body.text === "Background investigation"
           ? { text: "Background investigation", threadId: "bot-old" }
           : body.text === "Nightly report"
-            ? { text: "Nightly report", threadId: "bot-task", unwatched: true }
+            ? { text: "Nightly report", threadId: "bot-task", unwatched: true, memoryUpkeep: false }
             : { text: "Investigate", threadId: "bot-task" });
-        return { ok: true };
+        return { ok: true, ...(body.memoryUpkeep === false ? { memoryUpkeep: false } : {}) };
       }
       if (path === "/api/groups/channel-1/messages") {
         expect(JSON.parse(String(options?.body))).toEqual({ text: "Ship it", threadId: "channel-task" });
@@ -235,10 +235,10 @@ describe("MCP tool execution", () => {
     }, fetcher)).resolves.toMatchObject({ success: true, taskId: "bot-task" });
     // A script's send nobody reads after it; false sends nothing extra.
     await expect(handleToolCall("send_bot_message", {
-      bot_id: "bot-1", text: "Nightly report", unwatched: true,
-    }, fetcher)).resolves.toMatchObject({ success: true, taskId: "bot-task" });
+      bot_id: "bot-1", text: "Nightly report", unwatched: true, memory_upkeep: false,
+    }, fetcher)).resolves.toMatchObject({ success: true, taskId: "bot-task", memoryUpkeep: false });
     await expect(handleToolCall("send_bot_message", {
-      bot_id: "bot-1", text: "Investigate", unwatched: false,
+      bot_id: "bot-1", text: "Investigate", unwatched: false, memory_upkeep: true,
     }, fetcher)).resolves.toMatchObject({ success: true, taskId: "bot-task" });
     await expect(handleToolCall("send_channel_message", {
       channel_id: "channel-1", text: "Ship it",
