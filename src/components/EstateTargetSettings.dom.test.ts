@@ -14,7 +14,7 @@ vi.mock("@/state/store", async (original) => ({ ...(await original<typeof import
 
 const PATH = "/api/estates/target";
 const server = { address: "https://seira.example.test", audience: "link" } as const;
-const status = (over: Partial<EstateTargetStatus>): EstateTargetStatus => ({ server: null, link: false, target: null, chosen: null, ...over });
+const status = (over: Partial<EstateTargetStatus>): EstateTargetStatus => ({ server: null, link: false, target: null, chosen: null, lost: false, ...over });
 const both = status({ server, link: true, target: "server" });
 let host: HTMLDivElement;
 let root: Root;
@@ -94,6 +94,20 @@ it("says that new Estates wait when the chosen way stopped, and offers the other
   fixture.api.mockResolvedValueOnce(status({ server, target: "server", chosen: "server" }));
   await press("Use this server");
   expect(text()).toContain("New Estates go on this server");
+});
+
+it("saves the shown default when an admin presses it", async () => {
+  fixture.api.mockResolvedValueOnce(both).mockResolvedValueOnce({ ...both, chosen: "server" });
+  await show();
+  await press("On this server");
+  expect(fixture.api).toHaveBeenLastCalledWith(PATH, { method: "PUT", body: '{"target":"server"}' });
+});
+
+it("asks again when the saved choice could not be read", async () => {
+  fixture.api.mockResolvedValueOnce({ ...both, target: null, lost: true });
+  await show();
+  expect(text()).toContain("The saved choice could not be read");
+  expect(controls().map((one) => one.textContent)).toEqual(["Use this server", "Use Seira links"]);
 });
 
 it("shows how it is now after a refused choice", async () => {

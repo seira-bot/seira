@@ -12736,6 +12736,8 @@
   "estateTarget.linkDown": "Seira links don't work right now",
   "estateTarget.serverDown": "This server doesn't serve Estates right now",
   "estateTarget.waiting": "New Estates were set to go there. Nothing new goes online until that works again or you choose the other way.",
+  "estateTarget.lost": "The saved choice could not be read",
+  "estateTarget.lostLine": "Nothing new goes online until you choose where new Estates go.",
   "estateTarget.useServer": "Use this server",
   "estateTarget.useLink": "Use Seira links",
   "estateTarget.unread": "Where new Estates go could not be read.",

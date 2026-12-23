@@ -113,3 +113,13 @@ it("connects for an admin alone, and shows the credential in no answer, log line
   expect(log.includes(credential!)).toBe(false);
   expect(log).not.toContain("ABCD-1000");
 }, 90_000);
+
+it("lets an admin alone read where new Estates go, and refuses a way that can't publish yet", async () => {
+  const target = "/api/estates/target";
+  for (const who of ["member", undefined] as const) expect((await api("GET", target, who)).status).toBe(403);
+  expect(await api("GET", target, "admin")).toMatchObject({ status: 200, body: { server: null, link: false, target: null, chosen: null } });
+  const put = (as: keyof typeof tokens) => fetch(`${base}${target}`, { method: "PUT", headers: { authorization: `Bearer ${tokens[as]}`, "content-type": "application/json" }, body: '{"target":"link"}', signal: AbortSignal.timeout(20_000) });
+  expect((await put("member")).status).toBe(403);
+  expect((await put("admin")).status).toBe(409);
+  expect(existsSync(join(data, "estate-target.json"))).toBe(false);
+});

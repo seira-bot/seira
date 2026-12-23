@@ -1,11 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import type { EstateTargetStatus } from "../../shared/estate-target.ts";
 import type { PublishedPageCard } from "../../shared/published-page.ts";
 import type { ChatApps } from "../chat-apps.ts";
 import { createPagesInternalRoutes, createPublishedPageRoutes } from "../routes/published-pages.ts";
 import type { Store } from "../store.ts";
 import { applyIncludedPagesMessage, pagesAccess, pagesNotOffered } from "./access.ts";
-import { createPagesClient, type PagesClient } from "./client.ts";
+import { createPagesClient, SELF_HOSTED_MESSAGE, type PagesClient } from "./client.ts";
 import type { EstateTargetChoice } from "./estate-target.ts";
 import { createOwnEstates, type OwnEstatesAddress } from "./own-estates.ts";
 import { createPagePublisher } from "./publisher.ts";
@@ -14,7 +15,9 @@ import { PublishedPagesStore, type PublishedPageRecord } from "./store.ts";
 /** How often live published pages' folders are checked for changes. */
 const LIVE_EVERY_MS = 15_000;
 
-const LINKS_DOWN = "New Estates on this server go to Seira links, and those don't work right now, so nothing was published. An admin can reconnect or choose this server in Settings → Overview → Estates.";
+const waitingMessage = ({ server, link }: EstateTargetStatus) => (server || link
+  ? "The place an admin chose for new Estates doesn't work right now, so nothing was published. An admin can choose again in Settings → Overview → Estates."
+  : SELF_HOSTED_MESSAGE);
 
 /** Pages bots publish to a link: the bot tools' internal routes, the card's Unpublish, the desktop's sign-in message, and
  * the chat's page cards, which show a published page and its link. */
@@ -46,9 +49,8 @@ export function createPublishedPages(options: {
     ...(options.fetch ? { fetch: options.fetch } : {}) });
   const own = options.selfHosted ? createOwnEstates({ dir: join(options.dataDir, "estates"), address: options.ownAddress ?? null, ...(options.target ? { target: options.target } : {}), records: store }) : undefined;
   if (store.whole) own?.sweep();
-  const linksChosenAndDown = () => options.target?.chosen() === "link" && options.target.current() === null;
   const client: PagesClient = { publish: async (input, call) => (own?.takes(input.pageId) ? own.client.publish(input, call)
-    : !input.pageId && linksChosenAndDown() ? { ok: false, reason: "unavailable", message: LINKS_DOWN } : hosted.publish(input, call)), unpublish: (pageId, call) => (own?.holds(pageId) ? own.client : hosted).unpublish(pageId, call) };
+    : !input.pageId && options.target?.waits() ? { ok: false, reason: "unavailable", message: waitingMessage(options.target.status()) } : hosted.publish(input, call)), unpublish: (pageId, call) => (own?.holds(pageId) ? own.client : hosted).unpublish(pageId, call) };
   const apps = options.apps;
   const pageRow = (threadId: string, messageId: string) => apps?.store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "app");
   // A page card keeps its own text, the page's: only the card's link changes.

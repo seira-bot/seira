@@ -83,7 +83,7 @@ const fail = (reason: PagesFailure["reason"], message: string): PagesFailure => 
 const GONE = "That page no longer exists.";
 const UNSAVED = "This server couldn't save the page. Check its free disk space, then try again.";
 
-export function createOwnEstates(options: { dir: string; address: OwnEstatesAddress | null; target?: Pick<EstateTargetChoice, "current" | "linksWork">; records: { get(id: string): PublishedPageRecord | null; list(): readonly PublishedPageRecord[] } }) {
+export function createOwnEstates(options: { dir: string; address: OwnEstatesAddress | null; target?: Pick<EstateTargetChoice, "current">; records: { get(id: string): PublishedPageRecord | null; list(): readonly PublishedPageRecord[] } }) {
   const { address, records } = options;
   const fileOf = (id: string) => join(options.dir, `${id}.estate`);
   const urlOf = (id: string) => `${address?.origin}${PREFIX}${id}/`;
@@ -158,8 +158,7 @@ export function createOwnEstates(options: { dir: string; address: OwnEstatesAddr
 
   return {
     client,
-    /** Whether a page at a Seira link is out of this server's reach while it serves its own. */
-    get on(): boolean { return address !== null && options.target?.linksWork() !== true; },
+    on: address !== null,
     /** A new page while new Estates go on this server, or one that it holds: never a page at a Seira link. */
     takes(pageId: string | undefined): boolean {
       const record = pageId ? records.get(pageId) : null;

@@ -39,7 +39,7 @@ export function EstateTargetSettings({ connection }: { connection: EstateConnect
   useEffect(() => { void read(); }, [connected]);
 
   const choose = async (target: EstateTarget) => {
-    if (busy || target === status?.target) return;
+    if (busy || target === status?.chosen) return;
     const mine = ++asked.current;
     setBusy(true);
     setError(null);
@@ -62,20 +62,21 @@ export function EstateTargetSettings({ connection }: { connection: EstateConnect
   </>;
   const row = () => {
     if (!status) return null;
-    const { link, target, chosen } = status;
-    if (server && link) {
+    const { link, target, chosen, lost } = status;
+    if (server && link && target) {
       return (
         <SettingRow title={t("estateTarget.choose")} subtitle={target === "link" ? t("estateTarget.linkLine") : onServer} message={t("estateTarget.stays")}>
-          <Segmented label={t("estateTarget.choose")} value={target ?? "server"} disabled={busy} onChange={(next) => void choose(next)}
+          <Segmented label={t("estateTarget.choose")} value={target} disabled={busy} onChange={(next) => void choose(next)}
             options={[{ value: "server", label: t("estateTarget.server") }, { value: "link", label: t("estateTarget.link") }]} />
         </SettingRow>
       );
     }
     if (!server && !link) return <SettingRow title={t("estateTarget.none")} subtitle={t("estateTarget.noneLine")}>{null}</SettingRow>;
-    if (target === null && chosen) {
+    if (target === null) {
       return (
-        <SettingRow title={t(chosen === "link" ? "estateTarget.linkDown" : "estateTarget.serverDown")} subtitle={t("estateTarget.waiting")} message={t("estateTarget.stays")}>
-          <button type="button" disabled={busy} onClick={() => void choose(chosen === "link" ? "server" : "link")} className="ui-button">{t(chosen === "link" ? "estateTarget.useServer" : "estateTarget.useLink")}</button>
+        <SettingRow title={t(lost ? "estateTarget.lost" : chosen === "link" ? "estateTarget.linkDown" : "estateTarget.serverDown")} subtitle={t(lost ? "estateTarget.lostLine" : "estateTarget.waiting")} message={t("estateTarget.stays")}>
+          {server && <button type="button" disabled={busy} onClick={() => void choose("server")} className="ui-button">{t("estateTarget.useServer")}</button>}
+          {link && <button type="button" disabled={busy} onClick={() => void choose("link")} className="ui-button">{t("estateTarget.useLink")}</button>}
         </SettingRow>
       );
     }

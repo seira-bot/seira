@@ -12,4 +12,6 @@ export interface EstateTargetStatus {
   /** Null when nothing works, or when the way an admin chose does not work now. */
   target: EstateTarget | null;
   chosen: EstateTarget | null;
+  /** A choice was saved and can't be read, so new Estates wait for a new one. */
+  lost: boolean;
 }

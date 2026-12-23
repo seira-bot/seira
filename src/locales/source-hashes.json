@@ -41424,6 +41424,8 @@
       "estateTarget.linkDown": "08ee39f3d5900d84de2ad7c89e719e779a7196b54bc63a9bc9b29ebc0a987927",
       "estateTarget.serverDown": "f94197cf558a361b8ed3add77f9183232b1b2e22dad9d29380a53a4e5c5258ac",
       "estateTarget.waiting": "75493ac06f5a721804b3bd89fac037141428320b68762a11c03db4f9cadaa7d4",
+      "estateTarget.lost": "31ff9d889d890b69771b596163e8fb2d06c6ca43abb16a5f77b655799a186b7b",
+      "estateTarget.lostLine": "1946cda8d03c888f70e0ed1480798060e31188877dfac75493f44bf8e2c2f6fe",
       "estateTarget.useServer": "8eb48b422d9f773d956fad3661415dccc58663a770b98e0daeed013fbd4204a1",
       "estateTarget.useLink": "a7a1a04ba1926447e83c9c1326c5f3abf1d732be0e47ec593d2b3a804aaa33ba",
       "estateTarget.unread": "d5e91fc6a452ab988bf07fae538f071a896dc297db0d6396777b49efb0e14d2e",
