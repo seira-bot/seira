@@ -8,7 +8,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { Select } from "./Select";
 import { storageSize } from "./storage-size";
 
-const conversations = (key: "found" | "cleared" | "running" | "filesLeft", count: number) => t(`settings.clearHistory.${key}.${count === 1 ? "one" : "many"}`, { count });
+const conversations = (key: "found" | "cleared" | "running" | "filesLeft" | "pending", count: number) => t(`settings.clearHistory.${key}.${count === 1 ? "one" : "many"}`, { count });
 
 /** "Clear chat history…" for one bot, or for every bot when `bot` is null: asks with the space it frees, then says what went. */
 export function ClearHistoryButton({ bot, onCleared }: { bot: { id: string; name: string } | null; onCleared: () => void }) {
@@ -40,8 +40,8 @@ export function ClearHistoryButton({ bot, onCleared }: { bot: { id: string; name
     try {
       const done = await api("/api/storage/history/clear", { method: "POST", body: JSON.stringify({ bot: botId, before: preview.before }) }) as HistoryCleared;
       const text = [t("settings.clearHistory.done", { cleared: conversations("cleared", done.cleared), freed: storageSize(done.freedBytes) }),
-        ...(done.running ? [conversations("running", done.running)] : []), ...(done.filesLeft ? [conversations("filesLeft", done.filesLeft)] : [])].join(" ");
-      setResult({ ok: done.filesLeft === 0, text });
+        ...(done.running ? [conversations("running", done.running)] : []), ...(done.filesLeft ? [conversations("filesLeft", done.filesLeft)] : []), ...(done.pending ? [conversations("pending", done.pending)] : [])].join(" ");
+      setResult({ ok: done.filesLeft + done.pending === 0, text });
       setOpen(false);
       onCleared();
     } catch (cause) {

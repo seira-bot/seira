@@ -80,7 +80,7 @@ describe("clear chat history", () => {
     expect(preview.bytes).toBeGreaterThanOrEqual(1000 + 40 + 300 + 20 + 400 + 2000);
     expect(existsSync(work(scout.id, thread, "report.pdf"))).toBe(true);
 
-    expect(await history.clear(ask([scout.id]))).toEqual({ cleared: 1, running: 0, filesLeft: 0, freedBytes: preview.bytes });
+    expect(await history.clear(ask([scout.id]))).toEqual({ cleared: 1, running: 0, filesLeft: 0, pending: 0, freedBytes: preview.bytes });
     expect(threadsOf(store, scout.id)).not.toContain(thread);
     expect(store.trashedThreads()).toEqual([]);
     expect(threadsReferencing("Old")).toEqual([]);
@@ -163,6 +163,32 @@ describe("clear chat history", () => {
     running.add(chat(scout, "Continues there", { cwd: work(scout.id, source) }));
     expect(await history.clear(ask([scout.id]))).toMatchObject({ cleared: 1, filesLeft: 0 });
     expect(existsSync(work(scout.id, source, "report.pdf"))).toBe(true);
+  });
+
+  it("keeps a work folder that an MCP server, a routine or a workflow names", async () => {
+    let text = "";
+    const { store, history, chat, ask } = fixture({ references: () => text });
+    const scout = bot(store, "Scout");
+    const named = chat(scout, "Has the script"), other = chat(scout, "Other");
+    text = JSON.stringify([{ command: "node", args: [work(scout.id, named, "server.js")] }, { sourceThreadId: other }]);
+    expect(await history.clear(ask([scout.id]))).toMatchObject({ cleared: 2, filesLeft: 0 });
+    expect(existsSync(work(scout.id, named, "report.pdf"))).toBe(true);
+    expect(existsSync(work(scout.id, other))).toBe(false);
+  });
+
+  it("stops for a backup or a move, and a later clear takes what was left", async () => {
+    let paused = false;
+    const { store, history, chat, ask } = fixture({ paused: () => paused });
+    const scout = bot(store, "Scout");
+    const thread = chat(scout, "Old");
+    paused = true;
+    expect(await history.clear(ask([scout.id]))).toMatchObject({ cleared: 0, pending: 1 });
+    await history.resume();
+    expect(existsSync(work(scout.id, thread, "report.pdf"))).toBe(true);
+    paused = false;
+    expect(await history.clear(ask([scout.id]))).toMatchObject({ cleared: 1, pending: 0 });
+    expect(threadsOf(store, scout.id)).not.toContain(thread);
+    expect(existsSync(work(scout.id, thread))).toBe(false);
   });
 
   it("never touches a folder of the person that a conversation worked in", async () => {

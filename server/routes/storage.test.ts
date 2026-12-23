@@ -24,7 +24,7 @@ function setup() {
     mayClear: () => () => "yes",
     history: {
       preview: async ({ botIds, before }) => { asked.push({ kind: "preview", botIds, before }); return { threads: 1, running: 0, bytes: 5, before }; },
-      clear: async ({ botIds, before }) => { asked.push({ kind: "clear", botIds, before }); return before === 1 ? null : { cleared: 1, running: 0, filesLeft: 0, freedBytes: 5 }; },
+      clear: async ({ botIds, before }) => { asked.push({ kind: "clear", botIds, before }); return before === 1 ? null : { cleared: 1, running: 0, filesLeft: 0, pending: 0, freedBytes: 5 }; },
     },
     measure: async (bots) => {
       measured.push(bots.map((bot) => bot.id));
@@ -101,7 +101,7 @@ describe("clear history routes", () => {
     const { call, asked } = setup();
     expect((await call("/api/storage/history?bot=mine&days=30")).body).toEqual({ threads: 1, running: 0, bytes: 5, before: NOW - 30 * DAY });
     expect((await call("/api/storage/history")).body.before).toBe(NOW);
-    expect((await call(clear, OWNER, "POST", { bot: "mine", before: NOW - 30 * DAY })).body).toEqual({ cleared: 1, running: 0, filesLeft: 0, freedBytes: 5 });
+    expect((await call(clear, OWNER, "POST", { bot: "mine", before: NOW - 30 * DAY })).body).toEqual({ cleared: 1, running: 0, filesLeft: 0, pending: 0, freedBytes: 5 });
     expect(asked).toEqual([
       { kind: "preview", botIds: ["mine"], before: NOW - 30 * DAY },
       { kind: "preview", botIds: ["mine", "edits", "views", "hidden"], before: NOW },

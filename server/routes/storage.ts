@@ -1,6 +1,6 @@
 // Security: sizes of a bot go only to someone who may manage it (the owner, an admin, or on a Team Cloud a member who
 // can edit it) and who sees it; the report names bots and byte counts, never a path. The same people clear a bot's chat
-// history, each only the conversations they may delete one by one, and never a bot's own process.
+// history, each only the conversations they may delete one by one. A caller of service trust (a bot's process there) never does.
 import { HISTORY_AGES, type StorageReport } from "../../shared/storage-report.ts";
 import type { createClearHistory, MayClear } from "../clear-history.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";

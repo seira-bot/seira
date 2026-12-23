@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -54,6 +55,29 @@ describe.runIf(process.platform === "linux")("removeTree through open folders", 
     expect(existsSync(join(root, "work"))).toBe(false);
   });
 
+  it("removes the rest when an entry is nested too deep, and then says so", async () => {
+    mkdirSync(join(root, "work", "a", ...Array.from({ length: 300 }, () => "d")), { recursive: true });
+    for (const name of ["0", "b", "z"]) writeFileSync(join(root, "work", name), "x");
+    await expect(removeTree(root, join(root, "work"))).rejects.toThrow("nested too deep");
+    expect(readdirSync(join(root, "work"))).toEqual(["a"]);
+  });
+
+  it("never follows a parent folder that is swapped for a link", async () => {
+    mkdirSync(join(outside, "work"));
+    writeFileSync(join(outside, "work", "keep.txt"), "keep");
+    for (let i = 0; i < 200; i++) {
+      const parent = join(root, `p${i}`);
+      mkdirSync(join(parent, "work"), { recursive: true });
+      writeFileSync(join(parent, "work", "a"), "a");
+      const removal = removeTree(root, join(parent, "work")).catch(() => {});
+      for (let turn = 0; turn < i % 12; turn++) await new Promise((resolve) => setImmediate(resolve));
+      renameSync(parent, join(sandbox, `moved${i}`));
+      symlinkSync(outside, parent);
+      await removal;
+      expect(readFileSync(join(outside, "work", "keep.txt"), "utf8")).toBe("keep");
+    }
+  });
+
   it("never reaches a folder that is swapped in while it works", async () => {
     for (let i = 0; i < 300; i++) mkdirSync(join(root, "work", `d${i}`, "in"), { recursive: true });
     for (let i = 0; i < 50; i++) writeFileSync(join(outside, `f${i}`), "x");
@@ -72,5 +96,17 @@ describe.runIf(process.platform === "linux")("removeTree through open folders", 
     await swap;
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
     for (let i = 0; i < 50; i++) expect(existsSync(join(outside, `f${i}`))).toBe(true);
+  });
+});
+
+/** A mount needs its own user namespace, which some hosts forbid. */
+const mounts = process.platform === "linux" && spawnSync("unshare", ["-rm", "true"]).status === 0;
+describe.runIf(mounts)("removeTree and a mounted folder", () => {
+  it.each(["work", "work/deep/mounted"])("leaves a folder mounted at %s as it is", (place) => {
+    mkdirSync(join(root, place), { recursive: true });
+    const code = `import(${JSON.stringify(new URL("./remove-tree.ts", import.meta.url).href)}).then(({ removeTree }) => removeTree(process.argv[1], process.argv[1] + "/work")).then(() => console.log("removed"), (error) => console.log(error.message))`;
+    const run = spawnSync("unshare", ["-rm", "sh", "-c", 'mount --bind "$1" "$2/$3" && exec "$4" --experimental-strip-types -e "$5" "$2"', "sh", outside, root, place, process.execPath, code], { encoding: "utf8" });
+    expect(run.stdout.trim(), run.stderr).toContain("mounted");
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
   });
 });

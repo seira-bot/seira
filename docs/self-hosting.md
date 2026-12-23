@@ -1643,25 +1643,35 @@ be undone.
 
 Each conversation goes with its messages, its work folder
 (`task-workspaces/<bot>/<conversation>`), tool results, checkpoints, engine
-session files, and the attachments only it used. Conversations in the Trash go
-too. These stay:
+session files, whiteboards, and the attachments only it used. Conversations in
+the Trash go too. These stay:
 
 - Bots, with their folders (memory and skills), routines, workflows, keys and
   settings.
-- A conversation that is running, and one in a channel.
+- A conversation that is running, waits for a teammate or has a message
+  waiting, and one in a channel.
 - A folder of your own that a conversation worked in. Only Seira's checkpoints
   of it go, once no other conversation of the bot works there.
-- A work folder that another conversation still works in, and an attachment or
-  engine session that something else still uses.
-- An app that a conversation published stays online, but if its site record was
-  in the work folder, Seira may no longer list it under its bot. Unpublish it first if you do not
-  want it.
+- A work folder that another conversation still works in, or that an MCP
+  server, a routine or a workflow names; and an attachment or engine session
+  that something else still uses.
+- A folder you mounted inside a work folder.
+
+An app that a conversation published stays online, but if its site record was
+in the work folder, Seira may no longer list it under its bot. Unpublish it
+first if you do not want it.
 
 Only the owner or an admin can clear. On a Team Cloud that covers the
-conversations they may delete, never another member's private ones. A bot cannot
-clear history. A stop or a restart in the middle loses nothing: Seira finishes
-the removal at its next start. A file that Seira may not delete, such as one a
-container wrote as another user, stays on disk, and the result says so.
+conversations they may delete, never another member's private ones. On a server
+with owner trust for local requests (the default of a self-hosted server), a
+program on the machine, a bot's included, counts as the owner here as
+everywhere else; `SEIRA_LOOPBACK_TRUST=service` turns that off.
+
+A stop or a restart in the middle loses nothing: Seira finishes the removal at
+its next start. A file that Seira may not delete, such as one a container wrote
+as another user, stays in the work folder while everything else goes. The
+result says so and the server's log names the conversation, so that you can
+delete the folder yourself.
 
 ## Putting a proxy in front
 

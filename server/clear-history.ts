@@ -38,7 +38,10 @@ export interface ClearHistoryDeps {
   keptAttachments(): ReadonlySet<string> | null;
   engineFolders(): EngineSessionFolders;
   uploadsByThread?(): Map<string, Set<string>>;
-  /** True while a backup, restore or move needs the data folder still. */
+  /** Saved text that may name a file for later use: MCP servers, routines and workflows. A work folder it names stays. */
+  references?(): string;
+  /** Holds off a backup or restore; throws, or answers true from `paused`, while one or a move needs the data folder still. */
+  lease?(): () => void;
   paused?(): boolean;
   removeTree?: typeof removeTree;
   warn?(line: string): void;
@@ -70,7 +73,8 @@ export function createClearHistory(deps: ClearHistoryDeps) {
     for (const bot of deps.store.bots) {
       if (!ID.test(bot.id) || !botIds.includes(bot.id)) continue;
       for (const task of bot.tasks ?? []) {
-        if (!ID.test(task.threadId) || task.purgingAt !== undefined || (task.updatedAt ?? task.createdAt) > before) continue;
+        // One that an earlier clear left unfinished is taken again.
+        if (!ID.test(task.threadId) || (task.purgingAt !== undefined && !task.purgeFiles) || (task.updatedAt ?? task.createdAt) > before) continue;
         const answer = may(bot.id, task.threadId, task.trashedAt !== undefined);
         if (answer === "running") running++;
         // The empty conversation a bot always has is not history.
@@ -81,26 +85,26 @@ export function createClearHistory(deps: ClearHistoryDeps) {
   }
 
   /** Folders that something which stays works in: a conversation, a bot or a room can be set to another one's folder. */
-  function foldersInUse(going: ReadonlySet<string>): string[] {
+  function foldersInUse(going: ReadonlySet<string>): { paths: string[]; text: string } {
     const used: Array<string | null | undefined> = [];
     for (const bot of deps.store.bots) {
       used.push(bot.cwd);
       for (const task of bot.tasks ?? []) if (!going.has(`${bot.id}/${task.threadId}`) && !task.purgeFiles) used.push(task.cwd);
     }
     for (const room of deps.store.groups) used.push(room.cwd, room.pinnedCwd, ...(room.tasks ?? []).map((task) => task.pinnedCwd));
-    return used.filter((path): path is string => Boolean(path)).map(real);
+    return { paths: used.filter((path): path is string => Boolean(path)).map(real), text: deps.references?.() ?? "" };
   }
 
   /** What only this conversation has on disk by its own name, all inside the data folder. */
-  function ownPaths({ botId, task }: Picked, inUse: readonly string[]): string[] {
+  function ownPaths({ botId, task }: Picked, inUse: ReturnType<typeof foldersInUse>): string[] {
     const folder = workFolder(botId, task.threadId);
     const place = join(real(join(data, "task-workspaces", botId)), task.threadId);
     const within = (path: string) => path === place || path.startsWith(place + sep);
     const checkpoint = (worktree: string) => join(data, "checkpoints", botId, checkpointKey(worktree));
     const cwd = task.cwd ? real(task.cwd) : null;
     return [
-      ...(inUse.some(within) ? [] : [folder, checkpoint(place), join(data, "task-workspaces", ".pruned", botId, `${task.threadId}.json`)]),
-      ...(cwd && cwd !== place && !inUse.includes(cwd) ? [checkpoint(cwd)] : []),
+      ...(inUse.paths.some(within) || new RegExp(`${botId}[\\\\/]+${task.threadId}(?![\\w-])`).test(inUse.text) ? [] : [folder, checkpoint(place), join(data, "task-workspaces", ".pruned", botId, `${task.threadId}.json`)]),
+      ...(cwd && cwd !== place && !inUse.paths.includes(cwd) ? [checkpoint(cwd)] : []),
       ...(task.threadId.length <= 80 ? [...new Set(toolResultFolders(task.threadId))].map((name) => join(data, "tool-results", name)) : []),
     ];
   }
@@ -160,8 +164,10 @@ export function createClearHistory(deps: ClearHistoryDeps) {
 
   const resume = () => alone(async () => {
     for (const bot of deps.store.bots) for (const task of bot.tasks ?? []) {
+      if (!task.purgeFiles) continue;
       if (deps.paused?.()) return;
-      if (task.purgeFiles) await finish({ botId: bot.id, task });
+      const release = deps.lease?.();
+      try { await finish({ botId: bot.id, task }); } finally { release?.(); }
     }
   });
 
@@ -186,11 +192,11 @@ export function createClearHistory(deps: ClearHistoryDeps) {
         const live = own.filter(({ task }) => task.trashedAt === undefined).map(({ task }) => task.threadId);
         if (live.length) deps.trash(botId, live);
         const begun = new Set(deps.store.beginHistoryClear(botId, own.map(({ task }) => task.threadId)));
-        marked.push(...own.filter(({ task }) => begun.has(task.threadId)));
+        marked.push(...own.filter(({ task }) => begun.has(task.threadId) || task.purgeFiles));
       }
-      let filesLeft = 0;
-      for (const one of marked) if (await finish(one) !== "gone") filesLeft++;
-      return { cleared: marked.length, running, filesLeft, freedBytes: Math.max(0, before - await bytesOf(paths)) };
+      const ended = { gone: 0, "files-left": 0, pending: 0 };
+      for (const one of marked) ended[deps.paused?.() ? "pending" : await finish(one)]++;
+      return { cleared: marked.length - ended.pending, running, filesLeft: ended["files-left"], pending: ended.pending, freedBytes: Math.max(0, before - await bytesOf(paths)) };
     }),
 
     resume,

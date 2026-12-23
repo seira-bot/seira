@@ -39,7 +39,7 @@ beforeEach(() => {
 afterEach(() => { flushSync(() => root.unmount()); host.remove(); });
 
 it("shows the space to be freed before anything goes, then what was freed", async () => {
-  fixture.answer = (path) => path.endsWith("/clear") ? { cleared: 3, running: 1, filesLeft: 0, freedBytes: 12 * MB } : { threads: 3, running: 1, bytes: 12 * MB, before: 77 };
+  fixture.answer = (path) => path.endsWith("/clear") ? { cleared: 3, running: 1, filesLeft: 0, pending: 0, freedBytes: 12 * MB } : { threads: 3, running: 1, bytes: 12 * MB, before: 77 };
   await openFor({ id: "scout", name: "Scout" });
   expect(dialog()!.textContent).toContain("Clear Scout's chat history?");
   expect(dialog()!.querySelector("[data-clear-history-preview]")!.textContent).toBe("3 conversations, 12 MB to free. 1 running conversation stays.");
@@ -67,7 +67,7 @@ it("asks again for another age, for every bot, and offers no clear when nothing 
 
 it("stays open with the server's reason when the clear fails, and says when files stayed", async () => {
   let fail = true;
-  fixture.answer = (path) => !path.endsWith("/clear") ? { threads: 1, running: 0, bytes: 10, before: 5 } : fail ? new Error("Already clearing") : { cleared: 1, running: 0, filesLeft: 1, freedBytes: 0 };
+  fixture.answer = (path) => !path.endsWith("/clear") ? { threads: 1, running: 0, bytes: 10, before: 5 } : fail ? new Error("Already clearing") : { cleared: 1, running: 0, filesLeft: 1, pending: 0, freedBytes: 0 };
   await openFor(null);
   button("Clear for good").click();
   await settle();

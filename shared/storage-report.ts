@@ -40,5 +40,7 @@ export interface HistoryCleared {
   running: number;
   /** Cleared conversations with a file that could not be removed. */
   filesLeft: number;
+  /** Conversations that are out of reach but not removed yet; Seira goes on later. */
+  pending: number;
   freedBytes: number;
 }
