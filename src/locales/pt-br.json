@@ -726,7 +726,7 @@
   "releaseNotes.items.backupCompressed.title": "Os backups completos estão menores",
   "releaseNotes.items.backupCompressed.body": "Um backup completo agora é comprimido: textos e bancos de dados ocupam cerca de um quarto do espaço; imagens e vídeos ficam quase iguais. A versão 0.1.235 e as anteriores não abrem um backup novo, então atualize o outro Seira primeiro. Seus backups antigos ainda abrem.",
   "releaseNotes.items.teamFilesCap.title": "Os arquivos da equipe respeitam o limite de espaço",
-  "releaseNotes.items.teamFilesCap.body": "Envios feitos ao mesmo tempo podiam, juntos, passar dos 5 GB dos Arquivos da equipe. Agora o Seira conta os envios ainda em andamento e recusa um que não caiba.",
+  "releaseNotes.items.teamFilesCap.body": "Em um Team Cloud, envios feitos ao mesmo tempo podiam, juntos, passar dos 5 GB dos Arquivos da equipe. Agora o Seira conta os envios ainda em andamento e recusa um que não caiba.",
   "releaseNotes.items.pairPlainHttp.title": "Pareamento mais seguro em servidores sem https",
   "releaseNotes.items.pairPlainHttp.body": "Parear um navegador com um servidor aberto sem https está mais protegido. Atualize o servidor para ter isso. Um endereço https ainda é a opção mais segura.",
   "releaseNotes.items.documents.title": "Escreva documentos com um bot no chat",

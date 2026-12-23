@@ -572,7 +572,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Paired devices",
     place: "Settings → Phone & devices → Paired",
     does: "The phones and computers paired with this server. Rename gives a device its own name, so two of the same model are easy to tell apart. Revoke ends its access.",
-    releaseNotes: ["renameDevices"],
+    releaseNotes: ["pairPlainHttp", "renameDevices"],
   },
   {
     id: "computers",
@@ -644,6 +644,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "A bot attaches a finished file to the chat so the person can preview and download it. Its name opens text, Markdown, HTML and PDF files.",
     tools: ["attach_file"],
     releaseNotes: ["pdfPreview", "textPreview", "htmlPreviewErrors"],
+  },
+  {
+    id: "team-files",
+    name: "Team files",
+    place: "Team files in the sidebar, on a Team Cloud only",
+    does: "One folder, up to 5 GB, for the whole team and its bots, such as records and templates. Every bot can read it. A bot changes files there only when an admin turns on Can edit team files for it.",
+    releaseNotes: ["teamFilesCap"],
   },
   {
     id: "secrets",
