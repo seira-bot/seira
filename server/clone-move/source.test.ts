@@ -72,3 +72,44 @@ it("cancels here first, and tells the new server again when it is asked again", 
   expect(target.target.state(operation)).toBe("expired");
   expect(asked.filter((step) => step === "cancel")).toHaveLength(2);
 });
+
+it("frees the new server from a cancelled clone before it asks for another one", async () => {
+  const target = installation("new");
+  let up = false, stages = 0;
+  const { source, move } = old({
+    open: () => says(200, { identity: target.identity(), grant: "g".repeat(43) }),
+    stage: ({ operation, source: from }) => { stages += 1; return says(200, { staged: target.target.stage({ operation, source: from, expiresAt: Date.now() + 60_000, busy: () => false }) }); },
+    status: ({ operation }) => says(200, { state: target.target.state(operation) }),
+    cancel: ({ operation, cancel }) => {
+      if (!up) return new Error("connection refused");
+      target.target.cancel(operation, cancel);
+      return says(200, { state: "expired" });
+    },
+  });
+  const { operation } = await source.reserve("https://new.example.com", "code");
+  await source.undo(operation);
+  await expect(source.reserve("https://new.example.com", "code")).rejects.toThrow("didn't answer");
+  expect(move.source.current()?.operation, "the only word that frees the new server is lost").toBe(operation);
+  up = true;
+  await expect(source.reserve("https://other-name.example.com", "code")).rejects.toThrow("still waited for the clone that you cancelled");
+  expect([target.target.state(operation), stages]).toEqual(["expired", 1]);
+});
+
+it("lets an owner without a settled passkey cancel, but not start a stopped server again", async () => {
+  const target = installation("new");
+  const { source, move } = old({
+    open: () => says(200, { identity: target.identity(), grant: "g".repeat(43) }),
+    stage: ({ operation, source: from }) => says(200, { staged: target.target.stage({ operation, source: from, expiresAt: Date.now() + 60_000, busy: () => false }) }),
+    status: ({ operation }) => says(200, { state: target.target.state(operation), staged: target.target.staged(operation) }),
+    commit: () => new Error("lost"),
+    cancel: () => new Error("lost"),
+  });
+  const { operation } = await source.reserve("https://new.example.com", "code");
+  await source.confirm(operation);
+  await expect(source.undo(operation, "Sign in with your passkey.")).rejects.toThrow("Sign in with your passkey.");
+  expect(move.source.state(operation)).toBe("frozen");
+  const other = old({ open: () => says(200, { identity: installation("third").identity(), grant: "g".repeat(43) }), stage: () => new Error("lost"), status: () => new Error("lost"), cancel: () => new Error("lost") });
+  await expect(other.source.reserve("https://wrong.example.com", "code")).rejects.toThrow("didn't answer");
+  const reserved = other.move.source.current()!.operation;
+  expect((await other.source.undo(reserved, "Sign in with your passkey."))?.state).toBe("cancelled");
+});

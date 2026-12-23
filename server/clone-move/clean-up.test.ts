@@ -72,6 +72,32 @@ it("takes its own setup codes back after a whole restore, from the first of two 
   expect(existsSync(join(dataDir, "moved.json"))).toBe(false);
 });
 
+it("remembers a setup code of its own that was used on the copy", () => {
+  const giveUp = ended();
+  put("setup-code.json", { used: ["copied", "mine"], opened: {} });
+  put(".backups/safety-a/manifest.json", { createdAt: "2026-12-23T01:00:00.000Z", originalEntries: ["setup-code.json"] });
+  put(".backups/safety-a/data/setup-code.json", { used: [], opened: { mine: 5 } });
+  giveUp();
+  expect(cleanUp()).toBe(true);
+  expect(read("setup-code.json")).toEqual({ used: ["mine"], opened: { mine: 5 } });
+});
+
+it("goes on after a first try that failed, though a backup was made since then", () => {
+  const giveUp = ended();
+  put("setup-code.json", COPIED);
+  put("config.json", "{");
+  put(".backups/safety-a/manifest.json", { createdAt: "2026-12-23T01:00:00.000Z", originalEntries: ["setup-code.json"] });
+  put(".backups/safety-a/data/setup-code.json", OWN);
+  giveUp();
+  expect(cleanUp()).toBe(false);
+  put("config.json", {});
+  put(".backups/safety-z/manifest.json", { createdAt: "2026-12-23T00:00:00.000Z", originalEntries: ["setup-code.json"] });
+  put(".backups/safety-z/data/setup-code.json", COPIED);
+  expect(cleanUp()).toBe(true);
+  expect(read("setup-code.json")).toEqual(OWN);
+  expect(readdirSync(dataDir).filter((name) => name.startsWith(".backups"))).toEqual([]);
+});
+
 it("keeps everything, and stays held, while a restore can't be undone", () => {
   const giveUp = ended();
   put("bots.json", "copied");

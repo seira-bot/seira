@@ -29,6 +29,8 @@ export interface CloneHostDeps {
   upkeep(): boolean;
   /** A computer, a browser install or the engines themselves are being set up, changed or used without a turn. */
   machineWorks(): boolean;
+  /** A backup or a restore is under way. */
+  backingUp(): boolean;
   /** Closes helpers that stay open between turns: tool servers, browsers, a phone's screen. */
   closeHelpers(goOn: () => boolean): Promise<unknown>;
 }
@@ -55,6 +57,7 @@ export function createCloneHost(deps: CloneHostDeps) {
     { name: "calls", running: deps.call.open, stop: deps.call.stop },
     { name: "sign-ins", running: () => deps.signIns.active, stop: () => { for (const { instanceId } of deps.registry.instances()) deps.signIns.clearInstance(instanceId); } },
     { name: "upkeep", running: deps.upkeep },
+    { name: "a backup or a restore", running: deps.backingUp },
     { name: "computers", running: deps.machineWorks },
     { name: "engine work", running: () => move.working() !== 0 },
     { name: "engine processes", running: () => engineProcesses() !== 0, stop: (goOn) => Promise.all([closeEngines(), deps.closeHelpers(goOn)]), rests: true },

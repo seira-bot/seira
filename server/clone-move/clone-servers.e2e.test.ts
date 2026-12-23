@@ -137,9 +137,8 @@ it("clones, commits and undoes through lost answers, restarts and a new server t
   expect((await ask("reserve", { address: proxy.address, code: await target.code() })).body.clone).toMatchObject({ operation, state: "reserved", address: proxy.address, target: "staged" });
   expect((await target.request("GET", "/api/auth/sessions")).body.sessions, "the code's session stayed").toEqual([]);
 
-  for (const who of [undefined, tokens.old, tokens.email, tokens.member, tokens.phone, tokens.script]) {
-    for (const step of ["confirm", "undo"]) expect((await ask(step, { operation }, who ?? "")).status, step).toBeGreaterThanOrEqual(401);
-  }
+  for (const who of [undefined, tokens.old, tokens.email, tokens.member, tokens.phone, tokens.script]) expect((await ask("confirm", { operation }, who ?? "")).status).toBeGreaterThanOrEqual(401);
+  for (const who of [undefined, tokens.member, tokens.phone, tokens.script]) expect((await ask("undo", { operation }, who ?? "")).status).toBeGreaterThanOrEqual(401);
   expect(source.record().source.state).toBe("reserved");
 
   proxy.state.lose = "commit";
@@ -151,6 +150,7 @@ it("clones, commits and undoes through lost answers, restarts and a new server t
   expect(await ask("confirm", { operation })).toMatchObject({ status: 200, body: { clone: { state: "frozen", target: "committed", waitsFor: [] } } });
   expect([await source.says("No more"), await target.says("Hello")]).toEqual([409, 202]);
 
+  for (const who of [tokens.old, tokens.email]) expect((await ask("undo", { operation }, who)).status).toBe(403);
   proxy.state.down = true;
   expect(await ask("undo", { operation })).toMatchObject({ status: 200, body: { clone: { state: "frozen", target: "unreachable", problem: expect.stringContaining("didn't answer") } } });
   expect([await source.says("Still not"), await target.says("Still me")]).toEqual([409, 202]);

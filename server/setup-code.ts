@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PAIRING_CODE_ALPHABET, readPairingInput } from "../shared/pairing-code.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { ensurePrivateDir } from "./data-dir.ts";
@@ -31,6 +31,16 @@ export function guessableSetupCode(code: string): boolean {
 }
 
 interface SetupRecord { used: string[]; opened: Record<string, number> }
+
+export const SETUP_CODE_FILE = "setup-code.json";
+
+/** Marks in the record `into` each code that it opened and that the record `from`, which took its place, saw used. */
+export function keepUsedSetupCodes(from: string, into: string): void {
+  const now = readRecord(from), own = readRecord(into);
+  if (now === "unreadable" || own === "unreadable") return;
+  const used = now.used.filter((hash) => own.opened[hash] !== undefined && !own.used.includes(hash));
+  if (used.length) writeRecord(dirname(into), into, { ...own, used: [...own.used, ...used] });
+}
 
 function readRecord(file: string): SetupRecord | "unreadable" {
   let text: string;
@@ -87,7 +97,7 @@ export function openSetupCode(input: {
     return;
   }
   const hash = sha256(read.code);
-  const file = join(input.dataDir, "setup-code.json");
+  const file = join(input.dataDir, SETUP_CODE_FILE);
   const now = (input.now ?? Date.now)();
   const record = readRecord(file);
   if (record === "unreadable") {

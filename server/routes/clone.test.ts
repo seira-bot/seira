@@ -31,16 +31,23 @@ function routes(source: Partial<CloneSource> | null, live = () => true) {
 }
 
 it("confirms and undoes only for an admin who signed in with a passkey a moment ago", async () => {
-  const confirm = vi.fn(async () => ({ operation, state: "frozen" }) as never), undo = vi.fn(async () => ({ operation, state: "resumed" }) as never);
+  const confirm = vi.fn(async () => ({ operation, state: "frozen" }) as never), undo = vi.fn(async (_operation: string, _refusal?: string | null) => ({ operation, state: "resumed" }) as never);
   const { send, audit } = routes({ confirm, undo });
+  const OWNERS_FROM = 6;
   const others: RequestAuth[] = [
     { kind: "loopback", scopes: ["admin", "client"] }, signedIn({}, ["client"]), signedIn({ token: true }), signedIn({ pairedDevice: true }), signedIn({ moveOut: "x" }), signedIn({ moveIn: "x" }),
     signedIn({ passkeyId: undefined, email: "owner@example.test" }), signedIn({ createdAt: NOW - ADD_WINDOW_MS }), signedIn({ passkeyId: "new" }), signedIn({ passkeyId: "gone" }),
   ];
-  for (const auth of others) for (const step of ["confirm", "undo"]) expect(await send(step, auth)).toMatchObject({ status: 403 });
+  for (const auth of others) expect(await send("confirm", auth)).toMatchObject({ status: 403 });
+  for (const auth of others.slice(0, OWNERS_FROM)) expect(await send("undo", auth)).toMatchObject({ status: 403 });
   expect([confirm.mock.calls, undo.mock.calls, audit.mock.calls]).toEqual([[], [], []]);
+  // What an undo may do without the passkey, the source decides: it knows whether this server stopped.
+  for (const auth of others.slice(OWNERS_FROM)) await send("undo", auth);
+  expect(undo.mock.calls.map(([, refusal]) => refusal)).toEqual(others.slice(OWNERS_FROM).map(() => expect.stringContaining("passkey")));
+  audit.mockClear();
   expect(await send("confirm", signedIn())).toMatchObject({ status: 200, body: { clone: { state: "frozen" } } });
   expect(await send("undo", signedIn())).toMatchObject({ status: 200, body: { clone: { state: "resumed" } } });
+  expect(undo).toHaveBeenLastCalledWith(operation, null);
   expect(audit.mock.calls.map(([, , row]) => row.action)).toEqual(["clone.confirm", "clone.undo"]);
 });
 

@@ -23,6 +23,7 @@ const TEXT = {
   notAsked: "This server knows no such clone.",
   gone: "The new server doesn't wait for this clone any more. Cancel it and start again.",
   odd: "The new server gave an answer that this server can't use. Update both servers, then try again.",
+  letGo: "The new server still waited for the clone that you cancelled. It starts again now. Make a new pairing code there in a moment, then try again.",
   notSaved: "The new server couldn't save how far the clone is. Look for a full disk there, then try again.",
 } as const;
 /** An address that this server doesn't ask, in the clone's own words. */
@@ -129,6 +130,16 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     };
   }
 
+  /** The new server may still wait for a clone that was cancelled here while it couldn't hear that. The word for it can
+   * be signed only until another clone takes its place in the record. */
+  async function letGo(address: string, operation: string): Promise<void> {
+    const status = await call(address, "status", { operation });
+    if (status.got === "refusal") return;
+    if (wanted(status, targetStatus).state !== "staged") return;
+    wanted(await call(address, "cancel", { operation, cancel: move.source.cancel(operation) }), z.object({ state: z.literal("expired") }));
+    throw new PublicError(TEXT.letGo, 409);
+  }
+
   const reserve = (typed: string, code: string) => inTurn(async () => {
     const said = problem();
     if (said) throw new PublicError(said, 409);
@@ -139,6 +150,7 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     if (before && !["reserved", "cancelled", "resumed"].includes(before.state)) throw new PublicError("This server is being cloned already. Undo that first.", 409);
     if (move.refusal()) throw new PublicError(move.refusal()!, 409);
     const { identity, grant: value } = wanted(await call(address, "open", { code }), z.object({ identity: installationIdentity, grant: z.string().min(20).max(200) }));
+    if (before?.state === "cancelled" && before.target.installation === identity.installation && before.target.key === identity.key) await letGo(address, before.operation);
     // The same clone goes on after a lost answer or a restart. Another one needs this one cancelled first.
     const same = before?.state === "reserved" && before.address === address && before.target.installation === identity.installation && before.target.key === identity.key;
     const operation = same ? before.operation : move.source.reserve(identity, address).operation;
@@ -170,8 +182,10 @@ export function createCloneSource({ move, host, problem, whileIdle, fetch: ask =
     return (await view(answer))!;
   });
 
-  const undo = (operation: string) => inTurn(async () => {
+  /** `refusal`: why this person may not start this server again. Cancelling a clone that never stopped it needs no more. */
+  const undo = (operation: string, refusal: string | null = null) => inTurn(async () => {
     const source = known(operation);
+    if (refusal && source.state !== "reserved" && source.state !== "cancelled") throw new PublicError(refusal, 403);
     if (source.state === "reserved" || source.state === "cancelled") {
       // This server is free from here, whatever the new one answers: that one waits until it hears this, or half a day.
       const answer = await call(source.address, "cancel", { operation, cancel: move.source.cancel(operation) });

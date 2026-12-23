@@ -33,6 +33,7 @@ function server() {
     call: { open: () => state.call, stop: async () => {} },
     signIns: { get active() { return state.signIn; }, clearInstance: () => {} },
     upkeep: () => state.upkeep,
+    backingUp: () => false,
     machineWorks: () => state.machine,
     closeHelpers: async (goOn: () => boolean) => { closed.push("helpers"); state.whileClosing(); if (!goOn()) closed.push("told to stop"); },
   } as unknown as CloneHostDeps);

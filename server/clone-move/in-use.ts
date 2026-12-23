@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { BotRecord, Store } from "../store.ts";
+import { isMemorySeed } from "../workspace.ts";
 import { replacedByClone } from "./clean-up.ts";
 
 /** What a server writes by itself, before anyone asks a bot for something: marks, caches and what its first bot saw. */
@@ -15,11 +16,12 @@ const OWN_FILES = new Set([
   "memory-upkeep.json", "skill-review.json", "rhythm.json", "room-reads.json", "person-names.json", "person-languages.json", "time-zone.json",
   "push-devices.json", "push-activity.json", "server-update.json", "server-restart-request.json", "update-hold-notice.json", "app-settings-undo.json",
 ]);
-const OWN_FOLDERS = new Set(["admin-activity", "doctor-backups", "hook-tokens", "logs", "tmp", ".tmp", "usage"]);
+/** `events`, `native` and `memory-journal` are logs of chats and memories, which are looked for themselves. */
+const OWN_FOLDERS = new Set(["admin-activity", "doctor-backups", "events", "hook-tokens", "logs", "memory-journal", "native", "tmp", ".tmp", "usage"]);
 const SPARE_CONFIG = /^config\.json\.bak\./u;
 /** The tables that hold what a person made or asked for. */
 const WORK_TABLES: Readonly<Record<string, readonly string[]>> = {
-  "messages.db": ["chat_followups", "memory_files"],
+  "messages.db": ["chat_followups"],
   "runtime.db": ["assignments", "inbox", "subagent_groups"],
   "workflows.db": ["workflows", "workflow_proposals", "workflow_runs"],
   "whiteboards.db": ["boards"],
@@ -29,6 +31,8 @@ const WORK_TABLES: Readonly<Record<string, readonly string[]>> = {
 const DATABASE_FILE = /^(.*\.db)(?:-wal|-shm)?$/u;
 /** A bot's first files: its instructions, empty while the bot has none, and their history. */
 const FIRST_BOT_FILES = /^bots\/[^/]+\/(?:SOUL\.md|history\.ndjson)$/u;
+/** The nightly upkeep writes it, with the same words for every bot. */
+const FIRST_MEMORY = /^workspaces\/[^/]+\/MEMORY\.md$/u;
 
 /** What a new server's one bot has. Its name, look and model are quick choices that a person makes in the first minute. */
 const FIRST_BOT_FIELDS = new Set<string>([
@@ -40,7 +44,7 @@ const isFirstBot = (bot: BotRecord) => Boolean(bot.defaultBot) && Object.entries
 
 export interface InUseDeps {
   dataDir: string;
-  store: Pick<Store, "bots" | "groups" | "messagesFor" | "tasks">;
+  store: Pick<Store, "bots" | "groups" | "messagesFor">;
   /** Routines, webhooks and the like, on or off. */
   automations(): number;
 }
@@ -70,6 +74,7 @@ function foreign(dataDir: string, path: string): string | null {
   const database = DATABASE_FILE.exec(path)?.[1];
   if (database && WORK_TABLES[database]) return database !== path || !databaseInUse(full, WORK_TABLES[database]) ? null : path;
   if (OWN_FILES.has(path) || SPARE_CONFIG.test(path) || FIRST_BOT_FILES.test(path)) return null;
+  if (FIRST_MEMORY.test(path) && isMemorySeed(readFileSync(full, "utf8"))) return null;
   return path.endsWith(".json") && ["[]", "{}"].includes(readFileSync(full, "utf8").trim()) ? null : path;
 }
 
@@ -79,7 +84,7 @@ export function inUse({ dataDir, store, automations }: InUseDeps): string | null
   if (others.length) return "more than one bot";
   if (store.groups.length) return "a room";
   if (automations() > 0) return "a routine or a trigger";
-  if (first && (!isFirstBot(first) || store.tasks(first.id).length > 1 || store.messagesFor(first.threadId).some((message) => message.role === "user"))) return "a bot that was used or set up";
+  if (first && (!isFirstBot(first) || (first.tasks?.length ?? 0) > 1 || store.messagesFor(first.threadId).some((message) => message.role === "user"))) return "a bot that was used or set up";
   for (const name of replacedByClone(dataDir)) {
     try {
       const found = foreign(dataDir, name);

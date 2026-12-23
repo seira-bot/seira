@@ -51,6 +51,9 @@ it("stages only with the newest grant, in its time, on a server that is empty an
   const stage = (with_ = grant) => target.stage(with_, operation, source);
   await expect(stage(first.grant)).rejects.toThrow("has ended");
   await expect(stage("")).rejects.toThrow("has ended");
+  state.problem = "Its helper is too old.";
+  await expect(stage()).rejects.toThrow("too old");
+  state.problem = null;
   state.occupied = true;
   await expect(stage()).rejects.toThrow("isn't empty: it holds a room");
   state.occupied = false;

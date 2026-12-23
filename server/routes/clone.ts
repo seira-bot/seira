@@ -103,8 +103,9 @@ export function createCloneRoutes({ source, passkeyAddedAt, adminSession, audit,
     return answered(res, async () => {
       const check = () => {
         if (!owner(auth)) throw new PublicError("Only an admin who is signed in to this server in a browser can clone it.", 403);
-        const said = step === "confirm" || step === "undo" ? notThePerson(auth) : null;
-        if (said) throw new PublicError(said, 403);
+        const said = notThePerson(auth);
+        if (step === "confirm" && said) throw new PublicError(said, 403);
+        return said;
       };
       check();
       if (step === "") return { clone: await source.view() };
@@ -117,8 +118,8 @@ export function createCloneRoutes({ source, passkeyAddedAt, adminSession, audit,
         return { clone };
       }
       const { operation } = await bodyOf(req, operationBody);
-      check();
-      const clone = await (step === "confirm" ? source.confirm(operation) : source.undo(operation));
+      const said = check();
+      const clone = await (step === "confirm" ? source.confirm(operation) : source.undo(operation, said));
       did(operation);
       return { clone };
     });

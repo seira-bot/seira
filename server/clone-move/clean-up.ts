@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { writeFileDurably } from "../atomic.ts";
 import { undoInterruptedWorkspaceRestore } from "../workspace-backup.ts";
+import { keepUsedSetupCodes, SETUP_CODE_FILE } from "../setup-code.ts";
 import { excludedBackupRoot, restoredWorkspaceConfig, signInPeoplePath } from "../workspace-backup-policy.ts";
 import { CLONE_MOVE_FILE, readCloneRecord, writeCloneRecord } from "./record.ts";
 
@@ -14,7 +15,7 @@ const DROPPED = ".backups-dropped";
 /** Copies of what the attempt brought, which no backup holds. A database left beside a copy keeps the last chats. */
 const COPIES = /^(?:\.backups|doctor-backups|\.?tmp|(?:messages|runtime|workflows|whiteboards)\.db-(?:wal|shm)|config\.json\.(?:bak|unreadable)[.-].*)$/u;
 /** This server's own, though a backup carries the old server's: a used setup code must never open this server again. */
-const OWN = new Set(["setup-code.json", "moved.json", "config.json", "sessions.json.open"]);
+const OWN = new Set([SETUP_CODE_FILE, "moved.json", "config.json", "sessions.json.open"]);
 /** Made by the disk that holds the data folder. */
 const OF_THE_DISK = "lost+found";
 
@@ -32,7 +33,9 @@ function takeBackOwn(dataDir: string): void {
   });
   const [first] = copies.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   if (!first) return;
-  for (const name of ["setup-code.json", "moved.json"]) {
+  const code = join(dataDir, SETUP_CODE_FILE), ownCode = join(first.data, SETUP_CODE_FILE);
+  if (existsSync(ownCode)) keepUsedSetupCodes(code, ownCode);
+  for (const name of [SETUP_CODE_FILE, "moved.json"]) {
     if (existsSync(join(first.data, name))) renameSync(join(first.data, name), join(dataDir, name));
     else if (!first.originalEntries.includes(name)) rmSync(join(dataDir, name), { force: true });
   }
@@ -52,7 +55,8 @@ export function cleanUpEndedClone(dataDir: string, { now = Date.now(), log = con
       writeCloneRecord(path, record);
     }
     if (record.target?.state !== "expired" || record.target.cleaned) return false;
-    if (existsSync(join(dataDir, BACKUPS))) {
+    // Only the first try finds this server's own files there. A backup made since then holds what the clone brought.
+    if (existsSync(join(dataDir, BACKUPS)) && !existsSync(join(dataDir, DROPPED))) {
       // Halfway through a restore this server's own settings lie in its safety copy.
       undoInterruptedWorkspaceRestore(dataDir);
       takeBackOwn(dataDir);

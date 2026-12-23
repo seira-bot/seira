@@ -84,6 +84,9 @@ export function createCloneTarget({ move, host, spendCode, problem, inUse, while
       staging.add(wanted);
       return whileIdle(async () => {
         goesOn();
+        // The pairing code was good for a while, and this server may have changed since.
+        const said = problem();
+        if (said) throw new PublicError(said, 409);
         const last = move.target.current();
         if (last?.state === "staged") {
           if (last.operation === operation && last.source.installation === source.installation && last.source.key === source.key) return move.target.staged(operation);
