@@ -103,7 +103,7 @@ impl Feed {
             ClientEvent::Messages(batch) => {
                 // The hook has the others.
                 let secrets = Instant::now() + SECRET_WAIT;
-                for arrived in batch.iter().filter(|arrived| passes_the_hook(arrived)) {
+                for arrived in batch.iter().filter(|arrived| is_not_awaited(arrived)) {
                     let _ = self.store(client, arrived, &account, secrets).await;
                 }
             }
@@ -388,7 +388,7 @@ impl HistorySyncDurabilityHook for Hooks {
 }
 
 /// The client acknowledges a channel post, and a message that it got from the phone, without the hook.
-fn passes_the_hook(arrived: &InboundMessage) -> bool {
+pub fn is_not_awaited(arrived: &InboundMessage) -> bool {
     arrived.info.source.chat.is_newsletter() || arrived.info.unavailable_request_id.is_some()
 }
 

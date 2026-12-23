@@ -14,6 +14,7 @@ default = []
 client = [
     "dep:diesel",
     "dep:futures-util",
+    "dep:ring",
     "dep:rustls",
     "dep:rustls-native-certs",
     "dep:tokio-rustls",
@@ -28,6 +29,7 @@ client = [
 [dependencies]
 diesel = { version = "2.4", default-features = false, features = ["sqlite"], optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
+ring = { version = "0.17", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
@@ -43,6 +45,7 @@ whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "f326
 
 [dev-dependencies]
 base64 = { version = "0.23", default-features = false, features = ["std"] }
+log = { version = "0.4", default-features = false }
 rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 tempfile = "3"
