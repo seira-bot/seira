@@ -180,8 +180,29 @@ fn refuses_a_wrong_type_or_shape() {
 }
 
 #[test]
+fn refuses_an_extra_field_in_every_command() {
+    for frame in [
+        json!({ "type": "link_qr", "id": "r1", "number": "n1" }),
+        json!({ "type": "link_code", "id": "r1", "number": "n1", "phone": "10000000000" }),
+        json!({ "type": "send", "id": "r1", "number": "n1", "chat": "1@g.us", "text": "hi" }),
+        json!({ "type": "revoke", "id": "r1", "number": "n1", "chat": "1@g.us", "message": "A" }),
+        json!({ "type": "typing", "id": "r1", "number": "n1", "chat": "1@g.us", "state": "paused" }),
+        json!({ "type": "history_request", "id": "r1", "number": "n1", "chat": "1@g.us", "before": "A", "count": 1 }),
+        json!({ "type": "logout", "id": "r1", "number": "n1" }),
+        json!({ "type": "shutdown" }),
+        json!({ "type": "stored", "number": "n1", "event": "e1", "outcome": "stored" }),
+    ] {
+        parse(&frame.to_string());
+        let mut extra = frame;
+        extra["extra"] = 1.into();
+        refuses(&extra.to_string());
+    }
+}
+
+#[test]
 fn keeps_the_limits_of_each_field() {
     let link = |id: &str| json!({ "type": "link_qr", "id": id, "number": "n1" }).to_string();
+    parse(&link("aZ_-09"));
     parse(&link(&"a".repeat(64)));
     for id in ["", "r 1", "r.1", "r1\n", "\u{e9}", &"a".repeat(65)] {
         refuses(&link(id));
@@ -209,6 +230,7 @@ fn keeps_the_limits_of_each_field() {
     };
     let (user, server) = ("a".repeat(96), "g".repeat(32));
     parse(&revoke(&format!("{user}@{server}"), &"A".repeat(128)));
+    parse(&revoke("aZ0._:+-9@s.net", "aZ0._-9"));
     for chat in [
         "123",
         "@g.us",

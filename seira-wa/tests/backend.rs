@@ -1,3 +1,4 @@
+#[expect(dead_code, reason = "tests/engine.rs uses the rest")]
 mod fake;
 
 use std::sync::Arc;

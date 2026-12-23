@@ -68,7 +68,7 @@ async fn an_answer_at_the_deadline_is_late() {
     tokio::time::advance(STORE_TIMEOUT).await;
     let late = gate.resolve("n1", "e1", Outcome::Stored);
     assert!(!late);
-    assert!(delivery.await.unwrap().is_err());
+    assert_eq!(delivery.await.unwrap(), Err(Unconfirmed::Timeout));
 }
 
 #[tokio::test(start_paused = true)]
@@ -108,11 +108,21 @@ async fn a_dropped_delivery_frees_its_event() {
     let first = deliver(&gate).await;
     first.abort();
     assert!(first.await.unwrap_err().is_cancelled());
-    assert!(!gate.resolve("n1", "e1", Outcome::Stored));
 
     let again = deliver(&gate).await;
     assert!(gate.resolve("n1", "e1", Outcome::Stored));
     assert_eq!(again.await.unwrap(), Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timeout_frees_its_event() {
+    let gate = Gate::default();
+    for _ in 0..2 {
+        assert_eq!(
+            gate.deliver("n1", "e1", sent).await,
+            Err(Unconfirmed::Timeout)
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -9,7 +9,7 @@ use fake::{Call, FakeBackend, Then};
 use seira_wa::ack::Unconfirmed;
 use seira_wa::backend::BackendError;
 use seira_wa::engine::{Engine, MAX_IN_FLIGHT};
-use seira_wa::stdio::FrameError;
+use seira_wa::stdio::{FrameError, MAX_FRAME_BYTES};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -188,6 +188,33 @@ async fn a_failed_link_never_reports_connected() {
 }
 
 #[tokio::test]
+async fn a_backend_that_panics_fails_the_command_only() {
+    let mut rig = Rig::start(FakeBackend::linking(&[("2@code", QR_TTL, Then::Panics)])).await;
+    for id in ["r1", "r2"] {
+        rig.send(link_qr(id, "n1"));
+        assert_eq!(rig.next().await, status("pairing"));
+        assert_eq!(rig.next().await["type"], "qr");
+        assert_eq!(rig.next().await, failed(id, "n1", "failed"));
+    }
+    rig.send(logout("r3"));
+    assert_eq!(rig.next().await, done("r3"));
+    rig.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_event_that_is_too_large_does_not_stop_the_loop() {
+    let mut rig = Rig::start(idle()).await;
+    let event = json!({ "type": "msg", "text": "a".repeat(MAX_FRAME_BYTES) });
+    assert_eq!(
+        rig.engine.deliver("n1", "e1", &event).await,
+        Err(Unconfirmed::NotSent(FrameError::TooLarge))
+    );
+    rig.send(logout("r1"));
+    assert_eq!(rig.next().await, done("r1"));
+    rig.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_number_has_one_link_at_a_time() {
     let mut rig = Rig::start(FakeBackend::linking(&[(
         "2@code",
@@ -298,7 +325,10 @@ async fn shutdown_cancels_commands_and_deliveries() {
     });
     assert_eq!(rig.next().await["type"], "msg");
     rig.send(logout("r10"));
+    let backend = Arc::clone(&rig.backend);
     rig.shutdown().await;
+    assert_eq!(backend.calls().len(), 1);
+    assert_eq!(backend.cancelled(), 1);
     assert_eq!(delivery.await.unwrap(), Err(Unconfirmed::Stopped));
 }
 

@@ -2,8 +2,12 @@
 //! events that answer them. It opens no network port.
 
 use std::collections::HashSet;
+use std::future::poll_fn;
 use std::io::{BufRead, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
 use std::thread;
 
 use serde::Serialize;
@@ -138,7 +142,7 @@ where
         };
         let engine = Arc::clone(self);
         commands.spawn(async move {
-            let result = engine.run_link(&id, &number, how).await;
+            let result = caught(engine.run_link(&id, &number, how)).await;
             drop((link, free));
             engine.finish(&id, &number, result);
         });
@@ -195,10 +199,8 @@ where
         };
         let engine = Arc::clone(self);
         commands.spawn(async move {
-            let result = engine
-                .backend
-                .logout(engine.stop.clone(), number.as_str())
-                .await;
+            let logout = engine.backend.logout(engine.stop.clone(), number.as_str());
+            let result = caught(logout).await;
             drop(free);
             engine.finish(&id, &number, result);
         });
@@ -273,6 +275,18 @@ impl Drop for OneLink {
 
 fn lock(linking: &Linking) -> MutexGuard<'_, HashSet<OpaqueId>> {
     linking.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Turns a panic of the backend into a failure, so the command still gets its result.
+async fn caught(
+    command: impl Future<Output = Result<(), BackendError>>,
+) -> Result<(), BackendError> {
+    let mut command = pin!(command);
+    poll_fn(|cx| {
+        catch_unwind(AssertUnwindSafe(|| command.as_mut().poll(cx)))
+            .unwrap_or(Poll::Ready(Err(BackendError::Failed)))
+    })
+    .await
 }
 
 /// Reads frames on a thread of its own, because a read from a pipe blocks and cannot be cancelled.

@@ -69,7 +69,8 @@ impl Gate {
     ///
     /// `Ok` is the only result that permits a confirmation to WhatsApp. [`STORE_TIMEOUT`] starts
     /// before `send`, so a pipe that is stuck counts as silence. A caller that drops the future
-    /// stops waiting, and can deliver the event again.
+    /// stops waiting. The server refuses an `eid` that it has seen and not answered, so a message that
+    /// is delivered again needs a new one.
     pub async fn deliver(
         &self,
         number: &str,
@@ -81,8 +82,9 @@ impl Gate {
         send().map_err(Unconfirmed::NotSent)?;
         match timeout_at(deadline, &mut place.answer).await {
             Ok(Ok(Outcome::Stored | Outcome::Duplicate | Outcome::Discarded)) => Ok(()),
-            Ok(Ok(Outcome::Failed) | Err(_)) => Err(Unconfirmed::NotStored),
-            Err(_) => Err(Unconfirmed::Timeout),
+            Ok(Ok(Outcome::Failed)) => Err(Unconfirmed::NotStored),
+            // `resolve` drops the sender when the answer is late.
+            Ok(Err(_)) | Err(_) => Err(Unconfirmed::Timeout),
         }
     }
 
