@@ -1756,8 +1756,9 @@ database. These stay too:
 
 - Any other file in the bot's folder, since an MCP server or a routine may use
   it.
-- Skills of the library and skills you brought in for every bot. They are not
-  the bot's own.
+- Skills you brought in for every bot, since they are not the bot's own. A
+  skill that was added to this bot goes, also one from an organization's
+  library.
 - On a Team Cloud, another person's private conversations with the bot and the
   notes from them.
 
@@ -1773,8 +1774,12 @@ every conversation that was not used for that long, for good and by the rules
 above. It shows what goes at once before you turn it on. Seira looks 10 minutes
 after it starts and then every 6 hours.
 
-Pinned and unread conversations stay, and so do those in the Trash, which keep
-their own 30 days. On a Team Cloud, a conversation that is private to one
+Pinned, unread and snoozed conversations stay, and so do those in the Trash,
+which keep their own 30 days, and those of a bot that lives somewhere else now.
+An old question that you did not answer does not keep a conversation. Reading an
+unread conversation counts as use, and so does taking one out of the Trash, the
+archive, a snooze or a pin. The time of an imported conversation starts when you
+import it. Restoring a backup turns the cleanup off. On a Team Cloud, a conversation that is private to one
 person or shared with one person stays. In `config.json` this is
 `threads.cleanupDays`.
 

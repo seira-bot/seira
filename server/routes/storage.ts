@@ -116,9 +116,10 @@ export function createStorageRoutes(deps: StorageRouteDeps): RouteHandler {
       if ("status" in bot) return json(res, bot.status, bot.error);
       // The name the person typed: a request that lost track of its bot empties none.
       if (typeof body.name !== "string" || body.name.trim() !== bot.name.trim()) return json(res, 400, { error: "name must be the bot's name" });
-      const cleared = await deps.everything.clear(everythingOf(auth, bot.id, body.before));
+      const record = (changed: string[]) => deps.record?.(auth, { category: "bot", action: "bot.clear", target: { kind: "bot", id: bot.id, name: bot.name }, changed });
+      const cleared = await deps.everything.clear(everythingOf(auth, bot.id, body.before)).catch((error: unknown) => { record(["conversations"]); throw error; });
       if ("refused" in cleared) return json(res, 409, { error: cleared.refused });
-      deps.record?.(auth, { category: "bot", action: "bot.clear", target: { kind: "bot", id: bot.id, name: bot.name } });
+      record(["conversations", ...(cleared.memory === "kept" ? [] : ["memory", "skills"])]);
       return json(res, 200, cleared);
     }
     const one = ONE_BOT.exec(path);

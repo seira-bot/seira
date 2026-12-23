@@ -18,7 +18,7 @@ import { THREAD_TRASH_SWEEP_MS } from "./thread-trash.ts";
 
 const ID = /^[\w-]{1,128}$/;
 
-interface HistoryTask { threadId: string; createdAt: number; updatedAt?: number; cwd?: string | null; trashedAt?: number; pinned?: boolean; unread?: boolean; purgingAt?: number; purgeFiles?: true; resumeCursors?: Record<string, unknown> }
+interface HistoryTask { threadId: string; createdAt: number; updatedAt?: number; cwd?: string | null; trashedAt?: number; pinned?: boolean; unread?: boolean; snoozedUntil?: number; keptSince?: number; purgingAt?: number; purgeFiles?: true; resumeCursors?: Record<string, unknown> }
 interface HistoryBot { id: string; cwd?: string; tasks?: readonly HistoryTask[] }
 interface HistoryRoom { cwd?: string; pinnedCwd?: string | null; tasks?: ReadonlyArray<{ pinnedCwd?: string | null }> }
 
@@ -56,7 +56,8 @@ export interface HistoryRequest {
   botIds: readonly string[];
   before: number;
   may: MayClear;
-  /** Nobody asks for this one now: it leaves what is pinned, unread or in the Trash, which keeps its own 30 days. */
+  /** Nobody asks for this one now: it leaves what is pinned, unread, snoozed or in the Trash, which keeps its own 30 days, and counts
+   * the time from when a person took one back. */
   automatic?: true;
 }
 /** The first automatic cleanup after a start waits, so that what a restart brings back runs again by then. */
@@ -87,7 +88,7 @@ export function createClearHistory(deps: ClearHistoryDeps) {
       for (const task of bot.tasks ?? []) {
         // One that an earlier clear left unfinished is taken again.
         if (!ID.test(task.threadId) || (task.purgingAt !== undefined && !task.purgeFiles) || (task.updatedAt ?? task.createdAt) > before) continue;
-        if (automatic && (task.trashedAt !== undefined || task.pinned || task.unread)) continue;
+        if (automatic && (task.trashedAt !== undefined || task.pinned || task.unread || task.snoozedUntil === 0 || Math.max(task.keptSince ?? 0, task.snoozedUntil ?? 0) > before)) continue;
         const answer = may(bot.id, task.threadId, task.trashedAt !== undefined);
         if (answer === "running") running++;
         // The empty conversation a bot always has is not history.
@@ -219,10 +220,11 @@ export function createClearHistory(deps: ClearHistoryDeps) {
   async function cleanUp(): Promise<HistoryCleared | null> {
     const rule = deps.cleanup?.();
     if (!rule || deps.paused?.()) return null;
+    const release = deps.lease?.();
     const cleared = await clear({
       ...automaticRequest(rule.days, rule.may),
-      may: (...one) => (deps.cleanup?.()?.days === rule.days ? rule.may(...one) : "no"),
-    });
+      may: (...one) => (deps.cleanup?.()?.days === rule.days && !deps.paused?.() ? rule.may(...one) : "no"),
+    }).finally(() => release?.());
     if (cleared?.cleared) console.log(`[history] removed ${cleared.cleared} conversation(s) not used in ${rule.days} days`);
     return cleared;
   }

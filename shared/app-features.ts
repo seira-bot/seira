@@ -116,13 +116,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "clear-bot",
     name: "Clear everything for a bot",
     place: "Usage in a bot's advanced settings, then Clear everything…",
-    does: "Removes one bot's conversations, memory and own skills for good, after the person types its name. The bot stays with its instructions, routines, keys and settings. Only someone who may delete the bot can do it; bots cannot.",
+    does: "Removes one bot's conversations, memory and own skills for good, after the person types its name. The bot stays with its instructions, routines, keys and settings. Only someone who may delete the bot can do it; bots have no tool for it.",
   },
   {
     id: "chat-cleanup",
     name: "Clear old conversations automatically",
     place: "Settings → Data → Space used by bots",
-    does: "Off by default. Once a person turns it on, conversations not used for 30, 90, 180 or 365 days are removed for good. Pinned, unread, running and trashed ones stay, and on a Team Cloud each person's private ones.",
+    does: "Off by default. Once a person turns it on, conversations not used for 30, 90, 180 or 365 days are removed for good. Pinned, unread, snoozed, running and trashed ones stay, and on a Team Cloud each person's private ones.",
   },
   {
     id: "create-server-at-hetzner",

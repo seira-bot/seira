@@ -110,7 +110,7 @@ describe("thread trash store", () => {
     store.trashTasks(bot.id, [doomed.threadId]);
     expect(store.restoreTask(bot.id, doomed.threadId)).not.toBeNull();
     const after = store.taskByThread(bot.id, doomed.threadId)!;
-    expect(after).toEqual(snapshot);
+    expect(after).toEqual({ ...snapshot, keptSince: expect.any(Number) });
     expect(after.archivedAt).toBe(77);
     expect(after.pinned).toBe(true);
     expect(store.messagesFor(doomed.threadId)).toHaveLength(1);

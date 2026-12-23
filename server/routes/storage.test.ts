@@ -157,7 +157,7 @@ describe("clear everything routes", () => {
     expect((await call("/api/storage/bot?bot=mine")).body).toEqual({ threads: 1, running: 0, bytes: 9, before: NOW });
     expect((await call(clear, OWNER, "POST", { bot: "mine", before: NOW, name: " MINE " })).body).toMatchObject({ memory: "cleared" });
     expect(asked.map((one) => one.kind)).toEqual(["bot", "clear bot"]);
-    expect(recorded).toEqual([{ category: "bot", action: "bot.clear", target: { kind: "bot", id: "mine", name: "MINE" } }]);
+    expect(recorded).toEqual([{ category: "bot", action: "bot.clear", target: { kind: "bot", id: "mine", name: "MINE" }, changed: ["conversations", "memory", "skills"] }]);
     expect(requiredScope("POST", clear)).toBe("admin");
   });
 

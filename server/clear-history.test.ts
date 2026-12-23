@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { checkpointKey } from "./checkpoints.ts";
 import { createClearHistory, type ClearHistoryDeps, type MayClear } from "./clear-history.ts";
@@ -298,6 +298,45 @@ describe("automatic cleanup of old conversations", () => {
     for (const id of [pinned, unread, trashed, runs]) expect(stay).toContain(id);
     expect(stay).not.toContain(plain);
     expect(store.restoreTask(scout.id, trashed)).not.toBeNull();
+  });
+
+  it("counts the time from when a person took a conversation back, and keeps a snoozed one", async () => {
+    let at = NOW;
+    const { store, history, old, task } = aged({ now: () => at, cleanup: () => ({ days: 30, may: () => "yes" }) });
+    const scout = bot(store, "Scout");
+    const [restored, unpinned, read, asleep, awake, plain] = ["Restored", "Unpinned", "Read", "Asleep", "Awake", "Plain"].map((title) => old(scout, title, 1000 * DAY)) as [string, string, string, string, string, string];
+    task(scout, unpinned).pinned = true;
+    task(scout, read).unread = true;
+    task(scout, asleep).snoozedUntil = 0;
+    task(scout, awake).snoozedUntil = NOW - DAY;
+    store.trashTasks(scout.id, [restored]);
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    try {
+      store.restoreTask(scout.id, restored);
+      store.patchTask(scout.id, unpinned, { pinned: false });
+      store.patchTask(scout.id, read, { unread: false });
+    } finally { vi.useRealTimers(); }
+    expect(await history.cleanUp()).toMatchObject({ cleared: 1 });
+    expect(threadsOf(store, scout.id)).not.toContain(plain);
+    at = NOW + 30 * DAY;
+    expect(await history.cleanUp()).toMatchObject({ cleared: 4 });
+    expect(threadsOf(store, scout.id)).toContain(asleep);
+  });
+
+  it("holds a backup off while it works, and takes nothing when a move starts while it measures", async () => {
+    let paused = false, held = 0, most = 0;
+    const { store, history, old } = aged({
+      paused: () => paused, cleanup: () => ({ days: 30, may: () => "yes" }),
+      lease: () => { most = Math.max(most, ++held); return () => { held--; }; },
+    });
+    const scout = bot(store, "Scout");
+    const thread = old(scout, "Old", 100 * DAY);
+    const going = history.cleanUp();
+    expect(held).toBe(1);
+    paused = true;
+    expect(await going).toMatchObject({ cleared: 0, pending: 0 });
+    expect(threadsOf(store, scout.id)).toContain(thread);
+    expect([held, most]).toEqual([0, 1]);
   });
 
   it("takes nothing once it is switched off while it measures, or while a backup runs", async () => {

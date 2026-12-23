@@ -97,9 +97,11 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   purgeSessions?: string[];
   /** Its history is being cleared: its own work folder, tool results and checkpoints go before the record does (server/clear-history.ts). */
   purgeFiles?: true;
+  /** Epoch ms from which the automatic cleanup counts it as used: a person read it, or took it out of the Trash, the archive, a snooze or a pin, or it came in from elsewhere. */
+  keptSince?: number;
 }
 
-export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "imported" | "purgingAt" | "purgeUploads" | "purgeSessions" | "purgeFiles";
+export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "imported" | "purgingAt" | "purgeUploads" | "purgeSessions" | "purgeFiles" | "keptSince";
 export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
 export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
@@ -111,7 +113,7 @@ export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
 export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
-    surfaceSource, askedAt: _askedAt, imported: _imported, purgingAt: _purgingAt, purgeUploads: _purgeUploads, purgeSessions: _purgeSessions, purgeFiles: _purgeFiles, ...stored } = task;
+    surfaceSource, askedAt: _askedAt, imported: _imported, purgingAt: _purgingAt, purgeUploads: _purgeUploads, purgeSessions: _purgeSessions, purgeFiles: _purgeFiles, keptSince: _keptSince, ...stored } = task;
   const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
   return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
 }
@@ -2027,7 +2029,9 @@ export class Store {
     if (!bot || !task) return null;
     if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null;
     const revocation = keptRevocation(threadApproval(task, bot), threadApproval({ ...task, ...patch }, bot), patch);
+    const takenBack = (["unread", "archivedAt", "snoozedUntil", "pinned"] as const).some((key) => key in patch && !patch[key] && task[key] !== undefined && task[key] !== false);
     this.commitBotChange(bot, "the thread change", () => {
+      if (takenBack) task.keptSince = Date.now();
       for (const key of TASK_PATCH_FIELDS) {
         if (Object.prototype.hasOwnProperty.call(patch, key)) {
           Object.assign(task, { [key]: structuredClone(patch[key]) });

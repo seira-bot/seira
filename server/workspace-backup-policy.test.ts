@@ -33,6 +33,11 @@ describe("workspace backup data boundary", () => {
     expect(restoredWorkspaceConfig(portable, { helper: { instanceId: "openrouter" } }).helper).toEqual({ instanceId: "openrouter" });
   });
 
+  it("never brings the automatic cleanup back on, which would remove what was just restored", () => {
+    const portable = portableWorkspaceConfig({ threads: { maxConcurrentPerBot: 4, cleanupDays: 30 } });
+    expect(restoredWorkspaceConfig(portable, { threads: { maxConcurrentPerBot: 2, cleanupDays: 90 } }).threads).toEqual({ maxConcurrentPerBot: 4 });
+  });
+
   it("keeps the destination's own computer-sharing switch, whatever the backup says", () => {
     const portable = portableWorkspaceConfig({ features: { browser: true, sharedComputers: true } });
     expect(restoredWorkspaceConfig(portable, { features: { sharedComputers: false } }).features).toEqual({ browser: true, sharedComputers: false });

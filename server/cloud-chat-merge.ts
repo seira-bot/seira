@@ -117,7 +117,7 @@ function carriedTask(task: TaskRecord | GroupTaskRecord, owner: Owner, rows: rea
   const stamps = { updatedAt: Math.max(task.createdAt, newest(rows.map((row) => row.at))), ...(Number.isFinite(order) ? { lastThreadOrderAt: order } : {}) };
   if (owner.kind === "group") return { ...kept, ...stamps } as unknown as GroupTaskRecord;
   const projectId = "projectId" in task && task.projectId && projects?.some((project) => project.id === task.projectId) ? { projectId: task.projectId } : {};
-  return { ...kept, ...projectId, ...stamps, resumeCursors: {}, unread: false } as unknown as TaskRecord;
+  return { ...kept, ...projectId, ...stamps, keptSince: Date.now(), resumeCursors: {}, unread: false } as unknown as TaskRecord;
 }
 
 /**

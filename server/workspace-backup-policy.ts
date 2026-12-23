@@ -31,6 +31,8 @@ export function restoredWorkspaceConfig(portable: unknown, destination: unknown)
   }
   if (Object.keys(features).length) restored.features = features;
   else delete restored.features;
+  // Off after a restore, or the conversations it just brought back would go again minutes later.
+  if (restored.threads) restored.threads = { ...restored.threads as Record<string, unknown>, cleanupDays: undefined };
   return restored;
 }
 

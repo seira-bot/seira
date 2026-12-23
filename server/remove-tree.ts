@@ -1,7 +1,7 @@
 // Security: a program a bot left running can swap a folder for a link while the server deletes the tree. On Linux every
 // step from the root down goes through the open folder above it (/proc/self/fd), so a swapped name is unlinked or refused
 // and never followed. A folder mounted at the target or below it holds someone else's files and is left as it is.
-import { closeSync, constants, lstatSync, openSync, readFileSync, renameSync } from "node:fs";
+import { closeSync, constants, fchmodSync, lstatSync, openSync, readFileSync, renameSync } from "node:fs";
 import { lstat, open, readdir, rm, rmdir, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -98,7 +98,15 @@ export function moveAside(root: string, path: string, into: string, platform: No
       closeSync(folder);
       folder = next;
     }
-    renameSync(`/proc/self/fd/${folder}/${parts.at(-1)!}`, into);
+    const from = `/proc/self/fd/${folder}/${parts.at(-1)!}`;
+    try { renameSync(from, into); } catch (error) {
+      if (codeOf(error) !== "EACCES") throw error;
+      // A folder moves to another one only while both it and the one above it are writable.
+      fchmodSync(folder, 0o700);
+      const own = openSync(from, FOLDER);
+      try { fchmodSync(own, 0o700); } finally { closeSync(own); }
+      renameSync(from, into);
+    }
     return true;
   } catch (error) {
     if (gone(error)) return false;
