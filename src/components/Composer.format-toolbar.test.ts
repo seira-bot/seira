@@ -175,6 +175,32 @@ describe("the format toolbar", () => {
     expect(buttons().filter((one) => one.tabIndex === 0)).toEqual([button("Link")]);
   });
 
+  it("waits for an input method to finish", () => {
+    click(toggle());
+    select("word", 0, 4);
+    box().dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    click(button("Bold"));
+    expect(box().value).toBe("word");
+    box().dispatchEvent(new Event("compositionend", { bubbles: true }));
+    click(button("Bold"));
+    expect(box().value).toBe("**word**");
+  });
+
+  it("still opens when the browser refuses to store the choice", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
+    click(toggle());
+    expect(toolbar()).not.toBeNull();
+  });
+
+  it("opens from the + menu on a phone", () => {
+    unmount();
+    media.phone = true;
+    mount();
+    click([...container.querySelectorAll<HTMLButtonElement>("button[aria-haspopup=menu]")][0]!);
+    click([...document.querySelectorAll<HTMLElement>("[role^=menuitem]")].find((item) => item.textContent?.includes("Formatting"))!);
+    expect(toolbar()).not.toBeNull();
+  });
+
   it("sits under the one-row composer on a phone, after every other control", () => {
     unmount();
     media.phone = true;

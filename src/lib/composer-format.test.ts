@@ -70,7 +70,7 @@ describe("applyComposerFormat", () => {
 /** `«` and `»` mark the selection, `|` a caret. */
 function read(marked: string) {
   const caret = marked.indexOf("|");
-  if (caret >= 0) return { text: marked.replace("|", ""), start: caret, end: caret };
+  if (caret >= 0) return { text: marked.slice(0, caret) + marked.slice(caret + 1), start: caret, end: caret };
   const start = marked.indexOf("«");
   return { text: marked.replace(/[«»]/g, ""), start, end: marked.indexOf("»") - 1 };
 }
@@ -107,6 +107,14 @@ describe("each format, with a second press that removes it", () => {
   });
 });
 
+it("a second press at the end of what was typed between the marks goes on after them", () => {
+  expect(press("a **word|**", "bold")).toBe("a **word**|");
+  expect(press("_word|_ b", "italic")).toBe("_word_| b");
+  expect(press("`a` `ls|`", "code")).toBe("`a` `ls`|");
+  expect(press("x |**word**", "bold")).toBe("x **|****word**");
+  expect(press("snake|_case", "italic")).toBe("snake_|__case");
+});
+
 describe("code block", () => {
   it("goes on lines of its own when the selection is inside a line", () => {
     expect(press("run «ls» now", "codeBlock")).toBe("run \n```\n«ls»\n```\n now");
@@ -120,6 +128,12 @@ describe("code block", () => {
   it("removes the block from a caret, a part of the code, or the fences in the selection", () => {
     expect(press("a\n```js\none\nt|wo\n```\nb", "codeBlock")).toBe("a\none\nt|wo\nb");
     expect(press("«```\none\n```»", "codeBlock")).toBe("«one»");
+  });
+
+  it("starts a second block on the line after a closed one", () => {
+    expect(press("```\nls\n```\n|", "codeBlock")).toBe("```\nls\n```\n```\n|\n```");
+    expect(press("```\nls\n```\n|cd", "codeBlock")).toBe("```\nls\n```\n```\n|\n```\ncd");
+    expect(press("```\nls\n```|", "codeBlock")).toBe("ls|");
   });
 
   it("leaves an unclosed fence alone", () => {

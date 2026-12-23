@@ -57,6 +57,9 @@ function toggleMark(text: string, from: number, to: number, mark: string): Compo
     if (from === to && text.slice(Math.max(0, from - mark.length), from) === mark && text.startsWith(mark, to)) {
       return { text: text.slice(0, from - mark.length) + text.slice(to + mark.length), start: from - mark.length, end: from - mark.length };
     }
+    // At the end of what was typed between the marks: go on after them, without the format.
+    const before = text.slice(text.lastIndexOf("\n", from - 1) + 1, from);
+    if (from === to && text.startsWith(mark, to) && before.split(mark).length % 2 === 0) return { text, start: to + mark.length, end: to + mark.length };
     return {
       text: text.slice(0, to) + mark + mark + text.slice(to),
       start: to + mark.length,
@@ -112,7 +115,7 @@ function codeBlockAround(text: string, from: number, to: number): { open: Line; 
     if (!fence) continue;
     if (!open) open = { line, ticks: fence[1]!.length };
     else if (!fence[2]!.trim() && fence[1]!.length >= open.ticks) {
-      if (open.line.start <= from && to <= line.end + 1) return { open: open.line, close: line };
+      if (open.line.start <= from && to <= line.end) return { open: open.line, close: line };
       open = null;
     }
   }

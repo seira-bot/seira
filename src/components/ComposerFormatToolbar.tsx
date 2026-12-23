@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Bold, CaseSensitive, Code, Italic, Link, List, SquareCode, TextQuote, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -57,6 +57,17 @@ export function FormatToolbar({ id, inputRef, text, onEdit, disabled, dock }: {
   const mac = isMacPlatform();
   const ref = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState<ComposerFormat>("bold");
+  /** An input method's unfinished text is not in the box's value yet: a format would write over it. */
+  const composing = useRef(false);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!open || !input) return;
+    const begin = () => { composing.current = true; };
+    const finish = () => { composing.current = false; };
+    input.addEventListener("compositionstart", begin);
+    input.addEventListener("compositionend", finish);
+    return () => { finish(); input.removeEventListener("compositionstart", begin); input.removeEventListener("compositionend", finish); };
+  }, [open, inputRef]);
   if (!open) return null;
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const list = [...(ref.current?.querySelectorAll("button") ?? [])];
@@ -94,7 +105,7 @@ export function FormatToolbar({ id, inputRef, text, onEdit, disabled, dock }: {
             onMouseDown={keepFocus}
             onClick={() => {
               setStop(format);
-              if (inputRef.current) formatMessageBox(inputRef.current, text, format, onEdit);
+              if (inputRef.current && !composing.current) formatMessageBox(inputRef.current, text, format, onEdit);
             }}
             className={cn(
               "flex items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.08] disabled:pointer-events-none disabled:opacity-50",
