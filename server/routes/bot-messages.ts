@@ -62,6 +62,8 @@ export interface BotMessageRouteDeps {
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
   registry: Pick<ProviderRegistry, "get">;
+  /** Ends the groups of helper tasks that run for this chat. */
+  stopGroups(threadId: string): void;
   /** The whiteboards a person can have open beside a chat. */
   whiteboards?(): OpenWhiteboards | null;
   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
@@ -869,6 +871,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (expectedThreadId !== undefined && routineRun.threadId !== expectedThreadId) {
           return json(res, 409, userError("serverError.chat.routineElsewhere"));
         }
+        if (routineRun.threadId) deps.stopGroups(routineRun.threadId);
         cancelDirectTurnDispatch(bot.id, routineRun.threadId ?? expectedThreadId);
         if (routineRun.threadId) {
           revokeInternalCapabilitiesForThread(routineRun.threadId);

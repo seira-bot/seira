@@ -1,9 +1,10 @@
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DATA_DIR } from "../config.ts";
+import { DATA_DIR, NATIVE_DIR } from "../config.ts";
 import { openRuntimeStore, type RuntimeStore } from "../runtime/store.ts";
 import { Store } from "../store.ts";
 import type { PlannedTask } from "../subagent-groups/plan.ts";
@@ -39,7 +40,7 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}) {
   let off = () => {};
   const host = createSubagentGroupsHost({
     groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null },
-    current: async () => null, folder: () => DATA_DIR, held: () => false, language: () => "en", log: () => {},
+    current: async () => null, folder: () => DATA_DIR, held: () => false, paused: () => false, language: () => "en", log: () => {},
     workspaces: createGroupWorkspaces({ storeDir: FILES, workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
     run: (run) => new Promise((end) => { live.set(run.task.id, { run, end }); }), ...over,
   });
@@ -133,6 +134,56 @@ describe("what ends a group from outside", () => {
     expect(live.get("b")!.run.signal.aborted).toBe(true);
     expect(phase(host, proposal)).toBe("proposed");
   });
+
+  it("is the Trash, which also ends proposals", async () => {
+    const { store, host } = boot(), at = chat(store);
+    const id = approved(host, at, task("a")), { id: proposal } = host.propose(at, [task("p")]);
+    store.trashTasks(at.botId, [at.threadId]);
+    expect(live.get("a")!.run.signal.aborted).toBe(true);
+    expect(phase(host, proposal)).toBe("withdrawn");
+    await wait();
+    expect(phase(host, id)).toBe("delivered");
+  });
+
+  it("is the end of an AI provider's connection, for the tasks that use it", () => {
+    const { store, host } = boot(), at = chat(store);
+    approved(host, at, task("a"), task("b", { selection: { instanceId: "other", model: "m" } }));
+    host.stopInstances(["other"]);
+    expect([live.get("a")!.run.signal.aborted, live.get("b")!.run.signal.aborted]).toEqual([false, true]);
+  });
+
+  it("is a pause of the bot: nothing is approved until it is over", () => {
+    let paused = true;
+    const { store, host } = boot({ paused: () => paused }), at = chat(store);
+    const { id, digest } = host.propose(at, [task("a")]);
+    expect(host.approve(id, digest)).toEqual({ ok: false, reason: "held" });
+    paused = false;
+    expect(host.approve(id, digest)).toEqual({ ok: true, duplicate: false });
+  });
+
+  it("is the shutdown, after which a failure of a run counts as cut", async () => {
+    const { store, host } = boot(), at = chat(store);
+    const id = approved(host, at, task("a"));
+    host.close();
+    live.get("a")!.end({ ok: false, outcome: "provider_error", text: "engine stopped" });
+    await wait();
+    expect(phase(host, id)).toBe("running");
+  });
+});
+
+it("puts no raw error of this server in the chat", async () => {
+  const { store, host } = boot({ run: async () => { throw new Error("ENOENT: /private/place"); } }), at = chat(store);
+  approved(host, at, task("a"));
+  await wait();
+  expect(said(store, at.threadId)[0]).toContain("did not finish (Something went wrong on this server.)");
+});
+
+it("removes the engines' logs of tasks that a crash cut, and no other log", () => {
+  mkdirSync(NATIVE_DIR, { recursive: true });
+  const [cut, other] = ["subagent-task-1-a", "chat"].map((name) => join(NATIVE_DIR, `${name}.ndjson`));
+  for (const file of [cut!, other!]) writeFileSync(file, "{}");
+  boot();
+  expect([existsSync(cut!), existsSync(other!)]).toEqual([false, true]);
 });
 
 describe("the timer", () => {
@@ -173,7 +224,7 @@ it("removes the stored files of a group once it is over", async () => {
   const { store, host } = boot(), at = chat(store);
   await wait();
   const id = approved(host, at, task("a"));
-  for (const name of [id, "left-by-an-old-group"]) mkdirSync(join(FILES, name), { recursive: true });
+  for (const name of [id, randomUUID()]) mkdirSync(join(FILES, name), { recursive: true });
   live.get("a")!.end({ ok: true, text: "Done." });
   await wait();
   expect(readdirSync(FILES)).toEqual([]);

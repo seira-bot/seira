@@ -3,20 +3,20 @@ import { describe, expect, it } from "vitest";
 import type { Message } from "../store.ts";
 import { createPersonStop, type PersonStopDeps, type TypedStop } from "./person-stop.ts";
 
-function world(over: { working?: string[]; asking?: boolean; threads?: string[] } = {}) {
-  const rows: Partial<Message>[] = [], stopped: string[] = [];
+function world(over: { working?: string[]; asking?: boolean; threads?: string[]; routine?: boolean } = {}) {
+  const rows: Partial<Message>[] = [], stopped: string[] = [], groups: string[] = [];
   const stop = createPersonStop({
     store: {
       appendMessage: (_threadId: string, row: Partial<Message>) => { rows.push(row); return row as Message; },
       bot: () => ({ name: "Ada" }), botByThread: () => undefined, groupByThread: () => undefined, taskByThread: () => undefined,
       tasks: () => (over.threads ?? ["t", "other"]).map((threadId) => ({ threadId })),
     } as unknown as PersonStopDeps["store"],
-    routines: () => null, handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); }, stopping: () => () => {},
-    clearUnattended: () => {}, markStopped: () => {}, stopGoal: () => {},
+    routines: () => (over.routine ? { activeBotRunForBot: () => ({ id: "r", threadId: "t" }), cancelRun: async () => null } as never : null), handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); }, stopping: () => () => {},
+    clearUnattended: () => {}, stopGroups: (threadId) => { groups.push(threadId); }, markStopped: () => {}, stopGoal: () => {},
     working: (_botId, threadId) => (over.working ?? []).includes(threadId), asking: () => over.asking === true, language: () => undefined,
   });
   const send = (text: string, input: Partial<TypedStop> = {}) => stop.stopOnTypedCommand({ botId: "b", threadId: "t", text, trigger: { kind: "user" } as TypedStop["trigger"], personPresent: true, fromApp: false, busy: false, row: {}, ...input });
-  return { send, rows, stopped };
+  return { send, rows, stopped, groups };
 }
 
 describe("a typed stop", () => {
@@ -56,6 +56,12 @@ describe("a typed stop", () => {
     expect(await w.send("@everyone stop")).toMatchObject({ ok: true });
     expect(w.stopped).toEqual(["other"]);
     expect(w.rows).toHaveLength(1);
+  });
+
+  it("ends the groups of helper tasks of a chat, also where a routine runs", async () => {
+    const w = world({ working: ["t"], routine: true });
+    await w.send("stop");
+    expect([w.groups, w.stopped]).toEqual([["t"], []]);
   });
 
   it("leaves a real sentence, another's tag, an app's message, a routine and a spoken line alone", async () => {

@@ -1,6 +1,6 @@
 // Tees every provider-native message beside the canonical stream, so protocol drift shows up in a diff. Lines are held
 // per thread and appended together every FLUSH_MS, when a caller flushes, and at exit.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { NATIVE_DIR } from "../config.ts";
@@ -105,6 +105,14 @@ export function flushNativeLogs(): void {
 /** A deleted thread's held lines are dropped, so a later flush cannot recreate its log. */
 export function discardNativeLog(threadId: string): void {
   take(threadId);
+}
+
+/** Removes the logs of threads whose id starts with this, held lines too. */
+export function removeNativeLogs(prefix: string): void {
+  for (const threadId of Array.from(held.keys())) if (threadId.startsWith(prefix)) take(threadId);
+  try {
+    for (const name of readdirSync(NATIVE_DIR)) if (name.startsWith(prefix) && name.endsWith(".ndjson")) rmSync(join(NATIVE_DIR, name), { force: true });
+  } catch {}
 }
 
 function take(threadId: string): string[] | undefined {

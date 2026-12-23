@@ -121,6 +121,8 @@ export interface GroupStore {
   insert(group: SubagentGroup): void;
   /** One read and one write in a transaction. `edit` returns false to leave the group as it was. */
   change(id: string, edit: (group: SubagentGroup) => boolean): SubagentGroup | undefined;
+  /** Closes a group whose chat is gone, one that cannot be read too. Its row keeps what it says. */
+  close(id: string): void;
   prune(before: number): number;
 }
 
@@ -132,6 +134,7 @@ export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T
     thread: db.prepare("SELECT thread_id FROM subagent_groups WHERE id = ?"),
     insert: db.prepare("INSERT INTO subagent_groups (id, thread_id, phase, created_at, json) VALUES (?, ?, ?, ?, ?)"),
     update: db.prepare("UPDATE subagent_groups SET phase = ?, json = ? WHERE id = ?"),
+    close: db.prepare("UPDATE subagent_groups SET phase = 'withdrawn' WHERE id = ?"),
     prune: db.prepare("DELETE FROM subagent_groups WHERE phase IN ('proposed', 'withdrawn', 'delivered') AND created_at < ?"),
   };
   const get = (id: string): SubagentGroup | "unreadable" | undefined => {
@@ -159,6 +162,7 @@ export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T
       rows.update.run(group.phase, JSON.stringify(group), id);
       return group;
     }),
+    close: (id) => { rows.close.run(id); },
     prune: (before) => Number(rows.prune.run(before).changes),
   };
 }

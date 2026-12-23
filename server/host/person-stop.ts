@@ -19,6 +19,8 @@ export interface PersonStopDeps {
   /** Read before the interrupt: what frees the thread once it is interrupted, when no turn's end will. */
   stopping(botId: string, threadId: string): () => void;
   clearUnattended(threadId: string): void;
+  /** Ends the groups of helper tasks that run for this chat. */
+  stopGroups(threadId: string): void;
   /** Remembers that the person stopped the turn running in this thread, so it ends as their stop. */
   markStopped(threadId: string, by?: ResolvedSender): void;
   /** Ends a goal running in this one-on-one chat, so the interrupted turn is its last. */
@@ -52,6 +54,7 @@ export function createPersonStop(deps: PersonStopDeps) {
   const { store } = deps;
 
   async function stopThreadForPerson(botId: string, threadId: string, by?: ResolvedSender): Promise<void> {
+    deps.stopGroups(threadId);
     const routines = deps.routines();
     const routine = routines?.activeBotRunForBot(botId);
     const free = deps.stopping(botId, threadId);

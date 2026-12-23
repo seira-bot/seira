@@ -4,7 +4,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { createHandoffTicks } from "../handoff-ticks.ts";
 import { serverLine } from "../server-lines.ts";
 import type { BotRecord, Store, StoreChange } from "../store.ts";
-import { createTaskRunner, type TaskRunnerOptions } from "../subagent-groups/run-task.ts";
+import { createTaskRunner, removeTaskLogs, type TaskRunnerOptions } from "../subagent-groups/run-task.ts";
 import { createGroupScheduler, type GroupLimits, type GroupResult, type GroupRunner, type GroupScheduler, type TaskReport } from "../subagent-groups/scheduler.ts";
 import type { GroupStore } from "../subagent-groups/store.ts";
 import type { GroupWorkspaces } from "../subagent-groups/workspaces.ts";
@@ -19,6 +19,8 @@ export interface SubagentGroupsHostDeps {
   folder: TaskRunnerOptions["folder"];
   workspaces: GroupWorkspaces;
   held(): boolean;
+  /** Whether the person paused this bot: no group of it starts then. */
+  paused(botId: string): boolean;
   language(threadId: string): string | undefined;
   /** Replaces the runner of tasks, for a test. */
   run?: GroupRunner["run"];
@@ -27,10 +29,12 @@ export interface SubagentGroupsHostDeps {
   log?: (line: string) => void;
 }
 
-export interface SubagentGroupsHost extends Pick<GroupScheduler, "propose" | "approve" | "cancel" | "get" | "working" | "open" | "cut"> {
+export interface SubagentGroupsHost extends Pick<GroupScheduler, "propose" | "approve" | "cancel" | "get" | "working" | "runsIn" | "open" | "cut"> {
   /** What the person's Stop does: it ends the running groups. A proposal runs nothing, so it stays for the person to decide on. */
   stopChat(threadId: string): void;
   stopBot(botId: string): void;
+  /** Ends the tasks that run on these AI providers, or would. */
+  stopInstances(instanceIds: readonly string[]): void;
   /** Starts the timer. Its first tick picks up what the last run of the server left. */
   start(): void;
   stop(): void;
@@ -79,20 +83,24 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
       },
       async unreadable(groupId, threadId) {
         const bot = store.botByThread(threadId, true);
-        if (bot) say(bot, threadId, serverLine(deps.language(threadId), "server.subagentGroup.unreadable"), { kind: "subagent-group.unreadable", key: groupId });
+        if (!bot) return "gone";
+        say(bot, threadId, serverLine(deps.language(threadId), "server.subagentGroup.unreadable"), { kind: "subagent-group.unreadable", key: groupId });
+        return "told";
       },
       clean: (keep) => workspaces.removeOthers(keep),
     },
   });
 
   deps.onChange((change) => {
-    if (change.type === "bot.deleted") scheduler.cancelChats(({ botId }) => botId === change.botId, { proposals: true });
-    else if (change.type === "thread.deleted" || change.type === "thread.trashed") scheduler.cancelChats(({ threadId }) => threadId === change.threadId, { proposals: true });
+    if (change.type === "bot.deleted") scheduler.cancelChats(({ botId }) => botId === change.botId, { gone: true });
+    else if (change.type === "thread.deleted" || change.type === "thread.trashed") scheduler.cancelChats(({ threadId }) => threadId === change.threadId, { gone: true });
   });
 
   return {
-    propose: scheduler.propose, get: scheduler.get, cancel: scheduler.cancel, working: scheduler.working, open: scheduler.open, cut: scheduler.cut,
+    propose: scheduler.propose, get: scheduler.get, cancel: scheduler.cancel, working: scheduler.working, runsIn: scheduler.runsIn, open: scheduler.open, cut: scheduler.cut,
     approve(id, digest) {
+      const group = scheduler.get(id);
+      if (group && group !== "unreadable" && deps.paused(group.chat.botId)) return { ok: false, reason: "held" };
       const answer = scheduler.approve(id, digest);
       // The timer may be set for an idle server, an hour ahead.
       ticks.kick();
@@ -100,7 +108,11 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     },
     stopChat: (threadId) => scheduler.cancelChats((chat) => chat.threadId === threadId),
     stopBot: (botId) => scheduler.cancelChats((chat) => chat.botId === botId),
-    start: () => ticks.start({ tick: scheduler.tick, pace: scheduler.pace }),
+    stopInstances: (instanceIds) => scheduler.cancelTasks(({ selection }) => instanceIds.includes(selection.instanceId)),
+    start() {
+      if (!scheduler.working()) removeTaskLogs();
+      ticks.start({ tick: scheduler.tick, pace: scheduler.pace });
+    },
     stop: ticks.stop,
     close() { scheduler.close(); ticks.stop(); },
   };

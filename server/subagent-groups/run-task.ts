@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import type { ProviderAdapter, ProviderInstance, RuntimeEvent, SendTurnInput } from "../contracts.ts";
 import { startProblem, type GroupAuthority, type StartProblem, type SubagentEngine } from "./plan.ts";
+import { removeNativeLogs } from "../drivers/native.ts";
 import type { GroupRunner, TaskRun, TaskRunResult } from "./scheduler.ts";
 import { WorkspaceRefusal, type GroupWorkspaces, type OpenWorkspace } from "./workspaces.ts";
 
 const THREAD = "subagent-task-";
+/** The engines' own logs of tasks that a crash cut. Nothing may run yet. */
+export const removeTaskLogs = () => removeNativeLogs(THREAD);
 /** Whether an engine's event belongs to a task of a group. Such a thread is in no chat list, so the app has nothing to show for it. */
 export const isGroupTaskThread = (threadId: string): boolean => threadId.startsWith(THREAD);
 
@@ -14,7 +17,7 @@ const INTERRUPT_AGAIN_MS = 500;
 
 export interface TaskRunnerOptions {
   registry: { get(instanceId: string): ProviderInstance | null };
-  /** The providers as they are now, and what the person allows the group's chat now. Null when the chat or its bot is gone. */
+  /** The providers as they are now, and what the person allows the group's chat now. Null when the chat or its bot is gone, or the bot is paused. */
   current(chat: TaskRun["chat"]): Promise<{ engines: readonly SubagentEngine[]; authority: GroupAuthority } | null>;
   /** The folder the group's chat works in. */
   folder(chat: TaskRun["chat"]): string;
@@ -119,7 +122,7 @@ export function createTaskRunner({ registry, current, folder, workspaces, log = 
     const { chat, task, signal } = run;
     // Asked last, right before the turn: opening the folder can take minutes.
     const now = await current(chat);
-    if (!now) return refused("Not started: its chat is gone.");
+    if (!now) return refused("Not started: its chat is gone, or its bot is paused.");
     const problem = startProblem(task, now.engines, now.authority);
     if (problem) return refused(`Not started: ${NOT_STARTED[problem.reason]}.${problem.detail ? ` ${problem.detail}` : ""}`);
     const adapter = registry.get(task.selection.instanceId)?.adapter;
@@ -144,6 +147,8 @@ export function createTaskRunner({ registry, current, folder, workspaces, log = 
     } finally {
       await endEngine(adapter, threadId, log);
       following.close();
+      // It holds the prompt and the answer, and no chat that is deleted later would take it along.
+      removeNativeLogs(threadId);
     }
   }
 

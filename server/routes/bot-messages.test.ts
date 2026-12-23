@@ -206,6 +206,14 @@ describe("POST /api/bots/:id/interrupt on a routine run", () => {
     expect(routines.cancelRun).toHaveBeenCalledWith("run-1");
   });
 
+  it("ends the groups of helper tasks in the run's chat too", async () => {
+    const stopGroups = vi.fn();
+    const { base, bot } = await fixture({ ...around(), stopGroups, routineRunRefusal: () => null,
+      routines: () => ({ ...manager(), activeBotRunForBot: () => ({ ...run, threadId: "run-thread" }) }) });
+    expect((await stop(base, bot.id)).status).toBe(200);
+    expect(stopGroups).toHaveBeenCalledWith("run-thread");
+  });
+
   it("refuses a shared desktop member and leaves the run running", async () => {
     const routines = manager();
     const { base, bot } = await fixture({ ...around(), routines: () => routines, routineRunRefusal: () => ({ status: 403, error: "owner only" }) });

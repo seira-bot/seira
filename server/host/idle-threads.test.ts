@@ -38,7 +38,7 @@ function fixture({ routineRun = false } = {}) {
     store, handoffs: () => ({ stoppedByPerson: () => {} }) as never,
     routines: () => (routineRun ? { activeBotRunForBot: () => run, cancelRun: async (id: string) => { cancelledRuns.push(id); interrupt(thread); return null; } } : null),
     interruptDirectThread: async (_botId, threadId) => interrupt(threadId),
-    stopping: idle.stopping, clearUnattended: () => {}, markStopped: () => {}, stopGoal: () => {},
+    stopping: idle.stopping, clearUnattended: () => {}, stopGroups: () => {}, markStopped: () => {}, stopGoal: () => {},
     working: () => true, asking: () => false, language: () => undefined,
   });
   return { store, bot, thread, task, holds, state, settled, released, cancelledRuns, drains: () => drains, idle, stop };

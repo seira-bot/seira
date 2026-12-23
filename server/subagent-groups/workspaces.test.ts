@@ -1,13 +1,13 @@
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { planBox, type BoxRequest, type Mount } from "../bot-box/plan.ts";
-import { boxHoldsWriter, copyOrdinary, createGroupWorkspaces, linkStaysInside, type GroupWorkspaces, type GroupWorkspacesOptions, type WriterTask } from "./workspaces.ts";
+import { boxHoldsWriter, copyOrdinary, createGroupWorkspaces, groupWorkspacesDir, linkStaysInside, type GroupWorkspaces, type GroupWorkspacesOptions, type WriterTask } from "./workspaces.ts";
 
 let root: string, folder: string, dataDir: string, marker: string;
 let workspaces: GroupWorkspaces;
@@ -439,12 +439,28 @@ describe("a reader", () => {
   });
 
   it("removes what is kept for every group but those named, and nothing next to them", async () => {
-    for (const id of ["keep", "over"]) { await workspaces.freeze(id, folder); await workspaces.openEmpty(id, "t"); }
-    put(dataDir, "subagent-groups/not a group/x", "x");
-    await workspaces.removeOthers(["keep"]);
-    expect(readdirSync(join(dataDir, "subagent-groups")).sort()).toEqual(["keep", "not a group"]);
-    expect(readdirSync(join(root, "workspaces"))).toEqual(["keep"]);
+    const keep = randomUUID(), over = randomUUID();
+    for (const id of [keep, over]) { await workspaces.freeze(id, folder); await workspaces.openEmpty(id, "t"); }
+    put(dataDir, "subagent-groups/Documents/x", "x");
+    await workspaces.removeOthers([keep]);
+    expect(readdirSync(join(dataDir, "subagent-groups")).sort()).toEqual([keep, "Documents", "g"].sort());
+    expect(readdirSync(join(root, "workspaces"))).not.toContain(over);
     await expect(make({ storeDir: join(root, "none"), workspacesDir: join(root, "nowhere") }).removeOthers([])).resolves.toBeUndefined();
+  });
+
+  it("empties no folder that a link stands for", async () => {
+    const target = join(root, "elsewhere"), id = randomUUID();
+    put(target, `${id}/x`, "x");
+    symlinkSync(target, join(root, "link"));
+    for (const more of [{ workspacesDir: join(root, "link") }, { storeDir: join(root, "link") }]) {
+      await expect(make(more).removeOthers([])).rejects.toThrow("not a folder of this user");
+    }
+    expect(files(target)).toEqual([`${id}/x`]);
+  });
+
+  it("are in the home cache when the cache folder is not an absolute path", () => {
+    expect(groupWorkspacesDir("/data", "/cache")).toMatch(/^\/cache\/seira\/group-workspaces\/[0-9a-f]{16}$/);
+    for (const cache of ["", "cache"]) expect(groupWorkspacesDir("/data", cache)).toContain(join(homedir(), ".cache", "seira"));
   });
 
   it("keeps an output when the writer's folder changes after it was stored", async () => {

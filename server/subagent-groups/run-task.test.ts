@@ -6,10 +6,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ensureDirs } from "../config.ts";
+import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import type { ProviderAdapter, ProviderInstance, RuntimeEvent, RuntimeEventListener, SendTurnInput } from "../contracts.ts";
 import { ClaudeDriver } from "../drivers/claude.ts";
 import { CodexDriver } from "../drivers/codex.ts";
+import { appendNative, flushNativeLogs } from "../drivers/native.ts";
 import { OpenAICompatDriver } from "../drivers/openai-compat.ts";
 import { withEngineMemory, type EngineMemory } from "../engine-memory.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -277,9 +278,24 @@ describe("what is checked at every start", () => {
     expect(left()).toEqual([]);
   });
 
+  it("leaves no engine log behind: no chat that is deleted later would take it along", async () => {
+    let logged = false;
+    const one = played(({ threadId }, say) => {
+      appendNative(threadId, { dir: "out", source: "test", msg: "the prompt" });
+      logged = readdirSync(NATIVE_DIR).some((name) => name.includes(threadId));
+      appendNative(threadId, { dir: "in", source: "test", msg: "the answer" });
+      say({ type: "item.completed", itemType: "assistant_text", text: "Yes." } as Said);
+      say({ type: "turn.completed", ok: true } as Said);
+    });
+    expect(await runnerFor(one.adapter).run(taskRun(task()))).toMatchObject({ ok: true });
+    flushNativeLogs();
+    expect(logged).toBe(true);
+    expect(readdirSync(NATIVE_DIR).filter(isGroupTaskThread)).toEqual([]);
+  });
+
   it("refuses when the chat, the provider or its confinement is gone by the time the turn would start", async () => {
     const one = played(answers("No."));
-    expect(await runnerFor(one.adapter, { current: async () => null }).run(taskRun(task()))).toMatchObject({ outcome: "refused", text: "Not started: its chat is gone." });
+    expect(await runnerFor(one.adapter, { current: async () => null }).run(taskRun(task()))).toMatchObject({ outcome: "refused", text: "Not started: its chat is gone, or its bot is paused." });
     expect(await runnerFor(null).run(taskRun(task()))).toMatchObject({ outcome: "refused" });
     const open = played(answers("No."), { capabilities: { sessionModelSwitch: "unsupported" } });
     expect(await runnerFor(open.adapter).run(taskRun(task()))).toMatchObject({ outcome: "refused" });
