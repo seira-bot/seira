@@ -47,6 +47,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const dispose of disposals.splice(0).reverse()) await dispose();
   await botBox.stop();
+  await workspaces.remove("group"); // its copies are read-only
   removeTempDir(root);
 });
 

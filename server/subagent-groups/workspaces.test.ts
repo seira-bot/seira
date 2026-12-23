@@ -57,7 +57,7 @@ beforeEach(() => {
   git("commit", "-qm", "first");
   workspaces = make();
 });
-afterEach(async () => { vi.unstubAllEnvs(); await workspaces.remove("g"); rmSync(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); for (const group of ["g", "posix", "other"]) await workspaces.remove(group); rmSync(root, { recursive: true, force: true }); });
 
 describe("the frozen copy", () => {
   it("has local changes, staged, unstaged and new, and none of the ignored files, and leaves the folder as it was", async () => {
