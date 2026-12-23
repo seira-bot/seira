@@ -132,11 +132,10 @@ export function commandCodeCredential(env: Env, instanceId: string): CommandCode
       }
       facts = [source, ...API_TARGET_ENV.map((name) => env[name] ?? null)];
     }
-    if (!key) return null;
-    return { key, digest: digestOf(JSON.stringify([instanceId, ...facts, key])) };
-  } catch {
-    return null;
-  }
+    if (key) return { key, digest: digestOf(instanceId, JSON.stringify([instanceId, ...facts, key])) };
+  } catch {}
+  digests.delete(instanceId);
+  return null;
 }
 
 /** An added account's environment: its own HOME, and none of the server's Command Code settings, whatever their case. */
@@ -173,15 +172,14 @@ function digestSecret(): string {
   return secret;
 }
 
-/** A slow hash, as for a password, so each credential's is kept in memory. */
-const digests = new Map<string, string>();
-function digestOf(credential: string): string {
-  const secret = digestSecret(), known = `${secret}${credential}`;
-  let digest = digests.get(known);
-  if (digest === undefined) {
-    if (digests.size >= 64) digests.clear();
-    digests.set(known, digest = scryptSync(credential, secret, 32).toString("hex"));
-  }
+/** A slow hash, as for a password, so the one of each instance's credential is kept in memory. Security: an entry holds
+ * the key, so it goes when the account signs out. */
+const digests = new Map<string, { of: string; digest: string }>();
+function digestOf(instanceId: string, credential: string): string {
+  const secret = digestSecret(), of = `${secret}${credential}`, known = digests.get(instanceId);
+  if (known?.of === of) return known.digest;
+  const digest = scryptSync(credential, secret, 32).toString("hex");
+  digests.set(instanceId, { of, digest });
   return digest;
 }
 
@@ -303,10 +301,25 @@ export function trackCommandCodeAccounts(ran: () => Iterable<TrackedConversation
   }
 }
 
+/** Drops the rows of conversations that `needed` does not name. Security: a conversation without a row may be read by every
+ * account, so call it only where no turn runs, and name each one whose text is still kept anywhere. */
+export function pruneCommandCodeAccounts(needed: () => ((threadId: string) => boolean) | null): void {
+  if (!bindings && !existsSync(bindingsFile())) return;
+  try {
+    const keeps = needed();
+    if (!keeps) return;
+    const rows = new Map([...boundRows()].filter(([key]) => keeps(key.slice(key.lastIndexOf("/") + 1))));
+    if (rows.size !== boundRows().size) saveRows(rows);
+  } catch (error) {
+    console.error(`command code: could not drop the accounts of deleted conversations (${codeOf(error) ?? "unknown"})`);
+  }
+}
+
 /** Signs an added account out: the key goes, and no turn or late sign-in from before counts any more. Throws only when
  * nothing of it could be saved; the account is then signed out until this server ends. */
 export function signOutCommandCodeAccount(instanceId: string): void {
   signedOutHere.add(instanceId);
+  digests.delete(instanceId);
   const attempts = [
     () => writeAccount(instanceId),
     // A full disk refuses a write but not a removal.

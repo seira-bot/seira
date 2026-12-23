@@ -99,6 +99,8 @@ export interface WorkflowHost {
   runAgainFromEvent(runId: string, stepId: string, startId: string, workflow: Workflow, botId: string): RoutineRun | null;
   copyFor: WorkflowCopyLookup;
   reportReader(botId: string, threadId: string): ReportReader;
+  /** Every chat a kept routine or workflow run names, deleted ones too; null while the routine runs cannot be read. */
+  threadsOfRuns(): ReadonlySet<string> | null;
   start: NonNullable<WorkflowRoutineOptions["startWorkflow"]>;
   routineRunChanged(run: RoutineRun): void;
   runtimeEvent(event: RuntimeEvent): void;
@@ -287,6 +289,11 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       store.deleteWorkflow(id);
       deps.emit({ kind: "workflow.deleted", workflowId: id });
       return true;
+    },
+    threadsOfRuns() {
+      const routines = deps.routines();
+      if (!routines || deps.routinesUnreadable?.()) return null;
+      return new Set([...store.runThreads(), ...routines.listRuns().flatMap((run) => [...(run.threadId ? [run.threadId] : []), ...Object.keys(run.stepThreads ?? {})])]);
     },
     runs: (workflowId, limit) => store.runsOf(workflowId, limit),
     run: (runId) => store.run(runId),

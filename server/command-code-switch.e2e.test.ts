@@ -34,11 +34,11 @@ const messages = async (threadId: string) => (await api("GET", `/api/threads/${t
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), "seira-command-code-switch-"));
   prompts = join(home, "prompts");
-  for (const folder of ["tmp", ".commandcode", `prompts/${A}`, `prompts/${B}`]) mkdirSync(join(home, folder), { recursive: true });
+  for (const folder of ["tmp", ".commandcode", `prompts/${A}`, `prompts/${B}`, "prompts/no-account"]) mkdirSync(join(home, folder), { recursive: true });
   const command = join(home, "command-code.mjs");
   writeFileSync(command, `#!/usr/bin/env node
 import { appendFileSync, writeFileSync } from "node:fs";
-const key = process.env.COMMAND_CODE_API_KEY;
+const key = process.env.COMMAND_CODE_API_KEY ?? "no-account";
 const emit = process.stdin.emit;
 process.stdin.emit = function (name, ...rest) {
   if (name === "data" && String(rest[0]).includes("SWITCHNOW")) writeFileSync(${JSON.stringify(join(home, ".commandcode", "auth.json"))}, ${JSON.stringify(JSON.stringify({ apiKey: B, userName: "someone" }))});
@@ -52,6 +52,7 @@ await import(${JSON.stringify(pathToFileURL(join(ROOT, "server/testing/fake-acp-
     instances: {
       commandCode: { driver: "commandCodeAgent", config: { cli: command, fullAuto: true } },
       failing: { driver: "opencodeGo", config: { cli: join(ROOT, "server/testing/fake-acp-cli.ts") }, environment: { FAKE_ACP_MODELS: "fixture/failing", FAKE_ACP_RPC_FAILURE_FILE: join(home, "failure.json"), FAKE_ACP_RPC_FAILURE_METHOD: "initialize" } },
+      working: { driver: "opencodeGo", config: { cli: command }, environment: { FAKE_ACP_MODELS: "fixture/working" } },
     },
     automaticRecovery: { enabled: true, backup: { instanceId: "commandCode", model: "agent-default" } },
     defaultModelSelection: { instanceId: "commandCode", model: "agent-default" },
@@ -216,4 +217,41 @@ it("carries no report to the second account after its chat is deleted for good, 
   expect((await run(own)).status).toBe("completed");
   expect(sent(B).some((line) => line.includes("Say what changed: own"))).toBe(true);
   expect(sent(B).filter((line) => SAID_ON_A.test(line))).toEqual([]);
+}, 120_000);
+
+it("carries no report to an AI whose backup at a usage limit is the second account, also after its chat is deleted for good", async () => {
+  const { bot } = await cli("new-bot", "--name", "Ada");
+  const routineId = (await api("POST", "/api/routines", { name: "Weekly", prompt: "Say what changed.", botId: bot.id, enabled: false, continuity: true,
+    schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } })).routine.id as string;
+  const run = async () => {
+    const { run } = await api("POST", `/api/routines/${routineId}/run`);
+    const now = async () => (await api("GET", "/api/routines")).runs.find((item: any) => item.id === run.id);
+    await expect.poll(async () => (await now())?.status, { timeout: 40_000 }).toBe("completed");
+    return (await now()).threadId as string;
+  };
+  const reported = await run();
+  const { task } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Passing" });
+  await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello", threadId: task.threadId });
+  await cli("wait", "--bot", bot.id, "--task", task.threadId, "--timeout", "30");
+  for (const threadId of [reported, task.threadId]) {
+    await api("DELETE", `/api/bots/${bot.id}/tasks/${threadId}`);
+    await api("DELETE", `/api/bots/${bot.id}/tasks/${threadId}/permanent`);
+  }
+  await waitForExit(child, { signal: "SIGTERM" });
+  const accounts = () => Object.keys(JSON.parse(readFileSync(join(home, "providers", "command-code", "conversations.json"), "utf8")));
+  expect(accounts()).toEqual(expect.arrayContaining([`commandCode/${reported}`, `commandCode/${task.threadId}`]));
+  const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ ...config, automaticRecovery: { ...config.automaticRecovery, enabled: false } }));
+  await start();
+  expect(accounts(), "a run still has the report").toContain(`commandCode/${reported}`);
+  expect(accounts(), "nothing has the other chat").not.toContain(`commandCode/${task.threadId}`);
+
+  await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "working", model: "fixture/working" } });
+  const carried = () => sent("no-account").filter((line) => line.includes("<previous-run")).length;
+  await run();
+  expect(carried(), "the backup is on the account of the report").toBe(1);
+  login(B);
+  await run();
+  expect(sent("no-account")).toHaveLength(2);
+  expect(carried(), "the backup is on another account").toBe(1);
 }, 120_000);

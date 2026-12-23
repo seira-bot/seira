@@ -1,5 +1,5 @@
 // Which conversations may have used Command Code before Seira kept their account. Read once, at the first start that does.
-import { trackCommandCodeAccounts, type TrackedConversation } from "./drivers/acp/command-code-accounts.ts";
+import { pruneCommandCodeAccounts, trackCommandCodeAccounts, type TrackedConversation } from "./drivers/acp/command-code-accounts.ts";
 import { isFreshStart } from "./fresh-start.ts";
 import type { Store } from "./store.ts";
 import { readUsage } from "./usage-ledger.ts";
@@ -40,4 +40,15 @@ export function* commandCodeHistory(store: HistoryStore, dataDir: string, instan
 
 export function trackCommandCodeHistory(store: HistoryStore, dataDir: string, configs: Readonly<Record<string, { driver?: string }>>): void {
   trackCommandCodeAccounts(() => commandCodeHistory(store, dataDir, Object.keys(configs).filter((id) => configs[id].driver === "commandCodeAgent")));
+}
+
+/** Called once at start, before any turn. A deleted conversation's text can live on in a routine's report or a workflow's
+ * output, so its account goes only when no run names it either; while the runs cannot be read, every account stays. */
+export function pruneCommandCodeHistory(store: HistoryStore, runs: { threadsOfRuns(): ReadonlySet<string> | null }): void {
+  pruneCommandCodeAccounts(() => {
+    const ran = runs.threadsOfRuns();
+    if (!ran) return null;
+    const stored = new Set([...store.bots, ...store.groups].flatMap((owner) => [owner.threadId, ...(owner.tasks ?? []).map((task) => task.threadId)]));
+    return (threadId) => stored.has(threadId) || ran.has(threadId) || store.storedMessages(threadId).length > 0;
+  });
 }

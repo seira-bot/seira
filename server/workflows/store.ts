@@ -80,6 +80,9 @@ export function openWorkflowStore(dataDir: string) {
       WHERE json_extract(json, '$.fromRunId') = ? AND json_extract(json, '$.startStepId') = ? LIMIT 1`),
     runsOf: db.prepare("SELECT json FROM workflow_runs WHERE workflow_id = ? ORDER BY created_at DESC, run_id LIMIT ?"),
     activeRuns: db.prepare("SELECT json FROM workflow_runs WHERE status = 'active' ORDER BY created_at, run_id"),
+    runThreads: db.prepare(`SELECT json_extract(json, '$.threadId') AS id FROM workflow_step_runs
+      UNION SELECT json_extract(json, '$.input.threadId') FROM workflow_runs
+      UNION SELECT thread.value FROM workflow_runs, json_each(workflow_runs.json, '$.threads') AS thread`),
     putRun: db.prepare("INSERT INTO workflow_runs (run_id, workflow_id, routine_id, status, json, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET status = excluded.status, json = excluded.json"),
     updateRun: db.prepare("UPDATE workflow_runs SET status = ?, json = ? WHERE run_id = ?"),
     stepsOf: db.prepare("SELECT json FROM workflow_step_runs WHERE run_id = ? ORDER BY seq"),
@@ -174,6 +177,10 @@ export function openWorkflowStore(dataDir: string) {
     },
     runsOf(workflowId: string, limit: number): WorkflowRun[] {
       return rows.runsOf.all(workflowId, limit).map(readRun);
+    },
+    /** Every chat that a kept run names: its steps' chats, and the one its input was said in. */
+    runThreads(): string[] {
+      return rows.runThreads.all().flatMap(({ id }) => typeof id === "string" ? [id] : []);
     },
     activeRuns(): WorkflowRun[] {
       return rows.activeRuns.all().map(readRun);
