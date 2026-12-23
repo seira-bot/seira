@@ -6,9 +6,18 @@ export interface DraftPageKind {
   folder?: string;
 }
 
-/** The data block of skills/whiteboard/board.html. */
-const BOARD_DATA = /<script\b(?=[^>]*\bid=["']?board-data\b)(?=[^>]*\btype=["']?application\/json\b)[^>]*>/i;
+/** Security: a bot writes this text, so the length of a tag is bounded: an open one must not be searched to the end of
+ * the page again and again. */
+const SCRIPT_TAG = /<script\b[^>]{0,200}>/gi;
 const REMEMBERED = 2_000;
+
+/** Whether the page has the data block of skills/whiteboard/board.html. */
+function hasBoardData(html: string): boolean {
+  for (const [tag] of html.matchAll(SCRIPT_TAG)) {
+    if (/\bid=["']?board-data\b/i.test(tag) && /\btype=["']?application\/json\b/i.test(tag)) return true;
+  }
+  return false;
+}
 
 /** Whether a page a bot showed is a whiteboard made from the whiteboard skill's board.html. A document is named by its
  * content, so what one was found to be never changes. */
@@ -20,7 +29,7 @@ export function createDraftPageKind(docs: Pick<AppDocs, "read">): (doc: string) 
     const stored = docs.read(doc);
     if (!stored) return { whiteboard: false };
     const kind: DraftPageKind = {
-      whiteboard: stored.source === "html" && stored.data?.format !== "jsx" && BOARD_DATA.test(stored.html),
+      whiteboard: stored.source === "html" && stored.data?.format !== "jsx" && hasBoardData(stored.html),
       ...(stored.data?.folder ? { folder: stored.data.folder } : {}),
     };
     known.set(doc, kind);

@@ -57,7 +57,7 @@ it("lists a whiteboard made as a page once, with the whiteboards and not with th
   const online = { state: "live" as const, title: "Online map", url: "https://p.seira.page/" };
   const messages = [app("m1", "Funnel v1"), app("m2", "Funnel v2"), app("m3", "Tip calculator"), app("m4", "Online map", online)] as unknown as Bot["messages"];
   fixture.pages = [
-    { threadId: "t-scout", messageId: "m4", title: "Online map", at: 4, whiteboard: true, publishedUrl: online.url },
+    { threadId: "t-scout", messageId: "m4", title: "Online map", at: 4, whiteboard: true },
     { threadId: "t-scout", messageId: "m3", title: "Tip calculator", at: 3 },
     { threadId: "t-scout", messageId: "m2", title: "Funnel v2", at: 2, whiteboard: true, repeats: ["m1"] },
   ];
@@ -68,4 +68,20 @@ it("lists a whiteboard made as a page once, with the whiteboards and not with th
   expect(texts("whiteboard-page")).toEqual(["Funnel v2"]);
   expect(texts("app")).toEqual(["Tip calculator"]);
   expect(texts("page")).toHaveLength(1);
+});
+
+it("moves a whiteboard page to Estates as soon as it is online, and shows none of another conversation", async () => {
+  const row = { id: "m1", role: "bot", kind: "app", text: "", at: 1, app: { title: "Funnel", doc: "d1", source: "html" } };
+  const withRow = (more: object, threadId = "t-scout") => ({ ...bot, threadId, messages: [{ ...row, ...more }] }) as unknown as Bot;
+  const rows = () => [...host.querySelectorAll<HTMLElement>('[data-panel-row="page"], [data-panel-row="app"], [data-panel-row="whiteboard-page"]')].map((one) => one.dataset.panelRow);
+  const show = (next: Bot) => act(async () => root.render(createElement(LibraryTab, { bot: next, onOpen: () => {} })));
+  fixture.pages = [{ threadId: "t-scout", messageId: "m1", title: "Funnel", at: 1, whiteboard: true }];
+  await show(withRow({}));
+  await settle();
+  expect(rows()).toEqual(["whiteboard-page"]);
+  await show(withRow({ publishedPage: { state: "live", title: "Funnel", url: "https://p.seira.page/" } }));
+  expect(rows()).toEqual(["page"]);
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+  await show(withRow({ id: "m9" }, "t-other"));
+  expect(rows()).toEqual(["app"]);
 });

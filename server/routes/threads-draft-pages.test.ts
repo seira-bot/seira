@@ -81,7 +81,7 @@ it("leaves out a page in a chat this person can't read", async () => {
   expect((await drafts(base)).map((draft) => draft.title)).toEqual(["My deck"]);
 });
 
-it("lists a whiteboard shown twice from its folder once, by its newest page, and says when an older one is online", async () => {
+it("lists a whiteboard shown twice from its folder once, by its newest page, which is a draft while only an older one is online", async () => {
   const store = new Store(() => sonnet);
   const maker = store.createBot({ name: "Maker" }, { seedMessages: false });
   const other = store.createBot({ name: "Other" }, { seedMessages: false });
@@ -102,7 +102,8 @@ it("lists a whiteboard shown twice from its folder once, by its newest page, and
   expect(listed.map((draft) => [draft.title, draft.whiteboard ?? false])).toEqual([
     ["Board v3", true], ["Deck v2", false], ["Deck v1", false], ["Second board", true], ["Board v2", true],
   ]);
-  expect(listed.at(-1)).toMatchObject({ messageId: second.id, repeats: [first.id], publishedUrl: "https://p1.seira.page/" });
+  expect(listed.at(-1)).toMatchObject({ messageId: second.id, repeats: [first.id] });
+  expect(listed.at(-1)).not.toHaveProperty("publishedUrl");
   expect(JSON.stringify(listed)).not.toContain("/w/");
   expect((await drafts(base, `?threadId=${other.threadId}`)).map((draft) => draft.title)).toEqual(["Board v3"]);
 });

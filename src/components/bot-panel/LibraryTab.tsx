@@ -21,7 +21,7 @@ import { useMemoryDoc } from "./use-memory-doc";
 
 export interface LibraryItems {
   pages: Array<{ messageId: string; title: string; url: string }>;
-  apps: Array<{ messageId: string; title: string }>;
+  apps: Array<{ messageId: string; title: string; doc: string; online: boolean }>;
   shared: Array<NonNullable<ReturnType<ReturnType<typeof sharedFileReferences>["get"]>>>;
   unshared: string[];
 }
@@ -37,7 +37,7 @@ export function libraryItems(bot: Bot, messages: readonly Message[] = visibleMes
       seenPages.add(page.url);
       pages.push({ messageId: message.id, title: page.title || page.url, url: page.url });
     }
-    if (message.kind === "app" && message.app?.doc) apps.push({ messageId: message.id, title: message.app.title });
+    if (message.kind === "app" && message.app?.doc) apps.push({ messageId: message.id, title: message.app.title, doc: message.app.doc, online: page?.state === "live" });
   }
   const references = sharedFileReferences(bot);
   const shared: LibraryItems["shared"] = [];
@@ -65,7 +65,7 @@ export function LibraryTab({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePag
   const boardPages = useWhiteboardPages(bot.threadId, apps);
   const boardIds = new Set(boardPages.flatMap((page) => [page.messageId, ...(page.repeats ?? [])]));
   const plainApps = apps.filter((app) => !boardIds.has(app.messageId));
-  const draftBoards = boardPages.filter((page) => !pages.some((online) => online.url === page.publishedUrl));
+  const draftBoards = boardPages.filter((page) => !apps.some((app) => app.messageId === page.messageId && app.online));
   const showWhiteboard = (boardId: string) => {
     openWhiteboard(bot.threadId, { boardId });
     if (phone) dispatch({ type: "toggleSettings", open: false });

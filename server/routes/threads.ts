@@ -517,12 +517,11 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         if (!ids) activePaths.set(threadId, (ids = new Set(store.activePath(threadId).map((message) => message.id))));
         return ids.has(messageId);
       };
-      const threadId = url.searchParams.get("threadId");
+      const threadId = url.searchParams.get("threadId") || undefined;
       const pages: DraftPage[] = [];
       const boards = new Map<string, DraftPage>();
-      for (const { doc, ...row } of recentAppPages(DRAFT_PAGES_READ)) {
+      for (const { doc, ...row } of recentAppPages(DRAFT_PAGES_READ, threadId)) {
         if (pages.length >= DRAFT_PAGES_SENT) break;
-        if (threadId && row.threadId !== threadId) continue;
         if (trashed.has(row.threadId) || !visible.thread(row.threadId)) continue;
         const bot = store.botByThread(row.threadId, true);
         const group = bot ? undefined : store.groupByThread(row.threadId, true);
@@ -531,7 +530,6 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         const board = kind.whiteboard && kind.folder ? `${row.threadId}\n${kind.folder}` : undefined;
         const newer = board ? boards.get(board) : undefined;
         if (newer) {
-          if (row.publishedUrl) newer.publishedUrl ??= row.publishedUrl;
           (newer.repeats ??= []).push(row.messageId);
           continue;
         }

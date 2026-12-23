@@ -96,13 +96,14 @@ describe("message-db", () => {
     insertMessage("t1", { ...app("a1", 10), publishedPage: { state: "live", title: "T", pageId: "p", url: "https://p.seira.page/" } } as Message);
     insertMessage("t2", app("a2", 30, { source: "html" }));
     insertMessage("t2", app("a3", 40, { source: "mcp" }));
-    insertMessage("t1", app("a4", 20, { title: " " }));
+    insertMessage("t1", { ...app("a4", 20, { title: " " }), publishedPage: { state: "unpublished", title: "T", pageId: "q", url: "https://q.seira.page/" } } as Message);
     expect(recentAppPages(10)).toEqual([
       { threadId: "t2", messageId: "a2", at: 30, title: "T-a2", doc: "d-a2" },
       { threadId: "t1", messageId: "a4", at: 20, title: "Page", doc: "d-a4" },
       { threadId: "t1", messageId: "a1", at: 10, title: "T-a1", doc: "d-a1", publishedUrl: "https://p.seira.page/" },
     ]);
     expect(recentAppPages(1)).toHaveLength(1);
+    expect(recentAppPages(1, "t1").map((row) => row.messageId)).toEqual(["a4"]);
   });
 
   it("finds the first-reply rescue rows that never settled or ended", () => {

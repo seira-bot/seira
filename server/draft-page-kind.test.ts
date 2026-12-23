@@ -37,3 +37,11 @@ it("reads each document once, and looks again for one that was missing", () => {
   expect([kind(doc), kind(doc), kind(doc)].map((one) => one.whiteboard)).toEqual([false, true, true]);
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+it("answers at once for a page full of script tags that never close", () => {
+  const kind = createDraftPageKind(docs);
+  const doc = put("<script ".repeat(32_000));
+  const start = performance.now();
+  expect(kind(doc).whiteboard).toBe(false);
+  expect(performance.now() - start).toBeLessThan(1_000);
+});

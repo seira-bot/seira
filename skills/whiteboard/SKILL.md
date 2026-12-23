@@ -22,7 +22,8 @@ Take the first row that fits:
 | You have the `whiteboard` tool. If your tools load on demand, look for it by name first: a tool that is not loaded yet still counts. | The `whiteboard` tool. The whiteboard opens beside the chat, people edit it with you, and each write shows in the chat with Undo. |
 | You have no `whiteboard` tool, because the person chose your tools and left it out, or it answers `whiteboard_read_only`, because a guest is asking | `board.html`, shown in the chat with `show_html`. |
 
-Any other error of the `whiteboard` tool is not a reason to switch: read it, fix the call and try again. With neither
+Any other error of the `whiteboard` tool is not a reason to switch: read it, fix the call and try again,
+and say so if it still fails. With neither
 `whiteboard` nor `show_html`, say in one line that whiteboards are turned off for you. Make each whiteboard in one home only.
 In what you write to the person, say "whiteboard" (or their own word for it), not "board": the Board in Seira is the task list.
 

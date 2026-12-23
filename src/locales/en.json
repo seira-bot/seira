@@ -626,7 +626,7 @@
   "releaseNotes.items.securityFixes205.title": "Security fixes",
   "releaseNotes.items.securityFixes205.body": "Security fixes.",
   "releaseNotes.items.nativeWhiteboard.title": "Draw with your bots on a whiteboard",
-  "releaseNotes.items.nativeWhiteboard.body": "Add notes, shapes, arrows and drawings to a shared board in your chat.",
+  "releaseNotes.items.nativeWhiteboard.body": "Add notes, shapes, arrows and drawings to a shared whiteboard in your chat.",
   "releaseNotes.items.paletteNavigation.title": "Go to pages and settings with Ctrl K",
   "releaseNotes.items.paletteNavigation.body": "Search for a page or setting and open it directly from the search box.",
   "releaseNotes.items.paletteActions.title": "Run actions from Ctrl K",

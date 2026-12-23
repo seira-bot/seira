@@ -65,20 +65,19 @@ export function useThreadWhiteboards(threadId: string | undefined, enabled: bool
   return boards;
 }
 
+const NO_PAGES: readonly DraftPage[] = [];
+
 /** The whiteboards a bot made as pages in a conversation, newest first. `apps` are the pages and apps it shows: they are
- * read only while there are some, and again when one is added or changes its title. */
-export function useWhiteboardPages(threadId: string, apps: ReadonlyArray<{ messageId: string; title: string }>): readonly DraftPage[] {
-  const [pages, setPages] = useState<readonly DraftPage[]>([]);
-  const shown = apps.map((app) => `${app.messageId} ${app.title}`).join("\n");
+ * read only while there are some, and again when one is added or its page changes. */
+export function useWhiteboardPages(threadId: string, apps: ReadonlyArray<{ messageId: string; doc: string }>): readonly DraftPage[] {
+  const [read, setRead] = useState<{ threadId: string; pages: readonly DraftPage[] }>({ threadId, pages: NO_PAGES });
+  const shown = apps.map((app) => `${app.messageId}:${app.doc}`).join(" ");
   useEffect(() => {
-    if (!shown) {
-      setPages([]);
-      return;
-    }
+    if (!shown) return;
     let alive = true;
     api<{ pages: DraftPage[] }>(`/api/draft-pages?threadId=${encodeURIComponent(threadId)}`)
-      .then((list) => { if (alive) setPages(list.pages.filter((page) => page.whiteboard)); }, () => undefined);
+      .then((list) => { if (alive) setRead({ threadId, pages: list.pages.filter((page) => page.whiteboard) }); }, () => undefined);
     return () => { alive = false; };
   }, [threadId, shown]);
-  return pages;
+  return shown && read.threadId === threadId ? read.pages : NO_PAGES;
 }
