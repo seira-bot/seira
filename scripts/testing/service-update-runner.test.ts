@@ -193,7 +193,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(out.status).toBe(0);
     expect(box.npm()).toEqual([]);
     expect(box.calls().filter((call) => /systemctl (stop|start)/.test(call))).toEqual([]);
-    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, probe: true, unit: "seira" });
+    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, probe: true, clone: true, unit: "seira" });
     expect(box.last()).toMatchObject({ run: 0, result: "updated" });
   });
 
@@ -662,7 +662,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(service).toContain(`SEIRA_SERVICE_UNIT=seira SEIRA_STABLE_URL=file://${box.root}/stable.json SEIRA_NPM_REGISTRY=file://${box.root}/registry`);
     expect(box.calls()).toContain("systemctl enable --now seira-update.path");
     expect(box.calls().some((call) => call.startsWith(`install -d -m 0700 -o ${process.getuid!() + 1} -g ${process.getgid!() + 1} ${box.state}/request`))).toBe(true);
-    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, probe: true, unit: "seira" });
+    expect(box.runner()).toEqual({ layout: "service", dir: box.prefix, held: false, release: true, ops: true, probe: true, clone: true, unit: "seira" });
     expect(out.stdout).toContain(`ReadWritePaths=${box.state}/request`);
 
     const docker = host();

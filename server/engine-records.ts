@@ -218,6 +218,17 @@ export function earlierEnginesGone(): boolean {
   return run?.earlierGone === true;
 }
 
+/** Earlier runs that no pass can ever settle, because which server they were isn't written down any more. */
+export function unknownEngineRuns(dataDir: string): string[] {
+  const root = join(dataDir, ENGINE_RUNS_DIR);
+  let runs: string[];
+  try { runs = readdirSync(root).filter((name) => name !== run?.tag && TAG.test(name)); } catch { return []; }
+  return runs.filter((name) => {
+    if (existsSync(join(root, name, CLEAN)) || existsSync(join(root, name, STOPPED))) return false;
+    try { return !Number.isInteger((JSON.parse(readFileSync(join(root, name, "server.json"), "utf8")) as ServerRecord).pid); } catch { return true; }
+  });
+}
+
 /** Looks again, and stops again what an earlier server left. Passes never overlap. */
 export async function stopEarlierEngines(): Promise<boolean> {
   return run ? run.sweep() : false;

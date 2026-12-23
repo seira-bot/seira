@@ -29,7 +29,7 @@ registerHooks({
   load(url, context, nextLoad) {
     const result = nextLoad(url, context);
     if (url !== module) return result;
-    const source = String(result.source), anchor = '  return { move, busy: work.busy, rest: work.rest, drain: work.drain, automations: () => enabledAutomations(deps.automations), finish };';
+    const source = String(result.source), anchor = '  return { move, busy: work.busy, waitsFor: work.waitsFor, rest: work.rest, drain: work.drain, automations: () => enabledAutomations(deps.automations), finish };';
     if (source.split(anchor).length !== 2) throw new Error('Clone undo seam changed');
     return { ...result, source: source.replace(anchor, `${anchor.replace('return', 'const host =')} globalThis.__seiraTestCloneHost(host); return host;`) };
   },

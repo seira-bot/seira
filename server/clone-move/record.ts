@@ -11,18 +11,22 @@ export const CLONE_MOVE_FILE = "clone-move.json";
 const parties = { operation: operationId, source: installationIdentity, target: installationIdentity };
 const automationKeys = z.array(z.string().min(1));
 
+/** Where the source reaches the target; it never says who answers there. */
+const fromSource = { ...parties, address: z.string().min(1).max(300).optional() };
+
 const sourceRecord = z.discriminatedUnion("state", [
-  z.strictObject({ ...parties, state: z.literal("reserved") }),
-  z.strictObject({ ...parties, state: z.literal("cancelled") }),
-  z.strictObject({ ...parties, state: z.literal("frozen"), freeze: operationId, automations: automationKeys }),
-  z.strictObject({ ...parties, state: z.literal("resuming"), freeze: operationId, automations: automationKeys }),
-  z.strictObject({ ...parties, state: z.literal("resumed"), freeze: operationId }),
+  z.strictObject({ ...fromSource, state: z.literal("reserved") }),
+  z.strictObject({ ...fromSource, state: z.literal("cancelled") }),
+  z.strictObject({ ...fromSource, state: z.literal("frozen"), freeze: operationId, automations: automationKeys }),
+  z.strictObject({ ...fromSource, state: z.literal("resuming"), freeze: operationId, automations: automationKeys }),
+  z.strictObject({ ...fromSource, state: z.literal("resumed"), freeze: operationId }),
 ]);
 export type SourceRecord = z.infer<typeof sourceRecord>;
 
 const targetRecord = z.discriminatedUnion("state", [
   z.strictObject({ ...parties, state: z.literal("staged"), expiresAt: z.number().int().positive() }),
-  z.strictObject({ ...parties, state: z.literal("expired") }),
+  /** `cleaned`: what the attempt brought is gone (clean-up.ts). Until then no other clone is staged. */
+  z.strictObject({ ...parties, state: z.literal("expired"), cleaned: z.literal(true).optional() }),
   z.strictObject({ ...parties, state: z.literal("committed"), freeze: operationId }),
   z.strictObject({ ...parties, state: z.literal("revoking"), freeze: operationId }),
   z.strictObject({ ...parties, state: z.literal("revoked"), freeze: operationId }),

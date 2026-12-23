@@ -92,6 +92,8 @@ describe("what the host's runner wrote", () => {
     expect(parseRunner("layout=installer\ndir=/opt/seira\nheld=no\nrelease=unknown\n")).toMatchObject({ release: true });
     expect(parseRunner("layout=service\ndir=/home/user/.local\nheld=no\nrelease=yes\nunit=seira-two\n")).toEqual({ layout: "service", dir: "/home/user/.local", held: false, release: true, ops: false, probe: false, unit: "seira-two" });
     expect(parseRunner("layout=installer\ndir=/opt/seira\nops=yes\n")).toMatchObject({ ops: true });
+    expect(parseRunner("layout=service\ndir=/opt/seira\nops=yes\nclone=yes\n")).toMatchObject({ clone: true });
+    expect(parseRunner("layout=installer\ndir=/opt/seira\nops=yes\nclone=no\n")).not.toHaveProperty("clone");
     expect(parseRunner("layout=installer\ndir=/opt/seira\nops=maybe\n")).toMatchObject({ ops: false });
     expect(parseRun("run=4\nstate=done\nresult=updated\nat=1\nop=req-0001\n")).toMatchObject({ op: "req-0001" });
     for (const op of ["short", "x".repeat(65), "bad id!!!!", "a;b;c;d;e;f"]) expect(parseRun(`run=4\nstate=done\nresult=updated\nat=1\nop=${op}\n`), op).not.toHaveProperty("op");

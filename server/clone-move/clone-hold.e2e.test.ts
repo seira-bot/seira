@@ -41,7 +41,13 @@ async function record(dataDir: string, state: State): Promise<void> {
   const { operation } = source.source.reserve(target.identity());
   const staged = target.target.stage({ operation, source: source.identity(), expiresAt: Date.now() + 3_600_000, busy: () => false });
   if (state === "staged") return;
-  if (state === "expired") { target.target.expire(operation); return; }
+  if (state === "expired") {
+    target.target.expire(operation);
+    const file = join(dataDir, CLONE_MOVE_FILE), ended = JSON.parse(readFileSync(file, "utf8"));
+    // As after its clean-up, which would remove this test's bot.
+    writeFileSync(file, JSON.stringify({ ...ended, target: { ...ended.target, cleaned: true } }));
+    return;
+  }
   if (state === "unreadable") { closeSync(openSync(join(dataDir, CLONE_MOVE_FILE), "w")); return; }
   target.target.commit(operation, source.source.freeze(operation, { staged, busy: () => false, automations: () => [] }));
   if (state === "frozen" || state === "committed") return;

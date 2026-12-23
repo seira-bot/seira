@@ -35,9 +35,9 @@ export const ENDED_REFUSAL = "My Cloud has ended. It is open only so you can tak
  * that takes things home, the Admin's signed routes, Files and the computers lent to it. (The lent screen lease has its
  * own exact exemption in refuses().) */
 const STILL_CHANGES = /^\/api\/(?:move\/|cloud-send\/|auth\/|workspace-backup\/|cloud\/|sync\/|shared-computers\/)/u;
-/** What a server held by a clone still changes: signing in, the backup that carries the clone, and the signed Admin
- * routes. Its local freeze keeps its own routes, and lifting that never lifts the clone's hold. */
-const CLONE_STILL_CHANGES = /^\/api\/(?:move\/|auth\/|workspace-backup\/|cloud\/)/u;
+/** What a server held by a clone still changes: the clone itself, signing in, the backup that carries it, and the
+ * signed Admin routes. Its local freeze keeps its own routes, and lifting that never lifts the clone's hold. */
+const CLONE_STILL_CHANGES = /^\/api\/(?:clone\/|move\/|auth\/|workspace-backup\/|cloud\/)/u;
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 /** What a frozen copy keeps once its workspace is deleted: the marker, this server's identity, Files, downloaded tools
  * and caches, and its own runtime files. Everything else, credentials included, is the person's workspace. */

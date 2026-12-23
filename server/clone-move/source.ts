@@ -1,0 +1,186 @@
+// The old server's side: what its owner asks for, and the calls to the new server that each step needs. The record alone
+// says what holds. A call that got no answer changes nothing here, and every step can be asked for again.
+import { z } from "zod";
+
+import { PublicError } from "../public-error.ts";
+import { MoveInAddressError, moveInFetch, moveInSourceOrigin } from "../workspace-backup-move-in-address.ts";
+import type { CloneMove } from "./clone-move.ts";
+import { cloneMessage, installationIdentity, verifiedMessage } from "./messages.ts";
+import type { SourceRecord } from "./record.ts";
+
+export const CLONE_TARGET_PATH = "/api/clone/target/";
+const ASK_MS = 20_000;
+/** The new server stops its own work first, which takes up to two minutes. */
+const REVOKE_MS = 150_000;
+const RESUME_WAIT_MS = 5_000;
+const MAX_ANSWER_BYTES = 64 * 1024;
+const MAX_SAID = 400;
+
+const TEXT = {
+  unreachable: "The new server didn't answer. Check that it runs and that its address is right, then try again.",
+  notAsked: "This server knows no such clone.",
+  gone: "The new server doesn't wait for this clone any more. Cancel it and start again.",
+  odd: "The new server gave an answer that this server can't use. Update both servers, then try again.",
+} as const;
+
+type Answer = { got: "answer"; body: unknown } | { got: "refusal"; said: string } | { got: "nothing" };
+export interface CloneSourceView {
+  operation: string;
+  state: SourceRecord["state"];
+  address: string | null;
+  /** What the new server says of itself; `unreachable` when it doesn't answer. Null once nothing depends on it. */
+  target: string | null;
+  /** Why the last step didn't reach its end, in a sentence. */
+  problem?: string;
+  /** What this server must finish before it can stop. */
+  waitsFor: string[];
+}
+
+export interface CloneSourceDeps {
+  move: Pick<CloneMove, "source" | "refusal">;
+  host: { busy(): boolean; rest(): Promise<boolean>; waitsFor(): string[]; automations(): string[]; finish(): Promise<void> };
+  /** Why this server can't take part, in a sentence, or null. */
+  problem(): string | null;
+  /** Runs `work` while no update and no restart is under way. */
+  whileIdle<T>(work: () => Promise<T>): Promise<T>;
+  fetch?: typeof fetch;
+  askMs?: number;
+}
+
+async function textOf(response: Response): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for await (const chunk of (response.body ?? []) as AsyncIterable<Uint8Array>) {
+    bytes += chunk.length;
+    if (bytes > MAX_ANSWER_BYTES) throw new Error("the answer is too long");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+const errorBody = z.object({ error: z.string().min(1) });
+const plain = (text: string) => text.replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, MAX_SAID);
+
+export function createCloneSource({ move, host, problem, whileIdle, fetch: ask = moveInFetch(), askMs = ASK_MS }: CloneSourceDeps) {
+  let grant: { operation: string; value: string } | null = null;
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = last.then(work, work);
+    last = next.catch(() => {});
+    return next;
+  };
+
+  async function call(address: string, step: string, body: unknown, ms = askMs): Promise<Answer> {
+    try {
+      const response = await ask(`${address}${CLONE_TARGET_PATH}${step}`, {
+        method: "POST", headers: { "content-type": "application/json", "accept-encoding": "identity" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms),
+      });
+      const read: unknown = JSON.parse(await textOf(response));
+      if (response.status === 200) return { got: "answer", body: read };
+      const said = errorBody.safeParse(read);
+      // A proxy in front of a server that is down answers for it.
+      return response.status < 500 && said.success ? { got: "refusal", said: plain(said.data.error) } : { got: "nothing" };
+    } catch (error) {
+      return error instanceof MoveInAddressError && error.rule !== "not-found" ? { got: "refusal", said: error.message } : { got: "nothing" };
+    }
+  }
+  /** The answer in its one right shape; every other one is a sentence for the person. */
+  function wanted<T>(answer: Answer, shape: z.ZodType<T>): T {
+    if (answer.got === "nothing") throw new PublicError(TEXT.unreachable, 502);
+    if (answer.got === "refusal") throw new PublicError(`The new server refused: ${answer.said}`, 409);
+    const read = shape.safeParse(answer.body);
+    if (!read.success) throw new PublicError(TEXT.odd, 502);
+    return read.data;
+  }
+  const targetStatus = z.object({ state: z.string().max(20), staged: cloneMessage.optional() });
+  const known = (operation: string) => {
+    const source = move.source.current();
+    if (source?.operation !== operation) throw new PublicError(TEXT.notAsked, 404);
+    if (!source.address) throw new PublicError(TEXT.notAsked, 404);
+    return { ...source, address: source.address };
+  };
+
+  async function view(said?: Answer): Promise<CloneSourceView | null> {
+    const source = move.source.current();
+    if (!source) return null;
+    const open = source.state === "reserved" || source.state === "frozen";
+    const answer = !open || !source.address ? null : await call(source.address, "status", { operation: source.operation });
+    const target = answer && (answer.got === "answer" ? targetStatus.safeParse(answer.body).data?.state ?? "unreachable" : answer.got === "refusal" ? "unknown" : "unreachable");
+    const why = said?.got === "nothing" ? TEXT.unreachable : said?.got === "refusal" ? `The new server refused: ${said.said}` : undefined;
+    // Read again: the call above took its time.
+    const now = move.source.current() ?? source;
+    return {
+      operation: now.operation, state: now.state, address: now.address ?? null, target,
+      ...(why ? { problem: why } : {}),
+      waitsFor: now.state === "reserved" ? host.waitsFor() : [],
+    };
+  }
+
+  const reserve = (typed: string, code: string) => inTurn(async () => {
+    const said = problem();
+    if (said) throw new PublicError(said, 409);
+    const place = moveInSourceOrigin(typed);
+    if (!("origin" in place)) throw new PublicError(place.text, 400);
+    const address = place.origin;
+    const before = move.source.current();
+    if (before && !["reserved", "cancelled", "resumed"].includes(before.state)) throw new PublicError("This server is being cloned already. Undo that first.", 409);
+    if (move.refusal()) throw new PublicError(move.refusal()!, 409);
+    const { identity, grant: value } = wanted(await call(address, "open", { code }), z.object({ identity: installationIdentity, grant: z.string().min(20).max(200) }));
+    // The same clone goes on after a lost answer or a restart. Another one needs this one cancelled first.
+    const same = before?.state === "reserved" && before.address === address && before.target.installation === identity.installation && before.target.key === identity.key;
+    const operation = same ? before.operation : move.source.reserve(identity, address).operation;
+    grant = { operation, value };
+    const { source, target } = move.source.current()!;
+    const answer = await call(address, "stage", { grant: value, operation, source });
+    // It said no, so it holds nothing for this clone.
+    if (answer.got === "refusal" && !same) move.source.cancel(operation);
+    const { staged } = wanted(answer, z.object({ staged: cloneMessage }));
+    if (!verifiedMessage("staged", { operation, source, target }, staged)) throw new PublicError(TEXT.odd, 502);
+    return (await view())!;
+  });
+
+  const confirm = (operation: string) => inTurn(async () => {
+    const source = known(operation);
+    let frozen = source.state === "frozen" ? move.source.freeze(operation, { staged: null, busy: () => false, automations: () => [] }) : null;
+    if (!frozen) {
+      if (source.state !== "reserved") throw new PublicError("That step of the move is no longer possible.", 409);
+      const said = problem();
+      if (said) throw new PublicError(said, 409);
+      const { state, staged } = wanted(await call(source.address, "status", { operation }), targetStatus);
+      if (state !== "staged" || !staged) throw new PublicError(TEXT.gone, 409);
+      frozen = await whileIdle(async () => {
+        await host.rest();
+        if (host.busy()) throw new PublicError(`This server is still at work (${host.waitsFor().join(", ")}). Try again when that is done.`, 409);
+        return move.source.freeze(operation, { staged, busy: host.busy, automations: host.automations });
+      });
+    }
+    const answer = await call(source.address, "commit", { operation, confirmation: frozen });
+    return (await view(answer))!;
+  });
+
+  const undo = (operation: string) => inTurn(async () => {
+    const source = known(operation);
+    if (source.state === "reserved") {
+      move.source.cancel(operation);
+      // The new server ends it by itself in the end, so nothing waits for this answer.
+      if (grant?.operation === operation) await call(source.address, "release", { grant: grant.value, operation });
+      grant = null;
+      return (await view())!;
+    }
+    if (source.state === "frozen") {
+      const answer = await call(source.address, "revoke", { operation, request: move.source.undo(operation) }, Math.max(askMs, REVOKE_MS));
+      const proof = answer.got === "answer" ? z.object({ stopped: cloneMessage }).safeParse(answer.body).data?.stopped : undefined;
+      if (!proof) return (await view(answer.got === "answer" ? { got: "refusal", said: TEXT.odd } : answer))!;
+      move.source.resume(operation, proof);
+    }
+    if (move.source.state(operation) === "resuming") {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([host.finish(), new Promise<void>((resolve) => { timer = setTimeout(resolve, RESUME_WAIT_MS); })]).finally(() => clearTimeout(timer));
+    }
+    return (await view())!;
+  });
+
+  return { view: () => view(), reserve, confirm, undo };
+}
+
+export type CloneSource = ReturnType<typeof createCloneSource>;

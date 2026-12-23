@@ -64,7 +64,7 @@ export function createCloneHost(deps: CloneHostDeps) {
   // An open session can begin a turn by itself, so none stays open on a server that may not work.
   move.whileFree(() => {}, () => { void closeEngines().catch((error: unknown) => console.warn(`clone move: could not close the engines' sessions (${(error as Error).message})`)); });
 
-  return { move, busy: work.busy, rest: work.rest, drain: work.drain, automations: () => enabledAutomations(deps.automations), finish };
+  return { move, busy: work.busy, waitsFor: work.waitsFor, rest: work.rest, drain: work.drain, automations: () => enabledAutomations(deps.automations), finish };
 }
 
 export type CloneHost = ReturnType<typeof createCloneHost>;

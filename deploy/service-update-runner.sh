@@ -174,7 +174,7 @@ status_value() { sed -n "s/^$2=//p" "$STATUS/$1" 2>/dev/null | head -n 1; }
 state_value() { sed -n "s/^$2=//p" "$STATE/$1" 2>/dev/null | head -n 1; }
 held() { grep -Eq '"updates"[[:space:]]*:[[:space:]]*"hold"' "$POLICY" 2>/dev/null; }
 held_word() { if held; then echo yes; else echo no; fi; }
-write_runner() { write_status runner layout=service "dir=$PREFIX" "held=$(held_word)" release=yes "unit=$SERVICE" ops=yes probe=yes; }
+write_runner() { write_status runner layout=service "dir=$PREFIX" "held=$(held_word)" release=yes "unit=$SERVICE" ops=yes probe=yes clone=yes; }
 # The string value of top-level key $1 in the JSON object on stdin; fails when the key is missing, twice, or not a string.
 json_top() {
   LC_ALL=C awk -v want="$1" '

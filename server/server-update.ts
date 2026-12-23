@@ -56,7 +56,7 @@ const RESULTS: readonly HostResult[] = ["updated", "rolled-back", "rollback-fail
 
 /** `release`: the running image is labelled with a released version (false for a build of main); true too while no container has run yet (`unknown`). */
 /** `ops`: the runner writes the operation id of a request back into its report (`op`); only such a runner can confirm an outcome. */
-export interface HostRunner { layout: "installer" | "compose" | "service"; dir: string; held: boolean; release: boolean; ops: boolean; /** The runner answers a probe: it says whether anything runs now. */ probe?: boolean; unit?: string; cleanup?: boolean }
+export interface HostRunner { layout: "installer" | "compose" | "service"; dir: string; held: boolean; release: boolean; ops: boolean; /** The runner answers a probe: it says whether anything runs now. */ probe?: boolean; unit?: string; cleanup?: boolean; /** It keeps the record of a clone when it puts the data back. */ clone?: true }
 /** `op`: the operation id of the request this run took, as the runner read it from the request. */
 export interface HostRun extends ServerUpdateStorage { run: number; state: "running" | "done"; result?: HostResult; at: number; version?: string; detail?: string; op?: string; offer?: ServerUpdateBackup }
 export interface HostFacts {
@@ -146,6 +146,7 @@ export function parseRunner(text: string | null): HostRunner | null {
   const unit = f.get("unit");
   return {
     layout, dir, held: f.get("held") === "yes", release: f.get("release") !== "no", ops: f.get("ops") === "yes", probe: f.get("probe") === "yes",
+    ...(f.get("clone") === "yes" ? { clone: true as const } : {}),
     ...(layout !== "service" && f.get("cleanup") === "yes" ? { cleanup: true } : {}),
     ...(layout === "service" ? { unit: unit && /^[A-Za-z0-9@._-]{1,64}$/.test(unit) ? unit : "seira" } : {}),
   };

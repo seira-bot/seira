@@ -10,7 +10,7 @@ import { serverVersion } from "../environment.ts";
 import { SERVER_ROOT } from "../proxy-paths.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { ServerLifecycle } from "../server-lifecycle.ts";
-import { BACKUP_OFFER, CLEANUP_ID_LIMIT, createServerUpdater, SERVER_UPDATE_DIR, SERVER_UPDATE_DIR_ENV, SERVICE_UPDATE_DIR, type ServerUpdater } from "../server-update.ts";
+import { BACKUP_OFFER, CLEANUP_ID_LIMIT, createServerUpdater, type HostRunner, readHostFacts, SERVER_UPDATE_DIR, SERVER_UPDATE_DIR_ENV, SERVICE_UPDATE_DIR, type ServerUpdater } from "../server-update.ts";
 import { createUpdateChecker, installKind, updateChannel, type UpdateCheck } from "../update-check.ts";
 import { createUpdateHoldNotice } from "../update-hold-notice.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -71,12 +71,12 @@ export function updateRouteDeps(where: {
   lifecycle: Pick<ServerLifecycle, "hold" | "exclusive"> & Partial<Pick<ServerLifecycle, "recoveryHold">>;
   /** Tells the admins that an update has held bot turns for a long time. */
   tellHeld(): void;
-}): UpdateCheckRouteDeps & { server: ServerUpdater; turnChecked(refused: boolean): void } {
+}): UpdateCheckRouteDeps & { server: ServerUpdater; turnChecked(refused: boolean): void; /** What updates this server from outside it, if anything does. */ runner(): HostRunner | null } {
   const install = installKind({ ...where, serverRoot: SERVER_ROOT });
   const channel = updateChannel();
   const check = createUpdateChecker({ current: serverVersion(), install, channel });
   const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim() || (install === "docker" ? SERVER_UPDATE_DIR : install === "npm" ? SERVICE_UPDATE_DIR : undefined);
   const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: channel === "stable", service: Boolean(process.env.INVOCATION_ID?.trim()), lifecycle: where.lifecycle });
   const turnChecked = createUpdateHoldNotice({ file: join(where.dataDir, "update-hold-notice.json"), holding: server.holding, tell: where.tellHeld });
-  return { check, server, actor: where.actor, turnChecked };
+  return { check, server, actor: where.actor, turnChecked, runner: () => readHostFacts(dir).runner };
 }

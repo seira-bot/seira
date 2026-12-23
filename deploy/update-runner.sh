@@ -215,7 +215,9 @@ answer_probe() {
   ! update_in_progress || return 0
   write_receipt "$1" idle kind=probe "last=$(status_value last op)" "outcome=$(status_value last result)" || true
 }
-write_runner() { write_status runner "layout=$1" "dir=$DIR" "held=$(held_word)" "release=$(released)" ops=yes probe=yes cleanup=yes; }
+# Whether root's update.sh leaves the record of a clone as it is when it puts the data back.
+clone_word() { if grep -q '^clone_record_kept()' "$UPDATER" 2>/dev/null; then echo yes; else echo no; fi; }
+write_runner() { write_status runner "layout=$1" "dir=$DIR" "held=$(held_word)" "release=$(released)" ops=yes probe=yes cleanup=yes "clone=$(clone_word)"; }
 # The install's update.sh, when it is a file and root's copy is the same; a checkout's after a git pull is newer.
 # A file swapped for a pipe after the check would hold cmp for ever, and with it this oneshot: it gets ten seconds.
 same_updater() {

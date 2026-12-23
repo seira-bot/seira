@@ -173,6 +173,16 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/call/voice-preview
 /api/cli-candidates
 /api/cli-test
+/api/clone
+/api/clone/confirm
+/api/clone/reserve
+/api/clone/target/commit
+/api/clone/target/open
+/api/clone/target/release
+/api/clone/target/revoke
+/api/clone/target/stage
+/api/clone/target/status
+/api/clone/undo
 /api/cloud
 /api/cloud-connections
 /api/cloud-connections/connected-apps

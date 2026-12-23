@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { DATA_FORMAT_FILE, dataFormatHeld, holdDataFormat } from "../data-format.ts";
+import { cleanUpEndedClone } from "./clean-up.ts";
 import { type CloneDrain, type CloneMove, createCloneMove, STAGE_MAX_MS } from "./clone-move.ts";
 import { newIdentityKey, signMessage } from "./messages.ts";
 import { CLONE_MOVE_FILE, writeCloneRecord } from "./record.ts";
@@ -18,6 +19,7 @@ const secretOf = (side: { dataDir: string }): string => JSON.parse(readFileSync(
 function installation(name: string) {
   const dataDir = mkdtempSync(join(tmpdir(), `clone-${name}-`));
   dirs.push(dataDir);
+  writeFileSync(join(dataDir, "environment-id"), `${name}\n`);
   const clock = { now: 1_000_000 };
   const open = (write?: typeof writeCloneRecord) => createCloneMove({ dataDir, installation: name, now: () => clock.now, drainMs: 200, ...(write ? { write } : {}) });
   const side = { dataDir, clock, move: open(), restart: (write?: typeof writeCloneRecord) => { side.move = open(write); return side.move; } };
@@ -42,6 +44,12 @@ function staged() {
 }
 function stage(target: Side, source: Side, operation: string) {
   return target.move.target.stage({ operation, source: source.move.identity(), expiresAt: target.clock.now + 60_000, busy: () => false });
+}
+/** The target's clone is over, and its next start removed what it brought. */
+function ended(target: Side, operation: string) {
+  expect(target.move.target.expire(operation)).toBe(true);
+  cleanUpEndedClone(target.dataDir, { now: target.clock.now });
+  target.restart();
 }
 function committed() {
   const pair = staged();
@@ -115,6 +123,8 @@ describe("cutover", () => {
     expect(() => third.move.target.stage({ operation, source: source.move.identity(), expiresAt: third.clock.now + STAGE_MAX_MS + 1, busy: () => false })).toThrow("no longer possible");
     expect(() => third.move.target.stage({ operation, source: source.move.identity(), expiresAt: third.clock.now + 1, busy: () => true })).toThrow("still working");
     expect(target.move.target.expire(operation)).toBe(true);
+    expect(() => stage(target, source, operation)).toThrow("isn't removed yet");
+    ended(target, operation);
     expect(() => stage(target, source, operation)).toThrow("no longer possible");
   });
 });
@@ -312,7 +322,7 @@ describe("commit or expire", () => {
   it("proves an expired clone never ran, also after another one was staged", async () => {
     const { source, target, operation } = staged();
     freeze(source, target, operation);
-    target.move.target.expire(operation);
+    ended(target, operation);
     const request = source.move.source.undo(operation);
     const proof = await target.move.target.revoke(operation, request, calm);
     const third = installation("third");
@@ -328,7 +338,7 @@ describe("an expired target", () => {
   it("still drains before it answers, and answers nothing once another clone was staged meanwhile", async () => {
     const { source, target, operation } = staged();
     freeze(source, target, operation);
-    target.move.target.expire(operation);
+    ended(target, operation);
     const request = source.move.source.undo(operation);
     await expect(target.move.target.revoke(operation, request, { ...calm, idle: () => false })).rejects.toThrow("still working");
     const third = installation("third");
@@ -338,7 +348,7 @@ describe("an expired target", () => {
 
   it("answers an earlier clone only on its own source's request", async () => {
     const pair = staged();
-    pair.target.move.target.expire(pair.operation);
+    ended(pair.target, pair.operation);
     const third = installation("third");
     stage(pair.target, third, third.move.source.reserve(pair.target.move.identity()).operation);
     const forged = signMessage("undo", partiesOf(pair), crypto.randomUUID(), secretOf(third));

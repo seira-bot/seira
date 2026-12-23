@@ -1173,7 +1173,7 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     const again = box.run([], { env });
     expect(again.status, again.stdout + again.stderr).toBe(0);
     expect(again.said).toEqual([BUTTON, ...AGAIN]);
-    expect(readFileSync(status, "utf8")).toBe(`layout=installer\ndir=${box.deploy}\nheld=no\nrelease=yes\nops=yes\nprobe=yes\ncleanup=yes\n`);
+    expect(readFileSync(status, "utf8")).toBe(`layout=installer\ndir=${box.deploy}\nheld=no\nrelease=yes\nops=yes\nprobe=yes\ncleanup=yes\nclone=yes\n`);
     expect(box.due()).toBeNull();
     expect(box.copies()).toEqual([copy]);
     expect(box.lastRecord()).toBe(last);

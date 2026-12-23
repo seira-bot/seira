@@ -57,6 +57,8 @@ export function createServerWork({ kinds, settleMs = SETTLE_MAX_MS, log = consol
   return {
     /** Whether anything runs or waits to start, for a freeze or a stage: it answers at once, and yes when it can't tell. */
     busy: () => underWay().length > 0,
+    /** The names of what `busy` waits for. */
+    waitsFor: () => underWay().map((kind) => kind.name),
     /** Closes what stays open between two pieces of work (an idle engine session), so that `busy` can answer no. False
      * while there is work, or once some begins: no further stop starts after that. */
     async rest(): Promise<boolean> {
