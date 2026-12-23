@@ -108,15 +108,8 @@ describe("which engines a turn is bridged on", () => {
     expect(agentsToolBridgeEnv(ON, bot, CLAUDE, {})).toEqual(on);
   });
 
-  it("does not bridge Codex: it reads a layered configuration and hooks of its own that are not examined", () => {
-    // ~/.codex/config.toml or CODEX_HOME, a Company engine's own home under
-    // this server's data, a trusted project's .codex/config.toml,
-    // /etc/codex/config.toml and managed_config.toml, and its PreToolUse and
-    // PermissionRequest hooks: each can take a rule about a tool by name.
-    const reason = "Codex reads its own layered configuration and hooks, which this version does not examine";
-    expect(engineBridgeRefusal(ON, { driverKind: "codex", instanceId: "codex" }, {}, HOST)).toBe(reason);
-    expect(engineBridgeRefusal(ON, { driverKind: "codex", instanceId: "chatgpt", config: { authMode: "chatgpt-plan" } }, {}, HOST)).toBe(reason);
-    // whatever its environment says about where that configuration is
+  it("does not bridge Codex on a ChatGPT sign-in, whose configuration is the person's own (agents-bridge-codex.test.ts has the rest)", () => {
+    for (const config of [undefined, { authMode: "chatgpt-plan" }]) expect(engineBridgeRefusal(ON, { driverKind: "codex", config }, {}, HOST)).toContain("ChatGPT sign-in");
     expect(agentsToolBridgeEnv(ON, bot, { driverKind: "codex", environment: { CODEX_HOME: join(folder(), "gone") } }, { HOME: folder() })).toEqual(off);
     expect(agentsToolBridgeEnv({}, bot, { driverKind: "codex" }, { SEIRA_AGENTS_TOOL_BRIDGE: "1" })).toEqual(off);
   });

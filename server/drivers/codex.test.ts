@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { codexDefersTools } from "./codex-tool-search.ts";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
@@ -4576,5 +4577,19 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(seen.calls.find((c: any) => c.method === "thread/start").params.model).toBe("gpt-5.5");
     expect(turnStart.params).not.toHaveProperty("serviceTierForTurn");
     expect(turnStart.params).not.toHaveProperty("serviceTier");
+  });
+
+  it("names the server of a use_tool call, so another server's tool of that name is not taken for Seira's", async () => {
+    await create({ mode: "mcp-use-tool" });
+    await instance.adapter.sendTurn({ threadId: "t-use-tool", text: "go" });
+    await recorder.until((event) => event.type === "turn.completed");
+    expect(recorder.events.filter((event) => event.type === "item.started").map((event) => (event as { title: string }).title)).toEqual(["mcp__agents__use_tool", "mcp__notes__use_tool"]);
+  });
+
+  it("reads which models a routed engine's CLI defers tools for when it describes itself", async () => {
+    await create({ endpoint: true, environment: { FAKE_CODEX_VERSION: "codex-cli 0.180.7" } });
+    const { version } = await instance.snapshot();
+    expect(codexDefersTools(version, "gpt-5.5")).toBe(true);
+    expect(codexDefersTools(version, "gateway-model")).toBe(false);
   });
 });

@@ -163,6 +163,10 @@ if (process.argv[2] === "--version") {
   process.stdout.write(`${updated ? "codex-cli 0.162.1" : process.env.FAKE_CODEX_VERSION ?? "codex-cli 0.147.0"}\n`);
   process.exit(0);
 }
+if (process.argv[2] === "debug" && process.argv[3] === "models") {
+  process.stdout.write(JSON.stringify({ models: [{ slug: "gpt-5.5", supports_search_tool: true }] }));
+  process.exit(0);
+}
 if (process.argv[2] === "login" && process.argv[3] === "status") {
   if (mode === "logged-out") {
     process.stderr.write("Not logged in\n");
@@ -919,6 +923,12 @@ process.stdin.on("data", (chunk) => {
         if (mode === "mcp-401") {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
           notify("item/completed", { item: { id: "t1", type: "mcpToolCall", tool: "fetch", status: "failed", error: { message: "HTTP 401 Unauthorized: Please sign in again" } } });
+          finishTurn();
+          break;
+        }
+        if (mode === "mcp-use-tool") {
+          out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
+          for (const server of ["agents", "notes"]) notify("item/started", { item: { id: server, type: "mcpToolCall", server, tool: "use_tool", arguments: { name: "list_triggers", arguments: {} } } });
           finishTurn();
           break;
         }
