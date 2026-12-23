@@ -90,6 +90,7 @@ export function createPhoneScreenRoutes(deps: PhoneScreenRouteDeps): {
   /** For the hold's `onChange`: tells every open stream, after lifting every finger when the hold has ended. */
   holdChanged(held: boolean): void;
   closeForOwner(sessionId: string): void;
+  closeOpen(): Promise<void>;
   closeAll(): Promise<void>;
 } {
   const adbPath = deps.adbPath ?? (() => resolveAdbPath());
@@ -184,6 +185,7 @@ export function createPhoneScreenRoutes(deps: PhoneScreenRouteDeps): {
         if (auth.kind === "session" && auth.session.id === sessionId) close(STREAM_CLOSE.gone, NO_LONGER_AVAILABLE);
       }
     },
+    closeOpen: () => hub.closeOpen(),
     closeAll: () => hub.closeAll(),
   };
 }

@@ -32,7 +32,9 @@ export type PhoneScreenHub = {
   input(serial: string, viewer: PhoneViewer, input: PhoneInput): void;
   /** Lifts every finger a viewer has down on a phone. */
   liftAll(): void;
-  /** Closes every viewer and settles once scrcpy has stopped on every phone. Nothing can be watched afterwards. */
+  /** Closes every viewer and settles once scrcpy has stopped on every phone. */
+  closeOpen(): Promise<void>;
+  /** The same, and nothing can be watched afterwards. */
   closeAll(): Promise<void>;
 };
 
@@ -100,6 +102,11 @@ export function createPhoneScreenHub(deps: PhoneScreenHubDeps): PhoneScreenHub {
     for (const viewer of phone.viewers.keys()) viewer.close(code, reason);
     phone.viewers.clear();
     void phone.session?.close();
+  };
+
+  const closeOpen = async () => {
+    for (const [serial, phone] of phones) end(serial, phone, STREAM_CLOSE.reconnect, STOPPING);
+    await Promise.all(runs.values());
   };
 
   const leave = (serial: string, phone: Phone, viewer: PhoneViewer) => {
@@ -206,10 +213,10 @@ export function createPhoneScreenHub(deps: PhoneScreenHubDeps): PhoneScreenHub {
     liftAll() {
       for (const phone of phones.values()) for (const watching of phone.viewers.values()) lift(phone, watching);
     },
-    async closeAll() {
+    closeOpen,
+    closeAll() {
       stopped = true;
-      for (const [serial, phone] of phones) end(serial, phone, STREAM_CLOSE.reconnect, STOPPING);
-      await Promise.all(runs.values());
+      return closeOpen();
     },
   };
 }

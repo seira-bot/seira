@@ -30,7 +30,7 @@ export interface CloneHostDeps {
   /** A computer, a browser install or the engines themselves are being set up, changed or used without a turn. */
   machineWorks(): boolean;
   /** Closes helpers that stay open between turns: tool servers, browsers, a phone's screen. */
-  closeHelpers(): Promise<unknown>;
+  closeHelpers(goOn: () => boolean): Promise<unknown>;
 }
 
 const HANDOFF_WAITS: ReadonlySet<HandoffView["status"]> = new Set(["source", "queued", "running", "resume"]);
@@ -57,7 +57,7 @@ export function createCloneHost(deps: CloneHostDeps) {
     { name: "upkeep", running: deps.upkeep },
     { name: "computers", running: deps.machineWorks },
     { name: "engine work", running: () => move.working() !== 0 },
-    { name: "engine processes", running: () => engineProcesses() !== 0, stop: () => Promise.all([closeEngines(), deps.closeHelpers()]), rests: true },
+    { name: "engine processes", running: () => engineProcesses() !== 0, stop: (goOn) => Promise.all([closeEngines(), deps.closeHelpers(goOn)]), rests: true },
     { name: "engines from before the restart", running: () => !earlierEnginesGone(), stop: stopEarlierEngines, rests: true },
   ] });
   const finish = createFinisher({ move, drain: work.drain, restore: (saved) => restoreAutomations(deps.automations, saved) });

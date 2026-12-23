@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,7 +42,7 @@ function engine(): ChildProcess {
   return child;
 }
 
-describe.skipIf(process.platform === "win32")("engine records on a full disk", () => {
+describe.skipIf(process.platform === "win32")("engine records that are written again", () => {
   it("leaves no empty or partial file when a record cannot be written", async () => {
     const run = await startRun();
     const child = engine();
@@ -61,6 +62,16 @@ describe.skipIf(process.platform === "win32")("engine records on a full disk", (
     recordEngine(child, "second");
     expect(readFileSync(file, "utf8")).toBe(saved);
     expect(readdirSync(run).sort()).toEqual([`${child.pid}.json`, "server.json"].sort());
+  });
+
+  it("keeps the record of a new engine that got the number of one that just ended", async () => {
+    const run = await startRun(), pid = 999_999_997;
+    const ended = Object.assign(new EventEmitter(), { pid }) as unknown as ChildProcess;
+    recordEngine(ended, "1");
+    ended.emit("exit", 0, null);
+    recordEngine(Object.assign(new EventEmitter(), { pid }) as unknown as ChildProcess, "2");
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(JSON.parse(readFileSync(join(run, `${pid}.json`), "utf8"))).toMatchObject({ start: "2" });
   });
 
   it("leaves no empty server record when the run folder cannot be started", async () => {

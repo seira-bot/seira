@@ -77,6 +77,19 @@ describe("what runs on this server", () => {
     expect([said, stops]).toEqual([false, 1]);
   });
 
+  it("tells a stop with several steps once work begins that it must not cut off, and a drain never", async () => {
+    let working = false;
+    const asked: boolean[] = [];
+    const work = createServerWork({ settleMs: 0, kinds: [
+      { name: "turns", running: () => working },
+      { name: "sessions", running: () => true, rests: true, stop: async (goOn) => { asked.push(goOn()); working = true; await Promise.resolve(); asked.push(goOn()); } },
+    ] });
+    expect(await work.rest()).toBe(false);
+    expect(asked).toEqual([true, false]);
+    await work.drain.stop();
+    expect(asked.slice(2)).toEqual([true, true]);
+  });
+
   it("closes sessions again that stay open, while there is no work", async () => {
     vi.useFakeTimers();
     let stops = 0;

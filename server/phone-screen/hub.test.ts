@@ -316,6 +316,23 @@ describe("createPhoneScreenHub", () => {
     expect(phone.calls().at(-1)).toEqual(removals()[0]);
   });
 
+  it("closeOpen ends every view, and a phone can be watched again", async () => {
+    start();
+    const first = viewer();
+    hub.watch(SERIAL, first);
+    await first.has(RECORDED.length);
+    await hub.closeOpen();
+    expect(first.closes).toHaveLength(1);
+    expect(isRunning(phone.serverPid())).toBe(false);
+    const second = viewer();
+    hub.watch(SERIAL, second);
+    await second.has(RECORDED.length);
+    await hub.closeAll();
+    const third = viewer();
+    hub.watch(SERIAL, third);
+    expect(third.closes).toHaveLength(1);
+  });
+
   it("closeAll settles only once a session that had waited for the previous one's cleanup has stopped too", async () => {
     start();
     const first = viewer();

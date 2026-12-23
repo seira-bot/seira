@@ -351,6 +351,16 @@ describe("closing this data dir's browsers nothing uses", () => {
     expect(closeIdle.mock.calls.length).toBeGreaterThan(before);
   });
 
+  it("closes none once the caller's work began while it read the list", async () => {
+    home(["bot-a"]);
+    const { value, closed } = sweep({ live: ["bot-a"] });
+    let goOn = true;
+    const closing = value.closeUnheld(1_000, () => goOn);
+    goOn = false;
+    await closing;
+    expect(closed()).toEqual([]);
+  });
+
   it("stops a browser of this data dir whose engine was killed, at boot and while daemons run, and no one else's", async () => {
     const orphan = (session: string): { session: string; tree: BrowserProcessTree } => ({ session, tree: { daemon: 42, members: new Map([[42, "t"]]), groups: [42] } });
     home([]);

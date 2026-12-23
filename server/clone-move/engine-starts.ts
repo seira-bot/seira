@@ -1,4 +1,4 @@
-import type { EngineLiveVoiceStart, ProviderAdapter, ProviderInstance, TextGenerationOptions } from "../contracts.ts";
+import { type EngineLiveVoiceStart, type ProviderAdapter, type ProviderInstance, type TextGenerationOptions, TurnNotStartedError } from "../contracts.ts";
 
 type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<string>;
 
@@ -93,7 +93,9 @@ export function withStartGate(instance: ProviderInstance, gate: StartGate): Prov
       try { end = gate.enter(); } catch (error) { return Promise.reject(error); }
       const turn = track(input.threadId, end);
       // Which of the turns seen meanwhile were this start's own is not known, so each without an end stays counted.
-      const cancel = () => {
+      const cancel = (error: unknown) => {
+        // A refusal names the turn it ended, and no event says so.
+        if (error instanceof TurnNotStartedError) for (const open of turns.get(input.threadId) ?? []) if (!open.began) open.endedEarly.add(error.turnId);
         drop(input.threadId, turn);
         for (const id of turn.startedEarly) if (!turn.endedEarly.has(id)) sawStart(input.threadId, id);
       };
@@ -102,7 +104,7 @@ export function withStartGate(instance: ProviderInstance, gate: StartGate): Prov
         void sent.then(({ turnId }) => began(input.threadId, turn, turnId), cancel);
         return sent;
       } catch (error) {
-        cancel();
+        cancel(error);
         return Promise.reject(error);
       }
     },

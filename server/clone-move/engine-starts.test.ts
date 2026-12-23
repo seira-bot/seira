@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { EngineLiveVoiceEvent, EngineLiveVoiceStart, ProviderInstance, RuntimeEvent } from "../contracts.ts";
+import { type EngineLiveVoiceEvent, type EngineLiveVoiceStart, type ProviderInstance, type RuntimeEvent, TurnAuthenticationRefusedError, TurnNotStartedError } from "../contracts.ts";
+import { claudeAuthRecovery } from "../drivers/claude-auth-recovery.ts";
 import { OPEN_GATE, withStartGate } from "./engine-starts.ts";
 
 function engine() {
   const ran: string[] = [];
   const listeners = new Set<(event: RuntimeEvent) => void>();
-  const running = { count: 0, held: false, stuck: false, ended: 0, go: () => {}, fail: () => {}, closing: Promise.resolve(), turnId: "u", late: false, disposals: 0, stops: 0 };
+  const running = { count: 0, held: false, stuck: false, ended: 0, go: () => {}, fail: (_error?: Error) => {}, closing: Promise.resolve(), turnId: "u", late: false, disposals: 0, stops: 0 };
   const counted = () => {
     running.count += 1;
     let open = true;
@@ -15,7 +16,7 @@ function engine() {
   let voiceEvent: (event: EngineLiveVoiceEvent) => void = () => {};
   const instance = withStartGate({
     adapter: {
-      sendTurn: async ({ text }: { text: string }) => { if (text === "fails") throw new Error("no engine"); if (text === "waits") await new Promise<void>((go, fail) => { running.go = go; running.fail = () => fail(new Error("no engine")); }); ran.push(`turn ${text}`); return { turnId: running.turnId }; },
+      sendTurn: async ({ text }: { text: string }) => { if (text === "fails") throw new Error("no engine"); if (text === "waits") await new Promise<void>((go, fail) => { running.go = go; running.fail = (error = new Error("no engine")) => fail(error); }); ran.push(`turn ${text}`); return { turnId: running.turnId }; },
       hasSession: () => running.late,
       stopAll: async () => { running.stops += 1; },
       onEvent: (listener: (event: RuntimeEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
@@ -171,6 +172,46 @@ describe("the check at an engine's start", () => {
     expect(running.count).toBe(1);
     await completed("t", "own");
     expect(running.count).toBe(0);
+  });
+
+  it("counts nothing of a start that the engine refused after it had said that the turn began", async () => {
+    const { running, started, completed, turn } = engine();
+    const refused = turn("t", "waits"), refuse = running.fail;
+    const next = turn("t", "waits");
+    started("t", "u1");
+    refuse(new TurnNotStartedError("u1", "signed out"));
+    await expect(refused).rejects.toThrow("signed out");
+    expect(running.count).toBe(1);
+    running.turnId = "u2";
+    running.go();
+    await next;
+    expect(running.count, "the start beside it does not take the refused turn for the session's own").toBe(1);
+    await completed("t", "u2");
+    expect(running.count).toBe(0);
+  });
+
+  it("counts nothing of a turn that Claude refused because nobody is signed in", async () => {
+    const listeners = new Set<(event: RuntimeEvent) => void>(), base = { eventId: "e", provider: "claudeAgent", threadId: "t", turnId: "u", createdAt: new Date(0).toISOString() };
+    const said = "Not logged in · Please run /login", seen: string[] = [];
+    const recovery = claudeAuthRecovery((event) => { seen.push(event.type); for (const listener of listeners) listener(event); }, async () => true, () => false);
+    let working = 0;
+    const count = () => { working += 1; return () => { working -= 1; }; };
+    const { adapter } = withStartGate({
+      adapter: {
+        onEvent: (listener: (event: RuntimeEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+        sendTurn: (input: never) => recovery.send(input, async () => {
+          recovery.emit({ ...base, type: "turn.started" });
+          recovery.frame("t", { type: "assistant", error: "authentication_failed", is_api_error_message: true, message: { model: "<synthetic>", content: [{ type: "text", text: said }] } });
+          recovery.emit({ ...base, type: "runtime.error", message: said, setup: true });
+          recovery.frame("t", { type: "result", is_error: true });
+          recovery.emit({ ...base, type: "turn.completed", ok: false, stopReason: "auth_required", cost: null });
+          return { turnId: "u" };
+        }),
+      },
+      dispose: async () => {},
+    } as unknown as ProviderInstance, { enter: count, already: count, held: () => false });
+    await expect(adapter.sendTurn({ threadId: "t", text: "hi", startupRecovery: true } as never)).rejects.toBeInstanceOf(TurnAuthenticationRefusedError);
+    expect([seen, working]).toEqual([["turn.started"], 0]);
   });
 
   it("ends that count once the engine is gone, when the engine was disposed before the start failed", async () => {

@@ -482,9 +482,9 @@ export class BrowserSweep {
     await this.#close(timeoutMs, () => true);
   }
 
-  /** Closes every browser of this data dir that no turn holds, used or not. The passes go on. */
-  closeUnheld(timeoutMs = 4_000): Promise<void> {
-    return this.#close(timeoutMs, (session) => !this.#held(session));
+  /** Closes every browser of this data dir that no turn holds, used or not, while `goOn` says so. The passes go on. */
+  closeUnheld(timeoutMs = 4_000, goOn: () => boolean = () => true): Promise<void> {
+    return this.#close(timeoutMs, (session) => goOn() && !this.#held(session));
   }
 
   async #close(timeoutMs: number, may: (session: string) => boolean): Promise<void> {
