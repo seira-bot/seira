@@ -41735,7 +41735,8 @@
       "botPanel.library.documents": "b4e929d8bcfe04189801a8ed61496d177d9e30d1b2826f4c9c4d00b3e705fa8b",
       "botPanel.library.newDocument": "1b26844054631e28dfa22ad9be21f455586054f6336616dc1d1abe38c002e0a6",
       "botPanel.library.newDocumentFailed": "b40e578728aa830766101ae1c4e5bab3b38594f8ef22518dff4bff882d57c4f5",
-      "composer.document": "d6bd8c0aeee80fedb2dbf05c973100c3db04be90c072a88572533f2684131a36"
+      "composer.document": "d6bd8c0aeee80fedb2dbf05c973100c3db04be90c072a88572533f2684131a36",
+      "onboarding.tour.make": "d4f94867dfebc8174b1f32c57456173e1cd07e7862fc98d4192833526652a093"
     },
     "zh": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",

@@ -4504,6 +4504,7 @@
   "onboarding.tour.board-phone": "Above your list of bots, tap Board to see all the work they do.",
   "onboarding.tour.format": "Press Aa for bold, lists, code and links.",
   "onboarding.tour.format-phone": "Tap +, then Formatting, for bold, lists, code and links.",
+  "onboarding.tour.make": "The + menu also starts a whiteboard or a document that you and the bot work on beside the chat.",
   "onboarding.tour.estates-server": "On a Seira you host yourself, Settings → Overview → Estates shows where new Estates go and whether it is connected to the Estates service. The --estates option serves your Estates from that Seira itself.",
   "onboarding.tour.linked-work": "“From” beside a thread names the other Seira that sent its work. Admins see each hand-off in Settings → Data → Activity.",
   "onboarding.card.custom": "Type your own answer",

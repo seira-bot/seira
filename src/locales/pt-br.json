@@ -4320,6 +4320,7 @@
   "onboarding.tour.board-phone": "Acima da lista de bots, toque em Quadro para ver todo o trabalho deles.",
   "onboarding.tour.format": "Clique em Aa para negrito, listas, código e links.",
   "onboarding.tour.format-phone": "Toque em + e em Formatação para negrito, listas, código e links.",
+  "onboarding.tour.make": "O menu + também cria um quadro branco ou um documento em que você e o bot trabalham ao lado do chat.",
   "onboarding.tour.estates-server": "Em um Seira que você mesmo hospeda, Configurações → Visão geral → Estates mostra para onde vão os novos Estates e se ele está conectado ao serviço Estates. A opção --estates serve seus Estates a partir desse próprio Seira.",
   "onboarding.tour.linked-work": "“De” ao lado de uma conversa mostra a outra Seira que enviou o trabalho. Admins veem cada tarefa passada em Configurações → Dados → Atividade.",
   "onboarding.card.custom": "Digitar sua própria resposta",
