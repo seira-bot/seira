@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,124 +10,215 @@ import { waitForExit } from "./testing/cleanup.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-/** One conversation of the test: where to send, and the line sent there. */
+/** One conversation of a test: where to send, and the line sent there. */
 interface Chat { path: string; threadId: string; text: string; sendId: string }
 
-it("answers a message once when the client sends it again after a server crash", async () => {
+/** A real server on the fake engine that can crash and start again on the same data folder. Until `finish()`, a turn
+ * runs until `open()` lets its direct thread finish. */
+async function crashable() {
   const fixture = await launchVerificationServer();
   const { url, dataDir, logPath } = fixture.info;
   const promptLog = join(dataDir, "prompts.jsonl");
-  let restarted: ChildProcess | undefined;
+  const finishAll = join(dataDir, "finish-all");
+  let server: ChildProcess | undefined = fixture.child;
 
-  const api = async (method: string, path: string, body: unknown, status: number) => {
+  const api = async (method: string, path: string, body: unknown, status: number, headers: Record<string, string> = {}) => {
     const response = await fetch(`${url}${path}`, {
-      method, headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+      method, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
     });
     const result = await response.json() as any;
     expect(response.status, JSON.stringify(result)).toBe(status);
     return result;
   };
-  const send = (chat: Chat, status = 202, text = chat.text) =>
-    api("POST", `${chat.path}/messages`, { text, threadId: chat.threadId, sendId: chat.sendId }, status);
+  const send = (chat: Chat, status = 202, text = chat.text, headers?: Record<string, string>) =>
+    api("POST", `${chat.path}/messages`, { text, threadId: chat.threadId, sendId: chat.sendId }, status, headers);
   const messages = async (chat: Chat) =>
     (await (await fetch(`${url}/api/threads/${chat.threadId}/messages?limit=100`)).json() as any).messages as any[];
-  const lines = async (chat: Chat) => (await messages(chat)).filter((message) => message.sendId === chat.sendId);
-  const replies = async (chat: Chat) => {
-    const all = await messages(chat);
-    const asked = all.findIndex((message) => message.sendId === chat.sendId);
-    return all.slice(asked + 1).filter((message) => message.role === "bot" && message.kind === "text");
-  };
-  /** Turns whose prompt holds the chat's own words. */
-  const turns = (chat: Chat) => {
-    try { return readFileSync(promptLog, "utf8").split("\n").filter((line) => line.includes(chat.text)).length; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0; throw error; }
-  };
-  const settled = async () => {
-    const { bots } = await (await fetch(`${url}/api/bots`)).json() as { bots: Array<{ busy?: boolean }> };
-    return bots.every((bot) => !bot.busy);
-  };
+  const bot = async (name: string) => (await api("POST", "/api/bots", { name }, 201)).bot;
+  const chat = (path: string, threadId: string, key: string): Chat => ({ path, threadId, text: `Question ${key}`, sendId: `resend_restart_${key}` });
 
-  try {
-    const wrapper = join(dataDir, "resend-claude.mjs");
-    writeFileSync(wrapper, [
-      "#!/usr/bin/env node",
-      'import { existsSync } from "node:fs";',
-      `process.env.FAKE_CLAUDE_MODE = existsSync(${JSON.stringify(join(dataDir, "restarted"))}) ? "happy" : "slow";`,
-      `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = ${JSON.stringify(join(dataDir, "never"))};`,
-      `process.env.FAKE_CLAUDE_PROMPTS = ${JSON.stringify(promptLog)};`,
-      'process.stdin.on("end", () => process.exit(0));',
-      `await import(${JSON.stringify(pathToFileURL(join(root, "server/testing/fake-claude-cli.ts")).href)});`,
-    ].join("\n"), { mode: 0o700 });
-    await api("PATCH", "/api/instances/claude", { cli: wrapper }, 200);
+  const wrapper = join(dataDir, "resend-claude.mjs");
+  writeFileSync(wrapper, [
+    "#!/usr/bin/env node",
+    'import { existsSync } from "node:fs";',
+    'import { basename, join } from "node:path";',
+    `process.env.FAKE_CLAUDE_MODE = existsSync(${JSON.stringify(finishAll)}) ? "happy" : "slow";`,
+    `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(dataDir)}, basename(process.cwd()) + ".gate");`,
+    `process.env.FAKE_CLAUDE_PROMPTS = ${JSON.stringify(promptLog)};`,
+    'process.stdin.on("end", () => process.exit(0));',
+    `await import(${JSON.stringify(pathToFileURL(join(root, "server/testing/fake-claude-cli.ts")).href)});`,
+  ].join("\n"), { mode: 0o700 });
+  await api("PATCH", "/api/instances/claude", { cli: wrapper }, 200);
 
-    const bot = async (name: string) => (await api("POST", "/api/bots", { name }, 201)).bot;
-    const direct = async (name: string, key: string): Promise<Chat> => {
-      const made = await bot(name);
-      return { path: `/api/bots/${made.id}`, threadId: made.threadId, text: `Question ${key}`, sendId: `resend_restart_${key}` };
-    };
-    const room = async (name: string, key: string): Promise<Chat> => {
-      const member = await bot(`${name} member`);
+  return {
+    api, send, messages, bot, chat,
+    finish: (on: boolean) => { if (on) writeFileSync(finishAll, ""); else rmSync(finishAll, { force: true }); },
+    open: (threadId: string) => writeFileSync(join(dataDir, `${threadId}.gate`), "finish"),
+    direct: async (key: string) => {
+      const made = await bot(key);
+      return chat(`/api/bots/${made.id}`, made.threadId, key);
+    },
+    room: async (key: string, memberId?: string) => {
+      const member = memberId ?? (await bot(`${key} member`)).id;
       const { group } = await api("POST", "/api/groups", {
-        name, memberIds: [member.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: member.id } },
+        name: key, memberIds: [member], setup: { bulletin: "", defaultResponder: { kind: "member", botId: member } },
       }, 201);
-      return { path: `/api/groups/${group.id}`, threadId: group.threadId, text: `Question ${key}`, sendId: `resend_restart_${key}` };
-    };
-    const running = [await direct("Running", "direct_running"), await room("Running room", "room_running")];
-    const saved = [await direct("Saved", "direct_saved"), await room("Saved room", "room_saved")];
+      return chat(`/api/groups/${group.id}`, group.threadId, key);
+    },
+    lines: async (one: Chat) => (await messages(one)).filter((message) => message.sendId === one.sendId),
+    /** Turns, since the last crash, whose prompt asks the chat's own words. */
+    turns: (one: Chat): number => {
+      try { return readFileSync(promptLog, "utf8").split("\n").filter((line) => line.includes(one.text)).length; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0; throw error; }
+    },
+    settled: async () => {
+      const { bots } = await (await fetch(`${url}/api/bots`)).json() as { bots: Array<{ busy?: boolean }> };
+      return bots.every((one) => !one.busy);
+    },
+    crash: async () => {
+      await waitForExit(server, { signal: "SIGKILL" });
+      writeFileSync(promptLog, "");
+    },
+    /** No signal lands between the save of a message and the start of its turn, so take away what the turn left: the
+     * disk is then as a stop at that point leaves it. */
+    undoTurns: (chats: Chat[]) => {
+      const saved = new DatabaseSync(join(dataDir, "messages.db"));
+      const work = new DatabaseSync(join(dataDir, "runtime.db"));
+      try {
+        for (const one of chats) {
+          const line = saved.prepare("SELECT rowid AS row, id FROM messages WHERE thread_id = ? AND json_extract(json, '$.sendId') = ?")
+            .get(one.threadId, one.sendId) as { row: number; id: string };
+          saved.prepare("DELETE FROM messages WHERE thread_id = ? AND rowid > ?").run(one.threadId, line.row);
+          saved.prepare("UPDATE messages SET json = json_remove(json, '$.requestPending', '$.reactions') WHERE thread_id = ? AND id = ?").run(one.threadId, line.id);
+          saved.prepare("UPDATE thread_state SET active_leaf_id = ? WHERE thread_id = ?").run(line.id, one.threadId);
+          expect(work.prepare("DELETE FROM assignments WHERE assignee_thread_id = ?").run(one.threadId).changes).toBe(1);
+        }
+      } finally { saved.close(); work.close(); }
+    },
+    start: async () => {
+      const log = openSync(logPath, "a", 0o600);
+      server = spawn(process.execPath, ["--experimental-strip-types", join(root, "server/index.ts")], {
+        cwd: root, env: verificationServerEnvironment(process.env, dataDir, Number(new URL(url).port)), stdio: ["ignore", log, log],
+      });
+      closeSync(log);
+      await expect.poll(async () => {
+        expect(server?.exitCode, `see ${logPath}`).toBeNull();
+        try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
+      }, { timeout: 30_000 }).toBe(true);
+    },
+    browser: { origin: url },
+    close: async () => {
+      await waitForExit(server, { signal: "SIGTERM" });
+      await fixture.close();
+    },
+  };
+}
+
+const wait = { timeout: 30_000 };
+
+it("answers a message once when the client sends it again after a server crash", async () => {
+  const s = await crashable();
+  try {
+    const running = [await s.direct("direct_running"), await s.room("room_running")];
+    const saved = [await s.direct("direct_saved"), await s.room("room_saved")];
     const all = [...running, ...saved];
-    for (const chat of all) await send(chat);
-    await expect.poll(() => all.map(turns), { timeout: 20_000 }).toEqual([1, 1, 1, 1]);
+    for (const chat of all) await s.send(chat);
+    await expect.poll(() => all.map(s.turns), wait).toEqual([1, 1, 1, 1]);
 
-    await waitForExit(fixture.child, { signal: "SIGKILL" });
-    // No signal lands between the save of a message and the start of its turn, so take away what the turn left: the
-    // disk is then as a stop at that point leaves it.
-    const chats = new DatabaseSync(join(dataDir, "messages.db"));
-    const work = new DatabaseSync(join(dataDir, "runtime.db"));
-    try {
-      for (const chat of saved) {
-        const line = chats.prepare("SELECT rowid AS row, id FROM messages WHERE thread_id = ? AND json_extract(json, '$.sendId') = ?")
-          .get(chat.threadId, chat.sendId) as { row: number; id: string };
-        chats.prepare("DELETE FROM messages WHERE thread_id = ? AND rowid > ?").run(chat.threadId, line.row);
-        chats.prepare("UPDATE messages SET json = json_remove(json, '$.requestPending', '$.reactions') WHERE thread_id = ? AND id = ?").run(chat.threadId, line.id);
-        chats.prepare("UPDATE thread_state SET active_leaf_id = ? WHERE thread_id = ?").run(line.id, chat.threadId);
-        expect(work.prepare("DELETE FROM assignments WHERE assignee_thread_id = ?").run(chat.threadId).changes).toBe(1);
-      }
-    } finally { chats.close(); work.close(); }
-    writeFileSync(promptLog, "");
-    writeFileSync(join(dataDir, "restarted"), "turns finish now");
-
-    const log = openSync(logPath, "a", 0o600);
-    restarted = spawn(process.execPath, ["--experimental-strip-types", join(root, "server/index.ts")], {
-      cwd: root, env: verificationServerEnvironment(process.env, dataDir, Number(new URL(url).port)), stdio: ["ignore", log, log],
-    });
-    closeSync(log);
-    await expect.poll(async () => {
-      expect(restarted?.exitCode, `see ${logPath}`).toBeNull();
-      try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
-    }, { timeout: 30_000 }).toBe(true);
+    await s.crash();
+    s.undoTurns(saved);
+    s.finish(true);
+    await s.start();
     // The server takes up the turns that ran by itself. It knows nothing about the other two.
-    await expect.poll(async () => [...running.map(turns), await settled()], { timeout: 30_000 }).toEqual([1, 1, true]);
-    expect(saved.map(turns)).toEqual([0, 0]);
+    await expect.poll(async () => [...running.map(s.turns), await s.settled()], wait).toEqual([1, 1, true]);
+    expect(saved.map(s.turns)).toEqual([0, 0]);
 
-    // Different words under the same id are refused before and after the turn starts.
-    for (const chat of all) expect((await send(chat, 409, "Other words")).error).toContain("another message");
+    for (const chat of all) expect((await s.send(chat, 409, "Other words")).error).toContain("another message");
     // Two copies at once, as a client with a dead connection sends them.
     for (const chat of all) {
-      const [first, second] = await Promise.all([send(chat), send(chat)]);
+      const [first, second] = await Promise.all([s.send(chat), s.send(chat)]);
       expect(second.message.id).toBe(first.message.id);
       expect(first.message).toMatchObject({ text: chat.text, sendId: chat.sendId });
     }
-    await expect.poll(async () => [...await Promise.all(saved.map(async (chat) => (await replies(chat)).length)), await settled()],
-      { timeout: 30_000 }).toEqual([1, 1, true]);
+    await expect.poll(async () => [...saved.map(s.turns), await s.settled()], wait).toEqual([1, 1, true]);
     for (const chat of all) {
-      await send(chat);
-      await send(chat, 409, "Other words");
+      expect((await s.messages(chat)).at(-1).role).toBe("bot");
+      await s.send(chat);
+      await s.send(chat, 409, "Other words");
     }
-    await expect.poll(settled, { timeout: 15_000 }).toBe(true);
-    expect(all.map(turns)).toEqual([1, 1, 1, 1]);
-    for (const chat of all) expect(await lines(chat)).toHaveLength(1);
-  } finally {
-    await waitForExit(restarted, { signal: "SIGTERM" });
-    await fixture.close();
-  }
+    await expect.poll(s.settled, wait).toBe(true);
+    expect(all.map(s.turns)).toEqual([1, 1, 1, 1]);
+    for (const chat of all) expect(await s.lines(chat)).toHaveLength(1);
+  } finally { await s.close(); }
+}, 120_000);
+
+it("starts a room message that waited for a busy member, but not one that a person stopped or another caller repeats", async () => {
+  const s = await crashable();
+  try {
+    const kai = await s.bot("Kai");
+    const busy = s.chat(`/api/bots/${kai.id}`, kai.threadId, "busy_elsewhere");
+    await s.send(busy);
+    await expect.poll(() => s.turns(busy), wait).toBe(1);
+    const waiting = await s.room("room_waiting", kai.id), stopped = await s.room("room_stopped", kai.id);
+    for (const room of [waiting, stopped]) {
+      await s.send(room);
+      await expect.poll(async () => (await s.messages(room)).length, wait).toBeGreaterThan(1);
+      // While it waits, a resend only repeats the receipt.
+      await s.send(room);
+    }
+    await s.api("POST", `${stopped.path}/interrupt`, { threadId: stopped.threadId }, 200);
+    await expect.poll(async () => (await s.lines(stopped))[0].turnOwed, wait).toBeUndefined();
+
+    await s.crash();
+    s.finish(true);
+    await s.start();
+    await expect.poll(async () => [s.turns(busy), await s.settled()], wait).toEqual([1, true]);
+
+    // The line came from a program on this computer. A browser that repeats it gets the receipt and starts nothing.
+    const repeated = await s.send(waiting, 202, waiting.text, s.browser);
+    expect(repeated.message.via).toBe("api");
+    await s.send(stopped);
+    expect(await s.settled()).toBe(true);
+    expect([waiting, stopped].map(s.turns)).toEqual([0, 0]);
+
+    await s.send(waiting);
+    await expect.poll(async () => [s.turns(waiting), await s.settled()], wait).toEqual([1, true]);
+    await s.send(waiting);
+    expect([waiting, stopped].map(s.turns)).toEqual([1, 0]);
+    for (const room of [waiting, stopped]) expect(await s.lines(room)).toHaveLength(1);
+  } finally { await s.close(); }
+}, 120_000);
+
+it("keeps one line when the resent message waits for a free slot and the server crashes again", async () => {
+  const s = await crashable();
+  try {
+    await s.api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } }, 200);
+    const lin = await s.bot("Lin");
+    const { task } = await s.api("POST", `/api/bots/${lin.id}/tasks`, { title: "Side" }, 201);
+    const side = s.chat(`/api/bots/${lin.id}`, task.threadId, "side_saved");
+    const main = s.chat(`/api/bots/${lin.id}`, lin.threadId, "main_holds_the_slot");
+    await s.send(side);
+    await expect.poll(() => s.turns(side), wait).toBe(1);
+    await s.crash();
+    s.undoTurns([side]);
+    await s.start();
+
+    await s.send(main);
+    await expect.poll(() => s.turns(main), wait).toBe(1);
+    const queued = await s.send(side);
+    expect(queued).toMatchObject({ queued: true, reason: "capacity" });
+    expect((await s.send(side)).queueId).toBe(queued.queueId);
+    // The prompt of the other thread can quote this one, so count from here.
+    const quoted = s.turns(side);
+    s.open(main.threadId);
+    await expect.poll(() => s.turns(side), wait).toBe(quoted + 1);
+    expect(await s.lines(side)).toHaveLength(1);
+
+    await s.crash();
+    s.finish(true);
+    await s.start();
+    await s.send(side);
+    await expect.poll(s.settled, wait).toBe(true);
+    expect(await s.lines(side)).toHaveLength(1);
+  } finally { await s.close(); }
 }, 120_000);

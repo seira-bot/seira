@@ -83,7 +83,7 @@ import { routeDirectTurn } from "./turn-route.ts"; import { QuickModelFallback }
 import { groupTurnCwd } from "./room-cwd.ts";
 import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinutes, parseConversationTurnTimeout, roomTurnTimeoutMessage } from "./room-turn-timeout.ts";
 import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
-import { heldMemberLine, isStopCommand, rememberHeldMessage } from "./room-holds.ts"; import { applyHoldDirective, holdChangeForLine, stopWordPlacement } from "../shared/room-holds.ts"; import { capGroupTag, groupTagSkippedTool, newGroupTagRun, type GroupTagRun } from "./group-tag-cap.ts"; import { groupSkipNotice, groupTagSkips } from "./room-group-skips.ts";
+import { heldMemberLine, rememberHeldMessage } from "./room-holds.ts"; import { applyHoldDirective, holdChangeForLine, stopWordPlacement } from "../shared/room-holds.ts"; import { capGroupTag, groupTagSkippedTool, newGroupTagRun, type GroupTagRun } from "./group-tag-cap.ts"; import { groupSkipNotice, groupTagSkips } from "./room-group-skips.ts";
 import { loggedCode, withLogCode } from "./log-code.ts"; import { refusalBody, refusalText, USER_ERROR, userError, userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { publicErrorMessage, publicErrorBody, PUBLIC_ERROR_MARK, PublicError, unstatused } from "./public-error.ts";
 import { requestFailure } from "./request-failure.ts";
@@ -261,7 +261,7 @@ import {
   type ChannelQueueItem,
 } from "./channel-queue.ts"; import { copyRoomPick, pointedResponders, roomPickBots, takeRoomPick, undeliveredPickBots, type RoomPick } from "./room-pointed.ts";
 import { acceptedSendMatch, sendFingerprint, SendSequencer } from "./send-idempotency.ts";
-import { savedWithoutTurn } from "./unstarted-send.ts";
+import { savedWithoutTurn, settleTurnOwed } from "./unstarted-send.ts";
 import { EventBus } from "./harness/bus.ts"; import { publicReplyEvent } from "./harness/public-reply.ts";
 import { ENGINE_LIST_REUSE_MS, engineMemory, enginesByUse, ProviderRegistry } from "./harness/registry.ts"; import { afterFirstEngineRead, holdUntilFirstEngineRead } from "./first-engine-read.ts"; import { HANDOFF_BROWSER_NOTE, HANDOFF_BROWSER_ONLY, handoffSurface, StoppedHandoffs, stoppedHandoffResult } from "./host/handoff-browser.ts";
 import { ManagedDesktopProviders } from "./managed-desktop.ts";
@@ -7035,8 +7035,8 @@ async function acceptDirectSend(
         if (accepted.kind === "conflict") {
           throw new PublicError("sendId already belongs to another message", 409);
         }
-        if (accepted.kind === "match" && !guardedStart && !isStopCommand(text, store.bot(botId)?.name) && savedWithoutTurn({ message: accepted.message, messages: store.messagesFor(threadId),
-          work: coordinator.inThread(threadId, { since: accepted.message.at }), working: threadBusy(botId, threadId), sender, via })) saved = accepted.message;
+        if (accepted.kind === "match" && !guardedStart && savedWithoutTurn({ message: accepted.message,
+          work: coordinator.inThread(threadId, { since: accepted.message.at }), starting: false, sender, via })) saved = accepted.message;
         else if (accepted.kind === "match") {
           const canonical = { ok: true as const, threadId, message: accepted.message };
           return accepted.message.steered
@@ -7472,7 +7472,7 @@ async function beginTurn(
           text,
           replyToId: opts?.replyTo?.id,
           reaction: opts?.replyTo?.reactedWith,
-          sendId: opts?.sendId,
+          sendId: opts?.sendId, ...(opts?.sendId ? { turnOwed: true as const } : {}),
           ...(opts?.dataContext ? { dataContext: opts.dataContext } : {}), ...(opts?.app?.fromApp ? { fromApp: opts.app.fromApp } : {}), ...(opts?.app?.pointed ? { pointed: opts.app.pointed } : {}), ...(opts?.app?.whiteboardView ? { whiteboardView: opts.app.whiteboardView } : {}),
           peerAsk: opts?.peerAsk,
           sender: opts?.sender,
@@ -7483,7 +7483,7 @@ async function beginTurn(
   const personLine = !opts?.coordination && !opts?.cardContinuation && !opts?.automationSource && !opts?.compactOnly
     && !opts?.computerSelectionContinuation && !opts?.editedMessageId && !commsDepth && !opts?.peerAsk && !userMessage.peerAsk; if (personLine) cloudConnections.personTurn(bot, threadId);
   if (personLine && !userMessage.relayed && (coordinator.answer(threadId, text) || signInSettle.answerInChat(bot.id, threadId, text))) {
-    askCards.answeredInWords(threadId, text);
+    askCards.answeredInWords(threadId, text); settleTurnOwed(store, threadId, userMessage, () => []);
     store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), "server.teammates.answerPassed"), ok: true } });
     opts?.onTurnSettled?.();
     queueMicrotask(drainQueuedSends);
@@ -10552,12 +10552,13 @@ function startGroupTurn(
         replyToId: replyTo?.id,
         threadRootId: options.threadRootId, alsoInRoom: options.alsoInRoom,
         reaction: replyTo?.reactedWith,
-        sendId,
+        sendId, ...(sendId && !queueId ? { turnOwed: true as const } : {}),
         channelMode,
         queueId,
         via: options.via,
         sender: options.sender, ...(options.pointed ? { pointed: options.pointed.refs } : {}),
       }));
+  const settleOwed = () => companyShutdown || settleTurnOwed(store, threadId, message, () => coordinator.inThread(threadId, { since: message.at }));
   if (options.trigger) turnTriggers.set(threadId, options.trigger);
   const titled = group.dm ? null : store.titleGroupTaskFromFirstMessage(group.id, text, threadId);
   const snippet = titled?.title;
@@ -10615,6 +10616,7 @@ function startGroupTurn(
         tool: { name: unavailableMessage, ok: false },
       });
     }
+    settleOwed();
     return message;
   }
 
@@ -10724,7 +10726,7 @@ function startGroupTurn(
       }
     }
   });
-  const tracked = next.finally(() => { try { for (const id of roomPickBots(operation.pick)) if (!unsentPick.includes(id)) notePickNotSent(id); } finally { finishGroupTurnOperation(groupId, operation); } });
+  const tracked = next.finally(() => { try { for (const id of roomPickBots(operation.pick)) if (!unsentPick.includes(id)) notePickNotSent(id); settleOwed(); } finally { finishGroupTurnOperation(groupId, operation); } });
   groupQueues.set(threadId, tracked.catch(() => {}));
   return message;
 }
@@ -15192,7 +15194,7 @@ for (const row of chatFollowups()) {
   if (!owned) { settleChatFollowups([row.id], "cancelled"); continue; }
   settleChatFollowups([row.id], "interrupted");
   const messages = store.messagesFor(row.threadId);
-  const recovered = messages.find((message) => message.queueId === row.id && message.role === "user") ?? store.appendMessage(row.threadId, {
+  const recovered = messages.find((message) => (message.queueId === row.id || (row.kind === "bot" && message.id === row.payload.rowId)) && message.role === "user") ?? store.appendMessage(row.threadId, {
     role: "user", kind: "text", text: row.payload.text, replyToId: row.payload.replyToId,
     sendId: row.payload.sendId, queueId: row.id, sender: row.payload.sender,
     ...(row.kind === "channel" ? { channelMode: row.payload.mode, via: row.payload.via } : {}),

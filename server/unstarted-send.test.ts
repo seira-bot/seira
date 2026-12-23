@@ -1,36 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Message } from "./store.ts";
-import { savedWithoutTurn, type UnstartedSendCheck } from "./unstarted-send.ts";
+import { savedWithoutTurn, settleTurnOwed, type UnstartedSendCheck } from "./unstarted-send.ts";
 
 const line = (extra: Partial<Message> = {}): Message =>
-  ({ id: "m1", at: 1_000, role: "user", kind: "text", text: "ship it", sendId: "send_0123456789abcdef", ...extra }) as Message;
+  ({ id: "m1", at: 1_000, role: "user", kind: "text", text: "ship it", sendId: "send_0123456789abcdef", turnOwed: true, ...extra }) as Message;
 
-function check(extra: Partial<Message> = {}, more: Partial<UnstartedSendCheck> = {}): boolean {
-  const message = line(extra);
-  return savedWithoutTurn({ message, messages: [line({ id: "m0", at: 500 }), message], work: [], working: false, startedAt: 2_000, ...more });
-}
+const check = (extra: Partial<Message> = {}, more: Partial<UnstartedSendCheck> = {}): boolean =>
+  savedWithoutTurn({ message: line(extra), work: [], starting: false, ...more });
 
 describe("savedWithoutTurn", () => {
-  it("is true for the last line of a chat that an earlier server process saved and never worked on", () => {
+  it("is true for a line that owes a turn and that no work followed", () => {
     expect(check()).toBe(true);
     expect(check({ requestPending: true })).toBe(true);
     expect(check({}, { work: [{ createdAt: 900 }] })).toBe(true);
   });
 
-  it("is false for a line that this process saved", () => {
-    expect(check({}, { startedAt: 1_000 })).toBe(false);
-    expect(check({ at: Date.now() }, { startedAt: undefined })).toBe(false);
+  it("is false for a line that owes no turn", () => {
+    expect(check({ turnOwed: undefined })).toBe(false);
   });
 
-  it("is false when a turn ran, runs, or was stopped", () => {
+  it("is false when a turn ran, is about to run, or was stopped", () => {
     expect(check({}, { work: [{ createdAt: 1_000 }] })).toBe(false);
-    expect(check({}, { working: true })).toBe(false);
-    expect(check({}, { messages: [line(), line({ id: "m2", at: 1_100, role: "bot" })] })).toBe(false);
-    expect(check({ requestPending: false })).toBe(false);
+    expect(check({}, { starting: true })).toBe(false);
     expect(check({ requestCancelled: true })).toBe(false);
-    expect(check({ steered: true })).toBe(false);
-    expect(check({ queueId: "q1" })).toBe(false);
   });
 
   it("is false when someone else, or another route, repeats the line", () => {
@@ -41,5 +34,16 @@ describe("savedWithoutTurn", () => {
     expect(check({ sender: { name: "Safari" } }, { sender: { name: "Chrome" } })).toBe(false);
     expect(check({}, { via: "api" })).toBe(false);
     expect(check({ via: "api" })).toBe(false);
+  });
+});
+
+describe("settleTurnOwed", () => {
+  it("takes the mark away only when the run recorded no work", () => {
+    const patchMessage = vi.fn();
+    settleTurnOwed({ patchMessage }, "t", line(), () => [{ createdAt: 1_000 }]);
+    settleTurnOwed({ patchMessage }, "t", line({ turnOwed: undefined }), () => []);
+    expect(patchMessage).not.toHaveBeenCalled();
+    settleTurnOwed({ patchMessage }, "t", line(), () => [{ createdAt: 900 }]);
+    expect(patchMessage).toHaveBeenCalledExactlyOnceWith("t", "m1", { turnOwed: undefined });
   });
 });

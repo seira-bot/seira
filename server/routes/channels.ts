@@ -476,8 +476,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             if (accepted.kind === "conflict") {
               throw new PublicError("sendId already belongs to another message", 409);
             }
-            if (accepted.kind === "match" && savedWithoutTurn({ message: accepted.message, messages: store.messagesFor(threadId),
-              work: deps.coordinator.inThread(threadId, { since: accepted.message.at }), working: groupThreadIsWorking(group.id, threadId), sender: messageSender(auth), via })) {
+            if (accepted.kind === "match" && savedWithoutTurn({ message: accepted.message,
+              work: deps.coordinator.inThread(threadId, { since: accepted.message.at }), starting: groupThreadIsWorking(group.id, threadId), sender: messageSender(auth), via })) {
               saved = accepted.message;
             } else if (accepted.kind === "match") {
               return { ok: true as const, threadId, message: accepted.message };
@@ -516,7 +516,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             ? sameNameRefusalForBots(text, members, mentions, current.name, "sent")
             : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
           if (sameName) throw new PublicError(sameName, 409);
-          if (channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
+          if (!saved && channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
           const threadWorking = groupThreadIsWorking(current.id, threadId);
           const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
           if (decision.action === "queue") {
