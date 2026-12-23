@@ -53,14 +53,18 @@ export function createOwnerHandoffRoutes({ handoff, ownHome, audit }: OwnerHando
     res.setHeader("cache-control", "no-store");
     if (!signedInAdmin(auth)) return json(res, 403, { error: "Only an admin who is signed in to this server can see this." });
     if (method === "GET") return json(res, 200, handoff.status());
-    const body = await readBody(req) as { on?: unknown; acceptBotsOutsideBox?: unknown } | null;
-    if (typeof body?.on !== "boolean" || (body.acceptBotsOutsideBox !== undefined && typeof body.acceptBotsOutsideBox !== "boolean")) {
+    const body = await readBody(req) as { on?: unknown; acceptBotsOutsideBox?: unknown; forKey?: unknown } | null;
+    if (typeof body?.on !== "boolean" || (body.acceptBotsOutsideBox !== undefined && typeof body.acceptBotsOutsideBox !== "boolean") || (body.forKey !== undefined && typeof body.forKey !== "string")) {
       return json(res, 400, { error: "Send on: true or false." });
     }
     // Security: read after the body, which can take its time: the key and its owner may have been replaced meanwhile.
     const email = handoff.ownerEmail();
     if (!email) return json(res, 409, { error: "This server has no hand-off key." });
     if (body.on && !isOwner(auth, email)) return json(res, 403, { error: "Only the owner can turn this on. Sign in to this server as the owner first." });
+    if (body.on && body.forKey !== undefined) {
+      const now = handoff.status();
+      if (!now.key || now.keyId !== body.forKey) return json(res, 409, { error: "The hand-off key changed in the meantime. Look at it again." });
+    }
     const status = body.on ? handoff.turnOn({ acceptBotsOutsideBox: body.acceptBotsOutsideBox === true }) : handoff.turnOff();
     audit(auth, req, { category: "config", action: !body.on ? "owner-handoff.off" : status.key && status.ready && !status.everyBotBoxed ? "owner-handoff.on-outside-box" : "owner-handoff.on", target: { kind: "settings" } });
     return json(res, 200, status);

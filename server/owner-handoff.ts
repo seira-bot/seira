@@ -242,7 +242,7 @@ export function createOwnerHandoff(deps: OwnerHandoffDeps) {
   const status = (): OwnerHandoffStatus => {
     const now = current();
     if (!now) return { key: false };
-    return { key: true, owner: now.record.owner.email, address: now.record.address, ready: now.blocked === null, ...(now.blocked ? { blocked: now.blocked } : {}), everyBotBoxed: now.boxed === "yes" };
+    return { key: true, keyId: now.print, owner: now.record.owner.email, address: now.record.address, ready: now.blocked === null, ...(now.blocked ? { blocked: now.blocked } : {}), everyBotBoxed: now.boxed === "yes" };
   };
 
   const stop = watchExposure(current);

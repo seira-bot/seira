@@ -1345,12 +1345,13 @@ and what it writes there can run outside the box later. Run Seira as a user of i
 
 **In Settings.** Once a key is here, an admin sees **Settings → Overview → Open from a dashboard**, in Advanced or Panel
 mode: for whom the key is, at which address, and whether it works now. The switch turns it on and off. **Turn on anyway**
-is there while a bot can run outside a box, and asks first. After you turn it off, **Sign them out** ends the browser
-sessions that the dashboard opened.
+is there while a bot can run outside a box, and asks first. While it is off, **Sign them out** ends the browser sessions
+that the dashboard opened, except the one you use.
 
 `GET /api/owner-handoff` tells a signed-in admin the state. `POST /api/owner-handoff` with `{"on":false}` turns it off
 and closes the open sign-ins. `{"on":true}` turns it on, and `{"on":true,"acceptBotsOutsideBox":true}` also accepts the
-risk. Only the owner in the record can turn it on, from a signed-in session. A paired device without an email counts as
+risk. Add `"forKey"` with the `keyId` from `GET` to accept it for that key only: if another key is there by now, the answer
+is `409`. Only the owner in the record can turn it on, from a signed-in session. A paired device without an email counts as
 the owner's when the sign-in list names nobody else as an admin. A local request without a session is refused, but a
 program on the server's machine can pair itself first, and so can a bot outside a box. To stop that, set
 `SEIRA_LOOPBACK_TRUST=service`. The choice is kept in `owner-handoff.json`. Admin activity records each change.

@@ -63,6 +63,14 @@ describe("who may turn the owner hand-off on", () => {
     });
   }
 
+  it("only for the key that the person looked at", async () => {
+    const status = { key: true, keyId: "now", ready: true, everyBotBoxed: false };
+    const late = await ask("POST", owner, { on: true, acceptBotsOutsideBox: true, forKey: "before" }, { status });
+    expect(late.status).toBe(409);
+    expect(late.handoff.turnOn).not.toHaveBeenCalled();
+    expect((await ask("POST", owner, { on: true, acceptBotsOutsideBox: true, forKey: "now" }, { status })).status).toBe(200);
+  });
+
   it("shows the state only to a signed-in admin", async () => {
     expect((await ask("GET", owner)).status).toBe(200);
     for (const auth of [session({ email: "ada@example.test" }, ["client"]), { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth]) expect((await ask("GET", auth)).status).toBe(403);
@@ -76,7 +84,7 @@ describe("who may turn the owner hand-off on", () => {
   });
 
   it("refuses a body that does not say, and a server without a key", async () => {
-    for (const body of [null, {}, { on: "true" }, { on: true, acceptBotsOutsideBox: 1 }]) expect((await ask("POST", owner, body)).status).toBe(400);
+    for (const body of [null, {}, { on: "true" }, { on: true, acceptBotsOutsideBox: 1 }, { on: true, forKey: 1 }]) expect((await ask("POST", owner, body)).status).toBe(400);
     expect((await ask("POST", owner, { on: true }, { key: false })).status).toBe(409);
   });
 

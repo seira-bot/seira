@@ -16,4 +16,4 @@ export type OwnerHandoffBlock =
 
 export type OwnerHandoffStatus =
   | { key: false }
-  | { key: true; owner: string; address: string; ready: boolean; blocked?: OwnerHandoffBlock; everyBotBoxed: boolean };
+  | { key: true; /** Tells one key from another; the key cannot be told from it. */ keyId: string; owner: string; address: string; ready: boolean; blocked?: OwnerHandoffBlock; everyBotBoxed: boolean };
