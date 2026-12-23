@@ -62,6 +62,11 @@ describe("the app tour", () => {
     expect(render()).toBeNull();
   });
 
+  it("names the format buttons on the message box step", () => {
+    store.state = { ...store.state, tourOpen: true };
+    expect(JSON.stringify(render())).toContain("Press Aa for bold, lists, code and links.");
+  });
+
   it("ends with a word on the other Seira only when a thread here holds work from one", () => {
     const welcomed = (store.state.config as { onboarding: typeof EMPTY_ONBOARDING }).onboarding;
     const seen = TOUR_STEPS.filter((step) => step.id !== "tour.done").map((step) => step.id);

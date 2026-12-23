@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { AudioLines, Check, GraduationCap, ListChecks, Paperclip, Phone, Plus, Presentation, Target, X } from "lucide-react";
+import { AudioLines, CaseSensitive, Check, GraduationCap, ListChecks, Paperclip, Phone, Plus, Presentation, Target, X } from "lucide-react";
 import { approvalModeFor } from "../../shared/approval-mode";
 import {
   approvalModeOptions,
@@ -8,6 +8,7 @@ import {
   shownApprovalMode,
   simpleApprovalName,
 } from "@/lib/approval-mode-options";
+import { setFormatToolbarOpen, useFormatToolbarOpen } from "@/lib/format-toolbar-preference";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { CALL_MODES, effectiveCallMode, useCallMode } from "@/lib/call-mode";
 import { callCapabilityHelp } from "@/lib/call-capability";
@@ -231,6 +232,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, t
   const lineHeldElsewhere = callMode === "live" && liveLineHeldElsewhere(media, state.liveCall);
   const calling = callBotId !== undefined && (onCall === callBotId || isLiveCallRunning(media.phase) || lineHeldElsewhere);
   const simple = !useAdvancedMode();
+  const formatOpen = useFormatToolbarOpen();
   const makeWhiteboard = useMakeWhiteboard(threadId ?? "");
   const items: SidebarMenuItem[] = [
     { key: "attach", ui: ui("composer.attach"), label: t("composer.attachFiles"), icon: <Paperclip size={16} />, onSelect: onAttach },
@@ -250,6 +252,15 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, t
       label: t("composer.whiteboard"),
       icon: <Presentation size={16} />,
       onSelect: makeWhiteboard,
+    } satisfies SidebarMenuItem] : []),
+    ...(circle ? [{
+      key: "format",
+      ui: ui("composer.format"),
+      label: t("composer.format.toolbar"),
+      icon: <CaseSensitive size={16} />,
+      active: formatOpen,
+      trailing: formatOpen ? check : undefined,
+      onSelect: () => setFormatToolbarOpen(!formatOpen),
     } satisfies SidebarMenuItem] : []),
     ...extraItems,
     ...(approval ? [approvalItem(approval.name, approval.choice, simple)] : []),

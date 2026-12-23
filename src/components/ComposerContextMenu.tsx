@@ -220,7 +220,7 @@ export function ComposerContextMenu({ bot, group, members, className, chip = fal
         onClick={() => setOpen((value) => !value)}
         className={cn(chip ? cn(COMPOSER_CHIP, "gap-1.5 tabular-nums text-ink-tertiary") : "flex shrink-0 items-center justify-center rounded-full", className, fullest && TONE_INK[fullest.tone], open && "bg-ink/[0.09] text-ink")}>
         {fullest?.percent === undefined ? <Gauge size={chip ? 14 : 16} /> : <ContextRing percent={fullest.percent} size={chip ? 14 : RING} />}
-        {chip && name}
+        {chip && <span className="@max-[460px]/composer:hidden">{name}</span>}
       </button>
       {open && (
         <div ref={panel} role="dialog" tabIndex={-1} aria-label={t("contextMenu.title")} data-context-panel

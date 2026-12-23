@@ -1,7 +1,7 @@
 import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { TeamAudienceLabel } from "./TeamSideSwitch";
 import { useComposerDictation } from "@/lib/use-composer-dictation";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import { X } from "lucide-react"; import { ComposerMicButton, ComposerStopButton } from "./ComposerBarButtons";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
 import { visibleMessages, currentTaskBot, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
@@ -15,7 +15,7 @@ import { intakeFilesWithNotice } from "@/lib/attach-notice";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode"; import { usePanelLayout } from "@/lib/panel-layout";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
-import { runComposerFormat } from "@/lib/composer-format";
+import { runComposerFormat, type ComposerFormatEdit } from "@/lib/composer-format"; import { FormatToolbar, FormatToolbarButton } from "./ComposerFormatToolbar";
 import { alternateSend, alternateSendLabel, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
 import {
   draftRevision,
@@ -720,12 +720,15 @@ export function Composer({
       disabled={attachmentPending} onSend={(alternate) => send(followUpFor(alternate))} onChoose={send}
       menu={followUpFor(false) && { choices: followUpChoices(followUpDefault, canSteer), name: busyName, sendKey: sendLabel, alternateKey: alternateSendLabel(sendKey) }} />
   );
+  const formatEdit = (edit: ComposerFormatEdit) => { editText(edit.text); setCaret(edit.end); }, formatId = useId();
+  const formatToolbar = !locked && <FormatToolbar id={formatId} inputRef={inputRef} text={text} onEdit={formatEdit} disabled={blocking} dock={singleRow} />;
   const slotContent = slotState === "send" ? sendControl : slotState === "stop" ? stopControl : callControl;
 
   const leading = !locked && !singleRow && (
-    <div className={cn("flex items-center gap-1", card ? "row-start-2 -ms-2 min-w-0 flex-wrap" : "flex-wrap")}>
+    <div className={cn("flex items-center gap-1", card ? "col-start-1 -ms-2 min-w-0 flex-wrap" : "flex-wrap")}>
       {simpleDock && <ComposerPlusMenu onAttach={() => fileInput.current?.click()} threadId={group?.dm ? undefined : threadId || undefined} goal={goal} teach={canLearn ? teachTask : undefined} />}
       {advanced && <AttachButton onClick={() => fileInput.current?.click()} />}
+      <FormatToolbarButton controls={formatId} />
       {advanced && canLearn && <TeachTaskButton onClick={teachTask} />}
       {advanced && !group?.dm && threadId && <WhiteboardButton threadId={threadId} />}
       {/* Simple mode shows a mode's chip only while it is on, so a choice made in the + menu or the bot panel stays in view. */}
@@ -834,13 +837,8 @@ export function Composer({
         <div className="relative">
           {/* Plain canvas behind the composer and the strip below it. Simple mode starts it at the composer's top edge
               and fades the transcript out above it; Advanced starts at its middle. */}
-          <div
-            aria-hidden
-            data-composer-backdrop
-            className={cn("pointer-events-none absolute -left-5 -right-5 bg-app", card ? "-bottom-4 top-0" : "-bottom-3 top-0")}
-          >
-          </div>
-        <div ref={shellRef} data-tour="composer" data-look="composer" data-multiline={multiline ? "" : undefined} className={cn("@container/composer relative z-[1]", singleRow ? "flex items-end gap-2" : cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]"))}>
+          <div aria-hidden data-composer-backdrop className={cn("pointer-events-none absolute -left-5 -right-5 bg-app", card ? "-bottom-4 top-0" : "-bottom-3 top-0")} />
+        <div ref={shellRef} data-tour="composer" data-look="composer" data-multiline={multiline ? "" : undefined} className={cn("@container/composer relative z-[1]", singleRow ? "flex flex-wrap items-end gap-2" : cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]"))}>
         {singleRow && !locked && (
           <div className="flex shrink-0 items-center">
             <PhonePlus
@@ -895,7 +893,7 @@ export function Composer({
           onKeyDown={(e) => {
             // An input method's confirming Enter and arrows pick its own candidates, not a mention or command.
             if (imeComposing(e.nativeEvent)) return;
-            if (runComposerFormat(e, text, (edit) => { editText(edit.text); setCaret(edit.end); })) return;
+            if (runComposerFormat(e, text, formatEdit)) return;
             if (emoji.keyDown(e) || (!commandPickerOpen && !mentionPickerOpen && ghost.keyDown(e, text, (next) => { editText(next); setCaret(next.length); }))) return;
             if (commandPickerOpen) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -976,7 +974,7 @@ export function Composer({
               card ? "max-h-[11rem] min-h-[22px] p-0 text-[15px] leading-[22px]" : "min-h-6 py-1 leading-6",
             )}
           />
-          {card && leading}
+          {card && formatToolbar}{card && leading}
           <div data-composer-actions className={cn("flex items-center gap-1", card && "col-start-2")}>
             {!stopInSlot && stopControl}
             {!locked && !panelChat && <ComposerContextMenu bot={bot} group={group} members={members} chip={advanced && card} className={advanced && card ? undefined : cn("size-8", singleRow ? "text-ink-secondary hover:bg-raised hover:text-ink" : SIMPLE_CONTROL)} />}
@@ -988,6 +986,7 @@ export function Composer({
           </div>
         </div>
         </div>
+        {singleRow && formatToolbar}
         </div>
         </div>
       </div>

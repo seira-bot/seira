@@ -240,6 +240,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Suggests emoji by name, such as 🔥 for :fi. Enter or a click puts one in, and a full :fire: turns into its emoji. The emoji used most on this device come first.",
   },
   {
+    id: "format-toolbar",
+    name: "Formatting",
+    place: "the Aa button of the message box, next to the + button; on a phone, the + button, then Formatting",
+    does: "Opens buttons for bold, italic, code, code block, quote, list and link. They write Markdown at the selection, and a second press removes it. Off by default; this device remembers it. Your own message shows the Markdown marks.",
+  },
+  {
     id: "bots",
     name: "Bots and teams",
     place: "the Bots list in the sidebar; New bot",

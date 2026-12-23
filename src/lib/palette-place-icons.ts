@@ -1,5 +1,5 @@
 import {
-  Activity, AtSign, Bot, Brain, Copy, Cpu, Ellipsis, FolderOpen, FolderPlus, GraduationCap, Inbox, Info, LayoutTemplate,
+  Activity, AtSign, Bot, Brain, CaseSensitive, Copy, Cpu, Ellipsis, FolderOpen, FolderPlus, GraduationCap, Inbox, Info, LayoutTemplate,
   Library, ListTodo, MessageSquare, MessageSquarePlus, MessagesSquare, Monitor, MoreHorizontal, Paperclip, Phone, Plus,
   Presentation, Puzzle, RefreshCw, Reply, Landmark, RotateCcw, Search, Server, Settings, Slash, Smile, SquareKanban,
   SquarePen, Target, Trash2, UserPlus, UserRound, Users, UsersRound, Workflow, Zap, type LucideIcon,
@@ -52,6 +52,7 @@ export const PALETTE_PLACE_ICONS: Readonly<Record<UiPlaceId | typeof TEAM_MAP_ID
   "composer.goal": Target,
   "composer.teach": GraduationCap,
   "composer.whiteboard": Presentation,
+  "composer.format": CaseSensitive,
   "composer.commands": Slash,
   "composer.mention": AtSign,
   "composer.emoji": Smile,
