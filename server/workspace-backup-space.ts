@@ -46,6 +46,19 @@ export function assertBackupSpace(directory: string, dataRoot: string, statfs: F
   throw new Error(`This backup needs about ${sizeText(needed)} of free disk space, and ${sizeText(free)} is free. Free some space and try again.`);
 }
 
+/** Throws before a compressed backup is unpacked when the disk cannot hold its tar and the files that come out of it.
+ * A failed disk query lets the restore go on. */
+export function assertRestoreSpace(directory: string, tarBytes: number, statfs: FreeSpace = statfsSync): void {
+  let free: number;
+  try {
+    const stats = statfs(directory);
+    free = Number(stats.bavail) * Number(stats.bsize);
+  } catch { return; }
+  const needed = tarBytes * 2 + MARGIN_BYTES;
+  if (!Number.isFinite(free) || free >= needed) return;
+  throw new Error(`Opening this backup needs about ${sizeText(needed)} of free disk space, and ${sizeText(free)} is free. Free some space and try again.`);
+}
+
 const MAX_LISTED = 20;
 
 export function backupProblemsError(problems: string[]): Error {

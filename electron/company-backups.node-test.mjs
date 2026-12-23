@@ -10,7 +10,7 @@ import { LEGACY_BACKUP_MAGIC } from "./legacy-names.mjs";
 
 const PART_BYTES = 64 * 1024 * 1024;
 const MAX_BYTES = 10 * 1024 * 1024 * 1024;
-const MAGIC = Buffer.from("SEIRA-WORKSPACE-1\n");
+const MAGIC = Buffer.from("SEIRA-WORKSPACE-2\n");
 const BACKUP_ID = "11111111-1111-4111-8111-111111111111";
 const EXPORT_ID = "22222222-2222-4222-8222-222222222222";
 const UPLOAD_ID = "33333333-3333-4333-8333-333333333333";
@@ -243,16 +243,18 @@ test("restore verifies the downloaded archive and prepares only a local preview,
   await f.clean();
 });
 
-test("restore accepts an archive that an earlier version made", async t => {
-  magic = Buffer.from(LEGACY_BACKUP_MAGIC);
-  try {
-    const f = await fixture(t);
-    assert.deepEqual(await f.restore(), { id: UPLOAD_ID, summary: SUMMARY });
-    await f.clean();
-  } finally {
-    magic = MAGIC;
-  }
-});
+for (const earlier of ["SEIRA-WORKSPACE-1\n", LEGACY_BACKUP_MAGIC]) {
+  test(`restore accepts an archive that an earlier version made: ${earlier.trim()}`, async t => {
+    magic = Buffer.from(earlier);
+    try {
+      const f = await fixture(t);
+      assert.deepEqual(await f.restore(), { id: UPLOAD_ID, summary: SUMMARY });
+      await f.clean();
+    } finally {
+      magic = MAGIC;
+    }
+  });
+}
 
 for (const corruption of ["short", "long", "hash", "magic"]) {
   test(`restore rejects ${corruption} download before any local upload or preview`, async t => {

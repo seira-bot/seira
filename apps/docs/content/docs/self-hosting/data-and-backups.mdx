@@ -59,6 +59,14 @@ temporarily pauses its own writers and takes a consistent SQLite snapshot. The
 current limit is **10 GB of workspace files and 100,000 entries**; exceeding it
 fails explicitly, never silently produces a partial backup.
 
+The export is compressed before it is encrypted. Text and databases become about
+four times smaller; images and video stay about the same size.
+
+A backup can be restored on the version of Seira that made it, or on a newer one.
+An export from v0.1.236 or later has a new file format: v0.1.235 and earlier refuse
+it with "This is not a supported encrypted workspace backup." Update that Seira
+first, then import the file. Backups from older versions can still be restored.
+
 The app uploads an imported backup in small parts, so a large file passes a
 tunnel or proxy that limits the size of one request. If the connection drops, the
 upload continues from the last part that arrived. An unfinished upload is

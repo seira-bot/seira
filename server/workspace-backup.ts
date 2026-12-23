@@ -1,16 +1,15 @@
 // Encrypted filesystem snapshot: quiesce writers before create/commit; restore runs before config/store load.
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
-  chmodSync, closeSync, constants, cpSync, createReadStream, createWriteStream, existsSync,
-  fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
-  readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync,
+  chmodSync, closeSync, constants, cpSync, existsSync,
+  fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
+  readSync, realpathSync, renameSync, rmSync,
 } from "node:fs";
 import { isAbsolute, join, parse, posix, relative, resolve, sep, win32 } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
-import { readBackupMagic, withCurrentSummary } from "./workspace-backup-legacy.ts";
+import { MAX_WORKSPACE_BACKUP_BYTES, openArchive, passwordKey, STORED_NOTE, writeArchive, type CodecDeps } from "./workspace-backup-codec.ts";
+import { withCurrentSummary } from "./workspace-backup-legacy.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
@@ -23,19 +22,15 @@ import { flushLaterSaves } from "./save-batch.ts";
 import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, WorkspaceBackupSummary, WorkspaceLeftBehind, WorkspaceNeedsAction, WorkspaceOldServerRoutines } from "../shared/workspace-backup.ts";
 import { backupPartOf, LEAVE_OUT_PARTS, parseLeaveOut, type LeaveOutPart } from "./workspace-backup-parts.ts";
 import { databaseCounts } from "./workspace-backup-counts.ts";
-import { archiveBlocks, copyRegular, hashRegular, type HashScope, type StreamSource } from "./workspace-backup-stream.ts";
-import { assertBackupSpace, settleBackupProblems, skippedNote, validSkippedList, type BackupProblem, type FreeSpace } from "./workspace-backup-space.ts";
+import { archiveBlocks, archiveBytes, copyRegular, hashRegular, type HashScope, type StreamSource } from "./workspace-backup-stream.ts";
+import { assertBackupSpace, settleBackupProblems, skippedNote, validSkippedList, type BackupProblem } from "./workspace-backup-space.ts";
 import { userHome } from "./env-path.ts"; import { restoreBeat, withRestoreBeat } from "./restore-progress.ts"; import { cleanNeedsAction, readNeedsAction, recordNeedsAction } from "./workspace-backup-needs-action.ts"; import { cleanOldServerRoutines, readRecordedOldServerRoutines, recordOldServerRoutines } from "./workspace-backup-old-routines.ts"; import { stopRestoredGroups } from "./subagent-groups/store.ts";
 
 export { omittedFromWorkspaceBackup };
+export { MAX_WORKSPACE_BACKUP_BYTES, MAX_WORKSPACE_BACKUP_UPLOAD_BYTES } from "./workspace-backup-codec.ts";
 export type { WorkspaceBackupSummary, WorkspaceBackupPrivateMetadata } from "../shared/workspace-backup.ts";
-export const MAX_WORKSPACE_BACKUP_BYTES = 10 * 1024 ** 3;
 export const MAX_WORKSPACE_BACKUP_FILES = 100_000;
-export const MAX_WORKSPACE_BACKUP_UPLOAD_BYTES = MAX_WORKSPACE_BACKUP_BYTES + 256 * 1024 ** 2;
 const MAX_METADATA_BYTES = 16 * 1024 ** 2;
-const MAGIC = Buffer.from("SEIRA-WORKSPACE-1\n");
-const HEADER_BYTES = MAGIC.length + 16 + 12;
-const TAG_BYTES = 16;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const EXCLUSION_NOTES = [
   "Device pairing, passkeys, the record of who may sign in, server identity, live leases and runtime files (existing destination identities are preserved).",
@@ -183,17 +178,6 @@ export function assertLocalAuthOutsideSnapshot(dataDir: string): void {
     check(instance.config.configDir, "config.configDir", profileFolder(environment));
   }
 }
-function passwordKey(password: string, salt: Buffer): Promise<Buffer> {
-  if (typeof password !== "string" || password.length < 12 || Buffer.byteLength(password) > 1024) {
-    throw new Error("Use a backup password of at least 12 characters (at most 1024 bytes).");
-  }
-  return new Promise((resolveKey, reject) => {
-    scrypt(password, salt, 32, { N: 131_072, r: 8, p: 1, maxmem: 256 * 1024 ** 2 }, (error, key) => {
-      if (error) reject(error); else resolveKey(key);
-    });
-  });
-}
-
 // No link following, and a synchronous copy so this server cannot interleave a mutation.
 function hashFile(path: string): string {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -253,7 +237,7 @@ export async function createWorkspaceBackup(dataDir: string, options: CreateWork
   }
 }
 
-export async function createWorkspaceBackupSnapshot(dataDir: string, options: CreateWorkspaceBackupOptions, jobId?: string, deps: { statfs?: FreeSpace; /** Test seam: runs after pass 1 has read every file and before pass 2 streams them. */ betweenReads?: () => void } = {}): Promise<CreatedWorkspaceBackup> {
+export async function createWorkspaceBackupSnapshot(dataDir: string, options: CreateWorkspaceBackupOptions, jobId?: string, deps: CodecDeps & { /** Test seam: runs after pass 1 has read every file and before pass 2 streams them. */ betweenReads?: () => void } = {}): Promise<CreatedWorkspaceBackup> {
   if (Object.hasOwn(options, "credentials")) throw new Error("Workspace backups do not transfer credentials.");
   assertLocalAuthOutsideSnapshot(dataDir);
   const leaveOut = parseLeaveOut(options.leaveOut);
@@ -418,20 +402,12 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     writeJson(join(snapshot, "manifest.json"), manifest);
     validateManifest(privateJson(join(snapshot, "manifest.json")));
     const path = join(job.directory, "workspace.seirabackup");
-    const iv = randomBytes(12);
-    const header = Buffer.concat([MAGIC, salt, iv]);
-    const cipher = createCipheriv("aes-256-gcm", key, iv);
-    cipher.setAAD(header);
-    writeFileSync(path, header, { mode: 0o600, flag: "wx" });
-    const fileHash = createHash("sha256").update(header);
-    const tap = new Transform({ transform(chunk, _encoding, callback) { fileHash.update(chunk); callback(null, chunk); } });
+    const manifestFile = hashRegular(join(snapshot, "manifest.json"), join(snapshot, "manifest.json"), MAX_WORKSPACE_BACKUP_BYTES, "manifest.json", { root: snapshot });
     deps.betweenReads?.();
-    await pipeline(Readable.from(archiveBlocks(hashRegular(join(snapshot, "manifest.json"), join(snapshot, "manifest.json"), MAX_WORKSPACE_BACKUP_BYTES, "manifest.json", { root: snapshot }), entries, streams)), cipher, tap, createWriteStream(path, { flags: "a", mode: 0o600 }));
-    const tag = cipher.getAuthTag();
-    const fd = openSync(path, "a");
-    try { writeSync(fd, tag); fsyncSync(fd); } finally { closeSync(fd); }
+    const written = await writeArchive(path, { key, salt, tarBytes: await archiveBytes(manifestFile, entries), blocks: () => archiveBlocks(manifestFile, entries, streams) }, deps);
+    if (written.stored) warnings.push(STORED_NOTE);
     rmSync(snapshot, { recursive: true, force: true });
-    return { id: job.id, path, summary, sha256: fileHash.update(tag).digest("hex") };
+    return { id: job.id, path, summary, sha256: written.sha256 };
   } catch (error) {
     rmSync(job.directory, { recursive: true, force: true });
     throw error;
@@ -488,31 +464,6 @@ function validateManifest(value: unknown): Manifest {
     for (let i = 1; i < parts.length; i++) if (names.get(parts.slice(0, i).join("/")) !== "directory") throw new Error("A backup entry has an unsafe parent.");
   }
   return value as unknown as Manifest;
-}
-
-async function decryptArchive(inputPath: string, plaintext: string, password: string): Promise<void> {
-  const fd = openSync(inputPath, constants.O_RDONLY | constants.O_NOFOLLOW);
-  let key: Buffer | undefined;
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size < HEADER_BYTES + TAG_BYTES || stat.size > MAX_WORKSPACE_BACKUP_UPLOAD_BYTES) throw new Error("Invalid or oversized workspace backup file.");
-    const magic = readBackupMagic(fd, MAGIC);
-    const headerBytes = magic.length + 16 + 12;
-    const header = Buffer.alloc(headerBytes);
-    const tag = Buffer.alloc(TAG_BYTES);
-    if (readSync(fd, header, 0, header.length, 0) !== header.length ||
-      readSync(fd, tag, 0, tag.length, stat.size - TAG_BYTES) !== tag.length) throw new Error("This is not a supported encrypted workspace backup.");
-    key = await passwordKey(password, header.subarray(magic.length, magic.length + 16));
-    const decipher = createDecipheriv("aes-256-gcm", key, header.subarray(magic.length + 16));
-    decipher.setAAD(header);
-    decipher.setAuthTag(tag);
-    try {
-      await pipeline(createReadStream(inputPath, { fd, autoClose: false, start: headerBytes, end: stat.size - TAG_BYTES - 1 }), decipher,
-        createWriteStream(plaintext, { flags: "wx", mode: 0o600 }));
-    } catch {
-      throw new Error("The backup password is incorrect, or the backup file is damaged. Nothing was restored.");
-    }
-  } finally { key?.fill(0); closeSync(fd); }
 }
 
 async function inspectTar(path: string): Promise<Map<string, { type: string; size: number }>> {
@@ -596,12 +547,12 @@ function validateStaged(directory: string, expected?: Map<string, { type: string
   return manifest;
 }
 
-export async function stageWorkspaceBackup(dataDir: string, archivePath: string, options: { password: string; currentAppVersion?: string; oldServerRoutines?: WorkspaceOldServerRoutines }) {
+export async function stageWorkspaceBackup(dataDir: string, archivePath: string, options: { password: string; currentAppVersion?: string; oldServerRoutines?: WorkspaceOldServerRoutines }, deps: CodecDeps = {}) {
   const job = newJob(dataDir);
   const plaintext = join(job.directory, "archive.tar");
   try {
-    // Nothing is parsed until GCM final() authenticates the whole file.
-    await decryptArchive(archivePath, plaintext, options.password);
+    // Nothing is parsed or decompressed until GCM final() authenticates the whole file.
+    await openArchive(archivePath, plaintext, options.password, deps);
     const expected = await inspectTar(plaintext);
     const staged = join(job.directory, "staged");
     folder(staged);
