@@ -18,7 +18,7 @@ export async function createAndOpenDocument(threadId: string, title?: string): P
 }
 
 export function listDocuments(threadId: string): Promise<DocumentSummary[]> {
-  return api<{ documents: DocumentSummary[] }>(`/api/documents?threadId=${encodeURIComponent(threadId)}`).then((body) => body.documents);
+  return api<{ documents: DocumentSummary[] }>(`/api/documents?threadId=${encodeURIComponent(threadId)}`).then((body) => body.documents ?? []);
 }
 
 export function recentDocuments(): Promise<DocumentSummary[]> {

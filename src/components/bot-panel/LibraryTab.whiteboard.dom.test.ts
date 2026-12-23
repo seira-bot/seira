@@ -28,7 +28,7 @@ let root: Root;
 
 beforeEach(() => {
   fixture.boards = [{ id: "wb-a", title: "Launch plan", updatedAt: 2 }, { id: "wb-b", title: "Pricing sketch", updatedAt: 1 }] as WhiteboardSummary[];
-  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => String(input).includes("/api/draft-pages") ? reply({ pages: fixture.pages }) : reply({ topics: [], entries: [], text: "", exists: false, overview: {} })));
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => String(input).includes("/api/draft-pages") ? reply({ pages: fixture.pages }) : String(input).includes("/api/documents") ? reply({ documents: [] }) : reply({ topics: [], entries: [], text: "", exists: false, overview: {} })));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);

@@ -132,7 +132,7 @@ export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; ed
         <div key={block.id} data-document-block={block.id} data-block-type={block.type}
           className="group relative flex items-start gap-1" style={{ paddingInlineStart: `${(block.indent ?? 0) * 24}px` }}>
           {canWrite && (
-            <div className="-ms-8 flex w-7 shrink-0 justify-center pt-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            <div className="-ms-8 flex w-7 shrink-0 justify-center pt-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 touch:opacity-100">
               <InlineMenu items={menu(block, index)} label={t("document.block.menu")} trigger={<span className="ui-icon-button h-6 w-6"><MoreHorizontal size={16} aria-hidden /></span>} />
             </div>
           )}
