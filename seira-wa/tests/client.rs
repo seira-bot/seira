@@ -7,6 +7,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use diesel::connection::SimpleConnection;
+use diesel::{Connection, RunQueryDsl, SqliteConnection};
 use seira_wa::backend::{Backend, BackendError, Code};
 use seira_wa::client::{ClientBackend, Network};
 use tempfile::TempDir;
@@ -62,6 +64,35 @@ impl Rig {
             folder,
             backend,
         }
+    }
+
+    fn store(&self) -> SqliteConnection {
+        let file = self.folder.path().join("session.db");
+        SqliteConnection::establish(file.to_str().unwrap()).unwrap()
+    }
+
+    fn change_store(&self, sql: &str) {
+        self.store().batch_execute(sql).unwrap();
+    }
+
+    /// The keys of the only device, in the form of a QR code. A phone gets them in another way.
+    fn stored_qr(&self) -> String {
+        use base64::Engine as _;
+
+        #[derive(diesel::QueryableByName)]
+        struct Keys {
+            #[diesel(sql_type = diesel::sql_types::Binary)]
+            identity_key: Vec<u8>,
+            #[diesel(sql_type = diesel::sql_types::Binary)]
+            adv_secret_key: Vec<u8>,
+        }
+        let keys: Keys = diesel::sql_query("SELECT identity_key, adv_secret_key FROM device")
+            .get_result(&mut self.store())
+            .unwrap();
+        let text = |key: &[u8]| base64::prelude::BASE64_STANDARD.encode(key);
+        // The public half is the last part.
+        let identity = text(&keys.identity_key[32..]);
+        format!("ref,noise,{identity},{}", text(&keys.adv_secret_key))
     }
 
     /// If the session store holds `bytes` anywhere, also in deleted rows.
@@ -130,15 +161,49 @@ async fn a_phone_gets_a_pairing_code_and_no_qr_code() {
         })
         .await;
     assert_eq!(result, Err(BackendError::CodeExpired));
-    // The client stops within a few seconds of the end of the code.
-    assert!(
-        end.elapsed() < Duration::from_secs(3),
-        "{:?}",
-        end.elapsed()
-    );
+    // The person has a few seconds more than the code shows.
+    let late = end.elapsed().as_secs();
+    assert!((4..8).contains(&late), "{late}");
     assert_eq!(codes.len(), 1);
     let symbols = codes[0].bytes().filter(u8::is_ascii_alphanumeric).count();
     assert_eq!(symbols, 8, "{}", codes[0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_that_confirms_at_the_last_moment_is_linked() {
+    let rig = Rig::start(&["ref-a"]).await;
+    let (sender, mut code) = tokio::sync::mpsc::unbounded_channel();
+    let link = rig.backend.link_code(never(), NUMBER, PHONE, |code| {
+        sender.send(code.expires_in_secs()).unwrap();
+    });
+    let confirm = async {
+        let lifetime = code.recv().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(u64::from(lifetime) + 2)).await;
+        rig.server.scan(&rig.stored_qr());
+    };
+    let (linked, ()) = tokio::join!(link, confirm);
+    assert_eq!(linked, Ok(()));
+    assert_eq!(rig.logout().await, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_whose_keys_cannot_be_stored_is_undone() {
+    let rig = Rig::start(&["ref-a"]).await;
+    let result = rig
+        .backend
+        .link_qr(never(), NUMBER, |code| {
+            // From here on, no key of the device reaches the file.
+            rig.change_store(
+                "CREATE TRIGGER full BEFORE UPDATE ON device
+                 BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+            );
+            rig.server.scan(code.value());
+        })
+        .await;
+    assert_eq!(result, Err(BackendError::Failed));
+    assert_eq!(rig.server.sign_outs(), 1);
+    rig.change_store("DROP TRIGGER full");
+    assert_eq!(rig.logout().await, Err(BackendError::NotLinked));
 }
 
 #[tokio::test(start_paused = true)]
@@ -368,12 +433,8 @@ fn message(tag: &'static str, id: &str, from: &str, text: &[u8]) -> Node {
 
 #[tokio::test]
 async fn the_start_empties_the_log_of_a_process_that_ended_early() {
-    use diesel::connection::SimpleConnection;
-    use diesel::{Connection, SqliteConnection};
-
     let old = Rig::start(&[]).await;
-    let url = old.folder.path().join("session.db");
-    let mut connection = SqliteConnection::establish(url.to_str().unwrap()).unwrap();
+    let mut connection = old.store();
     connection
         .batch_execute(
             "PRAGMA secure_delete = ON;

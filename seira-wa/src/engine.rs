@@ -243,12 +243,26 @@ where
 
     /// Writes one event. The server cannot hear this process after a failed write, so that stops it.
     fn write(&self, event: &impl Serialize) -> Result<(), FrameError> {
-        let written = self.output.write_frame(event);
+        let written = may_block(|| self.output.write_frame(event));
         if written == Err(FrameError::Write) {
             self.stop.cancel();
         }
         written
     }
+}
+
+/// Runs a write that blocks while the server does not read. On a runtime with more threads the other
+/// tasks of this thread go on, so the connections to WhatsApp stay alive.
+fn may_block<T>(write: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "client")]
+    {
+        use tokio::runtime::{Handle, RuntimeFlavor};
+        let flavor = Handle::try_current().map(|runtime| runtime.runtime_flavor());
+        if matches!(flavor, Ok(RuntimeFlavor::MultiThread)) {
+            return tokio::task::block_in_place(write);
+        }
+    }
+    write()
 }
 
 enum Link {
