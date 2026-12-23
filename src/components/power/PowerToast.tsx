@@ -2,11 +2,13 @@ import { Check, LoaderCircle } from "lucide-react";
 import { createPortal } from "react-dom";
 
 import { t } from "@/lib/i18n";
+import { usePanelPhone } from "@/lib/panel-sidebar";
 import { cancelWait, runWaiting, usePowerToast, usePowerWait, type ToastAction } from "@/lib/power";
 
 function Bar({ text, mark, actions, id }: { text: string; mark?: "ok" | "wait"; actions: ToastAction[]; id: string | number }) {
+  const panelPhone = usePanelPhone();
   return createPortal(
-    <div key={id} role="status" data-power-toast="" data-quiet={actions.length === 0 ? "" : undefined} className="power-toast">
+    <div key={id} role="status" data-power-toast="" data-panel-phone={panelPhone ? "" : undefined} data-quiet={actions.length === 0 ? "" : undefined} className="power-toast">
       {mark === "wait" && <span className="power-toast-mark"><LoaderCircle size={16} data-spin="" aria-hidden="true" /></span>}
       {mark === "ok" && <span className="power-toast-mark" data-ok=""><Check size={16} aria-hidden="true" /></span>}
       <span className="power-toast-text">{text}</span>

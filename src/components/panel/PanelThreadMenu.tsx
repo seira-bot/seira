@@ -8,6 +8,7 @@ import type { PanelThread } from "@/lib/panel-threads";
 import type { PanelThreadOps } from "@/lib/panel-thread-actions";
 import type { BotProject } from "@/state/store";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { PanelActionSheet } from "./PanelActionSheet";
 import { MENU_HEADING, MENU_ROW, MENU_SEPARATOR, MENU_SHEET } from "../menu-recipe";
 
 const EDGE = 8;
@@ -36,10 +37,14 @@ export interface PanelThreadMenuProps {
   onSnooze?: () => void;
   onDelete: () => void;
   onClose: () => void;
+  /** On a phone the items are in a sheet from the bottom. */
+  sheet?: boolean;
 }
 
-/** A pane 2 row's menu: the row ••• , a right-click, Shift+F10 or the Menu key open it. */
-export function PanelThreadMenu({ row, at, ops, folders, folderId, onRename, onArchive, onSnooze, onDelete, onClose }: PanelThreadMenuProps) {
+const threadRow = (threadId: string) => document.querySelector<HTMLElement>(`[data-panel-thread="${CSS.escape(threadId)}"]`);
+
+/** A pane 2 row's menu: the row •••, a right-click, touch and hold on a phone, Shift+F10 or the Menu key open it. */
+export function PanelThreadMenu({ row, at, ops, folders, folderId, onRename, onArchive, onSnooze, onDelete, onClose, sheet = false }: PanelThreadMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: at.x, top: at.y });
   const archived = row.section === "archived";
@@ -54,29 +59,26 @@ export function PanelThreadMenu({ row, at, ops, folders, folderId, onRename, onA
     });
     el.querySelector<HTMLElement>("[role^=menuitem]:not([aria-disabled=true])")?.focus();
   }, [at.x, at.y]);
-  useEffect(() => () => {
+  useEffect(() => sheet ? undefined : () => {
     const active = document.activeElement;
     if (active && active !== document.body && !ref.current?.contains(active) && active.isConnected) return;
-    document.querySelector<HTMLElement>(`[data-panel-thread="${CSS.escape(row.threadId)}"]`)?.focus();
-  }, [row.threadId]);
+    threadRow(row.threadId)?.focus();
+  }, [row.threadId, sheet]);
   useEffect(() => {
+    if (sheet) return;
     const outside = (event: MouseEvent) => { if (event.target instanceof Node && !ref.current?.contains(event.target)) onClose(); };
     window.addEventListener("mousedown", outside);
     return () => window.removeEventListener("mousedown", outside);
-  }, [onClose]);
+  }, [onClose, sheet]);
   const pick = (run: () => void) => () => { onClose(); run(); };
   const item = (key: string, icon: ReactNode, label: string, run: () => void, extra: { danger?: boolean; disabled?: boolean } = {}) => (
     <button key={key} type="button" role="menuitem" data-panel-action={key} aria-disabled={extra.disabled || undefined} tabIndex={-1}
       onClick={extra.disabled ? undefined : pick(run)}
       className={cn(MENU_ROW, "min-h-7", extra.danger && "text-danger", extra.disabled && "cursor-not-allowed opacity-50")}>{icon}{label}</button>
   );
-  return createPortal(
-    <div ref={ref} role="menu" aria-label={t("task.actions", { title: row.title })} data-panel-thread-menu={row.threadId} style={{ left: place.left, top: place.top, width: WIDTH }}
-      className={cn("fixed z-50 max-h-[calc(100vh-16px)] overflow-y-auto", MENU_SHEET)}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); event.stopPropagation(); onClose(); return; }
-        if (moveFocus(event)) event.preventDefault();
-      }}>
+  const label = t("task.actions", { title: row.title });
+  const items = (
+    <>
       {item("rename", <Pencil size={16} aria-hidden="true" />, t("task.renameAria"), onRename)}
       {item("pin", row.pinned ? <PinOff size={16} aria-hidden="true" /> : <Pin size={16} aria-hidden="true" />, t(row.pinned ? "sidebar.bot.unpin" : "sidebar.bot.pin"), () => ops.pin(row.threadId, row.title, !row.pinned))}
       {row.unread
@@ -102,6 +104,17 @@ export function PanelThreadMenu({ row, at, ops, folders, folderId, onRename, onA
       </>}
       <div role="separator" className={MENU_SEPARATOR} />
       {item("delete", <Trash2 size={16} aria-hidden="true" />, t("panel.action.delete"), onDelete, { danger: true, disabled: running })}
+    </>
+  );
+  if (sheet) return <PanelActionSheet title={row.title} label={label} opener={() => threadRow(row.threadId)} onClose={onClose}>{items}</PanelActionSheet>;
+  return createPortal(
+    <div ref={ref} role="menu" aria-label={label} data-panel-thread-menu={row.threadId} style={{ left: place.left, top: place.top, width: WIDTH }}
+      className={cn("fixed z-50 max-h-[calc(100vh-16px)] overflow-y-auto", MENU_SHEET)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); event.stopPropagation(); onClose(); return; }
+        if (moveFocus(event)) event.preventDefault();
+      }}>
+      {items}
     </div>,
     document.body,
   );

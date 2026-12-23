@@ -5,55 +5,24 @@ import { createPortal } from "react-dom";
 import { t } from "@/lib/i18n";
 import type { Bot, Group } from "@/state/store";
 import { PanelPaneToolbar } from "./PanelPaneToolbar";
+import { useModal, useSheetHistory, useSheetHost } from "./phone-sheet";
 
 /** A drag of the handle this far switches the height, or closes a half-height sheet. */
 const SWIPE = 60;
 
-let pendingBack: ReturnType<typeof setTimeout> | undefined;
-
-/** The sheet's own history entry: Back closes the sheet first. A remount in the same tick keeps the entry. */
-function useSheetHistory(onClose: () => void) {
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    clearTimeout(pendingBack);
-    if (!window.history.state?.seiraSheet) window.history.pushState({ ...window.history.state, seiraSheet: true }, "");
-    const onPop = () => { if (!window.history.state?.seiraSheet) close.current(); };
-    window.addEventListener("popstate", onPop);
-    return () => {
-      window.removeEventListener("popstate", onPop);
-      pendingBack = setTimeout(() => { if (window.history.state?.seiraSheet) window.history.back(); }, 0);
-    };
-  }, []);
-}
-
-/** Everything outside the sheet is inert while it is open, and focus goes back to what opened it. */
-function useModal(host: HTMLElement) {
-  useEffect(() => {
-    // Safari does not focus a tapped button, so a field that had focus before is not the opener: the header button is.
-    const active = document.activeElement;
-    const opener = active instanceof HTMLElement && active.matches("button, a[href]") ? active : document.querySelector<HTMLElement>('[data-panel-pane-button="sheet"]');
-    const made = Array.from(document.body.children).filter((el): el is HTMLElement => el instanceof HTMLElement && el !== host && !el.inert);
-    for (const el of made) el.inert = true;
-    return () => {
-      for (const el of made) el.inert = false;
-      if (opener?.isConnected) opener.focus();
-    };
-  }, [host]);
-}
+// Safari does not focus a tapped button, so a field that had focus before is not the opener: the header button is.
+const sheetOpener = () => {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active.matches("button, a[href]") ? active : document.querySelector<HTMLElement>('[data-panel-pane-button="sheet"]');
+};
 
 /** Pane 4 on a phone: a modal bottom sheet, half height first, then full height. */
 export function PanelSheet({ owner, label, onClose, children }: { owner: Bot | Group; label: string; onClose: () => void; children: ReactNode }) {
-  const [host] = useState(() => document.createElement("div"));
+  const host = useSheetHost("data-panel-sheet-host");
   const [full, setFull] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<number | null>(null);
-  useEffect(() => {
-    host.dataset.panelSheetHost = "";
-    document.body.append(host);
-    return () => host.remove();
-  }, [host]);
-  useModal(host);
+  useModal(host, sheetOpener);
   useSheetHistory(onClose);
   useEffect(() => { ref.current?.focus({ preventScroll: true }); }, []);
   const onKeyDown = (event: KeyboardEvent) => {
