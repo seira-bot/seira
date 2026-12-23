@@ -114,6 +114,10 @@ import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { useThreadLocation } from "@/hooks/use-thread-location"; import { usePanelStepFocus } from "@/hooks/use-panel-step-focus";
 import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 import { LastThreadRecorder } from "@/state/last-thread-recorder";
+import { SidebarAccountRow } from "@/components/SidebarFooter";
+import { SavedCopyKeeper } from "@/state/saved-copy-keeper";
+import { SavedServerView } from "@/components/SavedServerView";
+import { useSavedCopy } from "@/lib/saved-copy-page";
 import { openThread } from "@/state/thread-navigation";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
@@ -376,6 +380,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   }, [dispatch]);
 
   const framed = windowFramed(capabilities);
+  const savedCopy = useSavedCopy();
+  const saved = !state.hydrated && state.activeView === "chat" && !firstRun && !teamWelcomeOn ? savedCopy : null;
   const strips = <>
     <UpdateBanner sidebarIndicator={framed || (!calendarFocus && (sidebarInline || drawerOpen))} />
     <CloudAsleepStrip />
@@ -394,7 +400,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <BriefingDeckHost />
       {!framed && strips}
       <div className="relative flex min-h-0 flex-1">
-      {!calendarFocus && (!pane || pane === "chat") && <button
+      {!calendarFocus && !saved && (!pane || pane === "chat") && <button
         type="button"
         ref={menuButtonRef}
         aria-label={t(pane ? "panel.show" : "app.openBotList")}
@@ -405,7 +411,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <Menu size={18} className="max-md:hidden" />
         <ChevronLeft size={20} aria-hidden="true" className="hidden max-md:block" />
       </button>}
-      {drawerOpen && !pane && !calendarFocus && (
+      {drawerOpen && !pane && !calendarFocus && !saved && (
         <div
           aria-hidden
           onMouseDown={(e) => e.target === e.currentTarget && hideDrawer()}
@@ -423,7 +429,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-clip rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
       <div data-panel-step={panelStepShown} className={cn(framed ? "relative flex min-h-0 flex-1" : "contents", "data-[panel-step=threads]:[&>main]:hidden data-[panel-step=context]:[&>main]:hidden")}>
-      {!calendarFocus && <Sidebar
+      {!calendarFocus && !saved && <Sidebar
         threadHistory={threadHistory}
         collapseToIcons={collapseSidebar}
         open={ownersOpen}
@@ -432,7 +438,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {panelOwner && (threadListHidden ? <ThreadListRail /> : (
         <PanelThreadsSlot owner={panelOwner} threadId={panelOwner.threadId} paneOpen={panelPaneOpen}>{panelActivityOpen ? <PanelActivityPane recent={inboxRecent} /> : <ThreadListPane key={`thread-list:${panelOwner.id}`} owner={panelOwner} />}</PanelThreadsSlot>
       ))}
-      {pane === "threads" && threadOwner ? (
+      {saved ? (
+        <SavedServerView copy={saved} notice={state.notice} account={<SidebarAccountRow />} />
+      ) : pane === "threads" && threadOwner ? (
         <ThreadListPane key={`thread-list:${threadOwner.id}`} owner={threadOwner} onBack={threadHistory.back} onOpen={threadHistory.openChat} />
       ) : pane === "owners" ? null : state.activeView === "team-map" ? (
         <TeamMapPage />
@@ -569,6 +577,7 @@ function Application() {
         <SeiraWelcome viewer={viewer} />
         <NewBotNameHost />
         <LastThreadRecorder />
+        <SavedCopyKeeper />
         <PlaceLookHost />
         <CloudTimeZoneSync viewer={viewer} />
         <GuidedTour />

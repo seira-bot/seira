@@ -10,9 +10,10 @@ import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
 import {
-  classifyCommandCodeError, CommandCodeAgentDriver, commandCodeAuthFile, commandCodeSignedIn, forgetCommandCodeDiscoverySession,
+  classifyCommandCodeError, CommandCodeAgentDriver, forgetCommandCodeDiscoverySession,
   resolveCommandCodeModels,
 } from "./command-code.ts";
+import { commandCodeAuthFile, commandCodeCredential } from "./command-code-accounts.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
 // The session opens on the person's own default (command-code 1.88.4 opened on a DeepSeek model), not the list's first.
@@ -43,7 +44,7 @@ describe("Command Code ACP driver", () => {
   async function create(environment: Record<string, string> = {}) {
     instance = await CommandCodeAgentDriver.create({
       instanceId: `command-code-contract-${Math.random().toString(36).slice(2)}`, displayName: "Command Code", enabled: true,
-      environment: { FAKE_ACP_MODELS: MODELS, FAKE_ACP_MODES: MODES, FAKE_ACP_VARIANTS: VARIANTS,
+      environment: { FAKE_ACP_MODELS: MODELS, FAKE_ACP_MODES: MODES, FAKE_ACP_VARIANTS: VARIANTS, COMMAND_CODE_API_KEY: "fixture-key",
         FAKE_ACP_DUMP: join(scratch, "launch.json"), ...environment },
       config: { cli: FAKE_CLI, fullAuto: false },
     });
@@ -73,18 +74,18 @@ describe("Command Code ACP driver", () => {
 
   it("is signed in by the key `cmd login` stored or by COMMAND_CODE_API_KEY, and by nothing else", () => {
     const home = join(scratch, "home");
-    expect(commandCodeSignedIn({ [homeVar]: home })).toBe(false);
+    expect(commandCodeCredential({ [homeVar]: home }, "commandCode") !== null).toBe(false);
     signIn(home, "auth.json", "{\"userName\":\"someone\"}");
-    expect(commandCodeSignedIn({ [homeVar]: home })).toBe(false);
+    expect(commandCodeCredential({ [homeVar]: home }, "commandCode") !== null).toBe(false);
     signIn(home, "auth.json", "not json");
-    expect(commandCodeSignedIn({ [homeVar]: home })).toBe(false);
+    expect(commandCodeCredential({ [homeVar]: home }, "commandCode") !== null).toBe(false);
     signIn(home, "auth.json", JSON.stringify({ apiKey: "fixture-key", userName: "someone" }));
-    expect(commandCodeSignedIn({ [homeVar]: home })).toBe(true);
+    expect(commandCodeCredential({ [homeVar]: home }, "commandCode") !== null).toBe(true);
     // COMMANDCODE_API_ENV picks another account file, as the CLI does.
     expect(commandCodeAuthFile({ [homeVar]: home, COMMANDCODE_API_ENV: "staging" })).toBe(join(home, ".commandcode", "auth.staging.json"));
-    expect(commandCodeSignedIn({ [homeVar]: home, COMMANDCODE_API_ENV: "staging" })).toBe(false);
-    expect(commandCodeSignedIn({ [homeVar]: join(scratch, "empty"), COMMAND_CODE_API_KEY: "fixture-key" })).toBe(true);
-    expect(commandCodeSignedIn({ [homeVar]: join(scratch, "empty"), COMMAND_CODE_API_KEY: "  " })).toBe(false);
+    expect(commandCodeCredential({ [homeVar]: home, COMMANDCODE_API_ENV: "staging" }, "commandCode") !== null).toBe(false);
+    expect(commandCodeCredential({ [homeVar]: join(scratch, "empty"), COMMAND_CODE_API_KEY: "fixture-key" }, "commandCode") !== null).toBe(true);
+    expect(commandCodeCredential({ [homeVar]: join(scratch, "empty"), COMMAND_CODE_API_KEY: "  " }, "commandCode") !== null).toBe(false);
   });
 
   it("lists the advertised models after Command Code's own default, each with its effort levels, without a prompt", async () => {

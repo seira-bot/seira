@@ -3,11 +3,11 @@
 //
 // Security: a team's Cloud can be shared by two accounts on this device, at one address, so nothing the window kept for it
 // under one account may be there for the other: every kind of storage goes for a team's Cloud. A Cloud of one account's own
-// has no other account's person in it, so only its session goes and its page keeps what it remembers.
+// has no other account's person in it, so its session and the saved copy of its chats go, and its page keeps the rest.
 import environments from "./environments.cjs";
 
 const SHARED_STORAGE = Object.freeze(["cookies", "localstorage", "indexdb", "cachestorage", "serviceworkers"]);
-const OWN_STORAGE = Object.freeze(["cookies"]);
+const OWN_STORAGE = Object.freeze(["cookies", "indexdb"]);
 
 /** `mine`: My Cloud's verified address, for a My Cloud that was saved by hand before it was known to be one. */
 export const accountPlace = (entry, mine = null) => entry?.kind !== "local" && Boolean(entry?.home === true || entry?.team || entry?.cloud || (mine && entry?.origin === mine));

@@ -7,43 +7,32 @@
 // effort as `effort`; session/set_config_option confirms both. Its modes are default (asks), auto-accept, plan,
 // dont-ask and bypass. A session's model lives in `~/.commandcode/projects/<cwd slug>/<session id>.meta.json`;
 // picking one there never changes the default the next session opens on.
-import { readFileSync } from "node:fs";
 import { readdir, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { ModelCatalog, ProviderErrorCode } from "../../contracts.ts";
+import { botBox } from "../../bot-box/box.ts";
+import type { ModelCatalog, ProviderDriver, ProviderErrorCode, TextGenerationOptions } from "../../contracts.ts";
 import { userHome } from "../../env-path.ts";
+import {
+  addedAccountEnvironment, API_KEY_ENV, API_TARGET_ENV, bindCommandCodeAccount, commandCodeAccountsOf, commandCodeCredential, commandCodeHome,
+  commandCodeKeySignIn, commandCodeMayRead, noteOutsideLogin, isAddedCommandCodeAccount, outsideLoginPaths,
+} from "./command-code-accounts.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import { discoverAcpModels, type AcpDiscoveryOptions } from "./custom-model-catalog.ts";
+import { AcpLaunchRefused, launchBox, type AcpLaunch, type AcpLaunchTurn } from "./launch.ts";
 
 /** Leaves the session on the model the person picked in Command Code itself. */
 const AGENT_DEFAULT = { id: "agent-default", label: "Command Code default" };
 const MODELS: ModelCatalog = { default: AGENT_DEFAULT.id, options: [AGENT_DEFAULT] };
 const SPAWN_ARGS = ["acp"];
 const SIGN_IN = "cmd login";
-const API_KEY_ENV = "COMMAND_CODE_API_KEY";
 const LOGIN_NOTE = `Command Code is not signed in. Run ${SIGN_IN} in a terminal, or set ${API_KEY_ENV}, then check again.`;
+const ADDED_LOGIN_NOTE = "This Command Code account is signed out. Sign in to it with an API key from Command Code Studio.";
+const CHANGED = "chat.notice.commandCodeAccountChanged";
+type Env = Record<string, string | undefined>;
 // Set every turn: a person's own default mode must never skip the app's approvals.
 const MODE_ASK = "default";
 const MODE_FULL = "bypass";
-/** `COMMANDCODE_API_ENV` picks the account file the CLI reads (1.88.4: getCommandAuthFileName). */
-const AUTH_FILES: Record<string, string> = { prod: "auth.json", staging: "auth.staging.json", local: "auth.local.json" };
-
-/** The account file `cmd login` writes: `<home>/.commandcode/auth.json`, holding `{apiKey, userName}`. */
-export function commandCodeAuthFile(env: Record<string, string | undefined>): string {
-  return join(userHome(env), ".commandcode", AUTH_FILES[env.COMMANDCODE_API_ENV ?? ""] ?? AUTH_FILES.prod);
-}
-
-/** The CLI takes `COMMAND_CODE_API_KEY` before the stored login, as either one signs it in. */
-export function commandCodeSignedIn(env: Record<string, string | undefined>): boolean {
-  if (env[API_KEY_ENV]?.trim()) return true;
-  try {
-    const stored = JSON.parse(readFileSync(commandCodeAuthFile(env), "utf8")) as { apiKey?: unknown } | null;
-    return typeof stored?.apiKey === "string" && stored.apiKey.trim() !== "";
-  } catch {
-    return false;
-  }
-}
 
 /** Discovery switches its session through every model, which Command Code records under the discovery's own
  * temporary folder's project; only that session's files, and then its emptied project folder, are removed. */
@@ -62,8 +51,49 @@ export async function forgetCommandCodeDiscoverySession({ sessionId, env }: { se
 
 const DISCOVERY: AcpDiscoveryOptions = { passthrough: AGENT_DEFAULT, exitGraceMs: 1_000, forgetSession: forgetCommandCodeDiscoverySession };
 
-export function resolveCommandCodeModels(env: Record<string, string | undefined>, config: Pick<AcpConfig, "cli">): Promise<ModelCatalog> {
-  return discoverAcpModels(env, config.cli, SPAWN_ARGS, DISCOVERY);
+/** The process of one instance with `key` in its environment, where the CLI takes it before any login file. */
+function launchWith(env: Env, config: Pick<AcpConfig, "cli">, instanceId: string, key: string): AcpLaunch & { env: Env } {
+  const own: Env = { ...env };
+  for (const name of Object.keys(own)) if (name.toUpperCase() === API_KEY_ENV) delete own[name];
+  own[API_KEY_ENV] = key;
+  const launch = { command: config.cli, env: own, allowEnv: [API_KEY_ENV, ...API_TARGET_ENV] };
+  if (!isAddedCommandCodeAccount(instanceId)) return launch;
+  // Security: an unboxed bot's tools run as the server's own user and could read the key of every account.
+  if (!botBox.enabled()) throw new AcpLaunchRefused("chat.notice.commandCodeNeedsBox");
+  return { ...launch, instanceHome: commandCodeHome(instanceId), hide: outsideLoginPaths(), boxOnly: true };
+}
+
+export async function resolveCommandCodeModels(env: Env, config: Pick<AcpConfig, "cli">, instanceId = "", vouched: readonly string[] = []): Promise<ModelCatalog> {
+  const credential = commandCodeCredential(env, instanceId);
+  if (!credential && isAddedCommandCodeAccount(instanceId)) throw new Error(ADDED_LOGIN_NOTE);
+  if (!credential) return discoverAcpModels(env, config.cli, SPAWN_ARGS, DISCOVERY);
+  const launch = launchWith(env, config, instanceId, credential.key);
+  return discoverAcpModels(launch.env, launch.command, SPAWN_ARGS, { ...DISCOVERY, box: launchBox(launch, vouched) });
+}
+
+/** Security: a conversation goes on only with the credential its first turn ran on, so its history never reaches another
+ * account. The part of it after a Start fresh is a conversation of its own. Checked before the turn is set up and again right before a process gets it. */
+async function resolveCommandCodeLaunch(env: Env, config: AcpConfig, instanceId: string, turn: AcpLaunchTurn): Promise<AcpLaunch> {
+  const credential = commandCodeCredential(env, instanceId);
+  if (!credential) throw new Error(isAddedCommandCodeAccount(instanceId) ? ADDED_LOGIN_NOTE : LOGIN_NOTE);
+  const { background, threadId, freshStart: part = "" } = turn;
+  const elsewhere = (id: string) => Object.values(commandCodeAccountsOf(instanceId, id)).some((digest) => digest !== credential.digest);
+  const strays = () => {
+    if (background) return background.conversations?.some(elsewhere) ?? false;
+    const bound = commandCodeAccountsOf(instanceId, threadId)[part];
+    if (bound === undefined ? turn.resumeCursor !== undefined && turn.resumeCursor !== null : bound !== credential.digest) return true;
+    return turn.carriesEarlier === true && elsewhere(threadId);
+  };
+  const check = () => {
+    // The turn's own environment is this call's snapshot; only what lives in a file can have changed since.
+    if (commandCodeCredential(env, instanceId)?.digest !== credential.digest || strays()) throw new AcpLaunchRefused(CHANGED);
+  };
+  const launch = launchWith(env, config, instanceId, credential.key);
+  check();
+  return { ...launch, confirm: () => {
+    check();
+    if (!background) bindCommandCodeAccount(instanceId, threadId, part, credential.digest);
+  } };
 }
 
 /** ACP's -32000 is `auth_required`; only the login refusal's own words make it one. */
@@ -86,6 +116,7 @@ const SUPPORT: AcpSupport = {
   nativeSource: "command-code.acp",
   images: true,
   loginNote: LOGIN_NOTE,
+  loginNoteOf: (instanceId) => isAddedCommandCodeAccount(instanceId) ? ADDED_LOGIN_NOTE : LOGIN_NOTE,
   install: {
     command: { darwin: "npm install -g command-code", linux: "npm install -g command-code", win32: "npm install -g command-code" },
     needsNode: true,
@@ -94,7 +125,11 @@ const SUPPORT: AcpSupport = {
   },
   spawnArgs: () => SPAWN_ARGS,
   credentialEnv: [API_KEY_ENV],
-  resolveModels: (env, config) => resolveCommandCodeModels(env, config),
+  resolveModels: (env, config, instanceId, _fresh, vouched) => resolveCommandCodeModels(env, config, instanceId, vouched),
+  resolveCommand: resolveCommandCodeLaunch,
+  transformEnv: (env, _config, instanceId) => { if (isAddedCommandCodeAccount(instanceId)) addedAccountEnvironment(env, instanceId); },
+  // Without a key of Seira's choosing the CLI would read whatever login its files hold by then.
+  requireAuthenticationBeforeSpawn: true,
   // Every fleet has this instance: the catalog comes from the startup cache and refreshes when the engine is picked.
   resolveModelsOnCreate: false,
   // command-code 1.89 acknowledges session/load in a live process but keeps the MCP connections it opened first,
@@ -105,7 +140,7 @@ const SUPPORT: AcpSupport = {
   // The OS keeps no login the CLI could be walked through over ACP; `cmd login` opens a browser.
   pickAuthMethod: () => null,
   authFailure: "continue",
-  isAuthenticated: (env) => commandCodeSignedIn(env),
+  isAuthenticated: (env, _config, instanceId) => commandCodeCredential(env, instanceId) !== null,
   classifyError: classifyCommandCodeError,
   describeAccountError: describeCommandCodeAccountError,
   accountErrorText: (code) => code === "invalid_credentials" ? undefined : { key: "chat.notice.commandCodeAccountRefused" },
@@ -117,7 +152,34 @@ const SUPPORT: AcpSupport = {
       throw new Error(`Command Code rejected permission mode "${modeId}": ${(error as Error).message}`);
     }
   },
+  mayRead: commandCodeMayRead,
   buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),
 };
 
-export const CommandCodeAgentDriver = createAcpDriver(SUPPORT);
+const driver = createAcpDriver(SUPPORT);
+
+export const CommandCodeAgentDriver: ProviderDriver<AcpConfig> = {
+  ...driver,
+  async create(input) {
+    const instance = await driver.create(input);
+    if (!isAddedCommandCodeAccount(input.instanceId)) {
+      noteOutsideLogin({ ...process.env, ...input.environment });
+      return instance;
+    }
+    let background = new AbortController();
+    const signIn = commandCodeKeySignIn(input.instanceId, () => {
+      background.abort(new Error("The Command Code account changed."));
+      background = new AbortController();
+      return instance.adapter.stopAll();
+    });
+    return Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(instance), ...Object.getOwnPropertyDescriptors({
+      ...signIn,
+      async completeAuthentication(flowId: string, key: string) {
+        await signIn.completeAuthentication(flowId, key);
+        void instance.refreshModels?.().catch(() => {});
+      },
+      generateMemoryText: (prompt: string, options: TextGenerationOptions = {}) => instance.generateMemoryText!(prompt,
+        { ...options, signal: AbortSignal.any([background.signal, ...(options.signal ? [options.signal] : [])]) }),
+    }) }) as typeof instance;
+  },
+};

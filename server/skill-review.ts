@@ -319,7 +319,7 @@ export function parseSkillReview(text: string, skills: readonly ReviewSkill[], s
 }
 
 export interface ReviewEngine {
-  generateText: (prompt: string, options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<string>;
+  generateText: (prompt: string, options?: { signal?: AbortSignal; timeoutMs?: number; conversations?: readonly string[] }) => Promise<string>;
 }
 
 export interface SkillReviewDeps {
@@ -561,7 +561,7 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(REVIEW_TIMEOUT_MS)]);
       answer = await Promise.race([
-        engine.generateText(prompt, { signal, timeoutMs: REVIEW_TIMEOUT_MS }),
+        engine.generateText(prompt, { signal, timeoutMs: REVIEW_TIMEOUT_MS, conversations: [threadId] }),
         new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error(controller.signal.aborted ? "cancelled" : "timed out")), { once: true })),
       ]);
     } catch (error) {

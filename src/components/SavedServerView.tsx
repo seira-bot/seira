@@ -1,0 +1,117 @@
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { ArrowUp, RefreshCw } from "lucide-react";
+import type { SavedBotRow, SavedCopy, SavedMessage, SavedRoomRow, SavedRowStatus } from "@/lib/saved-copy";
+import type { AppState } from "@/state/store";
+import { cn } from "@/lib/cn";
+import { formatDateTime, formatTime } from "@/lib/clock-time";
+import { t } from "@/lib/i18n";
+import { loadSidebarWidth } from "@/lib/sidebar-preferences";
+import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
+import { BotAvatar } from "./Avatar";
+import { SIMPLE_USER_BUBBLE } from "./chat-bubble";
+import { ChatMarkdown } from "./ChatMarkdown";
+import { ChatNotice } from "./ChatErrorBanner";
+import { SIMPLE_COMPOSER } from "./composer-simple";
+import { WindowDragStrip } from "./DesktopCapabilities";
+import { RoomMark } from "./StackedSeiras";
+
+const STATUS: Record<Exclude<SavedRowStatus, "idle">, { label: "glance.working" | "glance.needsYou" | "savedCopy.failed"; dot: string }> = {
+  working: { label: "glance.working", dot: "bg-success" },
+  waiting: { label: "glance.needsYou", dot: "bg-warning" },
+  failed: { label: "savedCopy.failed", dot: "bg-danger" },
+};
+
+function Row({ row, open }: { row: SavedBotRow | SavedRoomRow; open: boolean }) {
+  const status = row.status === "idle" ? null : STATUS[row.status];
+  return (
+    <li data-saved-row={row.id} aria-current={open ? "true" : undefined} title={t("savedCopy.whenConnected")}
+      className={cn("flex h-11 items-center gap-2.5 rounded-lg px-2", open && "bg-raised")}>
+      {row.kind === "bot" ? <BotAvatar bot={{ name: row.name, color: row.color, mascotBody: row.body }} size={28} /> : <span className="flex size-7 shrink-0 items-center justify-center"><RoomMark density="comfortable" /></span>}
+      <span className="min-w-0 flex-1">
+        <span dir="auto" className="block truncate text-[13px] font-medium leading-[18px] text-ink">{row.name}</span>
+        {status && <span className="flex items-center gap-1.5 text-[12px] leading-4 text-ink-tertiary"><span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", status.dot)} />{t(status.label)}</span>}
+      </span>
+      {row.unread > 0 && <span role="img" aria-label={t("task.unread")} className="size-2 shrink-0 rounded-full bg-ink-tertiary" />}
+    </li>
+  );
+}
+
+function SavedList({ copy, account }: { copy: SavedCopy; account: ReactNode }) {
+  return (
+    <aside data-saved-sidebar aria-label={t("sidebar.section.bots")} style={{ width: loadSidebarWidth() ?? 320 }}
+      className="flex h-full max-w-[40%] shrink-0 flex-col border-e-[0.5px] border-edge bg-panel pt-[52px] max-md:hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {copy.sections.map((section, index) => (
+          <section key={section.name ?? `main-${index}`} className="mb-3">
+            <h2 dir="auto" className="truncate px-2 pb-1 text-[12px] font-medium leading-4 text-ink-tertiary">{section.name ?? t(section.bots.length ? "sidebar.section.bots" : "sidebar.section.channels")}</h2>
+            <ul>{[...section.bots, ...section.rooms].map((row) => <Row key={row.id} row={row} open={row.id === copy.chat?.ownerId} />)}</ul>
+          </section>
+        ))}
+      </div>
+      {account && <div className="mx-3 shrink-0 border-t-[0.5px] border-edge pb-2 pt-1.5">{account}</div>}
+    </aside>
+  );
+}
+
+function Line({ message, chatName }: { message: SavedMessage; chatName: string }) {
+  if (message.mine) return (
+    <li data-saved-message={message.id} className="flex flex-col items-end gap-1">
+      {message.name && <span className="text-[13px] font-semibold text-ink-secondary">{message.name}</span>}
+      <div dir="auto" className={cn("max-w-[85%] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]", SIMPLE_USER_BUBBLE)}>{message.text}</div>
+    </li>
+  );
+  return (
+    <li data-saved-message={message.id} className="max-w-[44rem]">
+      <div className="mb-0.5 flex items-baseline gap-2">
+        <span dir="auto" className="truncate text-[13px] font-semibold text-ink-secondary">{message.name || chatName}</span>
+        <time className="shrink-0 text-[12px] tabular-nums text-ink-tertiary">{formatTime(message.at)}</time>
+      </div>
+      <div className="text-[15px] leading-[22px] text-ink"><ChatMarkdown text={message.text} /></div>
+    </li>
+  );
+}
+
+/** The server's saved copy, to read while the live data loads. It takes only the copy and never the store, so nothing
+ * saved can reach a live list, and nothing saved here can act on the server. `account` is the app's own You and Settings. */
+export function SavedServerView({ copy, notice, account }: { copy: SavedCopy; notice: AppState["notice"]; account?: ReactNode }) {
+  const narrow = useMediaQuery(PHONE_LAYOUT);
+  const log = useRef<HTMLDivElement>(null);
+  const chat = copy.chat;
+  useLayoutEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [chat]);
+  const waits = (event: MouseEvent) => {
+    if (!(event.target instanceof Element) || !event.target.closest("a, button")) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const later = t("savedCopy.whenConnected");
+  const row = copy.sections.flatMap((section) => [...section.bots, ...section.rooms]).find((entry) => entry.id === chat?.ownerId);
+  return (
+    <>
+      <SavedList copy={copy} account={narrow ? null : account} />
+      <main data-saved-copy className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
+        <WindowDragStrip />
+        <header className="flex h-[52px] shrink-0 items-center gap-2 px-4">
+          {row?.kind === "bot" && <BotAvatar bot={{ name: row.name, color: row.color, mascotBody: row.body }} size={24} />}
+          <h1 dir="auto" className="min-w-0 truncate text-[13px] font-medium text-ink">{chat?.name}</h1>
+          <span role="status" data-saved-syncing className="ui-chip shrink-0 border border-hairline text-ink-secondary">
+            <RefreshCw size={14} aria-hidden="true" className="shrink-0" />{t("savedCopy.syncing")}
+          </span>
+          <span data-saved-at className="min-w-0 truncate text-[12px] text-ink-tertiary">{t("savedCopy.savedAt", { time: formatDateTime(copy.savedAt) })}</span>
+        </header>
+        <ChatNotice notice={notice} />
+        <div ref={log} tabIndex={0} aria-label={t("savedCopy.messages")} role="region" onClickCapture={waits} className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+          <ol className="mx-auto flex w-full max-w-[48rem] flex-col gap-5">{chat?.messages.map((message) => <Line key={message.id} message={message} chatName={chat.name} />)}</ol>
+        </div>
+        <div className="mx-auto w-full max-w-[50rem] shrink-0 px-4 pb-4">
+          <div title={later} className={cn("rounded-[22px]", SIMPLE_COMPOSER)}>
+            <textarea disabled rows={1} dir="auto" aria-label={later} placeholder={later} className="block w-full resize-none bg-transparent text-[15px] leading-[22px] text-ink placeholder:text-ink-tertiary disabled:cursor-not-allowed" />
+            <div className="flex justify-end">
+              <button type="button" disabled aria-label={later} className="flex size-8 items-center justify-center rounded-full bg-ink/[0.08] text-ink-secondary disabled:cursor-not-allowed disabled:opacity-50"><ArrowUp size={18} aria-hidden="true" /></button>
+            </div>
+          </div>
+        </div>
+        {narrow && account && <div className="shrink-0 border-t-[0.5px] border-edge px-3 pb-2 pt-1.5">{account}</div>}
+      </main>
+    </>
+  );
+}

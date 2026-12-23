@@ -22,7 +22,7 @@ import {
 import type { PartPair, RoutinePart } from "./package-parts.ts";
 import {
   ROUTINE_DEFERRAL_NOTICE_MS, ROUTINE_SUPERSEDED,
-  routineFailure, routineHostWarning, supersededBy,
+  routineFailure, routineHostWarning, supersededBy, type ReportReader,
 } from "./routine-execution.ts";
 import {
   dispatchRefusal, engineFacts, nextScheduledRun, recoverRun, requeueOnce, weekRuns, type RoutineAlert, type RoutineFailureFacts, type RoutineOwnerMark, type RoutineOwnerNotice,
@@ -262,7 +262,7 @@ export interface RoutineManagerOptions extends WorkflowRoutineOptions {
   eventResultsThread?: (event: { webhookId: string; webhookName: string; botId: string }) => string | undefined;
   frozenResultsThread?: (botId: string, threadId: string) => boolean;
   discardResultsThread?: (botId: string, threadId: string) => void;
-  startTurn: (
+  /** What a run in `threadId` may carry of earlier runs' reports. */ reportReader?: (botId: string, threadId: string) => ReportReader; startTurn: (
     botId: string,
     threadId: string,
     prompt: string,

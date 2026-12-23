@@ -116,8 +116,8 @@ export interface WorkflowRun {
   start?: WorkflowRunStart;
   /** The text of the event that fired the run. The first step receives it as its input. */
   event?: string;
-  /** What the start step receives on "Run again from here". */
-  input?: { fromStepId: string; output: string };
+  /** What the start step receives on "Run again from here", and the chat it was said in. */
+  input?: { fromStepId: string; output: string; threadId?: string };
   /** One chat per bot per run: bot id to thread id. */
   threads: Record<string, string>;
   stepRuns: WorkflowStepRun[];

@@ -20,6 +20,8 @@ import { HomeScreen, SignedOutAtHome } from "./components/HomeScreen";
 import { PageBoundary } from "./components/PageBoundary";
 import { installCrashReports } from "./lib/crash-reports";
 import { endedBeforeReload, forgetEndedSession } from "./lib/session-ended";
+import { savedOwnerOf } from "./lib/saved-copy";
+import { endSavedCopies, openSavedCopies, showSavedCopy } from "./lib/saved-copy-page";
 import "./styles.css";
 
 installCrashReports();
@@ -55,9 +57,10 @@ async function chooseRoot(): Promise<React.ReactNode> {
     }
     return <PairPage initialCode={takePairingCodeFromLocation()} initialEmail={takeInvitedEmailFromLocation()} />;
   }
+  await openSavedCopies();
   const session = await readSessionState();
   if (session.kind === "unauthenticated") {
-    await pageLanguage;
+    await Promise.all([pageLanguage, endSavedCopies()]);
     if (session.error === TEAM_LEFT_REFUSAL) return <TeamLeftPage team={await teamName()} />;
     const pair = <PairPage initialCode={null} reason={endedBeforeReload() ? t("pair.sessionEnded") : session.error} />;
     return home ? <SignedOutAtHome bridge={home} fallback={pair} /> : pair;
@@ -72,7 +75,7 @@ async function chooseRoot(): Promise<React.ReactNode> {
     const { DesktopViewer } = await import("./components/DesktopViewer");
     return <DesktopViewer />;
   }
-  const { default: App } = await (appPage ?? loadApp());
+  const [{ default: App }] = await Promise.all([appPage ?? loadApp(), showSavedCopy(savedOwnerOf(session))]);
   void loadTheme();
   return <App />;
 }

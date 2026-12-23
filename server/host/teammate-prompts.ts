@@ -24,6 +24,8 @@ export interface TeammatePromptDeps {
   guestDriven(threadId: string): boolean;
   confined(threadId: string): boolean;
   readableFrom(threadId: string): (other: string) => boolean;
+  /** Whether the AI account a turn of `bot` in `threadId` runs on may have a conversation's text. */
+  engineReads?(bot: BotRecord, threadId: string): (other: string) => boolean;
   waitingForPerson(chief: BotRecord, teammates: readonly BotRecord[], readable: (threadId: string, botId: string) => boolean): WaitingQuestion[];
   now?(): number;
 }
@@ -83,8 +85,8 @@ export function createTeammatePrompts(deps: TeammatePromptDeps) {
     if (!actsForPerson(bot, threadId)) return "";
     const teammates = store.bots.filter((teammate) => teammate.id !== bot.id && !teammate.hidden && canManage(bot, teammate));
     const now = deps.now?.() ?? waitNow();
-    const readable = deps.readableFrom(threadId), asked = deps.asksActingPerson(threadId);
-    const waiting = deps.waitingForPerson(bot, teammates, (other, botId) => readable(other) && asked(other, botId))
+    const readable = deps.readableFrom(threadId), asked = deps.asksActingPerson(threadId), reads = deps.engineReads?.(bot, threadId) ?? (() => true);
+    const waiting = deps.waitingForPerson(bot, teammates, (other, botId) => readable(other) && reads(other) && asked(other, botId))
       .map(({ since, ...one }) => ({ ...one, thread: escapeNotes(one.thread).slice(0, 120), question: escapeNotes(one.question).slice(0, 400),
         ...(waitedLong(since, now) ? { waited: waitedWords(since, now) } : {}) }));
     if (!waiting.length) return "";

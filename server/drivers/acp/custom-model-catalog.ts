@@ -2,7 +2,7 @@ import { StringDecoder } from "node:string_decoder";
 
 import type { ModelCatalog } from "../../contracts.ts";
 import type { AcpConfig } from "./core.ts";
-import { killCliTree, spawnCli } from "../../procs.ts";
+import { killCliTree, spawnCli, type CliSpawnOptions } from "../../procs.ts";
 import { makeOwnedTempFolder, removeOwnedTempFolder, sweepOrphanedTempFoldersOnce } from "../../temp-folders.ts";
 import { acpModelOption, acpVariantOption } from "./config-options.ts";
 import { deleteAcpSessions, deletesAcpSessions } from "./session-delete.ts";
@@ -37,6 +37,8 @@ export interface AcpDiscoveryOptions {
   /** Close stdin and give the agent this many milliseconds to exit on its own, so it can release what it holds,
    * before it is killed. Without it the agent is killed at once. */
   exitGraceMs?: number;
+  /** The bot box the discovery process starts in. */
+  box?: CliSpawnOptions["box"];
   /** Remove what the agent kept of the discovery session, once its process has stopped, when session/delete did not. */
   forgetSession?(session: { sessionId: string; cwd: string; env: Record<string, string | undefined> }): Promise<void>;
 }
@@ -179,7 +181,7 @@ export async function discoverAcpModels(
     });
   };
   try {
-    child = spawnCli(cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] }, "bot");
+    child = spawnCli(cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], ...(discovery.box ? { box: discovery.box } : {}) }, "bot");
     child.on("error", () => fail("Could not start the ACP agent for model discovery."));
     child.on("close", () => fail("ACP agent closed during model discovery."));
     child.stdout.on("data", (chunk: Buffer) => {

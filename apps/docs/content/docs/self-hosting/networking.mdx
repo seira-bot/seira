@@ -26,6 +26,16 @@ Each prints one pairing link; paste it into the desktop app under **＋ → Conn
 
 A loopback request counts as the owner only when it really comes from this machine; a LAN client that writes `Host: 127.0.0.1` is still a stranger. For webhook delivery, proxy only the dedicated webhook receiver. Never forward the main harness port to the public internet.
 
+## The saved copy in the desktop app
+
+When you open a server or a workspace again, the desktop app shows its saved copy at once, with a **Syncing…** chip, until the live data replaces it. You can read it, but not send or change anything.
+
+- The copy holds the bot list and up to 50 messages of your last chat there, as text. It never holds attachments, pictures, files or settings. Text that is clearly an API key or a password is masked.
+- The app keeps the copies of at most five servers on this device, each for one server and one sign-in.
+- **Sign out** and **Remove from list** delete the copy. When a server ends your session while the app is closed, the copy goes the next time you open that server.
+- If you lost access to a bot or a room since your last visit, its name and your saved messages from it still show until the live list arrives.
+- A browser keeps no copy.
+
 ## Serve Estates from your own server
 
 Add `--estates` to `--domain` or `--tailscale`, and the pages your bots publish open at your server's own address, under `/e/<id>/`. It is off by default.

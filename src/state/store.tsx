@@ -21,6 +21,7 @@ import type { EngineInstall } from "./engine-install";
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { leavesOpenThread, patchedGroups, roomThreadToRead, roomAnswers, roomSwitchStarted, snapshotPatch } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
+import { servedForOf, type ServedFor } from "@/lib/saved-copy";
 import { keepBotNavigation, keepGroupNavigation, navigatedSince, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
 export { awayFromMainThread, botOpensTo, markedThread, openBot, openBotRow, openBotThread, openRoomThread, openThread, visibleNotificationThread, type ThreadTarget } from "./thread-navigation";
@@ -556,7 +557,7 @@ export interface AppState {
   roomThreadRoot: { threadId: string; rootId: string; focusRequest?: number } | null;
   unreadDivider: UnreadDivider | null;
   connected: boolean;
-  hydrated?: true;
+  hydrated?: true; /** The server and session that the bots and rooms on screen came from. */ servedFor?: ServedFor;
   error: string | null;
   notice: { kind: "thread-gone" | "bot-gone" | "steer-images" | "note" | "no-ai"; botName: string | null; text?: string } | null;
   revealThread: { threadId: string; nonce: number } | null;
@@ -588,7 +589,7 @@ export type Action =
       preserveNavigation?: boolean;
       navigationSince?: AppState["transcriptGeneration"];
       taskIdsAtStart?: ReadonlySet<string>;
-      resumeId?: string;
+      resumeId?: string; servedFor?: ServedFor;
     }
   | { type: "botQueues"; queues: AppState["pendingQueued"] }
   | { type: "sections"; sections: string[] }
@@ -902,7 +903,7 @@ export function reducer(state: AppState, action: Action): AppState {
         sections: action.sections ?? [],
         computerControl: action.computerControl,
         selectedId,
-        hydrated: true as const,
+        hydrated: true as const, servedFor: action.servedFor,
         backgroundThreadEvents: {},
         loadingOlder: {},
         transcriptGeneration: {},
@@ -2979,11 +2980,11 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         })
         .catch(() => {});
       const chat = () =>
-        api("/api/bots?messages=1").then((answer) => snapshotArrays(answer, "bots")).then(({ bots, groups, sections, computerControl, botQueuedMessages }) => {
+        api("/api/bots?messages=1").then((answer) => snapshotArrays(answer, "bots")).then(({ bots, groups, sections, computerControl, botQueuedMessages, servedFor }) => {
           if (!alive) return;
           rawDispatch({
             type: "hydrate", bots, groups: groups ?? [], sections: sections ?? [],
-            computerControl: computerControl ?? {}, botQueuedMessages,
+            computerControl: computerControl ?? {}, botQueuedMessages, servedFor: servedForOf(servedFor),
             preserveNavigation: selectionRevision.current !== navigationAtStart,
             navigationSince, taskIdsAtStart, resumeId: readLastConversation() ?? undefined,
           });

@@ -107,6 +107,8 @@ export const CHAT_NOTICE = {
 
   "chat.notice.copilotAccountRefused": "GitHub Copilot refused this request for the signed-in account. Check its Copilot plan and premium request allowance, then try again.",
   "chat.notice.commandCodeAccountRefused": "Command Code refused this request for the signed-in account. Check its plan and credits on commandcode.ai, then try again.",
+  "chat.notice.commandCodeAccountChanged": "This conversation belongs to another Command Code account or key, so nothing was sent. Choose Start fresh to go on with this account, or start a new conversation.",
+  "chat.notice.commandCodeNeedsBox": "This Command Code account runs only while Seira keeps every bot in its protected box, which is off here. Choose another AI for this bot.",
   "chat.notice.kiroAccountRefused": "Kiro refused this request for the signed-in account. Check its Kiro plan and credits, then try again.",
   "chat.notice.devinAccountRefused": "Devin refused this request for the signed-in account. Check its Devin plan and credits, then try again.",
   "chat.notice.acpQuietUsageLimit": "{name} reached a usage limit{said} and is waiting it out without replying, so this turn was stopped.",

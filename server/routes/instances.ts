@@ -1,3 +1,4 @@
+import { isAddedCommandCodeAccount, removeCommandCodeAccount } from "../drivers/acp/command-code-accounts.ts";
 import { agentEndpointAddress, discoverAgentEndpointModels, hasExplicitModel, isGatewayEndpoint } from "../agent-endpoint-models.ts";
 import { codexEndpointSchema, codexEndpointUpdateSchema, newCodexEndpoint, updateCodexEndpoint, withCodexEndpointInfo, isCodexEndpoint } from "../codex-endpoints.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
@@ -538,8 +539,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         const instances = persistableInstanceConfigs(result.config);
         if (!result.ok || !Object.hasOwn(instances, instanceId)) return json(res, 404, { error: `unknown instance "${instanceId}"` });
         const entry = instances[instanceId];
-        if ((body.configDir !== undefined && entry.driver !== "claudeAgent") || (body.displayName !== undefined && !["claudeAgent", "codex"].includes(entry.driver))) {
-          return json(res, 400, { error: "Account settings are available for Claude and ChatGPT accounts only." });
+        if ((body.configDir !== undefined && entry.driver !== "claudeAgent") || (body.displayName !== undefined && !["claudeAgent", "codex"].includes(entry.driver) && !isAddedCommandCodeAccount(instanceId))) {
+          return json(res, 400, { error: "Account settings are available for Claude, ChatGPT and added Command Code accounts only." });
         }
         if (body.hidden === true && deps.moveNewBotModelOff && providerUsesOf(instanceId, false).length === 0
           && (cfg.defaultModelSelection?.instanceId === instanceId || cfg.newBotDefaults?.profile.modelSelection?.instanceId === instanceId)) {
@@ -617,13 +618,14 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (!Object.hasOwn(instances, instanceId)) return json(res, 404, { error: "unknown instance" });
       const addedChatgpt = instances[instanceId].driver === "codex" && instanceId.startsWith("chatgpt-");
       const addedAntigravity = instances[instanceId].driver === "antigravityAgent" && instanceId.startsWith("antigravity-");
-      if (!addedChatgpt && !addedAntigravity && !isCodexEndpoint(instances[instanceId]) && !isAddedEndpoint(instanceId, instances[instanceId]) && (instances[instanceId].driver !== "claudeAgent" || instanceId === "claude")) {
+      const addedCommandCode = isAddedCommandCodeAccount(instanceId);
+      if (!addedChatgpt && !addedAntigravity && !addedCommandCode && !isCodexEndpoint(instances[instanceId]) && !isAddedEndpoint(instanceId, instances[instanceId]) && (instances[instanceId].driver !== "claudeAgent" || instanceId === "claude")) {
         return json(res, 400, { error: "Only added accounts and custom endpoints can be removed here." });
       }
       const uses = providerUsesOf(instanceId);
       if (uses.length > 0) return json(res, 409, { ...userError("serverError.instance.removeBlocked"), uses: usesVisibleTo(uses, visibleFor(auth)) });
-      // Seira keeps a ChatGPT account's sign-in in its own data folder: removing the account clears it.
-      const live = addedChatgpt ? registry.get(instanceId) : undefined;
+      // Seira keeps a ChatGPT or an added Command Code account's sign-in in its own data folder: removing the account clears it.
+      const live = addedChatgpt || addedCommandCode ? registry.get(instanceId) : undefined;
       if (live?.signOut) {
         try { await providerAuthSessions.signOut(live, auth.kind === "session" ? auth.session.id : "loopback"); }
         catch (error) {
@@ -635,6 +637,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       providerConfigBusy.set(true);
       providerInstancesChanging.add(instanceId);
       try {
+        // Before the entry goes: a key that could not be deleted leaves an account to remove again.
+        if (addedCommandCode) removeCommandCodeAccount(instanceId);
         delete instances[instanceId];
         await persistProviderInstance(instanceId, instances);
         // An added Antigravity account's Google sign-in lives in Seira's data folder too: removing the account deletes it.

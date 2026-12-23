@@ -50,6 +50,7 @@ export interface ThreadRouteDeps {
   groupUsageReader: Pick<GroupUsageReader, "refresh">;
   hostedWorkspace: boolean;
   sessionCookie: string;
+  environmentId: string;
   loopback: { trust: ResolveOptions["loopbackTrust"]; localBrowsers: boolean };
   lendingEnabled(): boolean;
   workspaceAccess(): WorkspaceAccess | null;
@@ -132,6 +133,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           }),
         ),
         together: { newBot: true },
+        servedFor: { environmentId: deps.environmentId, sessionId: auth.kind === "session" ? auth.session.id : null },
       } satisfies BotsResponse<MessagePage["messages"][number]>);
     }
 

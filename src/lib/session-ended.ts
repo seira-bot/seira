@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { endSavedCopies } from "./saved-copy-page";
 import { readSessionState } from "./session";
 
 export const SESSION_ENDED_REASON = "Your session ended. Pair this device again to keep using it.";
@@ -14,6 +15,7 @@ export function noteRefusedRequest(): void {
   checking = readSessionState().then((state) => {
     if (state.kind !== "unauthenticated") return;
     ended = true;
+    void endSavedCopies();
     try { sessionStorage.setItem(ENDED_KEY, "1"); } catch { }
     for (const listener of listeners) listener();
   }).finally(() => { checking = null; });

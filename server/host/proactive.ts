@@ -92,6 +92,7 @@ export interface ProactiveDeps {
   rhythm?: BriefDeps["rhythm"];
   /** The deck has a card: the brief card shows Review. */
   review?: BriefDeps["review"];
+  reader?: BriefDeps["reader"];
 }
 
 export function createProactive(deps: ProactiveDeps) {
@@ -160,6 +161,7 @@ export function createProactive(deps: ProactiveDeps) {
     ...(deps.morning ? { morning: deps.morning } : {}),
     ...(deps.rhythm ? { rhythm: deps.rhythm } : {}),
     ...(deps.review ? { review: deps.review } : {}),
+    ...(deps.reader ? { reader: deps.reader } : {}),
   });
   const inbox = deps.helpers ? createInboxTriage({ ...deps.helpers, config: () => cfg }) : undefined;
   const suggestion = createHelperSuggestion({

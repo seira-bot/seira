@@ -549,6 +549,22 @@ linuxBox("a bot's folder list", () => {
         for (const other of others) expect(visibleInBox(plan, join(data, other)), other).toBe("none");
       });
 
+      it("is HOME of a process that must be boxed, in a box with the rest of the server's HOME and without the login it hides", () => {
+        const { home, data, ask } = place("command-code", true);
+        const account = join(data, "providers", "command-code", "e".repeat(64)), own = join(account, "home"), login = join(home, ".commandcode");
+        for (const dir of [own, login]) mkdirSync(dir, { recursive: true });
+        const linked = join(home, "linked-login.json");
+        for (const file of [linked, join(account, "account.json"), join(login, "auth.json")]) writeFileSync(file, "{}");
+        for (const wide of [undefined, { limited: false, grants: [{ path: login, write: true }] }]) {
+          const plan = ask({ env: { HOME: own }, folders: wide, instanceHome: own, required: true, hide: [login, linked, join(home, "gone")] });
+          expect(visibleInBox(plan, join(own, "session.json"))).toBe("rw");
+          expect(visibleInBox(plan, join(home, "project", "a.txt"))).toBe("rw");
+          for (const path of [join(account, "account.json"), join(login, "auth.json")]) expect(visibleInBox(plan, path), path).toBe("none");
+          expect(plan.mounts).toContainEqual({ kind: "ro", source: "/dev/null", target: linked });
+        }
+        expect(visibleInBox(ask({ env: { HOME: own }, folders: undefined, instanceHome: account, required: true }), join(account, "account.json")), "never the folder with the key").toBe("none");
+      });
+
       const uuid = "0b6c1a52-7c1e-4a55-9d0e-5f7a3c2b1d00", company = `company.${"c".repeat(24)}.anthropic`;
       it.each([
         ["CLAUDE_CONFIG_DIR", `claude-${uuid}`],

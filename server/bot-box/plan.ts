@@ -88,6 +88,10 @@ export interface BoxRequest {
   /** The engine folder in the data folder that Seira chose for this process's provider instance. Security: a limited box has only this
    * one of the engines' homes there, so it must never be a value read from the environment alone. */
   instanceHome?: string;
+  /** This process never starts outside a box, and `instanceHome` is its HOME, so every box has that folder (not with `home`). */
+  required?: boolean;
+  /** Files and folders of the server's HOME this box must not show: the sign-in of another account. */
+  hide?: readonly string[];
   /** A host unix socket the box dials out to, so the server can reach a port the engine listens on inside the box's own
    * network, such as a sign-in's callback. Only an isolated box has one. */
   relay?: string;
@@ -248,13 +252,14 @@ function namedInHome(home: string, dataDir: string): (name: string) => string | 
 }
 
 /** One provider instance's engine folder below the data folder, by who makes it: codex.ts, antigravity-acp.ts,
- * claude-accounts.ts and claude-endpoints.ts, codex-endpoints.ts, managed-desktop.ts, hosted-models.ts. */
+ * claude-accounts.ts and claude-endpoints.ts, codex-endpoints.ts, managed-desktop.ts, hosted-models.ts, command-code-accounts.ts. */
 const INSTANCE_HOMES_IN_DATA = [
   /^providers\/(?:codex-own|chatgpt-plan)\/[0-9a-f]{64}\/codex$/,
   /^providers\/antigravity\/[0-9a-f]{64}(?:\/cli)?$/,
   /^providers\/(?:claude|codex-endpoint)-[\w-]+$/,
   /^providers\/company\/company\.[0-9a-f]{24}\.[a-z0-9-]+\/(?:claude|codex)$/,
   /^providers\/hosted\/(?:claude|codex)$/,
+  /^providers\/command-code\/[0-9a-f]{64}\/home$/,
 ];
 
 /** `path` when it is one instance's engine folder in the data folder and a real folder with no link on the way, else null. */
@@ -476,7 +481,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
     if (request.configured && (under(resolve(value), dataDir) || under(dataDir, resolve(value))) && !ownFolders.some((folder) => under(resolve(value), folder))) continue;
     rw(resolve(value));
   }
-  if (limited && request.instanceHome && !request.configured) {
+  if ((limited || (request.required && !ownHome)) && request.instanceHome && !request.configured) {
     const home = instanceHomeInData(dataDir, request.instanceHome);
     if (home && !writable.includes(home)) rw(home);
   }
@@ -564,6 +569,14 @@ export function planBox(setup: BoxSetup, request: BoxRequest): BoxPlan {
     if (teamFiles.write && !writable.includes(TEAM_FILES_IN_BOX)) writable.push(TEAM_FILES_IN_BOX);
     // The team's template library (server/team-templates.ts) is its admins', so it stays read-only for a bot that may edit.
     if (teamFiles.write) mounts.push({ kind: "ro", source: join(resolve(teamFiles.source), TEAM_FILES_LIBRARY), target: join(TEAM_FILES_IN_BOX, TEAM_FILES_LIBRARY), optional: true });
+  }
+
+  // Security: after every other line, so that none of them can show it.
+  for (const path of request.hide ?? []) {
+    const shown = { mounts, options: [], net, writable, botId };
+    const kind = visibleInBox(shown, path) === "none" ? undefined : statSync(path, { throwIfNoEntry: false });
+    if (!kind) continue;
+    mounts.push(kind.isDirectory() ? { kind: "tmpfs", target: path } : { kind: "ro", source: "/dev/null", target: path });
   }
 
   const options = ["--unshare-user", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try", "--die-with-parent", "--hostname", BOX_HOSTNAME];

@@ -30,8 +30,33 @@ export function SidebarPlaceStatus({ place, className }: { place: WorkspacePlace
   return null;
 }
 
+function SettingsButton() {
+  const { dispatch } = useStore();
+  return (
+    <button type="button" onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "overview" })} aria-label={t("sidebar.menu.settings")} title={t("sidebar.menu.settings")}
+      className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary transition-colors duration-150 hover:bg-ink/[0.06] hover:text-ink motion-reduce:transition-none touch:size-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus">
+      <Settings size={16} strokeWidth={1.75} aria-hidden="true" />
+    </button>
+  );
+}
+
+/** You and Settings alone, for a window that has no live bot list yet. */
+export function SidebarAccountRow() {
+  const place = useSimplePlace();
+  const account = useSimpleAccount(place, null);
+  return (
+    <div data-sidebar-footer="account">
+      <SidebarPlaceStatus place={place} className="mb-2 px-1" />
+      <div className="flex items-center gap-1">
+        <div className="min-w-0 flex-1"><SidebarProfileMenu simple={account} named /></div>
+        <SettingsButton />
+      </div>
+    </div>
+  );
+}
+
 function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archived?: ArchivedBots }) {
-  const { state, dispatch } = useStore();
+  const { state } = useStore();
   const place = useSimplePlace();
   const account = useSimpleAccount(place, owner, archived);
   const move = useAccountMoveLine(state.config?.cloudHome === true);
@@ -53,10 +78,7 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
           <SidebarProfileMenu simple={account} named />
         </div>
         <SidebarUsageRing simple />
-        <button type="button" onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "overview" })} aria-label={t("sidebar.menu.settings")} title={t("sidebar.menu.settings")}
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary transition-colors duration-150 hover:bg-ink/[0.06] hover:text-ink motion-reduce:transition-none touch:size-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus">
-          <Settings size={16} strokeWidth={1.75} aria-hidden="true" />
-        </button>
+        <SettingsButton />
         <PowerButton className="size-8" />
       </div>
     </div>

@@ -36,8 +36,14 @@ export const routinePrompt = (text: string): boolean => /^\[(?:Scheduled routine
 const CONTINUITY_CHARS = 2_000;
 const finishedOrder = (run: RoutineRun) => run.finishedAt ?? run.createdAt;
 
+/** Security: a new run's AI account and the text of earlier runs. `mayRead` leaves out a report the account may not have.
+ * `carried` ties the new run's chat to the account of the report in it, for a backup AI that takes the run over. */
+export interface ReportReader { mayRead(earlier: ReportSource): boolean; carried(earlier: ReportSource): void }
+export type ReportSource = Pick<RoutineRun, "id" | "threadId">;
+
 /** Redacted: a report can quote anything the run saw, and continuity carries it forward. */
-export function continuityCarry(run: RoutineRun, routines: readonly Pick<Routine, "id" | "continuity">[], runs: readonly RoutineRun[]): RoutineContinuityCarry | null {
+export function continuityCarry(run: RoutineRun, routines: readonly Pick<Routine, "id" | "continuity">[], runs: readonly RoutineRun[],
+  reader?: ReportReader): RoutineContinuityCarry | null {
   const routine = routines.find((candidate) => candidate.id === run.routineId);
   if (!routine?.continuity) return null;
   let latest: RoutineRun | null = null;
@@ -49,11 +55,13 @@ export function continuityCarry(run: RoutineRun, routines: readonly Pick<Routine
     if (candidate.status !== "completed") continue;
     if (!candidate.output?.trim()) continue;
     if (!Number.isFinite(finishedOrder(candidate))) continue;
-    if (!latest || finishedOrder(candidate) > finishedOrder(latest)) latest = candidate;
+    if (latest && finishedOrder(candidate) <= finishedOrder(latest)) continue;
+    if (reader?.mayRead(candidate) !== false) latest = candidate;
   }
   if (!latest) return null;
   const redacted = redactSecretsInText(latest.output ?? "").trim();
   if (!redacted) return null;
+  reader?.carried(latest);
   const truncated = redacted.length > CONTINUITY_CHARS;
   return {
     finishedAt: latest.finishedAt ?? latest.createdAt,

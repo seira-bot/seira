@@ -1,5 +1,6 @@
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import { admit } from "../admission.ts";
+import { mixCommandCodeAccounts } from "../drivers/acp/command-code-accounts.ts";
 import { engineMemory, memoryStopped } from "../engine-memory.ts";
 import { clearAutoRetryPending, markAutoRetryPending } from "./auto-retry-pending.ts";
 import { outOfProcesses } from "../process-shortage.ts";
@@ -7,6 +8,7 @@ import {
   AUTO_RETRY_LEAD, ChiefIncidentBudget, chiefForBot, INCIDENTS_THREAD_TITLE, OLD_INCIDENTS_THREAD_TITLE, IncidentLedger, incidentChip, incidentContext, incidentText, RETRY_BLOCKED, RETRY_LEAD,
   type Incident, type IncidentKind, type IncidentRetry,
 } from "../incidents.ts";
+import { freshStartOf } from "../fresh-start.ts";
 import { buildNotification, type Notification } from "../notify.ts";
 import { quoteInNote } from "../peer-provenance.ts";
 import { peerName } from "../peer-roster.ts";
@@ -48,6 +50,8 @@ export interface ChiefNoticeDeps {
   privateThread?(threadId: string): boolean;
   /** Security invariant: a confined conversation's words never start a Chief's turn at its own level, so its notices go to a person. */
   confined?(threadId: string): boolean;
+  /** Security invariant: a notice quotes the conversation, so it never reaches a Chief whose AI account may not have its text. */
+  mayRead?(chief: BotRecord, threadId: string): boolean;
   /** The language a line about this conversation is written in for its person (server/server-lines.ts). */
   threadLanguage?(threadId: string): string | undefined;
   /** The incident turns a Chief may start in an hour, across threads (SEIRA_CHIEF_INCIDENT_TURNS_PER_HOUR by default). */
@@ -137,7 +141,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
   /** A notice about this thread may go to `chief`: its asks are the Chief's person's, never another person's private chat. */
   function reachesChief(chief: BotRecord, bot: BotRecord, threadId: string): boolean {
     const routing = deps.routing;
-    if (deps.confined?.(threadId)) return false;
+    if (deps.confined?.(threadId) || deps.mayRead?.(chief, threadId) === false) return false;
     return routing ? routing.askedPerson(bot.id, threadId) === routing.personOf(chief) : deps.privateThread?.(threadId) !== true;
   }
 
@@ -193,11 +197,13 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     const person = chief && routing ? routing.personOf(chief) : null;
     if (!chief || !reachesChief(chief, bot, threadId)) return tellThePerson();
     const notices = store.tasks(chief.id).find((candidate) => (candidate.title === input.title || (input.title === INCIDENTS_THREAD_TITLE && candidate.title === OLD_INCIDENTS_THREAD_TITLE)) && !candidate.archivedAt &&
-        (!routing || routing.startedBy(candidate.threadId) === (person ?? undefined)))
+        deps.mayRead?.(chief, candidate.threadId) !== false && (!routing || routing.startedBy(candidate.threadId) === (person ?? undefined)))
       ?? store.createTask(chief.id, input.title, false, undefined, { botId: chief.id, name: chief.name, at: Date.now() }, undefined, undefined, undefined,
         routing && person ? (created) => routing.open(created.threadId, person) : undefined);
     if (!notices || notices.threadId === threadId) return tellThePerson();
     if (routing && person && routing.startedBy(notices.threadId) === undefined) routing.open(notices.threadId, person);
+    // The words of that conversation stay with its AI account, also where a backup AI takes the Chief's turn over.
+    mixCommandCodeAccounts(threadId, notices.threadId, freshStartOf(store.activePath(notices.threadId)) ?? "");
     const spent = chiefBudget.take(chief.id);
     if (spent) {
       const title = task?.title ?? (group ? group.name : `${bot.name}'s conversation`);

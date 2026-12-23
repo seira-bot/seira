@@ -210,7 +210,7 @@ describe("picker", () => {
 describe("runtime: whom a person's todo may reach (security)", () => {
   const pat: TodoPerson = { key: "p_pat", viewer: { kind: "member", email: "pat@example.com" } };
 
-  function runtime(levels: Record<string, BotAccessLevel>, foreign?: (todo: TodoRecord) => boolean) {
+  function runtime(levels: Record<string, BotAccessLevel>, foreign?: (todo: TodoRecord) => boolean, over: Partial<Parameters<typeof createTodosRuntime>[0]> = {}) {
     const dir = mkdtempSync(join(tmpdir(), "todo-runtime-"));
     dirs.push(dir);
     const opened: string[] = [];
@@ -227,6 +227,7 @@ describe("runtime: whom a person's todo may reach (security)", () => {
       startTurn: async (botId, text) => { turns.push({ botId, text }); },
       admits: () => true, queue: () => {}, botReady: () => true, threadBusy: () => false, reachable: () => true, changed: () => {},
       ...(foreign ? { foreign } : {}),
+      ...over,
     });
     // The store wakes the runner on a timer; let that pass finish before the folder goes.
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -240,6 +241,26 @@ describe("runtime: whom a person's todo may reach (security)", () => {
     await runner.tick();
     expect(turns.some((turn) => turn.text.includes("Read the payroll"))).toBe(false);
     expect(store.get(todo.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
+    await settle();
+  });
+
+  it("opens a new picker conversation when the bot's AI account may not have the old one's text", async () => {
+    const unreadable = new Set<string>();
+    const asked: string[] = [];
+    let made = 0;
+    const { host, runner, settle } = runtime({}, undefined, {
+      store: { bots: BOTS, createTask: () => ({ threadId: `picker-${++made}` }), appendMessage: () => ({ id: "line" }), taskByThread: () => ({}), messagesTail: () => ({ messages: [] }), onChange: () => () => {} },
+      mayRead: (_botId, threadId) => !unreadable.has(threadId),
+      startTurn: async (_botId, _text, opts) => { asked.push(opts!.threadId!); },
+    });
+    const offer = async (title: string) => { host.add([{ title }], person); await settle(); await runner.tick(); };
+    await offer("One");
+    runner.turnEnded("picker-1", true);
+    await offer("Two");
+    runner.turnEnded("picker-1", true);
+    unreadable.add("picker-1");
+    await offer("Three");
+    expect([...new Set(asked)]).toEqual(["picker-1", "picker-2"]);
     await settle();
   });
 

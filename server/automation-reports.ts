@@ -4,6 +4,8 @@
 // the copy answers the run. Nothing is written into a chat while a turn runs or settles in it: a line waits for the
 // next flush, which the server runs whenever it releases what was queued behind a turn, ahead of that queue. A routine
 // that delivers to the brief posts no line: its answer goes to the brief, which reads it as a small JSON result.
+import { mixCommandCodeAccounts } from "./drivers/acp/command-code-accounts.ts";
+import { freshStartOf } from "./fresh-start.ts";
 import { liveCardKind } from "../shared/live-approval.ts";
 import type { AutomationLine } from "../shared/routine-run.ts";
 import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
@@ -98,7 +100,7 @@ type Waiting =
   | { kind: "reply"; run: RoutineRun; messageId?: string | null }
   | { kind: "failure"; run: RoutineRun; detail: string }
   | { kind: "card"; run: RoutineRun; threadId: string; messageId: string }
-  | { kind: "post"; run: RoutineRun; stepId: string; text: string; onWritten: (messageId: string) => void; held?: true };
+  | { kind: "post"; run: RoutineRun; stepId: string; text: string; onWritten: (messageId: string) => void; fromThreadId?: string; held?: true };
 
 export interface AutomationReportDeps {
   store: Pick<Store, "activePath" | "appendMessage" | "bot" | "botByThread" | "messagesFor" | "onChange" | "patchMessage" | "patchTask" | "taskByThread">;
@@ -132,6 +134,12 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   const ownChat = (run: RoutineRun): { bot: BotRecord; threadId: string } | null => {
     const bot = run.threadId ? store.bot(run.botId) : undefined;
     return bot && run.threadId ? { bot, threadId: run.threadId } : null;
+  };
+
+  /** A line quotes the run's own conversation, whose AI account the chat then has to stay with. */
+  const append = (run: RoutineRun, threadId: string, line: Parameters<typeof store.appendMessage>[1], from = run.threadId): Message => {
+    if (from) mixCommandCodeAccounts(from, threadId, freshStartOf(store.activePath(threadId)) ?? "");
+    return store.appendMessage(threadId, line);
   };
 
   const lineOf = (run: RoutineRun, extra: Pick<AutomationLine, "needsYou" | "failed" | "partial" | "recovered" | "copyOf">): AutomationLine => ({
@@ -181,7 +189,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const named = original ? waitingCardText(original, deps.threadLanguage?.(target.threadId)) : null;
     if (!original || (!named && !liveCardKind(original.card))) return;
     const automation = lineOf(line.run, { needsYou: true, copyOf: original.id });
-    store.appendMessage(target.threadId, named ? { role: "bot", kind: "text", text: named, automation } : { role: "bot", kind: "options", card: { ...original.card! }, automation });
+    append(line.run, target.threadId, named ? { role: "bot", kind: "text", text: named, automation } : { role: "bot", kind: "options", card: { ...original.card! }, automation });
     if (named) deps.wrote(target.bot, target.threadId);
     store.patchTask(target.bot.id, target.threadId, { unread: true });
   };
@@ -216,7 +224,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const from = room ? { from: { botId: room.bot.id, name: room.bot.name, color: room.bot.color }, ...(room.webhookPost ? { webhookPost: true } : {}) } : {};
     let posted: Message;
     try {
-      posted = store.appendMessage(target.threadId, { role: "bot", kind: "text", text, ...from, automation: { ...lineOf(run, {}), workflowStepId: stepId } });
+      posted = append(run, target.threadId, { role: "bot", kind: "text", text, ...from, automation: { ...lineOf(run, {}), workflowStepId: stepId } }, line.fromThreadId);
     } catch {
       line.onWritten("");
       return true;
@@ -257,7 +265,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     }
     const reply: Extract<RunReply, { quiet: false }> = said.quiet ? { quiet: false, text: recoveredText(run.routineName, run.finishedAt ?? Date.now(), language) } : said;
     const files = recovered ? [] : sentWith(run, source);
-    const posted = store.appendMessage(target.threadId, {
+    const posted = append(run, target.threadId, {
       role: "bot", kind: "text", text: reply.text,
       ...(files.length ? { attachments: files } : {}),
       automation: lineOf(run, line.kind === "failure" ? { failed: true, ...(run.partial ? { partial: true as const } : {}) } : recovered ? { recovered: true } : reply.question ? { needsYou: true } : {}),
@@ -334,8 +342,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       else if (bot) deps.notify("done", bot, run.threadId, reply.text);
     },
     /** A workflow's Post results step: one line in the chat the run reports to, once per step. */
-    postStep(run: RoutineRun, stepId: string, text: string, onWritten: (messageId: string) => void): void {
-      hold(`post:${run.id}:${stepId}`, { kind: "post", run, stepId, text, onWritten });
+    postStep(run: RoutineRun, stepId: string, text: string, onWritten: (messageId: string) => void, fromThreadId?: string): void {
+      hold(`post:${run.id}:${stepId}`, { kind: "post", run, stepId, text, onWritten, ...(fromThreadId ? { fromThreadId } : {}) });
     },
     /** A run failed in a way the person is told about: one line says so where its reports go. */
     runFailed(run: RoutineRun, detail: string): void {

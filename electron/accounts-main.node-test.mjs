@@ -96,8 +96,8 @@ test("an account's places are its Clouds and its teams'; a server saved by hand 
 test("a team's Cloud, which another account here may share, loses all it kept; a Cloud of one's own only its session", async () => {
   const cleared = [];
   await clearPlaceStorage({ clearStorageData: async (options) => { cleared.push(options); } }, places.environments.slice(0, 3));
-  assert.deepEqual(cleared.find((entry) => entry.origin === "https://home-a.test").storages, ["cookies"]);
-  assert.deepEqual(cleared.find((entry) => entry.origin === "https://second-a.test").storages, ["cookies"]);
+  assert.deepEqual(cleared.find((entry) => entry.origin === "https://home-a.test").storages, ["cookies", "indexdb"]);
+  assert.deepEqual(cleared.find((entry) => entry.origin === "https://second-a.test").storages, ["cookies", "indexdb"]);
   assert.deepEqual(cleared.find((entry) => entry.origin === "https://shared-team.test").storages, ["cookies", "localstorage", "indexdb", "cachestorage", "serviceworkers"]);
 });
 
@@ -160,7 +160,7 @@ test("an account's places wait with it and come back as they were: same ids, so 
 /** The ring on real stash and leave code, with a sign-in that says who is in use. */
 function desktopRing({ environments = places.environments, order = [], activeId = "a", mine = "https://home-a.test" } = {}) {
   let saved = { activeId: "cloud-a", environments }, state = { status: "connected", account: { id: activeId, email: `${activeId}@example.test` } };
-  const stash = memoryFile(), lent = [];
+  const stash = memoryFile(), lent = [], cleared = [];
   const tokens = (id) => ({ origin: "https://admin.test", token: `omc_${id.repeat(43)}`, account: { id, email: `${id}@example.test` }, device: { id: `d-${id}` }, expiresAt: Date.now() + 86_400_000 });
   const files = { active: tokens(activeId), saved: { v: 1, accounts: [tokens("b")] } };
   const store = (key) => ({ read: async () => files[key], write: async (value) => { files[key] = value; } });
@@ -168,11 +168,11 @@ function desktopRing({ environments = places.environments, order = [], activeId 
   const client = { state: () => state, quiesce() { quiet = true; }, async reload() { quiet = false; const id = files.active.account.id; state = { status: "connected", account: { id, email: `${id}@example.test` } }; order.push(`reload:${id}`); }, async refresh() {}, async revokeSaved() { order.push("revoke"); },
     async signOut() { order.push("client-sign-out"); files.active = null; state = { status: "signed-out" }; return state; } };
   const ring = createDesktopRing({ allowed: () => true, active: () => store("active"), savedStore: () => store("saved"), stash: () => stash, client: () => client, origin: "https://admin.test", makeClient: () => { throw new Error("not here"); },
-    saved: () => saved, persist: (next) => { saved = next; order.push("persist"); }, session: () => ({ clearStorageData: async ({ origin }) => { order.push(`clear:${origin}`); } }), mine: () => (quiet ? null : mine), leaveWindow: async () => order.push("window"),
+    saved: () => saved, persist: (next) => { saved = next; order.push("persist"); }, session: () => ({ clearStorageData: async ({ origin, storages }) => { order.push(`clear:${origin}`); cleared.push({ origin, storages }); } }), mine: () => (quiet ? null : mine), leaveWindow: async () => order.push("window"),
     // A quiet sign-in says nothing of its Clouds: what the rail keeps is read before that.
     rows: () => (quiet ? [] : [{ id: "home-a", name: "My Cloud", color: "green", kind: "cloud", opens: true, active: true, progress: 0.5, attention: true, paint: { swatch: "green" } }, { id: "by-hand", name: "By hand", kind: "server", opens: true, forget: true }, { id: "local", name: "This computer", kind: "computer", opens: true }]),
     holding: () => null, letGo: (id) => order.push(`let-go:${id}`), lendingDone: async () => { order.push("lending-done"); }, settled: async () => order.push("settled"), forgetLending: (place) => lent.push(place.id), tell: () => order.push("tell"), log: () => {} });
-  return { ring, order, lent, saved: () => saved, files };
+  return { ring, order, lent, cleared, saved: () => saved, files };
 }
 
 test("a switch keeps the rail's rows for the account leaving, without their live state, and brings the other's places back", async () => {
@@ -202,6 +202,15 @@ test("signing out the last account: the sign-in ends before its sessions go, sin
   assert.deepEqual(steps.slice(steps.indexOf("let-go:a")), ["let-go:a", "client-sign-out", "persist", "window", "lending-done", "clear:https://home-a.test", "settled", "tell"]);
   assert.deepEqual(f.lent.sort(), ["cloud-a", "home-a", "team-a"], "what was lent to its places is forgotten with it");
   assert.deepEqual(f.ring.waiting(), []);
+});
+
+test("signing out deletes the saved copies of the account's servers after the window has left them, and no other server's", async () => {
+  const f = desktopRing();
+  await f.ring().start();
+  assert.equal((await f.ring().signOut("a")).outcome, "signed-out");
+  const copies = f.cleared.filter((entry) => entry.storages.includes("indexdb")).map((entry) => entry.origin);
+  assert.deepEqual([...new Set(copies)].sort(), ["https://home-a.test", "https://second-a.test", "https://shared-team.test"]);
+  assert.ok(f.order.indexOf("window") < f.order.findIndex((step) => step.startsWith("clear:")), "a page still open could save again");
 });
 
 test("signing out one of two: only its group goes, and the other account takes over", async () => {

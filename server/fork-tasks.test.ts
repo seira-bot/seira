@@ -149,3 +149,24 @@ it("names a fork New fork until the first message sent in it", async () => {
   expect(store.titleGroupTaskFromFirstMessage(room.id, "Check the tests too", roomFork.threadId)?.title).toBe("Check the tests too");
   expect(store.titleTaskFromFirstMessage(bot.id, "A later message", fork.threadId)).toBeNull();
 });
+
+it("keeps a fork and a continued chat on the Command Code account the source ran on", async () => {
+  const store = await freshStore();
+  const accounts = await import("./drivers/acp/command-code-accounts.ts");
+  const { continueThread } = await import("./thread-handoff.ts");
+  const bot = store.createBot(), source = bot.threadId;
+  store.appendMessage(source, { role: "user", kind: "text", text: "Question" });
+  const answer = store.appendMessage(source, { role: "bot", kind: "text", text: "Answer" });
+  accounts.bindCommandCodeAccount("commandCode", source, "", "account-a");
+  const fork = store.forkTask(bot.id, source, answer.id)!;
+  expect(accounts.commandCodeAccountsOf("commandCode", fork.threadId)).toEqual({ "": "account-a" });
+  const next = store.createTask(bot.id)!;
+  continueThread(store, bot.id, source, next);
+  expect(accounts.commandCodeAccountsOf("commandCode", next.threadId)).toEqual({ "": "account-a" });
+
+  const room = store.createGroup("Review", [bot.id]);
+  const line = store.appendMessage(room.threadId, { role: "bot", kind: "text", text: "Done" });
+  accounts.bindCommandCodeAccount("commandCode", room.threadId, "", "account-b");
+  const roomFork = store.forkGroupTask(room.id, room.threadId, line.id)!;
+  expect(accounts.commandCodeAccountsOf("commandCode", roomFork.threadId)).toEqual({ "": "account-b" });
+});

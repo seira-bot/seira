@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isFreshStart, sinceFreshStart, startFresh } from "./fresh-start.ts";
+import { carriesEarlier, isFreshStart, quotableLines, sinceFreshStart, startFresh } from "./fresh-start.ts";
 import { Store, type Message } from "./store.ts";
 
 const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
@@ -18,6 +18,21 @@ describe("the divider's slice of a conversation", () => {
     expect(isFreshStart(divider("d"))).toBe(true);
     expect(isFreshStart(summary("s"))).toBe(false);
     expect(ids(sinceFreshStart([row("a"), summary("s"), row("b")]))).toEqual(["a", "s", "b"]);
+  });
+});
+
+describe("what may cross the divider", () => {
+  const path = [row("a", { at: 1 }), { ...divider("d"), at: 5, parentId: "a" }, row("b", { at: 9, parentId: "d" })];
+  it("knows a turn whose work or quote began before it", () => {
+    expect(carriesEarlier(path, [undefined])).toBe(false);
+    expect(carriesEarlier(path, [9])).toBe(false);
+    expect(carriesEarlier(path, [undefined, 1])).toBe(true);
+    expect(carriesEarlier(path, [null])).toBe(true);
+    expect(carriesEarlier([path[0]!], [1, null])).toBe(false);
+  });
+  it("lets a later reply quote only what follows it", () => {
+    expect([...quotableLines(path, sinceFreshStart(path)).keys()]).toEqual(["b"]);
+    expect([...quotableLines(path, path).keys()]).toEqual(["a", "d", "b"]);
   });
 });
 

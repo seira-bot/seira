@@ -15,8 +15,8 @@ export interface EnvironmentDescriptor {
 export interface TeamSession { id: string; name: string; role: string }
 
 export type SessionState =
-  | { kind: "loopback"; trust?: "service" }
-  | { kind: "session"; id: string; label: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; team?: TeamSession; teamSignIn?: string; sharedDesktopMember?: true }
+  | { kind: "loopback"; trust?: "service"; environmentId?: string }
+  | { kind: "session"; environmentId?: string; id: string; label: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; team?: TeamSession; teamSignIn?: string; sharedDesktopMember?: true }
   | { kind: "unauthenticated"; error: string }
   | { kind: "unreachable"; error: string };
 
@@ -56,9 +56,11 @@ export async function readSessionState(fetchImpl: typeof fetch = fetch): Promise
     return { kind: "unauthenticated", error: typeof record.error === "string" ? record.error : `${res.status}` };
   }
   if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}` };
+  const environment = typeof record.environmentId === "string" ? { environmentId: record.environmentId } : {};
   if (record.kind === "session" && typeof record.id === "string") {
     return {
       kind: "session",
+      ...environment,
       id: record.id,
       label: typeof record.label === "string" ? record.label : "",
       ...(typeof record.email === "string" ? { email: record.email } : {}),
@@ -74,7 +76,7 @@ export async function readSessionState(fetchImpl: typeof fetch = fetch): Promise
       } : {}),
     };
   }
-  return record.trust === "service" ? { kind: "loopback", trust: "service" } : { kind: "loopback" };
+  return record.trust === "service" ? { kind: "loopback", trust: "service", ...environment } : { kind: "loopback", ...environment };
 }
 
 function teamSessionOf(value: unknown): TeamSession | null {

@@ -54,6 +54,12 @@ describe("continuesChat", () => {
     expect(continuesChat(store, ana.id, chat, null, full)).toBe(false);
   });
 
+  it("opens a new chat when the bot's AI account may not have this one's text", () => {
+    const { store, ana, chat } = fixture();
+    expect(continuesChat(store, ana.id, chat, {}, { ...full, mayRead: (threadId) => threadId !== chat })).toBe(false);
+    expect(continuesChat(store, ana.id, chat, {}, { ...full, mayRead: () => true })).toBe(true);
+  });
+
   it("opens a new chat for another bot's chat, and for a bot that is hidden or gone", () => {
     const { store, ana, chat } = fixture();
     const ben = store.createBot({ name: "Ben" });

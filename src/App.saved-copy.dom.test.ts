@@ -1,0 +1,71 @@
+// @vitest-environment happy-dom
+import { createElement, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { SavedCopy } from "./lib/saved-copy";
+import { PHONE_LAYOUT } from "./lib/use-media-query";
+import { initialState, type AppState, type Bot } from "./state/store";
+
+const dispatch = vi.fn();
+let state: AppState, copy: SavedCopy | null = null;
+vi.mock("./state/store", async (original) => ({
+  ...await original<typeof import("./state/store")>(),
+  StoreProvider: ({ children }: { children: ReactNode }) => children,
+  useStore: () => ({ state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} }),
+}));
+vi.mock("./lib/saved-copy-page", async (original) => ({ ...await original<typeof import("./lib/saved-copy-page")>(), useSavedCopy: () => copy }));
+vi.mock("./lib/analytics", () => ({ initAnalytics: () => {}, track: () => {}, emailGateDone: () => true }));
+const { default: App } = await import("./App");
+
+const saved: SavedCopy = {
+  key: "k", format: 1, environmentId: "e", person: "owner", access: "owner", openedAt: 1, savedAt: 1,
+  sections: [{ name: null, bots: [{ kind: "bot", id: "nova", name: "Nova", color: "blue", body: null, status: "working", unread: 1 }], rooms: [] }],
+  chat: { ownerId: "nova", name: "Nova", messages: [{ id: "m", mine: false, name: "", color: null, text: "Saved line", at: 1 }] },
+};
+let host: HTMLElement, root: Root;
+const draw = () => flushSync(() => root.render(createElement(App)));
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  state = initialState;
+  copy = null;
+});
+afterEach(() => { root.unmount(); host.remove(); vi.unstubAllGlobals(); });
+
+it("keeps the loader on a first visit", () => {
+  draw();
+  expect(host.querySelector("[data-app-loading]")).not.toBeNull();
+  expect(host.querySelector("[data-saved-copy]")).toBeNull();
+});
+
+it("shows the saved copy in place of the loader and the sidebar until the server has answered", () => {
+  copy = saved;
+  draw();
+  expect(host.querySelector("[data-app-loading]")).toBeNull();
+  expect(host.querySelector("[data-sidebar-root]")).toBeNull();
+  expect(host.querySelector("[data-saved-copy]")?.textContent).toContain("Saved line");
+  const list = host.querySelector("[data-saved-sidebar]")!;
+  expect(list.querySelectorAll("ul button, ul a[href]")).toHaveLength(0);
+  expect(list.querySelector("[data-sidebar-account]")?.closest("button")?.disabled).toBe(false);
+  list.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click();
+  expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "overview" });
+  const bot = { id: "pepper", threadId: "main", name: "Pepper", title: "", description: "", color: "green", tasks: [], modelSelection: { instanceId: "i", model: "m" }, messages: [] } as unknown as Bot;
+  state = { ...initialState, connected: true, hydrated: true, bots: [bot], selectedId: bot.id };
+  draw();
+  expect(host.querySelector("[data-saved-copy]")).toBeNull();
+  expect(host.textContent).not.toContain("Saved line");
+  expect(host.querySelector("[data-sidebar-root]")).not.toBeNull();
+});
+
+it("keeps You and Settings in a narrow window, where the list is hidden", () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === PHONE_LAYOUT, media: query, addEventListener() {}, removeEventListener() {} }));
+  copy = saved;
+  draw();
+  const main = host.querySelector("[data-saved-copy]")!;
+  expect(main.querySelector("[data-sidebar-account]")).not.toBeNull();
+  expect(main.querySelector('button[aria-label="Settings"]')).not.toBeNull();
+  expect(host.querySelectorAll("[data-sidebar-account]")).toHaveLength(1);
+});
