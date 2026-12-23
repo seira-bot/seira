@@ -63,6 +63,23 @@ struct Offer {
     offer: Vec<u8>,
 }
 
+/// A value that only the right `content.key` opens.
+const CHECK: &str = "CREATE TABLE IF NOT EXISTS seira_check (
+    id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+    sealed BLOB NOT NULL
+) STRICT";
+const CHECK_PLACE: Place<'_> = Place {
+    table: "seira_check",
+    device_id: 0,
+    row: &[],
+};
+
+#[derive(QueryableByName)]
+struct Check {
+    #[diesel(sql_type = Binary)]
+    sealed: Vec<u8>,
+}
+
 /// Deletes the content that no key opens any more.
 const UNREADABLE: [&str; 3] = [
     "DELETE FROM pending_inbound_messages",
@@ -91,10 +108,21 @@ impl Sessions {
         let database = SqliteDatabase::open(url, config).await?;
         write(&database, |connection| {
             sql_query(NUMBERS).execute(connection)?;
-            sql_query(HISTORY).execute(connection)
+            sql_query(HISTORY).execute(connection)?;
+            sql_query(CHECK).execute(connection)
         })
         .await?;
-        let seal = match Seal::read(folder)? {
+        let check = write(&database, |connection| {
+            sql_query("SELECT sealed FROM seira_check")
+                .get_result::<Check>(connection)
+                .optional()
+        })
+        .await?;
+        let fits = |seal: &Seal| {
+            let check = check.as_ref();
+            check.is_some_and(|check| seal.open(&CHECK_PLACE, &check.sealed).is_some())
+        };
+        let seal = match Seal::read(folder)?.filter(fits) {
             Some(seal) => seal,
             None => {
                 // Before the new key, so that an end of the process between the two does not keep them.
@@ -105,7 +133,15 @@ impl Sessions {
                     Ok(())
                 })
                 .await?;
-                Seal::create(folder)?
+                let seal = Seal::create(folder)?;
+                let sealed = seal.seal(&CHECK_PLACE, b"");
+                write(&database, move |connection| {
+                    sql_query("INSERT OR REPLACE INTO seira_check (id, sealed) VALUES (1, ?)")
+                        .bind::<Binary, _>(sealed)
+                        .execute(connection)
+                })
+                .await?;
+                seal
             }
         };
         let sessions = Self {

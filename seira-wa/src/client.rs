@@ -33,7 +33,7 @@ use whatsapp_rust::{
 use crate::backend::{Backend, BackendError, Code, Events as ServerEvents};
 use crate::command::{HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState};
 use crate::device::DeviceData;
-use crate::feed::{Feed, Hooks, is_not_awaited};
+use crate::feed::{Feed, Hooks};
 use crate::live::{Current, Live};
 use crate::outgoing;
 use crate::session::Sessions;
@@ -538,7 +538,7 @@ impl EventHandler for Forward {
     fn handle_event(&self, event: Arc<Event>) {
         // The server has these already, and nobody reads them here. In the queue their content would stay in
         // memory while the server is slow.
-        if matches!(&*event, Event::Messages(batch) if !batch.iter().any(is_not_awaited)) {
+        if matches!(&*event, Event::Messages(batch) if batch.hook_committed) {
             return;
         }
         let _ = self.events.send(event);
@@ -673,21 +673,18 @@ mod tests {
             events: sender,
             live: true,
         };
-        for (request, waits) in [(None, false), (Some("R1".to_owned()), true)] {
-            let info = MessageInfo {
-                unavailable_request_id: request,
-                ..Default::default()
-            };
+        for committed in [true, false] {
             let message = InboundMessage::builder()
                 .message(Arc::new(Message::default()))
-                .info(Arc::new(info))
+                .info(Arc::new(MessageInfo::default()))
                 .build();
             let batch = MessageBatch::builder()
                 .messages(Arc::from([message]))
                 .origin(BatchOrigin::Live)
+                .hook_committed(committed)
                 .build();
             forward.handle_event(Arc::new(Event::Messages(batch)));
-            assert_eq!(events.try_recv().is_ok(), waits);
+            assert_eq!(events.try_recv().is_err(), committed);
         }
     }
 }

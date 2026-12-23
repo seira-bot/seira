@@ -28,7 +28,8 @@ pub struct DeviceData {
 /// Implements a trait of the client. Each method in the list goes to the same method of its own store.
 ///
 /// A method that is not in a list gets the default of the client, which can be slower or do nothing. So
-/// compare the lists with the traits when the revision of the client changes.
+/// compare the lists with the traits when the revision of the client changes. Look also for a migration that
+/// changes an address or an id in [`PENDING`] or [`SENT`]: a sealed value opens only with the old ones.
 macro_rules! forward {
     (
         $name:ident {
@@ -565,6 +566,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn many_waiting_messages_are_stored_only_sealed() {
+        let folder = tempfile::tempdir().unwrap();
+        let sessions = Sessions::open(folder.path()).await.unwrap();
+        let device = sessions.create().await.unwrap();
+        let PendingInboundKey { chat, sender, id } = KEY;
+        let row = PendingInboundRow {
+            chat,
+            sender,
+            id,
+            message: TEXT,
+        };
+        device.store_pending_inbound_batch(&[row]).await.unwrap();
+        assert!(!contains(folder.path(), TEXT));
+        assert_eq!(pending(&device).await.unwrap().bytes(), TEXT);
+    }
+
+    #[tokio::test]
     async fn the_limit_counts_the_content_and_not_the_seal() {
         let folder = tempfile::tempdir().unwrap();
         let sessions = Sessions::open(folder.path()).await.unwrap();
@@ -595,10 +613,17 @@ mod tests {
         assert_eq!(kept.as_deref(), Some(TEXT));
         drop((device, sessions));
 
-        fs::remove_file(&key).unwrap();
-        let sessions = Sessions::open(folder.path()).await.unwrap();
-        let device = sessions.find("n1").await.unwrap().unwrap();
-        assert_eq!(device.get_sent_message("c", "A1").await.unwrap(), None);
-        assert!(key.is_file());
+        // Another key, then none.
+        for other in [Some([7; 32]), None] {
+            match other {
+                Some(other) => fs::write(&key, other).unwrap(),
+                None => fs::remove_file(&key).unwrap(),
+            }
+            let sessions = Sessions::open(folder.path()).await.unwrap();
+            let device = sessions.find("n1").await.unwrap().unwrap();
+            assert_eq!(device.get_sent_message("c", "A1").await.unwrap(), None);
+            assert_ne!(fs::read(&key).unwrap(), [7; 32]);
+            device.store_sent_message("c", "A1", TEXT).await.unwrap();
+        }
     }
 }
