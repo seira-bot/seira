@@ -5,6 +5,10 @@ import { startProblem, type GroupAuthority, type StartProblem, type SubagentEngi
 import type { GroupRunner, TaskRun, TaskRunResult } from "./scheduler.ts";
 import { WorkspaceRefusal, type GroupWorkspaces, type OpenWorkspace } from "./workspaces.ts";
 
+const THREAD = "subagent-task-";
+/** Whether an engine's event belongs to a task of a group. Such a thread is in no chat list, so the app has nothing to show for it. */
+export const isGroupTaskThread = (threadId: string): boolean => threadId.startsWith(THREAD);
+
 const END_RETRY_MS = { first: 500, most: 30_000 };
 const INTERRUPT_AGAIN_MS = 500;
 
@@ -124,7 +128,7 @@ export function createTaskRunner({ registry, current, folder, workspaces, log = 
     const stopped: TaskRunResult = { ok: false, outcome: "provider_error", text: "Stopped." };
     if (signal.aborted) return stopped;
 
-    const threadId = `${randomUUID()}-${task.id}`;
+    const threadId = `${THREAD}${randomUUID()}-${task.id}`;
     const following = follow(adapter, threadId);
     const aborted = new Promise<TaskRunResult>((resolve) => signal.addEventListener("abort", () => resolve(stopped), { once: true }));
     const { model, effort, variant } = task.selection;

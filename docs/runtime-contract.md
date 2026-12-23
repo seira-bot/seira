@@ -86,18 +86,21 @@ What a cut turn did outward is the host's knowledge, read through the optional p
 
 ### Subagent groups
 
-A subagent group (`server/subagent-groups/`) is one row of `subagent_groups` in the same `runtime.db`, and not a tree of assignments: the runtime dispatches every live assignment as a hand-off, runs a cut turn once more whoever wrote, and restarts its windows at boot. Hand-offs are not affected by groups. Nothing in the app starts a group yet.
+A subagent group (`server/subagent-groups/`) is one row of `subagent_groups` in the same `runtime.db`, and not a tree of assignments: the runtime dispatches every live assignment as a hand-off, runs a cut turn once more whoever wrote, and restarts its windows at boot. Hand-offs are not affected by groups. The server runs one scheduler (`server/host/subagent-groups-host.ts`), but nothing in the app proposes a group yet, and no model is allowed for one.
 
-- **Approval** names the digest of the plan that was shown. It admits the group once; another plan under the same id is refused.
+- **Approval** names the digest of the plan that was shown, with its time limits and how many tasks run at once. It admits the group once; another plan under the same id is refused.
 - **Order**: a task starts once every task it waits for completed, within the limits of its group and of the server. A task that did not complete skips only what depends on it. A stopped run keeps its slot until its engine has stopped.
-- **Stop and deadlines** are written before a run is aborted, and an ended task never reopens. Deadlines are on the wall clock from the approval and from the first start: downtime counts, and a rerun gets no new one.
+- **Stop and deadlines** are written before a run is aborted, and an ended task never reopens. When a stop cannot be stored (a full disk), the run is aborted all the same, and the stop is stored before anything else of the group. A Stop of the chat or the bot ends its running groups; a deleted or trashed chat, or a deleted bot, withdraws its proposals too. Deadlines are on the wall clock from the approval and from the first start: downtime counts, and a rerun gets no new one.
 - **Restart**: a cut task that may write ends `failed(interrupted)` and is never run again. A cut reader runs once more, then ends the same way. A group in a restored workspace does not go on, not even one that only a later version can read.
-- **Result**: stored first, then delivered in the plan's order under a stable `deliveryId`. A crash between the two delivers it again under the same id, so the receiver drops one it already has.
-- A row that is damaged or from another version never runs and holds up no other group. Its plan is checked again on every read. An open one stays as it is; proposals, withdrawn and delivered groups are removed after 30 days, readable or not.
+- **Result**: stored first, then delivered in the plan's order under a stable `deliveryId`. A crash between the two delivers it again under the same id, so the receiver drops one it already has: the message and a receipt of its id are written in one transaction. A chat that is gone gets nothing.
+- **Held server** (a clone that may not work): nothing is approved, started or delivered. A run that is stopped for it counts as cut by a restart.
+- **Engine events** of a task's thread never reach the event bus: no chat, log or notice shows them. Their usage is not counted yet.
+- A row that is damaged or from another version never runs and holds up no other group. The person is told once, in its chat. Its plan is checked again on every read. An open one stays as it is; proposals, withdrawn and delivered groups are removed after 30 days, readable or not.
 - **Files** (`workspaces.ts`): every task of a group starts from one frozen copy of the person's folder, local changes and new files included, files git ignores not. That folder is only read; no program its repository settings name is run. A writer has a folder of its own with that copy, and nothing of other writers, not even of one it waited for.
 - **Scope of a writer** is held by the bot box: its folder is read-only there but for the paths it may write. Where this server has no box that does so (macOS, Windows, a Linux without bubblewrap), a writer is refused. Whoever starts the engine asks `holds` about the box it really makes. A single file named as a path can be changed there, but not deleted or replaced by another. What it made is compared with the frozen copy as well, and a change outside its paths refuses the whole output.
 - **Left out** of every copy, and named: nested repositories, links that leave the folder, and Seira's secret folder. An output that has one of them is refused. `.git` is in no copy and no output.
 - **A reader** gets a read-only folder of its own: the frozen copy with the stored outputs of the completed writers it is given. A writer without a stored output, or two that changed the same file, refuses it. Nothing brings an output back into the person's folder yet.
+- **Clean-up**: what is stored for a group is removed once the group is over and its engines have stopped, and at the next start for one that was cut.
 
 ## 6. Budgets and clocks
 

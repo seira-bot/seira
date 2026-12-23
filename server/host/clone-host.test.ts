@@ -12,7 +12,7 @@ import { type CloneHostDeps, createCloneHost } from "./clone-host.ts";
 function server() {
   const state = {
     botWorks: false, roomWorks: false, runs: [] as Array<{ id: string; status: string }>, unreadable: false, read: true, ticking: false,
-    handoffs: [] as Array<{ status: string }>, burstWorks: false, burstOpen: false, call: false, signIn: false, upkeep: false, machine: false, working: 0,
+    handoffs: [] as Array<{ status: string }>, burstWorks: false, burstOpen: false, groupWorks: false, groupOpen: false, call: false, signIn: false, upkeep: false, machine: false, working: 0,
   };
   const closed: string[] = [];
   let hold = () => {};
@@ -28,6 +28,7 @@ function server() {
     ticking: () => state.ticking,
     handoffs: () => state.handoffs,
     burst: { working: () => state.burstWorks, open: () => state.burstOpen },
+    subagentGroups: { working: () => state.groupWorks, open: () => state.groupOpen, cut: () => { closed.push("subagent groups"); } },
     call: { open: () => state.call, stop: async () => {} },
     signIns: { get active() { return state.signIn; }, clearInstance: () => {} },
     upkeep: () => state.upkeep,
@@ -48,6 +49,7 @@ const RUNNING: Array<[string, Partial<State>, Partial<typeof records>?]> = [
   ["routines that aren't read yet", { read: false }],
   ["a pass over the schedules", { ticking: true }],
   ["a burst", { burstWorks: true }],
+  ["a subagent group's run", { groupWorks: true }],
   ["a call", { call: true }],
   ["a sign-in", { signIn: true }],
   ["upkeep", { upkeep: true }],
@@ -61,6 +63,7 @@ const WAITING: Array<[string, Partial<State>]> = [
   ["a queued run", { runs: [{ id: "r", status: "queued" }] }],
   ...["source", "queued", "running", "resume"].map((status): [string, Partial<State>] => [`a hand-off (${status})`, { handoffs: [{ status }] }]),
   ["a burst with parts to start", { burstOpen: true }],
+  ["a subagent group with tasks to start", { groupOpen: true }],
 ];
 
 describe("whether this server is idle", () => {

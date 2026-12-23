@@ -7,6 +7,7 @@ import { handoffLimits } from "./runtime/handoff-limits.ts";
 import { Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
+import type { GroupStore } from "./subagent-groups/store.ts";
 import { noQuestion, personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
@@ -200,6 +201,8 @@ export class RuntimeCoordinator implements Coordinator {
     }
     this.runtime.open();
   }
+
+  get groups(): GroupStore { return this.store.groups; }
 
   node(id: string): HandoffView | undefined {
     this.ready();

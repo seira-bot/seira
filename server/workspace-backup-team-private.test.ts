@@ -28,6 +28,7 @@ const directory = () => { const path = mkdtempSync(join(tmpdir(), "seira-team-ex
 const json = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value));
 const file = (path: string, text = "x") => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
 
+const GROUP_LIMITS = { group: 3, taskMs: 3_600_000, groupMs: 14_400_000 };
 const GROUP_TASK: PlannedTask = { id: "a", title: "A", instructions: "Look.", job: "research", access: "read", writes: [], after: [],
   selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [] };
 
@@ -77,7 +78,7 @@ function teamData(root: string): void {
     runtime.insert(assignment("as-team", "main"), { kind: "enqueued", at: 1_000 });
     runtime.insert(assignment("as-bob", "bob-chat"), { kind: "enqueued", at: 1_000 });
     for (const [id, threadId] of [["group-team", "main"], ["group-bob", "bob-chat"]] as const) {
-      runtime.groups.insert({ version: 1, id, chat: { botId: "bot", threadId }, phase: "proposed", digest: planDigest([GROUP_TASK]), createdAt: 1_000,
+      runtime.groups.insert({ version: 1, id, chat: { botId: "bot", threadId }, phase: "proposed", limits: GROUP_LIMITS, digest: planDigest([GROUP_TASK], GROUP_LIMITS), createdAt: 1_000,
         tasks: [{ plan: GROUP_TASK, status: "queued", starts: 0 }] });
     }
   } finally { runtime.close(); }

@@ -29,6 +29,7 @@ const RUNTIME_ROW: Assignment = {
   mode: "work", reply: "resume", brief: "Ship it", status: "completed", outcome: "done", level: "ask", levelSource: "own",
   executions: 1, restarts: 0, createdAt: 1_000, lastActivityAt: 2_000, finishedAt: 2_000, result: "Built", rework: false, version: 1,
 };
+const GROUP_LIMITS = { group: 3, taskMs: 3_600_000, groupMs: 14_400_000 };
 const GROUP_TASK: PlannedTask = { id: "a", title: "A", instructions: "Look.", job: "research", access: "read", writes: [], after: [],
   selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [] };
 const RUNTIME_LIVE_ROW: Assignment = {
@@ -65,7 +66,7 @@ function fixture(root: string): DatabaseSync {
   try {
     runtime.insert(RUNTIME_ROW, { kind: "enqueued", at: RUNTIME_ROW.createdAt });
     runtime.insert(RUNTIME_LIVE_ROW, { kind: "started", at: RUNTIME_LIVE_ROW.createdAt });
-    runtime.groups.insert({ version: 1, id: "group", chat: { botId: "bot", threadId: "thread" }, phase: "running", digest: planDigest([GROUP_TASK]), createdAt: 1, deadlineAt: 9e15,
+    runtime.groups.insert({ version: 1, id: "group", chat: { botId: "bot", threadId: "thread" }, phase: "running", limits: GROUP_LIMITS, digest: planDigest([GROUP_TASK], GROUP_LIMITS), createdAt: 1, deadlineAt: 9e15,
       tasks: [{ plan: GROUP_TASK, status: "running", starts: 1 }] });
   } finally { runtime.close(); }
   json(join(root, "delegation-receipts.json"), [{ id: "receipt" }]);

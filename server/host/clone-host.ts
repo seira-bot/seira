@@ -22,6 +22,7 @@ export interface CloneHostDeps {
   ticking(): boolean;
   handoffs(): readonly HandoffView[];
   burst: { working(): boolean; open(): boolean };
+  subagentGroups: { working(): boolean; open(): boolean; cut(): void };
   call: { open(): boolean; stop(): Promise<unknown> };
   signIns: { readonly active: boolean; clearInstance(instanceId: string): void };
   /** Bots' background work between its engine calls: memory upkeep, skill reviews. */
@@ -50,6 +51,7 @@ export function createCloneHost(deps: CloneHostDeps) {
     },
     { name: "hand-offs", running: () => false, waiting: () => deps.handoffs().some((node) => HANDOFF_WAITS.has(node.status)) },
     { name: "bursts", running: deps.burst.working, waiting: deps.burst.open },
+    { name: "subagent groups", running: deps.subagentGroups.working, waiting: deps.subagentGroups.open, stop: deps.subagentGroups.cut },
     { name: "calls", running: deps.call.open, stop: deps.call.stop },
     { name: "sign-ins", running: () => deps.signIns.active, stop: () => { for (const { instanceId } of deps.registry.instances()) deps.signIns.clearInstance(instanceId); } },
     { name: "upkeep", running: deps.upkeep },

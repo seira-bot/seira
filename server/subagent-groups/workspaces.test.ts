@@ -438,6 +438,15 @@ describe("a reader", () => {
     expect([existsSync(join(dataDir, "subagent-groups/g")), existsSync(join(root, "workspaces/g"))]).toEqual([false, false]);
   });
 
+  it("removes what is kept for every group but those named, and nothing next to them", async () => {
+    for (const id of ["keep", "over"]) { await workspaces.freeze(id, folder); await workspaces.openEmpty(id, "t"); }
+    put(dataDir, "subagent-groups/not a group/x", "x");
+    await workspaces.removeOthers(["keep"]);
+    expect(readdirSync(join(dataDir, "subagent-groups")).sort()).toEqual(["keep", "not a group"]);
+    expect(readdirSync(join(root, "workspaces"))).toEqual(["keep"]);
+    await expect(make({ storeDir: join(root, "none"), workspacesDir: join(root, "nowhere") }).removeOthers([])).resolves.toBeUndefined();
+  });
+
   it("keeps an output when the writer's folder changes after it was stored", async () => {
     const task = writer("one", "api");
     const { cwd } = await workspaces.openWriter("g", task);

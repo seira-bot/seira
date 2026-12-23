@@ -31,6 +31,9 @@ export interface GroupTask {
   finishedAt?: number;
 }
 
+/** What the preview shows next to the tasks: runs at once in the group, and how long a task and the whole group may take. */
+export interface PlanLimits { group: number; taskMs: number; groupMs: number }
+
 /** proposed: waits for the person. withdrawn: never approved. done: every task ended, its result is not delivered yet. */
 const GROUP_PHASES = ["proposed", "withdrawn", "running", "done", "delivered"] as const;
 
@@ -40,7 +43,9 @@ export interface SubagentGroup {
   /** The chat it was proposed in, where its result returns. */
   chat: { botId: string; threadId: string };
   phase: (typeof GROUP_PHASES)[number];
-  /** Of the tasks' plans: an approval names it, so it covers exactly what was shown. */
+  /** Set when it is proposed, so a later default never changes what was approved. */
+  limits: PlanLimits;
+  /** Of the tasks' plans and the limits: an approval names it, so it covers exactly what was shown. */
   digest: string;
   createdAt: number;
   approvedAt?: number;
@@ -50,7 +55,7 @@ export interface SubagentGroup {
   tasks: GroupTask[];
 }
 
-export const planDigest = (tasks: readonly PlannedTask[]): string => createHash("sha256").update(canonicalJson(tasks)).digest("hex");
+export const planDigest = (tasks: readonly PlannedTask[], limits: PlanLimits): string => createHash("sha256").update(canonicalJson({ limits, tasks })).digest("hex");
 
 /** Strict: a field this version does not know may change what the task is allowed to do. */
 const planSchema = taskSchema.omit({ models: true }).extend({
@@ -68,6 +73,7 @@ const groupSchema = z.object({
   id: z.string().min(1),
   chat: z.object({ botId: z.string().min(1), threadId: z.string().min(1) }).strict(),
   phase: z.enum(GROUP_PHASES),
+  limits: z.object({ group: z.number().int().positive(), taskMs: z.number().int().positive(), groupMs: z.number().int().positive() }).strict(),
   digest: z.string(),
   createdAt: at,
   approvedAt: at.optional(),
@@ -86,7 +92,7 @@ const groupSchema = z.object({
   }).strict()).min(1).max(MAX_GROUP_TASKS),
 }).strict()
   .refine((group) => groupProblems(group.tasks.map(({ plan }) => plan)).length === 0, "the tasks do not make a group")
-  .refine((group) => planDigest(group.tasks.map(({ plan }) => plan)) === group.digest, "the plan is not the one its digest names")
+  .refine((group) => planDigest(group.tasks.map(({ plan }) => plan), group.limits) === group.digest, "the plan is not the one its digest names")
   .refine((group) => group.phase !== "running" || group.deadlineAt !== undefined, "a running group has a deadline")
   .refine((group) => (group.phase === "done" || group.phase === "delivered") === group.tasks.every(ended), "a group is done once every task ended");
 
@@ -107,6 +113,10 @@ export interface GroupStore {
   get(id: string): SubagentGroup | "unreadable" | undefined;
   /** Groups that run or whose result is not delivered, oldest first. */
   openIds(): string[];
+  /** Groups that run or wait for the person's approval. */
+  stoppableIds(): string[];
+  /** The chat's thread, for a group that cannot be read too. */
+  threadOf(id: string): string | undefined;
   /** Throws for a group that could not be read back. */
   insert(group: SubagentGroup): void;
   /** One read and one write in a transaction. `edit` returns false to leave the group as it was. */
@@ -118,6 +128,8 @@ export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T
   const rows = {
     get: db.prepare("SELECT phase, json FROM subagent_groups WHERE id = ?"),
     open: db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('running', 'done') ORDER BY created_at, rowid"),
+    stoppable: db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('proposed', 'running') ORDER BY created_at, rowid"),
+    thread: db.prepare("SELECT thread_id FROM subagent_groups WHERE id = ?"),
     insert: db.prepare("INSERT INTO subagent_groups (id, thread_id, phase, created_at, json) VALUES (?, ?, ?, ?, ?)"),
     update: db.prepare("UPDATE subagent_groups SET phase = ?, json = ? WHERE id = ?"),
     prune: db.prepare("DELETE FROM subagent_groups WHERE phase IN ('proposed', 'withdrawn', 'delivered') AND created_at < ?"),
@@ -135,6 +147,8 @@ export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T
   return {
     get,
     openIds: () => rows.open.all().map((row) => String(row.id)),
+    stoppableIds: () => rows.stoppable.all().map((row) => String(row.id)),
+    threadOf: (id) => (rows.thread.get(id) as { thread_id: string } | undefined)?.thread_id,
     insert(group) {
       groupSchema.parse(group);
       rows.insert.run(group.id, group.chat.threadId, group.phase, group.createdAt, JSON.stringify(group));

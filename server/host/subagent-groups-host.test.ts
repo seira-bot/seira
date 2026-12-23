@@ -1,0 +1,180 @@
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DATA_DIR } from "../config.ts";
+import { openRuntimeStore, type RuntimeStore } from "../runtime/store.ts";
+import { Store } from "../store.ts";
+import type { PlannedTask } from "../subagent-groups/plan.ts";
+import type { TaskRun, TaskRunResult } from "../subagent-groups/scheduler.ts";
+import { createGroupWorkspaces } from "../subagent-groups/workspaces.ts";
+import { createSubagentGroupsHost, type SubagentGroupsHost, type SubagentGroupsHostDeps } from "./subagent-groups-host.ts";
+
+const task = (id: string, more: Partial<PlannedTask> = {}): PlannedTask => ({
+  id, title: `Task ${id}`, instructions: "Look.", job: "research", access: "none", writes: [], after: [],
+  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [], ...more,
+});
+const RUNTIME = join(DATA_DIR, "runtime.db"), FILES = join(DATA_DIR, "subagent-groups");
+
+let live: Map<string, { run: TaskRun; end(result: TaskRunResult): void }>;
+let open: Array<{ runtime: RuntimeStore; host: SubagentGroupsHost; off(): void }>;
+
+beforeEach(() => {
+  rmSync(DATA_DIR, { recursive: true, force: true });
+  mkdirSync(DATA_DIR, { recursive: true });
+  vi.useFakeTimers();
+  live = new Map();
+  open = [];
+});
+afterEach(() => {
+  for (const { runtime, host, off } of open) { off(); host.close(); runtime.close(); }
+  vi.useRealTimers();
+});
+
+/** One start of the server on the same data folder. */
+function boot(over: Partial<SubagentGroupsHostDeps> = {}) {
+  const store = new Store(() => ({ instanceId: "claude", model: "opus" }));
+  const runtime = openRuntimeStore(RUNTIME);
+  let off = () => {};
+  const host = createSubagentGroupsHost({
+    groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null },
+    current: async () => null, folder: () => DATA_DIR, held: () => false, language: () => "en", log: () => {},
+    workspaces: createGroupWorkspaces({ storeDir: FILES, workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
+    run: (run) => new Promise((end) => { live.set(run.task.id, { run, end }); }), ...over,
+  });
+  open.push({ runtime, host, off: () => off() });
+  host.start();
+  return { store, host, runtime };
+}
+/** The process ends without a word. */
+function crash() { const { runtime, host, off } = open.pop()!; off(); host.stop(); runtime.close(); }
+const wait = (ms = 300) => vi.advanceTimersByTimeAsync(ms);
+const phase = (host: SubagentGroupsHost, id: string) => { const group = host.get(id); return group && group !== "unreadable" ? group.phase : group; };
+const sql = (text: string) => { const db = new DatabaseSync(RUNTIME); try { db.exec(text); } finally { db.close(); } };
+
+function chat(store: Store) {
+  const bot = store.createBot({ name: "Scout" });
+  const { threadId } = store.createTask(bot.id, "Launch", false)!;
+  return { botId: bot.id, threadId };
+}
+function approved(host: SubagentGroupsHost, at: { botId: string; threadId: string }, ...tasks: PlannedTask[]) {
+  const { id, digest } = host.propose(at, tasks);
+  expect(host.approve(id, digest)).toEqual({ ok: true, duplicate: false });
+  return id;
+}
+const said = (store: Store, threadId: string) => store.messagesFor(threadId).filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text);
+
+describe("the result of a subagent group", () => {
+  it("is one message of the bot, in the order of the plan, with why a task has no result", async () => {
+    const { store, host } = boot(), at = chat(store);
+    const id = approved(host, at, task("a"), task("b"), task("c", { after: ["b"] }));
+    live.get("b")!.end({ ok: false, outcome: "provider_error", text: "out of credit" });
+    live.get("a")!.end({ ok: true, text: "It says hello." });
+    await wait();
+    expect(said(store, at.threadId)).toEqual([[
+      "The helpers have finished: 1 of 3 tasks are done.", "**Task a**\n\nIt says hello.",
+      "**Task b**: did not finish (out of credit)", "**Task c**: did not start, because \"Task b\" did not finish",
+    ].join("\n\n")]);
+    expect(phase(host, id)).toBe("delivered");
+  });
+
+  it("is in the chat once when the server ended between the message and the note that it was delivered", async () => {
+    const first = boot(), at = chat(first.store);
+    const id = approved(first.host, at, task("a"));
+    sql("CREATE TRIGGER cut BEFORE UPDATE ON subagent_groups WHEN NEW.phase = 'delivered' BEGIN SELECT RAISE(ABORT, 'cut'); END");
+    live.get("a")!.end({ ok: true, text: "Once." });
+    await wait();
+    expect(phase(first.host, id)).toBe("done");
+    expect(said(first.store, at.threadId)).toHaveLength(1);
+    crash();
+    sql("DROP TRIGGER cut");
+    const { store, host } = boot();
+    await wait();
+    expect(phase(host, id)).toBe("delivered");
+    expect(said(store, at.threadId)).toHaveLength(1);
+  });
+
+  it("goes nowhere when the chat is gone, and the group is over", async () => {
+    const { store, host } = boot(), at = chat(store);
+    const id = approved(host, at, task("a"));
+    const { id: proposal } = host.propose(at, [task("p")]);
+    expect(store.deleteTask(at.botId, at.threadId)).not.toBeNull();
+    expect(live.get("a")!.run.signal.aborted).toBe(true);
+    live.get("a")!.end({ ok: true, text: "too late" });
+    await wait();
+    expect([phase(host, id), phase(host, proposal)]).toEqual(["delivered", "withdrawn"]);
+    expect(store.messagesFor(at.threadId)).toEqual([]);
+  });
+});
+
+describe("what ends a group from outside", () => {
+  it("is the end of its bot", async () => {
+    const { store, host } = boot(), at = chat(store), other = chat(store);
+    const id = approved(host, at, task("a")), kept = approved(host, other, task("b"));
+    store.deleteBot(at.botId);
+    await wait();
+    expect(live.get("a")!.run.signal.aborted).toBe(true);
+    expect([phase(host, id), phase(host, kept)]).toEqual(["delivered", "running"]);
+  });
+
+  it("is the person's Stop of the chat or the bot, which leaves a proposal to decide on", async () => {
+    const { store, host } = boot(), at = chat(store);
+    const { id: proposal } = host.propose(at, [task("p")]);
+    approved(host, at, task("a"));
+    host.stopChat("another");
+    expect(live.get("a")!.run.signal.aborted).toBe(false);
+    host.stopChat(at.threadId);
+    expect(live.get("a")!.run.signal.aborted).toBe(true);
+    await wait();
+    expect(said(store, at.threadId)[0]).toContain("**Task a**: was stopped");
+    approved(host, at, task("b"));
+    host.stopBot(at.botId);
+    expect(live.get("b")!.run.signal.aborted).toBe(true);
+    expect(phase(host, proposal)).toBe("proposed");
+  });
+});
+
+describe("the timer", () => {
+  it("looks at a deadline soon after an approval, not after the idle hour", async () => {
+    const { store, host } = boot({ limits: { taskMs: 30_000 } }), at = chat(store);
+    await wait(60_000);
+    const id = approved(host, at, task("a"));
+    await wait(45_000);
+    expect(live.get("a")!.run.signal.aborted).toBe(true);
+    expect(phase(host, id)).toBe("delivered");
+  });
+
+  it("goes on after a restart by itself", async () => {
+    const first = boot(), at = chat(first.store);
+    approved(first.host, at, task("a"));
+    crash();
+    live.clear();
+    boot();
+    await wait();
+    expect(live.get("a")!.run.start).toBe(2);
+  });
+});
+
+it("tells the person once that a group cannot be read, over restarts too", async () => {
+  const first = boot(), at = chat(first.store);
+  approved(first.host, at, task("a"));
+  crash();
+  sql("UPDATE subagent_groups SET json = json_set(json, '$.version', 2)");
+  boot();
+  await wait();
+  crash();
+  const { store } = boot();
+  await wait();
+  expect(said(store, at.threadId)).toEqual(["This version of Seira can't read a group of helper tasks from this chat, so those tasks don't go on."]);
+});
+
+it("removes the stored files of a group once it is over", async () => {
+  const { store, host } = boot(), at = chat(store);
+  await wait();
+  const id = approved(host, at, task("a"));
+  for (const name of [id, "left-by-an-old-group"]) mkdirSync(join(FILES, name), { recursive: true });
+  live.get("a")!.end({ ok: true, text: "Done." });
+  await wait();
+  expect(readdirSync(FILES)).toEqual([]);
+});

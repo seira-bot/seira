@@ -2,6 +2,7 @@ import { RuntimeCoordinator } from "./runtime-coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
 import type { LegacyThreadResolver } from "./runtime/import-legacy.ts";
 import type { Answerer, Assignment, EnvelopeNames, Level, Limits, Mode, Origin, Outcome, Owner, Reply, Requester, RequestThread, StatusView, TurnEvidence } from "./runtime/types.ts";
+import type { GroupStore } from "./subagent-groups/store.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { PassedFile } from "./host/handoff-files.ts";
 
@@ -180,6 +181,8 @@ export interface CoordinatorHost {
 }
 
 export interface Coordinator {
+  /** The subagent groups in the same database. They are not hand-offs: nothing here starts or ends one. */
+  readonly groups: GroupStore;
   node(id: string): HandoffView | undefined;
   /** The conversation the running assignment `id` may answer with a one-way notice: its requester, when it was handed
    * with reply none outside rooms. */

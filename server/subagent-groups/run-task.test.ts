@@ -14,7 +14,8 @@ import { OpenAICompatDriver } from "../drivers/openai-compat.ts";
 import { withEngineMemory, type EngineMemory } from "../engine-memory.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import type { GroupAuthority, PlannedTask, SubagentEngine } from "./plan.ts";
-import { createTaskRunner, type TaskRunnerOptions } from "./run-task.ts";
+import { EventBus } from "../harness/bus.ts";
+import { createTaskRunner, isGroupTaskThread, type TaskRunnerOptions } from "./run-task.ts";
 import type { TaskRun } from "./scheduler.ts";
 import { createGroupWorkspaces, type GroupWorkspaces } from "./workspaces.ts";
 
@@ -101,6 +102,7 @@ describe("running a task that changes no files", () => {
       folders: { limited: true, grants: [{ path: cwd, write: false }] } });
     expect(cwd).not.toBe(folder);
     expect(threadId).not.toContain(CHAT.threadId);
+    expect([threadId, CHAT.threadId].map(isGroupTaskThread)).toEqual([true, false]);
     expect(system).toContain("one task of a larger job");
     expect(left()).toEqual([]);
     expect(one.listeners.size).toBe(0);
@@ -134,6 +136,16 @@ describe("running a task that changes no files", () => {
     });
     expect(await runnerFor(one.adapter).run(taskRun(task()))).toEqual({ ok: true, text: "Without it." });
     expect(one.answers).toEqual([["r1", "deny"], ["r2", "answer"]]);
+  });
+
+  it("shows nothing of the turn to the listeners of the app", async () => {
+    const one = played(answers("Mine alone.")), heard: RuntimeEvent[] = [];
+    const bus = new EventBus(() => {}, (event) => isGroupTaskThread(event.threadId));
+    bus.attach([{ instanceId: "one", driverKind: "claudeAgent", adapter: one.adapter } as ProviderInstance]);
+    bus.subscribe((event) => { heard.push(event); });
+    expect(await runnerFor(one.adapter).run(taskRun(task()))).toMatchObject({ ok: true });
+    bus.detachAll();
+    expect(heard).toEqual([]);
   });
 
   it("does not hear the turns of other threads", async () => {

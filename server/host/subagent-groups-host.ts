@@ -1,0 +1,107 @@
+// The server's one scheduler of subagent groups: its timer, where a result lands, and what ends a group from outside it.
+import type { Command } from "../commands.ts";
+import type { ProviderInstance } from "../contracts.ts";
+import { createHandoffTicks } from "../handoff-ticks.ts";
+import { serverLine } from "../server-lines.ts";
+import type { BotRecord, Store, StoreChange } from "../store.ts";
+import { createTaskRunner, type TaskRunnerOptions } from "../subagent-groups/run-task.ts";
+import { createGroupScheduler, type GroupLimits, type GroupResult, type GroupRunner, type GroupScheduler, type TaskReport } from "../subagent-groups/scheduler.ts";
+import type { GroupStore } from "../subagent-groups/store.ts";
+import type { GroupWorkspaces } from "../subagent-groups/workspaces.ts";
+
+export interface SubagentGroupsHostDeps {
+  groups: GroupStore;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "appendMessage">;
+  /** Called with each change of the chats and bots. */
+  onChange(listener: (change: StoreChange) => void): unknown;
+  registry: { get(instanceId: string): ProviderInstance | null };
+  current: TaskRunnerOptions["current"];
+  folder: TaskRunnerOptions["folder"];
+  workspaces: GroupWorkspaces;
+  held(): boolean;
+  language(threadId: string): string | undefined;
+  /** Replaces the runner of tasks, for a test. */
+  run?: GroupRunner["run"];
+  limits?: Partial<GroupLimits>;
+  now?: () => number;
+  log?: (line: string) => void;
+}
+
+export interface SubagentGroupsHost extends Pick<GroupScheduler, "propose" | "approve" | "cancel" | "get" | "working" | "open" | "cut"> {
+  /** What the person's Stop does: it ends the running groups. A proposal runs nothing, so it stays for the person to decide on. */
+  stopChat(threadId: string): void;
+  stopBot(botId: string): void;
+  /** Starts the timer. Its first tick picks up what the last run of the server left. */
+  start(): void;
+  stop(): void;
+  /** Before the engines stop: what their end fails is then taken for cut, not for failed. */
+  close(): void;
+}
+
+export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): SubagentGroupsHost {
+  const { store, workspaces, held } = deps;
+  const ticks = createHandoffTicks();
+
+  function reasonOf({ status, outcome, skippedFor, text }: TaskReport, titles: ReadonlyMap<string, string>, language: string | undefined): string {
+    if (status === "skipped") return serverLine(language, "server.subagentGroup.skipped", { task: titles.get(skippedFor ?? "") ?? skippedFor ?? "" });
+    if (status === "cancelled") return serverLine(language, "server.subagentGroup.stopped");
+    if (outcome === "expired") return serverLine(language, "server.subagentGroup.expired");
+    if (outcome === "interrupted") return serverLine(language, "server.subagentGroup.interrupted");
+    return serverLine(language, "server.subagentGroup.failed", { reason: text ?? "" });
+  }
+
+  function resultText({ tasks }: GroupResult, language: string | undefined): string {
+    const titles = new Map(tasks.map(({ id, title }) => [id, title]));
+    const done = tasks.filter(({ status }) => status === "completed").length;
+    return [
+      serverLine(language, "server.subagentGroup.result", { done, total: tasks.length }),
+      ...tasks.map((task) => task.status === "completed" ? `**${task.title}**\n\n${task.text ?? ""}` : `**${task.title}**: ${reasonOf(task, titles, language)}`),
+    ].join("\n\n");
+  }
+
+  /** The message and the note of its id are written in one transaction: a second call with the id writes nothing. */
+  function say(bot: BotRecord, threadId: string, text: string, once: Command): void {
+    store.appendMessage(threadId, { role: "bot", kind: "text", text, from: { botId: bot.id, name: bot.name, color: bot.color } }, once);
+  }
+
+  const { run } = deps.run ? { run: deps.run } : createTaskRunner({ registry: deps.registry, current: deps.current, folder: deps.folder, workspaces, ...(deps.log ? { log: deps.log } : {}) });
+  const scheduler = createGroupScheduler({
+    store: deps.groups, held,
+    ...(deps.limits ? { limits: deps.limits } : {}), ...(deps.now ? { now: deps.now } : {}), ...(deps.log ? { log: deps.log } : {}),
+    runner: {
+      run,
+      async deliver(result) {
+        const { botId, threadId } = result.chat;
+        const bot = store.bot(botId);
+        // A chat that was deleted, or is in the Trash, gets nothing, and the group is done with.
+        if (!bot || !store.taskByThread(botId, threadId)) return;
+        say(bot, threadId, resultText(result, deps.language(threadId)), { kind: "subagent-group.result", key: result.deliveryId });
+      },
+      async unreadable(groupId, threadId) {
+        const bot = store.botByThread(threadId, true);
+        if (bot) say(bot, threadId, serverLine(deps.language(threadId), "server.subagentGroup.unreadable"), { kind: "subagent-group.unreadable", key: groupId });
+      },
+      clean: (keep) => workspaces.removeOthers(keep),
+    },
+  });
+
+  deps.onChange((change) => {
+    if (change.type === "bot.deleted") scheduler.cancelChats(({ botId }) => botId === change.botId, { proposals: true });
+    else if (change.type === "thread.deleted" || change.type === "thread.trashed") scheduler.cancelChats(({ threadId }) => threadId === change.threadId, { proposals: true });
+  });
+
+  return {
+    propose: scheduler.propose, get: scheduler.get, cancel: scheduler.cancel, working: scheduler.working, open: scheduler.open, cut: scheduler.cut,
+    approve(id, digest) {
+      const answer = scheduler.approve(id, digest);
+      // The timer may be set for an idle server, an hour ahead.
+      ticks.kick();
+      return answer;
+    },
+    stopChat: (threadId) => scheduler.cancelChats((chat) => chat.threadId === threadId),
+    stopBot: (botId) => scheduler.cancelChats((chat) => chat.botId === botId),
+    start: () => ticks.start({ tick: scheduler.tick, pace: scheduler.pace }),
+    stop: ticks.stop,
+    close() { scheduler.close(); ticks.stop(); },
+  };
+}
