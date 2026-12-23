@@ -208,6 +208,7 @@ export function createPagePublisher(deps: {
       ...(held ? ["It is not live, and does not update by itself: other people sign in to this server and can change files here, so its link changes only when someone who may publish asks. After a change, publish it again. Tell the person."] : []),
       ...(left ? [`An earlier page from before this server, ${left.url}, is not updated and may still open. This server can't change it or take it down; that is done where it was published. It stays on the Estates page.`] : []),
       ...(result.audience && files.some((file) => NEEDS_ORIGIN.test(file.path)) ? ["On this server a page can't fetch its own data files, or load its own fonts or JavaScript modules. Put data in the HTML or in a plain script file, then publish again."] : []),
+      ...(!result.audience && "access" in result && result.access === "invited" ? ["Only the owner of the Seira account can open it for now, after signing in; they can share it from the Estates page. Say so in your reply."] : []),
       ...(result.badge ? ["Free pages carry a small “Made with Seira” badge."] : []),
       skippedNote(bundle.skipped),
     ];
