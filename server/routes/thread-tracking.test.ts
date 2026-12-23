@@ -120,13 +120,18 @@ describe("the tracked work routes", () => {
     expect(dontTrackCount(store.group(room.id)!)).toBe(0);
     await post(third.threadId, "track");
     expect(dontTrackCount(store.bot(bot.id)!)).toBe(1);
+    store.trashTasks(bot.id, [second.threadId]);
+    expect(dontTrackCount(store.bot(bot.id)!)).toBe(0);
   });
 
-  it("does not hand the mark to a fork", async () => {
+  it("hands a fork neither the mark nor its system line", async () => {
     const { store, bot, task, post } = await fixture();
-    const line = store.appendMessage(task.threadId, { role: "user", kind: "text", text: "Plan the launch" });
     await post(task.threadId, "track");
-    expect(store.forkTask(bot.id, task.threadId, line.id)?.tracked).toBeUndefined();
+    const line = store.appendMessage(task.threadId, { role: "user", kind: "text", text: "Plan the launch" });
+    const fork = store.forkTask(bot.id, task.threadId, line.id)!;
+    expect(fork.tracked).toBeUndefined();
+    expect(store.messagesFor(fork.threadId)).toHaveLength(2);
+    expect(store.messagesFor(fork.threadId).some((message) => message.tracking)).toBe(false);
   });
 });
 

@@ -109,6 +109,17 @@ describe("planning across bots and rooms", () => {
     expect(plan.threads.map((entry) => entry.threadId).sort()).toEqual(["in-gone-project", "new", "r2"]);
   });
 
+  it("carries the mark of tracked work, and only in the form that this server stores", () => {
+    const carried = (extra: object) => planChatMerge(
+      side([{ id: "ana", threadId: "main", tasks: [task("new", extra as Partial<TaskRecord>)] }], [], { new: chain(["n1", 1]) }),
+      side([{ id: "ana", threadId: "main", tasks: [task("main")] }], [], {}),
+    ).threads[0]!.task as Partial<TaskRecord>;
+    expect(carried({ tracked: true })).toMatchObject({ tracked: true });
+    expect(carried({ untrackedAt: 5 })).toMatchObject({ untrackedAt: 5 });
+    const odd = carried({ tracked: "yes", untrackedAt: "x" });
+    expect("tracked" in odd || "untrackedAt" in odd).toBe(false);
+  });
+
   it("leaves out a conversation My Cloud deleted: it has a message from before the two were last in step", () => {
     const desktop = side([{ ...bots[0]!, tasks: [task("main"), task("deleted-there", { createdAt: 1 }), task("since", { createdAt: 50 })] }], [],
       { main: chain(["m1", 1], ["m2", 40]), "deleted-there": chain(["old", 3], ["later", 60]), since: chain(["s1", 50]) });

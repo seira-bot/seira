@@ -10,7 +10,7 @@ import type { ApprovalMode } from "../shared/approval-mode.ts";
 function forkHistory(path: Message[], messageId: string): Message[] | null {
   const anchor = path.findIndex((message) => message.id === messageId);
   if (anchor < 0 || path[anchor]?.kind !== "text" || !["user", "bot"].includes(path[anchor]!.role)) return null;
-  return structuredClone(path.slice(0, anchor + 1));
+  return path.slice(0, anchor + 1).map(({ tracking: _tracking, ...message }) => structuredClone(message)); // the fork is not tracked
 }
 
 function registerImportedFork<T extends { threadId: string }>(task: T, history: Message[], messageId: string,

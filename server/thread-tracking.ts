@@ -1,12 +1,15 @@
 // Tracked work: a conversation that a person marked as work, for the Board. The mark is on the thread's record. A change
-// also writes one system line in the thread, which carries `tracking`. Security invariant: only addTrackingLine sets that
-// field, so a reader trusts it and never the words of a line, which a bot or a person can write too.
+// also writes one system line in the thread, which carries `tracking`. Security invariant: on this server only
+// addTrackingLine sets that field, never a message, an edit or an engine event. The words prove nothing: a bot or a person
+// can write them too. A chat moved here keeps the rows its sender gave it, so the state and its actions come from the
+// thread's record, never from a line.
 import type { ServerLineKey } from "./server-lines.ts";
 import { serverLine } from "./server-lines.ts";
+import { isLiveTask } from "./thread-trash.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "./store.ts";
 
 export type TrackingChange = NonNullable<Message["tracking"]>;
-type TrackMark = { tracked?: true; untrackedAt?: number };
+type TrackMark = { tracked?: true; untrackedAt?: number; trashedAt?: number };
 export type TrackingStore = Pick<Store, "botByThread" | "groupByThread" | "taskByThread" | "groupTaskByThread" | "patchTask" | "patchGroupTask" | "appendMessage">;
 
 const LINES: Record<TrackingChange, ServerLineKey> = {
@@ -57,6 +60,6 @@ export function renameTracked(store: TrackingStore, thread: TrackedThread, title
   return true;
 }
 
-/** In how many conversations of one chat (a bot's, or a room's) the person's last word is "Don't track". */
+/** In how many conversations of one chat (a bot's, or a room's) the person's last word is "Don't track"; one in the Trash does not count. */
 export const dontTrackCount = (chat: { tasks?: readonly TrackMark[] }): number =>
-  (chat.tasks ?? []).filter((task) => task.tracked !== true && task.untrackedAt !== undefined).length;
+  (chat.tasks ?? []).filter((task) => isLiveTask(task) && task.tracked !== true && task.untrackedAt !== undefined).length;

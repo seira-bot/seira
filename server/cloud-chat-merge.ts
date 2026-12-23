@@ -113,6 +113,8 @@ function carriedTask(task: TaskRecord | GroupTaskRecord, owner: Owner, rows: rea
   const source = task as unknown as Record<string, unknown>;
   const kept = Object.fromEntries((owner.kind === "bot" ? BOT_TASK_KEYS : GROUP_TASK_KEYS)
     .filter((key) => source[key] !== undefined).map((key) => [key, structuredClone(source[key])]));
+  if (kept.tracked !== true) delete kept.tracked;
+  if (!Number.isFinite(kept.untrackedAt)) delete kept.untrackedAt;
   const order = newest(rows.filter(movesThreadToTop).map((row) => row.turnCompletedAt ?? row.at));
   const stamps = { updatedAt: Math.max(task.createdAt, newest(rows.map((row) => row.at))), ...(Number.isFinite(order) ? { lastThreadOrderAt: order } : {}) };
   if (owner.kind === "group") return { ...kept, ...stamps } as unknown as GroupTaskRecord;
