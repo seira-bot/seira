@@ -2682,7 +2682,8 @@ runs twice. You can undo it.
   A server with bots, conversations or automations of its own is refused, because a clone replaces what is there.
 - A public `https` address for the new server that the old one can reach.
 - A [passkey](#passkeys) on the old server, added at least 24 hours before. Sign in to the old server with a browser. The
-  desktop app and a phone can't start a clone.
+  desktop app can [set the new server up](#set-the-new-server-up-from-the-desktop-app), but it can't stop the old one,
+  and neither can a phone.
 - On both servers, an [update helper](#updating) that knows about clones, if the server uses one. Seira names the command
   when it is too old.
 - Free disk space: on the old server as much as a full backup needs, up to about twice the data. On the
@@ -2698,6 +2699,25 @@ runs twice. You can undo it.
    the old server makes the copy, its pages may not open: try again in a few minutes. Where nothing starts the new server
    again by itself, the page asks you to restart it by hand.
 4. When the page says that the new server works, sign in there. The old server keeps its data and stands still.
+
+### Set the new server up from the desktop app
+
+Instead of steps 1 and 2, the desktop app can install Seira on an empty Linux server over SSH and hand it to the old one.
+The app must be connected to the old server with an admin's pairing code for a computer, not one for a phone.
+
+1. Select **＋**, **Connect to a server**, then **Install on my server**. Under **What is it for?**, choose the clone of
+   your old server.
+2. Sign in to the new computer and follow the steps. The old server is asked first whether it can be cloned now.
+3. When the app says that the new server is ready, open the old one in a browser and go on with step 3 above.
+
+- The SSH sign-in stays in the app's memory for this one attempt. It is never saved, and the old server never gets it. If
+  the computer's host key changes, the app stops.
+- A computer that has Seira already is refused, however it was installed as this guide describes.
+- **Cancel**, or an install that fails, removes the new server's containers and its folder `/opt/seira`, and tries to
+  give its address back. Docker, its images and the bot sandbox's profiles stay. If the connection is lost and doesn't come back,
+  the app can't clean up, and shows the command that does.
+- When the old server refuses the new one, for example because its version is older, the new server stays installed. The
+  app shows its address and the command for a pairing code, so that you can go on by hand.
 
 **What comes along.** Bots, conversations, files, memory and settings. AI accounts, saved credentials, connected apps,
 paired devices and passkeys don't: sign in to them again on the new server. Routines, webhooks and app automations arrive

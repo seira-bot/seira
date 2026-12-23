@@ -512,6 +512,7 @@ const bridge = {
   // Install on my server (electron/vps-install.mjs): the page sends each secret once and keeps none; events carry none.
   serverInstall: {
     info: () => ipcRenderer.invoke("server-install:info"),
+    clonePlaces: () => ipcRenderer.invoke("server-install:clone-places"),
     pickKey: () => ipcRenderer.invoke("server-install:pick-key"),
     forgetHost: () => ipcRenderer.invoke("server-install:forget-host"),
     start: request => ipcRenderer.invoke("server-install:start", request),
