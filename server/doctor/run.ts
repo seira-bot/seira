@@ -6,6 +6,7 @@
 import { statSync } from "node:fs";
 
 import { ERROR_CODE_BY_CHECK, type DoctorCheckKey, type ErrorCode } from "../../shared/error-codes.ts";
+import { withLogCode } from "../log-code.ts";
 import { acquireDataDirLease, type DataDirLeaseHolder } from "../data-dir-lease.ts";
 import { DoctorBackup } from "./backup.ts";
 import { dataFormatCheck } from "./checks/data-format.ts";
@@ -172,9 +173,9 @@ export function runDoctor(options: RunDoctorOptions): DoctorReport {
 
 /** One line per check that is not simply ok, for a log. */
 export function reportLines(report: DoctorReport): string[] {
-  const lines = report.checks.filter((result) => result.status !== "ok").map((result) => result.status === "fixed"
-    ? `${result.id}: ${result.summary} Fixed: ${result.fixed}`
-    : `${result.id}: ${result.summary}${result.fixed ? ` (${result.fixed})` : ""}${result.instruction ? ` ${result.instruction}` : ""}`);
-  if (report.fix.asked && !report.fix.ran && report.fix.why) lines.push(`no fixes ran: ${report.fix.why}`);
+  const lines = report.checks.filter((result) => result.status !== "ok").map((result) => withLogCode(result.code, result.status === "fixed"
+    ? `[doctor] ${result.id}: ${result.summary} Fixed: ${result.fixed}`
+    : `[doctor] ${result.id}: ${result.summary}${result.fixed ? ` (${result.fixed})` : ""}${result.instruction ? ` ${result.instruction}` : ""}`));
+  if (report.fix.asked && !report.fix.ran && report.fix.why) lines.push(`[doctor] no fixes ran: ${report.fix.why}`);
   return lines;
 }

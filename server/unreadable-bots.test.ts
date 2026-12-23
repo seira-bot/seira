@@ -103,7 +103,7 @@ describe("a bots.json that does not load", () => {
       spy.mockRestore();
     }
     expect(printed).toHaveLength(1);
-    expect(printed[0]).toMatch(/^The server did not start: bots\.json cannot be read/);
+    expect(printed[0]).toMatch(/^\[SEI-FILE-406\] The server did not start: bots\.json cannot be read/);
     expect(exit).toHaveBeenCalledTimes(1);
   });
 });
@@ -145,7 +145,9 @@ describe("the server process on a bots.json that does not load", () => {
       const code = await new Promise<number | null>((resolve) => child.once("close", resolve));
 
       expect(code).toBe(1);
-      expect(output.split("\n").filter((line) => /bots\.json cannot be read/.test(line))).toHaveLength(1);
+      const said = output.split("\n").filter((line) => /bots\.json cannot be read/.test(line));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatch(/^\[SEI-FILE-406\] /);
       expect(output).not.toMatch(/\n\s+at /);
       await expect(fetch(`http://127.0.0.1:${port}/api/bots`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(5_000) })).rejects.toThrow();
       const file = join(dir, "bots.json");

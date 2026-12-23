@@ -177,11 +177,17 @@ describe("email sign-in attempt binding", () => {
     const token = attempts.give("other@example.test");
     const verify = vi.fn(ok);
     const { post, issue, noteFailure } = await fixture(verify, openPeople, "/api/auth/email/verify", attempts);
-    for (const cookie of [undefined, `seira_signin_attempt=${token}`]) {
-      const res = await post("her@example.test", cookie);
-      expect(res.status).toBe(401);
-      expect(await res.json()).toEqual(refusalBody(CODE_WRONG));
-    }
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const cookie of [undefined, `seira_signin_attempt=${token}`]) {
+        const res = await post("her@example.test", cookie);
+        expect(res.status).toBe(401);
+        expect(await res.json()).toEqual(refusalBody(CODE_WRONG));
+      }
+      const { errorCode } = refusalBody(CODE_WRONG);
+      expect(errorCode).toMatch(/^SEI-AUTH-/);
+      expect(warn.mock.calls.map(([line]) => String(line).startsWith(`[${errorCode}] email sign-in refused from `))).toEqual([true, true]);
+    } finally { warn.mockRestore(); }
     expect(verify).not.toHaveBeenCalled();
     expect(issue).not.toHaveBeenCalled();
     expect(noteFailure).toHaveBeenCalledTimes(2);

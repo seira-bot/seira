@@ -26,7 +26,7 @@ describe("the doctor at start", () => {
     expect(summary).toMatchObject({ version: "1.2.3", fixed: ["temp-files"], problems: [], thisStart: true });
     expect(doctorSummary()).toEqual(summary);
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/^\[doctor\] temp-files: 1 temp file .* Fixed: Moved 1 into the backup\.$/);
+    expect(lines[0]).toMatch(/^\[SEI-FILE-407\] \[doctor\] temp-files: 1 temp file .* Fixed: Moved 1 into the backup\.$/);
     expect(lines.at(-1)).toMatch(/^\[doctor\] first start of 1\.2\.3: 9 checks, 1 fixed, 0 need a person; what was changed was copied to .*doctor-backups/);
     expect(JSON.parse(readFileSync(join(data, DOCTOR_STATE_FILE), "utf8"))).toMatchObject({ version: "1.2.3" });
     // The summary names checks and counts, never a path.

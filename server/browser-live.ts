@@ -12,7 +12,7 @@ import type { Cdp, CdpListeners } from "./browser-sites.ts";
 import { relay } from "./browser-relay.ts";
 import { HOLD_LIMITS, HoldClock, type HoldLimits } from "./browser/hold.ts";
 import { BROWSER_HELD_ELSEWHERE } from "../shared/browser-held.ts";
-import { PUBLIC_ERROR_MARK, withheld } from "./public-error.ts";
+import { loggedCode, withLogCode } from "./log-code.ts"; import { PUBLIC_ERROR_MARK, withheld } from "./public-error.ts";
 
 const execute = promisify(execFile);
 /** A frame of the largest page the view sizes (MAX_PAGE_PIXELS) is up to about 2.8 MB of base64 for a page of noise, and two
@@ -588,7 +588,7 @@ export class BrowserLive {
     } catch (error) {
       if (viewer.abort.signal.aborted || !this.current(viewer)) throw new BrowserLiveError("This browser view is no longer available.", 409);
       if (timedOut(error)) throw new BrowserBusyError();
-      console.warn("browser-live:", error);
+      console.warn(withLogCode(loggedCode(error), "browser-live:"), error);
       if (browserLaunchFailure(error)) {
         // A daemon holding a launch config Chrome cannot satisfy here (headed, no display) fails every command until killed, so discard the session once.
         this.resetSession(viewer, "a failed browser launch");
@@ -844,7 +844,7 @@ export class BrowserLive {
       }, HEARTBEAT_MS);
       viewer.heartbeat.unref();
     } catch (error) {
-      if (!viewer.closed) console.warn("browser-live:", error);
+      if (!viewer.closed) console.warn(withLogCode(loggedCode(error), "browser-live:"), error);
       if (error instanceof BrowserUnresponsiveError) this.startEvents(viewer);
       if (options.res.headersSent) {
         const busy = error instanceof BrowserBusyError;

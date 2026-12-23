@@ -61,7 +61,7 @@ export function doctorAtStart(dataDir: string, version: string, options: Partial
     }
     const report = runDoctor({ ...options, dataDir, version, mode: "start", fix: true });
     const lines = reportLines(report);
-    for (const line of lines) log(`[doctor] ${line}`);
+    for (const line of lines) log(line);
     log(`[doctor] ${state ? `first start of ${version} (last: ${state.version})` : `first start of ${version}`}: ${report.counts.checked} checks, ${report.counts.fixed} fixed, ${report.counts.problems} need a person${report.backup ? `; what was changed was copied to ${report.backup} first` : ""}.`);
     const summary = summaryOf(report);
     current = { ...summary, thisStart: true };

@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../server-line-packs.ts";
 import type { BotRecord, Message } from "../store.ts";
@@ -309,6 +309,17 @@ describe("Use a saved one on a secret card", () => {
   const KEY = "sk_test_fake-picked-1";
   const card = async (one: ReturnType<typeof fixture>, extra: Record<string, unknown> = {}) =>
     String((await one.cards.requestCredential(one.bot, "t1", { label: "Stripe secret key", reason: "For test charges.", delivery: "ref", ...extra })).body.messageId);
+
+  it("logs a value that could not be kept after the error code that the person gets, without the value", async () => {
+    const one = fixture();
+    const id = await card(one);
+    vi.spyOn(one.vaultStore, "saveSecret").mockImplementation(() => { throw new Error("ENOSPC: no space left on device"); });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(one.cards.saveCustomSecret("ledger", "t1", id, KEY)).toMatchObject({ status: 500, body: { errorCode: "SEI-SEC-401" } });
+      expect(warn.mock.calls).toEqual([["[SEI-SEC-401] secret card: could not keep a secret: ENOSPC: no space left on device"]]);
+    } finally { warn.mockRestore(); }
+  });
 
   it("offers saved secrets whose names could fit, by name only; picking one lets the bot use it and answers the card", async () => {
     const one = fixture();

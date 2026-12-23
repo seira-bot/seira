@@ -305,7 +305,7 @@ the machine ([doctor --host](headless-cli.md#doctor---host)), `SEI-FILE-` codes 
 ([the doctor](#the-doctor-checking-and-repairing-the-data)).
 
 When the server also writes such a failure to its log, the line starts with the same code, for example
-`[SEI-INST-405] standalone codex: …`. Search the log for the code to find it:
+`[SEI-INST-405] standalone opencode: …`. Search the log for the code to find it:
 
 ```sh
 journalctl --user -u seira | grep -F '[SEI-INST-405]'

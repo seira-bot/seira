@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
+import { ERROR_CODE_BY_CHECK } from "../shared/error-codes.ts";
+import { withLogCode } from "./log-code.ts";
 import { BOTS_FILE, isListOfRecords } from "./registry-store.ts";
 
 /** bots.json or groups.json is there, and it does not read as a list. */
@@ -53,7 +55,7 @@ export function openStoreOrExit<T>(open: () => T, exit: (code: number) => never 
     return open();
   } catch (error) {
     if (!(error instanceof UnreadableBotsError)) throw error;
-    console.error(error.message);
+    console.error(withLogCode(ERROR_CODE_BY_CHECK["data.registry"].code, error.message));
     return exit(1);
   }
 }
