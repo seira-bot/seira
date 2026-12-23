@@ -32,8 +32,8 @@ export function runningGroups(dataDir: () => string) {
   /** "running", "stopped", or "refused" when the server looked at it by itself: its model is not offered. */
   const outcome = (id: string) => { const group = groups((store) => store.get(id)); return group && group !== "unreadable" ? group.tasks[0]!.outcome ?? group.phase : group; };
   /** The server looks once by itself, when it has read its engines. Waits until that is over: the next look is an hour later. */
-  async function firstLook(chat: SubagentGroup["chat"], approvedBy: string, more: Partial<PlannedTask> = {}): Promise<void> {
-    const seen = running(chat, approvedBy, more);
+  async function firstLook(chat: SubagentGroup["chat"], approvedBy: string): Promise<void> {
+    const seen = running(chat, approvedBy);
     for (let wait = 0; wait < 40 && outcome(seen) === "running"; wait += 1) await new Promise((next) => setTimeout(next, 250));
   }
   /** Waits until the server stops a group that `make` starts. `make` also has to make the server look at it, because an

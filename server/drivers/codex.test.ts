@@ -1866,6 +1866,25 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(thread.params.config["shell_environment_policy.exclude"]).toEqual(expect.arrayContaining(["SEIRA_CODEX_AUTH_SECRET", "SEIRA_CODEX_AUTH_SOCKET"]));
     });
 
+    it("names no account while it signs out, after it was removed, or without a sign-in", async () => {
+      plan();
+      const identity = { endpoint: "e", account: "a" };
+      vi.spyOn(ChatGptPlanAuthController.prototype, "turnIdentity").mockReturnValue(identity);
+      let signedOut = () => {};
+      vi.spyOn(ChatGptPlanAuthController.prototype, "signOut").mockImplementation(() => new Promise<void>((resolve) => { signedOut = resolve; }));
+      await create({ authMode: "chatgpt-plan" });
+      const ask = () => instance.identity!({ model: "gpt-6.1-sol" });
+      expect(await ask()).toEqual(identity);
+      const leaving = instance.signOut!();
+      expect(await ask()).toBeNull();
+      await new Promise((next) => setTimeout(next, 0));
+      signedOut();
+      await leaving;
+      expect(await ask()).toEqual(identity);
+      await instance.dispose();
+      expect(await ask()).toBeNull();
+    });
+
     it.each(["new login", "sign out"])("revokes a running task's token capability on %s", async (action) => {
       process.env.FAKE_CODEX_VERSION = "codex-cli 0.165.0";
       plan();

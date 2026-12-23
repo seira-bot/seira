@@ -173,6 +173,71 @@ it("starts nothing for a person who left while the providers were asked", async 
   expect(turns).toEqual([]);
 });
 
+/** Holds the next answer of the providers until the test lets it go. */
+function hold() {
+  let go: (() => void) | undefined;
+  identityOf = async (id) => { if (!go) await new Promise<void>((resolve) => { go = resolve; }); return reaches[id] ?? null; };
+  return { asked: () => until(() => expect(go).toBeDefined()), go: () => go!() };
+}
+
+it.each([
+  ["who asks", { by: "p_bo" }, { ok: true, duplicate: false }], ["a pause", { paused: true }, { ok: false, reason: "held" }],
+])("approves by what holds after the providers answered: %s", async (_name, change, answer) => {
+  let now: { by: string; paused: boolean } = { by: ADA, paused: false };
+  const { host, store } = boot({ approver: () => now.by, paused: () => now.paused }), group = await proposed(host, store, "one"), held = hold();
+  const waiting = host.approve(group.id, group.digest, asked);
+  await held.asked();
+  now = { ...now, ...change };
+  held.go();
+  expect(await waiting).toEqual(answer);
+  expect((host.get(group.id) as SubagentGroup).approvedBy).toBe(answer.ok ? "p_bo" : undefined);
+});
+
+describe("a proposal whose providers take long to answer", () => {
+  const world = { held: false, paused: false, keys: "several" };
+  type World = ReturnType<typeof boot> & { botId: string };
+  it.each<[string, (one: World) => void, string]>([
+    ["the server got a new owner", ({ host }) => host.endAll(), "not_here"],
+    ["the bot was deleted", ({ store, botId }) => { store.deleteBot(botId); }, "not_here"],
+    ["the bot was paused", () => { world.paused = true; }, "not_here"],
+    ["the server is held", () => { world.held = true; }, "held"],
+    ["the model was taken back", ({ host }) => host.grants.set(ADA, []), "problems"],
+    ["the keys stand for others", () => { world.keys = "own:"; }, "problems"],
+  ])("is not stored once %s", async (_name, change, reason) => {
+    Object.assign(world, { held: false, paused: false, keys: "several" });
+    let store: Store | undefined;
+    const booted = boot({ held: () => world.held, paused: () => world.paused, keysOf: () => world.keys, standing: ({ botId }) => (store?.bot(botId) ? { approvalMode: "full", mayWrite: true } : null) });
+    store = booted.store;
+    const bot = store.createBot({ name: "Scout" }), chat = { botId: bot.id, threadId: store.createTask(bot.id, "Launch", false)!.threadId }, holding = hold();
+    const waiting = booted.host.propose(chat, proposal("one"));
+    await holding.asked();
+    change({ ...booted, botId: bot.id });
+    holding.go();
+    expect(await waiting).toMatchObject({ ok: false, reason });
+    expect(booted.runtime.groups.stoppableIds()).toEqual([]);
+  });
+});
+
+it("asks a provider once for several tasks on one model, and with the task's folder at a start", async () => {
+  const { host, store } = boot(), asks = vi.fn(async (_turn: { model: string; cwd?: string }) => reaches.one!);
+  instances.get("one")!.identity = asks;
+  const bot = store.createBot({ name: "Scout" }), [task] = proposal("one").tasks;
+  const answer = await host.propose({ botId: bot.id, threadId: store.createTask(bot.id, "Launch", false)!.threadId }, { tasks: ["a", "b", "c"].map((id) => ({ ...task, id })) });
+  if (!answer.ok) throw new Error(JSON.stringify(answer));
+  expect(asks).toHaveBeenCalledTimes(1);
+  await host.approve(answer.group.id, answer.group.digest, asked);
+  await until(() => expect(turns.length).toBeGreaterThan(0));
+  expect(asks.mock.calls.slice(0, 3).map(([{ cwd }]) => typeof cwd)).toEqual(["undefined", "undefined", "string"]);
+});
+
+it("forgets what the providers were when the server gets a new owner", async () => {
+  const { host, store, runtime } = boot();
+  await proposed(host, store, "one");
+  expect(runtime.groups.providers.get({ instanceId: "one", model: "m" })).toBeDefined();
+  host.endAll();
+  expect(runtime.groups.providers.get({ instanceId: "one", model: "m" })).toBeUndefined();
+});
+
 it("puts neither the key nor the address in the database, the log or an answer", async () => {
   const { host, store, runtime } = boot(), group = await proposed(host, store, "one");
   await host.approve(group.id, group.digest, asked);

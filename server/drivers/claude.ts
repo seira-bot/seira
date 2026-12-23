@@ -1881,7 +1881,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     };
 
     const login = new ClaudeLoginController({ cli: config.cli, environment, onAuthenticated: async () => { await refreshModels(); } });
-    let lastAuth: Awaited<ReturnType<typeof claudeAuthStatus>> = {}; const identityOf = async (model: string, cwd?: string) => { const own = config.managed || Boolean(config.endpointModels), turnModel = own ? undefined : await resolveClaudeTurnModel(model, environment()), env = environment(turnModel); return claudeIdentity({ cli: config.cli, env, cwd, accountKeys: CLAUDE_ACCOUNT_ENV_KEYS, settings: !own && applyClaudeInject({ ...env }, turnModel).injected ? {} : readClaudeAuthSettings(env, input.environment) }); };
+    let lastAuth: Awaited<ReturnType<typeof claudeAuthStatus>> = {}; const identityOf = async (model: string, cwd?: string) => { await ensureCliVersion(environment()); const own = config.managed || Boolean(config.endpointModels), turnModel = own ? undefined : await resolveClaudeTurnModel(model, environment()), env = environment(turnModel); return claudeIdentity({ cli: config.cli, env, cwd, configDir: resolveClaudeConfigDir(undefined, env), loadsUserSettings: inheritsUserConfig(env) || cliVersion === null || !claudeCliSupports(cliVersion, "--setting-sources"), settings: !own && applyClaudeInject({ ...env }, turnModel).injected ? {} : readClaudeAuthSettings(env, input.environment) }); };
 
     const snapshot = async (): Promise<ProviderSnapshot> => {
       const env = environment();

@@ -54,9 +54,9 @@ export function claudeLoginIdentity(cli: string, env: NodeJS.ProcessEnv, run: ty
       if (error) return resolve(null);
       try {
         const status = JSON.parse(stdout) as Record<string, unknown> | null;
-        const { loggedIn, authMethod, apiProvider, email, orgId, orgName } = status ?? {};
-        if (loggedIn !== true || authMethod !== "claude.ai" || (apiProvider !== undefined && apiProvider !== "firstParty") || typeof email !== "string" || !email.trim()) return resolve(null);
-        resolve(JSON.stringify([email.trim().toLowerCase(), orgId ?? null, orgName ?? null]));
+        const { loggedIn, authMethod, apiProvider, email, orgId } = status ?? {};
+        if (loggedIn !== true || authMethod !== "claude.ai" || (apiProvider !== undefined && apiProvider !== "firstParty") || typeof email !== "string" || !email.trim() || typeof orgId !== "string" || !orgId.trim()) return resolve(null);
+        resolve(JSON.stringify([email.trim().toLowerCase(), orgId.trim()]));
       } catch {
         resolve(null);
       }

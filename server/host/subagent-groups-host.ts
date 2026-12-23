@@ -1,4 +1,6 @@
 // The server's one scheduler of subagent groups: its timer, where a result lands, and what ends a group from outside it.
+import { isDeepStrictEqual } from "node:util";
+
 import type { Command } from "../commands.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { createHandoffTicks } from "../handoff-ticks.ts";
@@ -122,30 +124,39 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     const standing = grants.madeFor() === deps.keysOf() ? deps.standing(chat, person) : null;
     return standing && { ...standing, models: grants.get(person) };
   }
+  const allowed = (chat: SubagentGroup["chat"], person: string) => deps.paused(chat.botId) ? null : authority(chat, person);
+  /** Asks each provider once for each model, however many tasks use it. */
+  function bindOnce(): (selection: PlannedTask["selection"]) => ReturnType<typeof bind> {
+    const asked = new Map<string, ReturnType<typeof bind>>();
+    return ({ instanceId, model }) => {
+      const key = JSON.stringify([instanceId, model]), answer = asked.get(key) ?? bind({ instanceId, model });
+      asked.set(key, answer);
+      return answer;
+    };
+  }
   /** Security invariant: what the person allows is read after the providers, which can take seconds to answer, and the
    * task's own provider after the list of them, which can be a minute old. */
   async function current(chat: SubagentGroup["chat"], person: string, task?: PlannedTask, cwd?: string) {
-    const engines = await deps.engines(), allowed = () => deps.paused(chat.botId) ? null : authority(chat, person);
-    const before = allowed();
+    const engines = await deps.engines(), before = allowed(chat, person);
     // A task that is refused anyway asks no provider.
     const bound = task && before && !startProblem(task, engines, before) ? await bind(task.selection, cwd) : null;
-    const now = allowed();
+    const now = allowed(chat, person);
     return now && { engines, bound, authority: now };
   }
   /** The plan with what each provider reaches now, or the tasks whose provider cannot say. */
   async function withProviders(tasks: readonly SettledTask[]): Promise<{ tasks: PlannedTask[]; problems: GroupProblem[] }> {
-    const planned: PlannedTask[] = [], problems: GroupProblem[] = [];
+    const planned: PlannedTask[] = [], problems: GroupProblem[] = [], ask = bindOnce();
     for (const task of tasks) {
-      const { instanceId, model } = task.selection, bound = await bind(task.selection);
+      const { instanceId, model } = task.selection, bound = await ask(task.selection);
       if (bound) planned.push({ ...task, provider: bound.binding });
       else problems.push({ code: "no_model", taskId: task.id, refused: [{ choice: { provider: instanceId, model }, reason: "account_unknown" }] });
     }
     return { tasks: planned, problems };
   }
   async function changedProviders({ tasks }: SubagentGroup) {
-    const changed: Array<{ taskId: string; reason: StartProblem["reason"] }> = [];
+    const changed: Array<{ taskId: string; reason: StartProblem["reason"] }> = [], ask = bindOnce();
     for (const { plan } of tasks) {
-      const problem = providerProblem(plan, (await bind(plan.selection))?.binding);
+      const problem = providerProblem(plan, (await ask(plan.selection))?.binding);
       if (problem) changed.push({ taskId: plan.id, reason: problem.reason });
     }
     return changed;
@@ -213,7 +224,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     queueMicrotask(() => { reviewing = false; review(); });
   }
 
-  let closed = false;
+  let closed = false, owners = 0;
   // At a shutdown the providers stop too, and the next start goes on with their tasks.
   function stopInstances(instanceIds: readonly string[]): void {
     if (closed) return;
@@ -232,14 +243,22 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   return {
     async propose(chat, proposal) {
       settlePeople();
-      const now = await current(chat, deps.proposer(chat.threadId));
+      const person = deps.proposer(chat.threadId), owner = owners;
+      const now = await current(chat, person);
       if (held()) return { ok: false, reason: "held" };
-      if (!now) return { ok: false, reason: "not_here" };
-      const plan = planGroup(proposal, now.engines, now.authority);
-      if (!plan.ok) return { ok: false, reason: "problems", problems: plan.problems };
-      const { tasks, problems } = await withProviders(plan.tasks);
-      if (held()) return { ok: false, reason: "held" };
-      return problems.length ? { ok: false, reason: "problems", problems } : { ok: true, group: scheduler.propose(chat, tasks) };
+      if (!now || owner !== owners) return { ok: false, reason: "not_here" };
+      for (let plan = planGroup(proposal, now.engines, now.authority); ;) {
+        if (!plan.ok) return { ok: false, reason: "problems", problems: plan.problems };
+        const { tasks, problems } = await withProviders(plan.tasks);
+        if (held()) return { ok: false, reason: "held" };
+        // The providers can take seconds to answer: what is stored is what the person and the chat allow after that.
+        settlePeople();
+        const authority = owner === owners ? allowed(chat, person) : null;
+        if (!authority) return { ok: false, reason: "not_here" };
+        const again = planGroup(proposal, now.engines, authority);
+        if (isDeepStrictEqual(again, plan)) return problems.length ? { ok: false, reason: "problems", problems } : { ok: true, group: scheduler.propose(chat, tasks) };
+        plan = again;
+      }
     },
     grants: {
       get(person) { settlePeople(); return grants.get(person); },
@@ -247,7 +266,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     },
     review: reviewSoon,
     get: scheduler.get, cancel: scheduler.cancel, working: scheduler.working, approversIn: scheduler.approversIn, open: scheduler.open, cut: scheduler.cut,
-    endAll() { try { scheduler.endAll(); } finally { grants.clear(); deps.groups.providers.clear(); } },
+    endAll() { owners += 1; try { scheduler.endAll(); } finally { grants.clear(); deps.groups.providers.clear(); } },
     async approve(id, digest, auth) {
       const asks = (): { group: SubagentGroup; by: string } | Extract<GroupApproval, { ok: false }> => {
         const group = scheduler.get(id);

@@ -450,7 +450,7 @@ if (argv[0] === "auth" && argv[1] === "status") {
   }
   const loggedIn = auth === "in" || auth === "api-key" || (auth === "inherited-api-key" && Boolean(process.env.ANTHROPIC_API_KEY));
   process.stdout.write(
-    JSON.stringify({ loggedIn, authMethod: !loggedIn ? "none" : auth === "api-key" ? "api_key" : "claude.ai", apiProvider: "firstParty", ...(loggedIn && process.env.FAKE_CLAUDE_AUTH_EMAIL ? { email: process.env.FAKE_CLAUDE_AUTH_EMAIL } : {}) }) + "\n",
+    JSON.stringify({ loggedIn, authMethod: !loggedIn ? "none" : auth === "api-key" ? "api_key" : "claude.ai", apiProvider: "firstParty", ...(loggedIn && process.env.FAKE_CLAUDE_AUTH_EMAIL ? { email: process.env.FAKE_CLAUDE_AUTH_EMAIL, orgId: "org-fixture" } : {}) }) + "\n",
     () => process.exit(auth === "out" ? 1 : 0),
   );
 }
