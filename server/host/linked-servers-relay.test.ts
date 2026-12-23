@@ -73,11 +73,11 @@ function links(label: string, relay: FakeRelay, more: Partial<LinkedServersDeps>
 }
 
 /** A server whose relay connection carries its phones and its links. `reached` holds what got to its own router. */
-async function inviter(relay: FakeRelay, more: Partial<LinkedServersDeps> = {}) {
+async function inviter(relay: FakeRelay, more: Partial<LinkedServersDeps> = {}, hostId = randomBytes(16)) {
   const side = links("head", relay, more);
   const sessions = new SessionRegistry({ file: join(side.dataDir, "sessions.json") });
   cleanup.push(() => sessions.close());
-  const hostId = randomBytes(16), reached: string[] = [];
+  const reached: string[] = [];
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://server");
     reached.push(`${req.method} ${url.pathname}`);
@@ -219,9 +219,30 @@ describe("a guest of the relay host", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("with a live session keeps its place when the set is full, and a new value waits for room", async () => {
+    const old = Array.from({ length: MAX_ADMISSIONS }, (_, n) => guest(`link:${n}`, false)), last = old.at(-1)!;
+    let named = old.slice(0, -1);
+    const { registry, key } = registryOf(() => named);
+    expect(registry.guestRoom()).toBe(1);
+    named = old;
+    expect(registry.guestRoom()).toBe(0);
+    const near: { session?: E2ESession<never> } = {}, far: { session?: { receive(data: Uint8Array, binary: boolean): void; transportClosed(code: number): void } } = {};
+    const to = (end: typeof far): RecordTransport => ({ send: (data) => { const copy = Buffer.from(data); queueMicrotask(() => end.session?.receive(copy, true)); }, close: (code) => { queueMicrotask(() => end.session?.transportClosed(code)); }, bufferedAmount: 0, onceDrained: (listener) => listener() });
+    far.session = registry.accept(to(near), TRANSPORT_RELAY, "relay", () => Promise.reject(new Error("no streams")))!;
+    near.session = E2ESession.phone({ transport: to(far), transportByte: TRANSPORT_RELAY, remoteStatic: key.publicKey, psk: last.psk, app: "test/1" });
+    await near.session.ready;
+    named = [guest("link:new", false), ...old];
+    const set = registry.admissionSet();
+    expect(set).toHaveLength(MAX_ADMISSIONS);
+    expect(set).toContain(last.admHash);
+    expect(registry.leftOut(set)).toEqual([]);
+    expect(registry.leftOut(set.filter((one) => one !== last.admHash))).toEqual([last.id]);
+    near.session.shutdown();
+  });
+
   it("passes on only the headers that a link's requests need", async () => {
     let seen: IncomingMessage["headers"] = {};
-    const { guests } = createRelayGuests({ file: { v: 1, links: [], invites: [] }, now: Date.now, live: () => true, tooMany: "", accept: async () => {}, exchange: async ({ req }) => { seen = req.headers; } });
+    const { guests } = createRelayGuests({ file: { v: 1, links: [], invites: [] }, now: Date.now, live: () => true, tooMany: "", accept: async () => {}, evicted: () => {}, exchange: async ({ req }) => { seen = req.headers; } });
     const kept = { authorization: "Bearer lsk_x", "content-type": "application/json", "content-length": "2", "transfer-encoding": "chunked", "x-seira-bot-link": "2" };
     const headers: Record<string, string> = { ...kept, host: "127.0.0.1", cookie: "seira_session=x", origin: "https://a.example", "x-forwarded-for": "127.0.0.1", "x-seira-cli-owner": "x", "accept-encoding": "gzip" };
     await guests.serve("link:0123456789abcdef", { method: "POST", url: "/api/linked-servers/sync", headers, resume: () => {} } as unknown as IncomingMessage, {} as ServerResponse);
@@ -384,7 +405,60 @@ describe("a link through Seira Relay", () => {
 
     expect(branch.view()?.state).toBe("online");
     await head.made.remove(second!.id, CLI);
-    await until(() => branch.view()?.state !== "online", "the joiner's link down");
+    await until(() => branch.view()?.state === "ended", "the joiner told");
+  }, 30_000);
+
+  it("tells a joiner that has no request open inside its session, and never with the relay's own close", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay), kept = await linked(relay, head, "kept"), gone = await linked(relay, head, "gone");
+    const saidRemoved: string[] = [];
+    const routeOf = (one: typeof kept, name: string) => {
+      const made = createRelayRoute({ descriptor: one.e2e, kind: "link", secret: () => one.token, removed: () => { saidRemoved.push(name); }, allowLoopback: true, baseUrl: () => relay.url });
+      cleanup.push(() => made.close());
+      return made.fetch(`${RELAY_ORIGIN}/api/linked-servers/sync`, { method: "POST", headers: { ...JSON_TYPE, authorization: `Bearer ${one.token}` }, body: syncBody });
+    };
+    expect([(await routeOf(kept, "kept")).status, (await routeOf(gone, "gone")).status]).toEqual([200, 200]);
+    await head.made.remove(gone.id, CLI);
+    await until(() => saidRemoved.length > 0, "the removal inside the session");
+    await until(() => !head.admitted("link", gone.token), "the removed link out of the admission set");
+    relay.forgeClose(4001);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(saidRemoved).toEqual(["gone"]);
+  }, 30_000);
+
+  it("tells a removed link so also when another link's sessions end in the same moment", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay), locked = await linked(relay, head, "locked"), gone = await linked(relay, head, "gone");
+    for (let n = 0; n < 5; n += 1) await sync(locked.session, "slt_wrong");
+    await head.made.remove(gone.id, CLI);
+    await gone.session.closed;
+    expect(gone.session.removed).toBe(true);
+    await locked.session.closed;
+    expect(locked.session.removed).toBe(false);
+  }, 30_000);
+
+  it("ends the session and the admission of a link whose joiner stayed away for 30 days", async () => {
+    let skew = 0;
+    const relay = await fakeRelay(), head = await inviter(relay, { now: () => Date.now() + skew }), away = await linked(relay, head, "away");
+    skew = 31 * 24 * 60 * 60_000;
+    head.made.start();
+    expect(head.view()?.state).toBe("ended");
+    await away.session.closed;
+    await until(() => !head.admitted("link", away.token), "the expired link out of the admission set");
+  }, 30_000);
+
+  it("comes back when the inviter restarts, and still ends when the inviter then removes it", async () => {
+    const relay = await fakeRelay(), before = await inviter(relay), branch = links("branch", relay);
+    await branch.made.join(before.invite().text, CLI);
+    await until(() => branch.view()?.state === "online" && before.view()?.state === "online", "online");
+    before.phoneRelay.stop();
+    before.close();
+    before.sessions.close();
+    await until(() => branch.view()?.state === "offline", "the inviter gone");
+    const head = await inviter(relay, { dataDir: before.dataDir }, before.hostId);
+    head.made.start();
+    await until(() => branch.view()?.state === "online" && head.view()?.state === "online", "online after the restart");
+    expect(head.view()).toMatchObject({ name: "branch", role: "inviter", route: "relay" });
+    await head.made.remove(head.view()!.id, CLI);
+    await until(() => branch.view()?.state === "ended", "the joiner told");
   }, 30_000);
 
   it("tells the inviter when the joiner removes it", async () => {
@@ -448,6 +522,10 @@ describe("a link through Seira Relay", () => {
     const open = () => held.map((own) => own.filter((session) => session.state === "open").length);
     await until(() => open().reduce((sum, one) => sum + one, 0) <= MAX_GUEST_SESSIONS && Math.max(...open()) <= MAX_SESSIONS_PER_GUEST, "the session bounds");
     expect(Math.min(...open())).toBeGreaterThanOrEqual(1);
+    const evicted = head.rows.filter((row) => row.action === "linked-server.relay-evict");
+    expect(evicted.length).toBeGreaterThan(0);
+    expect(evicted[0]).toMatchObject({ category: "linked-server", target: { kind: "linked-server", name: "p0" }, actor: { kind: "linked-server" }, after: { reason: "own", count: 1 } });
+    expect(new Set(evicted.map((row) => row.target?.id)).size).toBe(evicted.length);
     expect((await http(await phone(relay, head), "GET", "/api/health")).status).not.toBe(404);
   }, 40_000);
 
@@ -485,7 +563,7 @@ describe("the joiner's requests through the relay", () => {
     const dataDir = tempDir("host"), hostId = randomBytes(16);
     const sessions = new SessionRegistry({ file: join(dataDir, "sessions.json") });
     let descriptor: () => unknown = () => null;
-    const guests: LinkGuests = { serve, attach: (one) => { descriptor = () => one.descriptor(); },
+    const guests: LinkGuests = { serve, evicted: () => {}, attach: (one) => { descriptor = () => one.descriptor(); },
       named: (id, hid) => secrets.map(([kind, secret]) => ({ id: `${kind}:x`, psk: linkPsk(kind, credentialHash(secret), id), admHash: admissionHash(linkAdmission(kind, credentialHash(secret), hid)), once: false })) };
     const iat = Math.floor(Date.now() / 1000);
     const phoneRelay = startPhoneRelay({ env: { SEIRA_PHONE_RELAY: "1", SEIRA_PHONE_RELAY_URL: relay.url }, dataDir, sessions, handle: () => {}, links: guests, ...(streamDeadlines ? { streamDeadlines } : {}), serverName: () => "h", publicOrigin: () => null, version: "0.1.152", refusal: null, log: () => {},

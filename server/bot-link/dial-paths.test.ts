@@ -179,6 +179,26 @@ describe("a dialer that keeps to the other side's limits", () => {
     expect(received).toEqual([]);
     expect(logs[0]).toContain("too large");
   });
+  it("gives up an answer that is not whole in time, however steadily it comes", async () => {
+    const { link } = fakeLink(), logs: string[] = [], online: boolean[] = [];
+    Object.assign(link, { setOnline: (_peer: string, next: boolean) => { online.push(next); } });
+    let drip: NodeJS.Timeout | undefined, dripping = true;
+    const slowly = () => new ReadableStream<Uint8Array>({
+      start(to) { drip = setInterval(() => { to.enqueue(new Uint8Array([32])); }, 10); },
+      cancel() { clearInterval(drip); dripping = false; },
+    });
+    const dialer = createDialer({ link, holdMs: 50, answerMax: 1_000_000, answerMs: 150, log: (line) => { logs.push(line); }, fetch: (async () => new Response(slowly(), { status: 200 })) as typeof fetch });
+    const started = Date.now();
+    dialer.start();
+    while (logs.length === 0 && Date.now() - started < 5_000) await new Promise((resolve) => setTimeout(resolve, 10));
+    await dialer.stop();
+    dialer.close();
+    clearInterval(drip);
+    expect(logs[0]).toContain("did not arrive whole");
+    expect([dripping, online.includes(true)]).toEqual([false, false]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(140);
+  });
+
   it("makes the folder of a file only once there is room for it", async () => {
     const to = join(tempDir(), "spool", "h1", "sent", "0-a.txt");
     for (const room of [() => null, () => () => {}]) {

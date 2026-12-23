@@ -75,7 +75,7 @@ it("retains empty teams, moves existing bots, and keeps legacy imports additive 
     expect(await messages()).toEqual(transcript);
     await api("/api/sidebar-sections?section=missing", "DELETE", undefined, 404);
 
-    await waitForExit(fixture.child, { signal: "SIGTERM" });
+    await waitForExit(fixture.child, { signal: "SIGTERM", graceMs: 15_000 });
     const env: NodeJS.ProcessEnv = {};
     for (const key of ["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ"]) {
       if (process.env[key]) env[key] = process.env[key];
@@ -116,7 +116,7 @@ it("retains empty teams, moves existing bots, and keeps legacy imports additive 
     await control("send-channel", "--channel", room.id, "--text", "Keep this group conversation through recovery.");
     expect(await control("wait", "--channel", room.id, "--timeout", "30")).toMatchObject({ status: "settled" });
     const roomMessages = (await control("messages", "--channel", room.id, "--limit", "10") as any).messages;
-    await waitForExit(restarted, { signal: "SIGTERM" });
+    await waitForExit(restarted, { signal: "SIGTERM", graceMs: 15_000 });
     const legacyBots = readRegistry(dataDir).bots;
     const legacyGroups = readRegistry(dataDir).rooms;
     const legacyBot = legacyBots.find((bot: any) => bot.id === a.id);
@@ -142,7 +142,7 @@ it("retains empty teams, moves existing bots, and keeps legacy imports additive 
     expect(readFileSync(logPath, "utf8")).toContain("[teams] Startup could not register team names");
     evidence.push({ malformedRegistryRestart: true, legacyBotAndGroupMigrated: true, conversationsRetained: true, laterTeamWritesRejected: true });
   } finally {
-    await waitForExit(restarted, { signal: "SIGTERM" });
+    await waitForExit(restarted, { signal: "SIGTERM", graceMs: 15_000 });
     await fixture.close();
     const evidencePath = `${logPath}.team-lifecycle.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));

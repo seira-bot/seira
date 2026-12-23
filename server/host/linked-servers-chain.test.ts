@@ -50,12 +50,14 @@ async function server(label: string, bots: Bot[], { ownLink = false } = {}) {
   const rows: Array<Omit<AdminActionRow, "at">> = [];
   const runs: HandoffView[] = [];
   const logs: string[] = [];
-  /** `stuck`: the coordinator the link host sees stops nothing, as when work cannot be stopped at once. */
-  const knobs: { run(node: HandoffView, signal: AbortSignal): Promise<HostTurnResult>; stuck: boolean } = {
+  /** `stuck`: the coordinator the link host sees stops nothing, as when work cannot be stopped at once. `cancelFails`: its
+   * record cannot be written. */
+  const knobs: { run(node: HandoffView, signal: AbortSignal): Promise<HostTurnResult>; stuck: boolean; cancelFails?: boolean } = {
     run: async (node) => ({ ok: true, text: `${node.botId} did: ${node.text}` }), stuck: false };
   let opened = 0, port = 0, turns = 0;
   let coordinator: Coordinator | undefined;
   const seen = (): Coordinator => {
+    if (knobs.cancelFails) return new Proxy(coordinator!, { get: (all, prop) => (prop === "cancelUnder" ? () => { throw new Error("disk full"); } : Reflect.get(all, prop)) });
     if (!knobs.stuck) return coordinator!;
     return new Proxy(coordinator!, { get: (target, prop) => {
       if (prop === "cancelUnder" || prop === "cancelDirect") return () => {};
@@ -343,6 +345,21 @@ describe("when a link ends", () => {
       expect(signals.at(-1)?.aborted).toBe(true);
     }, 60_000);
   }
+
+  it("ends the link when that work could not be stopped, and stops it later", async () => {
+    const { head, branch, ids, kept } = await keeperAtWork(false);
+    head.knobs.cancelFails = true;
+    expect(await branch.linked.remove(ids.branch, ADMIN)).toBe(true);
+    await until(() => head.linked.list().find((one) => one.id === ids.head)?.state === "ended", "the link ends");
+    await until(() => head.logs.some((line) => line.includes("did not stop yet")), "the failure is on record");
+    expect(head.coordinator!.node(kept.id)?.status).toBe("running");
+    head.restart();
+    expect(head.logs.filter((line) => line.includes("did not stop yet")).length).toBeGreaterThan(1);
+    expect(head.coordinator!.node(kept.id)?.status).not.toBe("cancelled");
+    head.knobs.cancelFails = false;
+    head.restart();
+    await until(() => head.coordinator!.node(kept.id)?.status === "cancelled", "the keeper stops");
+  }, 60_000);
 
   it("keeps the cap and the rule against other servers on work that could not stop, also after a restart", async () => {
     const { head, ids, kept, clerk } = await keeperAtWork(true);

@@ -32177,6 +32177,7 @@
       "activity.action.linked-server.a2a-add": "f7ee9591d66fef2aede8115158818920892007ebfa3403e7332126117d4aee8e",
       "activity.action.linked-server.update": "87fb51d0db442050c19129ac7c0c76611404165f198afcf95e6bdbb9b927cec9",
       "activity.action.linked-server.token-rotate": "c554cb3f3ba1029d64bc940b62e2f88a9987f334f29b1605583befabd7e762c7",
+      "activity.action.linked-server.relay-evict": "3038a83ebb6abde82a537f46dd91795024d787cc0ca5a72e5894f7bba47590ad",
       "activity.action.linked-server.remove": "2bfece27d7428de1b4be0074158f1bdd59f46bb0bf3182c346da1993717c483d",
       "activity.crossing.line": "5723df4796e667ed32461e5e94cf0fc0b9b21ed33155ed2c67ca1c3954883fa5",
       "activity.crossing.started": "ecbc89cd37a037342e740f9e0e0633a70180a2279b0157c9a823fce729f4bd77",
