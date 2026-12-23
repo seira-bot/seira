@@ -7,6 +7,7 @@ import type { InternalTriggerContext } from "../app-trigger-host.ts";
 import { callDocumentTool } from "../drivers/agents-document-tool.ts";
 import { openDocumentStore, type DocumentStore } from "../documents/store.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
+import { unzipText } from "../testing/zip-fixture.ts";
 import { createDocumentAgentRoutes } from "./document-agent.ts";
 import { createDocumentRoutes } from "./documents.ts";
 import { PASS, type RouteContext } from "./table.ts";
@@ -84,6 +85,11 @@ describe("the document routes", () => {
     expect(markdown.status).toBe(200);
     expect(markdown.headers).toMatchObject({ "content-type": "text/markdown; charset=utf-8", "content-disposition": 'attachment; filename="Notes.md"' });
     expect(markdown.text).toBe("# Notes\n\n## Plan\n");
+    const docx = await call("GET", `/api/documents/${id}/docx`);
+    expect(docx.headers).toMatchObject({
+      "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "content-disposition": 'attachment; filename="Notes.docx"',
+    });
+    expect(unzipText(docx.text as unknown as Buffer)["word/document.xml"]).toContain('<w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t xml:space="preserve">Plan</w:t></w:r>');
     expect(changes).toHaveLength(2);
     expect((await call("DELETE", `/api/documents/${id}`)).status).toBe(200);
     expect((await call("GET", `/api/documents/${id}`)).status).toBe(404);
@@ -92,7 +98,7 @@ describe("the document routes", () => {
   it("answers a hidden conversation's document as missing, everywhere, and lists none of it", async () => {
     const id = (await call("POST", "/api/documents", { threadId: "t-2" })).body.id as string;
     hidden = ["t-2"];
-    for (const [method, path] of [["GET", `/api/documents/${id}`], ["GET", `/api/documents/${id}/markdown`], ["POST", `/api/documents/${id}/write`], ["DELETE", `/api/documents/${id}`], ["GET", "/api/documents?threadId=t-2"]]) {
+    for (const [method, path] of [["GET", `/api/documents/${id}`], ["GET", `/api/documents/${id}/markdown`], ["GET", `/api/documents/${id}/docx`], ["POST", `/api/documents/${id}/write`], ["DELETE", `/api/documents/${id}`], ["GET", "/api/documents?threadId=t-2"]]) {
       expect((await call(method!, path!, { seq: 0, ops: [] })).status, `${method} ${path}`).toBe(404);
     }
     expect((await call("GET", "/api/documents?recent=1")).body.documents).toEqual([]);
@@ -123,6 +129,7 @@ describe("the document routes", () => {
     expect(requiredScope("GET", "/api/documents")).toBe("client");
     expect(requiredScope("GET", "/api/documents/doc_0123456789abcdef")).toBe("client");
     expect(requiredScope("GET", "/api/documents/doc_0123456789abcdef/markdown")).toBe("client");
+    expect(requiredScope("GET", "/api/documents/doc_0123456789abcdef/docx")).toBe("client");
     expect(requiredScope("POST", "/api/documents/doc_0123456789abcdef/write")).toBe("admin");
     expect(requiredScope("DELETE", "/api/documents/doc_0123456789abcdef")).toBe("admin");
     expect(requiredScope("POST", "/api/documents")).toBe("admin");

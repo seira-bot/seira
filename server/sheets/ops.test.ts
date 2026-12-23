@@ -63,5 +63,21 @@ describe("applySheetOps", () => {
     expect(apply(tabs, [{ op: "insert_rows", tab: "t1", at: 1 }, { op: "insert_rows", tab: "t1", at: 1 }], person, 1, 2))
       .toMatchObject({ ok: false, refused: [{ code: "too_big" }] });
   });
+
+  it("keeps a cleared cell with who cleared it, so an older write can't fill it again unseen", () => {
+    const tabs = [tab("t1", "Sheet1", { A1: ["10", 1, bot], A2: ["20", 1, bot] })];
+    const cleared = apply(tabs, [{ op: "clear", tab: "t1", range: "A1" }, { op: "set", tab: "t1", at: "A2", values: [[""]] }], person, 1, 2);
+    expect(cleared.ok && cleared.tabs[0]!.cells).toEqual({ A1: { v: "", seq: 2, by: person }, A2: { v: "", seq: 2, by: person } });
+    if (!cleared.ok) return;
+    expect(apply(cleared.tabs, [{ op: "set", tab: "t1", at: "A1", values: [["11"]] }], bot, 1, 3)).toMatchObject({ ok: false, refused: [{ code: "sheet_changed" }] });
+    expect(apply(cleared.tabs, [{ op: "set", tab: "t1", at: "A1", values: [["11"]] }], bot, 2, 3).ok).toBe(true);
+    expect(apply(cleared.tabs, [{ op: "clear", tab: "t1", range: "A1:A2" }], bot, 1, 3)).toMatchObject({ ok: true, cells: 0 });
+  });
+
+  it("forgets a cleared cell once the writers log no longer reaches back to it", () => {
+    const tabs = [tab("t1", "Sheet1", { A1: ["", 2, person], A2: ["", 9, person], A3: ["x", 1, bot] })];
+    const result = applySheetOps(tabs, [{ op: "set", tab: "t1", at: "B1", values: [["y"]] }], { author: bot, seq: 12, base: 11, current: 11, newTabId: () => "t9", keepClearedSince: 5 });
+    expect(result.ok && Object.keys(result.tabs[0]!.cells).sort()).toEqual(["A2", "A3", "B1"]);
+  });
 });
 

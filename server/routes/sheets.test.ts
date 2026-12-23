@@ -1,5 +1,4 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { inflateRawSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { BotAccessLevel } from "../../shared/bot-access.ts";
@@ -7,6 +6,7 @@ import type { VisibleSet } from "../bot-visibility.ts";
 import type { InternalTriggerContext } from "../app-trigger-host.ts";
 import { callSheetTool } from "../drivers/agents-sheet-tool.ts";
 import { openSheetStore, type SheetStore } from "../sheets/store.ts";
+import { unzipText } from "../testing/zip-fixture.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createSheetAgentRoutes } from "./sheet-agent.ts";
 import { createSheetRoutes } from "./sheets.ts";
@@ -71,20 +71,6 @@ function agent(context: Partial<InternalTriggerContext> = {}) {
   return { send, tool, posted };
 }
 
-/** The files of a zip, inflated. */
-function unzip(data: Buffer): Record<string, string> {
-  const files: Record<string, string> = {};
-  let at = 0;
-  while (data.readUInt32LE(at) === 0x04034b50) {
-    const size = data.readUInt32LE(at + 18), nameLength = data.readUInt16LE(at + 26), extra = data.readUInt16LE(at + 28);
-    const name = data.subarray(at + 30, at + 30 + nameLength).toString("utf8");
-    const start = at + 30 + nameLength + extra;
-    files[name] = inflateRawSync(data.subarray(start, start + size)).toString("utf8");
-    at = start + size;
-  }
-  return files;
-}
-
 describe("the sheet routes", () => {
   it("creates, writes and downloads a sheet of a conversation the person can see", async () => {
     const made = await call("POST", "/api/sheets", { threadId: "t-1", title: "Budget" });
@@ -106,7 +92,7 @@ describe("the sheet routes", () => {
 
     const xlsx = await call("GET", `/api/sheets/${id}/xlsx`);
     expect(xlsx.headers!["content-type"]).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    const files = unzip(xlsx.text as Buffer);
+    const files = unzipText(xlsx.text as Buffer);
     expect(Object.keys(files)).toEqual(["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"]);
     expect(files["xl/workbook.xml"]).toContain('<sheet name="Notes" sheetId="2" r:id="rId2"/>');
     expect(files["xl/worksheets/sheet1.xml"]).toContain('<c r="B4" s="1"><f>SUM(B2:B3)</f><v>150.5</v></c>');

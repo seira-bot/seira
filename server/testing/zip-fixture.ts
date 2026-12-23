@@ -1,5 +1,5 @@
-// A tiny ZIP writer for tests: local headers, a central directory and its end record, nothing else.
-import { crc32, deflateRawSync } from "node:zlib";
+// A tiny ZIP writer and reader for tests: local headers, a central directory and its end record, nothing else.
+import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 
 export interface ZipFixtureMember {
   name: string;
@@ -56,4 +56,19 @@ export function buildZip(members: ZipFixtureMember[]): Buffer {
   end.writeUInt32LE(directory.length, 12);
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, directory, end]);
+}
+
+/** The files of a .zip as text, stored or deflated. */
+export function unzipText(data: Buffer): Record<string, string> {
+  const files: Record<string, string> = {};
+  let at = 0;
+  while (data.readUInt32LE(at) === 0x04034b50) {
+    const method = data.readUInt16LE(at + 8), size = data.readUInt32LE(at + 18), nameLength = data.readUInt16LE(at + 26), extra = data.readUInt16LE(at + 28);
+    const name = data.subarray(at + 30, at + 30 + nameLength).toString("utf8");
+    const start = at + 30 + nameLength + extra;
+    const body = data.subarray(start, start + size);
+    files[name] = (method === 8 ? inflateRawSync(body) : body).toString("utf8");
+    at = start + size;
+  }
+  return files;
 }

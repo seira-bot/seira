@@ -552,7 +552,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET"], path: /^\/api\/whiteboards\/[\w-]+\/pages\/[\w.~:@+-]{1,40}\/svg$/ },
   // documents: a phone only reads; each route shows a document only to a person who sees its conversation
   { methods: ["GET"], path: /^\/api\/documents$/ },
-  { methods: ["GET"], path: /^\/api\/documents\/doc_[0-9a-z]{16}(?:\/markdown)?$/ },
+  { methods: ["GET"], path: /^\/api\/documents\/doc_[0-9a-z]{16}(?:\/markdown|\/docx)?$/ },
   { methods: ["GET"], path: /^\/api\/sheets$/ },
   { methods: ["GET"], path: /^\/api\/sheets\/sht_[0-9a-z]{16}(?:\/(?:csv|xlsx))?$/ },
   // webhook list is secret-free; creating or rotating one is not
