@@ -79,7 +79,7 @@ function place() {
     const [{ items }, view, { count }, { cards }] = await Promise.all([
       get<{ items: NeedsYouItem[] }>("/api/needs-you"), get<InboxView>("/api/inbox"), get<{ count: number }>("/api/inbox/count"), get<BoardView>("/api/board"),
     ]);
-    return { inbox: waitingCount(items, view), board: needsYouTotal(items, null), badge: count, items, cards, news: view.rows.filter((row) => row.tab === "info" && row.unread).length };
+    return { inbox: waitingCount(items, view), board: needsYouTotal(items, null), dot: count, items, cards, news: view.rows.filter((row) => row.tab === "info" && row.unread).length };
   };
   const answer = () => {
     store.patchMessage(atlas.threadId, asked.id, { card: { ...asked.card!, answered: "answer", answeredText: "A" } });
@@ -90,16 +90,16 @@ function place() {
 
 const column = (cards: BoardCard[], id: BoardCard["column"]) => cardsIn(cards, id).map((card) => card.id);
 
-it("gives the Inbox, the Board and the badge one number, which one answer lowers everywhere after one refresh", async () => {
+it("gives the Inbox, the Board and a place's dot one number, which one answer lowers everywhere after one refresh", async () => {
   const { atlas, refresh, answer } = place();
   const before = await refresh();
-  expect(before).toMatchObject({ inbox: 3, board: 3, badge: 3, news: 1 });
+  expect(before).toMatchObject({ inbox: 3, board: 3, dot: 3, news: 1 });
   expect(before.items.map((item) => item.kind)).toEqual(["question", "failed-handoff", "failed-run"]);
   expect(column(before.cards, "needs-you").sort()).toEqual(["handoff:h1", "routine:r1", `thread:${atlas.threadId}`]);
   expect(column(before.cards, "todo"), "a todo with no bot waits in To do").toEqual(["todo:t1"]);
 
   answer();
   const after = await refresh();
-  expect(after).toMatchObject({ inbox: 2, board: 2, badge: 2, news: 1 });
+  expect(after).toMatchObject({ inbox: 2, board: 2, dot: 2, news: 1 });
   expect(column(after.cards, "needs-you").sort()).toEqual(["handoff:h1", "routine:r1"]);
 });

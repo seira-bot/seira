@@ -9,7 +9,7 @@ import type { BoardClosure, BoardClosures } from "../board-closed.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { createTodosHost, TodoError } from "../host/todos-host.ts";
 import { TodoStore, type TodoRecord } from "../todos.ts";
-import { createBoardRoutes } from "./board.ts";
+import { createBoardRoutes, waitingCardsFor, type BoardRouteDeps } from "./board.ts";
 import { createTodoActions } from "./todos.ts";
 import { PASS, type RouteContext } from "./table.ts";
 
@@ -50,12 +50,13 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
     shows: () => true,
     level: (id: string) => ((hidden.bots ?? []).includes(id) ? "none" : options.level ?? "chat"),
   } as unknown as VisibleSet;
-  const route = createBoardRoutes({ sources: () => sources, visibleFor: () => visible, closures, closerName: () => "Rama", now: () => NOW,
+  const deps: BoardRouteDeps = { sources: () => sources, visibleFor: () => visible, closures, closerName: () => "Rama", now: () => NOW,
     todoActions: options.todoActions ?? { start: async () => { throw new Error("not here"); }, change: () => { throw new Error("not here"); } },
     ...(options.closeTodo ? { closeTodo: (todoId: string) => options.closeTodo!(todoId) } : {}),
     ...(options.todoRefusal ? { todoRefusal: (_auth: RequestAuth, todoId: string) => options.todoRefusal!(todoId) } : {}),
     ...(options.todoReadable ? { todoReadable: (_auth: RequestAuth, todoId: string) => options.todoReadable!(todoId) } : {}),
-    ...(options.memberRefusal ? { memberRefusal: () => options.memberRefusal! } : {}) });
+    ...(options.memberRefusal ? { memberRefusal: () => options.memberRefusal! } : {}) };
+  const route = createBoardRoutes(deps);
   const call = async (method: string, path: string, body: unknown = {}) => {
     const sent: { status?: number; body?: any } = {};
     const out = await route({
@@ -65,7 +66,7 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
     });
     return { out, ...sent };
   };
-  return { call, closed, sources };
+  return { call, closed, sources, deps };
 }
 
 describe("GET /api/board", () => {
@@ -86,6 +87,13 @@ describe("GET /api/board", () => {
     expect(await call("POST", "/api/board/close", { cardId: "thread:t-chat" })).toMatchObject({ status: 403, body: { error: "Ask the owner." } });
     expect(closed.size).toBe(0);
     expect((await call("GET", "/api/boards")).out).toBe(PASS);
+  });
+
+  it("gives a member of a shared desktop none of the owner's waiting work (security)", () => {
+    const auth = { kind: "loopback", scopes: ["client"] } as RequestAuth;
+    const todos = [{ id: "td1", title: "Owner's plan", botId: "atlas", status: "needs-you", stuck: "stopped", madeBy: { kind: "person", name: "Rama" }, createdAt: NOW - 10, updatedAt: NOW - 10 }];
+    expect(waitingCardsFor(setup({}, { todos }).deps, auth).map((card) => card.id)).toEqual(["todo:td1"]);
+    expect(waitingCardsFor(setup({}, { todos, memberRefusal: "Ask the owner." }).deps, auth)).toEqual([]);
   });
 
   it("lists Coming up only from routines the viewer may see", async () => {

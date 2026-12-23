@@ -293,6 +293,9 @@ export function needsYouNow(sources: TodaySources, viewer: TodayViewer, now = Da
 }
 
 function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, seen: (threadId: string | undefined, at?: number) => threadId is string, now: number): NeedsYouItem[] {
+  /** Security: a conversation whose waits the Inbox leaves out for this viewer gives this list nothing either. */
+  const others = (threadId: string | undefined): boolean => Boolean(threadId && viewer.inbox?.mine && !viewer.inbox.mine(threadId));
+  const mainThread = (botId: string) => sources.bots.find((bot) => bot.id === botId)?.threadId;
   const rows = attentionRows(now - NEEDS_YOU_WINDOW_MS).filter((row) => seen(row.threadId, row.at));
   const botOf = (row: AttentionRow) => row.digestBotId ?? row.fromBotId ?? owners.get(row.threadId)?.botId;
   const engineOf = new Map(sources.bots.map((bot) => [bot.id, bot.modelSelection?.instanceId]));
@@ -337,6 +340,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   const settled = (botId: string, at: number) => (lastTurnByBot.get(botId) ?? -Infinity) > at;
 
   for (const row of rows) {
+    if (others(row.threadId)) continue;
     if (row.kind === "options") {
       const card = parse<QuestionCard>(row.card);
       const botId = botOf(row);
@@ -397,22 +401,24 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   }
 
   for (const work of sources.parked) {
-    if (!work.question || work.decide || items.has(`question:${work.threadId}`) || answeredFor.has(work.threadId) || notTheirs.has(work.threadId) || !seen(work.threadId, work.createdAt) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
+    if (!work.question || work.decide || items.has(`question:${work.threadId}`) || answeredFor.has(work.threadId) || notTheirs.has(work.threadId) || others(work.threadId) || !seen(work.threadId, work.createdAt) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
     keep(`question:${work.threadId}`, { kind: "question", id: work.id, at: work.createdAt, botId: work.botId, threadId: work.threadId, text: plainTitle(work.question) });
   }
 
   const failed = failedWork({ handoffs: sources.handoffs ?? (() => []), runs: (from) => sources.routines?.listRuns(from) ?? [], ...(sources.closed ? { closed: sources.closed } : {}) },
     { thread: (threadId) => viewer.thread(threadId), bot: () => false, routine: (run) => viewer.run(run) }, now);
   for (const card of failed) {
+    if (others(card.threadId ?? mainThread(card.botId))) continue;
     const error = card.error ? { error: card.error } : {};
     if (card.kind === "handoff" && card.threadId) keep(card.id, { kind: "failed-handoff", id: card.id, at: card.updatedAt, botId: card.botId, threadId: card.threadId, text: card.title, ...error });
     else if (card.kind === "routine" && card.routineId) keep(card.id, { kind: "failed-run", id: card.id, at: card.updatedAt, botId: card.botId, routineId: card.routineId, ...(card.threadId ? { threadId: card.threadId } : {}), text: card.title, ...error });
   }
 
   for (const card of viewer.waitingCards?.() ?? []) {
-    const threadId = card.threadId ?? sources.bots.find((bot) => bot.id === card.botId)?.threadId;
-    if (!threadId || items.has(`question:${threadId}`) || answeredFor.has(threadId) || notTheirs.has(threadId)) continue;
-    if ((viewer.asks && !viewer.asks(card.botId, threadId)) || (viewer.inbox?.mine && !viewer.inbox.mine(threadId))) continue;
+    const threadId = card.threadId ?? mainThread(card.botId);
+    if (!threadId || others(threadId) || (viewer.asks && !viewer.asks(card.botId, threadId))) continue;
+    // A todo that stopped has no conversation of its own: a question in its bot's main one is another matter.
+    if (card.threadId && (items.has(`question:${threadId}`) || answeredFor.has(threadId) || notTheirs.has(threadId))) continue;
     keep(card.threadId ? `question:${threadId}` : card.id, { kind: "question", id: card.id, at: card.updatedAt, botId: card.botId, threadId, text: plainTitle(card.question || card.title) });
   }
 

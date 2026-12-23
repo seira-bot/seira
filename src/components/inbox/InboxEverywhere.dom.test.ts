@@ -116,7 +116,7 @@ describe("the Inbox row", () => {
     setInboxView(placeView([approval]));
     await mount(row({ icons: true }));
     expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("1");
-    setInboxView(placeView(Array.from({ length: 12 }, (_, index) => ({ ...approval, id: `a${index}` }))));
+    setInboxView(placeView(Array.from({ length: 12 }, (_, index) => ({ ...approval, id: `a${index}`, card: { ...approval.card!, requestId: `req-${index}` } }))));
     await mount(row({ icons: true }));
     expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("9+");
   });

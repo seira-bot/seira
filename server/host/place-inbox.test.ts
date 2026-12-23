@@ -560,6 +560,15 @@ describe("the inbox of a place that is no team's", () => {
       expect(f.inbox.markDone(GUEST, ownerLine)).toBe("unknown");
     });
 
+    it("counts a decision only for the person whose conversation it is in (security)", async () => {
+      const f = setup({ sort: async () => "decision" });
+      f.guests.set("guest-chat", "p_guest");
+      f.inbox.message("eli", "guest-chat", "For the guest");
+      f.inbox.message("eli", "eli-main", "For the owner");
+      const texts = (auth: RequestAuth | null) => f.inbox.waiting(auth).rows.map((row) => row.text);
+      await expect.poll(() => [texts(OWNER), texts(null), texts(GUEST), texts(SHELL)]).toEqual([["For the owner"], ["For the owner"], ["For the guest"], []]);
+    });
+
     it("gives nothing to a bot's shell on the Cloud", () => {
       const f = shared();
       expect(f.inbox.view(SHELL).rows).toEqual([]);

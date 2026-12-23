@@ -381,7 +381,7 @@ describe("failed work in needs you", () => {
   });
 });
 
-describe("the one list the Inbox, the Board and the badge count", () => {
+describe("the one list the Inbox, the Board and a place's dot count", () => {
   type Card = ReturnType<NonNullable<TodayViewer["waitingCards"]>>[number];
   const waiting = (id: string, botId: string, threadId: string | undefined, extra: Partial<Card> = {}): Card => ({
     id, kind: id.startsWith("todo") ? "todo" : "thread", column: "needs-you", state: "waiting-on-you", title: `Title of ${id}`, botId, ...(threadId ? { threadId } : {}), createdAt: at(9), updatedAt: at(9), ...extra,
@@ -421,6 +421,42 @@ describe("the one list the Inbox, the Board and the badge count", () => {
     expect(listed).toMatchObject([{ kind: "question", id: approval.id, text: "Approve: rm -rf build" }, { kind: "message", id: "news", from: "Atlas", decision: true }]);
     expect(listed.every(countsAsNeed)).toBe(true);
     expect(needsYouNow(w.sources(), viewer([]), NOW), "an approval this viewer may not answer is not theirs through its card either").toEqual([]);
+  });
+
+  it("holds nothing of a conversation the Inbox hides from this viewer, off a team, whichever side reads it (security)", () => {
+    const w = world();
+    const guest = w.store.createTask(w.pepper.id, "Guest chat", false)!, own = w.store.createTask(w.atlas.id, "Own chat", false)!;
+    const each = [[guest.threadId, w.pepper.id, "guest"], [own.threadId, w.atlas.id, "owner"]] as const;
+    const handoffs = each.map(([threadId, botId, who]) => ({ id: `h-${who}`, parentId: "h0", botId, threadId, text: `Draft for ${who}`, createdAt: at(10), status: "failed", result: "", mode: "work" })) as unknown as ReturnType<NonNullable<TodaySources["handoffs"]>>;
+    for (const [threadId, botId, who] of each) {
+      w.parked.push({ id: `parked-${who}`, botId, threadId, question: `Enter ${who} bank password`, createdAt: at(12) });
+      w.runs.push({ id: `run-${who}`, routineId: `r-${who}`, routineName: `Report of ${who}`, botId, status: "failed", manual: false, threadId, scheduledFor: at(9), finishedAt: at(9, 10), error: "x" });
+      w.fail(threadId, at(13), `You've hit your usage limit (${who})`);
+    }
+    w.runs.push({ id: "run-early", routineId: "r-early", routineName: "Never started", botId: w.atlas.id, status: "failed", manual: false, scheduledFor: at(9), finishedAt: at(9, 10), error: "x" });
+    const list = (mine: (threadId: string) => boolean, admin = true) => needsYouNow({ ...w.sources(), handoffs: () => handoffs }, { ...ADMIN, admin, inbox: { rows: [], mine },
+      waitingCards: () => each.map(([threadId, botId, who]) => waiting(`todo:${who}`, botId, threadId, { question: `Question of ${who}` })) }, NOW);
+    const forOwner = list((threadId) => threadId !== guest.threadId), forGuest = list((threadId) => threadId === guest.threadId, false);
+    expect(ids(forOwner.filter((item) => item.kind !== "usage-limit"))).toEqual(["handoff:h-owner", "parked-owner", "routine:run-early", "routine:run-owner"]);
+    expect(forOwner.filter((item) => item.kind === "usage-limit")).toEqual([expect.objectContaining({ threadId: own.threadId })]);
+    expect(JSON.stringify(forOwner)).not.toContain("guest");
+    expect(ids(forGuest), "a run with no conversation is its bot's owner's").toEqual(["handoff:h-guest", "parked-guest", "routine:run-guest"]);
+    expect(JSON.stringify(forGuest)).not.toContain("owner");
+  });
+
+  it("leaves out a card of a conversation that waits on someone else, with nothing else open there (security)", () => {
+    const w = world();
+    const guest = w.store.createTask(w.pepper.id, "Guest chat", false)!;
+    const viewer: TodayViewer = { ...ADMIN, inbox: { rows: [], mine: (threadId) => threadId === w.atlas.threadId },
+      waitingCards: () => [waiting("thread:guest", w.pepper.id, guest.threadId), waiting("todo:guest", w.pepper.id, undefined), waiting("thread:atlas", w.atlas.id, w.atlas.threadId)] };
+    expect(ids(needsYouNow(w.sources(), viewer, NOW))).toEqual(["thread:atlas"]);
+  });
+
+  it("counts a stopped todo, which has no conversation, beside a question open in its bot's main one", () => {
+    const w = world();
+    const viewer = (rows: InboxRow[]): TodayViewer => ({ ...ADMIN, inbox: { rows, mine: () => true }, waitingCards: () => [waiting("todo:stopped", w.atlas.id, undefined)] });
+    expect(ids(needsYouNow(w.sources(), viewer([row("asked", w.atlas.id, w.atlas.threadId)]), NOW))).toEqual(["asked", "todo:stopped"]);
+    expect(ids(needsYouNow(w.sources(), viewer([]), NOW)), "one answer takes one away").toEqual(["todo:stopped"]);
   });
 
   it("counts every ask of one conversation, a copied ask once, and a conversation or todo that waits with no ask", () => {

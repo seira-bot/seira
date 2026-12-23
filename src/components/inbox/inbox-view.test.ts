@@ -110,4 +110,18 @@ describe("grouped news", () => {
     expect(waitingCount(items, inboxView([{ ...approvalRow, tab: "done" }, news("asks", 3)]))).toBe(1);
     expect(inboxFixes(items, view).map((item) => item.id), "each has its own line in the list above").toEqual(["handoff:h"]);
   });
+
+  it("keeps an open approval and a decision in the number when an older server's list lacks them, and counts no ask twice", () => {
+    const item = (id: string, threadId: string): NeedsYouItem => ({ kind: "question", id, at: 1, botId: "eli", threadId, text: "?" });
+    const ask = (id: string, threadId: string, requestId?: string): InboxRow =>
+      ({ ...questionRow, id, origin: { ...questionRow.origin!, threadId }, card: requestId ? { ...questionRow.card!, requestId } : undefined });
+    expect(waitingCount([], inboxView([approvalRow])), "an approval").toBe(1);
+    expect(waitingCount([], inboxView([news("asks", 3, { decision: true }), news("plain", 2)])), "news to decide").toBe(1);
+    expect(waitingCount([item("original", "t1")], inboxView([ask("copy", "t1", "q1")])), "the list names the original of a copied ask").toBe(1);
+    expect(waitingCount([item("work", "t1")], inboxView([ask("signin", "t1")])), "the list names the work that waits").toBe(1);
+    expect(waitingCount([item("a", "t1")], inboxView([ask("a", "t1", "q1"), ask("b", "t1", "q2")])), "two asks of one conversation").toBe(2);
+    expect(waitingCount([item("work", "t1")], inboxView([ask("a", "t1", "q1"), ask("b", "t1", "q2")])), "one item stands for one line").toBe(2);
+    expect(waitingCount([item("a", "t1")], inboxView([ask("a", "t1", "q1"), ask("run", "t2", "q1")])), "one ask listed twice").toBe(1);
+    expect(waitingCount([], inboxView([{ ...approvalRow, tab: "done" }])), "settled here").toBe(0);
+  });
 });

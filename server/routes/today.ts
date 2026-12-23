@@ -37,7 +37,7 @@ function viewerOf(deps: TodayRouteDeps, auth: RequestAuth): TodayViewer {
   };
 }
 
-/** The one list of what needs this session's person now. The Inbox, the Board and the badge all count it. */
+/** The one list of what needs this session's person now. The Inbox, the Board and a place's dot in the rail all count it. */
 export const needsYouFor = (deps: TodayRouteDeps, auth: RequestAuth): NeedsYouItem[] =>
   [...needsYouNow(deps.sources(), viewerOf(deps, auth), deps.now?.() ?? Date.now()), ...(deps.messages?.(auth) ?? [])];
 
