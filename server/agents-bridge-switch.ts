@@ -255,7 +255,7 @@ export function engineBridgeRefusal(
   const { driverKind } = engine;
   if (driverKind === "claudeAgent") return claudeRefusal(cfg, engine, env, host);
   if (CHAT_RUNTIME_DRIVERS.has(driverKind)) return null;
-  if (driverKind === "codex") return codexRefusal(engine, host.home, host.codexSystemFolder ?? codexSystemFolder());
+  if (driverKind === "codex") return codexRefusal(engine, env, host.home, host.codexSystemFolder ?? codexSystemFolder());
   if (driverKind === "piAgent") return "Pi loads the person's own extensions, which can block a tool by its name, and this version does not examine them";
   return "this engine keeps its own tool permissions";
 }
@@ -372,7 +372,7 @@ export function applyAgentsBridge<Agents extends { env: Record<string, string> }
 }
 
 /** A tool call's row name: on a bridged turn an agents use_tool naming a catalog tool reads as that tool.
- * Elsewhere use_tool may be another server's (Grok's native one, or one on Codex, whose events omit the server). */
+ * Elsewhere use_tool may be another server's (Grok's native one). */
 export function bridgedToolTitle(threadId: string, title: string, input: unknown): string {
   return BRIDGED_THREADS.has(threadId) ? bridgedCallName(title, input) : title;
 }

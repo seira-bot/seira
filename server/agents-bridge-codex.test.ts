@@ -61,6 +61,16 @@ describe("a Codex turn that sends the whole catalog", () => {
 });
 
 describe("what Codex reads", () => {
+  it("is refused with a sign-in in the environment of Seira or of the engine, which brings an organisation's policy", () => {
+    expect(refusal({}, bot, { CODEX_ACCESS_TOKEN: "synthetic" })).toContain("sign-in in its environment");
+    expect(refusal({ environment: { CODEX_HOME: codexHome, CODEX_ACCESS_TOKEN: "synthetic" } })).toContain("sign-in in its environment");
+    expect(refusal({}, bot, { CODEX_ACCESS_TOKEN: "" })).toBeNull();
+  });
+
+  it("is refused in a Flatpak, where Codex runs outside and sees other files", () => {
+    expect(refusal({}, bot, { FLATPAK_ID: "bot.seira.Seira" })).toContain("Flatpak");
+  });
+
   it("allows what Codex itself writes into its home", () => {
     put(join(codexHome, "config.toml"), 'model = "gpt-5.4-mini"\n[projects."/work/bot"]\ntrust_level = "trusted"\n[notice]\nhide = true\n[tui]\ntheme = "x"\n');
     expect(refusal()).toBeNull();
@@ -108,6 +118,12 @@ describe("what Codex reads", () => {
     expect(refusal()).toBeNull();
     put(join(cwd, "..", ".git", "HEAD"), "ref: refs/heads/main\n");
     expect(refusal()).toBe("the project has Codex settings of its own");
+  });
+
+  it("is refused when a repository's HEAD is a link, which Codex may walk past", () => {
+    mkdirSync(join(cwd, ".git"));
+    symlinkSync(join(cwd, "gone"), join(cwd, ".git", "HEAD"), "junction");
+    expect(refusal()).toBe("the repository's HEAD is not a plain file");
   });
 
   it("is refused in the folder's own .codex, also through a link, and in a dangling one", () => {

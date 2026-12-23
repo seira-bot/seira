@@ -5,6 +5,9 @@ import { execCli } from "../procs.ts";
 export interface CodexListedModel { slug: string; toolSearch: boolean }
 
 const listed = new Map<string, readonly CodexListedModel[]>();
+/** When a version's list could not be read: asked again only later, so a CLI that hangs does not slow every engine check. */
+const failed = new Map<string, number>();
+const RETRY_MS = 10 * 60_000;
 const reading = new Map<string, Promise<void>>();
 
 /** The models of `codex debug models --bundled` (codex-cli 0.180.0), or null when any part of it is not as expected. */
@@ -24,13 +27,13 @@ export function parseCodexModelList(stdout: string): CodexListedModel[] | null {
   return found;
 }
 
-/** Reads this CLI version's model list once. Never fails: a CLI that cannot say leaves its models unknown. */
+/** Reads this CLI version's model list once, a failed read again after ten minutes. Never fails: a CLI that cannot say leaves its models unknown. */
 export async function learnCodexToolSearch(cli: string, version: string, env: Record<string, string | undefined>): Promise<void> {
-  if (listed.has(version)) return;
+  if (listed.has(version) || Date.now() - (failed.get(version) ?? -Infinity) < RETRY_MS) return;
   const pending = reading.get(version) ?? new Promise<void>((resolve) => {
     execCli(cli, ["debug", "models", "--bundled"], { timeout: 8000, env: env as NodeJS.ProcessEnv, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
       const models = error ? null : parseCodexModelList(stdout);
-      if (models) listed.set(version, models);
+      if (models) listed.set(version, models); else failed.set(version, Date.now());
       resolve();
     });
   }).finally(() => reading.delete(version));

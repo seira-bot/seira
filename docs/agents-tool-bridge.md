@@ -126,7 +126,7 @@ name can be read by Seira too:
 |---|---|---|
 | Claude Code | Yes, with the exceptions below | The agents server is pre-allowed as a whole (`--allowedTools mcp__agents`, `server/drivers/claude.ts:1673`), and the settings the CLI reads for the turn are checked. |
 | API models: OpenAI-compatible, Cerebras, Greenference, ModelGo, Grok API, Groq, Meta, MiniMax, Mistral | Yes | The chat runtime never asks for the agents server (`server/drivers/chat-mcp-tools.ts:371`) and reads no configuration of the person's about a tool. |
-| Codex on Direct API or a Company model | On a model without tool search, with the exceptions below | The agents server is mounted with `default_tools_approval_mode="approve"` (`server/drivers/codex.ts`), and the engine has a Codex home of its own under Seira's data, so everything Codex reads for the turn can be checked. |
+| Codex on Direct API or a Company model | On a model without tool search, with the exceptions below | The agents server is mounted with `default_tools_approval_mode="approve"` (`server/drivers/codex.ts`), and the engine has a Codex home of its own under Seira's data, so what Codex reads for the turn can be checked. |
 | Codex on a ChatGPT sign-in | No | It works from the person's own `config.toml`, hooks and account settings. |
 | Pi | No | pi is launched with `-e` for Seira's extension and nothing that keeps the person's own extensions out (`server/drivers/pi.ts`, `PI_ARGS`), in the person's home. Pi loads the extensions it finds there, and an extension's `tool_call` handler can block a call by the name it sees, as Seira's own does (`server/drivers/pi-mcp-extension.ts`). This version does not examine them. |
 | ACP agents: Grok, Kimi, Droid, Cursor, Antigravity, OpenCode, Qwen, Hermes, Cline, Gemini, custom | No | They keep their own permissions. "Allow for this session" hands the agent its own remembered approval ([approval levels](approval-levels.md)); given once for a harmless `use_tool` call it would cover every hidden tool. A reviewer would also lose the read-only marks the hidden reads carry, and Grok has native tools named `use_tool` and `search_tool`. |
@@ -238,6 +238,12 @@ these is there:
 - `.codex/config.toml` or `.codex/hooks.json` in the folder the turn runs in or,
   inside a git repository, in any folder from there up to the repository's top.
   Both the folder's path as given and its real path are followed.
+- A `CODEX_…TOKEN` variable, such as `CODEX_ACCESS_TOKEN`, in Seira's environment
+  or the engine's: Codex signs in with it even on Direct API, and then follows
+  the policy that account's organisation sends.
+- Seira runs as a Flatpak: Codex then runs outside it and reads files Seira
+  cannot see.
+- A repository whose `.git/HEAD` is not a plain file, which Codex may walk past.
 - A `.git` that is a file: the folder is a linked worktree or a submodule, and
   Codex takes a linked worktree's hooks from the main checkout.
 

@@ -1,7 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
 import { codexDefersTools, learnCodexToolSearch, parseCodexModelList } from "./codex-tool-search.ts";
@@ -42,8 +42,15 @@ describe("which models Codex defers tools for", () => {
     expect(codexDefersTools(undefined, "gpt-5.4-mini")).toBeNull();
   });
 
-  it("leaves a CLI that cannot say unknown", async () => {
-    await learnCodexToolSearch(cli("failing", list({ "gpt-5.5": true }), 1), "codex-cli failing", process.env);
+  it("leaves a CLI that cannot say unknown, and asks it again only later", async () => {
+    const failing = cli("failing", list({ "gpt-5.5": true }), 1);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    for (const [at, runs] of [[1_000_000, 1], [1_599_999, 1], [1_600_000, 2]] as const) {
+      now.mockReturnValue(at);
+      await learnCodexToolSearch(failing, "codex-cli failing", process.env);
+      expect(readFileSync(`${failing}.runs`, "utf8").trim().split("\n")).toHaveLength(runs);
+    }
+    now.mockRestore();
     await learnCodexToolSearch(join(scratch, "gone"), "codex-cli gone", process.env);
     for (const version of ["codex-cli failing", "codex-cli gone"]) expect(codexDefersTools(version, "gpt-5.4-mini")).toBeNull();
   });
