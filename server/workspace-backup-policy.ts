@@ -48,6 +48,9 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // This server's own connection to the Estates service: a copy would be a second holder of a credential that rotates.
   if (/^estate-(?:connection|target)\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // The owner hand-off's key, owner record and choices: a copy would open this server for whoever holds the backup, and
+  // an old one would bring back a key that was replaced.
+  if (/^owner-handoff(?:-key)?\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // The Estates this server serves itself: an old backup must never bring back one that was taken down.
   if (/^estates(?:\/|$)/.test(path)) return true;
   // Which of two copies may run after a clone, and this server's key for it: a copy would let both run, or neither.

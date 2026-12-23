@@ -12,6 +12,11 @@ describe("the committed model manifest", () => {
     expect(manifestProblems(committed)).toEqual([]);
     const fable = doc().engines.claude.models.find((model) => model.id === "claude-fable-5-2");
     expect(fable).toMatchObject({ contextWindow: 1_000_000, minCliVersion: "2.1.321" });
+    for (const id of ["claude-opus-5-6", "claude-sonnet-5-6"]) {
+      expect(doc().engines.claude.models.find((model) => model.id === id)).toMatchObject({ contextWindow: 1_000_000, minCliVersion: "2.1.354" });
+    }
+    expect(doc().prices["claude-opus-5-6"]).toMatchObject({ inputPerMillion: 4, cachedInputPerMillion: 0.2, outputPerMillion: 20 });
+    expect(doc().prices["claude-sonnet-5-6"]).toMatchObject({ inputPerMillion: 2, cachedInputPerMillion: 0.1, outputPerMillion: 10 });
     expect(doc().engines.claude.default).toBe("claude-sonnet-5-5");
     expect(doc().prices["claude-fable-5-2"]).toMatchObject({ inputPerMillion: 8, cachedInputPerMillion: 0.2, outputPerMillion: 40 });
   });
@@ -57,6 +62,12 @@ describe("what the CI check refuses", () => {
     const manifest = doc();
     manifest.engines.claude.default = "claude-sonnet-5";
     expect(problems(manifest)).toEqual([expect.stringMatching(/claude-sonnet-5-5 is newer/)]);
+  });
+
+  it("the same default once the newer model has no CLI floor", () => {
+    const manifest = doc();
+    delete manifest.engines.claude.models.find((model) => model.id === "claude-sonnet-5-6").minCliVersion;
+    expect(problems(manifest)).toEqual([expect.stringMatching(/claude-sonnet-5-6 is newer/)]);
   });
 
   it("a duplicate id or an alias that repeats one", () => {

@@ -189,6 +189,24 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     for (const path of kept) expect(readFileSync(join(box.data, path), "utf8")).toBe(path);
   });
 
+  it("never copies the owner hand-off's key and choices, and a rollback leaves the ones that are there", () => {
+    const box = install(), at = (root: string, name: string) => join(root, ".seira", name);
+    const key = "owner-handoff-key.json", choice = "owner-handoff.json";
+    mkdirSync(join(box.data, ".seira"), { recursive: true });
+    writeFileSync(at(box.data, key), "old key");
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(existsSync(at(box.backup(), key))).toBe(false);
+    writeFileSync(at(box.data, key), "new key");
+    writeFileSync(at(box.data, choice), "off");
+    // A copy from an earlier updater can hold one.
+    mkdirSync(join(box.backup(), ".seira"), { recursive: true });
+    writeFileSync(at(box.backup(), key), "old key");
+    const back = box.run(["--rollback", "--yes"]);
+    expect(back.status, back.stdout + back.stderr).toBe(0);
+    expect([readFileSync(at(box.data, key), "utf8"), readFileSync(at(box.data, choice), "utf8")]).toEqual(["new key", "off"]);
+  });
+
   // GNU tar delays each link with an absolute or `..` target, and then scans its delayed lists once for every hard link
   // (tar 1.34, the server image's) and for every folder (1.35 as well).
   it("extracts the copy without delaying links, so a bun install copies in time linear in its entries", () => {
