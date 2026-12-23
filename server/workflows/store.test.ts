@@ -85,16 +85,6 @@ describe("the workflow store", () => {
     expect(store.proposal("new")).toBeNull();
   });
 
-  it("names every chat its runs hold text from, until the run is dropped", () => {
-    const store = open(":memory:");
-    expect(store.runThreads()).toEqual([]);
-    store.putRun({ ...run("old", 1), stepRuns: [step("a", "done", { threadId: "t2" }), step("b", "skipped")] });
-    store.putRun({ ...run("again", 2), threads: {}, input: { fromStepId: "a", output: "news", threadId: "t3" } });
-    expect(store.runThreads().sort()).toEqual(["t1", "t2", "t3"]);
-    store.prune(1);
-    expect(store.runThreads()).toEqual(["t3"]);
-  });
-
   it("keeps a run and its step runs after a reopen", () => {
     const dir = folder();
     const first = open(dir);

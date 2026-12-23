@@ -184,7 +184,8 @@ function digestOf(instanceId: string, credential: string): string {
 }
 
 /** One conversation's accounts on one instance, by the Start fresh divider its messages follow ("" before any). Each part
- * stays with the account its first turn ran on. */
+ * stays with the account its first turn ran on. Security: a conversation without a row may be read by every account, so its
+ * row stays after it is deleted: its text can live on in a backup, a hand-off or a run, and come back from there. */
 type ConversationAccounts = Record<string, string>;
 /** The account of a conversation from before Seira kept track: no credential matches it. */
 const UNTRACKED = "untracked";
@@ -298,20 +299,6 @@ export function trackCommandCodeAccounts(ran: () => Iterable<TrackedConversation
   } catch (error) {
     untracked = bindings === null;
     console.error(`command code: could not keep track of accounts (${codeOf(error) ?? "unknown"})`);
-  }
-}
-
-/** Drops the rows of conversations that `needed` does not name. Security: a conversation without a row may be read by every
- * account, so call it only where no turn runs, and name each one whose text is still kept anywhere. */
-export function pruneCommandCodeAccounts(needed: () => ((threadId: string) => boolean) | null): void {
-  if (!bindings && !existsSync(bindingsFile())) return;
-  try {
-    const keeps = needed();
-    if (!keeps) return;
-    const rows = new Map([...boundRows()].filter(([key]) => keeps(key.slice(key.lastIndexOf("/") + 1))));
-    if (rows.size !== boundRows().size) saveRows(rows);
-  } catch (error) {
-    console.error(`command code: could not drop the accounts of deleted conversations (${codeOf(error) ?? "unknown"})`);
   }
 }
 

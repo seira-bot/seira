@@ -91,15 +91,6 @@ function rig(over: Partial<WorkflowHostDeps> = {}) {
 }
 
 describe("the workflow host's workflows", () => {
-  it("names the chats of every kept run, and none while the routine runs cannot be read", () => {
-    let unreadable = false;
-    const r = rig({ routinesUnreadable: () => unreadable });
-    r.run({ threadId: "t-ana", stepThreads: { "t-ben": {} } });
-    expect(r.host.threadsOfRuns()).toEqual(new Set(["t-ana", "t-ben"]));
-    unreadable = true;
-    expect(r.host.threadsOfRuns()).toBeNull();
-  });
-
   it("keeps who created a workflow apart from the workflow, and forgets it on delete", () => {
     const r = rig();
     const made = r.host.create(input(), "p_ada");

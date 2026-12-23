@@ -61,12 +61,12 @@ await import(${JSON.stringify(pathToFileURL(join(ROOT, "server/testing/fake-acp-
   login(A);
   await start();
 }, 30_000);
-async function start() {
+async function start(env: NodeJS.ProcessEnv = {}) {
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
   const log = openSync(join(home, "server.log"), "a", 0o600);
   try {
-    child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "server/index.ts")], { cwd: ROOT, env: verificationServerEnvironment({}, home, port), stdio: ["ignore", log, log] });
+    child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "server/index.ts")], { cwd: ROOT, env: { ...verificationServerEnvironment({}, home, port), ...env }, stdio: ["ignore", log, log] });
   } finally { closeSync(log); }
   await vi.waitFor(async () => {
     const health = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1000) });
@@ -219,7 +219,10 @@ it("carries no report to the second account after its chat is deleted for good, 
   expect(sent(B).filter((line) => SAID_ON_A.test(line))).toEqual([]);
 }, 120_000);
 
-it("carries no report to an AI whose backup at a usage limit is the second account, also after its chat is deleted for good", async () => {
+it.each([
+  { when: "at a usage limit", recovery: false, env: {} },
+  { when: "for a failed start", recovery: true, env: { SEIRA_QUOTA_SWITCH: "0" } },
+])("carries no report to an AI whose backup $when is the second account, also after its chat is deleted for good", async ({ recovery, env }) => {
   const { bot } = await cli("new-bot", "--name", "Ada");
   const routineId = (await api("POST", "/api/routines", { name: "Weekly", prompt: "Say what changed.", botId: bot.id, enabled: false, continuity: true,
     schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } })).routine.id as string;
@@ -230,21 +233,12 @@ it("carries no report to an AI whose backup at a usage limit is the second accou
     return (await now()).threadId as string;
   };
   const reported = await run();
-  const { task } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Passing" });
-  await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello", threadId: task.threadId });
-  await cli("wait", "--bot", bot.id, "--task", task.threadId, "--timeout", "30");
-  for (const threadId of [reported, task.threadId]) {
-    await api("DELETE", `/api/bots/${bot.id}/tasks/${threadId}`);
-    await api("DELETE", `/api/bots/${bot.id}/tasks/${threadId}/permanent`);
-  }
+  await api("DELETE", `/api/bots/${bot.id}/tasks/${reported}`);
+  await api("DELETE", `/api/bots/${bot.id}/tasks/${reported}/permanent`);
   await waitForExit(child, { signal: "SIGTERM" });
-  const accounts = () => Object.keys(JSON.parse(readFileSync(join(home, "providers", "command-code", "conversations.json"), "utf8")));
-  expect(accounts()).toEqual(expect.arrayContaining([`commandCode/${reported}`, `commandCode/${task.threadId}`]));
   const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
-  writeFileSync(join(home, "config.json"), JSON.stringify({ ...config, automaticRecovery: { ...config.automaticRecovery, enabled: false } }));
-  await start();
-  expect(accounts(), "a run still has the report").toContain(`commandCode/${reported}`);
-  expect(accounts(), "nothing has the other chat").not.toContain(`commandCode/${task.threadId}`);
+  writeFileSync(join(home, "config.json"), JSON.stringify({ ...config, automaticRecovery: { ...config.automaticRecovery, enabled: recovery } }));
+  await start(env);
 
   await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "working", model: "fixture/working" } });
   const carried = () => sent("no-account").filter((line) => line.includes("<previous-run")).length;

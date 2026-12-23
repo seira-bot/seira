@@ -326,7 +326,7 @@ import { createTtsRoutes } from "./routes/tts.ts"; import { createCallVoicePrevi
 import { turnStartLogLine } from "./turn-log.ts";
 import { TurnStops, outwardActions, stoppedTurnOutcome, turnEvidence } from "./turn-outcome.ts";
 import { buildRecoveryText, buildTurnContext, engineIsFresh, recordProviderSession, replaysNatively } from "./turn-context.ts"; import { recordEngineSession } from "./engine-sessions.ts";
-import { Handoffs, handedStateUsable, isContextMessage, recordHanded, renderUnseen, sessionStart, unseenMessages, withUnseenMessages, type ContextMessage } from "./delta-context.ts"; import { pruneCommandCodeHistory, trackCommandCodeHistory } from "./command-code-history.ts"; import { mixCommandCodeAccounts } from "./drivers/acp/command-code-accounts.ts"; import { carriesEarlier, freshStartOf, isFreshStart, quotableLines, sinceFreshStart } from "./fresh-start.ts";
+import { Handoffs, handedStateUsable, isContextMessage, recordHanded, renderUnseen, sessionStart, unseenMessages, withUnseenMessages, type ContextMessage } from "./delta-context.ts"; import { trackCommandCodeHistory } from "./command-code-history.ts"; import { mixCommandCodeAccounts } from "./drivers/acp/command-code-accounts.ts"; import { carriesEarlier, freshStartOf, isFreshStart, quotableLines, sinceFreshStart } from "./fresh-start.ts";
 import { extractReplayImages, extractTurnImages, videoFramesWithin } from "./turn-images.ts";
 import { callTitleExcerpt } from "./thread-title.ts";
 import { generateThreadTitle } from "./thread-title-generate.ts";
@@ -8921,7 +8921,7 @@ const ownThreads = createOwnThreads({ store, registry, node: (id) => coordinator
   boardTodo: (run, stepId, title) => { const id = run.threadId;
     const allowed = id && directChatOf(run.botId, id) && !memberTurns.driven(id) && (!CLOUD_HOME || cloudOwnerPerson(workflows?.creator(run.workflowId ?? ""))) && turnReaders.pass(id, (visible) => visible.thread(id));
     return todosRuntime.host.workflowTodo(run, stepId, title, allowed ? { key: run.triggerSource === "webhook" || outsideDrivenThread(id) || outsideWorkStaysHere(id) ? CLOUD_OUTSIDE_KEY : openerFrom(id) } : null); },
-  chatModel: routineChatModel, rooms: { room: workflowRoom, startTurn: startWorkflowRoomTurn, stopTurn: (groupId, threadId) => interruptRoutineGroupGoal(groupId, threadId) } }); pruneCommandCodeHistory(store, workflows);
+  chatModel: routineChatModel, rooms: { room: workflowRoom, startTurn: startWorkflowRoomTurn, stopTurn: (groupId, threadId) => interruptRoutineGroupGoal(groupId, threadId) } });
 const teamMemory = new TeamMemory(join(DATA_DIR, "team-memory.json"));
 const teamMemoryRequests = createTeamMemoryRequests({ teamMemory, store, sectionKey: sectionContextKey, decide: (row) => appendDecision(DATA_DIR, row) });
 const outsideWrites = createOutsideWrites({ store, notify, language: (threadId) => threadLanguage(threadId), decide: (row) => appendDecision(DATA_DIR, row),
