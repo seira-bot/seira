@@ -146,6 +146,10 @@ impl Keeper {
         // These end with this call.
         let mut tasks = JoinSet::new();
         tasks.spawn(report(Arc::clone(&client), Arc::clone(feed), waiting));
+        tasks.spawn({
+            let (client, feed) = (Arc::clone(&client), Arc::clone(feed));
+            async move { feed.deliver_kept(&client).await }
+        });
         let mut refresh = JoinSet::new();
         let mut refreshed: Option<Instant> = None;
         let mut connected = None;
@@ -196,6 +200,7 @@ impl Keeper {
                     connected = Some(is_connected);
                     refresh.abort_all();
                     if is_connected {
+                        feed.deliver_again();
                         let wait = refreshed.map_or(Duration::ZERO, |last| {
                             REFRESH.saturating_sub(last.elapsed())
                         });

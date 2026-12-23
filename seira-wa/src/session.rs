@@ -4,11 +4,11 @@
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{Error, ErrorKind};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use diesel::prelude::*;
 use diesel::sql_query;
-use diesel::sql_types::{Binary, Integer, Text};
+use diesel::sql_types::{BigInt, Binary, Integer, Text};
 use whatsapp_rust::store::traits::MsgSecretStore as _;
 use whatsapp_rust::store::{SqliteDatabase, SqliteDatabaseConfig};
 use whatsapp_rust::wacore::store::error::{Result, StoreError};
@@ -39,6 +39,22 @@ const HISTORY: &str = "CREATE TABLE IF NOT EXISTS seira_history (
 /// some time, and then no try can work.
 const HISTORY_TRIES: i32 = 10;
 
+/// The sealed messages that WhatsApp has a confirmation of and the server has not stored. A higher `place`
+/// came later, and no place is used twice.
+const KEPT: &str = "CREATE TABLE IF NOT EXISTS seira_kept (
+    place INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id INTEGER NOT NULL,
+    message BLOB NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0
+) STRICT";
+
+/// How many times the helper gives one kept message to the server. One that the server can never store must
+/// not break the connection again and again.
+const KEPT_TRIES: i32 = 10;
+
+/// How long [`Sessions::keep_message`] waits for another writer. Nothing else runs on its thread then.
+const KEEP_WAIT: &str = "PRAGMA busy_timeout = 5000";
+
 #[derive(QueryableByName)]
 struct Linked {
     #[diesel(sql_type = Text)]
@@ -55,6 +71,18 @@ struct Key {
     sender: String,
     #[diesel(sql_type = Text)]
     id: String,
+}
+
+#[derive(QueryableByName)]
+struct KeptPlace {
+    #[diesel(sql_type = BigInt)]
+    place: i64,
+}
+
+#[derive(QueryableByName)]
+struct KeptMessage {
+    #[diesel(sql_type = Binary)]
+    message: Vec<u8>,
 }
 
 #[derive(QueryableByName)]
@@ -81,15 +109,18 @@ struct Check {
 }
 
 /// Deletes the content that no key opens any more.
-const UNREADABLE: [&str; 3] = [
+const UNREADABLE: [&str; 4] = [
     "DELETE FROM pending_inbound_messages",
     "DELETE FROM sent_messages",
     "DELETE FROM seira_history",
+    "DELETE FROM seira_kept",
 ];
 
 pub struct Sessions {
     database: SqliteDatabase,
     seal: Arc<Seal>,
+    /// For [`Sessions::keep_message`], which cannot wait for the connections of `database`.
+    keeper: Mutex<SqliteConnection>,
 }
 
 impl Sessions {
@@ -109,6 +140,7 @@ impl Sessions {
         write(&database, |connection| {
             sql_query(NUMBERS).execute(connection)?;
             sql_query(HISTORY).execute(connection)?;
+            sql_query(KEPT).execute(connection)?;
             sql_query(CHECK).execute(connection)
         })
         .await?;
@@ -144,9 +176,18 @@ impl Sessions {
                 seal
             }
         };
+        let mut keeper = SqliteConnection::establish(url)
+            .map_err(|error| StoreError::Connection(Box::new(error)))?;
+        // The client confirms a kept message at once, so the message must survive a power cut.
+        for setting in [KEEP_WAIT, "PRAGMA synchronous = FULL"] {
+            sql_query(setting)
+                .execute(&mut keeper)
+                .map_err(database_error)?;
+        }
         let sessions = Self {
             database,
             seal: Arc::new(seal),
+            keeper: Mutex::new(keeper),
         };
         sessions.delete_incomplete_links().await?;
         // The process can end between a deletion and its checkpoint.
@@ -286,6 +327,69 @@ impl Sessions {
         offer.map(Some).ok_or_else(unreadable)
     }
 
+    /// Keeps a message until [`Sessions::release_message`]. It is in the file when this returns, so the
+    /// caller can be a part of the client that does not wait.
+    pub fn keep_message(&self, device_id: i32, message: &[u8]) -> Result<()> {
+        let sealed = self.seal.seal(&kept_place(device_id), message);
+        let mut keeper = self.keeper.lock().unwrap_or_else(PoisonError::into_inner);
+        sql_query("INSERT INTO seira_kept (device_id, message) VALUES (?, ?)")
+            .bind::<Integer, _>(device_id)
+            .bind::<Binary, _>(sealed)
+            .execute(&mut *keeper)
+            .map_err(database_error)?;
+        Ok(())
+    }
+
+    /// The places of the kept messages of a device after `last`, in the order in which they came.
+    pub async fn kept_messages(&self, device_id: i32, last: i64) -> Result<Vec<i64>> {
+        let places: Vec<KeptPlace> = self
+            .read(move |connection| {
+                sql_query(
+                    "SELECT place FROM seira_kept WHERE device_id = ? AND place > ? ORDER BY place",
+                )
+                .bind::<Integer, _>(device_id)
+                .bind::<BigInt, _>(last)
+                .load(connection)
+            })
+            .await?;
+        Ok(places.into_iter().map(|kept| kept.place).collect())
+    }
+
+    /// Counts a try of one kept message and returns the message. One that has had all its tries is deleted,
+    /// and then this returns `None`.
+    pub async fn begin_message(&self, device_id: i32, place: i64) -> Result<Option<Vec<u8>>> {
+        let kept: Vec<KeptMessage> = self
+            .write(move |connection| {
+                sql_query(
+                    "UPDATE seira_kept SET tries = tries + 1
+                     WHERE place = ? AND device_id = ? AND tries < ? RETURNING message",
+                )
+                .bind::<BigInt, _>(place)
+                .bind::<Integer, _>(device_id)
+                .bind::<Integer, _>(KEPT_TRIES)
+                .load(connection)
+            })
+            .await?;
+        let Some(kept) = kept.into_iter().next() else {
+            self.release_message(place).await?;
+            return Ok(None);
+        };
+        let message = self.seal.open(&kept_place(device_id), &kept.message);
+        let unreadable = || StoreError::Validation("sealed message does not open".into());
+        message.map(Some).ok_or_else(unreadable)
+    }
+
+    /// Deletes a kept message that is stored, or can never be.
+    pub async fn release_message(&self, place: i64) -> Result<()> {
+        self.write(move |connection| {
+            sql_query("DELETE FROM seira_kept WHERE place = ?")
+                .bind::<BigInt, _>(place)
+                .execute(connection)
+        })
+        .await?;
+        self.empty_log().await
+    }
+
     /// The secret that the client keeps of a poll. It opens the votes.
     pub async fn poll_secret(
         &self,
@@ -328,6 +432,9 @@ impl Sessions {
         self.database.remove_device(device_id).await?;
         self.write(move |connection| {
             sql_query("DELETE FROM seira_history WHERE device_id = ?")
+                .bind::<Integer, _>(device_id)
+                .execute(connection)?;
+            sql_query("DELETE FROM seira_kept WHERE device_id = ?")
                 .bind::<Integer, _>(device_id)
                 .execute(connection)
         })
@@ -390,6 +497,14 @@ fn place<'a>(device_id: i32, row: &'a [&'a str]) -> Place<'a> {
         table: "seira_history",
         device_id,
         row,
+    }
+}
+
+fn kept_place(device_id: i32) -> Place<'static> {
+    Place {
+        table: "seira_kept",
+        device_id,
+        row: &[],
     }
 }
 
