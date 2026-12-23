@@ -24,4 +24,8 @@ licences:
 ```sh
 node third_party/seira-wa/generate.mjs
 cargo deny --manifest-path seira-wa/Cargo.toml --locked check licenses bans sources
+node scripts/scan-seira-wa-licenses.mjs
 ```
+
+The last command reads the source of each dependency and fails on a new mark of the
+GPL family or of Signal Messenger (see [`docs/ci.md`](../../docs/ci.md#license-scan)).

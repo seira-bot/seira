@@ -12,7 +12,7 @@ import { z } from "zod";
 /** Version the child announces in `hello`. A different number is a protocol violation. */
 export const WA_WIRE_VERSION = 1;
 
-/** Largest frame in bytes, without the newline. Both sides use the same limit (the Go side: `stdio.MaxFrameBytes`). */
+/** Largest frame in bytes, without the newline. Both sides use the same limit (the Rust side: `stdio::MAX_FRAME_BYTES`). */
 export const WA_MAX_FRAME_BYTES = 1 << 20;
 
 /** Number of messages in one `history` frame, at most. */

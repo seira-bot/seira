@@ -1,0 +1,79 @@
+[
+  {
+    "package": "linux-raw-sys",
+    "version": "0.12.1",
+    "file": "LICENSE-Apache-2.0_WITH_LLVM-exception",
+    "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+    "reason": "The text of the LLVM exception to Apache-2.0 names the GPLv2 of other software. The package itself is not under the GPL."
+  },
+  {
+    "package": "num-bigint",
+    "version": "0.4.8",
+    "file": "README.md",
+    "sha256": "4e13261f3e330cebe41e18dd3c87c47805b89e626c702f5421c6e8f996552fe3",
+    "reason": "A table in the README names the licence of a different package (rug), which seira-wa does not use."
+  },
+  {
+    "package": "r-efi",
+    "version": "7.2.0",
+    "file": "AUTHORS",
+    "sha256": "cfb1806058da831762bbfd08d2f44da0f4cba49339e0782d8985ed84d42de75e",
+    "reason": "The package offers a choice: MIT OR Apache-2.0 OR LGPL-2.1-or-later. deny.toml accepts it as MIT. Only UEFI targets build it."
+  },
+  {
+    "package": "r-efi",
+    "version": "7.2.0",
+    "file": "Cargo.toml",
+    "sha256": "b71cf60cf34173324844236ff0096084adb0ddd56ebaeb336f3f5f0d05ccdeeb",
+    "reason": "The package offers a choice: MIT OR Apache-2.0 OR LGPL-2.1-or-later. deny.toml accepts it as MIT. Only UEFI targets build it."
+  },
+  {
+    "package": "r-efi",
+    "version": "7.2.0",
+    "file": "Cargo.toml.orig",
+    "sha256": "29e3e0c777506e0b046d2e2fe0979ceb30e63793fe8ce5af565faa8079924ffe",
+    "reason": "The package offers a choice: MIT OR Apache-2.0 OR LGPL-2.1-or-later. deny.toml accepts it as MIT. Only UEFI targets build it."
+  },
+  {
+    "package": "r-efi",
+    "version": "7.2.0",
+    "file": "README.md",
+    "sha256": "420f65fec3ba2e89d49da51b222d2881d26959037a7b7d3794143db4bd4627b1",
+    "reason": "The package offers a choice: MIT OR Apache-2.0 OR LGPL-2.1-or-later. deny.toml accepts it as MIT. Only UEFI targets build it."
+  },
+  {
+    "package": "rustix",
+    "version": "1.1.7",
+    "file": "LICENSE-Apache-2.0_WITH_LLVM-exception",
+    "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+    "reason": "The text of the LLVM exception to Apache-2.0 names the GPLv2 of other software. The package itself is not under the GPL."
+  },
+  {
+    "package": "vcpkg",
+    "version": "0.2.15",
+    "file": "test-data/normalized/installed/vcpkg/info/freetype_2.8.1-3_arm64-ios.list",
+    "sha256": "e5ddf36059f6ed95ac73c66dcdedbbf2f86a11b361d955f14258e3640cc88064",
+    "reason": "Test data that lists the file names of a freetype package. The package holds no file or text of the GPL."
+  },
+  {
+    "package": "vcpkg",
+    "version": "0.2.15",
+    "file": "test-data/normalized/installed/vcpkg/info/freetype_2.8.1-3_x64-osx.list",
+    "sha256": "5cdb39d51882575c49a0537aa549222a0765542080bdd01f17e813956e5634e2",
+    "reason": "Test data that lists the file names of a freetype package. The package holds no file or text of the GPL."
+  },
+  {
+    "package": "vcpkg",
+    "version": "0.2.15",
+    "file": "test-data/normalized/installed/vcpkg/info/freetype_2.8.1-3_x86-windows.list",
+    "sha256": "ba1518d0a109e5e2649edc17b350022c78d6a7ed92d5a9dcff1d11fedd90a82b",
+    "reason": "Test data that lists the file names of a freetype package. The package holds no file or text of the GPL."
+  },
+  {
+    "package": "wasi",
+    "version": "0.11.1+wasi-snapshot-preview1",
+    "file": "LICENSE-Apache-2.0_WITH_LLVM-exception",
+    "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+    "reason": "The text of the LLVM exception to Apache-2.0 names the GPLv2 of other software. The package itself is not under the GPL."
+  }
+]

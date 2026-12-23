@@ -12,7 +12,7 @@ name: CI
 
 on:
   pull_request:
-    # A draft pull request runs `checks` only. Marking it ready runs the rest.
+    # A draft pull request runs `checks` and `seira-wa` only. Marking it ready runs the rest.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
@@ -44,6 +44,8 @@ jobs:
       native: ${{ steps.scope.outputs.native }}
       # "true" when the change can break the reset smoke job: always, except for a pull request that leaves its files alone.
       reset: ${{ steps.scope.outputs.reset }}
+      # "false" only for a pull request that cannot break the WhatsApp client of seira-wa.
+      whatsapp: ${{ steps.scope.outputs.whatsapp }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,46 +228,81 @@ jobs:
       - name: Run the native tests
         run: node --test "native/**/*.test.mjs"
 
-  go:
-    # The Go code of seira-wa (the native WhatsApp helper, whatsmeow). It runs on every pull request, drafts included,
-    # because the work is short. Before `seira-wa/go.mod` exists the job prints a notice and passes, so the gate never
-    # needs a skip rule for it. The runner is fixed to ubuntu-24.04, like every other job, because the job runs public
-    # pull request code. The job needs no secret and no permission.
-    name: go
+  seira-wa:
+    # The Rust crate seira-wa (the native WhatsApp helper). The part without the feature `client` runs on every pull
+    # request, drafts included, so the gate never needs a skip rule for this job. The part with the client compiles
+    # WhatsApp and reads the licences, so it runs only when the change can break it (scripts/ci-heavy.mjs).
+    # The job runs public pull request code: the runner is fixed to ubuntu-24.04 like every other job, there is no
+    # secret, permission or cache, and each tool has a pinned version and checksum.
+    name: seira-wa
     needs: checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: seira-wa
+    env:
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Find the Go module
-        id: module
-        working-directory: .
+      - name: Install Rust
+        working-directory: ${{ runner.temp }}
+        env:
+          RUST_VERSION: "1.97.1"
+          RUST_SHA256: |-
+            9819d0a32d56bd339585319c80260e332779f5541fd66838ab7e016d6c814819 rustc
+            1c1e704ae80126b7de34f72ea2825f7fd01736dec20732faed47374b95282fba rust-std
+            e1be5f5ff7f7f80ca506fb65770b759edbdc6d303781ed71c5de8ec8a8394779 cargo
+            3441df8fb54db985f8c8a3e8356b8874a3f92cc8cca8565cfe36f1dc15935e72 clippy
+            907fe97d6afbde1eca1b34c992c76e1406d422e2e6f137813d382acec7eb4d14 rustfmt
         run: |
-          if [ -f seira-wa/go.mod ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::seira-wa/go.mod is not in this commit, so the Go checks did not run."
-          fi
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: ${{ steps.module.outputs.present == 'true' }}
+          while read -r sha256 component; do
+            name="$component-$RUST_VERSION-x86_64-unknown-linux-gnu"
+            curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$name.tar.xz" "https://static.rust-lang.org/dist/$name.tar.xz"
+            echo "$sha256  $name.tar.xz" | sha256sum --check --strict
+            tar -xJf "$name.tar.xz"
+            "./$name/install.sh" --prefix="$RUNNER_TEMP/rust" --disable-ldconfig
+          done <<< "$RUST_SHA256"
+          echo "$RUNNER_TEMP/rust/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
+      - name: Format
+        run: cargo fmt --check
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: ${{ needs.checks.outputs.whatsapp != 'false' }}
         with:
-          go-version-file: seira-wa/go.mod
-          cache: false
-      - name: Verify the module
-        if: ${{ steps.module.outputs.present == 'true' }}
-        run: go mod verify
-      - name: Vet
-        if: ${{ steps.module.outputs.present == 'true' }}
-        run: go vet ./...
+          node-version: 24
+          package-manager-cache: false
+      - name: Install cargo-deny
+        if: ${{ needs.checks.outputs.whatsapp != 'false' }}
+        working-directory: ${{ runner.temp }}
+        env:
+          DENY_VERSION: "0.22.3"
+          DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          name="cargo-deny-$DENY_VERSION-x86_64-unknown-linux-musl"
+          curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY_VERSION/$name.tar.gz"
+          echo "$DENY_SHA256  $name.tar.gz" | sha256sum --check --strict
+          tar -xzf "$name.tar.gz"
+          install "$name/cargo-deny" "$RUNNER_TEMP/rust/bin/"
+      - name: Check the licences and sources of the dependencies
+        if: ${{ needs.checks.outputs.whatsapp != 'false' }}
+        run: cargo deny --locked check licenses bans sources
+      - name: Scan the source of the dependencies
+        # Before the first step that compiles: a build script or a macro of a dependency can change the files on disk.
+        if: ${{ needs.checks.outputs.whatsapp != 'false' }}
+        run: node ../scripts/scan-seira-wa-licenses.mjs
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
-        if: ${{ steps.module.outputs.present == 'true' }}
-        run: go test -p 4 ./...
+        run: cargo test --locked
+      - name: Lint with the client
+        if: ${{ needs.checks.outputs.whatsapp != 'false' }}
+        run: cargo clippy --locked --all-targets --features client -- -D warnings
+      - name: Test with the client
+        if: ${{ needs.checks.outputs.whatsapp != 'false' }}
+        run: cargo test --locked --features client
 
   reset-smoke:
     # The reset of "Delete everything on this computer" with a real Electron on Windows and macOS: one process quits, the
@@ -300,7 +337,7 @@ jobs:
     # draft or when no Worker is in scope, `native` and `reset-smoke` on a draft or when their files are not in scope. Any other skip, a
     # failure, or a cancel fails the gate.
     name: CI
-    needs: [checks, build, vitest, workers, server-image, native, reset-smoke, go]
+    needs: [checks, build, vitest, workers, server-image, native, reset-smoke, seira-wa]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

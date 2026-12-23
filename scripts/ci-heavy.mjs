@@ -100,6 +100,12 @@ export const RESET_INPUTS = [
   "scripts/ci-heavy.mjs",
 ];
 
+/**
+ * Files that the client part of the seira-wa job reads. A path that ends in "/" is a folder. Cargo and clippy also
+ * read their configuration, and a workspace, from the folders above the crate.
+ */
+export const WHATSAPP_INPUTS = ["seira-wa/", ".cargo/", "Cargo.toml", "clippy.toml", ".clippy.toml", "scripts/scan-seira-wa-licenses.mjs", ".github/workflows/ci.yml", "scripts/ci-heavy.mjs"];
+
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g;
 
 /** The repository files the native tests import, directly or through other files, relative to `root`. */
@@ -131,6 +137,9 @@ export function nativeFor(files, imports) {
 /** Whether a change to `files` can break the reset smoke job. */
 export const resetFor = (files) => files.some((file) => RESET_INPUTS.some((path) => matches(path, file)));
 
+/** Whether a change to `files` can break the client part of the seira-wa job. */
+export const whatsappFor = (files) => files.some((file) => WHATSAPP_INPUTS.some((path) => matches(path, file)));
+
 /** The events whose diff decides the scope: a pull request, and a merge queue entry that holds the same change. */
 export const DIFF_EVENTS = ["pull_request", "merge_group"];
 
@@ -147,6 +156,11 @@ export function nativeToRun(eventName, files, imports) {
 /** Whether a CI run starts the reset smoke job: always, except for a diff event whose changed files cannot break it. */
 export function resetToRun(eventName, files) {
   return DIFF_EVENTS.includes(eventName) && Array.isArray(files) ? resetFor(files) : true;
+}
+
+/** Whether a CI run checks the WhatsApp client: always, except for a diff event whose changed files cannot break it. */
+export function whatsappToRun(eventName, files) {
+  return DIFF_EVENTS.includes(eventName) && Array.isArray(files) ? whatsappFor(files) : true;
 }
 
 export const workersOutput = (workers) => JSON.stringify(workers.map(({ name, check, test }) => ({ name, check, test })));
@@ -169,8 +183,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const native = nativeToRun(EVENT_NAME, files, nativeImports(resolve(dirname(fileURLToPath(import.meta.url)), "..")));
   console.log(reason ? `CI scope: heavy jobs run, because ${reason}` : "CI scope: documentation and pictures only, so only checks run");
   const reset = resetToRun(EVENT_NAME, files);
+  const whatsapp = whatsappToRun(EVENT_NAME, files);
   console.log(workers.length ? `CI scope: Workers that run: ${workers.map((worker) => worker.name).join(", ")}` : "CI scope: no Worker runs");
   console.log(native ? "CI scope: the native job runs" : "CI scope: the native job does not run");
   console.log(reset ? "CI scope: the reset smoke job runs" : "CI scope: the reset smoke job does not run");
-  if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `heavy=${reason ? "true" : "false"}\nworkers=${workersOutput(workers)}\nnative=${native}\nreset=${reset}\n`);
+  console.log(whatsapp ? "CI scope: the seira-wa job checks the WhatsApp client" : "CI scope: the seira-wa job leaves out the WhatsApp client");
+  if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `heavy=${reason ? "true" : "false"}\nworkers=${workersOutput(workers)}\nnative=${native}\nreset=${reset}\nwhatsapp=${whatsapp}\n`);
 }

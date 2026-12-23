@@ -2088,30 +2088,120 @@ describe("CI native job", () => {
   });
 });
 
-describe("CI go job", () => {
-  const job = workflow.jobs.go!;
+describe("CI seira-wa job", () => {
+  const job = workflow.jobs["seira-wa"]!;
+  const IN_SCOPE = "${{ needs.checks.outputs.whatsapp != 'false' }}";
+  const step = (run: string) => stepsOf(job).find((each) => each.run === run);
 
   it("starts after checks, runs on every pull request, and the gate waits for it", () => {
     expect(job.needs).toBe("checks");
     expect(job.if).toBeUndefined();
-    expect(workflow.jobs.gate.needs).toContain("go");
+    expect(workflow.jobs.gate.needs).toContain("seira-wa");
   });
 
   it("runs on the fixed ubuntu-24.04 runner (no vars expression), with no permission, secret or environment", () => {
     expect(job["runs-on"]).toBe("ubuntu-24.04");
-    expect(String(job["runs-on"])).not.toContain("vars.");
     expect(job.permissions).toBeUndefined();
     expect(job.environment).toBeUndefined();
-    expect(JSON.stringify(job)).not.toContain("secrets.");
+    expect(JSON.stringify(job)).not.toMatch(/secrets\.|github\.token/);
   });
 
-  it("verifies, vets and tests the seira-wa module, and passes with a notice while the module is absent", () => {
-    expect(runs(job)).toEqual(expect.arrayContaining(["go mod verify", "go vet ./...", "go test -p 4 ./..."]));
-    expect(runs(job).join("\n")).toContain("seira-wa/go.mod");
-    const setup = stepsOf(job).find((step) => step.uses?.startsWith("actions/setup-go@"));
-    expect(setup?.uses).toMatch(/^actions\/setup-go@[0-9a-f]{40}$/);
-    expect(texts.get("ci.yml")!).toMatch(/uses: actions\/setup-go@[0-9a-f]{40} # v\d/);
-    expect(setup?.with?.cache).toBe(false);
+  it("checks the format, and lints and tests the crate without the client on every run", () => {
+    for (const command of ["cargo fmt --check", "cargo clippy --locked --all-targets -- -D warnings", "cargo test --locked"]) {
+      expect(step(command), command).toBeDefined();
+      expect(step(command)!.if, command).toBeUndefined();
+    }
+  });
+
+  it("checks the client and the licenses unless the scope says that the change cannot break them", () => {
+    for (const command of [
+      "cargo deny --locked check licenses bans sources",
+      "node ../scripts/scan-seira-wa-licenses.mjs",
+      "cargo clippy --locked --all-targets --features client -- -D warnings",
+      "cargo test --locked --features client",
+    ]) {
+      expect(step(command), command).toBeDefined();
+      expect(step(command)!.if, command).toBe(IN_SCOPE);
+    }
+    expect(workflow.jobs.checks.outputs?.whatsapp).toBe("${{ steps.scope.outputs.whatsapp }}");
+    for (const each of stepsOf(job)) {
+      expect([undefined, IN_SCOPE]).toContain(each.if);
+      expect(each).not.toHaveProperty("continue-on-error");
+    }
+  });
+
+  it("checks and scans the dependencies before the first command that compiles one", () => {
+    const commands = runs(job);
+    const compiles = commands.findIndex((run) => /cargo (?!fmt|deny)/.test(run));
+    expect(commands[compiles]).toBe("cargo clippy --locked --all-targets -- -D warnings");
+    for (const command of ["cargo deny --locked check licenses bans sources", "node ../scripts/scan-seira-wa-licenses.mjs"]) {
+      expect(commands.indexOf(command), command).toBeGreaterThan(-1);
+      expect(commands.indexOf(command), command).toBeLessThan(compiles);
+    }
+  });
+
+  it("adds nothing to the job or to a check that could hide a failure or change the build", () => {
+    expect(Object.keys(job).sort()).toEqual(["defaults", "env", "name", "needs", "runs-on", "steps", "timeout-minutes"]);
+    expect(job).toHaveProperty("env", { CARGO_INCREMENTAL: "0" });
+    expect(job).toHaveProperty("defaults", { run: { "working-directory": "seira-wa" } });
+    const keys = new Set(["name", "if", "run"]);
+    for (const each of stepsOf(job).filter(({ run, name }) => run && !name?.startsWith("Install "))) {
+      expect(Object.keys(each).filter((key) => !keys.has(key)), each.name).toEqual([]);
+    }
+  });
+
+  it("pins each tool by version and SHA-256, and checks the sum before it unpacks the file", () => {
+    const rust = stepsOf(job).find((each) => each.name === "Install Rust")!;
+    const deny = stepsOf(job).find((each) => each.name === "Install cargo-deny")!;
+    const version = expect.stringMatching(/^\d+\.\d+\.\d+$/);
+    expect(rust).toEqual({
+      name: "Install Rust",
+      "working-directory": "${{ runner.temp }}",
+      env: { RUST_VERSION: version, RUST_SHA256: expect.any(String) },
+      run: [
+        "while read -r sha256 component; do",
+        '  name="$component-$RUST_VERSION-x86_64-unknown-linux-gnu"',
+        `  curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$name.tar.xz" "https://static.rust-lang.org/dist/$name.tar.xz"`,
+        '  echo "$sha256  $name.tar.xz" | sha256sum --check --strict',
+        '  tar -xJf "$name.tar.xz"',
+        '  "./$name/install.sh" --prefix="$RUNNER_TEMP/rust" --disable-ldconfig',
+        'done <<< "$RUST_SHA256"',
+        'echo "$RUNNER_TEMP/rust/bin" >> "$GITHUB_PATH"',
+        'echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"',
+        "",
+      ].join("\n"),
+    });
+    const components = String(rust.env?.RUST_SHA256).split("\n").map((line) => /^[0-9a-f]{64} ([a-z-]+)$/.exec(line)?.[1]);
+    expect(components).toEqual(["rustc", "rust-std", "cargo", "clippy", "rustfmt"]);
+    expect(deny).toEqual({
+      name: "Install cargo-deny",
+      if: IN_SCOPE,
+      "working-directory": "${{ runner.temp }}",
+      env: { DENY_VERSION: version, DENY_SHA256: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      run: [
+        'name="cargo-deny-$DENY_VERSION-x86_64-unknown-linux-musl"',
+        `curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY_VERSION/$name.tar.gz"`,
+        'echo "$DENY_SHA256  $name.tar.gz" | sha256sum --check --strict',
+        'tar -xzf "$name.tar.gz"',
+        'install "$name/cargo-deny" "$RUNNER_TEMP/rust/bin/"',
+        "",
+      ].join("\n"),
+    });
+    expect(runs(job).filter((run) => /\b(?:curl|wget|rustup|cargo install)\b/.test(run))).toEqual([rust.run, deny.run]);
+  });
+
+  it("pins the actions, drops the checkout token and uses no cache", () => {
+    const actions = stepsOf(job).filter((each) => each.uses);
+    expect(actions.map((each) => each.uses!.split("@")[0])).toEqual(["actions/checkout", "actions/setup-node"]);
+    for (const each of actions) expect(each.uses).toMatch(/@[0-9a-f]{40}$/);
+    expect(actions[0]!.with).toEqual({ "persist-credentials": false });
+    expect(actions[1]!.with).toEqual({ "node-version": 24, "package-manager-cache": false });
+  });
+
+  it("leaves no Go file in the crate", () => {
+    const names = readdirSync(new URL("../seira-wa/", import.meta.url), { recursive: true, encoding: "utf8" }).filter((name) => !/^target(?:[\\/]|$)/.test(name));
+    expect(names).toContain("Cargo.toml");
+    expect(names.filter((name) => /(?:\.go|go\.mod|go\.sum)$/.test(name))).toEqual([]);
   });
 });
 
@@ -2227,8 +2317,8 @@ describe("CI skips jobs only when it may", () => {
     workers: { result },
     "server-image": { result },
     native: { result },
-    // `go` never skips: the gate accepts only success for it.
-    go: { result: "success" },
+    // `seira-wa` never skips: the gate accepts only success for it.
+    "seira-wa": { result: "success" },
     "reset-smoke": { result },
   });
   const run = (extra: Record<string, string>, jobs: Needs) => {
@@ -2277,10 +2367,10 @@ describe("CI skips jobs only when it may", () => {
     expect(check.stderr).toContain("workers");
   });
 
-  it("fails when the go job was skipped", () => {
-    const check = run({ DRAFT: "true" }, { ...needs("skipped"), go: { result: "skipped" } });
+  it("fails when the seira-wa job was skipped", () => {
+    const check = run({ DRAFT: "true" }, { ...needs("skipped"), "seira-wa": { result: "skipped" } });
     expect(check.status).toBe(1);
-    expect(check.stderr).toContain("go");
+    expect(check.stderr).toContain("seira-wa");
   });
 
   it("passes when the native job was skipped because its files are not in scope", () => {
@@ -2323,7 +2413,7 @@ describe("CI skips jobs only when it may", () => {
   });
 
   it.each(["failure", "cancelled"])("fails when any job ends as %s, even when it could be skipped", (result) => {
-    for (const id of ["build", "vitest", "workers", "server-image", "native", "reset-smoke", "go"]) {
+    for (const id of ["build", "vitest", "workers", "server-image", "native", "reset-smoke", "seira-wa"]) {
       expect(run({ DRAFT: "true" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
       expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false", RESET: "false" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
     }

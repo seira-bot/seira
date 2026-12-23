@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
-  NATIVE_INPUTS, RESET_INPUTS, WORKERS, WORKER_INPUTS, heavyReason, isLightPath, nativeFor, nativeImports, nativeToRun, resetFor, resetToRun, sourceNames, workersFor, workersOutput, workersToRun,
+  NATIVE_INPUTS, RESET_INPUTS, WHATSAPP_INPUTS, WORKERS, WORKER_INPUTS, heavyReason, isLightPath, nativeFor, nativeImports, nativeToRun, resetFor, resetToRun, sourceNames, whatsappFor, whatsappToRun, workersFor, workersOutput, workersToRun,
 } from "./ci-heavy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -153,6 +153,30 @@ describe("the reset smoke job scope", () => {
   });
 });
 
+describe("the scope of the WhatsApp client", () => {
+  it("runs for a change of the crate, the license scan and the CI files", () => {
+    for (const file of ["seira-wa/src/client.rs", "seira-wa/Cargo.lock", "seira-wa/deny.toml", "seira-wa/license-findings.json", ".cargo/config.toml", "Cargo.toml", "clippy.toml", ".clippy.toml", "scripts/scan-seira-wa-licenses.mjs", ".github/workflows/ci.yml", "scripts/ci-heavy.mjs"]) {
+      expect(whatsappFor([file]), file).toBe(true);
+    }
+  });
+
+  it("names existing files, except the Cargo and clippy files that the repository root may get", () => {
+    const optional = [".cargo/", "Cargo.toml", "clippy.toml", ".clippy.toml"];
+    for (const path of WHATSAPP_INPUTS.filter((each) => !optional.includes(each))) expect(existsSync(join(root, path)), path).toBe(true);
+  });
+
+  it("does not run for other files", () => {
+    expect(whatsappFor(["README.md", "src/App.tsx", "server/whatsapp/driver.ts", "seira-wa-notes/a.md", "native/Cargo.toml", "third_party/seira-wa/README.md"])).toBe(false);
+  });
+
+  it("uses the diff for a pull request and a merge queue entry, and runs for any other event or an unreadable diff", () => {
+    expect(whatsappToRun("pull_request", ["README.md"])).toBe(false);
+    expect(whatsappToRun("merge_group", ["seira-wa/Cargo.toml"])).toBe(true);
+    for (const event of ["push", "workflow_dispatch"]) expect(whatsappToRun(event, ["README.md"])).toBe(true);
+    expect(whatsappToRun("pull_request", null)).toBe(true);
+  });
+});
+
 describe("the main block", () => {
   it("writes heavy and workers for a push", () => {
     const folder = mkdtempSync(join(tmpdir(), "ci-heavy-"));
@@ -168,6 +192,7 @@ describe("the main block", () => {
       expect(lines[1]).toBe(`workers=${workersOutput(WORKERS)}`);
       expect(lines[2]).toBe("native=true");
       expect(lines[3]).toBe("reset=true");
+      expect(lines[4]).toBe("whatsapp=true");
       expect(run.stdout).toContain("Workers that run:");
     } finally {
       rmSync(folder, { recursive: true, force: true });

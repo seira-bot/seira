@@ -152,6 +152,8 @@ fn refuses_a_wrong_type_or_shape() {
         r#"{"type":"link_code","id":"r1","number":"n1"}"#,
         r#"{"type":"revoke","id":"r1","number":"n1","chat":"1@g.us"}"#,
         r#"{"type":"typing","id":"r1","number":"n1","chat":"1@g.us","state":"recording"}"#,
+        r#"{"type":"history_request","id":"r1","number":"n1","chat":"1@g.us","before":"A","before_from_me":false,"count":1}"#,
+        r#"{"type":"history_request","id":"r1","number":"n1","chat":"1@g.us","before":"A","before_at":1,"count":1}"#,
         r#"{"type":"logout","id":"r1"}"#,
         r#"{"type":"stored","number":"n1","outcome":"stored"}"#,
         r#"{"type":"stored","number":"n1","event":"e1"}"#,
@@ -259,6 +261,13 @@ fn keeps_the_limits_of_each_field() {
 
     for count in ["0", "51", "-1", "1.5", "257", "1e999", "\"5\"", "true"] {
         refuses(&history(count));
+    }
+
+    let before_at = |at: &str| history("1").replace("1700000000000", at);
+    parse(&before_at("0"));
+    parse(&before_at("8640000000000000"));
+    for at in ["-1", "1.5", "8640000000000001", "\"1\"", "true"] {
+        refuses(&before_at(at));
     }
 }
 

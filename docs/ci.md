@@ -21,22 +21,22 @@ by itself (see [Release workflow](#release-workflow)).
 | `worker (<name>)` | One job for each Cloudflare Worker in scope: `pnpm install --frozen-lockfile`, the type check of the Worker, and its tests. The Worker list is `WORKERS` in `scripts/ci-heavy.mjs`. No job deploys a Worker. |
 | `native (<runner>)` | One job on Windows and one on macOS for the code in `native/`. On Windows it builds the bot memory helper and its test program (`node scripts/prepare-job-fence.mjs --test`). On both it runs `node --test "native/**/*.test.mjs"`. It installs no packages. |
 | `reset smoke (<runner>)` | One job on Windows and one on macOS for the reset of "Delete everything on this computer". It installs Electron alone (`node scripts/reset-smoke/install-electron.mjs`), then runs `node scripts/reset-smoke/run.mjs`: one real Electron process makes fake folders and quits, and the next one must delete them, while a child process still holds a file for a moment. Then it logs how many folders it finds in the Trash; a folder that it cannot find there does not fail the job, because macOS can refuse to list the Trash. It installs no other package. |
-| `go` | The Go code in `seira-wa/`: `go mod verify`, `go vet ./...` and `go test -p 4 ./...`. It runs on every pull request, drafts included. It passes with a notice while `seira-wa/go.mod` is absent. It runs on the fixed runner `ubuntu-24.04`, because it runs public pull request code; no repository variable can change it. |
+| `seira-wa` | The Rust crate in `seira-wa/`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. It runs on every pull request, drafts included. When the change can break the WhatsApp client, the job also runs clippy and the tests with the feature `client`, `cargo deny check licenses bans sources`, and the license scan (see [License scan](#license-scan)). It runs on the fixed runner `ubuntu-24.04`, because it runs public pull request code; no repository variable can change it. It uses no cache. The workflow pins the version and the SHA-256 of Rust and `cargo-deny`. |
 | `server image` | The image build and boot check of `server-image-smoke.yml`: build the server image on `linux/amd64` and `linux/arm64`, start it, and check the server, the UI, and the user. |
 | `CI` | The gate. It passes only when every job before it passed or was skipped for an allowed reason. See [Skipped jobs](#skipped-jobs). |
 
-`build`, the shards, `worker`, `native`, `reset smoke`, `go`, and `server image` start after `checks` passes.
+`build`, the shards, `worker`, `native`, `reset smoke`, `seira-wa`, and `server image` start after `checks` passes.
 
 ## Fewer runners
 
 The organization can run 20 jobs at the same time. These rules keep a release
 from waiting for a free runner:
 
-- **Draft pull request.** A draft runs `checks` only. All other jobs are
-  skipped. When the author marks the pull request ready, CI runs the full
+- **Draft pull request.** A draft runs `checks` and `seira-wa` only. All other
+  jobs are skipped. When the author marks the pull request ready, CI runs the full
   suite. A draft cannot merge, so the skip hides no failure.
-- **Documentation and pictures only.** A pull request runs `checks` only when
-  every changed file is one of these: a Markdown file in the repository root,
+- **Documentation and pictures only.** A pull request runs `checks` and
+  `seira-wa` only when every changed file is one of these: a Markdown file in the repository root,
   a `.md`, `.png`, `.jpg`, `.gif`, or `.webp` file under `docs/`, or a
   `.png`, `.jpg`, `.gif`, or `.webp` file under `brand/`. It still runs the
   full suite when a tracked source file names the changed file, or the folder
@@ -57,6 +57,10 @@ from waiting for a free runner:
 - **Reset in scope.** A pull request runs the `reset smoke` jobs only when it
   changes a file in `RESET_INPUTS` in `scripts/ci-heavy.mjs`: the reset code in
   `electron/`, the smoke in `scripts/reset-smoke/`, the lock file, or the CI files.
+- **WhatsApp client in scope.** The `seira-wa` job runs on every pull request. It
+  checks the client only when a pull request changes a file in `WHATSAPP_INPUTS` in
+  `scripts/ci-heavy.mjs`: `seira-wa/`, a Cargo or clippy file in the repository root,
+  the license scan, or the CI files. The other steps are short.
 - **Server image.** The `server image` job runs when the heavy jobs run. The
   `Dockerfile` builds the server and the web app, so any code change can break
   the image.
@@ -74,11 +78,27 @@ allowed. It fails on any other skip.
 | `worker` | The pull request is a draft, or no Worker is in scope |
 | `native` | The pull request is a draft, or no native code is in scope |
 | `reset smoke` | The pull request is a draft, or no reset code is in scope |
-| `checks` | Never |
+| `checks`, `seira-wa` | Never |
 
 A job that ends as `failure` or `cancelled` fails the gate. A failed `checks`
 job also fails it, and no skip is then allowed, because the scope outputs are
 empty. The gate prints one line for each job.
+
+## License scan
+
+`cargo deny` reads the metadata of a package, so it does not find a file that was
+copied from a different project. `node scripts/scan-seira-wa-licenses.mjs` reads
+every file of every dependency in `seira-wa/Cargo.lock`, and the whole repository
+of the pinned `whatsapp-rust`. It fails when a file names the GPL, LGPL, or AGPL,
+or Signal Messenger, Signal Foundation, or Open Whisper Systems. In a binary file it
+looks only for the long names and for a name with a version, such as GPL-3.0. It runs
+before the job compiles a dependency.
+
+`seira-wa/license-findings.json` lists the findings that are known, each with the
+package, the version, the file, the SHA-256 of the file, and a reason. The scan
+prints them on each run. It fails when an entry matches no file, so a new version
+of a package needs a new look. Do not add an entry only to make CI pass: a
+maintainer must agree that Seira can use the package.
 
 ## Runs on `main` and in the merge queue
 
