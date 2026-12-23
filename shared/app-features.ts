@@ -592,7 +592,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "clone-server",
     name: "Clone to another server",
     place: "Settings → Import & export → Clone to another server in Advanced mode, for an admin of a self-hosted server who signed in with a browser",
-    does: "Copies everything on a self-hosted server to a new, empty one, which then works in its place. Only one of the two works at a time, and it can be undone. Starting and undoing need the person's passkey, so a bot can't do it.",
+    does: "Copies a self-hosted server to a new, empty one, which then works in its place; AI accounts and apps are signed in again there. Only one of the two works at a time, and it can be undone. Both need the person's passkey, so a bot can't do it.",
     releaseNotes: ["cloneServer"],
   },
   {
