@@ -34,6 +34,9 @@ it("keeps a conversation that waits for a teammate, and the teammate's, until th
     await expect.poll(async () => (await task(lead.id, (one) => one.threadId === thread))?.waitingForTeammates, { timeout: 25_000 }).toBe(true);
     expect((await task(lead.id, (one) => one.threadId === thread)).busy).toBeFalsy();
 
+    // A turn that starts between the preview and the clear keeps its conversation but is not counted as running.
+    await expect.poll(async () => Boolean(await task(ada.id, (one) => one.busy)), { timeout: 25_000 }).toBe(true);
+
     expect((await clearAll()).running).toBe(2);
     expect(await task(lead.id, (one) => one.threadId === thread)).toBeTruthy();
 
