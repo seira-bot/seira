@@ -1355,7 +1355,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed" && e.ok === true);
     const text = "Voice: secret call words";
     await expect(instance.adapter.callNote!(threadId, { text, saidAt: "2026-12-05T10:00:00.000Z" })).resolves.toBe("sent");
-    await vi.waitFor(() => expect(existsSync(noteLog)).toBe(true));
+    await vi.waitFor(() => expect(readFileSync(noteLog, "utf8")).toMatch(/\n$/));
     const sent = JSON.parse(readFileSync(noteLog, "utf8").trim());
     expect(sent).toMatchObject({ type: "user", isSynthetic: true, shouldQuery: false, text_not_typed: true, origin: { kind: "voice-call", saidAt: "2026-12-05T10:00:00.000Z" } });
     expect(sent.message.content).toEqual([{ type: "text", text }]);
