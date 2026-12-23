@@ -57,7 +57,7 @@ export function FormatToolbar({ id, inputRef, text, onEdit, disabled, dock }: {
   const mac = isMacPlatform();
   const ref = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState<ComposerFormat>("bold");
-  /** An input method's unfinished text is not in the box's value yet: a format would write over it. */
+  /** While an input method has unfinished text, a press takes the focus: that ends the composition before the format. */
   const composing = useRef(false);
   useEffect(() => {
     const input = inputRef.current;
@@ -102,7 +102,7 @@ export function FormatToolbar({ id, inputRef, text, onEdit, disabled, dock }: {
             aria-label={name}
             aria-keyshortcuts={keys?.aria}
             title={keys ? `${name} (${keys.label})` : name}
-            onMouseDown={keepFocus}
+            onMouseDown={(event) => { if (!composing.current) keepFocus(event); }}
             onClick={() => {
               setStop(format);
               if (inputRef.current && !composing.current) formatMessageBox(inputRef.current, text, format, onEdit);

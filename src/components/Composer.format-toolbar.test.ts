@@ -175,10 +175,13 @@ describe("the format toolbar", () => {
     expect(buttons().filter((one) => one.tabIndex === 0)).toEqual([button("Link")]);
   });
 
-  it("waits for an input method to finish", () => {
+  it("lets a press end an input method's composition before it formats", () => {
     click(toggle());
     select("word", 0, 4);
     box().dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    button("Bold").dispatchEvent(down);
+    expect(down.defaultPrevented, "the box loses the focus").toBe(false);
     click(button("Bold"));
     expect(box().value).toBe("word");
     box().dispatchEvent(new Event("compositionend", { bubbles: true }));
@@ -187,7 +190,7 @@ describe("the format toolbar", () => {
   });
 
   it("still opens when the browser refuses to store the choice", () => {
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new Error("full"); }, removeItem: () => {}, clear: () => {} });
     click(toggle());
     expect(toolbar()).not.toBeNull();
   });

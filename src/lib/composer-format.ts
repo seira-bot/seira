@@ -22,6 +22,8 @@ interface KeyLike {
 }
 
 const MARK: Record<InlineFormat, string> = { bold: "**", italic: "_", code: "`" };
+/** Not the underscores inside a word, such as snake_case. */
+const ITALIC_MARK = /(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/u;
 const LETTER: Record<InlineFormat, string> = { bold: "B", italic: "I", code: "E" };
 const KEYS: Record<string, InlineFormat> = { b: "bold", i: "italic", e: "code" };
 
@@ -59,7 +61,7 @@ function toggleMark(text: string, from: number, to: number, mark: string): Compo
     }
     // At the end of what was typed between the marks: go on after them, without the format.
     const before = text.slice(text.lastIndexOf("\n", from - 1) + 1, from);
-    if (from === to && text.startsWith(mark, to) && before.split(mark).length % 2 === 0) return { text, start: to + mark.length, end: to + mark.length };
+    if (from === to && text.startsWith(mark, to) && before.split(mark === "_" ? ITALIC_MARK : mark).length % 2 === 0) return { text, start: to + mark.length, end: to + mark.length };
     return {
       text: text.slice(0, to) + mark + mark + text.slice(to),
       start: to + mark.length,

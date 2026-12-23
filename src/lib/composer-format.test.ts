@@ -113,6 +113,10 @@ it("a second press at the end of what was typed between the marks goes on after 
   expect(press("`a` `ls|`", "code")).toBe("`a` `ls`|");
   expect(press("x |**word**", "bold")).toBe("x **|****word**");
   expect(press("snake|_case", "italic")).toBe("snake_|__case");
+  expect(press("snake_case _word|_", "italic")).toBe("snake_case _word_|");
+  expect(press("_snake_case|_", "italic")).toBe("_snake_case_|");
+  expect(press("a_b|_c", "italic")).toBe("a_b_|__c");
+  expect(press("**open\nword|**", "bold")).toBe("**open\nword**|****");
 });
 
 describe("code block", () => {
