@@ -356,6 +356,20 @@ describe("a room's chats", () => {
     expect([store.group("room-gone"), store.group("room-lonely")]).toEqual([undefined, undefined]);
     expect(store.group(room.id)!.tasks!.map((task) => task.threadId)).toEqual([room.threadId]);
   });
+
+  it("make a new room with the mark of tracked work only in the form that this server stores", () => {
+    const store = fresh();
+    const ava = store.createBot({ name: "Ava" }, { seedMessages: false });
+    const open = (room: string, extra: object) => {
+      const threadId = `t-${room}`;
+      addSentChats(store, DATA_DIR, "/elsewhere/.seira", [{ room, roomInfo: { name: room, memberIds: [ava.id], bulletin: "" }, threadId,
+        task: { threadId, title: "Plan", createdAt: 1, ...extra } as never, rows: [{ id: `m-${room}`, at: 1, parentId: null, role: "user", kind: "text", text: "Hi" }], leaf: `m-${room}`, sent: false }], { busy: () => false });
+      return store.group(room)!.tasks!.find((task) => task.threadId === threadId)!;
+    };
+    expect(open("room-tracked", { tracked: true })).toMatchObject({ title: "Plan", tracked: true });
+    const odd = open("room-odd", { tracked: "yes", untrackedAt: "x" });
+    expect("tracked" in odd || "untrackedAt" in odd).toBe(false);
+  });
 });
 
 describe("a room nobody wrote in yet", () => {
