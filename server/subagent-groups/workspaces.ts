@@ -1,5 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { open as openFile, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 
@@ -9,13 +11,17 @@ import { under } from "../bot-box/plan.ts";
 import { refusalReason } from "../checkpoints.ts";
 import type { TurnFolders } from "../folder-access.ts";
 import { execFileInGroup } from "../group-exec.ts";
+import { clip } from "../runtime/tree.ts";
 import { inSecretFolder } from "../secret-folder.ts";
 import type { PlannedTask } from "./plan.ts";
 
 export interface WorkspaceLimits { files: number; bytes: number }
 const DEFAULT_LIMITS: WorkspaceLimits = { files: 100_000, bytes: 2 * 1024 ** 3 };
-const GIT_TIMEOUT_MS = 5 * 60_000;
+const GIT_TIMEOUT_MS = 2 * 60_000;
 const GIT_OUTPUT_MAX = 64 * 1024 * 1024;
+const INDEX_MAX = 512 * 1024 * 1024;
+const IGNORES_MAX = 16 * 1024 * 1024;
+const COPIES_AT_ONCE = 8;
 
 export type WorkspaceProblem =
   | "folder_refused" | "repository_unreadable" | "too_large" | "changed_while_copied"
@@ -26,7 +32,7 @@ export class WorkspaceRefusal extends Error {
   readonly code: WorkspaceProblem;
   readonly paths: string[];
   constructor(code: WorkspaceProblem, message: string, paths: readonly string[] = []) {
-    super(paths.length ? `${message}: ${paths.slice(0, 5).join(", ")}${paths.length > 5 ? `, and ${paths.length - 5} more` : ""}` : message);
+    super(paths.length ? `${message}: ${paths.slice(0, 5).map((path) => clip(path, 200)).join(", ")}${paths.length > 5 ? `, and ${paths.length - 5} more` : ""}` : message);
     this.code = code;
     this.paths = [...paths];
   }
@@ -60,17 +66,20 @@ export interface GroupWorkspaces {
    * A second call returns the first copy. Files that git ignores are not in it. */
   freeze(groupId: string, folder: string): Promise<{ revision: string; leftOut: LeftOut[] }>;
   /** A folder of its own for one writer, holding the frozen files and nothing of other writers. Throws where no box can
-   * keep the writer to its paths. */
+   * keep the writer to its paths, and drops what an earlier run of the task stored. */
   openWriter(groupId: string, task: WriterTask): Promise<OpenWorkspace>;
+  /** Whether the box of the request that really starts the writer keeps it to its paths. Ask it before every start: that
+   * request can have more folders than the one `openWriter` looked at. */
+  holds(groupId: string, open: OpenWorkspace, plan: BoxPlan): boolean;
   /** Stores what a writer made. Call it only for a run that succeeded and whose processes have all stopped. */
   collect(groupId: string, task: WriterTask): Promise<{ revision: string; changed: string[] }>;
   /** The frozen files with the outputs of `writers`, in a folder that is this reader's alone. Name only tasks the scheduler
    * reports as completed: an output can be stored for a run that was stopped a moment later. */
   openReader(groupId: string, taskId: string, writers: readonly string[]): Promise<OpenWorkspace & { revision: string; changed: string[] }>;
   /** Removes one task's folder. Its stored output stays. */
-  discard(groupId: string, taskId: string): void;
+  discard(groupId: string, taskId: string): Promise<void>;
   /** Removes everything kept for a group. */
-  remove(groupId: string): void;
+  remove(groupId: string): Promise<void>;
 }
 
 export interface GroupWorkspacesOptions {
@@ -108,19 +117,15 @@ function accessIn(plan: BoxPlan, path: string): "write" | "read" | "own" | "none
   return "own";
 }
 
-/** Security invariant: true only for a box in which `open` can be changed at its write paths and nowhere else, and the
- * person's folder not at all. Whoever starts the engine asks this again about the request it really makes. */
-export function boxHoldsWriter(plan: BoxPlan, open: OpenWorkspace, folder: string): boolean {
+/** Security invariant: true only for a box in which `open` can be changed at its write paths and nowhere else, and in
+ * which nothing that touches `apart` can be written: the person's folder, every workspace and the stored copies. */
+export function boxHoldsWriter(plan: BoxPlan, open: OpenWorkspace, apart: readonly string[]): boolean {
   const writes = open.folders.grants.filter((grant) => grant.write).map((grant) => grant.path);
-  const whole = writes.includes(open.cwd);
-  const written = plan.mounts.flatMap((mount) => mount.kind === "bind" ? [mount] : []);
   return writes.length > 0 && writes.every((path) => accessIn(plan, path) === "write")
-    && (whole || accessIn(plan, open.cwd) === "read")
-    && written.every(({ source, target }) => {
-      const real = realpathSyncOr(source);
-      if (accessIn(plan, target) !== "write") return true;
-      if (under(real, folder) || under(folder, real)) return false;
-      return !under(real, open.cwd) || writes.some((path) => under(real, path));
+    && plan.mounts.every((mount) => {
+      if (mount.kind !== "bind" || accessIn(plan, mount.target) !== "write") return true;
+      const real = realpathSyncOr(mount.source);
+      return writes.some((path) => under(real, path)) || ![open.cwd, ...apart].some((place) => under(real, place) || under(place, real));
     });
 }
 
@@ -128,12 +133,25 @@ function realpathSyncOr(path: string): string {
   try { return realpathSync(path); } catch { return resolve(path); }
 }
 
+/** Removes a folder whatever a writer left in it: folders it locked, and ones nested deeper than a path can be long. */
 function removeTree(path: string): void {
-  const unlock = (dir: string) => {
+  let isFolder = false;
+  try { isFolder = lstatSync(path).isDirectory(); } catch (error) { if (!missing(error)) throw error; }
+  const pending = isFolder ? [path] : [];
+  for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
     chmodSync(dir, 0o700);
-    for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory()) unlock(join(dir, entry.name));
-  };
-  try { if (lstatSync(path).isDirectory()) unlock(path); } catch (error) { if (!missing(error)) throw error; }
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      let inner = join(dir, entry.name);
+      if (inner.length > 1024) {
+        chmodSync(inner, 0o700);
+        const nearer = join(path, randomUUID());
+        renameSync(inner, nearer);
+        inner = nearer;
+      }
+      pending.push(inner);
+    }
+  }
   rmSync(path, { recursive: true, force: true });
 }
 
@@ -144,6 +162,32 @@ function makeReadOnly(dir: string): void {
     else if (entry.isFile()) chmodSync(path, lstatSync(path).mode & 0o555);
   }
   chmodSync(dir, 0o500);
+}
+
+const refusedToRead = (error: unknown) => ["EACCES", "EPERM", "ENAMETOOLONG"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** Copies one ordinary file and returns its size, or null when it is not at `source` itself but behind a link.
+ * Security invariant: whoever can write in the folder may swap a file or a folder above it for a link or a pipe at any
+ * moment. So the opened file is asked where it is, on Linux by the system, where a box can hold less than this server. */
+async function copyOrdinary(source: string, target: string, max: number): Promise<number | null> {
+  const from = await openFile(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = await from.stat();
+    const at = await realpath(process.platform === "linux" ? `/proc/self/fd/${from.fd}` : source);
+    if (!stat.isFile() || at !== source) return null;
+    const to = await openFile(target, "wx", stat.mode & 0o100 ? 0o755 : 0o644);
+    try {
+      let size = 0;
+      const buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, stat.size + 1));
+      for (;;) {
+        const { bytesRead } = await from.read(buffer, 0, buffer.length, null);
+        if (!bytesRead) return size;
+        size += bytesRead;
+        if (size > max) return size;
+        await to.writeFile(buffer.subarray(0, bytesRead));
+      }
+    } finally { await to.close(); }
+  } finally { await from.close(); }
 }
 
 type GitRun = { cwd: string; env?: NodeJS.ProcessEnv; input?: string };
@@ -157,6 +201,8 @@ function run(args: readonly string[], { cwd, env = {}, input }: GitRun): Promise
   });
 }
 
+const unreadableRepository = () => new WorkspaceRefusal("repository_unreadable", "Git could not read this folder's repository");
+
 /** Where the person's repository keeps what decides which files belong to it. Only commands that start no program are run
  * there: its settings, which a bot may have written, can name one for most others. */
 async function repositoryOf(folder: string): Promise<{ top: string; index: string; exclude: string; ignores: string } | null> {
@@ -165,15 +211,22 @@ async function repositoryOf(folder: string): Promise<{ top: string; index: strin
     found = (await run(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index", "--git-path", "info/exclude"], { cwd: folder })).out.split("\n");
   } catch (error) {
     for (let dir = folder; ; dir = dirname(dir)) {
-      if (existsSync(join(dir, ".git"))) throw new WorkspaceRefusal("repository_unreadable", "Git could not read this folder's repository");
+      if (existsSync(join(dir, ".git"))) throw unreadableRepository();
       if (dirname(dir) === dir) break;
     }
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new WorkspaceRefusal("repository_unreadable", "Git is not installed on this computer");
     return null;
   }
   const [top, index, exclude] = found;
-  if (!top || !index || !exclude || !under(folder, realpathSync(top))) throw new WorkspaceRefusal("repository_unreadable", "Git could not read this folder's repository");
-  const ignores = await run(["config", "--type=path", "--get", "core.excludesFile"], { cwd: folder }).then(({ out }) => out.trimEnd(), () => "");
+  if (!top || !index || !exclude || !under(folder, realpathSync(top))) throw unreadableRepository();
+  const ignores = await run(["config", "--type=path", "--get", "core.excludesFile"], { cwd: folder }).then(({ out }) => out.replace(/\n$/, ""),
+    () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", "ignore"));
+  // Without its ignore rules a copy could hold what the person keeps out of git, such as keys.
+  for (const file of [exclude, resolve(realpathSync(top), ignores)]) {
+    let stat;
+    try { stat = statSync(file); } catch (error) { if (missing(error)) continue; throw unreadableRepository(); }
+    if (!stat.isDirectory() && (!stat.isFile() || stat.size > IGNORES_MAX)) throw unreadableRepository();
+  }
   return { top: realpathSync(top), index, exclude, ignores };
 }
 
@@ -226,54 +279,77 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
   async function listFiles(groupId: string, folder: string, from: { index: string; top?: string; ignores?: string; exclude?: string }): Promise<{ paths: string[]; unreadable: string[] }> {
     const { out, err } = await git(groupId, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", ...(from.exclude ? [`--exclude-from=${from.exclude}`] : [])],
       { tree: from.top ?? folder, cwd: folder, index: from.index, ignores: from.ignores });
-    // Git names these from the top of the repository.
+    // Git names these from the top of the repository, and cuts a long one short, its closing quote too.
     const above = from.top && from.top !== folder ? `${relative(from.top, folder).split(sep).join("/")}/` : "";
-    const unreadable = [...err.matchAll(/could not open directory '(.*?)\/?'/g)].map((match) => match[1]!.startsWith(above) ? match[1]!.slice(above.length) : match[1]!);
+    const unreadable = [...err.matchAll(/could not open directory '(.*?)\/?(?:'|$)/gm)].map((match) => match[1]!.startsWith(above) ? match[1]!.slice(above.length) : match[1]!);
     return { paths: [...new Set(nul(out))], unreadable };
   }
 
-  /** Stores the named files as one tree, with what of them no workspace can have. */
+  /** Stores the named files as one tree, with what of them no workspace can have. Git sees a private copy only. */
   async function store(groupId: string, folder: string, listed: { paths: string[]; unreadable: string[] }): Promise<{ tree: string; leftOut: LeftOut[] }> {
     const leftOut: LeftOut[] = listed.unreadable.map((path) => ({ path, reason: "unreadable" }));
     const folders = new Set<string>();
     for (const path of listed.paths) for (let at = path.indexOf("/"); at > 0 && at < path.length - 1; at = path.indexOf("/", at + 1)) folders.add(path.slice(0, at));
+    /** Git still lists the files of a folder that became a link. */
+    const gone = new Set([...folders].filter((path) => { try { return lstatSync(join(folder, path)).isSymbolicLink(); } catch { return false; } }));
+    const behindLink = (path: string) => { for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) if (gone.has(path.slice(0, at))) return true; return false; };
+    const tooLarge = () => new WorkspaceRefusal("too_large", `The folder has more than ${limits.files} files or ${Math.round(limits.bytes / 1024 ** 2)} MB that git does not ignore`);
+    const staging = join(storeOf(groupId), `staging-${randomUUID()}`);
     const kept: string[] = [];
-    const links = new Map<string, string>();
     let bytes = 0;
-    for (const listedPath of listed.paths) {
-      const path = trimSlash(listedPath);
+
+    async function copy(path: string): Promise<void> {
       if (path.includes("\ufffd")) throw new WorkspaceRefusal("cannot_keep", "A file name is not valid text", [path]);
-      if (inSecretFolder(path)) { leftOut.push({ path, reason: "secret" }); continue; }
-      const full = join(folder, path);
-      let stat;
-      try { stat = lstatSync(full); } catch (error) { if (missing(error)) continue; throw error; }
-      if (stat.isDirectory()) {
-        if (!folders.has(path)) leftOut.push({ path, reason: "nested_repository" });
-        continue;
+      if (inSecretFolder(path)) { leftOut.push({ path, reason: "secret" }); return; }
+      if (behindLink(path)) return;
+      const full = join(folder, path), copied = join(staging, path);
+      try {
+        const stat = lstatSync(full);
+        if (stat.isDirectory()) {
+          if (!folders.has(path)) leftOut.push({ path, reason: "nested_repository" });
+          return;
+        }
+        if (!stat.isFile() && !stat.isSymbolicLink()) { leftOut.push({ path, reason: "special_file" }); return; }
+        mkdirSync(dirname(copied), { recursive: true, mode: 0o700 });
+        if (stat.isSymbolicLink()) {
+          const target = readlinkSync(full);
+          if (!linkStaysInside(path, target)) { leftOut.push({ path, reason: "link" }); return; }
+          symlinkSync(target, copied);
+        } else {
+          if (bytes + stat.size > limits.bytes) throw tooLarge();
+          const size = await copyOrdinary(full, copied, limits.bytes - bytes);
+          if (size === null) throw new WorkspaceRefusal("changed_while_copied", "Files changed while they were copied", [path]);
+          bytes += size;
+          if (bytes > limits.bytes) throw tooLarge();
+        }
+        kept.push(path);
+        if (kept.length > limits.files) throw tooLarge();
+      } catch (error) {
+        if (missing(error)) return;
+        if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new WorkspaceRefusal("changed_while_copied", "Files changed while they were copied", [path]);
+        if (!refusedToRead(error)) throw error;
+        leftOut.push({ path, reason: "unreadable" });
       }
-      if (stat.isSymbolicLink()) {
-        const target = readlinkSync(full);
-        if (!linkStaysInside(path, target)) { leftOut.push({ path, reason: "link" }); continue; }
-        links.set(path, createHash("sha1").update(`blob ${Buffer.byteLength(target)}\0${target}`).digest("hex"));
-      } else if (!stat.isFile()) { leftOut.push({ path, reason: "special_file" }); continue; }
-      kept.push(path);
-      bytes += stat.size;
-      if (kept.length > limits.files || bytes > limits.bytes) throw new WorkspaceRefusal("too_large", `The folder has more than ${limits.files} files or ${Math.round(limits.bytes / 1024 ** 2)} MB that git does not ignore`);
     }
-    return withIndex(groupId, async (index) => {
-      await git(groupId, ["update-index", "--add", "-z", "--stdin"], { tree: folder, index, input: kept.map((path) => `${path}\0`).join("") }).catch((error: unknown) => {
-        throw new WorkspaceRefusal("cannot_keep", `Git could not store the files (${String((error as { stderr?: string }).stderr || error).trim().split("\n")[0]})`);
+
+    try {
+      mkdirSync(staging, { mode: 0o700 });
+      const pending = listed.paths.map(trimSlash).values();
+      let failed = false;
+      const copies = await Promise.allSettled(Array.from({ length: COPIES_AT_ONCE }, async () => {
+        for (const path of pending) {
+          if (failed) return;
+          try { await copy(path); } catch (error) { failed = true; throw error; }
+        }
+      }));
+      for (const one of copies) if (one.status === "rejected") throw one.reason;
+      return await withIndex(groupId, async (index) => {
+        await git(groupId, ["update-index", "--add", "-z", "--stdin"], { tree: staging, index, input: kept.map((path) => `${path}\0`).join("") }).catch((error: unknown) => {
+          throw new WorkspaceRefusal("cannot_keep", `Git could not store the files (${String((error as { stderr?: string }).stderr || error).trim().split("\n")[0]})`);
+        });
+        return { tree: (await git(groupId, ["write-tree"], { tree: staging, index })).out.trim(), leftOut };
       });
-      const stored = nul((await git(groupId, ["ls-files", "-s", "-z"], { tree: folder, index })).out).map((entry) => {
-        const tab = entry.indexOf("\t");
-        const [mode, id] = entry.slice(0, tab).split(" ");
-        return { mode, id, path: entry.slice(tab + 1) };
-      });
-      // Security: a file that became a link after it was looked at was not checked.
-      const changed = stored.filter(({ mode, id, path }) => mode === "120000" ? links.get(path) !== id : !mode?.startsWith("100"));
-      if (changed.length) throw new WorkspaceRefusal("changed_while_copied", "Files changed while they were copied", changed.map(({ path }) => path));
-      return { tree: (await git(groupId, ["write-tree"], { tree: folder, index })).out.trim(), leftOut };
-    });
+    } finally { removeTree(staging); }
   }
 
   async function prepareStore(groupId: string): Promise<void> {
@@ -340,6 +416,13 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
     } catch { return false; }
   }));
 
+  const apart = (state: State) => [state.folder, ...[workspacesDir, storeDir].map(realpathSyncOr)];
+  function forget(groupId: string, state: State, taskId: string): void {
+    if (!Object.hasOwn(state.outputs, taskId)) return;
+    delete state.outputs[taskId];
+    save(groupId, state);
+  }
+
   function writerOnly(task: WriterTask): void {
     if (task.access !== "write" || !task.writes.length) throw new Error(`task ${task.id} does not write`);
   }
@@ -358,9 +441,12 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
       const repository = await repositoryOf(real);
       await prepareStore(groupId);
       const { tree, leftOut } = await withIndex(groupId, async (index) => {
-        if (repository && existsSync(repository.index)) copyFileSync(repository.index, index);
+        if (repository && existsSync(repository.index)) {
+          const size = await copyOrdinary(realpathSync(repository.index), index, INDEX_MAX).catch(() => null);
+          if (size === null || size > INDEX_MAX) throw unreadableRepository();
+        }
         const listed = await listFiles(groupId, real, { index, ...(repository ? { top: repository.top, ignores: repository.ignores, ...(existsSync(repository.exclude) ? { exclude: repository.exclude } : {}) } : {}) })
-          .catch((error: unknown) => { throw repository ? new WorkspaceRefusal("repository_unreadable", "Git could not read this folder's repository") : error; });
+          .catch((error: unknown) => { throw repository ? unreadableRepository() : error; });
         return store(groupId, real, listed);
       });
       save(groupId, { version: 1, folder: real, base: tree, leftOut, outputs: {} });
@@ -370,6 +456,7 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
     openWriter: (groupId, task) => inTurn(groupId, async () => {
       writerOnly(task);
       const state = frozen(groupId);
+      forget(groupId, state, task.id);
       const cwd = emptyWorkspace(groupId, task.id);
       try {
         await fill(groupId, cwd, state.base);
@@ -377,7 +464,7 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
         const grants = [...(writes.includes(cwd) ? [] : [{ path: cwd, write: false }]), ...writes.map((path) => ({ path, write: true }))];
         const open: OpenWorkspace = { cwd, folders: { limited: true, grants } };
         const view = box.view({ command: "", args: [], env: {}, cwd, folders: open.folders });
-        if (!view || !boxHoldsWriter(view.plan, open, state.folder)) throw new WorkspaceRefusal("scope_not_enforced", "This computer cannot keep a task to the files it may change");
+        if (!view || !boxHoldsWriter(view.plan, open, apart(state))) throw new WorkspaceRefusal("scope_not_enforced", "This computer cannot keep a task to the files it may change");
         return open;
       } catch (error) {
         removeTree(cwd);
@@ -385,9 +472,12 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
       }
     }),
 
+    holds: (groupId, open, plan) => boxHoldsWriter(plan, open, apart(frozen(groupId))),
+
     collect: (groupId, task) => inTurn(groupId, async () => {
       writerOnly(task);
       const state = frozen(groupId);
+      forget(groupId, state, task.id);
       const cwd = realpathSync(workspaceOf(groupId, task.id));
       const { tree, leftOut } = await withIndex(groupId, async (index) => {
         await git(groupId, ["read-tree", state.base], { tree: cwd, index });
@@ -445,10 +535,9 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
       }
     }),
 
-    discard: (groupId, taskId) => removeTree(workspaceOf(groupId, taskId)),
-    remove(groupId) {
-      removeTree(join(workspacesDir, part(groupId)));
-      removeTree(storeOf(groupId));
-    },
+    discard: (groupId, taskId) => inTurn(groupId, async () => removeTree(workspaceOf(groupId, taskId))),
+    remove: (groupId) => inTurn(groupId, async () => {
+      try { removeTree(join(workspacesDir, part(groupId))); } finally { removeTree(storeOf(groupId)); }
+    }),
   };
 }

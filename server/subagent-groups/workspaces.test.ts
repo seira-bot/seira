@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { planBox, type BoxRequest, type Mount } from "../bot-box/plan.ts";
 import { boxHoldsWriter, createGroupWorkspaces, linkStaysInside, type GroupWorkspaces, type GroupWorkspacesOptions, type WriterTask } from "./workspaces.ts";
@@ -40,7 +40,7 @@ beforeEach(() => {
   git("commit", "-qm", "first");
   workspaces = make();
 });
-afterEach(() => { workspaces.remove("g"); rmSync(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); await workspaces.remove("g"); rmSync(root, { recursive: true, force: true }); });
 
 describe("the frozen copy", () => {
   it("has local changes, staged, unstaged and new, and none of the ignored files, and leaves the folder as it was", async () => {
@@ -101,6 +101,64 @@ describe("the frozen copy", () => {
     git("config", "core.excludesFile", join(root, "ignores"));
     await workspaces.freeze("g", join(folder, "api"));
     expect(files((await workspaces.openWriter("g", writer("w", "."))).cwd)).toEqual(["a.txt"]);
+  });
+
+  it("obeys git's own global ignore file when no setting names one", async () => {
+    put(join(root, "xdg"), "git/ignore", "*.key\n");
+    put(folder, "api/my.key", "KEY");
+    vi.stubEnv("XDG_CONFIG_HOME", join(root, "xdg"));
+    await workspaces.freeze("g", folder);
+    expect(files((await workspaces.openWriter("g", writer("w", "."))).cwd)).not.toContain("api/my.key");
+  });
+
+  it.skipIf(process.platform === "win32")("does not wait for a pipe where the repository keeps its files", async () => {
+    rmSync(join(folder, ".git/index"));
+    execFileSync("mkfifo", [join(folder, ".git/index")]);
+    await expect(workspaces.freeze("g", folder)).rejects.toEqual(refused("repository_unreadable"));
+    rmSync(join(folder, ".git/index"));
+    rmSync(join(folder, ".git/info/exclude"), { force: true });
+    mkdirSync(join(folder, ".git/info"), { recursive: true });
+    execFileSync("mkfifo", [join(folder, ".git/info/exclude")]);
+    await expect(workspaces.freeze("g", folder)).rejects.toEqual(refused("repository_unreadable"));
+  });
+
+  it("copies a folder that became a link as that link", async () => {
+    put(folder, "v2/a.txt", "v2\n");
+    rmSync(join(folder, "api"), { recursive: true });
+    symlinkSync("v2", join(folder, "api"));
+    expect((await workspaces.freeze("g", folder)).leftOut).toEqual([]);
+    const { cwd } = await workspaces.openWriter("g", writer("w", "."));
+    expect(lstatSync(join(cwd, "api")).isSymbolicLink()).toBe(true);
+    expect(read(cwd, "api/a.txt")).toBe("v2\n");
+  });
+
+  it.skipIf(process.platform !== "linux")("never copies a file from behind a folder that is swapped for a link meanwhile", async () => {
+    const outside = join(root, "outside");
+    for (let at = 0; at < 200; at++) { put(folder, `api/s${at}`, "decoy"); put(outside, `s${at}`, "HOST SECRET"); }
+    const swap = spawn("/bin/sh", ["-c", `cd "${folder}"; while :; do mv api real; ln -s "${outside}" api; rm api; mv real api; done`], { stdio: "ignore" });
+    try {
+      for (let at = 0; at < 15; at++) {
+        const id = `race${at}`;
+        const revision = await workspaces.freeze(id, folder).then((made) => made.revision, () => null);
+        if (revision) {
+          const { cwd } = await workspaces.openReader(id, "r", []);
+          expect(files(cwd).filter((path) => lstatSync(join(cwd, path)).isFile() && read(cwd, path) === "HOST SECRET")).toEqual([]);
+        }
+        await workspaces.remove(id);
+      }
+    } finally {
+      swap.kill("SIGKILL");
+    }
+  }, 60_000);
+
+  it("is refused for another folder, and gone for good when it is removed while it is made", async () => {
+    await workspaces.freeze("g", folder);
+    await expect(workspaces.freeze("g", join(folder, "api"))).rejects.toThrow("another folder");
+    const freezing = workspaces.freeze("late", folder);
+    await workspaces.remove("late");
+    await freezing;
+    expect(existsSync(join(dataDir, "subagent-groups/late"))).toBe(false);
+    await expect(workspaces.freeze("../x", folder)).rejects.toThrow("not an id");
   });
 
   it("copies a folder that is no repository, and refuses one that Git cannot read", async () => {
@@ -166,7 +224,7 @@ describe("a writer", () => {
     expect(existsSync(join(root, "workspaces", "g", "w"))).toBe(false);
     const open = await workspaces.openWriter("g", writer("w", "api"));
     const { plan } = boxView({ command: "", args: [], env: {}, cwd: open.cwd, folders: open.folders });
-    const holds = (...mounts: Mount[]) => boxHoldsWriter({ ...plan, mounts: [...plan.mounts, ...mounts] }, open, folder);
+    const holds = (...mounts: Mount[]) => boxHoldsWriter({ ...plan, mounts: [...plan.mounts, ...mounts] }, open, [folder, join(root, "workspaces"), join(dataDir, "subagent-groups")]);
     const bind = (source: string, target = source): Mount => ({ kind: "bind", source, target });
     expect(holds()).toBe(true);
     expect(holds(bind(open.cwd))).toBe(false);
@@ -174,6 +232,17 @@ describe("a writer", () => {
     expect(holds(bind(open.cwd, "/elsewhere"))).toBe(false);
     expect(holds(bind(folder))).toBe(false);
     expect(holds(bind(join(root, "home")))).toBe(false);
+    expect(holds(bind(join(folder, "api")))).toBe(false);
+    expect(holds(bind(join(root, "workspaces")))).toBe(false);
+    expect(holds(bind(join(root, "workspaces", "g", "other")))).toBe(false);
+    expect(holds(bind(dataDir))).toBe(false);
+    symlinkSync(folder, join(root, "alias"));
+    expect(holds(bind(join(root, "alias")))).toBe(false);
+    const request = { command: "", args: [], cwd: open.cwd, folders: open.folders };
+    expect(workspaces.holds("g", open, boxView({ ...request, env: {} }).plan)).toBe(true);
+    const cache = make({ workspacesDir: join(root, "cache", "workspaces") });
+    const inCache = await cache.openWriter("g", writer("w", "api"));
+    expect(cache.holds("g", inCache, boxView({ ...request, cwd: inCache.cwd, folders: inCache.folders, env: {}, rw: [join(root, "cache")] }).plan)).toBe(false);
     expect(holds({ kind: "ro", source: open.cwd, target: open.cwd })).toBe(false);
   });
 
@@ -228,13 +297,40 @@ describe("a writer", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("leaves no earlier output behind when it runs again", async () => {
+    const task = writer("w", "api");
+    put((await workspaces.openWriter("g", task)).cwd, "api/a.txt", "first\n");
+    await workspaces.collect("g", task);
+    const { cwd } = await workspaces.openWriter("g", task);
+    await expect(workspaces.openReader("g", "r", ["w"])).rejects.toEqual(refused("no_output"));
+    await workspaces.collect("g", task);
+    put(cwd, "form/f.txt", "x");
+    await expect(workspaces.collect("g", task)).rejects.toEqual(refused("outside_scope"));
+    await expect(workspaces.openReader("g", "r", ["w"])).rejects.toEqual(refused("no_output"));
+  });
+
+  it("can be removed whatever it left, and an output deeper than a path can be long is refused", async () => {
+    const { cwd } = await workspaces.openWriter("g", writer("w", "api"));
+    const dig = `const fs = require("fs"), n = "0".repeat(200); for (let i = 0; i < 30; i++) { fs.mkdirSync(n); process.chdir(n); } fs.writeFileSync("deep", "x");`;
+    execFileSync(process.execPath, ["-e", dig], { cwd: join(cwd, "api") });
+    await expect(workspaces.collect("g", writer("w", "api"))).rejects.toEqual(refused("cannot_keep"));
+    await workspaces.remove("g");
+    expect([existsSync(cwd), existsSync(join(dataDir, "subagent-groups/g"))]).toEqual([false, false]);
+  });
+
+  it("is not given a folder that others can reach, or a job that does not write", async () => {
+    mkdirSync(join(root, "open"), { mode: 0o755 });
+    await expect(make({ workspacesDir: join(root, "open") }).openWriter("g", writer("w", "api"))).rejects.toThrow("not a private folder");
+    await expect(workspaces.openWriter("g", { id: "r", access: "read", writes: [] })).rejects.toThrow("does not write");
+  });
+
   it("cannot write through a link on the way to its path", async () => {
     symlinkSync("form", join(folder, "alias"));
     await workspaces.freeze("other", folder);
     await expect(workspaces.openWriter("other", writer("w", "alias/f.txt"))).rejects.toEqual(refused("scope_unusable"));
     await expect(workspaces.openWriter("other", writer("w", "alias"))).rejects.toEqual(refused("scope_unusable"));
     await expect(workspaces.openWriter("other", writer("w", "gone.txt/x"))).rejects.toEqual(refused("scope_unusable"));
-    workspaces.remove("other");
+    await workspaces.remove("other");
   });
 });
 
@@ -255,7 +351,7 @@ describe("a reader", () => {
     expect(reader.folders).toEqual({ limited: true, grants: [{ path: reader.cwd, write: false }] });
     expect([reader.cwd, join(reader.cwd, "api"), join(reader.cwd, "api/a.txt")].map((path) => lstatSync(path).mode & 0o222)).toEqual([0, 0, 0]);
     expect(read(folder, "api/a.txt")).toBe("a\n");
-    workspaces.discard("g", "r");
+    await workspaces.discard("g", "r");
     expect(existsSync(reader.cwd)).toBe(false);
   });
 
@@ -273,7 +369,7 @@ describe("a reader", () => {
     await write(writer("one", "api"), (cwd) => put(cwd, "api/a.txt", "one\n"));
     const again = make();
     expect(read((await again.openReader("g", "r", ["one"])).cwd, "api/a.txt")).toBe("one\n");
-    again.remove("g");
+    await again.remove("g");
     expect([existsSync(join(dataDir, "subagent-groups/g")), existsSync(join(root, "workspaces/g"))]).toEqual([false, false]);
   });
 

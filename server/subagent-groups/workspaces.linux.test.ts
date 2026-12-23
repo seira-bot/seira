@@ -27,7 +27,7 @@ for (const [name, env] of ENVS) {
       workspaces = createGroupWorkspaces({ storeDir: join(dataDir, "subagent-groups"), workspacesDir: join(root, "workspaces"), dataDir, box });
       await workspaces.freeze("g", folder);
     });
-    afterAll(async () => { await box.stop(); workspaces.remove("g"); rmSync(root, { recursive: true, force: true }); });
+    afterAll(async () => { await box.stop(); await workspaces.remove("g"); rmSync(root, { recursive: true, force: true }); });
 
     const write = (path: string) => `(echo x > "${path}") 2>/dev/null && echo "WROTE ${path}" || echo "REFUSED ${path}"`;
     function run(open: OpenWorkspace, script: string): Promise<string> {
