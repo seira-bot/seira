@@ -304,6 +304,18 @@ area says which part of Seira refused, and the first digit says who can fix it. 
 the machine ([doctor --host](headless-cli.md#doctor---host)), `SEI-FILE-` codes for the data folder
 ([the doctor](#the-doctor-checking-and-repairing-the-data)).
 
+When the server also writes such a failure to its log, the line starts with the same code, for example
+`[SEI-INST-405] standalone codex: …`. Search the log for the code to find it:
+
+```sh
+journalctl --user -u seira | grep -F '[SEI-INST-405]'
+docker compose logs seira | grep -F '[SEI-INST-405]'
+```
+
+Use the first command for a systemd user service and the second one for Docker Compose. Not every code has a log line: an
+ordinary refusal, such as a value that is not valid, is only in the reply. The line can name files and addresses of your
+server, so read it before you share it.
+
 | You see | It means | Do this |
 |---|---|---|
 | "That's a pairing code. Also enter the server's address, like http://192.168.1.20:8799." | A code went into the address field. | Type the server's address in the first field; the code moves to its own field. |

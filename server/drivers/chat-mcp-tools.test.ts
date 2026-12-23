@@ -1162,6 +1162,7 @@ describe("Chat MCP startup budgets", () => {
   });
 
   it("still gives a configured command server 8 seconds, on Windows too", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const f = fixture(`if (message.method === "tools/list") return;`);
@@ -1176,7 +1177,8 @@ describe("Chat MCP startup budgets", () => {
       await settleWithin(1_000, () => mounting.done);
       expect(mounting.error).toBeUndefined();
       expect(mounting.value?.skipped).toEqual([{ server: "audit", reason: expect.stringMatching(/timed out/) }]);
-    } finally { vi.useRealTimers(); }
+      expect(warn.mock.calls.map(([line]) => String(line))).toContainEqual(expect.stringMatching(/^\[SEI-TOOL-301\] chat-mcp: skipping MCP server "audit"/));
+    } finally { vi.useRealTimers(); warn.mockRestore(); }
   });
 });
 

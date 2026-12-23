@@ -40,7 +40,7 @@ import { fishKeyFromLiveKey, liveConfigSchema, liveConfigWithEnv, liveSettingEnv
 import { browserEngineConfigSchema, isValidCdpTarget, type BrowserEngineConfig } from "./browser/config.ts";
 import { roomContextSettings } from "./room-context-settings.ts"; import { usageCapsSchema, type UsageCapsConfig } from "./usage-caps-config.ts";
 import { localVmConfigSchema } from "./local-vm-settings.ts";
-import { PublicError } from "./public-error.ts"; import { CLEANUP_AGES, type CleanupAge } from "../shared/storage-report.ts";
+import { PublicError } from "./public-error.ts"; import { ERROR_CODE_BY_CHECK } from "../shared/error-codes.ts"; import { withLogCode } from "./log-code.ts"; import { CLEANUP_AGES, type CleanupAge } from "../shared/storage-report.ts";
 export * from "./local-vm-settings.ts";
 
 const optionalText = z.string().optional();
@@ -715,7 +715,7 @@ export function loadConfig(): AppConfig {
       // JSON.parse errors can quote the input; a credential must never reach the log.
       const reason = error instanceof SyntaxError ? "invalid JSON"
         : error instanceof Error ? error.message : "unable to read configuration";
-      const warning = `config: ignoring ${join(DATA_DIR, "config.json")} and using defaults: ${reason}`;
+      const warning = withLogCode(ERROR_CODE_BY_CHECK["data.settings-file"].code, `config: ignoring ${join(DATA_DIR, "config.json")} and using defaults: ${reason}`);
       if (warning !== lastIgnoredConfigWarning) console.warn(warning);
       lastIgnoredConfigWarning = warning;
     } else {

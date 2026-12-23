@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import * as tar from "tar";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { StandaloneAsset, StandaloneRelease } from "./contracts.ts";
 import {
@@ -69,6 +69,15 @@ describe("explaining a file-system failure", () => {
     ["EROFS", "open", noPermission],
   ])("says %s from %s in plain words", (code, syscall, message) => {
     expect(plainInstallError(release, asset, failure(code, syscall)).message).toBe(message);
+  });
+
+  it("logs the system's own words after the error code that the person gets", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const refusal = plainInstallError(release, asset, failure("EACCES", "open")) as Error & { errorCode?: string };
+      expect(refusal.errorCode).toBe("SEI-INST-405");
+      expect(warn.mock.calls).toEqual([[`[SEI-INST-405] standalone ${release.engine}: EACCES: operation failed, open`]]);
+    } finally { warn.mockRestore(); }
   });
 });
 

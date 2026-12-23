@@ -1,3 +1,4 @@
+import { withLogCode } from "../log-code.ts";
 import { userError } from "../user-errors.ts";
 // The secure credential cards request_credential adds: the card on the conversation's visible branch, settling it,
 // resuming the turn it paused, and the value a paired phone sealed for this computer. No card, message or log holds the value.
@@ -266,8 +267,9 @@ export function createSecretCards(deps: SecretCardsDeps) {
     try {
       storeCustomSecret(message, botId, threadId, value);
     } catch (error) {
-      console.warn(`secret card: could not keep a secret: ${error instanceof Error ? error.message : String(error)}`);
-      return { status: 500, body: { ...userError("serverError.secret.notKeptSafely") } };
+      const refused = userError("serverError.secret.notKeptSafely");
+      console.warn(withLogCode(refused.errorCode, `secret card: could not keep a secret: ${error instanceof Error ? error.message : String(error)}`));
+      return { status: 500, body: refused };
     }
     if (!resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: { ...userError("serverError.secret.unavailableLower") } };
     return { status: 200, body: currentSecretState(botId, threadId, message.id) ?? { provided: true, resumed: false } };
@@ -315,8 +317,9 @@ export function createSecretCards(deps: SecretCardsDeps) {
     try {
       handOver(message, botId, threadId, used.value, used.id);
     } catch (error) {
-      console.warn(`secret card: could not hand over a saved secret: ${error instanceof Error ? error.message : String(error)}`);
-      return { status: 500, body: { ...userError("serverError.secret.notKeptSafely") } };
+      const refused = userError("serverError.secret.notKeptSafely");
+      console.warn(withLogCode(refused.errorCode, `secret card: could not hand over a saved secret: ${error instanceof Error ? error.message : String(error)}`));
+      return { status: 500, body: refused };
     }
     if (!resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: { ...userError("serverError.secret.unavailableLower") } };
     return { status: 200, body: currentSecretState(botId, threadId, message.id) ?? { provided: true, resumed: false } };
@@ -652,8 +655,9 @@ export function createSecretCards(deps: SecretCardsDeps) {
         if (saved) vaultStore.markUsed(saved.id);
         return { status: 200, body: { label: asked.label, text: savedSecretText(asked.label, handed) } };
       } catch (error) {
-        console.warn(`secret card: could not hand over a saved secret: ${error instanceof Error ? error.message : String(error)}`);
-        return { status: 500, body: userError("serverError.secret.notKeptSafely") };
+        const refused = userError("serverError.secret.notKeptSafely");
+        console.warn(withLogCode(refused.errorCode, `secret card: could not hand over a saved secret: ${error instanceof Error ? error.message : String(error)}`));
+        return { status: 500, body: refused };
       }
     }
     if (asked.delivery === "file" && !vm && deps.githubAccess && asksForGithubToken(asked) && await deps.githubAccess().catch(() => false)) {

@@ -5,11 +5,13 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { ERROR_CODE_BY_CHECK } from "../shared/error-codes.ts";
 import { boxMemory, heapSizeArgs, type BoxMemory } from "./box-memory.ts";
 import { dropRootIfAsked } from "./container-user.ts";
 import { containerInit, execUnderInit, UNDER_IMAGE_INIT } from "./container-init.ts";
 import { createContainerTunnel } from "./container-tunnel.ts";
 import { clearRecordsFromEarlierRunOfThisContainer } from "./data-dir-lease.ts";
+import { withLogCode } from "./log-code.ts";
 import { RESTARTS_ON_ASK_ENV, restartLine, restartPolicy } from "./restart.ts";
 
 /** The server's heap sized to the container's memory limit, run through the bootstrap that keeps Node's compile cache on
@@ -90,7 +92,7 @@ if (isEntry()) {
     // A container starts with nothing of its own running: a lease its earlier run left is a dead server's.
     for (const { path, pid } of clearRecordsFromEarlierRunOfThisContainer(dataDir)) console.log(`Removed ${path}, left by this container's server (process ${pid}) when it stopped without closing.`);
   } catch (error) {
-    console.warn(`The data folder's lease could not be checked: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(withLogCode(ERROR_CODE_BY_CHECK["data.lease"].code, `The data folder's lease could not be checked: ${error instanceof Error ? error.message : String(error)}`));
   }
   const server = serverCommand(dirname(fileURLToPath(import.meta.url)), process.env);
   const tunnel = process.env.SEIRA_ACCESS === "tunnel" ? createContainerTunnel({ dataDir, port: Number(process.env.SEIRA_PORT) || 8799, log: (line) => console.log(line) }) : null;

@@ -6,6 +6,7 @@ import { labelFromUserAgent, parseCookies } from "../request-auth.ts";
 import { allowedScopes, type SignInAllowList } from "../account-signin.ts";
 import type { PeopleLimit } from "../people-limit.ts";
 import type { SessionRegistry } from "../sessions.ts";
+import { withLogCode } from "../log-code.ts";
 import { userError } from "../user-errors.ts";
 import { ALG_EDDSA, ALG_ES256, ALG_RS256, trustedRp, verifyRegistration } from "../webauthn.ts";
 import { ADD_WINDOW_MS, type PasskeyEnrollment } from "../passkey-enrollment.ts";
@@ -93,8 +94,9 @@ export function createPasskeyRoutes(deps: PasskeyRouteDeps): RouteHandler {
     const body = await readBody(req, 65_536);
     const attempt = deps.challenges.take(parseCookies(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined).get(ADD_COOKIE));
     const refuse = (reason: string) => {
-      console.warn(`passkey not added: ${reason}`);
-      return json(res, 400, userError("serverError.passkey.failed"));
+      const refused = userError("serverError.passkey.failed");
+      console.warn(withLogCode(refused.errorCode, `passkey not added: ${reason}`));
+      return json(res, 400, refused);
     };
     res.setHeader("set-cookie", attemptCookie(ADD_COOKIE, "", "/api/auth/passkeys", 0));
     if (!attempt || attempt.kind !== "add") return refuse("no open challenge for this browser");

@@ -9,6 +9,7 @@ import type { Scope } from "./sessions.ts";
 import { createSignInMail, SignInMailError, type MailLanguage, type MailTransport, type SignInMail } from "./sign-in-mail.ts";
 import { createRelaySignInMail } from "./sign-in-mail-relay.ts";
 import type { PhonePushAccessSource } from "./phone-push-access.ts";
+import { withLogCode } from "./log-code.ts";
 import { userError, type UserError } from "./user-errors.ts";
 
 /** Who may sign in. `a@b.com` is that address; `@b.com` is everyone at b.com. */
@@ -203,8 +204,9 @@ function mailedSignIn(allow: () => SignInAllowList, mail: SignInMail): EmailSign
       try {
         if ((await mail.send(email, target, source, language)) === "tooSoon") return { ok: false, status: 429, ...userError("serverError.email.tooMany") };
       } catch (error) {
-        console.warn(`sign-in code not sent: ${error instanceof Error ? error.message : String(error)}`);
-        return { ok: false, status: 502, ...userError("serverError.email.unavailable", { detail: error instanceof SignInMailError ? error.message : "the mail server refused it" }) };
+        const refused = userError("serverError.email.unavailable", { detail: error instanceof SignInMailError ? error.message : "the mail server refused it" });
+        console.warn(withLogCode(refused.errorCode, `sign-in code not sent: ${error instanceof Error ? error.message : String(error)}`));
+        return { ok: false, status: 502, ...refused };
       }
       return { ok: true };
     },

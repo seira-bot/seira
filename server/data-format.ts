@@ -3,7 +3,9 @@
 // read refuses to start before it touches a file.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ERROR_CODE_BY_CHECK } from "../shared/error-codes.ts";
 import { writeFileAtomic, writeFileDurably } from "./atomic.ts";
+import { withLogCode } from "./log-code.ts";
 
 /**
  * `writes`: the format this version leaves the data folder in. `reads`: the newest format it can read, which may be
@@ -13,6 +15,7 @@ import { writeFileAtomic, writeFileDurably } from "./atomic.ts";
 export const DATA_FORMAT = { writes: 1, reads: 1 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
+const DATA_FORMAT_CODE = ERROR_CODE_BY_CHECK["data.data-format"].code;
 
 /**
  * The `format` in the marker while a clone holds this server (clone-move/record.ts): above anything a version reads, so a
@@ -68,7 +71,7 @@ export function readDataFormat(dataDir: string, writes: number = DATA_FORMAT.wri
   if (marker !== "unreadable") return marker;
   const file = join(dataDir, DATA_FORMAT_FILE);
   if (writes <= 1) {
-    console.warn(`[data-format] ${file} cannot be read; taking the data as format 1, the only format any version has written.`);
+    console.warn(withLogCode(DATA_FORMAT_CODE, `[data-format] ${file} cannot be read; taking the data as format 1, the only format any version has written.`));
     return null;
   }
   throw new DataFormatError(`Seira startup failed: ${file} cannot be read, so this version cannot tell whether it understands the data in ${dataDir}. Nothing was changed. Restore that file from a backup, or the whole folder from the copy taken before the last update.`);
@@ -153,7 +156,7 @@ export function dataFormatAtStart(step: "check" | "stamp", dataDir: string, vers
     else stampDataFormat(dataDir, version);
   } catch (error) {
     if (!(error instanceof DataFormatError)) throw error;
-    console.error(error.message);
+    console.error(withLogCode(DATA_FORMAT_CODE, error.message));
     process.exit(1);
   }
 }

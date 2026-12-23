@@ -219,7 +219,7 @@ describe("a server starting on a data folder", () => {
     const { code, stderr } = await start(dir, () => false);
     expect(code).toBe(1);
     expect(stderr.trim().split("\n").at(-1)).toBe(
-      `Seira startup failed: the data in ${data} was written by a newer Seira (99.0.0), in a format this version (${VERSION}) cannot read. Nothing was changed. Install Seira 99.0.0 or newer, or put back the copy of the data taken before that update.`,
+      `[SEI-FILE-403] Seira startup failed: the data in ${data} was written by a newer Seira (99.0.0), in a format this version (${VERSION}) cannot read. Nothing was changed. Install Seira 99.0.0 or newer, or put back the copy of the data taken before that update.`,
     );
     expect(readdirSync(data)).toEqual([DATA_FORMAT_FILE]);
   }, 60_000);

@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 
 import { ERROR_REF_ALPHABET, ERROR_REF_LENGTH, ERROR_REF_PREFIX } from "../shared/error-ref.ts";
+import { loggedCode, withLogCode } from "./log-code.ts";
 import { redactSecretsInText } from "./redact.ts";
 
 /** The message of an Error, or `fallback` for any other thrown value. Never the stack and never `String(value)`. */
@@ -65,7 +66,7 @@ function newErrorRef(): string {
 function logInternal(error: unknown, where: string): string {
   const errorRef = newErrorRef();
   const detail = error instanceof Error ? error.stack ?? error.message : String(error);
-  console.error(`[http] ${where} failed (${errorRef}): ${redactSecretsInText(detail)}`);
+  console.error(withLogCode(loggedCode(error), `[http] ${where} failed (${errorRef}): ${redactSecretsInText(detail)}`));
   return errorRef;
 }
 

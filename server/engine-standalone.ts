@@ -1,3 +1,4 @@
+import { loggedCode, withLogCode } from "./log-code.ts";
 import { userError, userErrorFields } from "./user-errors.ts";
 // An AI's own standalone build, installed without Node.js or npm. The release is pinned in code (URLs, archive and
 // program SHA-256, size, hosts, macOS signer), downloaded over HTTPS from those hosts only, and checked before anything
@@ -373,8 +374,9 @@ async function writeAll(handle: FileHandle, chunk: Uint8Array): Promise<void> {
   }
 }
 
-function warn(release: StandaloneRelease, detail: unknown): void {
-  console.warn(`standalone ${release.engine}: ${detail instanceof Error ? detail.message : String(detail)}`);
+/** `refusal` is the error that the person gets for `detail`, when there is one. */
+function warn(release: StandaloneRelease, detail: unknown, refusal?: Error): void {
+  console.warn(withLogCode(loggedCode(refusal), `standalone ${release.engine}: ${detail instanceof Error ? detail.message : String(detail)}`));
 }
 
 function httpRefusal(name: string, status: number): StandaloneInstallError {
@@ -424,9 +426,10 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
       url = new URL(location, url);
     }
     if (!response.ok || !response.body) {
-      warn(release, `download answered HTTP ${response.status} from ${url.hostname}`);
+      const refusal = httpRefusal(name, response.status);
+      warn(release, `download answered HTTP ${response.status} from ${url.hostname}`, refusal);
       await response.body?.cancel().catch(() => {});
-      throw httpRefusal(name, response.status);
+      throw refusal;
     }
     const declared = Number(response.headers.get("content-length") ?? Number.NaN);
     if (Number.isFinite(declared) && declared > cap) throw tooLarge();
@@ -453,8 +456,9 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
     if (stalled) throw new StandaloneInstallError(`The ${name} download stopped partway. Check the internet connection and try again.`);
     // A file-system error (no space, a locked folder) is the caller's to describe; anything else is the network.
     if (typeof (error as NodeJS.ErrnoException).code === "string") throw error;
-    warn(release, error instanceof Error && error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error);
-    throw Object.assign(new StandaloneInstallError(`${name} couldn't be downloaded. Check the internet connection and try again.`), userErrorFields(userError("serverError.install.downloadFailed", { name: name })));
+    const refusal = Object.assign(new StandaloneInstallError(`${name} couldn't be downloaded. Check the internet connection and try again.`), userErrorFields(userError("serverError.install.downloadFailed", { name: name })));
+    warn(release, error instanceof Error && error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error, refusal);
+    throw refusal;
   } finally {
     clearTimeout(timer);
     clearTimeout(stallTimer);
@@ -592,7 +596,7 @@ async function unpack(release: StandaloneRelease, archivePath: string, staging: 
     }
   } catch (error) {
     if (error instanceof StandaloneInstallError || typeof (error as NodeJS.ErrnoException).code === "string") throw error;
-    warn(release, error);
+    warn(release, error, unsafe);
     throw unsafe;
   }
   if (process.platform !== "win32") await normaliseModes(staging);
@@ -780,7 +784,12 @@ async function prune(engineDir: string, currentDir: string, engine: string): Pro
  * EPERM mean the folder's permissions. */
 export function plainInstallError(release: StandaloneRelease, asset: StandaloneAsset, error: unknown): Error {
   if (error instanceof StandaloneInstallError) return error;
-  warn(release, error);
+  const refusal = installRefusal(release, asset, error);
+  warn(release, error, refusal);
+  return refusal;
+}
+
+function installRefusal(release: StandaloneRelease, asset: StandaloneAsset, error: unknown): StandaloneInstallError {
   const { code, syscall } = error as NodeJS.ErrnoException;
   if (code === "ENOSPC") {
     const megabytes = Math.ceil((asset.approxBytes * 4) / 1024 / 1024);

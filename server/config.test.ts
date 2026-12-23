@@ -763,6 +763,20 @@ describe("a config.json saved with a byte order mark", () => {
     }
   });
 
+  it("starts the log line with the settings file's error code when the file cannot be read, and never quotes the file", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, '{"apiKey": sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789');
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      loadConfig();
+      expect(warn.mock.calls).toEqual([[`[SEI-FILE-411] config: ignoring ${path} and using defaults: invalid JSON`]]);
+    } finally {
+      warn.mockRestore();
+      rmSync(path, { force: true });
+    }
+  });
+
   it("keeps every other key when a setting is saved", () => {
     const path = join(DATA_DIR, "config.json");
     mkdirSync(DATA_DIR, { recursive: true });

@@ -3,7 +3,9 @@
 import { join } from "node:path";
 
 import type { EngineLimitsReport } from "../../shared/limit-reset.ts";
+import { ERROR_CODE_BY_FAILURE, type ErrorCode } from "../../shared/error-codes.ts";
 import type { RuntimeEvent } from "../contracts.ts";
+import { withLogCode } from "../log-code.ts";
 import type { StoreChange } from "../store.ts";
 import { createLoopStalls, requestArrivedBefore, type LoopStalls } from "./loop-stalls.ts";
 import { createBotFootprints, type BotCapReport, type BotFootprintReport, type BotFootprints, type FootprintOwner } from "./bot-footprint.ts";
@@ -55,10 +57,10 @@ export const PERF_UNAVAILABLE = ["## Performance", "(timings unavailable: the re
 /** A log line per kind at most every LOG_EVERY_MS. */
 export function rateLimitedLog(log: (line: string) => void, now: () => number) {
   const last = new Map<string, { at: number; held: number }>();
-  return (kind: string, line: string) => {
+  return (kind: string, line: string, code?: ErrorCode) => {
     const entry = last.get(kind);
     if (entry && now() - entry.at < LOG_EVERY_MS) { entry.held += 1; return; }
-    log(`[perf] ${line}${entry?.held ? ` (+${entry.held} more since the last)` : ""}`);
+    log(withLogCode(code, `[perf] ${line}${entry?.held ? ` (+${entry.held} more since the last)` : ""}`));
     last.set(kind, { at: now(), held: 0 });
   };
 }
@@ -69,12 +71,18 @@ export function slowLine(note: SlowNote, now: number): string {
   return `usage limit refused a turn: engine ${note.engine ?? "?"} scope ${note.scope}${note.resetsAt ? ` resets in ${duration(Math.max(0, note.resetsAt - now))}` : ""}`;
 }
 
+/** The code of a turn that a usage limit refused; a slow turn or tool call is no failure and has none. */
+function slowCode(note: SlowNote): ErrorCode | undefined {
+  if (note.kind !== "limit") return undefined;
+  return ERROR_CODE_BY_FAILURE[note.scope === "credits" ? "engine.credits" : "engine.usage_limit"].code;
+}
+
 export function createPerfHost(deps: PerfHostDeps) {
   const now = deps.now ?? Date.now;
   const say = rateLimitedLog(deps.log ?? ((line) => console.warn(line)), now);
   const timings: TurnTimings = createTurnTimings({
     file: join(deps.dataDir, PERF_FILE), now, botOf: (threadId) => deps.store.botByThread(threadId)?.id ?? null,
-    slow: (note) => say(note.kind, slowLine(note, now())),
+    slow: (note) => say(note.kind, slowLine(note, now()), slowCode(note)),
   });
   /** Runs `read`, or logs once a minute and returns `fallback`: nothing the recorder does may fail its caller. */
   const guarded = <T>(what: string, read: () => T, fallback: T): T => {

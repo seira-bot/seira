@@ -11,6 +11,7 @@ import { labelFromUserAgent, parseCookies, requestOrigin, requestSource, session
 import { cookieMaxAgeSeconds, type SessionRegistry } from "../sessions.ts";
 import { SIGNIN_CODE_TTL_MS } from "../sign-in-mail.ts";
 import { mailLanguage } from "../sign-in-mail-relay.ts";
+import { withLogCode } from "../log-code.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 
 const ATTEMPT_COOKIE = "seira_signin_attempt";
@@ -190,8 +191,9 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
       saved = false;
     }
     if (!saved) {
-      console.error("email sign-in refused: the end of the old account's passkeys could not be saved");
-      json(res, 503, userError("serverError.passkey.saveFailed"));
+      const refused = userError("serverError.passkey.saveFailed");
+      console.error(withLogCode(refused.errorCode, "email sign-in refused: the end of the old account's passkeys could not be saved"));
+      json(res, 503, refused);
       return true;
     }
     const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });

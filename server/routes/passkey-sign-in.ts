@@ -9,6 +9,7 @@ import type { PasskeyStore } from "../passkeys.ts";
 import type { PeopleLimit } from "../people-limit.ts";
 import { labelFromUserAgent, parseCookies, requestSource, sessionCookieHeaders } from "../request-auth.ts";
 import { cookieMaxAgeSeconds, SESSION_MAX_AGE_MS, type SessionRegistry } from "../sessions.ts";
+import { withLogCode } from "../log-code.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import { trustedRp, verifyAssertion } from "../webauthn.ts";
 
@@ -171,9 +172,10 @@ export async function passkeySignInRoute(deps: PasskeySignInDeps, req: IncomingM
   const attempt = deps.challenges.take(token);
   const refuse = (reason: string, extra?: string) => {
     deps.sessions.noteFailure(source);
-    console.warn(`passkey sign-in refused from ${source}: ${reason}`);
+    const refused = userError("serverError.passkey.failed");
+    console.warn(withLogCode(refused.errorCode, `passkey sign-in refused from ${source}: ${reason}`));
     if (extra) console.warn(extra);
-    json(res, 401, userError("serverError.passkey.failed"));
+    json(res, 401, refused);
     return true;
   };
   if (!attempt || attempt.kind !== "signIn") return refuse("no open challenge for this browser");

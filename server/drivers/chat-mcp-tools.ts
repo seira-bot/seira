@@ -7,6 +7,8 @@ import type { ValidateFunction } from "ajv";
 import { PROVIDER_CREDENTIAL_ENV, stripEnvNames, stripWorkspaceCredentialEnv } from "../config.ts";
 import type { SendTurnInput } from "../contracts.ts";
 import { cloudRole } from "../bot-box/detect.ts";
+import { withLogCode } from "../log-code.ts";
+import { mcpFailureCode, mcpFailureKind } from "../mcp-failure.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { MESSAGE_FILE_MAX_BYTES } from "../message-file.ts";
 import { augmentedPath } from "../env-path.ts";
@@ -35,6 +37,12 @@ import type { ServerText } from "../../shared/server-text.ts";
 import { allowsTool, canUseMcpServer, parseToolScope, type ToolScope } from "../../shared/tool-scope.ts";
 import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { CHAT_TOOL_LIMIT, type ToolBudget } from "../../shared/tool-budget.ts";
+
+/** The code that the person's failed step shows for the same reason; none when the reason is not a known MCP failure. */
+function mcpLogCode(reason: string) {
+  const kind = mcpFailureKind(reason);
+  return kind ? mcpFailureCode(kind) : undefined;
+}
 
 export interface ChatToolDefinition {
   type: "function";
@@ -668,7 +676,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   const skip = async (server: string, error: unknown, client = started.get(server)) => {
     const reason = error instanceof Error ? error.message : "MCP server failed to start";
     skipped.push({ server, reason });
-    console.warn(`chat-mcp: skipping MCP server "${server}" for this turn: ${reason}`);
+    console.warn(withLogCode(mcpLogCode(reason), `chat-mcp: skipping MCP server "${server}" for this turn: ${reason}`));
     await client?.close();
   };
   const offeredTools: Array<{ origin: ToolOrigin; tools: CheckedTool[] }> = [];
@@ -904,7 +912,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       // The server answered and said no, so it stays. Any other failure ends that server for this turn, so a call whose
       // outcome is uncertain can't run twice on it, and every other server carries on.
       if (error instanceof McpRequestRefused) return { ok: false, text: `${reason} That was the MCP server "${tool.server}".` };
-      console.warn(`chat-mcp: MCP server "${tool.server}" stopped for this turn: ${reason}`);
+      console.warn(withLogCode(mcpLogCode(reason), `chat-mcp: MCP server "${tool.server}" stopped for this turn: ${reason}`));
       await tool.client.close().catch(() => {});
       return { ok: false, text: `${reason} That was the MCP server "${tool.server}". It is stopped for the rest of this turn; your other tools still work.` };
     }

@@ -52,6 +52,29 @@ describe("slow-event log lines", () => {
   });
 });
 
+describe("the error code of a turn that a usage limit refused", () => {
+  it("starts the log line, and holds nothing but the code", () => {
+    const dir = mkdtempSync(join(tmpdir(), "perf-host-"));
+    dirs.push(dir);
+    let clock = 1_800_000_000_000;
+    const lines: string[] = [];
+    const host = createPerfHost({
+      dataDir: dir, timer: false, wholeMachine: false, now: () => clock, log: (line) => lines.push(line),
+      sampler: createProcessSampler({ list: () => null, intervalMs: 60_000, scope: "tree", now: () => clock }),
+      bus: { subscribe: () => () => {} }, store: { onChange: () => () => {}, botByThread: () => null },
+    });
+    host.noteNotStarted("thread-1", null, { limit: "engine", engine: "claude" });
+    clock += LOG_EVERY_MS;
+    host.noteNotStarted("thread-1", null, { limit: "credits", engine: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 /home/ada" });
+    host.noteNotStarted("thread-1", null, { signedOut: true });
+    expect(lines).toEqual([
+      "[SEI-ENG-303] [perf] usage limit refused a turn: engine claude scope engine",
+      "[SEI-ENG-208] [perf] usage limit refused a turn: engine ? scope credits",
+    ]);
+    host.stop();
+  });
+});
+
 describe("a monthly usage-limit hold", () => {
   it("keeps its window name in the health read", () => {
     const dir = mkdtempSync(join(tmpdir(), "perf-host-"));
