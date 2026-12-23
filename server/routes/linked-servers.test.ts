@@ -376,8 +376,9 @@ describe("two linked servers", () => {
 describe("the admin routes", () => {
   it("say in plain words why no invite was made", async () => {
     let made: ReturnType<LinkedServers["invite"]> = { error: "no_address" };
+    const asked: unknown[] = [];
     const routes = createLinkedServerRoutes({
-      manager: { list: () => [], invite: () => made, join: async () => { throw new Error("not used"); }, update: () => null, remove: async () => false },
+      manager: { list: () => [], invite: (_actor, options) => { asked.push(options); return made; }, join: async () => { throw new Error("not used"); }, update: () => null, remove: async () => false },
       knownBot: () => true, actor: () => ({ kind: "loopback" }),
     });
     const server = createServer((req, res) => {
@@ -386,13 +387,21 @@ describe("the admin routes", () => {
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     cleanups.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
-    const ask = async () => {
-      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/linked-servers/invites`, { method: "POST" });
+    const ask = async (body?: unknown) => {
+      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/linked-servers/invites`, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) });
       return { status: response.status, body: await response.json() as Record<string, unknown> };
     };
     expect(await ask()).toEqual({ status: 409, body: { error: "Another Seira cannot reach this one. Give it a secure public address first." } });
     made = { error: "full" };
     expect(await ask()).toEqual({ status: 409, body: { error: "This Seira already has as many links as it can keep. Remove one first." } });
+    expect(asked).toEqual([{}, {}]);
+    made = { error: "relay_full" };
+    expect(await ask({ relay: true })).toEqual({ status: 409, body: { error: "This Seira already carries as many links through Seira Relay as it can. Remove one first, or use a public address." } });
+    made = { error: "no_relay" };
+    expect(await ask({ relay: true })).toEqual({ status: 409, body: { error: "Seira Relay is not connected on this Seira, so it cannot carry a link. Start it with seira serve --relay first." } });
+    expect(asked.slice(2)).toEqual([{ relay: true }, { relay: true }]);
+    expect((await ask({ relay: true, origin: "https://a.example" })).status).toBe(400);
+    expect(asked).toHaveLength(4);
   });
 });
 

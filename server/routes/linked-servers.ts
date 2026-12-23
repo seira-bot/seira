@@ -8,7 +8,7 @@ import type { IncomingMessage } from "node:http";
 import { z } from "zod";
 
 import type { AdminActor } from "../admin-activity.ts";
-import { LinkedServerError, type LinkedServers } from "../host/linked-servers.ts";
+import { LinkedServerError, type InviteRefusal, type LinkedServers } from "../host/linked-servers.ts";
 import { URL_MAX } from "../host/a2a-peers-store.ts";
 import { APPROVAL_CAPS, botIdSchema } from "../host/linked-servers-store.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -25,6 +25,15 @@ const ADMIN_ONLY = "Only an admin can manage links to another Seira.";
 const NOT_HERE = "That link is not here.";
 const NOT_A_BOT = "One of those bots is not here.";
 
+const NO_INVITE: Record<InviteRefusal, string> = {
+  full: "This Seira already has as many links as it can keep. Remove one first.",
+  no_address: "Another Seira cannot reach this one. Give it a secure public address first.",
+  no_relay: "Seira Relay is not connected on this Seira, so it cannot carry a link. Start it with seira serve --relay first.",
+  relay_full: "This Seira already carries as many links through Seira Relay as it can. Remove one first, or use a public address.",
+  relay_invite_open: "An invite through Seira Relay is still open. Use it, or wait until it expires.",
+};
+
+const inviteBody = z.object({ relay: z.boolean().optional() }).strict();
 const joinBody = z.object({ invite: z.string().min(1).max(4_096) }).strict();
 const exposed = z.array(botIdSchema).max(500);
 const name = z.string().max(1_000);
@@ -61,16 +70,14 @@ export function createLinkedServerRoutes(deps: LinkedServerRouteDeps): RouteHand
 
     if (path === BASE) return json(res, 200, { servers: manager.list() });
 
-    if (path === INVITES) {
-      req.resume();
-      const made = manager.invite(actor);
-      if (!("error" in made)) return json(res, 200, made);
-      return json(res, 409, { error: made.error === "full"
-        ? "This Seira already has as many links as it can keep. Remove one first."
-        : "Another Seira cannot reach this one. Give it a secure public address first." });
-    }
-
     try {
+      if (path === INVITES) {
+        const body = inviteBody.safeParse(await readBody(req, 1_024));
+        if (!body.success) return json(res, 400, { error: "Send nothing, or { \"relay\": true } for an invite through Seira Relay." });
+        const made = manager.invite(actor, body.data);
+        return "error" in made ? json(res, 409, { error: NO_INVITE[made.error] }) : json(res, 200, made);
+      }
+
       if (path === JOIN) {
         const body = joinBody.safeParse(await readBody(req, 16 * 1024));
         if (!body.success) return json(res, 400, { error: "Paste the whole invite from the other side." });

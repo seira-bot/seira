@@ -90,7 +90,7 @@ const RELEASE_VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,64
 
 /** A token presented inside a session must belong to the device whose psk opened it. */
 function e2eRefusal(context: E2EContext, method: string, path: string, deviceId: string | undefined): string | null {
-  if (context.peer.kind === "pairing") return PAIRING_SESSION_PATHS.has(`${method} ${path}`) ? null : "pair this phone first";
+  if (context.peer.kind !== "device") return PAIRING_SESSION_PATHS.has(`${method} ${path}`) ? null : "pair this phone first";
   return deviceId && deviceId !== context.peer.id ? "this connection belongs to another device" : null;
 }
 

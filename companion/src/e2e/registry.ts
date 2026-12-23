@@ -9,8 +9,21 @@ import { E2ESession, type RecordTransport } from "./session.ts";
 import { switchProofSigner, type SwitchProofSigner } from "./switch-proof.ts";
 
 export type LiveRoute = "wifi" | "tailscale" | "relay";
-/** A pairing peer carries the admission value its window had, so a relay session stays admitted after pairing. */
-export type Peer = { kind: "device"; id: string } | { kind: "pairing"; admHash: string | null };
+/** A pairing peer carries the admission value its window had, so a relay session stays admitted after pairing. A guest is
+ * no phone: it has no session or pairing window here, and what it may reach is up to whoever named it in `E2EGuests`. */
+export type Peer = { kind: "device"; id: string } | { kind: "pairing"; admHash: string | null } | { kind: "guest"; id: string; admHash: string; once: boolean };
+
+export interface E2EGuest {
+  id: string;
+  psk: Buffer;
+  /** SHA-256 of its admission value, as the relay's admission set takes it. */
+  admHash: string;
+  /** Its session ends within PAIRING_SESSION_MS, and stays admitted until then also when the guest is named no more. */
+  once: boolean;
+}
+
+/** Who besides phones may open a relay session now, read at each handshake and for each admission set, the first ones first. */
+export type E2EGuests = (keyId: Buffer, hostId: Buffer) => readonly E2EGuest[];
 
 /** Shared by every stream of one session, so a pairing session becomes that device's once it has paired. */
 export interface E2EContext {
@@ -40,8 +53,8 @@ const windowHash = (window: { token: string } | { tokenHash: string }): Buffer |
 interface Live {
   session: E2ESession<Peer>;
   context: E2EContext;
-  /** A relay session opened with a pairing token: kept in the admission set until it ends, or redeeming the window
-   * would make the relay close the very session that paired. */
+  /** A relay session opened with a pairing token, or by a guest for one use: kept in the admission set until it ends, or
+   * redeeming the window would make the relay close the very session that paired. */
   pairingAdmission: string | null;
 }
 
@@ -50,9 +63,12 @@ const ROUTE_RANK: Record<LiveRoute, number> = { wifi: 0, tailscale: 1, relay: 2 
 export const PAIRING_SESSION_MS = 150_000;
 /** Handshakes in progress at once; more are refused until one finishes. */
 export const MAX_PENDING_HANDSHAKES = 16;
+/** The relay refuses a host whose admission set is larger, and with it every phone. */
+export const MAX_ADMISSIONS = 32;
 
 export class E2ERegistry {
   readonly #devices: E2EDevices;
+  readonly #guests: E2EGuests;
   readonly #live = new Set<Live>();
   #key: KeyPair | null = null;
   #relay: RelayIdentity | null = null;
@@ -62,8 +78,9 @@ export class E2ERegistry {
    * reaches the phone before the relay closes it. */
   readonly #held = new Map<string, number>();
 
-  constructor(devices: E2EDevices) {
+  constructor(devices: E2EDevices, guests: E2EGuests = () => []) {
     this.#devices = devices;
+    this.#guests = guests;
   }
 
   /** The admission set may have changed for a reason the device registry doesn't see. */
@@ -93,7 +110,7 @@ export class E2ERegistry {
     this.#relay = relay && relay.nodes.length > 0 ? relay : null;
   }
 
-  /** Every device allowed on this transport, plus each open pairing window (at most 22). */
+  /** Every device allowed on this transport, plus each open pairing window (at most 22), plus the relay's guests. */
   candidates(transport: TransportByte): PskCandidate<Peer>[] {
     if (!this.#key) return [];
     const id = keyId(this.#key.publicKey);
@@ -109,10 +126,14 @@ export class E2ERegistry {
       const admHash = this.#relay ? admissionHash(admission(hash, this.#relay.hostId)) : null;
       out.push({ id: { kind: "pairing", admHash }, psk: psk(hash, id) });
     }
+    if (transport === TRANSPORT_RELAY && this.#relay) {
+      for (const guest of this.#guests(id, this.#relay.hostId)) out.push({ id: { kind: "guest", id: guest.id, admHash: guest.admHash, once: guest.once }, psk: guest.psk });
+    }
     return out;
   }
 
-  /** What the relay may admit: every device not restricted to Wi-Fi and Tailscale, and each open pairing window. */
+  /** What the relay may admit: every device not restricted to Wi-Fi and Tailscale, each open pairing window, and guests
+   * in the room that is left. */
   admissionSet(): string[] {
     if (!this.#relay) return [];
     const hostId = this.#relay.hostId;
@@ -126,9 +147,15 @@ export class E2ERegistry {
       const hash = windowHash(window);
       if (hash) out.push(admissionHash(admission(hash, hostId)));
     }
-    for (const live of this.#live) if (live.pairingAdmission) out.push(live.pairingAdmission);
+    for (const live of this.#live) if (live.pairingAdmission && live.context.peer.kind !== "guest") out.push(live.pairingAdmission);
     out.push(...this.#held.keys());
-    return [...new Set(out)].sort();
+    const phones = new Set(out);
+    const guests = new Set<string>();
+    if (this.#key) {
+      for (const live of this.#live) if (live.pairingAdmission && live.context.peer.kind === "guest") guests.add(live.pairingAdmission);
+      for (const guest of this.#guests(keyId(this.#key.publicKey), hostId)) guests.add(guest.admHash);
+    }
+    return [...phones, ...[...guests].filter((one) => !phones.has(one)).slice(0, Math.max(0, MAX_ADMISSIONS - phones.size))].sort();
   }
 
   /** Keeps this device admitted at the relay for `ms` whatever its routes now say, then lets the set shrink. */
@@ -185,9 +212,10 @@ export class E2ERegistry {
           this.#devices.confirm(peer.id);
           return this.#devices.markE2E(peer.id);
         }
+        if (peer.kind === "guest" && !peer.once) return;
         if (transportByte === TRANSPORT_RELAY) live.pairingAdmission = peer.admHash;
         const timer = setTimeout(() => {
-          if (live.context.peer.kind === "pairing") live.session.close(CLOSE.rejected);
+          if (live.context.peer.kind !== "device") live.session.close(CLOSE.rejected);
         }, PAIRING_SESSION_MS);
         timer.unref?.();
         void live.session.closed.then(() => clearTimeout(timer));
@@ -222,6 +250,11 @@ export class E2ERegistry {
       if (code === CLOSE.rejected) live.session.remove();
       else live.session.close(code);
     }
+  }
+
+  /** Ends the relay sessions of every guest that `gone` names. */
+  closeGuests(gone: (id: string) => boolean): void {
+    for (const live of this.#live) if (live.context.peer.kind === "guest" && gone(live.context.peer.id)) live.session.shutdown();
   }
 
   /** The best live route per device, for "Connected · Wi-Fi". */

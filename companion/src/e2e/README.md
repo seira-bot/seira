@@ -45,6 +45,24 @@ Everything a Node, Swift or Kotlin implementer needs. MUST and NEVER are binding
 `SHA256(cred)` is the raw 32-byte digest of the token string's UTF-8 bytes. The desktop gets it by hex-decoding `tokenHash`. Knowing `adm`
 reveals nothing about `psk`: the two are separate HMAC outputs under different labels.
 
+### 2a. Links between two servers
+
+A server that runs `serve --relay` can also carry links to servers of other owners (`server/host/linked-servers-relay.ts`). It is the
+relay host and the Noise responder; the server that used its invite is the initiator, in the place of a phone. Everything on the wire
+is as for a phone through the relay. Only the secrets have labels of their own, so a link value never equals a phone value:
+
+| Value | Formula |
+|---|---|
+| `psk` for an invite | `HMAC-SHA256(SHA256(code), "seira-link invite psk v1" ‖ keyId)` |
+| `adm` for an invite | `HMAC-SHA256(SHA256(code), "seira-link invite admission v1" ‖ hostId)` |
+| `psk` for a link | `HMAC-SHA256(SHA256(token), "seira-link psk v1" ‖ keyId)` |
+| `adm` for a link | `HMAC-SHA256(SHA256(token), "seira-link admission v1" ‖ hostId)` |
+
+`code` is the invite's 43-character code and `token` the link's `lsk_…` token, both as UTF-8 text. An invite of version 2 carries the
+descriptor of section 3 as `e2e`, with `h` and `r`. A stream of an invite's session reaches only `POST /api/linked-servers/accept`, and
+one of a link's session only `POST /api/linked-servers/sync` and `GET` or `PUT /api/linked-servers/file`; everything else is 404, and a
+phone's session gets 404 on those three.
+
 ## 3. Pairing payload (QR link) and descriptors
 
 - **The QR link** (`seira://pair?...`, built by `shared/pairing-link.ts`) keeps every field it has today and gains one query parameter:

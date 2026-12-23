@@ -134,6 +134,30 @@ describe("serve --relay", () => {
     expect((await owner("/api/auth/pairing")).body.relay.phones).toBe(0);
   }, 60_000);
 
+  it("carries a link to another server that has no address either, beside its phones", async () => {
+    await waitFor(async () => (await owner("/api/auth/pairing")).body.relay?.relay === "connected", 15_000);
+    const branch = await boot({ SEIRA_PHONE_RELAY: "", SEIRA_TEST_LINKED_LOOPBACK: "1" });
+    others.push(branch);
+    const ask = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(`${branch.base}${path}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: response.status, body: await response.json() as Record<string, any> };
+    };
+    expect(await owner("/api/linked-servers/invites", { method: "POST" })).toMatchObject({ status: 409 });
+    expect((await ask("POST", "/api/linked-servers/invites", { relay: true })).status).toBe(409);
+    expect((await owner("/api/linked-servers/invites", { method: "POST", body: JSON.stringify({ relay: "yes" }) })).status).toBe(400);
+    const made = await owner("/api/linked-servers/invites", { method: "POST", body: JSON.stringify({ relay: true }) });
+    expect(made.status).toBe(200);
+    const joined = await ask("POST", "/api/linked-servers/join", { invite: made.body.invite });
+    expect(joined).toMatchObject({ status: 200, body: { server: { role: "joiner", route: "relay" } } });
+
+    const bot = (await owner("/api/bots", { method: "POST", body: JSON.stringify({ name: "Atlas" }) })).body.bot as { id: string };
+    const mine = await waitFor(async () => (await owner("/api/linked-servers")).body.servers.find((one: { state: string }) => one.state === "online"), 15_000);
+    expect((await owner(`/api/linked-servers/${mine.id}`, { method: "PATCH", body: JSON.stringify({ exposed: [bot.id] }) })).status).toBe(200);
+    await waitFor(async () => (await ask("GET", "/api/linked-servers")).body.servers[0]?.bots[0]?.name === "Atlas", 15_000);
+    expect((await owner(`/api/linked-servers/${mine.id}`, { method: "DELETE" })).status).toBe(200);
+    await waitFor(async () => (await ask("GET", "/api/linked-servers")).body.servers[0]?.state !== "online", 15_000);
+  }, 90_000);
+
   it("stays off on a server that serves a tunnel or runs on a fleet credential, and asks the control plane nothing", async () => {
     const asked = tokenRequests.length;
     const socket = join(tmpdir(), `seira-relay-e2e-${process.pid}-${Date.now()}.sock`);

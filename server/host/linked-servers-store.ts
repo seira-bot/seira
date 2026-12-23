@@ -10,6 +10,7 @@ import { writeFileAtomic } from "../atomic.ts";
 import { placeSchema, type Place } from "../bot-link/protocol.ts";
 import { ensurePrivateDir } from "../data-dir.ts";
 import { checkOriginText, loopbackAllowed } from "./linked-servers-egress.ts";
+import { relayDescriptor, type RelayDescriptor } from "./linked-servers-relay-dial.ts";
 
 export const GUEST_TOKEN_PREFIX = "lsk_";
 export const INVITE_TTL_MS = 15 * 60_000;
@@ -30,6 +31,14 @@ const SECRET = /^[A-Za-z0-9_-]{43}$/u;
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/u);
 export const botIdSchema = z.string().regex(/^[\w-]{1,128}$/u);
 
+/** A relay route that breaks the rules of the wire spec is refused, in an invite and in the record. */
+const relaySchema = z.unknown().transform((value, ctx): RelayDescriptor => {
+  const route = relayDescriptor(value);
+  if (route) return route;
+  ctx.addIssue({ code: "custom", message: "not a relay route" });
+  return z.NEVER;
+});
+
 const linkSchema = z.object({
   id: z.string().regex(LINK_ID),
   role: z.enum(["inviter", "joiner"]),
@@ -37,9 +46,15 @@ const linkSchema = z.object({
   exposed: z.array(botIdSchema).max(500),
   cap: z.enum(APPROVAL_CAPS),
   tokenHash: hex64.optional(),
+  /** On the inviter: the link was made through Seira Relay, so its joiner may open sessions there. */
+  relayed: z.boolean().optional(),
+  /** On the joiner: the relay route its invite named. Absent: the link goes over https. */
+  relay: relaySchema.optional(),
   createdAt: z.number(),
 }).refine((link) => (link.role === "inviter") === (link.tokenHash !== undefined));
-const inviteSchema = z.object({ hash: hex64, expiresAt: z.number(), usedAt: z.number().optional() });
+const inviteSchema = z.object({ hash: hex64, expiresAt: z.number(), usedAt: z.number().optional(),
+  /** An admin turned Seira Relay on for this invite. */
+  relay: z.boolean().optional() });
 /** A link that ended while work its peer started here could still run: by its peer's key, with the cap it had then. */
 const endedSchema = z.object({ key: z.string().regex(/^[0-9a-f]{8}$/u), cap: z.enum(APPROVAL_CAPS), at: z.number() });
 const fileSchema = z.object({ v: z.literal(1), links: z.array(linkSchema).max(LINKS_MAX), invites: z.array(inviteSchema).max(INVITES_MAX),
@@ -88,25 +103,34 @@ export function pruneInvites(file: LinksFile, now: number): void {
 }
 
 /** A new single-use code. Only its hash is kept. */
-export function addInvite(file: LinksFile, now: number): { code: string; expiresAt: number } {
+export function addInvite(file: LinksFile, now: number, relay = false): { code: string; expiresAt: number } {
   pruneInvites(file, now);
   const code = newSecret(), expiresAt = now + INVITE_TTL_MS;
-  file.invites = [...file.invites, { hash: hashSecret(code), expiresAt }].slice(-INVITES_MAX);
+  file.invites = [...file.invites, { hash: hashSecret(code), expiresAt, ...(relay ? { relay } : {}) }].slice(-INVITES_MAX);
   return { code, expiresAt };
 }
+
+export const inviteLive = (invite: LinksFile["invites"][number], now: number): boolean => invite.usedAt === undefined && invite.expiresAt > now;
 
 /** The invite this code opens, while it is unused and has not expired. */
 export function liveInvite(file: LinksFile, code: string, now: number): LinksFile["invites"][number] | undefined {
   if (!SECRET.test(code)) return undefined;
   const hash = hashSecret(code);
   const found = file.invites.find((one) => sameHash(one.hash, hash));
-  return found && found.usedAt === undefined && found.expiresAt > now ? found : undefined;
+  return found && inviteLive(found, now) ? found : undefined;
 }
 
-export interface Invite { origin: string; name: string; code: string }
-const inviteBody = z.object({ v: z.literal(1), origin: z.string().max(300), name: z.string().max(400), code: z.string().regex(SECRET) }).strict();
+/** Without `e2e` the invite is version 1: it names an https address, and the link goes there only. With it, version 2:
+ * the link goes through Seira Relay, and `origin` is there only when the inviter also has a public address. */
+export type Invite = { name: string; code: string } & ({ origin: string; e2e?: undefined } | { origin?: string | undefined; e2e: RelayDescriptor });
+const inviteFields = { origin: z.string().max(300), name: z.string().max(400), code: z.string().regex(SECRET) };
+const inviteBody = z.discriminatedUnion("v", [
+  z.object({ v: z.literal(1), ...inviteFields }).strict(),
+  z.object({ v: z.literal(2), ...inviteFields, origin: inviteFields.origin.optional(), e2e: relaySchema }).strict(),
+]);
 
-export const encodeInvite = ({ origin, name, code }: Invite): string => `${INVITE_PREFIX}${Buffer.from(JSON.stringify({ v: 1, origin, name, code })).toString("base64url")}`;
+export const encodeInvite = ({ origin, name, code, e2e }: Invite): string =>
+  `${INVITE_PREFIX}${Buffer.from(JSON.stringify(e2e ? { v: 2, origin, name, code, e2e } : { v: 1, origin, name, code })).toString("base64url")}`;
 
 export function decodeInvite(text: string): Invite | null {
   const trimmed = text.trim();
@@ -115,7 +139,9 @@ export function decodeInvite(text: string): Invite | null {
   if (!/^[A-Za-z0-9_-]+$/u.test(body)) return null;
   try {
     const parsed = inviteBody.safeParse(JSON.parse(Buffer.from(body, "base64url").toString("utf8")));
-    return parsed.success ? { origin: parsed.data.origin, name: cleanName(parsed.data.name), code: parsed.data.code } : null;
+    if (!parsed.success) return null;
+    const { v: _version, ...invite } = parsed.data;
+    return { ...invite, name: cleanName(invite.name) };
   } catch { return null; }
 }
 

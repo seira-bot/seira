@@ -27,6 +27,9 @@
 //   or got from it, stay within SPOOL_ROOM: bytes, hand-off ids and files, checked before any of its folders is made.
 // - A right credential is always served. A wrong one counts as a failed try of its sender, as a wrong invite code does.
 // - A cancel for work the link does not know leaves no trace. Refusals write at most one activity row a minute.
+// - An invite may go through Seira Relay when the admin turns that on for it. The link then runs inside end-to-end
+//   encrypted sessions that only its own credential opens (linked-servers-relay.ts, linked-servers-relay-dial.ts), at most
+//   RELAY_LINKS_MAX of them here, with one such invite open at a time. No close code or failed handshake ends a link.
 // - Another server is asked only at https or at this machine's loopback, never through a redirect. Its answers and
 //   its error texts never reach an error, a log line or an activity row here.
 // - Work a linked server started here goes to no bot of another server, and its turns run at no more than that link's
@@ -65,6 +68,8 @@ import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { ADMIT, createAdmission, createFrameBudget, createIntake, createPace, createRefusalRecord, createSendPace, kindOf, limitLog } from "./linked-servers-admit.ts";
 import { FULL_HERE, LinkedServerError, a2aKey, createLinkedA2a, type A2aInput, type A2aPatch, type A2aPeerView, type CardUrl } from "./linked-a2a.ts";
 import { LinkedServerDestinationError, publicFetch } from "./linked-servers-egress.ts";
+import { ACCEPT_PATH, GUEST_PATHS, RELAY_LINKS_MAX, createRelayGuests, type RelayPeer } from "./linked-servers-relay.ts";
+import { RELAY_ORIGIN, createRelayRoute, relayDescriptor, type RelayDescriptor, type RelayRoute, type RelayRouteOptions } from "./linked-servers-relay-dial.ts";
 import { createSpoolRoom, type SpoolLimits } from "./linked-servers-spool.ts";
 import { farFileName, farFrame, readFar } from "./linked-servers-text.ts";
 import {
@@ -73,11 +78,10 @@ import {
 } from "./linked-servers-store.ts";
 
 export { ADMIT } from "./linked-servers-admit.ts";
+export { ACCEPT_PATH, GUEST_PATHS } from "./linked-servers-relay.ts";
 export { LinkedServerError, type A2aInput, type A2aPatch, type A2aPeerView, type CardUrl } from "./linked-a2a.ts";
 export { GUEST_TOKEN_PREFIX, INVITE_TTL_MS, LINKS_MAX, type ApprovalCap } from "./linked-servers-store.ts";
 
-export const ACCEPT_PATH = "/api/linked-servers/accept";
-export const GUEST_PATHS = { sync: "/api/linked-servers/sync", file: "/api/linked-servers/file" } as const;
 export const CHAINED = "Work from another Seira cannot go on to a third one.";
 
 const WORDS = { handedTo: "Handed to another Seira.", otherSide: "another Seira" };
@@ -90,11 +94,15 @@ const ONLY_LINK = "This sign-in works only for a link between two Seiras.";
 const NOT_VALID = "That invite is not valid any more. Ask for a new one.";
 const ONLY_A2A = "This sign-in works only for the calls of an A2A agent.";
 const PEER_ONLY = "Only an A2A agent has an address, a token or a name to change here.";
+const NO_ANSWER = "The other side could not be reached. Try again later.";
+const NO_ANSWER_RELAY = "The other side could not be reached through Seira Relay. Check that the invite is not used or expired, or try again later.";
 const NOT_NOW = "The link could not be made now. Try again later.";
 const FALLBACK_NAME = "Another Seira";
 const SELF_FALLBACK = "Seira";
 const ANSWER_MAX = 64 * 1024;
 const JOIN_MS = 10_000;
+/** A relayed join first opens its session, on one relay node after another. */
+const RELAY_JOIN_MS = 30_000;
 /** At most 60 exchanges and 6 new sessions a minute: half of ADMIT.exchanges and ADMIT.sessions, so restarts fit too. */
 const JOINER_PACE = { gapMs: 1_000, freshMs: 10_000 };
 const TIDY_MS = 60 * 60_000;
@@ -130,6 +138,8 @@ export interface SeiraLinkView {
   /** The other server's bots this server can hand work to, each by its address here. */
   bots: Array<{ id: string; name: string; title?: string; description?: string }>;
   createdAt: number;
+  /** The link goes through Seira Relay. Absent: over https. */
+  route?: "relay";
 }
 
 export type LinkedServerView = SeiraLinkView | A2aPeerView;
@@ -163,6 +173,8 @@ export interface LinkedServersDeps extends InstanceDeps {
   lookup?(host: string): Promise<LookupAddress[]>;
   /** Allow loopback addresses. Tests only; default: SEIRA_TEST_LINKED_LOOPBACK is 1. */
   allowLoopback?: boolean;
+  /** Tests only: where a relay node is, and the certificate authority to trust for it. */
+  relay?: Pick<RelayRouteOptions, "baseUrl" | "ca">;
   now?: () => number;
 
   log?(line: string): void;
@@ -184,7 +196,12 @@ type Instance = {
   cap(): ApprovalCap;
   dialer: ReturnType<typeof createDialer> | null;
   exchange: ReturnType<typeof createLinkExchange> | null;
+  /** The joiner's way to the other server when it is Seira Relay. */
+  route?: RelayRoute | undefined;
 };
+
+/** Why no invite was made. */
+export type InviteRefusal = "no_address" | "full" | "no_relay" | "relay_full" | "relay_invite_open";
 
 export type LinkedServers = ReturnType<typeof createLinkedServers>;
 
@@ -192,7 +209,9 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? (() => {});
   /** Security invariant: every request to another server goes through a fetch that dials only public addresses, so a saved link is checked at every connect, not only when it was made. */
-  const dial = deps.fetch ?? publicFetch({ ...(deps.lookup ? { lookup: deps.lookup } : {}), ...(deps.allowLoopback !== undefined ? { allowLoopback: deps.allowLoopback } : {}) });
+  const destination = { ...(deps.lookup ? { lookup: deps.lookup } : {}), ...(deps.allowLoopback !== undefined ? { allowLoopback: deps.allowLoopback } : {}) };
+  const dial = deps.fetch ?? publicFetch(destination);
+  const relayRoute = (descriptor: RelayDescriptor, kind: RelayPeer["kind"], secret: () => string | undefined): RelayRoute => createRelayRoute({ descriptor, kind, secret, ...destination, ...deps.relay });
   const timing = deps.timing ?? {};
   const file = readLinks(deps.dataDir, log);
   const instances = new Map<string, Instance>();
@@ -205,6 +224,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   const heldBack = createRefusalRecord(now);
   const pace = createPace(now, { exchanges: deps.limits?.exchanges, sessions: deps.limits?.sessions });
   const outboxMax = deps.limits?.outbox ?? ADMIT.outbox;
+  const relay = createRelayGuests({ file, now, live: (id) => live(instances.get(id)), tooMany: TOO_MANY, accept: (ctx, peer) => accept(ctx, peer), exchange: (ctx, peer) => exchange(ctx, peer) });
   let upkeep: NodeJS.Timeout | undefined;
 
   const save = () => writeLinks(deps.dataDir, file);
@@ -300,6 +320,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     void entry.dialer?.stop();
     stopWork(entry.link, entry.key, ENDED_THERE);
     entry.link.turnOff(true);
+    entry.route?.close();
     log("linked servers: the other server ended a link");
   }
 
@@ -317,10 +338,10 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     took: (work, taken) => sendPace.took(id, work, taken),
   });
 
-  function dialerFor(id: string, key: string, dataDir: string, link: BotLink, linkLog: (line: string) => void) {
+  function dialerFor(id: string, key: string, dataDir: string, link: BotLink, linkLog: (line: string) => void, send: typeof fetch) {
     const watched = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       let response: Response;
-      try { response = await dial(input, init); }
+      try { response = await send(input, init); }
       catch (error) {
         if (error instanceof LinkedServerDestinationError) linkLog("linked servers: a saved link points to an address that is not public; it is not dialed");
         throw error;
@@ -361,11 +382,12 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     };
     const cap = () => recordOf(id)?.cap ?? "ask";
     const link = guestLink(dataDir, policy, cap, linkLog, files);
-    const endsOnBye: BotLink = { ...link, receive: (peer, read) => { const frames = read.map(farFrame); if (frames.some(isBye)) stopWork(link, key, ENDED_THERE); link.receive(peer, frames); } };
+    const endsOnBye: BotLink = { ...link, receive: (peer, read) => { const frames = read.map(farFrame), over = frames.some(isBye); if (over) stopWork(link, key, ENDED_THERE); link.receive(peer, frames); if (over && record.relayed) relay.dropped(); } };
+    const route = record.relay && relayRoute(record.relay, "link", () => link.dial()?.token);
     const takes = (frames: readonly unknown[], ack: number) => intakeOf(id, frames, link.backlog(key, ack) >= outboxMax);
     const entry: Instance = {
-      id, key, link, cap,
-      dialer: record.role === "joiner" ? dialerFor(id, key, dataDir, endsOnBye, linkLog) : null,
+      id, key, link, cap, route,
+      dialer: record.role === "joiner" ? dialerFor(id, key, dataDir, endsOnBye, linkLog, route?.fetch ?? dial) : null,
       exchange: record.role === "inviter"
         ? createLinkExchange({ link: endsOnBye, paths: GUEST_PATHS, power: deps.power ?? (() => null), room: createSpoolRoom(join(dataDir, SPOOL), deps.limits?.spool), takes,
           pace: { exchange: () => pace.exchange(id), session: () => pace.session(id) },
@@ -394,12 +416,14 @@ export function createLinkedServers(deps: LinkedServersDeps) {
 
   function shut(entry: Instance): void {
     entry.dialer?.close();
+    entry.route?.close();
     entry.link.close();
   }
 
   function view(record: StoredLink): SeiraLinkView {
     const entry = instances.get(record.id);
-    const base = { id: record.id, kind: "seira" as const, name: nameOf(record), role: record.role, exposed: [...record.exposed], cap: record.cap, createdAt: record.createdAt };
+    const base = { id: record.id, kind: "seira" as const, name: nameOf(record), role: record.role, exposed: [...record.exposed], cap: record.cap, createdAt: record.createdAt,
+      ...(record.relay || record.relayed ? { route: "relay" as const } : {}) };
     if (!live(entry) || entry.dialer?.state().needsPairing) return { ...base, state: "ended", bots: [] };
     const bots = entry.link.linked().filter((one) => one.peer === entry.key).map(({ id, bot }) => {
       const title = cleanName(bot.title ?? "", 200), description = cleanName(bot.description ?? "", 400);
@@ -409,31 +433,36 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   }
 
   /** Every error that accepting an invite does not answer itself gets one fixed answer, so a cause (a path in the data
-   * folder) never reaches the joiner. */
-  async function accept(ctx: GuestRequest): Promise<void> {
-    try { await acceptOf(ctx); } catch (error) {
+   * folder) never reaches the joiner. `via`: the invite whose relay session the request came in. */
+  async function accept(ctx: GuestRequest, via?: RelayPeer): Promise<void> {
+    try { await acceptOf(ctx, via); } catch (error) {
       log(`linked servers: an invite could not be taken (${error instanceof Error ? error.message : String(error)})`);
       if (ctx.res.headersSent || ctx.res.destroyed) ctx.res.destroy(); else json(ctx.res, 503, { error: NOT_NOW });
     }
   }
 
-  async function acceptOf(ctx: GuestRequest): Promise<void> {
+  /** Whether the sender of this request may try a credential now. A relay session keeps its own count. */
+  const mayTry = (req: GuestRequest["req"], via?: RelayPeer) => via !== undefined || deps.attemptAllowed(sourceOf(req));
+  const tryFailed = (req: GuestRequest["req"], via?: RelayPeer) => { if (via) relay.failed(via); else deps.attemptFailed?.(sourceOf(req)); };
+  const sourceOf = (req: GuestRequest["req"]) => `linked-server:${requestSource(req)}`;
+
+  async function acceptOf(ctx: GuestRequest, via?: RelayPeer): Promise<void> {
     const { req, res } = ctx;
     res.setHeader("cache-control", "no-store");
-    const source = `linked-server:${requestSource(req)}`;
-    if (!deps.attemptAllowed(source)) { req.resume(); return json(res, 429, { error: TOO_MANY }); }
+    if (!mayTry(req, via)) { req.resume(); return json(res, 429, { error: TOO_MANY }); }
     let raw: unknown;
     try { raw = await readBody(req, 16 * 1024); } catch { raw = null; }
     const body = acceptBody.safeParse(raw);
     const at = now();
     pruneInvites(file, at);
-    const invite = body.success ? liveInvite(file, body.data.code, at) : undefined;
-    if (!body.success || !invite) { deps.attemptFailed?.(source); return json(res, 403, { error: NOT_VALID }); }
-    if (full()) return json(res, 409, { error: "This Seira cannot take another link now." });
+    const found = body.success ? liveInvite(file, body.data.code, at) : undefined;
+    const invite = found && (!via || sameHash(found.hash, via.id)) ? found : undefined;
+    if (!body.success || !invite) { tryFailed(req, via); return json(res, 403, { error: NOT_VALID }); }
+    if (full() || (via && relay.links() >= RELAY_LINKS_MAX)) return json(res, 409, { error: "This Seira cannot take another link now." });
     let id: string;
     try { id = freshId(); } catch { return json(res, 500, { error: "The link could not be made. Try again." }); }
     const token = newToken();
-    const record: StoredLink = { id, role: "inviter", place: cleanPlace(body.data.place, FALLBACK_NAME), exposed: [], cap: "ask", tokenHash: hashSecret(token), createdAt: at };
+    const record: StoredLink = { id, role: "inviter", place: cleanPlace(body.data.place, FALLBACK_NAME), exposed: [], cap: "ask", tokenHash: hashSecret(token), ...(via ? { relayed: true } : {}), createdAt: at };
     invite.usedAt = at;
     pruneInvites(file, at);
     try {
@@ -441,7 +470,8 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       save();
       const self = selfPlace();
       open(record).link.pair({ self, sessionId: id, computer: record.place });
-      deps.audit({ category: "linked-server", action: "linked-server.accept", target: targetOf(record), actor: peerActor(record) });
+      deps.audit({ category: "linked-server", action: "linked-server.accept", target: targetOf(record), actor: peerActor(record), ...(via ? { after: { route: "relay" } } : {}) });
+      if (via) { relay.added(); res.once("close", () => relay.dropped()); }
       return json(res, 200, { token, place: self });
     } catch (error) {
       file.links = file.links.filter((one) => one !== record);
@@ -463,16 +493,16 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     return found ? instances.get(found) : undefined;
   }
 
-  async function exchange(ctx: GuestRequest): Promise<void> {
+  async function exchange(ctx: GuestRequest, via?: RelayPeer): Promise<void> {
     const { req, res } = ctx;
     res.setHeader("cache-control", "no-store");
     const token = bearerToken(req.headers.authorization);
-    const entry = token?.startsWith(GUEST_TOKEN_PREFIX) ? byToken(token) : undefined;
+    const found = token?.startsWith(GUEST_TOKEN_PREFIX) ? byToken(token) : undefined;
+    const entry = !via || found?.id === via.id ? found : undefined;
     if (!entry?.exchange) {
       req.resume();
-      const source = `linked-server:${requestSource(req)}`;
-      if (!deps.attemptAllowed(source)) return json(res, 429, { error: TOO_MANY });
-      deps.attemptFailed?.(source);
+      if (!mayTry(req, via)) return json(res, 429, { error: TOO_MANY });
+      tryFailed(req, via);
       return json(res, 401, { error: LINK_OFF });
     }
     const stillLinked = () => instances.get(entry.id) === entry && entry.link.has(entry.key);
@@ -481,14 +511,14 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   }
 
   /** Security invariant: no part of the other server's answer but a parsed token and place leaves this function. */
-  async function askToJoin(origin: string, code: string, self: Place): Promise<z.infer<typeof acceptAnswer>> {
-    const unreachable = new LinkedServerError("The other side could not be reached. Try again later.", 502);
+  async function askToJoin(origin: string, code: string, self: Place, route?: RelayRoute): Promise<z.infer<typeof acceptAnswer>> {
+    const unreachable = new LinkedServerError(route ? NO_ANSWER_RELAY : NO_ANSWER, 502);
     let response: Response;
     try {
-      response = await dial(`${origin}${ACCEPT_PATH}`, { method: "POST", redirect: "error", signal: AbortSignal.timeout(JOIN_MS),
+      response = await (route?.fetch ?? dial)(`${origin}${ACCEPT_PATH}`, { method: "POST", redirect: "error", signal: AbortSignal.timeout(route ? RELAY_JOIN_MS : JOIN_MS),
         headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ code, place: self }) });
     } catch (error) {
-      if (error instanceof LinkedServerDestinationError) throw new LinkedServerError(`${error.message} Ask for an invite with a public address.`, 400);
+      if (error instanceof LinkedServerDestinationError && !route) throw new LinkedServerError(`${error.message} Ask for an invite with a public address.`, 400);
       log("linked servers: the other server could not be reached to join it");
       throw unreachable;
     }
@@ -535,34 +565,42 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   return {
     list(): LinkedServerView[] { return [...file.links.map(view), ...a2a.list()]; },
 
-    invite(actor: AdminActor): { invite: string; expiresAt: number } | { error: "no_address" } | { error: "full" } {
+    /** `relay`: the link this invite makes goes through Seira Relay, so this server needs no public address. */
+    invite(actor: AdminActor, { relay: throughRelay = false }: { relay?: boolean | undefined } = {}): { invite: string; expiresAt: number } | { error: InviteRefusal } {
       const address = deps.publicOrigin();
-      const origin = address ? guestOrigin(address, deps.allowLoopback) : null;
-      if (!origin) return { error: "no_address" };
+      const origin = (address ? guestOrigin(address, deps.allowLoopback) : null) ?? undefined;
+      const e2e = throughRelay ? relayDescriptor(relay.descriptor()) ?? undefined : undefined;
+      if (throughRelay && !e2e) return { error: "no_relay" };
+      if (!e2e && !origin) return { error: "no_address" };
       if (full()) return { error: "full" };
-      const { code, expiresAt } = addInvite(file, now());
+      if (e2e && relay.links() >= RELAY_LINKS_MAX) return { error: "relay_full" };
+      if (e2e && relay.inviteOpen()) return { error: "relay_invite_open" };
+      const { code, expiresAt } = addInvite(file, now(), throughRelay);
       save();
-      deps.audit({ category: "linked-server", action: "linked-server.invite", target: { kind: "linked-server-invite" }, after: { expiresAt: new Date(expiresAt).toISOString() }, actor });
-      return { invite: encodeInvite({ origin, name: selfPlace().name, code }), expiresAt };
+      if (e2e) relay.added();
+      deps.audit({ category: "linked-server", action: "linked-server.invite", target: { kind: "linked-server-invite" }, after: { expiresAt: new Date(expiresAt).toISOString(), ...(e2e ? { route: "relay" } : {}) }, actor });
+      const name = selfPlace().name;
+      return { invite: encodeInvite(e2e ? { origin, name, code, e2e } : { origin: origin!, name, code }), expiresAt };
     },
 
     /** Uses another server's invite. Throws a LinkedServerError whose message the person can read. */
     async join(text: string, actor: AdminActor): Promise<SeiraLinkView> {
       const invite = decodeInvite(text);
       if (!invite) throw new LinkedServerError("That invite is not valid. Copy the whole invite and try again.", 400);
-      const origin = guestOrigin(invite.origin, deps.allowLoopback);
+      const origin = invite.e2e ? RELAY_ORIGIN : guestOrigin(invite.origin, deps.allowLoopback);
       if (!origin) throw new LinkedServerError("That invite points to an address that is not secure or not public, so it was not used.", 400);
       if (full()) throw new LinkedServerError(FULL_HERE, 409);
       const self = selfPlace();
-      const answer = await askToJoin(origin, invite.code, self);
+      const route = invite.e2e && relayRoute(invite.e2e, "invite", () => invite.code);
+      const answer = await askToJoin(origin, invite.code, self, route).finally(() => route?.close());
       if (full()) throw new LinkedServerError(FULL_HERE, 409);
-      const record: StoredLink = { id: freshId(), role: "joiner", place: cleanPlace(answer.place, FALLBACK_NAME), exposed: [], cap: "ask", createdAt: now() };
+      const record: StoredLink = { id: freshId(), role: "joiner", place: cleanPlace(answer.place, FALLBACK_NAME), exposed: [], cap: "ask", ...(invite.e2e ? { relay: invite.e2e } : {}), createdAt: now() };
       file.links.push(record);
       save();
       const entry = open(record);
       entry.link.turnOn({ self, origin, token: answer.token, peer: record.place });
       entry.dialer?.start();
-      deps.audit({ category: "linked-server", action: "linked-server.join", target: targetOf(record), actor });
+      deps.audit({ category: "linked-server", action: "linked-server.join", target: targetOf(record), ...(record.relay ? { after: { route: "relay" } } : {}), actor });
       return view(record);
     },
 
@@ -606,6 +644,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       file.ended = openRoots().has(key) ? [...ended, { key, cap: record.cap, at: now() }].slice(-ENDED_MAX) : ended;
       save();
       instances.delete(id);
+      if (record.relayed) { relay.forget({ kind: "link", id }); relay.dropped(); }
       await told.catch(() => false);
       if (entry) shut(entry);
       admission.forget(id);
@@ -636,6 +675,9 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       json(res, 403, { error: a2aToken ? ONLY_A2A : ONLY_LINK });
       return true;
     },
+
+    /** The links' part of the relay sessions, for the server's own relay connection. */
+    relayGuests: relay.guests,
 
     instances(): ReadonlyArray<{ id: string; link: BotLink }> { return [...instances.values()].map(({ id, link }) => ({ id, link })); },
 

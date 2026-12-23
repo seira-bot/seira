@@ -225,6 +225,17 @@ admitting it at once. A session that expires is removed the same way.
 redeemed, exactly as over HTTPS: a member's own phone code makes a phone that is
 that member. Service trust is untouched, because no relayed request is local.
 
+**Links to other servers.** The same relay connection can carry
+[linked servers](linked-servers.md), when an admin makes the invite with
+`POST /api/linked-servers/invites` and `{"relay": true}`. A link's session is
+never a phone's: its keys have labels of their own, its streams reach only that
+link's paths and never the server's own routes, and only the token of the link
+that opened the session works in it. Five wrong tokens or codes in 5 minutes
+lock that link or invite out of the relay for 5 minutes. Phones come first: at
+most 8 links and one open invite use the relay, they take only the admission
+room that phones leave, and they hold at most 2 live sessions each and 10
+together.
+
 **Rate limits.** The relay: 60 new sockets a minute and 256 open per IP; per
 server one control socket, 16 phone sessions and 32 admission values. The
 server: 16 handshakes at once; 20 relay phones; 4 live sessions per phone and 2

@@ -18,6 +18,8 @@ export interface DialOptions {
   /** On the relay: the hostId and this device's admission value, sent before the handshake. */
   relay?: { hostId: Uint8Array; adm: Uint8Array };
   timeoutMs?: number;
+  /** Opens the socket in place of the built-in client, for a caller that must choose the address it connects to. */
+  connect?: (url: string, protocols: string[]) => WebSocket;
   /** Test-only. */
   ephemeral?: KeyPair;
   pingIntervalMs?: number;
@@ -50,7 +52,8 @@ export function webSocketTransport(socket: WebSocket): RecordTransport {
 export function dial(options: DialOptions): Promise<E2ESession<never>> {
   const relayed = Boolean(options.relay);
   if (relayed && options.transportByte !== TRANSPORT_RELAY) throw new Error("the relay route uses the relay prologue");
-  const socket = new WebSocket(options.url, [relayed ? RELAY_PROTOCOL : DIRECT_PROTOCOL]);
+  const protocols = [relayed ? RELAY_PROTOCOL : DIRECT_PROTOCOL];
+  const socket = options.connect ? options.connect(options.url, protocols) : new WebSocket(options.url, protocols);
   socket.binaryType = "arraybuffer";
   const transport = webSocketTransport(socket);
   return new Promise((resolve, reject) => {

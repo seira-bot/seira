@@ -10,7 +10,7 @@ import type { Duplex } from "node:stream";
 
 import { phonePairingLink, type CompanionEndpoint } from "../shared/pairing-link.ts";
 import { relayBaseUrlOverride } from "../companion/src/e2e/config.ts";
-import { b64u, fromB64u } from "../companion/src/e2e/credentials.ts";
+import { b64u, fromB64u, keyId } from "../companion/src/e2e/credentials.ts";
 import type { E2EDescriptor } from "../companion/src/e2e/descriptor.ts";
 import { generateKeyPair, keyPairFromPrivate, TRANSPORT_RELAY, type KeyPair } from "../companion/src/e2e/noise.ts";
 import { createE2EOrigin, e2eContextOf, type E2EOriginDeadlines } from "../companion/src/e2e/origin.ts";
@@ -27,13 +27,15 @@ import { bearerToken, PROXY_HEADERS } from "./request-auth.ts";
 import { isPairingCredential, type SessionRegistry } from "./sessions.ts";
 import { describeTunnelAccount, FLEET_CREDENTIAL_ENV, fleetCredential, openTunnelCredentials } from "./tunnel.ts";
 import type { E2ESession } from "../companion/src/e2e/session.ts";
+import { isLinkPath, type LinkGuests } from "./host/linked-servers-relay.ts";
 
 export const PHONE_RELAY_ENV = "SEIRA_PHONE_RELAY";
 /** `serve --tunnel` sets it. SEIRA_TUNNEL_SOCKET alone is no tunnel: Docker's Caddy reaches the server over that socket. */
 export const SERVES_TUNNEL_ENV = "SEIRA_SERVES_TUNNEL";
 export const PHONE_RELAY_KEY_FILE = "phone-relay-key.json";
 export const PHONE_RELAY_PHONES_FILE = "phone-relay-phones.json";
-/** The relay admits 32 per host; 20 phones, 2 pairing windows and the live pairing sessions stay under it. */
+/** The relay admits 32 per host; 20 phones, 2 pairing windows and the live pairing sessions stay under it. Links to
+ * other servers take only the room that phones leave. */
 export const MAX_RELAY_PHONES = 20;
 const MAX_PAIRING_WINDOWS = 2;
 /** A removed phone hears GoAway(3) inside its session before the relay drops it from the admission set. */
@@ -43,6 +45,9 @@ const RELAY_ONLY_ADDRESS = "relay-only.invalid";
 /** Live sessions one phone may hold, and sessions on one pairing window: the relay carries 16 per server. */
 export const MAX_SESSIONS_PER_PHONE = 4;
 const MAX_SESSIONS_PER_WINDOW = 2;
+/** Live sessions one linked server (or one invite) may hold, and all of them together: phones keep the rest of the 16. */
+export const MAX_SESSIONS_PER_GUEST = 2;
+export const MAX_GUEST_SESSIONS = 10;
 const STREAM_DEADLINES: E2EOriginDeadlines = { headersMs: 30_000, requestMs: 300_000 };
 const PAIRING_SESSION_ROUTES = new Set(["POST /api/pair", "GET /api/health"]);
 
@@ -76,6 +81,8 @@ export interface PhoneRelayOptions {
   dataDir: string;
   sessions: Pick<SessionRegistry, "bearerDigests" | "pairingDigests" | "onSessionIssued" | "onSessionRevoked" | "list" | "ticketOwner">;
   handle: Handler;
+  /** The links to other servers that this relay connection carries beside the phones. */
+  links?: LinkGuests;
   serverName(): string;
   publicOrigin(): string | null;
   version: string;
@@ -98,7 +105,7 @@ function sameDigest(a: string, b: string): boolean {
 /** The pairing lockout's source for a relayed request: the device, or the pairing window the session holds. Every relayed
  * request comes from the relay's address, and one phone must not lock pairing for every other. */
 function sourceOf(peer: Peer): string {
-  return peer.kind === "device" ? `relay-${peer.id.slice(0, 48)}` : `relay-window-${(peer.admHash ?? "none").slice(0, 22)}`;
+  return peer.kind !== "pairing" ? `relay-${peer.id.slice(0, 48)}` : `relay-window-${(peer.admHash ?? "none").slice(0, 22)}`;
 }
 
 /** Created once with mode 0600 and never replaced: every paired phone pinned its public half from the QR. */
@@ -204,7 +211,7 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     for (const id of phones) if (!live.has(id)) phones.delete(id);
     savePhones();
   }
-  const e2e = new E2ERegistry(devices);
+  const e2e = new E2ERegistry(devices, options.links?.named);
   e2e.setKey(key);
   log(`phone relay: on, connection key ${b64u(key.publicKey).slice(0, 8)}…`);
 
@@ -262,17 +269,24 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
   const holdSession = (session: E2ESession<Peer>) => {
     const peer = session.peer;
     if (!peer) return;
-    const key = peer.kind === "device" ? `device ${peer.id}` : `window ${peer.admHash}`;
+    const key = peer.kind === "pairing" ? `window ${peer.admHash}` : `${peer.kind} ${peer.id}`;
     const list = held.get(key) ?? [];
     list.push(session);
     held.set(key, list);
-    const limit = peer.kind === "device" ? MAX_SESSIONS_PER_PHONE : MAX_SESSIONS_PER_WINDOW;
+    const limit = { device: MAX_SESSIONS_PER_PHONE, pairing: MAX_SESSIONS_PER_WINDOW, guest: MAX_SESSIONS_PER_GUEST }[peer.kind];
     while (list.length > limit) list.shift()!.shutdown();
+    if (peer.kind === "guest") trimGuests();
     void session.closed.then(() => {
       const index = list.indexOf(session);
       if (index >= 0) list.splice(index, 1);
       if (!list.length && held.get(key) === list) held.delete(key);
     });
+  };
+
+  /** Past MAX_GUEST_SESSIONS a guest with a second session loses its oldest, so none loses its only one to another. */
+  const trimGuests = () => {
+    const lists = [...held].filter(([key]) => key.startsWith("guest ")).map(([, list]) => list);
+    for (let over = lists.reduce((sum, list) => sum + list.length, 0) - MAX_GUEST_SESSIONS; over > 0; over -= 1) lists.find((list) => list.length > 1)?.shift()?.shutdown();
   };
 
   function applyGrant(grant: RelayGrant | null): void {
@@ -318,7 +332,18 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     const context = e2eContextOf(req.socket);
     if (!context) return reply(res, 500, { error: "not a relayed request" });
     const peer = context.peer;
+    if (peer.kind === "guest") {
+      const links = options.links;
+      if (!links) return reply(res, 404, { error: "not found" });
+      return void links.serve(peer.id, req, res).catch(() => {
+        if (!res.headersSent) reply(res, 500, { error: "request failed" });
+        else res.destroy();
+      });
+    }
     scrub(req, peer);
+    const url = URL.parse(req.url ?? "/", "http://phone-relay.invalid");
+    if (!url) return reply(res, 400, { error: "not an address" });
+    if (isLinkPath(url.pathname)) return reply(res, 404, { error: "not found" });
     const path = (req.url ?? "/").split("?")[0];
     const method = req.method ?? "GET";
     if (method === "POST" && path === "/api/auth/pair") return reply(res, 404, { error: "pair a phone with its QR code" });
@@ -331,7 +356,7 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
       const bearer = bearerToken(req.headers.authorization);
       const own = devices.records().find((record) => record.id === peer.id);
       if (bearer && (!own || !sameDigest(own.tokenHash, sha256Hex(bearer)))) return reply(res, 401, { error: "this connection belongs to another device" });
-      const ticket = new URL(req.url ?? "/", "http://phone-relay.invalid").searchParams.get("ticket");
+      const ticket = url.searchParams.get("ticket");
       if (ticket && sessions.ticketOwner(ticket) !== peer.id) return reply(res, 401, { error: "this connection belongs to another device" });
       if (method === "GET" && path === "/api/companion/endpoints") {
         if (!bearer) return reply(res, 401, { error: "pair this device first" });
@@ -360,6 +385,16 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     setTimeout(() => relay?.refreshAdmission(), ADMISSION_SETTLE_MS).unref();
   });
   e2e.onAdmissionChange(() => relay?.refreshAdmission());
+  options.links?.attach({
+    descriptor,
+    added: () => relay?.refreshAdmission(),
+    dropped: () => void setTimeout(() => {
+      const identity = e2e.relay;
+      const named = new Set(identity ? options.links?.named(keyId(key.publicKey), identity.hostId).map((guest) => guest.id) : []);
+      e2e.closeGuests((id) => !named.has(id));
+      relay?.refreshAdmission();
+    }, ADMISSION_SETTLE_MS).unref(),
+  });
   tokens.start();
 
   return {

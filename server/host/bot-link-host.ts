@@ -21,6 +21,8 @@ import { botLinkDeps, type BotLinkStoreDeps } from "./bot-link-deps.ts";
 import { createLinkedRooms, type LinkedRoomsDeps } from "./bot-link-rooms.ts";
 import type { HandoffFiles } from "./handoff-files.ts";
 import { CHAINED, createLinkedServers, type GuestRequest } from "./linked-servers.ts";
+import { loopbackAllowed } from "./linked-servers-egress.ts";
+import { relayBaseUrlOverride } from "../../companion/src/e2e/config.ts";
 import { testSwitchOn } from "../test-switches.ts";
 
 export interface BotLinkHostDeps extends Omit<BotLinkStoreDeps, "store" | "files"> {
@@ -104,12 +106,13 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
   });
   const loopback = deps.a2a?.allowLoopback ?? testSwitchOn("SEIRA_TEST_A2A_LOOPBACK");
   const testPort = process.env.SEIRA_PORT;
+  const relayBaseUrl = loopbackAllowed() ? relayBaseUrlOverride(process.env.SEIRA_PHONE_RELAY_URL) : undefined;
   const linked = createLinkedServers({
     ...shared, dataDir: deps.dataDir, coordinator: deps.coordinator, kick: deps.kick, log: deps.log, power: deps.power,
     dropFiles: (paths) => deps.files.drop(paths),
     serverName: deps.serverName, selfId: () => deps.environmentId, publicOrigin: deps.publicOrigin, audit: deps.audit,
     attemptAllowed: (source) => deps.sessions.attemptAllowed(source).ok, attemptFailed: (source) => { deps.sessions.noteFailure(source); },
-    ownPeer: (key) => link.has(key),
+    ownPeer: (key) => link.has(key), ...(relayBaseUrl ? { relay: { baseUrl: relayBaseUrl } } : {}),
     a2a: { allowLoopback: loopback, egress: { allowLoopback: loopback }, ...(deps.a2a?.cleanChars ? { cleanChars: deps.a2a.cleanChars } : {}),
       origin: () => deps.publicOrigin() ?? (loopback && testPort ? `http://127.0.0.1:${testPort}` : null) },
   });
