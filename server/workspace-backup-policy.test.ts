@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, liveDataEnginePath, omittedFromWorkspaceBackup, passkeysPath, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
+import { ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, liveDataEnginePath, omittedFromWorkspaceBackup, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, signInPeoplePath } from "./workspace-backup-policy.ts";
 
 describe("workspace backup data boundary", () => {
   it("exports ordinary settings only and retains destination connection sections unchanged", () => {
@@ -104,13 +104,13 @@ describe("workspace backup data boundary", () => {
     for (const path of ["owner-handoff.md", "workspaces/bot/owner-handoff-key.json"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
   });
 
-  it("never exports or restores passkeys, and does not refuse an older backup that has them", () => {
-    for (const path of ["passkeys.json", "Passkeys.json", "passkeys.json.damaged-1766500000000", "passkeys.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) {
-      expect(passkeysPath(path), path).toBe(true);
+  it("never exports or restores passkeys and who was removed, and does not refuse an older backup that has them", () => {
+    for (const path of ["passkeys.json", "Passkeys.json", "passkeys.json.damaged-1766500000000", "sign-in-people.json", "sign-in-removed.json", "sign-in-removed.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "passkeys.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) {
+      expect(signInPeoplePath(path), path).toBe(true);
       expect(omittedFromWorkspaceBackup(path), path).toBe(true);
       expect(excludedWorkspaceAuthPath(path), path).toBe(false);
     }
-    for (const path of ["passkeys.json.md", "workspaces/bot/passkeys.json"]) expect(omittedFromWorkspaceBackup(path), path).toBe(false);
+    for (const path of ["passkeys.json.md", "sign-in-people.md", "workspaces/bot/passkeys.json"]) expect(omittedFromWorkspaceBackup(path), path).toBe(false);
   });
 
   it("never exports or restores the record of a clone to another server", () => {

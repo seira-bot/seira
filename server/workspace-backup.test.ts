@@ -560,33 +560,48 @@ describe("encrypted full workspace backups", () => {
     expect(existsSync(join(target, "hook-tokens"))).toBe(false);
   });
 
-  it("leaves passkeys out, and a restore of an older backup that has them keeps the ones on this server", async () => {
+  it("leaves out who signs in, and a restore of an older backup that has it keeps the record on this server", async () => {
+    const names = ["passkeys.json", "sign-in-people.json", "sign-in-removed.json"];
     const source = directory();
-    writeFileSync(join(source, "passkeys.json"), "REMOVED_PASSKEY");
+    for (const name of names) writeFileSync(join(source, name), "OLD");
     const exported = await createWorkspaceBackup(source, { password: PASSWORD });
     const probe = await stageWorkspaceBackup(source, exported.path, { password: PASSWORD });
     const base = readJson(join(source, ".backups", probe.id, "staged", "manifest.json"));
-    expect(base.entries.map((entry: { path: string }) => entry.path)).not.toContain("passkeys.json");
+    expect(base.entries).toEqual([]);
 
-    const old = { "passkeys.json": "REMOVED_PASSKEY", "Passkeys.json": "REMOVED_PASSKEY", "passkeys.json.damaged-1": "REMOVED_PASSKEY", "note.txt": "kept" };
-    const files = Object.entries(old).map(([path, content]) => ({ path, type: "file", size: content.length, mode: 0o600, sha256: createHash("sha256").update(content).digest("hex") }));
-    for (const entries of [files.filter((file) => file.path !== "Passkeys.json"), files.filter((file) => file.path !== "passkeys.json")]) {
-      const manifest = { ...base, entries, summary: { ...base.summary, directories: 0, files: entries.length, bytes: entries.reduce((sum, file) => sum + file.size, 0) } };
+    for (const old of [[...names, "passkeys.json.damaged-1", "note.txt"], ["Passkeys.json", "Sign-In-Removed.json", "note.txt"]]) {
+      const entries = old.map((path) => ({ path, type: "file", size: 3, mode: 0o600, sha256: createHash("sha256").update("OLD").digest("hex") }));
+      const manifest = { ...base, entries, summary: { ...base.summary, files: entries.length, bytes: entries.length * 3 } };
       const archive = encryptedPayload(source, Buffer.concat([
         tarEntry("manifest.json", "File", JSON.stringify(manifest)), tarEntry("data", "Directory"),
-        ...entries.map((file) => tarEntry(`data/${file.path}`, "File", old[file.path as keyof typeof old])), Buffer.alloc(1024),
+        ...old.map((path) => tarEntry(`data/${path}`, "File", "OLD")), Buffer.alloc(1024),
       ]));
-      for (const own of ["PASSKEYS_OF_THIS_SERVER", null]) {
+      for (const own of [names, []]) {
         const target = directory();
-        if (own) writeFileSync(join(target, "passkeys.json"), own);
+        for (const name of own) writeFileSync(join(target, name), "NEW");
         const staged = await stageWorkspaceBackup(target, archive, { password: PASSWORD });
         commitPendingWorkspaceRestore(target, staged.id);
         expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
-        expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("kept");
-        expect(readdirSync(target).filter((name) => /^passkeys/i.test(name))).toEqual(own ? ["passkeys.json"] : []);
-        if (own) expect(readFileSync(join(target, "passkeys.json"), "utf8")).toBe(own);
+        expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("OLD");
+        expect(readdirSync(target).filter((name) => /^(?:passkeys|sign-in)/i.test(name)).sort()).toEqual(own);
+        for (const name of own) expect(readFileSync(join(target, name), "utf8")).toBe("NEW");
       }
     }
+  });
+
+  it("goes back from a restore that an earlier release left half done, with who signs in as it was", async () => {
+    const target = directory(), id = "05a7b3e0-1234-4abc-8def-0123456789ab";
+    const staged = join(target, ".backups", id, "apply", "data"), saved = join(target, ".backups", `safety-${id}`, "data");
+    mkdirSync(staged, { recursive: true });
+    mkdirSync(saved, { recursive: true });
+    writeFileSync(join(saved, "passkeys.json"), "NEW");
+    writeFileSync(join(target, "passkeys.json"), "OLD");
+    writeFileSync(join(target, "sign-in-removed.json"), "NEW");
+    writeFileSync(join(staged, "sign-in-removed.json"), "OLD");
+    const moved = ["passkeys.json", "sign-in-removed.json"];
+    json(join(target, ".backups", "restore-journal.json"), { id, phase: "applying", existing: moved, incoming: moved });
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ rolledBack: true });
+    for (const name of moved) expect(readFileSync(join(target, name), "utf8")).toBe("NEW");
   });
 
   it("rejects authenticated credential metadata, saved auth paths, and connection-bearing config", async () => {
