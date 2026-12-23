@@ -8,6 +8,9 @@ const read = (fresh = false) => {
   return session;
 };
 
+/** Who is looking at this page, as the server answered; null when it could not be read. */
+export const readViewer = (): Promise<SessionState | null> => read();
+
 export function canWriteIn(state: SessionState | null, threadId: string): boolean {
   if (state?.kind !== "session" || !state.cloudGuest) return true;
   return state.openedThreads?.includes(threadId) === true;

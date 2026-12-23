@@ -316,7 +316,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "rooms",
     name: "Group chats",
     place: "Group chats in the sidebar",
-    does: "A shared chat where several bots and people talk together. A bot can post to a group chat it belongs to. In a bot message's menu, Continue in direct chat opens that bot's own chat with your request.",
+    does: "A shared chat where several bots and people talk together. A bot can post to a group chat it belongs to. In a bot message's menu, Continue in direct chat opens a new chat with that bot, with your request in the message box.",
     tools: ["list_rooms", "post_to_room", "manage_room"],
     releaseNotes: ["pictures", "roomThreadRead", "roomThreadPill"],
   },

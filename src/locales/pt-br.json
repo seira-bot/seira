@@ -5907,7 +5907,7 @@
   "room.threadSummary.more.one": "mais {count} conversa",
   "room.threadSummary.more.many": "mais {count} conversas",
   "room.continueDirect": "Continuar no chat direto",
-  "room.continueDirectHint": "Abre o chat direto deste bot com o seu pedido na caixa de mensagem. Nada é enviado até você enviar.",
+  "room.continueDirectHint": "Abre um novo chat com este bot. Um pedido que você digitou vai para a caixa de mensagem, e você o envia.",
   "room.thread.replyInThread": "Responder na conversa",
   "room.thread.alsoSendToRoom": "Também enviar para o grupo",
   "room.thread.sentFromThread": "Respondeu em uma conversa",

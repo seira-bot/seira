@@ -424,7 +424,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (body.action === "theme") return themes.overview(person, body.id);
     if (body.action === "theme_history") return themes.history(person);
     if (body.action === "show_theme") {
-      if (deps.connectorThread(bot.id, turn.threadId)?.group) return refuse(403, "No theme card shown: a theme card is not drawn in a room. Tell the user in one line, or ask them to ask you in your own chat, where you can show it: Continue in direct chat, in the menu of your message, opens it with their request.");
+      if (deps.connectorThread(bot.id, turn.threadId)?.group) return refuse(403, "No theme card shown: a theme card is not drawn in a room. Tell the user in one line, or ask them to ask you in your own chat, where you can show it. In a group chat in the app, Continue in direct chat in the menu of your message opens one.");
       const offered = themes.offered(person, body);
       if ("error" in offered) return refuse(400, offered.error);
       const shownBudget = spendWrite(turn);
@@ -464,7 +464,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (!bot) return refuse(404, "This bot no longer exists.");
     const placeRefused = notOwnersAsk(turn);
     if (placeRefused) return refuse(403, NOT_SHOWN[placeRefused]("A place card"));
-    if (deps.connectorThread(bot.id, turn.threadId)?.group) return refuse(403, "No place card shown: a place card is not drawn in a room. Tell the user in one line where it is, from action places, or ask them to ask you in your own chat, where you can show it: Continue in direct chat, in the menu of your message, opens it with their request.");
+    if (deps.connectorThread(bot.id, turn.threadId)?.group) return refuse(403, "No place card shown: a place card is not drawn in a room. Tell the user in one line where it is, from action places, or ask them to ask you in your own chat, where you can show it. In a group chat in the app, Continue in direct chat in the menu of your message opens one.");
     const place = uiPlaceById(body.place);
     const settingsPlace = place ? undefined : settingsPlaceById(body.place);
     if (!place && !settingsPlace) {

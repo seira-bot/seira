@@ -2,7 +2,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { formattedReplyWidth, isFormattedReply, splitReplyBlocks } from "@/lib/formatted-reply";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { useReactor } from "@/lib/cloud-guest";
+import { readViewer, useReactor } from "@/lib/cloud-guest";
+import { threadBots } from "./SidebarNewThreadWith";
 import { otherSpeaker } from "@/lib/own-profile";
 import { Square } from "lucide-react";
 import {
@@ -159,10 +160,11 @@ function RoomTextMessage({
   const replyAction = group.dm ? <ReplyAction onReply={() => onReply(m)} /> : threadable && <ReplyInThreadAction onReply={openThread} />;
   const forkAction = !phone && !group.dm && m.kind === "text" && !m.id.startsWith("optimistic-")
     ? [forkMessageItem({ kind: "group", ownerId: group.id, threadId: group.threadId, messageId: m.id }, dispatch, roomThreadWorking(group, group.threadId))] : [];
-  const directAction = !group.dm && !user && speakerBot && !isLiveReply(m) ? [directChatItem(() => {
-    const request = ownRequestBefore(transcript, m, reactor, speakerBot.name);
-    if (request) appendComposerDraft(`bot:${speakerBot.id}:${speakerBot.threadId}`, request);
-    dispatch({ type: "select", id: speakerBot.id });
+  const directAction = !group.dm && !user && speakerBot && threadBots([speakerBot]).length && !isLiveReply(m) ? [directChatItem(() => {
+    void readViewer().then((viewer) => {
+      const request = ownRequestBefore(transcript, m, viewer, speakerBot.name);
+      dispatch({ type: "newTask", botId: speakerBot.id, onCreated: (threadId) => { if (threadId && request) appendComposerDraft(`bot:${speakerBot.id}:${threadId}`, request); } });
+    });
   })] : [];
   const botMenu = useBotMessageMenu({
     text: botText,

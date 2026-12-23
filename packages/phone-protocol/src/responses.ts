@@ -204,6 +204,8 @@ export interface SignedInSessionResponse {
   reactor?: string;
   /** A person without the admin scope on a desktop app its owner shares: no Board, no todos. */
   sharedDesktopMember?: true;
+  /** The id on `sender` of the lines this session writes. */
+  speaker?: string;
 }
 
 /** GET /api/auth/session. */

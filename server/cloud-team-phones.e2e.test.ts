@@ -56,6 +56,7 @@ it("returns the signed-in reader's own reaction key on each config read", async 
   const session = await team.as(ada, "GET", "/api/auth/session");
   const other = await team.as(cleo, "GET", "/api/auth/session");
   expect(session.body.reactor).toMatch(/^p_/);
+  expect(session.body.speaker).toBe(session.body.reactor);
   expect(other.body.reactor).toMatch(/^p_/);
   expect(session.body.reactor).not.toBe(other.body.reactor);
   for (const [token, reader] of [[ada, session.body.reactor], [phones.ada.token, session.body.reactor], [cleo, other.body.reactor]]) {

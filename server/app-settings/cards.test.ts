@@ -94,7 +94,7 @@ describe("app_settings show_card", () => {
   it("in a room, where no control is drawn, posts nothing and tells the bot where the person finds it", async () => {
     const { show, messages } = fixture({ group: true, on: true });
     const answer = await show("other-computers");
-    expect(answer).toEqual({ status: 200, body: { text: "No card shown: a settings control is not drawn in a room. Tell the user in one line to open Settings → Phone & devices → Your other computers in Seira on the computer itself, or to ask you in your own chat, where you can show it: Continue in direct chat, in the menu of your message, opens it with their request." } });
+    expect(answer).toEqual({ status: 200, body: { text: "No card shown: a settings control is not drawn in a room. Tell the user in one line to open Settings → Phone & devices → Your other computers in Seira on the computer itself, or to ask you in your own chat, where you can show it. In a group chat in the app, Continue in direct chat in the menu of your message opens one." } });
     expect(messages).toEqual([]);
   });
 
