@@ -178,6 +178,18 @@ describe("the frozen copy", () => {
     } finally { saving.kill("SIGKILL"); }
   }, 60_000);
 
+  it.skipIf(process.platform === "win32")("refuses a name with a backslash on Windows only, where it would be a path", async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    put(folder, "..\\outside.txt", "x");
+    const listed = await workspaces.freeze("posix", folder);
+    expect(listed.leftOut).toEqual((await workspaces.freeze("posix", folder)).leftOut);
+    expect(files((await workspaces.openReader("posix", "r", [])).cwd)).toContain("..\\outside.txt");
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      await expect(workspaces.freeze("g", folder)).rejects.toMatchObject({ code: "cannot_keep", paths: ["..\\outside.txt"] });
+    } finally { Object.defineProperty(process, "platform", platform); }
+  });
+
   it.each(["../outside.txt", "/etc/hostname", "api/../../x", ".git/config", "api/.GIT/x", "api//a.txt"])("refuses the name %s in a repository's index", async (name) => {
     const made = join(root, "index");
     writeFileSync(made, hostileIndex(name));
@@ -363,6 +375,21 @@ describe("a writer", () => {
     mkdirSync(join(root, "elsewhere"));
     symlinkSync(join(root, "elsewhere"), join(open.cwd, "form"));
     expect(workspaces.holds("g", open, plan)).toBe(false);
+  });
+
+  it("is kept apart from a writer of another group on the same folder and paths", async () => {
+    await workspaces.freeze("other", folder);
+    const one = await workspaces.openWriter("g", writer("w", "api")), two = await workspaces.openWriter("other", writer("w", "api"));
+    const box = (open: typeof one, rw: string[] = []) => boxView({ command: "", args: [], env: {}, cwd: open.cwd, folders: open.folders, rw }).plan;
+    expect([workspaces.holds("g", one, box(one)), workspaces.holds("other", two, box(two))]).toEqual([true, true]);
+    expect(workspaces.holds("g", one, box(one, [join(two.cwd, "api")]))).toBe(false);
+    expect(workspaces.holds("g", one, box(two))).toBe(false);
+    put(one.cwd, "api/a.txt", "one");
+    put(two.cwd, "api/a.txt", "two");
+    await workspaces.collect("g", writer("w", "api"));
+    await workspaces.collect("other", writer("w", "api"));
+    const kept = async (group: string) => read((await workspaces.openReader(group, "r", ["w"])).cwd, "api/a.txt");
+    expect([await kept("g"), await kept("other")]).toEqual(["one", "two"]);
   });
 
   it("is refused by a box that could write the workspaces", async () => {

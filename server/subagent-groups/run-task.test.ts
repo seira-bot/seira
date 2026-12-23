@@ -158,6 +158,56 @@ describe("running a task that changes no files", () => {
   });
 });
 
+describe("running a task that changes files", () => {
+  const plan = task({ id: "write", job: "write", access: "write", writes: ["api"], approvalMode: "full" });
+  const writer = engine({ driverKind: "customAcp", guestTurns: undefined, endsSession: true });
+  const opened = { cwd: "/copy", folders: { limited: true, grants: [{ path: "/copy/api", write: true }] } };
+  const kept = (more: Partial<GroupWorkspaces> = {}) => {
+    const order: string[] = [];
+    const note = <T,>(name: string, value: T) => vi.fn(async () => { order.push(name); return value; });
+    return { order, workspaces: { ...workspaces, freeze: note("freeze", { revision: "", leftOut: [] }), openWriter: note("open", opened), holds: vi.fn(() => true), collect: note("collect", { revision: "", changed: [] }), discard: note("discard", undefined), ...more } };
+  };
+  const inBox = (play: typeof answers extends (text: string) => infer Play ? Play : never) => (turn: SendTurnInput, say: (event: Said) => void) => { turn.heldBox!.holds({} as never); play(turn, say); };
+
+  it("runs at the approved level in a box that is asked about, and collects once its processes have stopped", async () => {
+    const { order, workspaces: spaces } = kept();
+    const stops = [false, true];
+    const one = played(inBox(answers("Written.")), { capabilities: { sessionModelSwitch: "unsupported" }, endSession: async () => { order.push("end"); return stops.shift()!; } });
+    expect(await runnerFor(one.adapter, { workspaces: spaces }, [writer]).run(taskRun(plan))).toEqual({ ok: true, text: "Written." });
+    expect(order).toEqual(["freeze", "open", "end", "end", "collect", "discard"]);
+    expect(spaces.holds).toHaveBeenCalledWith("group", opened, {});
+    expect(one.turns).toHaveLength(1);
+    expect(one.turns[0]).toMatchObject({ ...opened, approvalMode: "full", sessionReset: true, system: expect.stringContaining('["api"]') });
+    expect(one.turns[0]).not.toHaveProperty("guestConfined");
+  });
+
+  it.each<[string, (turn: SendTurnInput, say: (event: Said) => void) => void, string]>([
+    ["failed", inBox((_turn, say) => say({ type: "turn.completed", ok: false, stopReason: "max_tokens" })), "It stopped early (max_tokens)."],
+    ["never had its box checked", answers("Written."), "It did not run in the protected box, so its changes were not kept."],
+  ])("collects nothing of a run that %s", async (_name, play, text) => {
+    const { order, workspaces: spaces } = kept();
+    const one = played(play, { endSession: async () => true });
+    expect(await runnerFor(one.adapter, { workspaces: spaces }, [writer]).run(taskRun(plan))).toEqual({ ok: false, outcome: "provider_error", text });
+    expect(order).toEqual(["freeze", "open", "discard"]);
+  });
+
+  it.each(["while its processes stop", "while it is collected"])("does not succeed when it is cancelled %s", async (when) => {
+    const abort = new AbortController();
+    const collect = vi.fn(async () => { abort.abort(); return { revision: "", changed: [] }; });
+    const one = played(inBox(answers("Written.")), { endSession: async () => { if (when === "while its processes stop") abort.abort(); return true; } });
+    expect(await runnerFor(one.adapter, { workspaces: kept({ collect }).workspaces }, [writer]).run(taskRun(plan, { signal: abort.signal }))).toMatchObject({ ok: false, text: "Stopped." });
+    expect(collect).toHaveBeenCalledTimes(when === "while it is collected" ? 1 : 0);
+  });
+
+  it("refuses a level that the chat no longer has, and a driver that cannot end its processes", async () => {
+    const one = played(answers("No."), { endSession: async () => true });
+    const run = (adapter: ProviderAdapter, authority = allowed) => runnerFor(adapter, { workspaces: kept().workspaces }, [writer], authority).run(taskRun(plan));
+    expect(await run(one.adapter, { ...allowed, approvalMode: "ask" })).toMatchObject({ outcome: "refused", text: expect.stringContaining("approval level is no longer allowed") });
+    expect(await run({ ...one.adapter, endSession: undefined })).toMatchObject({ outcome: "refused", text: expect.stringContaining("cannot be kept to the files") });
+    expect(one.turns).toEqual([]);
+  });
+});
+
 describe("a run that does not work out", () => {
   it.each<[string, Said[], unknown]>([
     ["an engine error", [{ type: "runtime.error", message: "Overloaded" }, { type: "turn.completed", ok: false }], { ok: false, outcome: "provider_error", text: "Overloaded" }],
@@ -244,9 +294,9 @@ describe("a run that does not work out", () => {
     expect(interrupts).toBe(3);
   });
 
-  it.each([["nobody took the answer", async () => "unavailable" as const], ["the answer failed", async () => { throw new Error("gone"); }]])("ends the run when a request could not be refused: %s", async (_name, respondToRequest) => {
+  it.each([["nobody took the answer", async () => "unavailable" as const], ["the answer failed", async () => { throw new Error("gone"); }]])("ends the run when a request could not be answered: %s", async (_name, respondToRequest) => {
     const one = played((_turn, say) => say({ type: "request.opened", requestId: "r1", requestType: "question", tool: "ask_user", summary: "Which one?" }), { respondToRequest });
-    expect(await runnerFor(one.adapter).run(taskRun(task()))).toEqual({ ok: false, outcome: "denied", text: "It asked for something that could not be refused (ask_user)." });
+    expect(await runnerFor(one.adapter).run(taskRun(task()))).toEqual({ ok: false, outcome: "denied", text: "It asked for something that could not be answered (ask_user)." });
     expect(one.calls).toEqual(["interrupt"]);
   });
 
@@ -260,7 +310,6 @@ describe("a run that does not work out", () => {
 describe("what is checked at every start", () => {
   const signedOut = engine({ snapshot: { state: "available", authenticated: false } });
   it.each<[string, Partial<PlannedTask>, SubagentEngine[], Partial<GroupAuthority>, string]>([
-    ["a task that writes", { job: "write", access: "write", writes: ["a"] }, [engine()], {}, "tasks that change files cannot run yet"],
     ["a provider that is gone", {}, [], {}, "no longer set up"],
     ["a sign-in that ended", {}, [signedOut], {}, "signed out"],
     ["a model that is gone", {}, [engine({ models: { default: "n", options: [{ id: "n", label: "N" }] } })], {}, "no longer offers the model"],

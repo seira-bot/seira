@@ -9,6 +9,7 @@ import type {
 import type { LocalModelFacts, OllamaProblem } from "../shared/local-model.ts";
 import type { ProviderIcon } from "../shared/provider-icon.ts";
 import type { ContextBreakdown } from "../shared/context-breakdown.ts";
+import type { BoxPlan } from "./bot-box/plan.ts";
 import type { TurnFolders } from "./folder-access.ts";
 
 export type { CloudBackend, EffortLevel, ModelSelection } from "../shared/wire.ts";
@@ -239,6 +240,9 @@ export interface SendTurnInput {
   cwd?: string;
   /** Folders this bot may use beyond its working folder; `limited` means the bot may use nothing else. Absent means no folder setting. */
   folders?: TurnFolders;
+  /** Security invariant: every engine process of this turn runs in a bot box that has `folders` and nothing else of the bot,
+   * its conversation or its team, and it starts only when `holds` accepts that box. Where no box runs, it does not start. */
+  heldBox?: { holds(plan: BoxPlan): boolean };
   /** Engines with no working folder (the chat drivers): where an MCP result too big for the model is saved whole; a folder attach_file can deliver from. */
   toolResultFolder?: string;
   /** Also load the person's own CLI MCP setup (Claude Code user scope, claude.ai connectors). */
@@ -354,7 +358,8 @@ export interface ProviderAdapter {
   steer?(threadId: ThreadId, text: string, images?: readonly TurnImageInput[]): Promise<SteerOutcome>;
   hasSession(threadId: ThreadId): boolean;
   /** Stops the thread's turn, if one runs, and ends the engine process kept for its next one. False when a process of it may
-   * still run: call it again. A driver whose guestTurns is "confined" has it, unless no process outlives a turn there. */
+   * still run: call it again. A process that other threads share goes on for them. A driver whose guestTurns is "confined"
+   * has it, unless no process outlives a turn there. A driver without it runs no task that changes files. */
   endSession?(threadId: ThreadId): Promise<boolean>;
   /** The local process running this thread's engine, while there is one: a long tool call's own processes are under it. */
   enginePid?(threadId: ThreadId): number | undefined;

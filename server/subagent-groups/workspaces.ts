@@ -316,6 +316,7 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
     async function copy(path: string): Promise<void> {
       // Security: the names come from an index that anyone who can write in the repository may have made.
       if (path.includes("\ufffd") || path.split("/").some((name) => ["", ".", "..", ".git"].includes(name.toLowerCase()))) throw new WorkspaceRefusal("cannot_keep", "A file name cannot be copied", [path]);
+      if (process.platform === "win32" && path.includes("\\")) throw new WorkspaceRefusal("cannot_keep", "A file name with a backslash cannot be copied on Windows", [path]);
       if (inSecretFolder(path)) { leftOut.push({ path, reason: "secret" }); return; }
       if (behindLink(path)) return;
       const full = join(folder, path), copied = join(staging, path);

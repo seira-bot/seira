@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ProviderRegistry } from "../harness/registry.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
@@ -6,7 +6,7 @@ import { planGroup, startProblem, subagentEngines, type GroupAuthority, type Sub
 
 const engine = (instanceId: string, driverKind: string, models: string[], more: Partial<SubagentEngine> = {}): SubagentEngine => ({
   instanceId, driverKind, displayName: instanceId, enabled: true, snapshot: { state: "available", authenticated: true },
-  models: { default: models[0]!, options: models.map((id) => ({ id, label: id.toUpperCase() })) }, ...more,
+  models: { default: models[0]!, options: models.map((id) => ({ id, label: id.toUpperCase() })) }, endsSession: true, ...more,
 });
 const claude = engine("claude", "claudeAgent", ["opus", "sonnet"], { guestTurns: "confined", capabilities: { effortLevels: ["low", "high"] } });
 const codex = engine("codex", "codex", ["gpt"], { guestTurns: "confined" });
@@ -125,6 +125,19 @@ describe("what a provider can hold a task to", () => {
     expect(plan([writer("a", [{ provider: "codex", model: "gpt" }])], { ...authority, approvalMode: "ask" }, list).ok).toBe(true);
   });
 
+  it("gives a task that writes only to an engine whose processes it can end", () => {
+    const asked = [writer("a", [{ provider: "codex", model: "gpt" }])];
+    for (const endsSession of [false, undefined]) expect(reasons(plan(asked, {}, [{ ...codex, endsSession }]))).toEqual(["access_unsupported"]);
+  });
+
+  it("plans no writer on OpenCode in the Mac App Store app, where it is a chat without tools", () => {
+    const authority = { models: [{ instanceId: "opencode" }] };
+    const planned = () => plan([writer("a", [{ provider: "opencode", model: "m" }], { approvalMode: "full" })], authority, [engine("opencode", "opencodeGo", ["m"])]);
+    expect(planned().ok).toBe(true);
+    vi.stubEnv("SEIRA_MAC_APP_STORE", "1");
+    try { expect(reasons(planned())).toEqual(["access_unsupported"]); } finally { vi.unstubAllEnvs(); }
+  });
+
   it("gives a task that must not write only to an engine that runs without a shell", () => {
     expect(reasons(plan([
       task("a", [{ provider: "deepseek", model: "ds-chat" }]), task("b", [{ provider: "codex", model: "gpt" }], { access: "read" }),
@@ -142,6 +155,10 @@ describe("what a provider can hold a task to", () => {
     expect(reasons(plan(asked, authority, subagentEngines(await registry.describe(), registry)))).toEqual(["access_unsupported", "unavailable"]);
     Object.assign(capabilities, { guestTurns: "confined" });
     expect(plan(asked.slice(0, 1), authority, subagentEngines(await registry.describe(), registry)).ok).toBe(true);
+    const ends = async () => subagentEngines(await registry.describe(), registry).map(({ endsSession }) => endsSession);
+    expect(await ends()).toEqual([false, false]);
+    Object.assign(registry.get("main")!.adapter, { endSession: async () => true });
+    expect(await ends()).toEqual([true, false]);
   });
 });
 

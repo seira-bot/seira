@@ -17,11 +17,17 @@
 //   server up and broken.
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import type { ProviderInstance } from "./contracts.ts";
+import type { ProviderInstance, SendTurnInput } from "./contracts.ts";
 import { CRASH_EXIT_CODE } from "./restart.ts";
 
 /** `engine` is the driver kind of the turn's engine; only a crash report reads it. */
-export interface TurnScope { botId: string; threadId: string; engine?: string }
+export interface TurnScope {
+  botId: string;
+  threadId: string;
+  engine?: string;
+  /** What the engine processes of a turn with a `heldBox` are kept to. */
+  held?: Pick<SendTurnInput, "cwd" | "folders"> & NonNullable<SendTurnInput["heldBox"]>;
+}
 
 const scope = new AsyncLocalStorage<TurnScope>();
 
@@ -36,7 +42,8 @@ export function withTurnScope<I extends Pick<ProviderInstance, "adapter">>(insta
   const adapter = instance.adapter;
   (instance as { adapter: ProviderInstance["adapter"] }).adapter = {
     ...adapter,
-    sendTurn: (input) => runInTurn({ botId: input.botId ?? "", threadId: input.threadId, engine: (instance as { driverKind?: string }).driverKind }, () => adapter.sendTurn(input)),
+    sendTurn: (input) => runInTurn({ botId: input.botId ?? "", threadId: input.threadId, engine: (instance as { driverKind?: string }).driverKind,
+      ...(input.heldBox ? { held: { cwd: input.cwd, folders: input.folders, holds: input.heldBox.holds } } : {}) }, () => adapter.sendTurn(input)),
     onEvent: (listener) => adapter.onEvent((event) => outsideTurn(() => listener(event))),
   };
   return instance;

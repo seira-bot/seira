@@ -379,7 +379,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       const retiring = new Map<string, Set<ReturnType<typeof spawnCli>>>();
       // Other agents get 5 s to leave on their own after EOF, as before, then their tree is stopped; no turn waits for them,
       // dispose does.
-      const leaving = new Set<ReturnType<typeof spawnCli>>();
+      const leaving = new Map<ReturnType<typeof spawnCli>, string>();
       const retireChild = async (threadId: string, child: ReturnType<typeof spawnCli>): Promise<boolean> => {
         let children = retiring.get(threadId);
         if (!children) retiring.set(threadId, children = new Set());
@@ -415,7 +415,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         host.draining = true;
         // EOF is no guaranteed exit: Qwen is tracked before another turn can resume its history.
         if (support.restartOnMcpChange) void retireChild(threadId, session.child);
-        else void (leaving.add(session.child), stopEngineTree(session.child, 5_000, 5_000).then((stopped) => stopped && leaving.delete(session.child)));
+        else void (leaving.set(session.child, threadId), stopEngineTree(session.child, 5_000, 5_000).then((stopped) => stopped && leaving.delete(session.child)));
       };
       // A session that ignores session/cancel goes on working, and EOF on stdin does not stop it either. Only a confirmed
       // session/close or the end of its process stops it, and ending a shared process ends the other sessions' turns too.
@@ -623,7 +623,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             error: { code: -32602, message: error instanceof Error ? error.message : String(error) },
           });
           try {
-            if (!support.clientFileSystem) throw new Error("Client file access is disabled.");
+            if (!support.clientFileSystem || current.turn.heldBox) throw new Error("Client file access is disabled.");
             const params = msg.params ?? {};
             const path = await resolveAcpClientPath(params.path, cwd, (msg.method === "fs/read_text_file" ? support.clientReadRoots : support.clientWriteRoots)?.(current.turn));
             if (msg.method === "fs/read_text_file") {
@@ -1024,7 +1024,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           : spawnEnv;
         let launchedThisTurn = false;
         // The folder and the tool selection ride session/new, so threads differing only there can share a process (in the bot box, only one bot's); never two audiences of a Team Cloud, whose engine homes differ.
-        const hostKey = support.shareProcess && inheritedScopeFingerprint === null ? JSON.stringify([...processContract, launchModel ?? null, engineHomes.scope(), sharedBoxScope(cwd)]) : null;
+        const hostKey = support.shareProcess && !turn.heldBox && inheritedScopeFingerprint === null ? JSON.stringify([...processContract, launchModel ?? null, engineHomes.scope(), sharedBoxScope(cwd)]) : null;
         const launchSession = () => {
           launch.confirm?.();
           const opened = openSession(threadId, launch, [...(launch.args ?? []), ...spawnArgs], launchEnv, cwd, contractKey, hostKey);
@@ -1156,8 +1156,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                     clientInfo: support.clientInfo?.(instanceId) ?? { name: "seira", version: "0.0.0" },
                     clientCapabilities: {
                       fs: {
-                        readTextFile: support.clientFileSystem === true,
-                        writeTextFile: support.clientFileSystem === true,
+                        readTextFile: support.clientFileSystem === true && !turn.heldBox,
+                        writeTextFile: support.clientFileSystem === true && !turn.heldBox, // this server writes those files, outside the box
                       },
                       terminal: false,
                       ...(support.clientCapabilitiesMeta ? { _meta: support.clientCapabilitiesMeta } : {}),
@@ -1615,6 +1615,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           capabilities: acpCapabilities(support),
           sendTurn,
           interruptTurn: async (threadId) => active.get(threadId)?.interrupt(),
+          endSession: async (threadId) => { active.get(threadId)?.stop(); closeSession(threadId, "stop");
+            return await stopEngineTrees([...retiring.get(threadId) ?? [], ...[...leaving].flatMap(([child, owner]) => owner === threadId ? [child] : [])]) && !active.has(threadId); },
           ...(support.steer ? { steer: async (threadId: string, text: string, images?: readonly TurnImageInput[]) =>
             images?.length ? "refused" as const : await sessions.get(threadId)?.current?.steering?.steer(text) ?? "refused" } : {}),
           respondToRequest: async (threadId, requestId, decision) => {
@@ -1648,7 +1650,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           }
           listeners.clear();
           // Engines lead sessions of their own, so nothing stops them once this server exits.
-          await stopEngineTrees([...disposingSessions.map(([, session]) => session.child), ...[...retiring.values()].flatMap((children) => [...children]), ...leaving]);
+          await stopEngineTrees([...disposingSessions.map(([, session]) => session.child), ...[...retiring.values()].flatMap((children) => [...children]), ...leaving.keys()]);
         },
       };
     },

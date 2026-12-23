@@ -1,9 +1,10 @@
 // The real box, where it can run (Linux with an unprivileged bubblewrap): what a writer of a group can change.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { closeSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { BotBox } from "../bot-box/box.ts";
 import { detectBox } from "../bot-box/detect.ts";
@@ -59,6 +60,27 @@ for (const [name, env] of ENVS) {
       expect((await workspaces.collect("g", task)).changed).toEqual(["api/b.txt", "api/l", "new.txt"]);
       expect(readFileSync(join(folder, "api/a.txt"), "utf8")).toBe("a");
       expect(readFileSync(join(other.cwd, "form/f.txt"), "utf8")).toBe("f");
+    }, 60_000);
+
+    it("leaves no writer behind when the server is killed", async () => {
+      const open = await workspaces.openWriter("g", { id: "crash", access: "write", writes: ["api"] });
+      const wrapped = box.wrap({ command: "/bin/sh", args: ["-c", "while :; do echo x >> api/beat; sleep 0.05; done"], cwd: open.cwd, env: { ...env, HOME: home }, folders: open.folders })!;
+      // Stands in for the server: it starts the engine as a process group of its own, as the server does.
+      const server = spawn(process.execPath, ["-e", `const { command, args, env, fds } = JSON.parse(process.argv[1]);
+        require("node:child_process").spawn(command, args, { env, detached: true, stdio: ["ignore", "ignore", "ignore", ...fds] });
+        setInterval(() => {}, 1000);`, JSON.stringify({ command: wrapped.command, args: wrapped.args, env: wrapped.env, fds: wrapped.extraFds.map((_, at) => at + 3) })],
+      { stdio: ["ignore", "ignore", "ignore", ...wrapped.extraFds] });
+      for (const fd of wrapped.extraFds) try { closeSync(fd); } catch {}
+      const beat = () => { try { return readFileSync(join(open.cwd, "api/beat"), "utf8").length; } catch { return 0; } };
+      try {
+        await vi.waitFor(() => expect(beat()).toBeGreaterThan(4), { timeout: 20_000 });
+        server.kill("SIGKILL");
+        await once(server, "exit");
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const last = beat();
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        expect(beat()).toBe(last);
+      } finally { server.kill("SIGKILL"); wrapped.release(); }
     }, 60_000);
 
     it("lets a reader change nothing", async () => {

@@ -18,6 +18,10 @@ export function claudeRulePath(path: string, platform: NodeJS.Platform = process
   return drive ? `//${drive[1].toLowerCase()}/${drive[2]}` : `/${slashed}`;
 }
 
+/** What Claude Code is told of a turn that its box holds to its folders, all of which are in the working folder. Its deny
+ * rule for a read-only folder would also cover the folders in it that the turn may change. */
+export const FOLDERS_HELD_BY_BOX: TurnFolders = { limited: true, grants: [] };
+
 export function claudeFolderArgs(folders: TurnFolders | undefined): string[] {
   return (folders?.grants ?? []).flatMap((grant) => ["--add-dir", grant.path]);
 }

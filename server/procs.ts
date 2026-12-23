@@ -276,13 +276,24 @@ function spawnConversation(): { threadId?: string; conversationBot?: string } {
   return { ...(threadId ? { threadId } : {}), ...(conversationBot ? { conversationBot } : {}) };
 }
 
+function dropBox(boxed: WrappedSpawn): void {
+  for (const fd of boxed.extraFds) try { closeSync(fd); } catch {}
+  boxed.release();
+}
+
 /** The box for this spawn, or null when it runs as is. A spawn in an engine home has that home in place of HOME. */
 export function boxedSpawn(resolved: ResolvedSpawn, opts: CliSpawnOptions, owner: CliOwner, homed: HomedSpawn | null = null): WrappedSpawn | null {
   if (opts.box === false || (owner !== "bot" && !opts.box)) return null;
   const request = typeof opts.box === "object" ? opts.box : {};
   const home = homed ? { home: homed.home, shared: homed.shared } : {};
-  const boxed = botBox.wrap({ command: resolved.command, args: resolved.args, cwd: typeof opts.cwd === "string" ? opts.cwd : undefined, env: opts.env ?? process.env, ...spawnConversation(), ...request, ...home });
+  const held = currentTurn()?.held;
+  const boxed = botBox.wrap({ command: resolved.command, args: resolved.args, cwd: typeof opts.cwd === "string" ? opts.cwd : undefined, env: opts.env ?? process.env,
+    ...(held ? {} : spawnConversation()), ...request, ...home, ...(held ? { folders: held.folders } : {}) });
   if (!boxed && request.required) throw Object.assign(new Error("This account runs only in the bots' protected box, which is off here."), { code: "EACCES" });
+  if (held && !(boxed && opts.cwd === held.cwd && held.holds(boxed.plan))) {
+    if (boxed) dropBox(boxed);
+    throw Object.assign(new Error("This computer could not keep the task to the files it may change, so its AI provider did not start."), { code: "EACCES" });
+  }
   return boxed;
 }
 
@@ -427,8 +438,7 @@ export function spawnCli(
   const boxed = boxedSpawn(resolved, options, owner, homed);
   // The box's command, broker and bridge are paths of this sandbox, which the host does not have: a boxed spawn cannot run there.
   if (boxed && inFlatpak()) {
-    for (const fd of boxed.extraFds) try { closeSync(fd); } catch {}
-    boxed.release();
+    dropBox(boxed);
     throw Object.assign(new Error("Bots cannot run in a protected box in this version of Seira."), { code: "EACCES" });
   }
   // In a Flatpak a spawn the deb would also run outside the box starts on the host (flatpak-host.ts).

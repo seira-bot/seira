@@ -894,7 +894,8 @@ describe("PiDriver turns (fake CLI)", () => {
     await create("priced-stop");
     await instance.adapter.sendTurn({ threadId: "t-priced-stop", text: "run it", model: "synthetic/hf:moonshotai/Kimi-K3" });
     await recorder.until((e) => e.type === "item.started");
-    await instance.adapter.interruptTurn("t-priced-stop");
+    expect(await instance.adapter.endSession!("t-priced-stop")).toBe(true);
+    expect(instance.adapter.hasSession("t-priced-stop")).toBe(false);
     const done = await recorder.until((e) => e.type === "turn.completed");
 
     expect(done).toMatchObject({ ok: true, stopReason: "cancelled", usage: { input: 125, output: 1, cachedInput: 100 } });

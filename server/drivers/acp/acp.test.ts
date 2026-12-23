@@ -3091,6 +3091,26 @@ describe("ACP turns (fake CLI)", () => {
     const launches = () => Number(readFileSync(countFile, "utf8"));
     const rpc = () => JSON.parse(readFileSync(rpcFile, "utf8")) as string[];
 
+    it("ends the process kept for a thread, also in the middle of a turn", async () => {
+      await create();
+      const adapter = instance.adapter;
+      const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      let idle = 0;
+      adapter.onEvent((event) => { idle = adapter.enginePid!(event.threadId) ?? idle; });
+      const { turnId } = await adapter.sendTurn({ threadId: "t-end", text: "Hello" });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      expect(alive(idle)).toBe(true);
+      expect(await adapter.endSession!("t-end")).toBe(true);
+      expect(alive(idle)).toBe(false);
+      await instance.dispose();
+      await create(GrokAgentDriver, "hang");
+      await instance.adapter.sendTurn({ threadId: "t-end", text: "Hello" });
+      const busy = instance.adapter.enginePid!("t-end")!;
+      expect(alive(busy)).toBe(true);
+      await vi.waitFor(async () => expect(await instance.adapter.endSession!("t-end")).toBe(true), { timeout: 10_000 });
+      expect([alive(busy), instance.adapter.hasSession("t-end")]).toEqual([false, false]);
+    });
+
     it("recovers on the next explicit turn after session establishment fails", async () => {
       countFile = join(scratch, "launches");
       const appendFile = join(scratch, "rpc-all.jsonl");

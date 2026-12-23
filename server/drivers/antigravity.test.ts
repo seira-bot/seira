@@ -1040,7 +1040,7 @@ describe("Antigravity driver over shared ACP", () => {
     expect([dumpState.env.TEMP, dumpState.env.TMP]).toEqual([expectedTemp, expectedTemp]);
   });
 
-  it.each([true, false])("lets file requests reach a turn's folders only as granted (folders set: %s)", async (withFolders) => {
+  it.each([[true, false], [false, false], [true, true]])("lets file requests reach a turn's folders only as granted, and never past its box (folders set: %s, held to a box: %s)", async (withFolders, inBox) => {
     ensureDirs();
     const fake = fakeRuntime();
     const instanceId = "antigravity-folders";
@@ -1067,6 +1067,7 @@ describe("Antigravity driver over shared ACP", () => {
       const write = child.stdin.write.bind(child.stdin);
       vi.spyOn(child.stdin, "write").mockImplementation((...writeArgs) => {
         const message = JSON.parse(String(writeArgs[0]));
+        if (message.method === "initialize") expect(message.params.clientCapabilities.fs).toEqual({ readTextFile: !inBox, writeTextFile: !inBox });
         if (message.method === "session/prompt") {
           for (const call of calls) child.stdout.emit("data", Buffer.from(JSON.stringify({
             jsonrpc: "2.0", id: call.id, method: call.method, params: { sessionId: message.params.sessionId, path: call.path, content: (call as any).content },
@@ -1089,9 +1090,15 @@ describe("Antigravity driver over shared ACP", () => {
       const { turnId } = await instance.adapter.sendTurn({
         threadId: "thread-folders", text: "go", approvalMode: "full", resumeCursor: "fake-acp-session", model: "gemini-3.8-flash", cwd: fake.directory,
         ...(withFolders ? { folders: { limited: true, grants: [{ path: readOnly, write: false }, { path: canChange, write: true }] } } : {}),
+        ...(inBox ? { heldBox: { holds: () => true } } : {}),
       });
       await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
       await finished;
+      if (inBox) {
+        for (const { id } of calls) expect(replies.get(id).error.message).toContain("disabled");
+        expect(existsSync(join(canChange, "new.txt"))).toBe(false);
+        return;
+      }
       expect(replies.get("ro-write").error.message).toContain("outside");
       if (withFolders) {
         expect(replies.get("ro-read").result).toEqual({ content: "read only" });

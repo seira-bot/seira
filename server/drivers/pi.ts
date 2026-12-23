@@ -994,7 +994,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           queueing: true, askTool: { kind: "native", name: "ask_user" },
         },
         sendTurn,
-        interruptTurn: async (threadId) => { await active.get(threadId)?.stop(); },
+        interruptTurn: async (threadId) => { await active.get(threadId)?.stop(); }, endSession: async (threadId) => { await active.get(threadId)?.stop(); return !active.has(threadId); },
         respondToRequest: async (threadId, requestId, decision) => {
           const entry = active.get(threadId);
           const answer = entry?.pending.get(requestId);

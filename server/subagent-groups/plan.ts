@@ -1,6 +1,6 @@
 import { levelWithin, supportsApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import type { ModelSelection, ProviderAdapter, ProviderInstance } from "../contracts.ts";
-import { ENGINE_KINDS } from "../runtime/capabilities.ts";
+import { ENGINE_KINDS, engineCapabilities } from "../runtime/capabilities.ts";
 import { signedOut, type SelectableInstance } from "../default-model-selection.ts";
 import type { ThreadModelContext } from "../thread-model.ts";
 import { supportsWorkspaceFiles } from "../workspace.ts";
@@ -9,13 +9,18 @@ import { checkProposal, type ModelChoice, type ProposalProblem, type SubagentAcc
 export type SubagentEngine = SelectableInstance & {
   displayName?: string;
   guestTurns?: ProviderAdapter["capabilities"]["guestTurns"];
+  /** Its driver can say that no process of a thread is left. */
+  endsSession?: boolean;
 };
 
-/** The registry's description of each provider, with whether it can run a turn without a shell. */
+/** The registry's description of each provider, with whether it can run a turn without a shell and end its processes. */
 export function subagentEngines<T extends SelectableInstance & { displayName?: string }>(
   described: readonly T[], registry: { get(instanceId: string): ProviderInstance | null },
 ): Array<T & SubagentEngine> {
-  return described.map((engine) => ({ ...engine, guestTurns: registry.get(engine.instanceId)?.adapter.capabilities.guestTurns }));
+  return described.map((engine) => {
+    const adapter = registry.get(engine.instanceId)?.adapter;
+    return { ...engine, guestTurns: adapter?.capabilities.guestTurns, endsSession: Boolean(adapter?.endSession) };
+  });
 }
 
 /** What the person allows a group to use. A field left out allows any value of it. */
@@ -86,9 +91,10 @@ const granted = (selection: ModelSelection, grants: readonly ModelGrant[]) => gr
 const READS_FILES_WITHOUT_SHELL: ReadonlySet<string> = new Set(["claudeAgent"]);
 
 /** Security invariant: only a turn without a shell, held to its own folder, can be kept from changing the person's files.
- * Claude still asks to write in that folder, so whoever runs the task gives it a disposable one and refuses the request. */
+ * Claude still asks to write in that folder, so whoever runs the task gives it a disposable one and refuses the request.
+ * A writer's files count only once its processes are gone, so its driver has to be able to say so. */
 function canHold(engine: SubagentEngine, access: SubagentAccess): boolean {
-  if (access === "write") return ENGINE_KINDS.includes(engine.driverKind) && supportsWorkspaceFiles(engine.driverKind);
+  if (access === "write") return engine.endsSession === true && ENGINE_KINDS.includes(engine.driverKind) && engineCapabilities(engine.driverKind).full && supportsWorkspaceFiles(engine.driverKind);
   return engine.guestTurns === "confined" && (access === "none" || READS_FILES_WITHOUT_SHELL.has(engine.driverKind));
 }
 
