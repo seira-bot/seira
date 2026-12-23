@@ -90,7 +90,7 @@ describe("workspace backup data boundary", () => {
   });
 
   it("never exports or restores the Estates connection", () => {
-    for (const path of ["estate-connection.json", "estate-connection.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
+    for (const path of ["estate-connection.json", "estate-target.json", "estate-connection.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
     for (const path of ["estate-connection.json.md", "workspaces/bot/estate-connection.json"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
   });
 

@@ -241,6 +241,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/email/accounts/:id/outgoing
 /api/email/accounts/:id/test
 /api/estates/connection
+/api/estates/target
 /api/events
 /api/files
 /api/fleet

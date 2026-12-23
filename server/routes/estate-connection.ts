@@ -13,6 +13,10 @@ const REFUSED = {
   replaced: { status: 409, error: "This request was replaced or stopped. Start again." },
 } as const;
 
+/** Security: a request without a session is refused, and so is a script token. Under owner trust a local process still
+ * counts as the owner; service trust is the setting for a shared server. */
+export const signedInAdmin = (auth: RequestAuth): auth is Extract<RequestAuth, { kind: "session" }> => auth.kind === "session" && !auth.session.token && auth.scopes.includes("admin");
+
 export interface EstateConnectionRouteDeps {
   /** Null where the server is not a self-hosted one. */
   connection: EstateConnection | null;
@@ -26,9 +30,7 @@ export function createEstateConnectionRoutes(deps: EstateConnectionRouteDeps): R
     const { connection } = deps;
     if (path !== ESTATE_CONNECTION_PATH || !connection || !["GET", "POST", "DELETE"].includes(method)) return PASS;
     res.setHeader("cache-control", "no-store");
-    // Security: a request without a session is refused, and so is a script token. Under owner trust a local process still
-    // counts as the owner; service trust is the setting for a shared server.
-    if (auth.kind !== "session" || auth.session.token || !auth.scopes.includes("admin")) {
+    if (!signedInAdmin(auth)) {
       return json(res, 403, { error: "Only an admin who is signed in to this server can connect or disconnect Estates." });
     }
     const sessionId = auth.session.id;

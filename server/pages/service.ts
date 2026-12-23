@@ -6,12 +6,15 @@ import { createPagesInternalRoutes, createPublishedPageRoutes } from "../routes/
 import type { Store } from "../store.ts";
 import { applyIncludedPagesMessage, pagesAccess, pagesNotOffered } from "./access.ts";
 import { createPagesClient, type PagesClient } from "./client.ts";
+import type { EstateTargetChoice } from "./estate-target.ts";
 import { createOwnEstates, type OwnEstatesAddress } from "./own-estates.ts";
 import { createPagePublisher } from "./publisher.ts";
 import { PublishedPagesStore, type PublishedPageRecord } from "./store.ts";
 
 /** How often live published pages' folders are checked for changes. */
 const LIVE_EVERY_MS = 15_000;
+
+const LINKS_DOWN = "New Estates on this server go to Seira links, and those don't work right now, so nothing was published. An admin can reconnect or choose this server in Settings → Overview → Estates.";
 
 /** Pages bots publish to a link: the bot tools' internal routes, the card's Unpublish, the desktop's sign-in message, and
  * the chat's page cards, which show a published page and its link. */
@@ -23,6 +26,8 @@ export function createPublishedPages(options: {
   selfHosted?: boolean;
   /** Where a self-hosted server serves its own Estates; null while that is off. */
   ownAddress?: OwnEstatesAddress | null;
+  /** Where new Estates go; without it, on this server whenever it serves its own. */
+  target?: EstateTargetChoice | null;
   /** Other people sign in to this server: an Estate it serves itself is then never live. */
   shared?(): boolean;
   patch: (threadId: string, messageId: string, text: string, card: PublishedPageCard) => void;
@@ -39,9 +44,11 @@ export function createPublishedPages(options: {
   const hosted = createPagesClient({ access: () => pagesAccess(options.cloudHome), notOffered: () => pagesNotOffered(options.cloudHome),
     selfHosted: options.selfHosted === true,
     ...(options.fetch ? { fetch: options.fetch } : {}) });
-  const own = options.selfHosted ? createOwnEstates({ dir: join(options.dataDir, "estates"), address: options.ownAddress ?? null, records: store }) : undefined;
+  const own = options.selfHosted ? createOwnEstates({ dir: join(options.dataDir, "estates"), address: options.ownAddress ?? null, ...(options.target ? { target: options.target } : {}), records: store }) : undefined;
   if (store.whole) own?.sweep();
-  const client: PagesClient = { publish: (input, call) => (own?.takes(input.pageId) ? own.client : hosted).publish(input, call), unpublish: (pageId, call) => (own?.holds(pageId) ? own.client : hosted).unpublish(pageId, call) };
+  const linksChosenAndDown = () => options.target?.chosen() === "link" && options.target.current() === null;
+  const client: PagesClient = { publish: async (input, call) => (own?.takes(input.pageId) ? own.client.publish(input, call)
+    : !input.pageId && linksChosenAndDown() ? { ok: false, reason: "unavailable", message: LINKS_DOWN } : hosted.publish(input, call)), unpublish: (pageId, call) => (own?.holds(pageId) ? own.client : hosted).unpublish(pageId, call) };
   const apps = options.apps;
   const pageRow = (threadId: string, messageId: string) => apps?.store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "app");
   // A page card keeps its own text, the page's: only the card's link changes.

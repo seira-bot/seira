@@ -549,9 +549,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "estates-connection",
-    name: "Estates connection of a self-hosted server",
+    name: "Estates settings of a self-hosted server",
     place: "Settings → Overview → Estates in Advanced mode, for an admin of a self-hosted server",
-    does: "An admin connects the server to the Estates service with a code they enter on its page, sees when the connection ends, or disconnects it. It publishes nothing yet, and says so when the service is not available.",
+    does: "An admin sees where new Estates go and who can open them, and chooses when there is more than one way. They connect the server to the Estates service with a code, or disconnect it. The connection publishes nothing yet.",
   },
   {
     id: "own-estates",
