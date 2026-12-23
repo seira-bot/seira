@@ -64,7 +64,9 @@ export function cleanBlock(input: unknown): DocumentBlockContent | string {
 }
 
 /** Applies a batch of ops, all or nothing. `base` is the document change the author last read: a block someone else
- * changed after it is refused, so nobody writes over a change they have not seen. */
+ * changed after it is refused, so nobody writes over a change they have not seen. An update, delete or move may name
+ * `seen`, the block's own seq as the author read it, in place of the base: a bot that read only part of a document
+ * has no base that covers the rest. Without a base (-1) only the blocks named that way, or the author's own, change. */
 export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonly unknown[], context: {
   author: DocumentAuthor; seq: number; base: number; newId(): string;
 }): ApplyResult {
@@ -74,7 +76,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
   const added = new Set<string>(), changed = new Set<string>(), removed = new Set<string>();
   const lastAfter = new Map<string, string>();
   const stamp = (block: DocumentBlockContent, id: string): DocumentBlock => ({ ...block, id, seq: context.seq, by: context.author });
-  const theirs = (block: DocumentBlock) => block.seq > context.base && (block.by.kind !== context.author.kind || block.by.id !== context.author.id);
+  const theirs = (block: DocumentBlock, seen?: number) => block.seq > (seen ?? context.base) && (block.by.kind !== context.author.kind || block.by.id !== context.author.id);
   // Where a block goes: after `after`, and after the blocks this batch already put there, so they keep their order.
   const position = (after: unknown, index: number): number | null => {
     if (after === undefined) return blocks.length;
@@ -108,7 +110,11 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
     const where = at(id);
     if (where < 0) return void refused.push({ index, id, code: "block_not_found", message: "No such block. Read the document again." });
     const block = blocks[where]!;
-    if (!added.has(id) && theirs(block)) {
+    const seen = raw.seen;
+    if (seen !== undefined && (typeof seen !== "number" || !Number.isInteger(seen) || seen < 0)) {
+      return void refused.push({ index, id, code: "bad_op", message: "seen is the block's seq from your read." });
+    }
+    if (!added.has(id) && theirs(block, seen)) {
       return void refused.push({ index, id, code: "document_changed", message: "Someone else changed this block after your last read. Read it again." });
     }
     if (raw.op === "delete") {

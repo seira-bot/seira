@@ -85,38 +85,38 @@ const OWN_CLOUD_TOOLS = ["ask_for_computer"];
 /** The fullest profile, checked in whole; every other one is pinned by tool names, bytes and sha256. */
 const FULL = "skills+shared+voice+x+team+images+hosting";
 
-/** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). Every profile gained 308 bytes on purpose: app_settings now lists show_place, its description and its place parameter. Most profiles gained 1029 bytes more from suggest_replies, suggest_tasks then added 998 bytes to most profiles, and every baseline equalled its measured size. The four todo tools then added 3210 bytes to every profile. react_to_task then added 557 bytes to every profile. */
+/** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). Every profile gained 308 bytes on purpose: app_settings now lists show_place, its description and its place parameter. Most profiles gained 1029 bytes more from suggest_replies, suggest_tasks then added 998 bytes to most profiles, and every baseline equalled its measured size. The four todo tools then added 3210 bytes to every profile. react_to_task then added 557 bytes to every profile. The document tool then added 1882 bytes to every profile with the pages group. */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 74336,
-  "voice": 75117,
-  "shared": 76601,
-  "shared+voice": 77382,
-  "skills": 76657,
-  "skills+voice": 77438,
-  "skills+shared": 78922,
-  "skills+shared+voice": 79703,
-  "non-chief": 64149,
-  "voice+non-chief": 64930,
-  "shared+non-chief": 66414,
-  "shared+voice+non-chief": 67195,
-  "skills+non-chief": 66470,
-  "skills+voice+non-chief": 67251,
-  "skills+shared+non-chief": 68735,
-  "skills+shared+voice+non-chief": 69516,
-  "skills+shared+voice+cloud-home": 79469,
-  "skills+shared+voice+non-chief+cloud-home": 69282,
-  "default+legacy-switches": 74336,
-  "default+seira": 74987,
-  "skills+shared+voice+seira": 80354,
-  "skills+shared+voice+x": 83542,
-  "skills+shared+voice+x+team": 83542,
-  "default+no-computer-pick": 73136,
-  "default+room": 70132,
-  "non-chief+room": 59945,
-  "skills+shared+voice+x+team+images": 85484,
-  "default+images": 76278,
-  "skills+shared+voice+x+team+images+hosting": 87347,
-  "default+hosting": 76199,
+  "default": 76218,
+  "voice": 76999,
+  "shared": 78483,
+  "shared+voice": 79264,
+  "skills": 78539,
+  "skills+voice": 79320,
+  "skills+shared": 80804,
+  "skills+shared+voice": 81585,
+  "non-chief": 66031,
+  "voice+non-chief": 66812,
+  "shared+non-chief": 68296,
+  "shared+voice+non-chief": 69077,
+  "skills+non-chief": 68352,
+  "skills+voice+non-chief": 69133,
+  "skills+shared+non-chief": 70617,
+  "skills+shared+voice+non-chief": 71398,
+  "skills+shared+voice+cloud-home": 81351,
+  "skills+shared+voice+non-chief+cloud-home": 71164,
+  "default+legacy-switches": 76218,
+  "default+seira": 76869,
+  "skills+shared+voice+seira": 82236,
+  "skills+shared+voice+x": 85424,
+  "skills+shared+voice+x+team": 85424,
+  "default+no-computer-pick": 75018,
+  "default+room": 72014,
+  "non-chief+room": 61827,
+  "skills+shared+voice+x+team+images": 87366,
+  "default+images": 78160,
+  "skills+shared+voice+x+team+images+hosting": 89229,
+  "default+hosting": 78081,
   "default+tools-off": 67941,
 };
 
@@ -287,7 +287,7 @@ describe("agents proxy tools/list golden", () => {
 
   it("leaves out only the tools of the groups a bot has off", () => {
     const names = (wire: string) => toolsOf(wire).map((tool) => tool.name);
-    const PAGE_TOOLS = ["show_html", "whiteboard", "publish_page", "unpublish_page", "share"];
+    const PAGE_TOOLS = ["show_html", "whiteboard", "document", "publish_page", "unpublish_page", "share"];
     expect(names(wires["default+tools-off"]!)).toEqual(names(wires.default!).filter((tool) => !PAGE_TOOLS.includes(tool)));
     for (const [name, profile] of Object.entries(PROFILES)) {
       expect(names(wires[name]!).includes("show_html"), name).toBe(profile.env.SEIRA_TOOLS_OFF === undefined);

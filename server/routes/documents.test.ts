@@ -158,10 +158,27 @@ describe("the document tool", () => {
     expect(store.get(id)?.blocks.map((block) => block.text)).toEqual(["Ada's", "two!"]);
   });
 
+  it("gives a part read no seq, and lets a bot change only the blocks it read there", async () => {
+    const { tool } = agent();
+    const id = /doc_[0-9a-z]{16}/.exec((await tool({ action: "create", title: "Brief" })).text)![0];
+    await tool({ action: "write", document_id: id, seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }, { op: "insert", block: { type: "paragraph", text: "two" } }] });
+    const ada = { kind: "person", id: "ada" } as const;
+    expect(store.write(id, { author: ada, base: 1, ops: [{ op: "update", id: "b1", set: { text: "Ada's one" } }, { op: "update", id: "b2", set: { text: "Ada's two" } }] }).ok).toBe(true);
+    const part = await tool({ action: "read", document_id: id, ids: ["b2"] });
+    expect(part.text).not.toMatch(/"seq":\s*2\b.*"blocks"|^\{"seq"/);
+    expect(part.text).toContain('"id":"b2","seq":2');
+    expect(part.text).toContain("put each block's seq as seen");
+    // b1 was not read: without a seq, the bot can't pass over Ada's change to it.
+    expect(await tool({ action: "write", document_id: id, ops: [{ op: "delete", id: "b1" }] })).toMatchObject({ isError: true, text: expect.stringContaining("document_changed") });
+    const wrote = await tool({ action: "write", document_id: id, ops: [{ op: "update", id: "b2", seen: 2, set: { text: "two, after Ada" } }] });
+    expect(wrote.text).toContain("name seen on each block you change next");
+    expect(store.get(id)?.blocks.map((block) => block.text)).toEqual(["Ada's one", "two, after Ada"]);
+  });
+
   it("refuses a write without seq, a batch with a wrong op, and says what to fix", async () => {
     const { tool } = agent();
     const id = /doc_[0-9a-z]{16}/.exec((await tool({ action: "create" })).text)![0];
-    expect(await tool({ action: "write", document_id: id, ops: [{ op: "insert", block: { type: "paragraph" } }] })).toMatchObject({ isError: true, text: expect.stringContaining("Send seq") });
+    expect(await tool({ action: "write", document_id: id, title: "New" })).toMatchObject({ isError: true, text: expect.stringContaining("Send seq") });
     const bad = await tool({ action: "write", document_id: id, seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "ok" } }, { op: "update", id: "b9", set: {} }] });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain("- op 1 (b9): block_not_found");

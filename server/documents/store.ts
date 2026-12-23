@@ -27,7 +27,7 @@ CREATE INDEX IF NOT EXISTS documents_updated ON documents(updated_at);
 `;
 
 export type DocumentWrite =
-  | { ok: true; state: DocumentState; seen: number; added: string[]; changed: string[]; removed: string[] }
+  | { ok: true; state: DocumentState; seen: number | null; added: string[]; changed: string[]; removed: string[] }
   | { ok: false; code: "document_not_found" } | { ok: false; code: "refused"; refused: Refusal[] };
 
 /** One write, newest last: [seq, author kind, author id]. */
@@ -104,22 +104,23 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
       });
     },
     /** Applies a batch of ops, and a new title, as one change. */
-    write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number; title?: string }): DocumentWrite {
+    write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number | null; title?: string }): DocumentWrite {
       return transaction(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
         if (!row) return { ok: false, code: "document_not_found" } as const;
         const current = row.seq as number, seq = current + 1;
         // Security: a base above the document's own change would make every block look already read.
-        if (input.base > current) return refuse({ index: -1, code: "bad_seq", message: `seq ${input.base} is newer than the document (${current}). Read it again.` });
+        const base = input.base ?? -1;
+        if (base > current) return refuse({ index: -1, code: "bad_seq", message: `seq ${base} is newer than the document (${current}). Read it again.` });
         const author = input.author;
         const writers = JSON.parse(row.writers as string) as Writer[];
         const renamed = input.title === undefined ? null : title(input.title);
         const titleBy = JSON.parse(row.title_by as string) as DocumentAuthor | null;
-        if (renamed !== null && renamed !== row.title && (row.title_seq as number) > input.base && titleBy && !same(titleBy, author)) {
+        if (renamed !== null && renamed !== row.title && (row.title_seq as number) > base && titleBy && !same(titleBy, author)) {
           return refuse({ index: -1, code: "document_changed", message: "Someone else renamed this document after your last read. Read it again." });
         }
         let nextB = row.next_b as number;
-        const applied = applyDocumentOps(JSON.parse(row.blocks as string) as DocumentBlock[], input.ops, { author, seq, base: input.base, newId: () => `b${(nextB++).toString(36)}` });
+        const applied = applyDocumentOps(JSON.parse(row.blocks as string) as DocumentBlock[], input.ops, { author, seq, base, newId: () => `b${(nextB++).toString(36)}` });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
         const titleChanged = renamed !== null && renamed !== row.title;
         q.update.run(
@@ -129,8 +130,8 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
         // What the writer has now seen: everything, unless someone else wrote after its base. Then it keeps its base, so
         // its next write is still checked against the change it never read.
         const oldest = writers[0]?.[0] ?? 1;
-        const othersWrote = (input.base + 1 < oldest && current > input.base) || writers.some(([at, kind, who]) => at > input.base && (kind !== author.kind || who !== author.id));
-        return { ok: true, state: stateOf(q.get.get(id) as Record<string, unknown>), seen: othersWrote ? input.base : seq, added: applied.added, changed: applied.changed, removed: applied.removed } as const;
+        const othersWrote = (base + 1 < oldest && current > base) || writers.some(([at, kind, who]) => at > base && (kind !== author.kind || who !== author.id));
+        return { ok: true, state: stateOf(q.get.get(id) as Record<string, unknown>), seen: input.base === null ? null : othersWrote ? input.base : seq, added: applied.added, changed: applied.changed, removed: applied.removed } as const;
       });
     },
     remove(id: string): boolean {

@@ -205,6 +205,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["nativeWhiteboard"],
   },
   {
+    id: "documents",
+    name: "Documents",
+    place: "The + button of the message box, then Document; New document on the Library tab of a bot's panel; a Document card in the chat",
+    does: "A document of one chat in blocks (headings, text, lists, to-dos, code, tables) that the person and the bot edit together beside the chat. Downloads as Markdown. Each bot change shows as a card; a person's newer edit is never overwritten.",
+    tools: ["document"],
+  },
+  {
     id: "waits",
     name: "Waits",
     place: "in the chat where the bot set the wait",

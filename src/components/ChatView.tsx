@@ -105,7 +105,7 @@ import { webhookMessageView } from "@/lib/webhook-message";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { useComposerDockPad } from "@/lib/composer-dock";
 import { GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
-import { PagePaneContext } from "./app/PageTools"; import { WhiteboardPaneHost } from "./whiteboard/WhiteboardPaneHost";
+import { PagePaneContext } from "./app/PageTools"; import { WhiteboardPaneHost } from "./whiteboard/WhiteboardPaneHost"; import { DocumentPaneHost } from "./document/DocumentPaneHost";
 import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { staysInView } from "../../shared/person-wait";
 import { useUnreadDivider } from "@/hooks/use-unread-divider";
 import { NewMessagesDivider } from "./NewMessagesDivider";
@@ -1088,7 +1088,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       </div>
 
       {ruler.room.shown && <TurnRuler {...ruler} threadId={bot.threadId} busy={busy} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advanced} showSpeakers={false} />}<TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
-      <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} /><WhiteboardPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} />
+      <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} /><WhiteboardPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} /><DocumentPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} />
 
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
       {showJumpToLatest && (

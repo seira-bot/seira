@@ -1,12 +1,14 @@
-import { AppWindow, Brain, FileText, Folder, Globe, Presentation, Zap } from "lucide-react";
-import { useMemo } from "react";
+import { AppWindow, Brain, FilePlus2, FileText, Folder, Globe, Presentation, Zap } from "lucide-react";
+import { useMemo, useState } from "react";
 
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
 import { usePageOpener } from "@/lib/page-open";
 import { shortPath } from "@/lib/short-path";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
+import { openDocument } from "@/lib/document-open";
 import { openWhiteboard } from "@/lib/whiteboard-open";
+import { createAndOpenDocument, useThreadDocuments } from "@/state/documents";
 import { useThreadWhiteboards, useWhiteboardPages } from "@/state/whiteboard-boards";
 import { useStore, visibleMessages, type Bot, type Message } from "@/state/store";
 import { AttachedFileChip } from "../AttachmentPreview";
@@ -70,6 +72,28 @@ export function LibraryTab({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePag
     openWhiteboard(bot.threadId, { boardId });
     if (phone) dispatch({ type: "toggleSettings", open: false });
   };
+  const docs = useThreadDocuments(bot.threadId, true);
+  const [making, setMaking] = useState(false);
+  const [makeFailed, setMakeFailed] = useState(false);
+  const showDocument = (documentId: string) => {
+    openDocument(bot.threadId, documentId);
+    if (phone) dispatch({ type: "toggleSettings", open: false });
+  };
+  const newDocument = () => {
+    if (making) return;
+    setMaking(true);
+    setMakeFailed(false);
+    createAndOpenDocument(bot.threadId).then(() => { if (phone) dispatch({ type: "toggleSettings", open: false }); }, () => setMakeFailed(true)).finally(() => setMaking(false));
+  };
+  const documents = (
+    <Card label={t("botPanel.library.documents")} anchor="documents">
+      {docs.map((doc) => (
+        <NavRow key={doc.id} data-panel-row="document" icon={FileText} title={<span className="block truncate">{doc.title}</span>} onClick={() => showDocument(doc.id)} />
+      ))}
+      <NavRow data-panel-row="new-document" data-ui={ui("panel.newDocument")} icon={FilePlus2} title={t("botPanel.library.newDocument")} disabled={making} drill={false}
+        {...(makeFailed ? { hint: t("botPanel.library.newDocumentFailed") } : {})} onClick={newDocument} />
+    </Card>
+  );
   const showInChat = (messageId: string) => {
     dispatch({ type: "focusMessage", threadId: bot.threadId, messageId });
     if (phone) dispatch({ type: "toggleSettings", open: false });
@@ -103,6 +127,7 @@ export function LibraryTab({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePag
           <SeiraCharacter state="sleep" size={64} />
           <p className="mt-2">{t("botPanel.library.empty")}</p>
         </div>
+        {documents}
         {keeps}
       </div>
     );
@@ -133,6 +158,7 @@ export function LibraryTab({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePag
           ))}
         </Card>
       )}
+      {documents}
       {shared.length + unshared.length > 0 && (
         <section data-panel-card="files">
           <CardLabel>{t("botPanel.library.files")}</CardLabel>

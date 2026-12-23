@@ -1,0 +1,100 @@
+import { useEffect, useState } from "react";
+
+import type { DocumentState, DocumentSummary } from "../../shared/document";
+import type { ServerFrame } from "../../shared/wire";
+import { openDocument } from "@/lib/document-open";
+import { listenLiveFrames } from "@/lib/live-events";
+import { api, ApiError } from "@/state/api";
+
+export type DocumentView =
+  | { status: "loading" | "failed" | "gone"; doc: null }
+  | { status: "ready"; doc: DocumentState };
+
+/** Makes an empty document in the conversation and shows it beside the chat. */
+export async function createAndOpenDocument(threadId: string, title?: string): Promise<DocumentState> {
+  const doc = await api<DocumentState>("/api/documents", { method: "POST", body: JSON.stringify({ threadId, ...(title ? { title } : {}) }) });
+  openDocument(threadId, doc.id);
+  return doc;
+}
+
+export function listDocuments(threadId: string): Promise<DocumentSummary[]> {
+  return api<{ documents: DocumentSummary[] }>(`/api/documents?threadId=${encodeURIComponent(threadId)}`).then((body) => body.documents);
+}
+
+export function recentDocuments(): Promise<DocumentSummary[]> {
+  return api<{ documents: DocumentSummary[] }>("/api/documents?recent=1").then((body) => body.documents);
+}
+
+/** Saves a batch of ops. A refusal because someone else changed a block answers with the newer document instead. */
+export type DocumentSaved =
+  | { doc: DocumentState; added: string[]; refused: null }
+  | { doc: DocumentState; added: []; refused: { id?: string; code: string }[] };
+
+export async function writeDocument(documentId: string, seq: number, ops: readonly unknown[], title?: string): Promise<DocumentSaved> {
+  try {
+    const { added, ...doc } = await api<DocumentState & { added?: string[] }>(`/api/documents/${encodeURIComponent(documentId)}/write`, {
+      method: "POST", body: JSON.stringify({ seq, ops, ...(title !== undefined ? { title } : {}) }),
+    });
+    return { doc, added: added ?? [], refused: null };
+  } catch (error) {
+    const body = error instanceof ApiError && error.status === 409 ? error.body : undefined;
+    const newer = body?.document as DocumentState | undefined;
+    if (newer) return { doc: newer, added: [], refused: Array.isArray(body?.refused) ? (body.refused as { id?: string; code: string }[]) : [] };
+    throw error;
+  }
+}
+
+export function deleteDocument(documentId: string): Promise<unknown> {
+  return api(`/api/documents/${encodeURIComponent(documentId)}`, { method: "DELETE" });
+}
+
+const concerns = (frame: ServerFrame, documentId: string) => (frame.kind === "document.changed" || frame.kind === "document.deleted") && frame.documentId === documentId;
+
+/** One document, loaded again whenever another window or a bot changes it. `replace` puts in the answer of a save. */
+export function useDocument(documentId: string): { view: DocumentView; replace(doc: DocumentState): void; reload(): void } {
+  const [view, setView] = useState<DocumentView>({ status: "loading", doc: null });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    let seq = -1;
+    const load = () => {
+      api<DocumentState>(`/api/documents/${encodeURIComponent(documentId)}`).then((doc) => {
+        if (!alive || doc.seq < seq) return;
+        seq = doc.seq;
+        setView({ status: "ready", doc });
+      }, (error: unknown) => {
+        if (alive) setView({ status: error instanceof ApiError && error.status === 404 ? "gone" : "failed", doc: null });
+      });
+    };
+    load();
+    const stop = listenLiveFrames({
+      onFrame: (frame) => {
+        if (!concerns(frame, documentId)) return;
+        if (frame.kind === "document.deleted") return void setView({ status: "gone", doc: null });
+        if (frame.kind === "document.changed" && frame.documentSeq > seq) load();
+      },
+      onMissedFrames: load,
+    });
+    setView((current) => (current.status === "ready" && current.doc.id === documentId ? current : { status: "loading", doc: null }));
+    return () => { alive = false; stop(); };
+  }, [documentId, attempt]);
+  return {
+    view,
+    replace: (doc) => setView((current) => (current.status === "ready" && current.doc.seq > doc.seq ? current : { status: "ready", doc })),
+    reload: () => setAttempt((count) => count + 1),
+  };
+}
+
+/** The documents of a conversation, newest first, read again when one is made, changed or deleted. */
+export function useThreadDocuments(threadId: string | undefined, enabled: boolean): readonly DocumentSummary[] {
+  const [docs, setDocs] = useState<readonly DocumentSummary[]>([]);
+  useEffect(() => {
+    if (!enabled || !threadId) return void setDocs([]);
+    let alive = true;
+    const read = () => { listDocuments(threadId).then((list) => { if (alive) setDocs([...list].sort((a, b) => b.updatedAt - a.updatedAt)); }, () => undefined); };
+    read();
+    const stop = listenLiveFrames({ onFrame: (frame) => { if ((frame.kind === "document.changed" || frame.kind === "document.deleted") && frame.threadId === threadId) read(); } });
+    return () => { alive = false; stop(); };
+  }, [threadId, enabled]);
+  return docs;
+}

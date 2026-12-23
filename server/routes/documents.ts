@@ -111,6 +111,7 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
       return json(res, 409, { error, code: "document_refused", refused: outcome.refused, document: store.get(documentId) });
     }
     deps.changed({ state: outcome.state });
-    return json(res, 200, outcome.state);
+    // `added` names the new blocks in the order the ops made them, so the editor can put the caret in one.
+    return json(res, 200, { ...outcome.state, added: outcome.added });
   };
 }

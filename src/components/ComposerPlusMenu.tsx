@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { AudioLines, CaseSensitive, Check, GraduationCap, ListChecks, Paperclip, Phone, Plus, Presentation, Target, X } from "lucide-react";
+import { AudioLines, CaseSensitive, Check, FileText, GraduationCap, ListChecks, Paperclip, Phone, Plus, Presentation, Target, X } from "lucide-react";
 import { approvalModeFor } from "../../shared/approval-mode";
 import {
   approvalModeOptions,
@@ -18,6 +18,7 @@ import { useOnCall } from "@/lib/call";
 import { isLiveCallRunning, useLiveMedia } from "@/lib/live-call-media";
 import { useStore } from "@/state/store";
 import { createAndOpenWhiteboard } from "@/state/whiteboard-boards";
+import { createAndOpenDocument } from "@/state/documents";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
@@ -160,6 +161,11 @@ function useMakeWhiteboard(threadId: string) {
   return () => { createAndOpenWhiteboard(threadId).catch(() => dispatch({ type: "error", message: t("whiteboard.createFailed") })); };
 }
 
+function useMakeDocument(threadId: string) {
+  const { dispatch } = useStore();
+  return () => { createAndOpenDocument(threadId).catch(() => dispatch({ type: "error", message: t("botPanel.library.newDocumentFailed") })); };
+}
+
 export function WhiteboardButton({ threadId }: { threadId: string }) {
   const make = useMakeWhiteboard(threadId);
   return (
@@ -235,6 +241,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, t
   const simple = !useAdvancedMode();
   const formatOpen = useFormatToolbarOpen();
   const makeWhiteboard = useMakeWhiteboard(threadId ?? "");
+  const makeDocument = useMakeDocument(threadId ?? "");
   const items: SidebarMenuItem[] = [
     { key: "attach", ui: ui("composer.attach"), label: t("composer.attachFiles"), icon: <Paperclip size={16} />, onSelect: onAttach },
     ...(goal ? [{
@@ -253,6 +260,12 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, t
       label: t("composer.whiteboard"),
       icon: <Presentation size={16} />,
       onSelect: makeWhiteboard,
+    } satisfies SidebarMenuItem, {
+      key: "document",
+      ui: ui("composer.document"),
+      label: t("composer.document"),
+      icon: <FileText size={16} />,
+      onSelect: makeDocument,
     } satisfies SidebarMenuItem] : []),
     ...(circle ? [{
       key: "format",

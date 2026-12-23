@@ -93,6 +93,7 @@ export const ImportDialog = lazyScreen("ImportDialog", async () => (await import
 export const GrokMoveDialog = lazyScreen("GrokMoveDialog", async () => (await import("./GrokMoveDialog")).GrokMoveDialog);
 export const TeamLibraryPanel = lazyScreen("TeamLibraryPanel", async () => (await import("./TeamLibraryPanel")).TeamLibraryPanel);
 export const WhiteboardPaneScreen = lazyScreen("WhiteboardPane", async () => (await import("./whiteboard/WhiteboardPane")).WhiteboardPane);
+export const DocumentPaneScreen = lazyScreen("DocumentPane", async () => (await import("./document/DocumentPane")).DocumentPane);
 // Only a Team Cloud has it, so no page fetches it ahead.
 export const TeamFilesPage = lazyScreen("TeamFilesPage", async () => (await import("./team-files/TeamFilesPage")).TeamFilesPage);
 

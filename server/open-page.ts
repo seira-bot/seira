@@ -2,6 +2,7 @@
 // The title is the page's own word, so it reaches the model only inside a records block.
 import { z } from "zod";
 
+import { DOCUMENT_ID_PATTERN, type DocumentSummary } from "../shared/document.ts";
 import { outlineBoard } from "../shared/whiteboard-outline.ts";
 import { WHITEBOARD_ID_PATTERN, WHITEBOARD_LIMITS, type WhiteboardViewRef } from "../shared/whiteboard.ts";
 import { appRow } from "./chat-apps.ts";
@@ -24,12 +25,31 @@ const boardShape = z.object({
   }).strict(),
 }).strict();
 
-export const OPEN_PAGE_BAD = "openPage must name a page in this conversation: { appId, rev } or { whiteboard: { boardId, page, seq, selected? } }.";
+const documentShape = z.object({
+  document: z.object({ documentId: z.string().regex(DOCUMENT_ID_PATTERN), seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict(),
+}).strict();
+
+export const OPEN_PAGE_BAD = "openPage must name a page in this conversation: { appId, rev }, { whiteboard: { boardId, page, seq, selected? } } or { document: { documentId, seq } }.";
+export interface OpenDocuments { summary(id: string): DocumentSummary | null }
 
 export type OpenWhiteboards = Pick<WhiteboardHost, "summary" | "board">;
 type OpenPageStore = Pick<AgentCardStore, "messagesFor">;
 
 const isWhiteboard = (value: unknown): boolean => typeof value === "object" && value !== null && "whiteboard" in value;
+const isDocument = (value: unknown): boolean => typeof value === "object" && value !== null && "document" in value;
+
+function documentBlock(documents: OpenDocuments | null | undefined, threadId: string, value: unknown): string | null | false {
+  const parsed = documentShape.safeParse(value);
+  if (!parsed.success) return false;
+  const { documentId, seq } = parsed.data.document;
+  const doc = documents?.summary(documentId);
+  if (!doc || doc.threadId !== threadId) return null;
+  const stale = doc.seq === seq ? "" : ` (the person saw ${seq}; read it before you change what a person changed)`;
+  return [
+    `The person had your document open beside the chat while writing this message, so "this", "here" or "the document" most likely means it. Document id "${doc.id}", seq ${doc.seq}${stale}. To read or change it, call the document tool with this document_id.`,
+    recordsBlock("the open document's title", [clean(doc.title, 120)]),
+  ].join("\n") + "\n\n";
+}
 
 /** The whiteboard view a typed message carries, when the board is live and belongs to this conversation. */
 export function openWhiteboardView(whiteboards: OpenWhiteboards | null | undefined, threadId: string, value: unknown): WhiteboardViewRef | null {
@@ -66,9 +86,10 @@ function whiteboardBlock(whiteboards: OpenWhiteboards | null | undefined, thread
 }
 
 /** null when no page is open or it is gone; false when the value is malformed. */
-export function openPageBlock(store: OpenPageStore, threadId: string, value: unknown, whiteboards?: OpenWhiteboards | null): string | null | false {
+export function openPageBlock(store: OpenPageStore, threadId: string, value: unknown, whiteboards?: OpenWhiteboards | null, documents?: OpenDocuments | null): string | null | false {
   if (value === undefined || value === null) return null;
   if (isWhiteboard(value)) return whiteboardBlock(whiteboards, threadId, value);
+  if (isDocument(value)) return documentBlock(documents, threadId, value);
   const parsed = appShape.safeParse(value);
   if (!parsed.success) return false;
   const { appId, rev } = parsed.data;

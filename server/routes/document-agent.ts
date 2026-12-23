@@ -58,16 +58,20 @@ export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: In
     const doc = input.documentId ? store.get(input.documentId) : null;
     if (!doc || doc.threadId !== context.threadId) return json(res, 404, { error: input.documentId ? NOT_FOUND : "Say which document with document_id.", code: "document_not_found" });
 
+    // Security: only a read of the whole document gives its seq. A part (some ids, one page of many) gives each block's
+    // own seq instead, so a write can't pass over a block the bot never read.
     if (input.action === "read") {
-      if (input.ids?.length) return json(res, 200, { document: brief(doc), blocks: doc.blocks.filter((block) => input.ids!.includes(block.id)) });
-      const from = input.cursor ?? 0, part = doc.blocks.slice(from, from + L.readBlocks);
-      const next = from + part.length < doc.blocks.length ? from + part.length : undefined;
-      return json(res, 200, { document: brief(doc), text: documentOutline(part), ...(next !== undefined ? { cursor: next } : {}) });
+      const { seq: _seq, ...part } = brief(doc);
+      if (input.ids?.length) return json(res, 200, { document: part, blocks: doc.blocks.filter((block) => input.ids!.includes(block.id)) });
+      const from = input.cursor ?? 0, page = doc.blocks.slice(from, from + L.readBlocks);
+      const whole = from === 0 && page.length === doc.blocks.length;
+      const next = from + page.length < doc.blocks.length ? from + page.length : undefined;
+      return json(res, 200, { document: whole ? brief(doc) : part, text: documentOutline(page, { seq: !whole }), ...(next !== undefined ? { cursor: next } : {}) });
     }
 
-    if (input.seq === undefined) return json(res, 400, { error: "Send seq: the document's change from your last read, create or write, so a person's newer edits are not overwritten.", code: "document_shape" });
+    if (input.seq === undefined && input.title !== undefined) return json(res, 400, { error: "Send seq from a read of the whole document to rename it.", code: "document_shape" });
     if (!input.ops?.length && input.title === undefined) return json(res, 400, { error: "Send ops: insert, update, delete or move steps.", code: "document_shape" });
-    const outcome = store.write(doc.id, { ops: input.ops ?? [], author, base: input.seq, ...(input.title !== undefined ? { title: input.title } : {}) });
+    const outcome = store.write(doc.id, { ops: input.ops ?? [], author, base: input.seq ?? null, ...(input.title !== undefined ? { title: input.title } : {}) });
     if (!outcome.ok) {
       if (outcome.code === "document_not_found") return json(res, 404, { error: NOT_FOUND, code: outcome.code });
       return json(res, 409, { error: "Nothing was changed.", code: "document_refused", refused: outcome.refused });
@@ -75,7 +79,8 @@ export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: In
     deps.changed({ state: outcome.state, from: bot, added: outcome.added.length, changed: outcome.changed.length, removed: outcome.removed.length });
     // Security: when someone else wrote after the bot's base, the answer keeps that base, so the next write is still
     // checked against the change the bot has not read.
-    const missed = outcome.seen < outcome.state.seq;
-    return json(res, 200, { document: { ...brief(outcome.state), seq: outcome.seen }, ...(missed ? { missed: true } : {}), added: outcome.added, changed: outcome.changed, removed: outcome.removed });
+    const { seq: _seq, ...written } = brief(outcome.state);
+    const missed = outcome.seen !== null && outcome.seen < outcome.state.seq;
+    return json(res, 200, { document: outcome.seen === null ? written : { ...written, seq: outcome.seen }, ...(missed ? { missed: true } : {}), added: outcome.added, changed: outcome.changed, removed: outcome.removed });
   };
 }
