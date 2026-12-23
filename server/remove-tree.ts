@@ -101,11 +101,14 @@ export function moveAside(root: string, path: string, into: string, platform: No
     const from = `/proc/self/fd/${folder}/${parts.at(-1)!}`;
     try { renameSync(from, into); } catch (error) {
       if (codeOf(error) !== "EACCES") throw error;
-      // A folder moves to another one only while both it and the one above it are writable.
       fchmodSync(folder, 0o700);
-      const own = openSync(from, FOLDER);
-      try { fchmodSync(own, 0o700); } finally { closeSync(own); }
-      renameSync(from, into);
+      try { renameSync(from, into); } catch (again) {
+        if (codeOf(again) !== "EACCES") throw again;
+        // A folder moves to another one only while it is writable itself.
+        const own = openSync(from, FOLDER);
+        try { fchmodSync(own, 0o700); } finally { closeSync(own); }
+        renameSync(from, into);
+      }
     }
     return true;
   } catch (error) {

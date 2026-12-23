@@ -2,12 +2,14 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync,
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createBotMoves, MY_CLOUD_TEAM } from "./bot-moves.ts";
 import { checkpointKey } from "./checkpoints.ts";
 import { createClearHistory, type ClearHistoryDeps, type MayClear } from "./clear-history.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { createDeleteLeftovers } from "./host/delete-leftovers.ts";
 import { deleteThreads, threadsReferencing } from "./message-db.ts";
+import { createMoveFreeze } from "./move-freeze.ts";
 import { Store, type BotRecord } from "./store.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -321,6 +323,26 @@ describe("automatic cleanup of old conversations", () => {
     at = NOW + 30 * DAY;
     expect(await history.cleanUp()).toMatchObject({ cleared: 4 });
     expect(threadsOf(store, scout.id)).toContain(asleep);
+  });
+
+  it("starts the time again when the bots come back to this computer", async () => {
+    const { store, history, old } = aged({ now: () => Date.now(), cleanup: () => ({ days: 30, may: () => "yes" }) });
+    const scout = bot(store, "Scout"), atlas = bot(store, "Atlas");
+    const first = old(scout, "First", 1100 * DAY), second = old(atlas, "Second", 1100 * DAY);
+    const freeze = createMoveFreeze({ dataDir: DATA_DIR });
+    history.start(freeze);
+    expect(await history.previewCleanup(30, () => "yes")).toMatchObject({ threads: 2 });
+    freeze.freeze(null);
+    freeze.unfreeze();
+    expect(await history.cleanUp()).toMatchObject({ cleared: 0 });
+
+    store.keepThreads(atlas.id, 1);
+    const moves = createBotMoves({ store, routines: () => null, webhooks: () => null, appEvents: () => null, waits: () => null, busy: () => false });
+    await moves.hold(atlas.id, { id: MY_CLOUD_TEAM, name: "My Cloud" });
+    moves.moved(atlas.id, { id: MY_CLOUD_TEAM, name: "My Cloud" });
+    expect(moves.back(atlas.id)).toEqual({ released: true });
+    expect(await history.cleanUp()).toMatchObject({ cleared: 0 });
+    expect([...threadsOf(store, scout.id), ...threadsOf(store, atlas.id)]).toEqual(expect.arrayContaining([first, second]));
   });
 
   it("holds a backup off while it works, and takes nothing when a move starts while it measures", async () => {

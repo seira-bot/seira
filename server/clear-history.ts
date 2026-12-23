@@ -28,6 +28,7 @@ export interface ClearHistoryDeps {
     readonly bots: readonly HistoryBot[];
     readonly groups: readonly HistoryRoom[];
     threadSessions: (threadId: string) => string[];
+    keepThreads(botId: string): void;
     beginHistoryClear(botId: string, threadIds: readonly string[]): string[];
     purgeTrashedThread(owner: { kind: "bot"; id: string }, threadId: string, at: number | undefined, filesGone: boolean): boolean;
   };
@@ -237,7 +238,13 @@ export function createClearHistory(deps: ClearHistoryDeps) {
     previewCleanup: (days: number, may: MayClear) => preview(automaticRequest(days, may)),
     cleanUp,
     resume,
-    start(): void {
+    /** `freeze`: this computer's bots may live elsewhere for a while, and once they are back the ages start again. */
+    start(freeze?: { frozen(): boolean; hold(start: () => void, stop: () => void): void }): void {
+      let away = freeze?.frozen() ?? false;
+      freeze?.hold(() => {
+        if (away) for (const bot of deps.store.bots) deps.store.keepThreads(bot.id);
+        away = false;
+      }, () => { away = true; });
       void resume();
       setTimeout(cleanUpNow, CLEANUP_DELAY_MS).unref();
       timer ??= setInterval(() => void resume().then(cleanUpNow), THREAD_TRASH_SWEEP_MS);

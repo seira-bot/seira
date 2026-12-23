@@ -56,9 +56,12 @@ describe.runIf(process.platform === "linux")("removeTree through open folders", 
   });
 
   // A root user passes every permission check, so this one proves something only as another user.
-  it("moves a read-only folder out of a read-only one", () => {
+  it("moves a file and a read-only folder out of a read-only one", () => {
     mkdirSync(join(root, "bot", "memory"), { recursive: true });
+    writeFileSync(join(root, "bot", "MEMORY.md"), "note");
     chmodSync(join(root, "bot", "memory"), 0o500);
+    chmodSync(join(root, "bot"), 0o500);
+    expect(moveAside(root, join(root, "bot", "MEMORY.md"), join(root, "note"))).toBe(true);
     chmodSync(join(root, "bot"), 0o500);
     expect(moveAside(root, join(root, "bot", "memory"), join(root, "aside"))).toBe(true);
     expect(existsSync(join(root, "bot", "memory"))).toBe(false);

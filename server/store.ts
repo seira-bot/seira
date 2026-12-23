@@ -1261,6 +1261,12 @@ export class Store {
   trashTasks(botId: string, threadIds: string[], at = Date.now()) { return this.trash.trashTasks(botId, threadIds, at); }
   deleteTasks(botId: string, threadIds: string[]) { return this.trash.deleteTasks(botId, threadIds); }
   deleteGroupTasks(groupId: string, threadIds: string[]) { return this.trash.deleteGroupTasks(groupId, threadIds); }
+  /** The bot stood still for a while: the time without activity starts now for every conversation it has. */
+  keepThreads(botId: string, at = Date.now()): void {
+    for (const task of this.own(botId)?.tasks ?? []) task.keptSince = at;
+    this.saveBots();
+  }
+
   restoreTask(botId: string, threadId: string) { return this.trash.restoreTask(botId, threadId); }
   trashGroupTasks(groupId: string, threadIds: string[], at = Date.now()) { return this.trash.trashGroupTasks(groupId, threadIds, at); }
   restoreGroupTask(groupId: string, threadId: string) { return this.trash.restoreGroupTask(groupId, threadId); }
@@ -1632,6 +1638,7 @@ export class Store {
     else if (!busy) delete task.turnStartedAt;
     if (task.snoozedUntil === 0) {
       task.snoozedUntil = undefined;
+      task.keptSince = Date.now();
       this.saveBots();
     }
     this.refreshBotActivity(bot);
