@@ -48,9 +48,9 @@ export interface LinkRelayHost {
   removed(guest: string): void;
 }
 
-/** Why an open session of a link or invite was ended to make room: it (or all of them) had more sessions than they may
- * hold, or phones took its place in the relay's admission set. */
-export type EvictReason = "sessions" | "room";
+/** Why an open session of a link or invite was ended to make room: it had more sessions than one may hold, all of them
+ * together had more than they may hold, or phones took its place in the relay's admission set. */
+export type EvictReason = "own" | "shared" | "room";
 
 /** What the host of the relay sessions needs from the linked servers. */
 export interface LinkGuests {

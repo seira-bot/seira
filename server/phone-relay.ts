@@ -279,7 +279,7 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     list.push(session);
     held.set(key, list);
     const limit = { device: MAX_SESSIONS_PER_PHONE, pairing: MAX_SESSIONS_PER_WINDOW, guest: MAX_SESSIONS_PER_GUEST }[peer.kind];
-    while (list.length > limit) evict(list.shift());
+    while (list.length > limit) evict(list.shift(), "own");
     if (peer.kind === "guest") trimGuests();
     void session.closed.then(() => {
       const index = list.indexOf(session);
@@ -288,8 +288,8 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     });
   };
 
-  const evict = (session: E2ESession<Peer> | undefined) => {
-    if (session?.state === "open" && session.peer?.kind === "guest") options.links?.evicted(session.peer.id, "sessions");
+  const evict = (session: E2ESession<Peer> | undefined, reason: "own" | "shared") => {
+    if (session?.state === "open" && session.peer?.kind === "guest") options.links?.evicted(session.peer.id, reason);
     session?.shutdown();
   };
 
@@ -304,7 +304,7 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
   /** Past MAX_GUEST_SESSIONS a guest with a second session loses its oldest, so none loses its only one to another. */
   const trimGuests = () => {
     const lists = [...held].filter(([key]) => key.startsWith("guest ")).map(([, list]) => list);
-    for (let over = lists.reduce((sum, list) => sum + list.length, 0) - MAX_GUEST_SESSIONS; over > 0; over -= 1) evict(lists.find((list) => list.length > 1)?.shift());
+    for (let over = lists.reduce((sum, list) => sum + list.length, 0) - MAX_GUEST_SESSIONS; over > 0; over -= 1) evict(lists.find((list) => list.length > 1)?.shift(), "shared");
   };
 
   function applyGrant(grant: RelayGrant | null): void {
@@ -403,18 +403,24 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     setTimeout(() => relay?.refreshAdmission(), ADMISSION_SETTLE_MS).unref();
   });
   e2e.onAdmissionChange(() => relay?.refreshAdmission());
+  /** Guests an admin removed that may not have been told yet. No other close may reach them first. */
+  const leaving = new Set<string>();
   options.links?.attach({
     descriptor,
     room: () => e2e.guestRoom(),
     added: () => relay?.refreshAdmission(),
-    removed: (id) => void setTimeout(() => {
-      e2e.removeGuest(id, ADMISSION_SETTLE_MS);
-      relay?.refreshAdmission();
-    }, ADMISSION_SETTLE_MS).unref(),
+    removed: (id) => {
+      leaving.add(id);
+      setTimeout(() => {
+        leaving.delete(id);
+        e2e.removeGuest(id, ADMISSION_SETTLE_MS);
+        relay?.refreshAdmission();
+      }, ADMISSION_SETTLE_MS).unref();
+    },
     dropped: () => void setTimeout(() => {
       const identity = e2e.relay;
       const named = new Set(identity ? options.links?.named(keyId(key.publicKey), identity.hostId).map((guest) => guest.id) : []);
-      e2e.closeGuests((id) => !named.has(id));
+      e2e.closeGuests((id) => !named.has(id) && !leaving.has(id));
       relay?.refreshAdmission();
     }, ADMISSION_SETTLE_MS).unref(),
   });

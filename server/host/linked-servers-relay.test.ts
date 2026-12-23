@@ -425,6 +425,26 @@ describe("a link through Seira Relay", () => {
     expect(saidRemoved).toEqual(["gone"]);
   }, 30_000);
 
+  it("tells a removed link so also when another link's sessions end in the same moment", async () => {
+    const relay = await fakeRelay(), head = await inviter(relay), locked = await linked(relay, head, "locked"), gone = await linked(relay, head, "gone");
+    for (let n = 0; n < 5; n += 1) await sync(locked.session, "slt_wrong");
+    await head.made.remove(gone.id, CLI);
+    await gone.session.closed;
+    expect(gone.session.removed).toBe(true);
+    await locked.session.closed;
+    expect(locked.session.removed).toBe(false);
+  }, 30_000);
+
+  it("ends the session and the admission of a link whose joiner stayed away for 30 days", async () => {
+    let skew = 0;
+    const relay = await fakeRelay(), head = await inviter(relay, { now: () => Date.now() + skew }), away = await linked(relay, head, "away");
+    skew = 31 * 24 * 60 * 60_000;
+    head.made.start();
+    expect(head.view()?.state).toBe("ended");
+    await away.session.closed;
+    await until(() => !head.admitted("link", away.token), "the expired link out of the admission set");
+  }, 30_000);
+
   it("comes back when the inviter restarts, and still ends when the inviter then removes it", async () => {
     const relay = await fakeRelay(), before = await inviter(relay), branch = links("branch", relay);
     await branch.made.join(before.invite().text, CLI);
@@ -504,7 +524,7 @@ describe("a link through Seira Relay", () => {
     expect(Math.min(...open())).toBeGreaterThanOrEqual(1);
     const evicted = head.rows.filter((row) => row.action === "linked-server.relay-evict");
     expect(evicted.length).toBeGreaterThan(0);
-    expect(evicted[0]).toMatchObject({ category: "linked-server", target: { kind: "linked-server", name: "p0" }, actor: { kind: "linked-server" }, after: { reason: "sessions", count: 1 } });
+    expect(evicted[0]).toMatchObject({ category: "linked-server", target: { kind: "linked-server", name: "p0" }, actor: { kind: "linked-server" }, after: { reason: "own", count: 1 } });
     expect(new Set(evicted.map((row) => row.target?.id)).size).toBe(evicted.length);
     expect((await http(await phone(relay, head), "GET", "/api/health")).status).not.toBe(404);
   }, 40_000);

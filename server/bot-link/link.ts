@@ -398,6 +398,13 @@ export function createBotLink(deps: BotLinkDeps) {
     send(entry.peer, { t: "cancel", id });
     entry.settle({ ok: false, text });
   }
+  function acknowledged(peer: string, frame: Frame): void {
+    unsent.took(frame);
+    if (frame.t !== "cancel" || !pending.get(frame.id)?.cancelled || !unsent.untaken(frame.id)) return;
+    pending.delete(frame.id);
+    unspool(peer, frame.id);
+    keepAlive();
+  }
   /** Sends a hand-off, its files first where a computer sends them. Files that could not go yet are tried again on a
    * timer and with the next session; ones the Cloud refuses three times end the hand-off with the reason. */
   function dispatch(entry: Pending): void {
@@ -966,7 +973,7 @@ export function createBotLink(deps: BotLinkDeps) {
     outgoing(peer: string, ack: number): Numbered[] {
       const one = live.get(peer);
       if (!one) return [];
-      one.outbox = one.outbox.filter((entry) => { if (entry.seq > ack) return true; counted(one, entry.frame, -1); unsent.took(entry.frame); return false; });
+      one.outbox = one.outbox.filter((entry) => { if (entry.seq > ack) return true; counted(one, entry.frame, -1); acknowledged(peer, entry.frame); return false; });
       const taken: Numbered[] = [];
       let bytes = 0;
       for (const entry of one.outbox) {

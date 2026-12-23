@@ -583,6 +583,35 @@ describe("a guest link", () => {
       expect(near.frames(peer)).toContainEqual({ t: "cancel", id });
       near.link.sessionStarted(peer);
       expect(sent()).toEqual([]);
+      const cancels = () => near.frames(peer).filter((frame) => frame.t === "cancel");
+      expect(cancels()).toHaveLength(1);
+      near.link.outgoing(peer, near.link.outgoing(peer, 0).at(-1)!.seq);
+      near.link.sessionStarted(peer);
+      expect(cancels()).toEqual([]);
+      near.link.receive(peer, [{ t: "result", id, ok: false, text: "Late" }]);
+      expect(near.frames(peer)).toContainEqual({ t: "done", id });
+      expect(near.results).toHaveLength(1);
+    });
+
+    it("counts the time from the update for one sent by a version that did not note what the peer took", async () => {
+      const { near, peer, sent, connected } = await waiting();
+      connected();
+      await until(() => sent().length === 1, "the hand-off");
+      near.stop();
+      const path = join(near.dir, "bot-link.json"), kept = JSON.parse(readFileSync(path, "utf8")) as { taken?: object };
+      delete kept.taken;
+      writeFileSync(path, JSON.stringify(kept));
+      const again = server("near", [scout], { key: KEY_1, exposed: [], unsentMs: DAY_MS }, near.dir);
+      again.knobs.skewMs = 2 * DAY_MS;
+      again.link.setOnline(peer, true);
+      again.link.sessionStarted(peer);
+      await until(() => again.frames(peer).some((frame) => frame.t === "handoff"), "the hand-off sent again");
+      expect((JSON.parse(readFileSync(path, "utf8")) as { taken?: object }).taken).toEqual({});
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(again.results).toEqual([]);
+      again.knobs.skewMs = 3 * DAY_MS + 1_000;
+      await until(() => again.results.length === 1, "the failure");
+      expect(again.results[0]).toMatchObject({ status: "failed", result: expect.stringContaining(LATE) });
     });
 
     it("lets one that the peer took run on, also after a restart", async () => {

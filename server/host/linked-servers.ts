@@ -299,7 +299,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     const count = evictions.count(record?.id ?? "invite");
     if (count === null) return;
     deps.audit({ category: "linked-server", action: "linked-server.relay-evict", target: record ? targetOf(record) : { kind: "linked-server-invite" },
-      actor: record && reason === "sessions" ? peerActor(record) : { kind: "worker" }, after: { reason, count } });
+      actor: record && reason === "own" ? peerActor(record) : { kind: "worker" }, after: { reason, count } });
   }
 
   /** The key of the link whose peer started the work under this root: the root's turn is asked by that peer's bot. */
@@ -343,7 +343,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     const entry = instances.get(id);
     if (!entry?.link.on()) return;
     void entry.dialer?.stop();
-    stopWork(entry.link, entry.key, ENDED_THERE);
+    try { stopWork(entry.link, entry.key, ENDED_THERE); } catch (error) { log(`linked servers: work of an ended link did not stop (${error instanceof Error ? error.message : String(error)})`); }
     entry.link.turnOff(true);
     entry.route?.close();
     log("linked servers: the other server ended a link");
@@ -436,6 +436,13 @@ export function createLinkedServers(deps: LinkedServersDeps) {
 
   function chained(node: Pick<HandoffView, "parentId" | "botId" | "rootId">): string | undefined {
     return node.parentId && isLinkedId(node.botId) && startersOf(node.rootId).length > 0 ? CHAINED : undefined;
+  }
+
+  /** Old records go, and a link whose peer stayed away too long ends, with its relay sessions. */
+  function tidyLinks(): void {
+    const carried = relay.links();
+    for (const entry of instances.values()) entry.link.tidy();
+    if (relay.links() < carried) relay.dropped();
   }
 
   const capOf = (entry: Instance): ApprovalCap => entry.cap();
@@ -738,14 +745,14 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     },
 
     start(): void {
+      tidyLinks();
       for (const entry of instances.values()) {
-        entry.link.tidy();
         if (entry.dialer && entry.link.role() === "dialer") entry.dialer.start({ gentle: true });
       }
       a2a.start();
       settleEnded();
       if (upkeep) return;
-      upkeep = setInterval(() => { for (const entry of instances.values()) entry.link.tidy(); a2a.tidy(); settleEnded(); }, TIDY_MS);
+      upkeep = setInterval(() => { tidyLinks(); a2a.tidy(); settleEnded(); }, TIDY_MS);
       upkeep.unref?.();
     },
 
