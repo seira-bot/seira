@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { opensWithLogin, type DraftPage, type PublishedApp, type PublishedAppDeleteRefusal, type PublishedAppsList } from "../../../shared/published-apps";
 import type { DocumentSummary } from "../../../shared/document";
+import type { SheetSummary } from "../../../shared/sheet";
 import type { WhiteboardSummary } from "../../../shared/whiteboard";
 import { openExternalLink } from "@/lib/app-links";
 import { landOnSearchHit } from "@/lib/focus-message";
@@ -10,6 +11,7 @@ import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { showAppBesideChat } from "@/lib/page-open";
 import { openDocument } from "@/lib/document-open";
+import { openSheet } from "@/lib/sheet-open";
 import { openWhiteboard } from "@/lib/whiteboard-open";
 import { rememberPublishedApps } from "@/lib/published-apps";
 import { api, ApiError } from "@/state/api";
@@ -34,16 +36,17 @@ export function chatFor(app: PublishedApp, state: Pick<AppState, "bots" | "group
   return room ? { type: "select", id: room.id } : bot ? { type: "select", id: bot.id } : null;
 }
 
-type DraftKind = "all" | "whiteboards" | "documents" | "apps";
-type Draft = { kind: "whiteboard" | "document" | "app"; at: number } & ({ board: WhiteboardSummary } | { page: DraftPage } | { doc: DocumentSummary });
-const KIND_OF: Record<Exclude<DraftKind, "all">, Draft["kind"]> = { whiteboards: "whiteboard", documents: "document", apps: "app" };
+type DraftKind = "all" | "whiteboards" | "documents" | "sheets" | "apps";
+type Draft = { kind: "whiteboard" | "document" | "sheet" | "app"; at: number } & ({ board: WhiteboardSummary } | { page: DraftPage } | { doc: DocumentSummary } | { sheet: SheetSummary });
+const KIND_OF: Record<Exclude<DraftKind, "all">, Draft["kind"]> = { whiteboards: "whiteboard", documents: "document", sheets: "sheet", apps: "app" };
 
-/** Whiteboards, documents and pages from chats as one list, the latest change first, without a page that is listed as an Estate. */
-export function draftList(boards: readonly WhiteboardSummary[], pages: readonly DraftPage[], online: readonly PublishedApp[], docs: readonly DocumentSummary[] = []): Draft[] {
+/** Whiteboards, documents, sheets and pages from chats as one list, the latest change first, without a page that is listed as an Estate. */
+export function draftList(boards: readonly WhiteboardSummary[], pages: readonly DraftPage[], online: readonly PublishedApp[], docs: readonly DocumentSummary[] = [], sheets: readonly SheetSummary[] = []): Draft[] {
   const links = new Set(online.map((app) => app.url).filter(Boolean));
   return [
     ...boards.map((board): Draft => ({ kind: "whiteboard", at: board.updatedAt, board })),
     ...docs.map((doc): Draft => ({ kind: "document", at: doc.updatedAt, doc })),
+    ...sheets.map((sheet): Draft => ({ kind: "sheet", at: sheet.updatedAt, sheet })),
     ...pages.filter((page) => !page.publishedUrl || !links.has(page.publishedUrl)).map((page): Draft => ({ kind: page.whiteboard ? "whiteboard" : "app", at: page.at, page })),
   ].sort((a, b) => b.at - a.at);
 }
@@ -57,6 +60,7 @@ export function PublishedAppsPage() {
   const [boards, setBoards] = useState<WhiteboardSummary[]>([]);
   const [pages, setPages] = useState<DraftPage[]>([]);
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
+  const [sheets, setSheets] = useState<SheetSummary[]>([]);
   const [shown, setShown] = useState<DraftKind>("all");
   const showThreads = useShowThreads();
   const back = useRef<HTMLButtonElement>(null);
@@ -87,6 +91,8 @@ export function PublishedAppsPage() {
       .then((list) => { if (!controller.signal.aborted) setPages(list.pages); }, () => undefined);
     api<{ documents: DocumentSummary[] }>("/api/documents?recent=1", { signal: controller.signal })
       .then((list) => { if (!controller.signal.aborted) setDocs(list.documents); }, () => undefined);
+    api<{ sheets: SheetSummary[] }>("/api/sheets?recent=1", { signal: controller.signal })
+      .then((list) => { if (!controller.signal.aborted) setSheets(list.sheets ?? []); }, () => undefined);
     return () => controller.abort();
   }, []);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
@@ -107,6 +113,12 @@ export function PublishedAppsPage() {
     dispatch(chat.action);
     openWhiteboard(board.threadId, { boardId: board.id });
   };
+  const openSheetDraft = (sheet: SheetSummary) => {
+    const chat = chatForThread(sheet.threadId, state);
+    if (!chat) return;
+    dispatch(chat.action);
+    openSheet(sheet.threadId, sheet.id);
+  };
   const openDoc = (doc: DocumentSummary) => {
     const chat = chatForThread(doc.threadId, state);
     if (!chat) return;
@@ -117,8 +129,8 @@ export function PublishedAppsPage() {
     const hit = { ...page, role: "bot", kind: "app", snippet: "", matchStart: 0, matchLength: 0, onActivePath: true };
     void landOnSearchHit(hit, state, dispatch, showThreads).catch(() => dispatch({ type: "error", message: t("chat.conversationGone") }));
   };
-  const drafts = draftList(boards, pages, apps ?? [], docs);
-  const kinds = (["whiteboards", "documents", "apps"] as const).map((kind) => [kind, drafts.filter((draft) => draft.kind === KIND_OF[kind]).length] as const).filter(([, count]) => count > 0);
+  const drafts = draftList(boards, pages, apps ?? [], docs, sheets);
+  const kinds = (["whiteboards", "documents", "sheets", "apps"] as const).map((kind) => [kind, drafts.filter((draft) => draft.kind === KIND_OF[kind]).length] as const).filter(([, count]) => count > 0);
   // The kinds can be picked only while two or more are listed; otherwise every draft shows.
   const mixed = kinds.length > 1;
   const filter: DraftKind = mixed && kinds.some(([kind]) => kind === shown) ? shown : "all";
@@ -180,6 +192,11 @@ export function PublishedAppsPage() {
               )}
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-4">
                 {listed.map((draft) => {
+                  if ("sheet" in draft) {
+                    const { sheet } = draft;
+                    const chat = chatForThread(sheet.threadId, state);
+                    return <DraftDocumentCard key={sheet.id} doc={sheet} kind="sheet" place={chat?.name} onOpen={chat ? () => openSheetDraft(sheet) : undefined} />;
+                  }
                   if ("doc" in draft) {
                     const { doc } = draft;
                     const chat = chatForThread(doc.threadId, state);

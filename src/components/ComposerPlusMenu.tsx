@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { AudioLines, CaseSensitive, Check, FileText, GraduationCap, ListChecks, Paperclip, Phone, Plus, Presentation, Target, X } from "lucide-react";
+import { AudioLines, CaseSensitive, Check, FileText, GraduationCap, ListChecks, Paperclip, Phone, Plus, Presentation, Sheet, Target, X } from "lucide-react";
 import { approvalModeFor } from "../../shared/approval-mode";
 import {
   approvalModeOptions,
@@ -19,6 +19,7 @@ import { isLiveCallRunning, useLiveMedia } from "@/lib/live-call-media";
 import { useStore } from "@/state/store";
 import { createAndOpenWhiteboard } from "@/state/whiteboard-boards";
 import { createAndOpenDocument } from "@/state/documents";
+import { createAndOpenSheet } from "@/state/sheets";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
@@ -161,6 +162,11 @@ function useMakeWhiteboard(threadId: string) {
   return () => { createAndOpenWhiteboard(threadId).catch(() => dispatch({ type: "error", message: t("whiteboard.createFailed") })); };
 }
 
+function useMakeSheet(threadId: string) {
+  const { dispatch } = useStore();
+  return () => { createAndOpenSheet(threadId).catch(() => dispatch({ type: "error", message: t("botPanel.library.newSheetFailed") })); };
+}
+
 function useMakeDocument(threadId: string) {
   const { dispatch } = useStore();
   return () => { createAndOpenDocument(threadId).catch(() => dispatch({ type: "error", message: t("botPanel.library.newDocumentFailed") })); };
@@ -194,6 +200,22 @@ export function DocumentButton({ threadId }: { threadId: string }) {
       className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink"
     >
       <FileText size={16} strokeWidth={1.75} absoluteStrokeWidth />
+    </button>
+  );
+}
+
+export function SheetButton({ threadId }: { threadId: string }) {
+  const make = useMakeSheet(threadId);
+  return (
+    <button
+      type="button"
+      data-ui={ui("composer.sheet")}
+      onClick={make}
+      aria-label={t("composer.sheet")}
+      title={t("composer.sheet")}
+      className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink"
+    >
+      <Sheet size={16} strokeWidth={1.75} absoluteStrokeWidth />
     </button>
   );
 }
@@ -258,6 +280,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, t
   const formatOpen = useFormatToolbarOpen();
   const makeWhiteboard = useMakeWhiteboard(threadId ?? "");
   const makeDocument = useMakeDocument(threadId ?? "");
+  const makeSheet = useMakeSheet(threadId ?? "");
   const items: SidebarMenuItem[] = [
     { key: "attach", ui: ui("composer.attach"), label: t("composer.attachFiles"), icon: <Paperclip size={16} />, onSelect: onAttach },
     ...(goal ? [{
@@ -282,6 +305,12 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, t
       label: t("composer.document"),
       icon: <FileText size={16} />,
       onSelect: makeDocument,
+    } satisfies SidebarMenuItem, {
+      key: "sheet",
+      ui: ui("composer.sheet"),
+      label: t("composer.sheet"),
+      icon: <Sheet size={16} />,
+      onSelect: makeSheet,
     } satisfies SidebarMenuItem] : []),
     ...(circle ? [{
       key: "format",

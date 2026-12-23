@@ -1,4 +1,4 @@
-import { AppWindow, Brain, FilePlus2, FileText, Folder, Globe, Presentation, Zap } from "lucide-react";
+import { AppWindow, Brain, FilePlus2, FileText, Folder, Globe, Presentation, Sheet, Zap } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { t } from "@/lib/i18n";
@@ -7,8 +7,10 @@ import { usePageOpener } from "@/lib/page-open";
 import { shortPath } from "@/lib/short-path";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { openDocument } from "@/lib/document-open";
+import { openSheet } from "@/lib/sheet-open";
 import { openWhiteboard } from "@/lib/whiteboard-open";
 import { createAndOpenDocument, useThreadDocuments } from "@/state/documents";
+import { createAndOpenSheet, useThreadSheets } from "@/state/sheets";
 import { useThreadWhiteboards, useWhiteboardPages } from "@/state/whiteboard-boards";
 import { useStore, visibleMessages, type Bot, type Message } from "@/state/store";
 import { AttachedFileChip } from "../AttachmentPreview";
@@ -94,6 +96,28 @@ export function LibraryTab({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePag
         {...(makeFailed ? { hint: t("botPanel.library.newDocumentFailed") } : {})} onClick={newDocument} />
     </Card>
   );
+  const sheetList = useThreadSheets(bot.threadId, true);
+  const [makingSheet, setMakingSheet] = useState(false);
+  const [sheetFailed, setSheetFailed] = useState(false);
+  const showSheet = (sheetId: string) => {
+    openSheet(bot.threadId, sheetId);
+    if (phone) dispatch({ type: "toggleSettings", open: false });
+  };
+  const newSheet = () => {
+    if (makingSheet) return;
+    setMakingSheet(true);
+    setSheetFailed(false);
+    createAndOpenSheet(bot.threadId).then(() => { if (phone) dispatch({ type: "toggleSettings", open: false }); }, () => setSheetFailed(true)).finally(() => setMakingSheet(false));
+  };
+  const sheets = (
+    <Card label={t("botPanel.library.sheets")} anchor="sheets">
+      {sheetList.map((one) => (
+        <NavRow key={one.id} data-panel-row="sheet" icon={Sheet} title={<span className="block truncate">{one.title}</span>} onClick={() => showSheet(one.id)} />
+      ))}
+      <NavRow data-panel-row="new-sheet" data-ui={ui("panel.newSheet")} icon={Sheet} title={t("botPanel.library.newSheet")} disabled={makingSheet} drill={false}
+        {...(sheetFailed ? { hint: t("botPanel.library.newSheetFailed") } : {})} onClick={newSheet} />
+    </Card>
+  );
   const showInChat = (messageId: string) => {
     dispatch({ type: "focusMessage", threadId: bot.threadId, messageId });
     if (phone) dispatch({ type: "toggleSettings", open: false });
@@ -128,6 +152,7 @@ export function LibraryTab({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePag
           <p className="mt-2">{t("botPanel.library.empty")}</p>
         </div>
         {documents}
+        {sheets}
         {keeps}
       </div>
     );
@@ -159,6 +184,7 @@ export function LibraryTab({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePag
         </Card>
       )}
       {documents}
+      {sheets}
       {shared.length + unshared.length > 0 && (
         <section data-panel-card="files">
           <CardLabel>{t("botPanel.library.files")}</CardLabel>

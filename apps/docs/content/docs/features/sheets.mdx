@@ -1,0 +1,56 @@
+---
+title: Sheets
+description: A spreadsheet of one chat that you and your bot fill in together beside the chat, with formulas and tabs. Download it as Excel or CSV.
+icon: Sheet
+---
+
+A **sheet** is a spreadsheet that belongs to one chat. You and the bot fill it in together: the bot adds or changes cells, you edit it beside the chat, and neither of you writes over a cell the other changed.
+
+Use one for numbers and lists you want to keep and work on, such as a budget, a price list, a schedule or a tracker, instead of a table in a reply.
+
+## Make a sheet
+
+- **Ask the bot.** For example: "Put this month's costs in a sheet with a total." The bot makes it and a **Sheet** card shows in the chat.
+- **The + button** of the message box, then **Sheet**. In Advanced mode, the sheet button next to the + button. An empty sheet opens beside the chat or the room.
+- **The bot panel**, **Library** tab, **Sheets** card, then **New sheet**.
+
+**Open** on a Sheet card, or a sheet's name on the **Library** tab, shows it beside the chat. One page opens there at a time: opening a sheet closes a document, a whiteboard or a page that was open, and the other way round.
+
+## Fill it in
+
+- Click a cell, or move with the arrow keys, and start typing. **Enter** saves and moves down, **Tab** saves and moves right, **Escape** cancels. **Enter** or **F2** on a cell edits what is in it.
+- The bar above the cells shows the cell's address and what you typed in it, the formula too.
+- **Shift** with a click or an arrow key selects a block of cells. **Delete** clears it. Copy and paste work with other spreadsheets: a block you copy elsewhere pastes into the cells from the selected one.
+- The **⋯** of a column or a row header inserts or deletes columns and rows, and sets a column's format. Drag the edge of a column header to change its width. **Add 100 rows** at the bottom makes the sheet longer.
+- The tabs under the cells switch between tabs. **+** adds a tab; double-click a tab, or its **⋯**, to rename or delete it.
+- Click the title at the top to rename the sheet.
+
+## Formulas
+
+A cell that starts with `=` is a formula, such as `=SUM(B2:B10)`, `=B2*C2` or `=IF(D2>100, "high", "ok")`. A formula can point to another tab: `=Costs!B4` or `='Q1 plan'!A1:A5`.
+
+When you insert or delete rows and columns, or rename or delete a tab, the formulas that point there follow. A formula that loses its cells shows `#REF!`.
+
+These functions are there: SUM, PRODUCT, AVERAGE, MIN, MAX, MEDIAN, COUNT, COUNTA, COUNTBLANK, ROUND, ROUNDUP, ROUNDDOWN, INT, ABS, SQRT, POWER, MOD, IF, IFERROR, AND, OR, NOT, CONCAT, CONCATENATE, TEXTJOIN, LEN, UPPER, LOWER, TRIM, LEFT, RIGHT, MID, SUBSTITUTE, SUMIF, COUNTIF, AVERAGEIF, VLOOKUP, HLOOKUP, INDEX, MATCH, TODAY, DATE, YEAR, MONTH, DAY, ISBLANK, ISNUMBER, ISTEXT and ISERROR.
+
+## Formats
+
+A column's format sets how its numbers show: **Number**, **Percent**, **Date**, **Rupiah (IDR)**, **US dollar (USD)**, **Euro (EUR)** or **Plain text**, which keeps what you type as text. **Automatic** shows numbers as they are. Numbers line up on the right, text on the left.
+
+## Working with the bot
+
+While a sheet is open beside the chat, a message you send is about it: "add a total row" or "fill in the prices for March" means this sheet. The bot can read the whole sheet or one tab or range of it.
+
+Each change the bot makes shows as a Sheet card in the chat, with how many cells it changed. When the bot changes the same sheet again right away, the same card counts on.
+
+A cell you changed after the bot last read it is never overwritten: the bot's change is refused, and the bot reads the sheet again first. The same holds for you: if the bot changed a cell, a row or a tab you were working on, your change is refused, the sheet shows the bot's version, and it says so above the cells.
+
+## Download it
+
+**Download** at the top of the sheet gives an **Excel workbook (.xlsx)** with every tab and its formulas, or one tab as **CSV** with the values that its formulas show.
+
+## Who can see it
+
+A sheet is part of its chat. Anyone who can read the chat can read the sheet, and anyone who can send messages in it can edit it. The phone app can't change a sheet. Sheets are in your workspace backups; on a Team Cloud, sheets of private chats stay out of the team's export.
+
+Sheets with your drafts also show on the [Estates](/docs/features/estates) page, under **Drafts**.

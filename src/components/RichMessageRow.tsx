@@ -16,12 +16,13 @@ import { ThemeCard } from "./ThemeCard";
 import { UiPlaceCard } from "./UiPlaceCard";
 import { WhiteboardCard } from "./whiteboard/WhiteboardCard";
 import { DocumentCard } from "./document/DocumentCard";
+import { SheetCard } from "./sheet/SheetCard";
 import { WidgetMessage } from "./widget/WidgetMessage";
 
 export function richRowKind(message: Message): Message["kind"] {
   // Seira's follow-up is text the model reads, drawn under its intro's card row (OptionsCardRow).
   if (message.helperFollowup) return "options";
-  if (message.setupSuggestion || message.taskSuggestions || message.todoBatch || message.settingsCard || message.uiPlace || message.themeCard || message.whiteboardCard || message.documentCard || (message.kind === "goal.run" && message.goalRun) || (message.kind === "burst" && message.burst)) return "widget";
+  if (message.setupSuggestion || message.taskSuggestions || message.todoBatch || message.settingsCard || message.uiPlace || message.themeCard || message.whiteboardCard || message.documentCard || message.sheetCard || (message.kind === "goal.run" && message.goalRun) || (message.kind === "burst" && message.burst)) return "widget";
   if (message.kind === "widget" && !message.widget) return "text";
   if (message.kind === "app" && !message.app) return "text";
   return message.kind;
@@ -43,6 +44,8 @@ export function RichMessageRow({ botId, botName, threadId, message, room }: { bo
         ? <WhiteboardCard threadId={threadId} message={message} viewOnly={room} />
         : message.documentCard
         ? <DocumentCard threadId={threadId} message={message} />
+        : message.sheetCard
+        ? <SheetCard threadId={threadId} message={message} />
         : message.setupSuggestion
         ? <HelperKeySuggestion threadId={threadId} message={message} />
         : message.taskSuggestions

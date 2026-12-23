@@ -81,6 +81,7 @@ import { RoomSetup } from "./RoomSetup";
 import { useComposerDockPad } from "@/lib/composer-dock";
 import { WhiteboardPaneHost } from "./whiteboard/WhiteboardPaneHost";
 import { DocumentPaneHost } from "./document/DocumentPaneHost";
+import { SheetPaneHost } from "./sheet/SheetPaneHost";
 import { GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
 import { awaitedMemberId, showWorkingDots } from "@/lib/turn-tail";
 import { turnNowPhrases } from "@/lib/live-activity"; import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, StreamingReplyContext, streamedReply, useLiveTranscript } from "@/state/live-reply";
@@ -808,6 +809,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} />
       <WhiteboardPaneHost threadId={group.threadId} pane={pagePane} canWrite={canWrite !== false} />
       <DocumentPaneHost threadId={group.threadId} pane={pagePane} canWrite={canWrite !== false} />
+      <SheetPaneHost threadId={group.threadId} pane={pagePane} canWrite={canWrite !== false} />
 
       {showJumpToLatest && (
         <JumpToLatestButton onClick={jumpToLatest} style={{ bottom: composerDock.height }} />

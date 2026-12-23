@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WhiteboardAuthor } from "../shared/whiteboard.ts";
 import { createWhiteboardHost, type WhiteboardHost } from "./host/whiteboard-host.ts";
 import { openDocumentStore } from "./documents/store.ts";
+import { openSheetStore } from "./sheets/store.ts";
 import { openPageBlock, openWhiteboardView } from "./open-page.ts";
 
 const PERSON: WhiteboardAuthor = { kind: "person", id: "p_rama" };
@@ -76,5 +77,20 @@ describe("openPageBlock with a document", () => {
     expect(openPageBlock(store, "t1", { document: { documentId: doc.id } }, null, docs)).toBe(false);
     expect(openPageBlock(store, "t1", { document: { documentId: doc.id, seq: 0, extra: 1 } }, null, docs)).toBe(false);
     docs.close();
+  });
+});
+
+describe("openPageBlock with a sheet", () => {
+  it("names the open sheet of this conversation with no seq, its title only inside a records block", () => {
+    const sheets = openSheetStore(":memory:");
+    const sheet = sheets.create({ threadId: "t1", title: "Budget", creator: { kind: "person", id: "p_rama" } })!;
+    const block = openPageBlock(store, "t1", { sheet: { sheetId: sheet.id, seq: 0 } }, null, null, sheets);
+    expect(block).toContain(`Sheet id "${sheet.id}". Read it with the sheet tool before you change it.`);
+    expect(block).not.toMatch(/seq/);
+    expect(block).toContain("[Records from the open sheet's title.");
+    expect(openPageBlock(store, "t1", { sheet: { sheetId: sheet.id, seq: 2 } }, null, null, sheets)).toContain("It changed after the person last looked.");
+    expect(openPageBlock(store, "t2", { sheet: { sheetId: sheet.id, seq: 0 } }, null, null, sheets)).toBeNull();
+    expect(openPageBlock(store, "t1", { sheet: { sheetId: sheet.id, seq: 0, extra: 1 } }, null, null, sheets)).toBe(false);
+    sheets.close();
   });
 });
