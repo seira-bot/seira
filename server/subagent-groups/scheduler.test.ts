@@ -9,7 +9,7 @@ import { FakeClock } from "../runtime/testing/fake-clock.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import type { PlannedTask } from "./plan.ts";
 import { createGroupScheduler, type GroupLimits, type GroupResult, type GroupScheduler, type TaskRun, type TaskRunResult } from "./scheduler.ts";
-import { stopRestoredGroups, type SubagentGroup } from "./store.ts";
+import { planDigest, stopRestoredGroups, type SubagentGroup } from "./store.ts";
 
 const CHAT = { botId: "chief", threadId: "chat" };
 const MINUTE = 60_000;
@@ -437,6 +437,58 @@ describe("stored groups", () => {
     db.close();
   });
 
+  it("never run a plan that could not have been approved, even one whose digest fits", async () => {
+    const { boot, crash, edit } = world();
+    const first = boot();
+    const plan = reader("a");
+    const { after: _after, ...noOrder } = plan;
+    const broken = [[noOrder], [plan, plan], [{ ...plan, access: "all" }], [{ ...plan, after: ["b"] }], [reader("a", ["b"]), reader("b", ["a"])],
+      [{ ...plan, later: true }], [{ ...plan, approvalMode: "all" }], [{ ...plan, selection: { model: "opus" } }]] as unknown as PlannedTask[][];
+    for (const tasks of broken) expect(() => first.scheduler.propose(CHAT, tasks)).toThrow();
+    const ids = broken.map((tasks) => {
+      const id = first.approved(reader("x"));
+      const group = { ...first.group(id), digest: planDigest(tasks), tasks: tasks.map((task) => ({ plan: task, status: "running", starts: 1 })) };
+      edit(`UPDATE subagent_groups SET json = '${JSON.stringify(group)}' WHERE id = '${id}'`);
+      return id;
+    });
+    const healthy = first.scheduler.propose(CHAT, [reader("ok")]);
+    const server = crash();
+    server.scheduler.approve(healthy.id, healthy.digest);
+    expect(server.started).toEqual(["ok"]);
+    expect(ids.map((id) => server.scheduler.get(id))).toEqual(broken.map(() => "unreadable"));
+  });
+
+  it("do not count as open or done against what their tasks say", () => {
+    const { boot, edit } = world();
+    const server = boot();
+    const [open, done] = [server.approved(reader("a")), server.approved(reader("b"))];
+    edit(`UPDATE subagent_groups SET json = json_set(json, '$.tasks[0].status', 'completed') WHERE id = '${open}';
+      UPDATE subagent_groups SET phase = 'done', json = json_set(json, '$.phase', 'done') WHERE id = '${done}'`);
+    expect([open, done].map((id) => server.scheduler.get(id))).toEqual(["unreadable", "unreadable"]);
+  });
+
+  it("stop a run whose row can no longer be read", () => {
+    const { boot, edit } = world();
+    const server = boot();
+    const id = server.approved(writer("a"));
+    edit("UPDATE subagent_groups SET json = '{'");
+    expect(server.scheduler.cancel(id)).toBe(false);
+    expect(server.live.get("a")!.signal.aborted).toBe(true);
+  });
+
+  it("do not hold up another group when one cannot be written", () => {
+    const { boot, crash, edit } = world();
+    const first = boot();
+    const stuck = first.approved(reader("a"));
+    first.approved(reader("b"));
+    edit(`CREATE TRIGGER one BEFORE UPDATE ON subagent_groups WHEN OLD.id = '${stuck}' BEGIN SELECT RAISE(ABORT, 'no'); END`);
+    const server = crash();
+    expect(server.started).toEqual(["b"]);
+    edit("DROP TRIGGER one");
+    server.scheduler.tick();
+    expect(server.started).toEqual(["b", "a"]);
+  });
+
   it("live in the owner-only runtime database, apart from hand-offs", () => {
     const { path, boot } = world();
     const server = boot();
@@ -471,5 +523,22 @@ describe("stored groups", () => {
     expect(server.statuses(running)).toEqual({ a: "failed/interrupted", b: "failed/interrupted", c: "failed/interrupted" });
     expect(server.delivered).toHaveLength(1);
     expect(server.scheduler.approve(proposed, digest)).toEqual({ ok: false, reason: "withdrawn" });
+  });
+
+  it("do not go on in a restored copy even when only a later version can read them", async () => {
+    const { path, boot, crash, clock, edit } = world();
+    const first = boot();
+    const running = first.approved(reader("a"));
+    const { id: proposed, digest } = first.scheduler.propose(CHAT, [reader("p")]);
+    edit("UPDATE subagent_groups SET json = json_set(json, '$.version', 2)");
+    const db = new DatabaseSync(path);
+    stopRestoredGroups(db, clock.now());
+    db.close();
+    edit("UPDATE subagent_groups SET json = json_set(json, '$.version', 1)");
+    const server = crash();
+    await settled();
+    expect([server.started, server.delivered]).toEqual([[], []]);
+    expect(server.scheduler.get(running)).toBe("unreadable");
+    expect(server.scheduler.approve(proposed, digest)).toEqual({ ok: false, reason: "unreadable" });
   });
 });

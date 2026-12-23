@@ -57,7 +57,7 @@ export interface GroupRunner {
 export type ApproveResult = { ok: true; duplicate: boolean } | { ok: false; reason: "unknown" | "unreadable" | "plan_changed" | "withdrawn" };
 
 export interface GroupScheduler {
-  /** Stores a plan for the person to look at. Starts nothing. */
+  /** Stores a plan for the person to look at. Starts nothing, and throws for tasks that `planGroup` would not return. */
   propose(chat: SubagentGroup["chat"], tasks: readonly PlannedTask[]): SubagentGroup;
   /** `digest` is that of the plan the person saw. Security invariant: only the person's own action may call this. */
   approve(id: string, digest: string): ApproveResult;
@@ -101,6 +101,10 @@ export function createGroupScheduler({ store, runner, now = Date.now, log = (lin
   let closing = false;
   let prunedAt = -Infinity;
 
+  function abortRuns(groupId: string, which: (taskId: string) => boolean = () => true): void {
+    for (const run of runs.values()) if (run.groupId === groupId && which(run.taskId)) run.abort.abort();
+  }
+
   /** Every change to a running group: written first, then the runs it ended are aborted. */
   function change(id: string, edit: (group: SubagentGroup) => boolean): SubagentGroup | undefined {
     const group = store.change(id, (current) => {
@@ -108,7 +112,7 @@ export function createGroupScheduler({ store, runner, now = Date.now, log = (lin
       settleGroup(current, now());
       return true;
     });
-    if (group) for (const run of runs.values()) if (run.groupId === id && taskOf(group, run.taskId)?.status !== "running") run.abort.abort();
+    if (group) abortRuns(id, (taskId) => taskOf(group, taskId)?.status !== "running");
     return group;
   }
 
@@ -116,8 +120,9 @@ export function createGroupScheduler({ store, runner, now = Date.now, log = (lin
   function reconcile(group: SubagentGroup): boolean {
     const cut = group.tasks.filter((task) => task.status === "running" && !runs.has(runKey(group.id, task.plan.id)));
     for (const task of cut) {
-      if (task.plan.access === "write" || task.starts > 1) endTask(task, now(), "failed", { outcome: "interrupted" });
-      else task.status = "queued";
+      const changesNothing = task.plan.access === "none" || task.plan.access === "read";
+      if (changesNothing && task.starts === 1) task.status = "queued";
+      else endTask(task, now(), "failed", { outcome: "interrupted" });
     }
     return cut.length > 0;
   }
@@ -128,17 +133,29 @@ export function createGroupScheduler({ store, runner, now = Date.now, log = (lin
       if (group && group !== "unreadable") return [group];
       if (!unreadable.has(id)) log(`group ${id} is damaged or from another version, so it does not run`);
       unreadable.add(id);
+      abortRuns(id);
       return [];
     });
   }
 
-  function startNext(): boolean {
-    if (runs.size >= limits.server) return false;
+  /** One group's failure never holds up the others: it is left alone until the next tick. */
+  function attempt(id: string, stuck: Set<string>, act: () => void): void {
+    try {
+      act();
+    } catch (error) {
+      stuck.add(id);
+      log(`group ${id} did not go on: ${String(error)}`);
+    }
+  }
+
+  function startNext(stuck: Set<string>): boolean {
+    if (closing || runs.size >= limits.server) return false;
     for (const group of open()) {
+      if (stuck.has(group.id)) continue;
       if ([...runs.values()].filter((run) => run.groupId === group.id).length >= limits.group) continue;
       const next = group.tasks.find((task) => task.status === "queued" && task.plan.after.every((id) => taskOf(group, id)?.status === "completed"));
       if (!next) continue;
-      start(group.id, next.plan.id);
+      attempt(group.id, stuck, () => start(group.id, next.plan.id));
       return true;
     }
     return false;
@@ -200,8 +217,9 @@ export function createGroupScheduler({ store, runner, now = Date.now, log = (lin
     if (closing || ticking) return;
     ticking = true;
     try {
-      for (const { id } of open()) change(id, (group) => [expire(group, now()), reconcile(group)].includes(true));
-      while (startNext());
+      const stuck = new Set<string>();
+      for (const { id } of open()) attempt(id, stuck, () => change(id, (group) => [expire(group, now()), reconcile(group)].includes(true)));
+      while (startNext(stuck));
       for (const group of open()) if (group.phase === "done" && !delivering.has(group.id)) void deliver(group);
       if (now() - prunedAt >= PRUNE_EVERY_MS) {
         store.prune(now() - PRUNE_AFTER_MS);
@@ -247,6 +265,7 @@ export function createGroupScheduler({ store, runner, now = Date.now, log = (lin
         return live.length > 0;
       });
       if (stopped) tick();
+      else if (!withdrawn && store.get(id) === "unreadable") abortRuns(id);
       return Boolean(withdrawn || stopped);
     },
     get: (id) => store.get(id),

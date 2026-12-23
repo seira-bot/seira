@@ -91,9 +91,9 @@ A subagent group (`server/subagent-groups/`) is one row of `subagent_groups` in 
 - **Approval** names the digest of the plan that was shown. It admits the group once; another plan under the same id is refused.
 - **Order**: a task starts once every task it waits for completed, within the limits of its group and of the server. A task that did not complete skips only what depends on it. A stopped run keeps its slot until its engine has stopped.
 - **Stop and deadlines** are written before a run is aborted, and an ended task never reopens. Deadlines are on the wall clock from the approval and from the first start: downtime counts, and a rerun gets no new one.
-- **Restart**: a cut task that may write ends `failed(interrupted)` and is never run again. A cut reader runs once more, then ends the same way. A group in a restored workspace does not go on.
+- **Restart**: a cut task that may write ends `failed(interrupted)` and is never run again. A cut reader runs once more, then ends the same way. A group in a restored workspace does not go on, not even one that only a later version can read.
 - **Result**: stored first, then delivered in the plan's order under a stable `deliveryId`. A crash between the two delivers it again under the same id, so the receiver drops one it already has.
-- A row that is damaged or from another version never runs, and stays as it is.
+- A row that is damaged or from another version never runs and holds up no other group. Its plan is checked again on every read. An open one stays as it is; proposals, withdrawn and delivered groups are removed after 30 days, readable or not.
 
 ## 6. Budgets and clocks
 

@@ -39,7 +39,7 @@ export type ModelChoice = z.infer<typeof modelChoiceSchema>;
 
 const taskIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/);
 
-const taskSchema = z.object({
+export const taskSchema = z.object({
   id: taskIdSchema,
   title: shownText(120),
   instructions: z.string().trim().min(1).max(12_000),
@@ -60,6 +60,8 @@ export type SubagentTask = Omit<z.infer<typeof taskSchema>, "access" | "writes" 
   writes: string[];
   after: string[];
 };
+
+type OrderedTask = Pick<SubagentTask, "id" | "job" | "access" | "writes" | "after">;
 
 export type ProposalProblem =
   | { code: "invalid"; path: string; detail: string }
@@ -87,7 +89,7 @@ function writeSegments(path: string): string[] | null {
 
 const contains = (outer: readonly string[], inner: readonly string[]) => outer.every((segment, index) => inner[index] === segment);
 
-function writeProblems(tasks: readonly SubagentTask[]): ProposalProblem[] {
+function writeProblems(tasks: readonly OrderedTask[]): ProposalProblem[] {
   const problems: ProposalProblem[] = [];
   const claimed: Array<{ taskId: string; path: string; segments: string[] }> = [];
   for (const task of tasks) {
@@ -107,7 +109,7 @@ function writeProblems(tasks: readonly SubagentTask[]): ProposalProblem[] {
   return problems;
 }
 
-function orderProblems(tasks: readonly SubagentTask[]): ProposalProblem[] {
+function orderProblems(tasks: readonly OrderedTask[]): ProposalProblem[] {
   const problems: ProposalProblem[] = [];
   const ids = new Set<string>();
   for (const { id } of tasks) {
@@ -131,6 +133,15 @@ function orderProblems(tasks: readonly SubagentTask[]): ProposalProblem[] {
   return looped.length ? [{ code: "cycle", taskIds: looped }] : [];
 }
 
+/** What is wrong with the tasks as a group, once each has the right shape. */
+export function groupProblems(tasks: readonly OrderedTask[]): ProposalProblem[] {
+  const problems: ProposalProblem[] = tasks.flatMap((task) => {
+    const allowed: readonly SubagentAccess[] = SUBAGENT_JOBS[task.job];
+    return allowed.includes(task.access) ? [] : [{ code: "access_not_in_job" as const, taskId: task.id, job: task.job, access: task.access }];
+  });
+  return [...problems, ...orderProblems(tasks), ...writeProblems(tasks)];
+}
+
 export type ProposalResult = { ok: true; tasks: SubagentTask[] } | { ok: false; problems: ProposalProblem[] };
 
 /** Checks a proposed group without looking at any provider. `raw` comes from a bot, so nothing in it grants anything. The
@@ -146,10 +157,6 @@ export function checkProposal(raw: unknown): ProposalResult {
     writes: [...new Set(task.writes)],
     after: [...new Set(task.after)],
   }));
-  const problems: ProposalProblem[] = tasks.flatMap((task) => {
-    const allowed: readonly SubagentAccess[] = SUBAGENT_JOBS[task.job];
-    return allowed.includes(task.access) ? [] : [{ code: "access_not_in_job" as const, taskId: task.id, job: task.job, access: task.access }];
-  });
-  problems.push(...orderProblems(tasks), ...writeProblems(tasks));
+  const problems = groupProblems(tasks);
   return problems.length ? { ok: false, problems } : { ok: true, tasks };
 }

@@ -10,6 +10,8 @@ import type { Workflow, WorkflowRun } from "../shared/workflows.ts";
 import { openWorkflowStore } from "./workflows/store.ts";
 import { createWhiteboardHost } from "./host/whiteboard-host.ts";
 import type { Assignment } from "./runtime/types.ts";
+import type { PlannedTask } from "./subagent-groups/plan.ts";
+import { planDigest } from "./subagent-groups/store.ts";
 import { createWorkspaceBackupSnapshot, stagedWorkspaceData, stageWorkspaceBackup } from "./workspace-backup.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
@@ -25,6 +27,9 @@ afterEach(() => {
 const directory = () => { const path = mkdtempSync(join(tmpdir(), "seira-team-export-")); scratch.push(path); return path; };
 const json = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value));
 const file = (path: string, text = "x") => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
+
+const GROUP_TASK: PlannedTask = { id: "a", title: "A", instructions: "Look.", job: "research", access: "read", writes: [], after: [],
+  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [] };
 
 const assignment = (id: string, threadId: string): Assignment => ({
   id, rootId: id, depth: 0, origin: { kind: "person", source: "chat", quote: "Ship it" }, requester: { kind: "person", threadId },
@@ -72,7 +77,8 @@ function teamData(root: string): void {
     runtime.insert(assignment("as-team", "main"), { kind: "enqueued", at: 1_000 });
     runtime.insert(assignment("as-bob", "bob-chat"), { kind: "enqueued", at: 1_000 });
     for (const [id, threadId] of [["group-team", "main"], ["group-bob", "bob-chat"]] as const) {
-      runtime.groups.insert({ version: 1, id, chat: { botId: "bot", threadId }, phase: "delivered", digest: "", createdAt: 1_000, tasks: [] });
+      runtime.groups.insert({ version: 1, id, chat: { botId: "bot", threadId }, phase: "proposed", digest: planDigest([GROUP_TASK]), createdAt: 1_000,
+        tasks: [{ plan: GROUP_TASK, status: "queued", starts: 0 }] });
     }
   } finally { runtime.close(); }
   const flow = (id: string, botId: string): Workflow => ({ id, name: `Flow ${id}`, createdAt: 1, updatedAt: 1, steps: [{ id: "a", kind: "bot", botId, instruction: "Collect", position: { x: 0, y: 0 } }], connections: [] });
