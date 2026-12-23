@@ -58,12 +58,13 @@ async function crashable() {
       const made = await bot(key);
       return chat(`/api/bots/${made.id}`, made.threadId, key);
     },
-    room: async (key: string, memberId?: string) => {
+    room: async (key: string, memberId?: string, asked?: string) => {
       const member = memberId ?? (await bot(`${key} member`)).id;
       const { group } = await api("POST", "/api/groups", {
-        name: key, memberIds: [member], setup: { bulletin: "", defaultResponder: { kind: "member", botId: member } },
+        name: key, memberIds: [member], setup: { bulletin: "", defaultResponder: asked ? { kind: "mentions" } : { kind: "member", botId: member } },
       }, 201);
-      return chat(`/api/groups/${group.id}`, group.threadId, key);
+      const made = chat(`/api/groups/${group.id}`, group.threadId, key);
+      return asked ? { ...made, text: `@${asked} ${made.text}` } : made;
     },
     lines: async (one: Chat) => (await messages(one)).filter((message) => message.sendId === one.sendId),
     /** Turns, since the last crash, whose prompt asks the chat's own words. */
@@ -75,8 +76,8 @@ async function crashable() {
       const { bots } = await (await fetch(`${url}/api/bots`)).json() as { bots: Array<{ busy?: boolean }> };
       return bots.every((one) => !one.busy);
     },
-    crash: async () => {
-      await waitForExit(server, { signal: "SIGKILL" });
+    crash: async (signal: "SIGKILL" | "SIGTERM" = "SIGKILL") => {
+      await waitForExit(server, { signal, graceMs: 20_000 });
       writeFileSync(promptLog, "");
     },
     /** No signal lands between the save of a message and the start of its turn, so take away what the turn left: the
@@ -152,7 +153,7 @@ it("answers a message once when the client sends it again after a server crash",
   } finally { await s.close(); }
 }, 120_000);
 
-it("starts a room message that waited for a busy member, but not one that a person stopped or another caller repeats", async () => {
+it.each(["SIGKILL", "SIGTERM"] as const)("starts a room message that waited for a busy member at %s, but not one that was stopped or overtaken, or that another caller repeats", async (signal) => {
   const s = await crashable();
   try {
     const kai = await s.bot("Kai");
@@ -160,7 +161,9 @@ it("starts a room message that waited for a busy member, but not one that a pers
     await s.send(busy);
     await expect.poll(() => s.turns(busy), wait).toBe(1);
     const waiting = await s.room("room_waiting", kai.id), stopped = await s.room("room_stopped", kai.id);
-    for (const room of [waiting, stopped]) {
+    const overtaken = await s.room("room_overtaken", kai.id, "Kai");
+    const rooms = [waiting, stopped, overtaken];
+    for (const room of rooms) {
       await s.send(room);
       await expect.poll(async () => (await s.messages(room)).length, wait).toBeGreaterThan(1);
       // While it waits, a resend only repeats the receipt.
@@ -169,7 +172,7 @@ it("starts a room message that waited for a busy member, but not one that a pers
     await s.api("POST", `${stopped.path}/interrupt`, { threadId: stopped.threadId }, 200);
     await expect.poll(async () => (await s.lines(stopped))[0].turnOwed, wait).toBeUndefined();
 
-    await s.crash();
+    await s.crash(signal);
     s.finish(true);
     await s.start();
     await expect.poll(async () => [s.turns(busy), await s.settled()], wait).toEqual([1, true]);
@@ -178,14 +181,17 @@ it("starts a room message that waited for a busy member, but not one that a pers
     const repeated = await s.send(waiting, 202, waiting.text, s.browser);
     expect(repeated.message.via).toBe("api");
     await s.send(stopped);
+    // A newer line that asks nobody: a turn on the older line would take this one as its request.
+    await s.api("POST", `${overtaken.path}/messages`, { text: "A note for the team", threadId: overtaken.threadId }, 202, s.browser);
+    await s.send(overtaken);
     expect(await s.settled()).toBe(true);
-    expect([waiting, stopped].map(s.turns)).toEqual([0, 0]);
+    expect(rooms.map(s.turns)).toEqual([0, 0, 0]);
 
     await s.send(waiting);
     await expect.poll(async () => [s.turns(waiting), await s.settled()], wait).toEqual([1, true]);
     await s.send(waiting);
-    expect([waiting, stopped].map(s.turns)).toEqual([1, 0]);
-    for (const room of [waiting, stopped]) expect(await s.lines(room)).toHaveLength(1);
+    expect(rooms.map(s.turns)).toEqual([1, 0, 0]);
+    for (const room of rooms) expect(await s.lines(room)).toHaveLength(1);
   } finally { await s.close(); }
 }, 120_000);
 

@@ -476,7 +476,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             if (accepted.kind === "conflict") {
               throw new PublicError("sendId already belongs to another message", 409);
             }
-            if (accepted.kind === "match" && savedWithoutTurn({ message: accepted.message,
+            if (accepted.kind === "match" && savedWithoutTurn({ message: accepted.message, messages: store.messagesFor(threadId),
               work: deps.coordinator.inThread(threadId, { since: accepted.message.at }), starting: groupThreadIsWorking(group.id, threadId), sender: messageSender(auth), via })) {
               saved = accepted.message;
             } else if (accepted.kind === "match") {

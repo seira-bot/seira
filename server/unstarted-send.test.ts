@@ -7,7 +7,7 @@ const line = (extra: Partial<Message> = {}): Message =>
   ({ id: "m1", at: 1_000, role: "user", kind: "text", text: "ship it", sendId: "send_0123456789abcdef", turnOwed: true, ...extra }) as Message;
 
 const check = (extra: Partial<Message> = {}, more: Partial<UnstartedSendCheck> = {}): boolean =>
-  savedWithoutTurn({ message: line(extra), work: [], starting: false, ...more });
+  savedWithoutTurn({ message: line(extra), messages: [line({ id: "m0" }), line(extra)], work: [], starting: false, ...more });
 
 describe("savedWithoutTurn", () => {
   it("is true for a line that owes a turn and that no work followed", () => {
@@ -24,6 +24,12 @@ describe("savedWithoutTurn", () => {
     expect(check({}, { work: [{ createdAt: 1_000 }] })).toBe(false);
     expect(check({}, { starting: true })).toBe(false);
     expect(check({ requestCancelled: true })).toBe(false);
+    expect(check({ requestPending: false })).toBe(false);
+  });
+
+  it("is false after a newer line of a person, but not after a notice", () => {
+    expect(check({}, { messages: [line(), line({ id: "m2", role: "bot", kind: "activity" })] })).toBe(true);
+    expect(check({}, { messages: [line(), line({ id: "m2" })] })).toBe(false);
   });
 
   it("is false when someone else, or another route, repeats the line", () => {
@@ -38,12 +44,11 @@ describe("savedWithoutTurn", () => {
 });
 
 describe("settleTurnOwed", () => {
-  it("takes the mark away only when the run recorded no work", () => {
+  it("writes only when there is a mark", () => {
     const patchMessage = vi.fn();
-    settleTurnOwed({ patchMessage }, "t", line(), () => [{ createdAt: 1_000 }]);
-    settleTurnOwed({ patchMessage }, "t", line({ turnOwed: undefined }), () => []);
+    settleTurnOwed({ patchMessage }, "t", line({ turnOwed: undefined }));
     expect(patchMessage).not.toHaveBeenCalled();
-    settleTurnOwed({ patchMessage }, "t", line(), () => [{ createdAt: 900 }]);
+    settleTurnOwed({ patchMessage }, "t", line());
     expect(patchMessage).toHaveBeenCalledExactlyOnceWith("t", "m1", { turnOwed: undefined });
   });
 });
