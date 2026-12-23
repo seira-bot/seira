@@ -24,7 +24,7 @@ import { ensurePrivateDir } from "../data-dir.ts";
  * - A message that is deleted for everyone or expired has no reaction and no vote.
  * - `removeNumber` deletes every row of a number and its search rows. Nothing is written for that number after it, also when
  *   a history import still runs.
- * - After `removeNumber` the file and its write-ahead log hold no text of the number. After any other deletion they can still
+ * - After `removeNumber` and `clearRemovedText` the file and its write-ahead log hold no text of the number. After any other deletion they can still
  *   hold parts of it: `secure_delete` clears the place of the row, but not an older copy that a page split left behind, and
  *   the search index keeps the words until SQLite merges it.
  * - The log table has no message text, no contact name and no phone number.
@@ -180,12 +180,16 @@ export interface ChatStore {
    * Deletes every row of a number, also its log and search rows, in one transaction. It covers every table of the database
    * that has a `number_id` column. The rows of other numbers stay.
    * `droppedMedia` lists the media that no number uses any more. The store drops everything that still arrives for this id,
-   * so an id is never used again.
-   * Then it rewrites the whole file, so no text of the number stays in it. This blocks the server while it runs.
-   *
-   * It throws when a step fails or when a reader blocks it. Call it again then: it continues, and a second call is safe.
+   * so an id is never used again. A second call is safe.
+   * Delete those files, and then call `clearRemovedText`.
    */
   removeNumber(numberId: string): Pick<StoreResult, "droppedMedia">;
+  /**
+   * Rewrites the whole file after `removeNumber`, so no text of the number stays in it. This blocks the server while it
+   * runs, and it needs free disk space. It throws when it fails or when a reader blocks it: call it again then. It does not
+   * repeat a rewrite that succeeded.
+   */
+  clearRemovedText(): void;
   chat(numberId: string, chat: string): StoredChat | undefined;
   messages(numberId: string, chat: string): StoredMessage[];
   /** The file of a message that `messages` returns now, so not of a private, deleted or expired one. */
@@ -424,8 +428,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     `SELECT t.name FROM sqlite_master t JOIN pragma_table_info(t.name) c WHERE t.type = 'table' AND c.name = 'number_id'`,
   );
   const removedNumbers = new Set<string>();
-  /** The removals that failed after their rows were deleted: the media to report, and if the file was rewritten. */
-  const removals = new Map<string, { hashes: Set<string>; rewritten: boolean }>();
+  /** False from a removal until the file was rewritten after it. */
+  let rewritten = true;
 
   /** Runs `work` in one transaction. A failure rolls everything back and throws to the caller. */
   function inTransaction<T>(work: () => T): T {
@@ -694,30 +698,28 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     removeNumber(numberId) {
       // Before the deletion, so a running import writes nothing more also when the deletion fails.
       removedNumbers.add(numberId);
-      const removal = removals.get(numberId) ?? { hashes: new Set<string>(), rewritten: false };
-      const deleted = inTransaction(() => {
-        for (const { sha256 } of numberMediaHashes.all(numberId) as { sha256: string }[]) removal.hashes.add(sha256);
+      const droppedMedia = inTransaction(() => {
+        const hashes = (numberMediaHashes.all(numberId) as { sha256: string }[]).map((row) => row.sha256);
         eraseNumberSearch.run(numberId);
-        let rows = 0;
         for (const { name } of numberTables.all() as { name: string }[]) {
-          rows += Number(db.prepare(`DELETE FROM "${name.replaceAll('"', '""')}" WHERE number_id = ?`).run(numberId).changes);
+          db.prepare(`DELETE FROM "${name.replaceAll('"', '""')}" WHERE number_id = ?`).run(numberId);
         }
         // FTS5 keeps the words of a deleted row in its index until the parts of the index are merged.
         db.exec("INSERT INTO wa_message_fts (wa_message_fts) VALUES ('optimize')");
-        return rows;
+        return hashes.filter((sha256) => !mediaInUse.get(sha256));
       });
-      removals.set(numberId, removal);
-      if (deleted > 0) removal.rewritten = false;
-      if (!removal.rewritten) {
+      rewritten = false;
+      return { droppedMedia };
+    },
+    clearRemovedText() {
+      if (!rewritten) {
         // SQLite leaves old copies of rows in the unused part of pages that it split. Only a rewrite of the file drops them.
         db.exec("VACUUM");
-        removal.rewritten = true;
+        rewritten = true;
       }
       // SQLite reports a checkpoint that a reader blocks in its answer, not as an error.
       const { busy } = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number };
       if (busy !== 0) throw new Error("The write-ahead log is in use.");
-      removals.delete(numberId);
-      return { droppedMedia: [...removal.hashes].filter((sha256) => !mediaInUse.get(sha256)) };
     },
     chat(numberId, chat) {
       const row = db.prepare("SELECT * FROM wa_chat WHERE number_id = ? AND chat_jid = ?").get(numberId, chat) as Row | undefined;

@@ -1,7 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -96,7 +95,7 @@ describe("removal of a number (AC-43)", () => {
   it("writes the removal down before it deletes anything, and deletes nothing when it cannot", () => {
     const context = seed();
     const { driver, calls } = engine(OK);
-    const store = { mediaDir: context.store.mediaDir, removeNumber: vi.fn((number: string) => {
+    const store = { mediaDir: context.store.mediaDir, clearRemovedText: () => context.store.clearRemovedText(), removeNumber: vi.fn((number: string) => {
       expect(onDisk(context.dir)).toEqual({ numbers: ["n1"] });
       return context.store.removeNumber(number);
     }) };
@@ -185,6 +184,8 @@ describe("removal of a number (AC-43)", () => {
     const context = seed();
     const good = readFileSync(context.numbers.file, "utf8");
     writeFileSync(context.numbers.file, "{");
+    const removeNumber = vi.spyOn(context.store, "removeNumber");
+    const clear = vi.spyOn(context.store, "clearRemovedText");
     const { driver, calls } = engine(OK);
     const { removals } = open(context, driver);
     removals.remove("n1");
@@ -197,12 +198,14 @@ describe("removal of a number (AC-43)", () => {
     expect(removals.pending()).toEqual([]);
     expect(context.numbers.read().numbers.map((number) => number.id)).toEqual(["n2"]);
     expect(calls.filter((call) => call === "logout n1")).toHaveLength(1);
+    expect(removeNumber).toHaveBeenCalledOnce();
+    expect(clear).toHaveBeenCalledOnce();
   });
 
   it("tries the deletion of the chats again when the store failed", async () => {
     const context = seed();
     let broken = true;
-    const store = { mediaDir: context.store.mediaDir, removeNumber: (number: string) => {
+    const store = { mediaDir: context.store.mediaDir, clearRemovedText: () => context.store.clearRemovedText(), removeNumber: (number: string) => {
       if (broken) throw new Error(`${number} pineapple`);
       return context.store.removeNumber(number);
     } };
@@ -247,20 +250,26 @@ describe("removal of a number (AC-43)", () => {
     expect(context.numbers.read().numbers).toEqual([]);
   });
 
-  it("deletes the files at the next try when a reader kept the store busy", async () => {
+  it("deletes the files before it rewrites the store, and repeats only the rewrite when that fails", async () => {
     const context = seed();
-    const reader = new DatabaseSync(context.store.file, { readOnly: true });
-    closers.push(() => reader.close());
-    reader.exec("BEGIN; SELECT COUNT(*) FROM wa_message");
+    const removeNumber = vi.spyOn(context.store, "removeNumber");
+    const read = vi.spyOn(context.numbers, "read");
+    const clear = vi.spyOn(context.store, "clearRemovedText").mockImplementationOnce(() => {
+      expect(existsSync(join(context.store.mediaDir, own))).toBe(false);
+      throw new Error("disk full");
+    });
     const { removals } = open(context, engine(OK).driver);
     removals.remove("n1");
-    await vi.advanceTimersByTimeAsync(500);
-    expect(removals.pending()).toEqual(["n1"]);
-    reader.exec("COMMIT");
-    await vi.advanceTimersByTimeAsync(500);
-    expect(removals.pending()).toEqual([]);
+    expect(clear).toHaveBeenCalledOnce();
     expect(existsSync(join(context.store.mediaDir, own))).toBe(false);
     expect(existsSync(join(context.store.mediaDir, shared))).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(removals.pending()).toEqual(["n1"]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(removals.pending()).toEqual([]);
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(removeNumber).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledOnce();
   });
 
   it("writes nothing more after it was closed, also when the answer to a logout is still on its way", async () => {

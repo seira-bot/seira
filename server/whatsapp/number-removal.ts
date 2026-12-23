@@ -15,7 +15,7 @@ const MAX_RETRY_MS = 60_000;
 export type NumberRemovalsOptions = {
   /** The `wa/` folder. */
   dir: string;
-  store: Pick<ChatStore, "removeNumber" | "mediaDir">;
+  store: Pick<ChatStore, "removeNumber" | "clearRemovedText" | "mediaDir">;
   numbers: Pick<NumbersConfigStore, "read" | "write">;
   driver: Pick<WhatsAppDriver, "unregister" | "request">;
   /** Gets one fixed-label line. The line has no number, no name and no message content. */
@@ -71,19 +71,31 @@ export function openNumberRemovals(options: NumberRemovalsOptions): NumberRemova
     }
   }
 
-  /** Each step runs also when another one fails: a broken `numbers.json` must not keep the chats. */
-  function erase(numberId: string): boolean {
-    const chats = attempt(() => {
-      const { droppedMedia } = store.removeNumber(numberId);
-      // A file that stays is unused now, so the media cache deletes it when it opens.
-      attempt(() => deleteMediaFiles(store.mediaDir, droppedMedia), "a media file could not be deleted");
-    }, "the chats could not be deleted yet");
-    const records = attempt(() => {
-      const config = numbers.read();
-      const kept = config.numbers.filter((number) => number.id !== numberId);
-      if (kept.length < config.numbers.length) numbers.write({ numbers: kept });
-    }, "the records could not be deleted yet");
-    return chats && records;
+  /**
+   * The local part of one removal. Each call does what is left of it and tells if everything is done. The chats and the
+   * records do not wait for each other: a broken `numbers.json` must not keep the chats.
+   */
+  function localRemoval(numberId: string): () => boolean {
+    let rows = false;
+    let chats = false;
+    let records = false;
+    return () => {
+      chats ||= attempt(() => {
+        if (!rows) {
+          const { droppedMedia } = store.removeNumber(numberId);
+          rows = true;
+          // Before the rewrite, which needs free space. A file that stays is unused, so the media cache deletes it when it opens.
+          attempt(() => deleteMediaFiles(store.mediaDir, droppedMedia), "a media file could not be deleted");
+        }
+        store.clearRemovedText();
+      }, "the chats could not be deleted yet");
+      records ||= attempt(() => {
+        const config = numbers.read();
+        const kept = config.numbers.filter((number) => number.id !== numberId);
+        if (kept.length < config.numbers.length) numbers.write({ numbers: kept });
+      }, "the records could not be deleted yet");
+      return chats && records;
+    };
   }
 
   /** A logout is safe to repeat: the second one answers `not_linked`. */
@@ -98,7 +110,7 @@ export function openNumberRemovals(options: NumberRemovalsOptions): NumberRemova
     }
   }
 
-  async function finish(numberId: string, erased: boolean): Promise<void> {
+  async function finish(numberId: string, erase: () => boolean, erased: boolean): Promise<void> {
     let signedOut = false;
     for (let retryMs = FIRST_RETRY_MS; ; retryMs = Math.min(MAX_RETRY_MS, retryMs * 2)) {
       signedOut ||= await signOut(numberId);
@@ -117,13 +129,19 @@ export function openNumberRemovals(options: NumberRemovalsOptions): NumberRemova
         timer.unref?.();
         timers.add(timer);
       });
-      erased ||= erase(numberId);
+      erased ||= erase();
     }
+  }
+
+  /** The local part runs before this returns. */
+  function begin(numberId: string): void {
+    const erase = localRemoval(numberId);
+    void finish(numberId, erase, erase());
   }
 
   for (const numberId of unfinished) {
     driver.unregister(numberId);
-    void finish(numberId, erase(numberId));
+    begin(numberId);
   }
 
   return {
@@ -133,7 +151,7 @@ export function openNumberRemovals(options: NumberRemovalsOptions): NumberRemova
       save([...unfinished, numberId]);
       unfinished.add(numberId);
       driver.unregister(numberId);
-      void finish(numberId, erase(numberId));
+      begin(numberId);
     },
     pending: () => [...unfinished],
     settled: () => (closed || unfinished.size === 0 ? Promise.resolve() : new Promise<void>((resolve) => idle.push(resolve))),

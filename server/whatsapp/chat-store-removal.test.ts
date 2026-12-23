@@ -142,6 +142,7 @@ describe("removal of a number from the store (AC-43)", () => {
     }
     expect(textOf(store)).toContain("zebrafish");
     expect(store.removeNumber("n1")).toEqual({ droppedMedia: [] });
+    store.clearRemovedText();
 
     const copy = join(store.file, "..", "copy.db");
     const raw = new DatabaseSync(store.file, { readOnly: true });
@@ -169,28 +170,35 @@ describe("removal of a number from the store (AC-43)", () => {
     expect(textOf(store)).not.toContain("zebra fish tank");
   });
 
-  it("is not finished while a reader keeps old pages in the write-ahead log", () => {
+  it("is not cleared while a reader keeps old pages in the write-ahead log, and rewrites the file once", () => {
     const store = open();
     fill(store, "n1", "zebrafish");
-    store.store("n1", msg({ id: "M3", media: file(own) }), "live");
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    const rewrites = () => exec.mock.calls.filter(([sql]) => sql === "VACUUM").length;
     const reader = new DatabaseSync(store.file, { readOnly: true });
     try {
       reader.exec("BEGIN; SELECT COUNT(*) FROM wa_message");
-      expect(() => store.removeNumber("n1")).toThrow("in use");
-      expect(() => store.removeNumber("n1")).toThrow("in use");
-      expect(store.messages("n1", chat)).toEqual([]);
+      store.removeNumber("n1");
+      expect(() => store.clearRemovedText()).toThrow("in use");
+      expect(() => store.clearRemovedText()).toThrow("in use");
       expect(textOf(store)).toContain("zebrafish");
       reader.exec("COMMIT");
+      store.clearRemovedText();
+      expect(textOf(store)).not.toContain("ebrafish");
+      expect(rewrites()).toBe(1);
+      store.removeNumber("n2");
+      store.clearRemovedText();
+      expect(rewrites()).toBe(2);
     } finally {
       reader.close();
+      exec.mockRestore();
     }
-    expect(store.removeNumber("n1").droppedMedia.sort()).toEqual([shared, own]);
-    expect(textOf(store)).not.toContain("ebrafish");
   });
 
-  it("is not finished when the file could not be rewritten", () => {
+  it("rewrites the file again when the rewrite failed", () => {
     const store = open();
     fill(store, "n1");
+    store.removeNumber("n1");
     const real = DatabaseSync.prototype.exec;
     let rewrites = 0;
     const exec = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql: string) {
@@ -198,30 +206,10 @@ describe("removal of a number from the store (AC-43)", () => {
       return real.call(this, sql);
     });
     try {
-      expect(() => store.removeNumber("n1")).toThrow("disk full");
-      expect(store.removeNumber("n1")).toEqual({ droppedMedia: [shared] });
+      expect(() => store.clearRemovedText()).toThrow("disk full");
+      store.clearRemovedText();
       expect(rewrites).toBe(2);
     } finally {
-      exec.mockRestore();
-    }
-  });
-
-  it("rewrites the file again only when a later try deleted more rows", () => {
-    const store = open();
-    fill(store, "n1");
-    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
-    const rewrites = () => exec.mock.calls.filter(([sql]) => sql === "VACUUM").length;
-    const other = new DatabaseSync(store.file);
-    try {
-      other.exec("BEGIN; SELECT COUNT(*) FROM wa_message");
-      expect(() => store.removeNumber("n1")).toThrow("in use");
-      expect(() => store.removeNumber("n1")).toThrow("in use");
-      expect(rewrites()).toBe(1);
-      other.exec("COMMIT; INSERT INTO wa_contact (number_id, jid, name) VALUES ('n1', 'late', 'Example')");
-      store.removeNumber("n1");
-      expect(rewrites()).toBe(2);
-    } finally {
-      other.close();
       exec.mockRestore();
     }
   });
