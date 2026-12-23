@@ -371,6 +371,11 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     deleteVotesOf.run(numberId, chat, message);
   }
 
+  /** Two people can use the same message id. The reactions and votes stay while one of the messages does. */
+  function eraseOrphanedAddons(numberId: string, chat: string, message: string): void {
+    if (findById.all(numberId, chat, message).length === 0) eraseAddons(numberId, chat, message);
+  }
+
   const reactions = { label: "reaction", find: findReaction, put: putReaction };
   const votes = { label: "vote", find: findVote, put: putVote };
 
@@ -448,7 +453,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
 
     // A message that is already past its time is not kept: the purge job would remove it at once.
     if (message.expires_at !== undefined && message.expires_at <= now()) {
-      if (findById.all(numberId, chat, message.id).length === 0) eraseAddons(numberId, chat, message.id);
+      eraseOrphanedAddons(numberId, chat, message.id);
       return discarded(numberId, "expired");
     }
 
@@ -515,8 +520,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         const perNumber = new Map<string, number>();
         for (const row of rows) {
           deleteFts.run(row.seq);
-          eraseAddons(row.number_id, row.chat_jid, row.id);
           deleteMessage.run(row.seq);
+          eraseOrphanedAddons(row.number_id, row.chat_jid, row.id);
           perNumber.set(row.number_id, (perNumber.get(row.number_id) ?? 0) + 1);
         }
         const dropped: string[] = [];

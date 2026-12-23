@@ -10,7 +10,7 @@ use whatsapp_rust::wacore_binary::JidExt as _;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use super::message::hex_sha256;
-use super::{Account, LAST_MOMENT, address, message_id};
+use super::{Account, address, message_id};
 use crate::command::{Jid, MessageId};
 use crate::event::{PollVote, Reaction};
 
@@ -84,14 +84,10 @@ impl Addon<'_> {
         })
     }
 
-    /// The clock of the sender puts two quick changes in the right order, which whole seconds cannot do.
-    /// A clock that is ahead must not make every later change look old.
+    /// The time of WhatsApp decides. The clock of the sender can be wrong, so it only puts two changes in
+    /// the same second in order.
     fn made_at(&self, claimed: Option<i64>) -> i64 {
-        claimed
-            .filter(|claimed| *claimed > 0)
-            .map_or(self.at, |claimed| {
-                claimed.min(self.at + 999).min(LAST_MOMENT)
-            })
+        claimed.map_or(self.at, |claimed| claimed.clamp(self.at, self.at + 999))
     }
 }
 

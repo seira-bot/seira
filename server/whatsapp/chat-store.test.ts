@@ -675,6 +675,57 @@ describe("reactions and poll votes", () => {
     expect(count(dir, "wa_reaction")).toBe(0);
   });
 
+  describe("when two people use the same message id", () => {
+    const other = "1555010002@s.whatsapp.net";
+    const live = msg({ chat: group });
+    const expiring = msg({ chat: group, sender: other, expires_at: 5_000 });
+
+    it("keeps them until the last of the messages is purged", () => {
+      let time = 1_000;
+      const { store, dir } = open({ now: () => time });
+      store.store(number, { ...live, expires_at: 8_000 }, "live");
+      store.store(number, expiring, "live");
+      addReactionAndVote(store, group);
+      time = 6_000;
+      expect(store.purgeExpired().removed).toBe(1);
+      expect(count(dir, "wa_reaction")).toBe(1);
+      expect(count(dir, "wa_vote")).toBe(1);
+      time = 9_000;
+      expect(store.purgeExpired().removed).toBe(1);
+      expect(count(dir, "wa_reaction")).toBe(0);
+      expect(count(dir, "wa_vote")).toBe(0);
+    });
+
+    it("keeps them when the other message arrives already expired", () => {
+      const { store, dir } = open({ now: () => 6_000 });
+      store.store(number, live, "live");
+      addReactionAndVote(store, group);
+      expect(store.store(number, expiring, "live").outcome).toBe("discarded");
+      expect(count(dir, "wa_reaction")).toBe(1);
+      expect(count(dir, "wa_vote")).toBe(1);
+    });
+
+    it("stores a new one while one of the messages is still there", () => {
+      let time = 1_000;
+      const { store } = open({ now: () => time });
+      store.store(number, live, "live");
+      store.store(number, expiring, "live");
+      time = 6_000;
+      addReactionAndVote(store, group);
+    });
+  });
+
+  it("writes nothing when a part of the work fails", () => {
+    const { store, dir } = open();
+    const raw = new DatabaseSync(join(dir, "chats.db"));
+    raw.exec("CREATE TRIGGER fixture_failure BEFORE INSERT ON wa_log BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+    raw.close();
+    expect(() => store.storeReaction(number, react())).toThrow("fixture failure");
+    expect(() => store.storeVote(number, vote())).toThrow("fixture failure");
+    expect(count(dir, "wa_reaction")).toBe(0);
+    expect(count(dir, "wa_vote")).toBe(0);
+  });
+
   it("stores none for a private chat, a community or a status update", () => {
     const { store, dir } = open({ keepPrivate: (_n, chat) => chat === person });
     store.upsertGroup(number, { chat: community, kind: "community" });

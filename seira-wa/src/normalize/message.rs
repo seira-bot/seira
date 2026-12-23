@@ -150,6 +150,13 @@ pub(super) struct Opened<'a> {
     pub group_status: bool,
 }
 
+impl Opened<'_> {
+    /// It has content of its own, or changes a message. A client can put a reaction next to that.
+    pub fn is_message(&self) -> bool {
+        self.content.protocol_message.is_set() || body(self.content).is_some()
+    }
+}
+
 /// Opens the same wrappers as `get_base_message` of the client. That one does not say which wrappers it
 /// opened, and `is_view_once` of the client looks into only two of them.
 ///

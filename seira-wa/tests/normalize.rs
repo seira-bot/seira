@@ -842,15 +842,37 @@ fn a_reaction_of_the_number_from_another_device_is_kept() {
 
 #[test]
 fn a_clock_that_is_wrong_cannot_hide_a_later_change() {
-    let at = |sent| {
+    let at = |second, sent| {
+        let mut info = info(ANN, ANN);
+        info.timestamp = time(second);
         let content = reaction_to(key("OLD1", None, None), "x", sent);
-        reaction(info(ANN, ANN), content).unwrap().at
+        reaction(info, content).unwrap().at
     };
-    assert_eq!(at(AT * 1000 - 4000), AT * 1000 - 4000);
-    assert_eq!(at(AT * 1000 + 60_000), AT * 1000 + 999);
-    assert_eq!(at(i64::MAX), AT * 1000 + 999);
-    assert_eq!(at(0), AT * 1000);
-    assert_eq!(at(-1), AT * 1000);
+    assert_eq!(at(AT, AT * 1000 + 250), AT * 1000 + 250);
+    for ahead in [AT * 1000 + 60_000, i64::MAX] {
+        assert_eq!(at(AT, ahead), AT * 1000 + 999);
+    }
+    for behind in [AT * 1000 - 300_000, 0, i64::MIN] {
+        assert_eq!(at(AT, behind), AT * 1000);
+    }
+    // The second device is five minutes behind.
+    assert!(at(AT, AT * 1000 + 250) < at(AT + 60, (AT - 240) * 1000));
+}
+
+#[test]
+fn a_reaction_or_a_vote_does_not_hide_other_content() {
+    let with = |mut message: wa::Message| {
+        message.reaction_message = Some(Default::default()).into();
+        let first = from_ann(message.clone()).unwrap();
+        message.reaction_message = None.into();
+        message.poll_update_message = Some(Default::default()).into();
+        assert_eq!(from_ann(message).unwrap(), first);
+        first
+    };
+    assert_eq!(with(words("hi"))["text"], "hi");
+    assert_eq!(with(picture())["kind"], "image");
+    let delete = protocol(Type::REVOKE, key("OLD1", Some(true), None), None);
+    assert_eq!(with(delete)["change"], "delete");
 }
 
 #[test]
@@ -962,6 +984,11 @@ fn a_vote_finds_the_creator_and_the_address_that_closed_it() {
     let other = || key("POLL1", Some(false), None);
     assert!(opens(info(ANN, ME), vote_for(other(), rice, ANN, ME)));
     assert!(opens(info(ANN, ANN), vote_for(other(), rice, MY_LID, ANN)));
+    let mut to = info(ANN, ME);
+    to.source.recipient_alt = Some(jid(ann_lid));
+    assert!(opens(to, vote_for(other(), rice, ann_lid, ME)));
+    // The account voted on another device, under its other address.
+    assert!(opens(info(ANN, ME), vote_for(other(), rice, ANN, MY_LID)));
     // The account has two addresses in a group, and the client may know two of the voter.
     let mine = key("POLL1", Some(false), Some(ME));
     let mut from = info(TEAM, ANN);

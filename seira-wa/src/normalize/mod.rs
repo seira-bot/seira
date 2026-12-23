@@ -127,7 +127,7 @@ pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
     })
 }
 
-/// `None` when the message is not a reaction and not about a poll. The inner `None` is one that has nothing
+/// `None` when the message is more than a reaction or a change to a poll, or neither. The inner `None` is one that has nothing
 /// to store.
 fn addon(
     arrived: &InboundMessage,
@@ -136,6 +136,9 @@ fn addon(
     account: &Account,
 ) -> Option<Option<Arrived>> {
     let opened = open(&arrived.message)?;
+    if opened.is_message() {
+        return None;
+    }
     let addon = Addon {
         chat,
         source: &arrived.info.source,
