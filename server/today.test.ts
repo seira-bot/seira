@@ -431,17 +431,27 @@ describe("the one list the Inbox, the Board and a place's dot count", () => {
     for (const [threadId, botId, who] of each) {
       w.parked.push({ id: `parked-${who}`, botId, threadId, question: `Enter ${who} bank password`, createdAt: at(12) });
       w.runs.push({ id: `run-${who}`, routineId: `r-${who}`, routineName: `Report of ${who}`, botId, status: "failed", manual: false, threadId, scheduledFor: at(9), finishedAt: at(9, 10), error: "x" });
-      w.fail(threadId, at(13), `You've hit your usage limit (${who})`);
     }
     w.runs.push({ id: "run-early", routineId: "r-early", routineName: "Never started", botId: w.atlas.id, status: "failed", manual: false, scheduledFor: at(9), finishedAt: at(9, 10), error: "x" });
     const list = (mine: (threadId: string) => boolean, admin = true) => needsYouNow({ ...w.sources(), handoffs: () => handoffs }, { ...ADMIN, admin, inbox: { rows: [], mine },
       waitingCards: () => each.map(([threadId, botId, who]) => waiting(`todo:${who}`, botId, threadId, { question: `Question of ${who}` })) }, NOW);
     const forOwner = list((threadId) => threadId !== guest.threadId), forGuest = list((threadId) => threadId === guest.threadId, false);
-    expect(ids(forOwner.filter((item) => item.kind !== "usage-limit"))).toEqual(["handoff:h-owner", "parked-owner", "routine:run-early", "routine:run-owner"]);
-    expect(forOwner.filter((item) => item.kind === "usage-limit")).toEqual([expect.objectContaining({ threadId: own.threadId })]);
+    expect(ids(forOwner)).toEqual(["handoff:h-owner", "parked-owner", "routine:run-early", "routine:run-owner"]);
     expect(JSON.stringify(forOwner)).not.toContain("guest");
     expect(ids(forGuest), "a run with no conversation is its bot's owner's").toEqual(["handoff:h-guest", "parked-guest", "routine:run-guest"]);
     expect(JSON.stringify(forGuest)).not.toContain("owner");
+  });
+
+  it("tells an admin of an engine or connection problem in another person's conversation, without the words of the tool", () => {
+    const w = world();
+    const guest = w.store.createTask(w.pepper.id, "Guest chat", false)!;
+    w.fail(guest.threadId, at(13), "You've hit your usage limit");
+    w.tool(guest.threadId, at(12), "mcp__composio__GMAIL_FETCH_EMAILS", false, { output: "Error: 401 unauthorized for guest@example.com" });
+    const list = (admin: boolean, mine: boolean) => needsYouNow(w.sources(), { ...ADMIN, admin, inbox: { rows: [], mine: () => mine } }, NOW);
+    expect(list(true, false).map((item) => [item.kind, "text" in item && item.text])).toEqual(expect.arrayContaining([["connection", ""], ["usage-limit", "You've hit your usage limit"]]));
+    expect(JSON.stringify(list(true, false))).not.toContain("guest@example.com");
+    expect(JSON.stringify(list(true, true))).toContain("guest@example.com");
+    expect(list(false, true), "only an admin can fix it").toEqual([]);
   });
 
   it("leaves out a card of a conversation that waits on someone else, with nothing else open there (security)", () => {

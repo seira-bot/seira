@@ -293,7 +293,9 @@ export function needsYouNow(sources: TodaySources, viewer: TodayViewer, now = Da
 }
 
 function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, seen: (threadId: string | undefined, at?: number) => threadId is string, now: number): NeedsYouItem[] {
-  /** Security: a conversation whose waits the Inbox leaves out for this viewer gives this list nothing either. */
+  /** Security: a conversation whose waits the Inbox leaves out for this viewer adds no wait, no failed work and no
+   * words of a tool to this list. An engine, credit, computer or connection problem there still reaches an admin,
+   * because nobody else is told. */
   const others = (threadId: string | undefined): boolean => Boolean(threadId && viewer.inbox?.mine && !viewer.inbox.mine(threadId));
   const mainThread = (botId: string) => sources.bots.find((bot) => bot.id === botId)?.threadId;
   const rows = attentionRows(now - NEEDS_YOU_WINDOW_MS).filter((row) => seen(row.threadId, row.at));
@@ -340,7 +342,6 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   const settled = (botId: string, at: number) => (lastTurnByBot.get(botId) ?? -Infinity) > at;
 
   for (const row of rows) {
-    if (others(row.threadId)) continue;
     if (row.kind === "options") {
       const card = parse<QuestionCard>(row.card);
       const botId = botOf(row);
@@ -362,7 +363,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
     if (cause === null) {
       const app = toolApps(row.name, row.input ?? undefined)[0];
       if (app && row.output && BROKEN_CONNECTION.test(row.output)) {
-        keep(`connection:${app}`, { kind: "connection", id: row.id, at: row.at, app: toolkitName(app), botIds: [botId], threadId: row.threadId, text: plainTitle(row.output) });
+        keep(`connection:${app}`, { kind: "connection", id: row.id, at: row.at, app: toolkitName(app), botIds: [botId], threadId: row.threadId, text: others(row.threadId) ? "" : plainTitle(row.output) });
         connectionApps.set(`connection:${app}`, app);
       }
       continue;
