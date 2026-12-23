@@ -27,8 +27,7 @@ export interface TodayLine {
   outcomes: OutcomeCounts;
 }
 
-/** Only what the person can fix: never an approval. Each kind has exactly
- * one next action in the clients. */
+/** One thing that waits on the person. Each kind has exactly one next action in the clients. */
 export type NeedsYouItem =
   | { kind: "signed-out"; id: string; at: number; instanceId: string; botIds: string[]; threadId?: string }
   | { kind: "usage-limit"; id: string; at: number; instanceId?: string; botIds: string[]; threadId: string; text: string;
@@ -37,6 +36,8 @@ export type NeedsYouItem =
   | { kind: "out-of-credit"; id: string; at: number; credit: TrialCreditRefusal; botIds: string[]; threadId: string }
   | { kind: "connection"; id: string; at: number; app: string; botIds: string[]; threadId: string; text: string }
   | { kind: "place"; id: string; at: number; place: PlaceRow; botIds: string[]; threadId: string }
+  /** A question, an approval, or a conversation or todo that waits on the person. `id` is the ask's message id, or the
+   * Board card's id when no ask is open there. */
   | { kind: "question"; id: string; at: number; botId: string; threadId: string; text: string }
   /** Work one bot handed to another that failed; `id` is its Board card's id, `text` what was asked for and `error` the
    * failure's own words. It goes once the card moves to Done. */
@@ -45,8 +46,11 @@ export type NeedsYouItem =
   | { kind: "failed-run"; id: string; at: number; botId: string; routineId: string; threadId?: string; text: string; error?: string }
   /** On a Team Cloud: a teammate tagged this person, or a bot passed them a message. `from` names who, and `fromEmail`
    * is that teammate's address when a person (not a bot) sent it; `messageId` is the line to open. It goes once they
-   * open that conversation or write in it. */
-  | { kind: "message"; id: string; at: number; botId: string; threadId: string; messageId?: string; from: string; fromEmail?: string; text: string };
+   * open that conversation or write in it. Off a team: news that asks for a decision, with `decision` set. */
+  | { kind: "message"; id: string; at: number; botId: string; threadId: string; messageId?: string; from: string; fromEmail?: string; text: string; decision?: true };
+
+/** Whether an item counts as needing the person. A message is for their information unless it asks for a decision. */
+export const countsAsNeed = (item: NeedsYouItem): boolean => item.kind !== "message" || item.decision === true;
 
 export interface TodayReport {
   since: number;

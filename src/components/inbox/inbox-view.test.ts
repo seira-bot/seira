@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { approvalRow, inboxView, messageRow, questionRow, reportRow, settledRow } from "@/testing/inbox-fixture";
 import type { InboxRow } from "../../../shared/inbox";
-import { askOf, choiceResponse, choicesOf, closeResponse, inboxItems, isDecision, isNews, listedRows, quickActions, rowsIn, subjectOf, tabCounts, waitingCount } from "./inbox-view";
+import type { NeedsYouItem } from "../../../shared/today";
+import { askOf, choiceResponse, choicesOf, closeResponse, inboxFixes, inboxItems, isDecision, isNews, listedRows, quickActions, rowsIn, subjectOf, tabCounts, waitingCount } from "./inbox-view";
 
 describe("the inbox's lines", () => {
   it("lists what waits on the person and their news as one list, newest first, and leaves settled lines out", () => {
@@ -92,9 +93,21 @@ describe("grouped news", () => {
     expect(inboxItems(rows)).toMatchObject([{ kind: "group", rows: [{ id: "p" }, { id: "q" }] }]);
   });
 
-  it("counts each open decision once, read or not, and unread news", () => {
+  it("counts each open decision once, read or not, and no news, before the server's list is read", () => {
     const view = inboxView([{ ...approvalRow, unread: false }, news("read-decision", 3, { decision: true, unread: false }), news("unread-decision", 3, { decision: true, unread: true }),
       news("unread", 2, { unread: true }), news("read", 1), settledRow]);
-    expect(waitingCount(view)).toBe(4);
+    expect(waitingCount(null, view)).toBe(3);
+  });
+
+  it("counts the server's list, less a line settled here and a message that asks for no decision", () => {
+    const base = { at: 1, botId: "eli", threadId: "eli-main" };
+    const items: NeedsYouItem[] = [
+      { kind: "question", id: approvalRow.id, ...base, text: "Approve" }, { kind: "failed-handoff", id: "handoff:h", ...base, text: "Draft" },
+      { kind: "message", id: "news", ...base, from: "Eli", text: "Done" }, { kind: "message", id: "asks", ...base, from: "Eli", text: "Pick one", decision: true },
+    ];
+    const view = inboxView([approvalRow, news("asks", 3, { decision: true })]);
+    expect(waitingCount(items, view)).toBe(3);
+    expect(waitingCount(items, inboxView([{ ...approvalRow, tab: "done" }, news("asks", 3)]))).toBe(1);
+    expect(inboxFixes(items, view).map((item) => item.id), "each has its own line in the list above").toEqual(["handoff:h"]);
   });
 });

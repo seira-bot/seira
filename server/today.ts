@@ -6,6 +6,8 @@ import { isPersistentQuestionCard, type QuestionRequestCardData } from "../share
 import type { TurnDigest } from "../shared/digest.ts";
 import { isClientCancellation } from "../shared/client-cancel.ts";
 import { failedTurnCause } from "../shared/failed-turn.ts";
+import type { InboxRow } from "../shared/inbox.ts";
+import type { BoardCard } from "../shared/board.ts";
 import type { PlaceRow, PlaceState } from "../shared/place-view.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
 import type { RoutineRef } from "./bot-visibility.ts";
@@ -27,6 +29,20 @@ export interface TodayViewer {
   /** A Team Cloud: whether an ask in this conversation is this viewer's. It then holds approvals too, since each one
    * waits on the one person it is for. */
   asks?(botId: string | undefined, threadId: string): boolean;
+  /** What this viewer's Inbox lists as waiting on them. */
+  inbox?: InboxWaits;
+  /** The conversations and todos that wait on the person on this viewer's Board. */
+  waitingCards?(): readonly BoardCard[];
+}
+
+/** The open asks and decisions of one Inbox. Security: a row is here only when its viewer may answer it. */
+export interface InboxWaits {
+  rows: readonly InboxRow[];
+  /** The Inbox's own conversation, for a row that names no other. */
+  home?: { botId: string; threadId: string };
+  /** Set off a team, where `rows` holds every open ask the viewer may answer: whether what this conversation waits for is
+   * the viewer's, not a guest's. */
+  mine?(threadId: string): boolean;
 }
 
 type RunRecord = Pick<RoutineRun,
@@ -127,6 +143,9 @@ function approvalText(card: QuestionCard & { tool?: string }) {
 export function questionText(card: QuestionCard): string {
   return plainTitle(card.questionRequest?.questions?.[0]?.question || (card.requestType === "question" && card.subtitle) || card.title || card.subtitle || "");
 }
+
+const isApproval = (card: QuestionCard): boolean => card.requestType === "permission" || Boolean(card.tool);
+const askText = (card: QuestionCard) => (isApproval(card) ? approvalText(card) : { text: questionText(card) });
 
 export function reportAccess(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, now: number) {
   const runs: RunRecord[] = [];
@@ -294,6 +313,27 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
     const newer = item.at >= previous.at ? item : previous;
     items.set(key, "botIds" in newer ? { ...newer, botIds } as NeedsYouItem : newer);
   };
+  /** A sign-in or a password row names only the site or the secret; the work that rests on it says what to do there. */
+  const waitText = (threadId: string, label: string) =>
+    sources.parked.find((work) => work.threadId === threadId && !work.decide && work.question?.includes(label) && seen(threadId, work.createdAt))?.question ?? label;
+  const answeredFor = new Set<string>();
+  for (const row of [...viewer.inbox?.rows ?? []].sort((a, b) => a.at - b.at)) {
+    const from = row.origin ?? viewer.inbox?.home;
+    if (!from || (row.origin && viewer.asks && !viewer.asks(from.botId, from.threadId))) continue;
+    const base = { id: row.id, at: row.at, botId: from.botId, threadId: from.threadId };
+    if (row.kind !== "ask") {
+      keep(`message:${row.id}`, { kind: "message", ...base, messageId: row.id, from: row.from.name, text: plainTitle(row.text), decision: true });
+      continue;
+    }
+    answeredFor.add(from.threadId);
+    const copied = row.card?.requestId;
+    if (copied) {
+      items.delete(askedIn.get(copied) ?? "");
+      askedIn.set(copied, `ask:${row.id}`);
+    }
+    keep(`ask:${row.id}`, { kind: "question", ...base, ...(row.card ? askText(row.card) : { text: plainTitle(waitText(from.threadId, row.text)) }) });
+  }
+  const notTheirs = new Set<string>();
   const settled = (botId: string, at: number) => (lastTurnByBot.get(botId) ?? -Infinity) > at;
 
   for (const row of rows) {
@@ -301,12 +341,14 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
       const card = parse<QuestionCard>(row.card);
       const botId = botOf(row);
       if (!card || !botId || card.outboundRequest || card.quotaSwitch || card.teamMemoryRequest || card.autoApplied) continue;
-      const approval = viewer.asks !== undefined && (card.requestType === "permission" || Boolean(card.tool));
+      if (answeredFor.has(row.threadId)) continue;
+      if (viewer.inbox?.mine) { notTheirs.add(row.threadId); continue; }
+      const approval = viewer.asks !== undefined && isApproval(card);
       if (!(approval || isPersistentQuestionCard(card)) || (viewer.asks && !viewer.asks(botId, row.threadId))) continue;
       const earlier = card.requestId ? askedIn.get(card.requestId) : undefined;
       if (earlier && earlier !== `question:${row.threadId}`) items.delete(earlier);
       if (card.requestId) askedIn.set(card.requestId, `question:${row.threadId}`);
-      keep(`question:${row.threadId}`, { kind: "question", id: row.id, at: row.at, botId, threadId: row.threadId, ...(approval ? approvalText(card) : { text: questionText(card) }) });
+      keep(`question:${row.threadId}`, { kind: "question", id: row.id, at: row.at, botId, threadId: row.threadId, ...askText(card) });
       continue;
     }
     if (!viewer.admin || row.kind !== "activity" || !row.name) continue;
@@ -355,7 +397,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   }
 
   for (const work of sources.parked) {
-    if (!work.question || work.decide || items.has(`question:${work.threadId}`) || !seen(work.threadId, work.createdAt) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
+    if (!work.question || work.decide || items.has(`question:${work.threadId}`) || answeredFor.has(work.threadId) || notTheirs.has(work.threadId) || !seen(work.threadId, work.createdAt) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
     keep(`question:${work.threadId}`, { kind: "question", id: work.id, at: work.createdAt, botId: work.botId, threadId: work.threadId, text: plainTitle(work.question) });
   }
 
@@ -365,6 +407,13 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
     const error = card.error ? { error: card.error } : {};
     if (card.kind === "handoff" && card.threadId) keep(card.id, { kind: "failed-handoff", id: card.id, at: card.updatedAt, botId: card.botId, threadId: card.threadId, text: card.title, ...error });
     else if (card.kind === "routine" && card.routineId) keep(card.id, { kind: "failed-run", id: card.id, at: card.updatedAt, botId: card.botId, routineId: card.routineId, ...(card.threadId ? { threadId: card.threadId } : {}), text: card.title, ...error });
+  }
+
+  for (const card of viewer.waitingCards?.() ?? []) {
+    const threadId = card.threadId ?? sources.bots.find((bot) => bot.id === card.botId)?.threadId;
+    if (!threadId || items.has(`question:${threadId}`) || answeredFor.has(threadId) || notTheirs.has(threadId)) continue;
+    if ((viewer.asks && !viewer.asks(card.botId, threadId)) || (viewer.inbox?.mine && !viewer.inbox.mine(threadId))) continue;
+    keep(card.threadId ? `question:${threadId}` : card.id, { kind: "question", id: card.id, at: card.updatedAt, botId: card.botId, threadId, text: plainTitle(card.question || card.title) });
   }
 
   return [...items.values()].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || b.at - a.at);

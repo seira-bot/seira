@@ -16,14 +16,13 @@ export const TODO_CHIPS_SHOWN = 2;
 export interface TodoChipData {
   /** Newest first. */
   byMessage: ReadonlyMap<string, readonly Todo[]>;
-  picker: string | null;
   statusOf: (todoId: string) => Todo["status"] | undefined;
   bots: readonly Bot[];
 }
 
 /** One read of the todos for a whole conversation view; each message row asks the result for its own chips. */
 export function useTodoChips(): TodoChipData {
-  const { todos, picker } = useTodos();
+  const { todos } = useTodos();
   const bots = useStoreSelector((state) => state.bots);
   return useMemo(() => {
     const byMessage = new Map<string, Todo[]>();
@@ -32,8 +31,8 @@ export function useTodoChips(): TodoChipData {
       if (id) byMessage.set(id, [...(byMessage.get(id) ?? []), todo]);
     }
     const status = new Map(todos.map((todo) => [todo.id, todo.status]));
-    return { byMessage, picker, statusOf: (id: string) => status.get(id), bots };
-  }, [todos, picker, bots]);
+    return { byMessage, statusOf: (id: string) => status.get(id), bots };
+  }, [todos, bots]);
 }
 
 function Chips({ todos, chips, end }: { todos: readonly Todo[]; chips: TodoChipData; end: boolean }) {
@@ -44,7 +43,7 @@ function Chips({ todos, chips, end }: { todos: readonly Todo[]; chips: TodoChipD
     <div data-todo-chips="" className={cn("mt-1 flex flex-wrap items-center gap-1 px-1", end ? "justify-end" : "justify-start")}>
       {shown.map((todo) => {
         const bot = todo.botId ? chips.bots.find((one) => one.id === todo.botId) : undefined;
-        const status = todoStatusLabel(todo, chips.picker, chips.statusOf);
+        const status = todoStatusLabel(todo, chips.statusOf);
         const label = bot ? t("chat.todo.chip", { status, bot: bot.name }) : t("chat.todo.chipNoBot", { status });
         return (
           <button key={todo.id} type="button" data-todo-chip={todo.id} title={t("chat.todo.chipOpen")} onClick={() => openTodoOnBoard(dispatch, todo.id)}

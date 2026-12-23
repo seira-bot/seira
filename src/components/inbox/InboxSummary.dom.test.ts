@@ -202,6 +202,7 @@ describe("opening the panel", () => {
     openInbox();
     await mount(createElement(InboxPanel));
     await settle();
-    expect(server.calls.map((call) => call.path)).toEqual(["/api/inbox"]);
+    expect(server.calls.map((call) => call.path)).toContain("/api/inbox");
+    expect(server.calls.map((call) => call.path)).not.toContain("/api/inbox/summary");
   });
 });

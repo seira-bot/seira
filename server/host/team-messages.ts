@@ -24,6 +24,7 @@ import { PASS } from "../routes/table.ts";
 import type { PresenceAnswer } from "./brief.ts";
 import type { BotRecord, GroupRecord, Message, Store, StoreChange } from "../store.ts";
 import type { TeamPeople } from "../team-people.ts";
+import type { InboxWaits } from "../today.ts";
 import { currentTimeZone } from "../time-zone.ts";
 import { loadMemory } from "../workspace.ts";
 import { OUTSIDE_REFUSAL } from "./outside-fence.ts";
@@ -376,12 +377,13 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       const me = sessionPerson(auth);
       return team && me ? inbox.view(me.key) : null;
     },
-    /** How many of the viewer's lines wait on them. */
-    count(auth: RequestAuth): number | null {
-      if (!team && deps.place) return deps.place.count(auth);
-      const me = sessionPerson(auth);
+    /** The open asks and decisions in the viewer's inbox, or in the owner's when nobody asks. */
+    waiting(auth: RequestAuth | null): InboxWaits | undefined {
+      if (!team && deps.place) return deps.place.waiting(auth);
+      const me = auth ? sessionPerson(auth) : null;
       const view = team && me ? inbox.view(me.key) : null;
-      return view ? view.rows.filter((row) => row.tab === "needs-you" || (row.tab === "info" && row.unread)).length : null;
+      if (!view) return undefined;
+      return { rows: view.rows.filter((row) => row.tab === "needs-you"), ...(view.botId && view.threadId ? { home: { botId: view.botId, threadId: view.threadId } } : {}) };
     },
     /** The viewer is done with a line of news in their inbox. */
     markDone(auth: RequestAuth, id: string): ReturnType<PersonInbox["markDone"]> {

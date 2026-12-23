@@ -24,6 +24,7 @@ import { setAttentionPinned } from "./attention-pinned";
 import { InboxPanel } from "./InboxPanel";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { useInboxRecentThreads } from "./recent-threads";
+import { setNeedsYou } from "@/state/needs-you";
 import { senderLabel, waitingCount } from "./inbox-view";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -73,6 +74,7 @@ afterEach(() => {
   act(() => root.unmount());
   closeInbox();
   setInboxView(null);
+  setNeedsYou(null);
   setTeamPeople(null);
   document.body.innerHTML = "";
   vi.useRealTimers();
@@ -80,12 +82,12 @@ afterEach(() => {
 });
 
 describe("the Inbox row", () => {
-  it("counts what waits on the person, not news they read or anything settled", async () => {
+  it("counts what waits on the person, not news or anything settled", async () => {
     setInboxView(placeView([approval, question, news, read, settled]));
     await mount(row());
-    expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("3");
-    expect(inboxButton()!.getAttribute("aria-label")).toBe("Inbox, 3 waiting");
-    expect(waitingCount(placeView([approval, question, news, read, settled]))).toBe(3);
+    expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("2");
+    expect(inboxButton()!.getAttribute("aria-label")).toBe("Inbox, 2 waiting");
+    expect(waitingCount(null, placeView([approval, question, news, read, settled]))).toBe(2);
   });
 
   it("stays with no count when nothing waits, and before the list arrives", async () => {
@@ -119,14 +121,14 @@ describe("the Inbox row", () => {
     expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("9+");
   });
 
-  it("counts what a team's person has to fix, except what the inbox lists already", async () => {
+  it("counts the server's list, and shows what has no line in the inbox", async () => {
     setInboxView(placeView([question]));
-    setTeamPeople({ people: [], me: null, admin: true, needsYou: [
+    setNeedsYou([
       { kind: "signed-out", id: "s", at: AT, instanceId: "claude", botIds: ["eli"] },
       { kind: "question", id: "same", at: AT, botId: "eli", threadId: "eli-launch", text: "Which page?" },
       { kind: "question", id: "own", at: AT, botId: "eli", threadId: "eli-main", text: "In their own chat" },
       { kind: "message", id: "m", at: AT, botId: "eli", threadId: "t", from: "Ada", text: "An inbox line" },
-    ] });
+    ]);
     await mount(row());
     expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("3");
     server.answer = placeView([question]);
