@@ -408,10 +408,16 @@ copy_data() { # file
   chmod 600 "$part" && mv -f "$part" "$1"
 }
 # Which of two servers may run after a clone is in clone-move.json. Going back to another state of it would let both run,
-# so the data goes back only with the record as it is now.
+# so the data goes back only with the record as it is now. A folder that a clone holds has the format 1000000000 in its
+# marker (server/data-format.ts): then a record that is gone is no reason to take the copy's.
 clone_record_kept() { # file
-  local live="$DATA/clone-move.json" now
-  if as_user test ! -e "$live" && as_user test ! -L "$live"; then return 0; fi
+  local live="$DATA/clone-move.json" marker="$DATA/data-format.json" now
+  if as_user test ! -e "$live" && as_user test ! -L "$live"; then
+    if as_user test ! -e "$marker" && as_user test ! -L "$marker"; then return 0; fi
+    as_user test -f "$marker" && as_user test ! -L "$marker" || return 1
+    now=$(as_user timeout 30 cat -- "$marker" 2>/dev/null) || return 1
+    case "$now" in *1000000000*) return 1 ;; *) return 0 ;; esac
+  fi
   as_user test -f "$live" && as_user test ! -L "$live" || return 1
   now=$(as_user timeout 30 cat -- "$live" 2>/dev/null) && [ -n "$now" ] || return 1
   [ "$now" = "$(gzip -dc "$1" 2>/dev/null | tar -xOf - ./clone-move.json 2>/dev/null)" ]
@@ -419,11 +425,14 @@ clone_record_kept() { # file
 # Puts the data back from `file`: what the newer version wrote is moved aside first, then removed once the copy is back.
 restore_data() { # file
   aside="$DATA/.seira-update-replaced"
+  # It is the same in the copy, and stays in place: a restore cut short must not leave a held server without its record.
+  record=""
+  if as_user test -e "$DATA/clone-move.json"; then record=--exclude=./clone-move.json; fi
   as_user rm -rf -- "$aside" || return 1
   as_user mkdir -m 0700 -- "$aside" || return 1
   # shellcheck disable=SC2046
-  as_user find "$DATA" -mindepth 1 -maxdepth 1 ! -name .seira-update-replaced $(for name in $SKIP; do printf '! -name %s ' "$name"; done) -exec mv -t "$aside" -- {} + || return 1
-  if ! gzip -dc "$1" | as_user tar -C "$DATA" -xf -; then return 1; fi
+  as_user find "$DATA" -mindepth 1 -maxdepth 1 ! -name .seira-update-replaced ! -name clone-move.json $(for name in $SKIP; do printf '! -name %s ' "$name"; done) -exec mv -t "$aside" -- {} + || return 1
+  if ! gzip -dc "$1" | as_user tar -C "$DATA" ${record:+"$record"} -xf -; then return 1; fi
   as_user rm -rf -- "$aside"
 }
 # Keeps the KEEP newest copies. A run the server asked for never removes a copy from a person's run.
@@ -533,20 +542,19 @@ update_to() { # by
 # Puts the version set aside and the data from `copy` back: 1 when that version is healthy again, else 2.
 roll_back() { # version copy
   parent=$(dirname "$PKG")
-  earlier=$(cat "$JOURNAL" 2>/dev/null)
   journal step=rolling-back "from=$1" "copy=$2"
   if ! stop_server; then
     say "The server did not stop, so nothing was put back. The data from before is in $2. Run sudo $RUNNER --rollback when the server is stopped."
     return 2
   fi
-  if ! clone_record_kept "$2"; then
-    if [ -n "$earlier" ]; then journal "$earlier"; else rm -f "$JOURNAL"; fi
-    start_server
-    say "This server took part in a move to or from another server after that copy of its data was made. Going back would let both servers work, so the version and the data were left as they are. The copy is in $2."
-    return 2
-  fi
   if ! as_user test -d "$parent/.seira-previous"; then
     say "The version from before is gone, so it could not be put back. The data from before is in $2."
+    return 2
+  fi
+  if ! clone_record_kept "$2"; then
+    rm -f "$JOURNAL"
+    start_server
+    say "This server took part in a move to or from another server after that copy of its data was made. Going back would let both servers work, so the version and the data were left as they are, and the server was started again. The copy is in $2. A newer version can still be installed: sudo $RUNNER --now"
     return 2
   fi
   if ! as_user rm -rf -- "$PKG" || ! as_user mv -- "$parent/.seira-previous" "$PKG" || ! restore_data "$2"; then

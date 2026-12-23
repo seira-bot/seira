@@ -47,7 +47,8 @@ function markerIn(dataDir: string): DataFormatMarker | null | "unreadable" {
     // A byte-order mark is what some editors put in front of JSON; the format behind it is still readable.
     const marker = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as Partial<DataFormatMarker & { dataFormat: number }> | null;
     const held = marker?.format === HELD_FORMAT;
-    const format = held ? marker.dataFormat : marker?.format;
+    // A hold that lost the real number stays a hold, in a format nothing reads.
+    const format = held && !Number.isInteger(marker.dataFormat) ? HELD_FORMAT : held ? marker.dataFormat : marker?.format;
     if (marker && typeof format === "number" && Number.isInteger(format) && format >= 1) {
       return { format, held, writtenBy: typeof marker.writtenBy === "string" ? marker.writtenBy : "unknown", writtenAt: typeof marker.writtenAt === "string" ? marker.writtenAt : "" };
     }

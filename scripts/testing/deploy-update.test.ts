@@ -540,27 +540,25 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
   describe("after a clone to or from another server", () => {
     const record = (box: ReturnType<typeof install>) => join(box.data, ".seira", "clone-move.json");
 
-    it("goes back when the clone's record is the same in the copy, and refuses when it changed since", () => {
-      for (const [before, after] of [["frozen", "frozen"], ["staged", "revoked"], [null, "frozen"]] as const) {
-        const box = install();
-        if (before) writeFileSync(record(box), before);
-        expect(box.run().status).toBe(0);
-        writeFileSync(record(box), after);
-        const left = tree(box.data), env = box.env();
-        const back = box.run(["--rollback", "--yes"]);
-        if (before === after) {
-          expect(back.status, back.stdout).toBe(0);
-          expect(box.state().containers.seira.image).toBe(OLD.id);
-          continue;
-        }
-        expect(back.status, back.stdout).toBe(4);
-        expect(back.said.at(-1)).toContain("would let both servers work");
-        expect(tree(box.data)).toEqual({ ...left, "started-by.txt": "0.1.150\n0.1.151\n0.1.151\n" });
-        expect(box.env()).toBe(env);
-        expect(box.state().containers.seira).toMatchObject({ image: NEW.id, status: "running" });
-        expect(box.copies()).toHaveLength(1);
-        expect([box.journal(), box.last()]).toEqual([false, true]);
+    it.each([["frozen", "frozen"], ["staged", "revoked"], [null, "frozen"]])("goes back only with the record it had: %s in the copy, %s now", (before, after) => {
+      const box = install();
+      if (before) writeFileSync(record(box), before);
+      expect(box.run().status).toBe(0);
+      writeFileSync(record(box), after);
+      const left = tree(box.data), env = box.env();
+      const back = box.run(["--rollback", "--yes"]);
+      if (before === after) {
+        expect(back.status, back.stdout).toBe(0);
+        expect(box.state().containers.seira.image).toBe(OLD.id);
+        return;
       }
+      expect(back.status, back.stdout).toBe(4);
+      expect(back.said.at(-1)).toContain("would let both servers work");
+      expect(tree(box.data)).toEqual({ ...left, "started-by.txt": "0.1.150\n0.1.151\n0.1.151\n" });
+      expect(box.env()).toBe(env);
+      expect(box.state().containers.seira).toMatchObject({ image: NEW.id, status: "running" });
+      expect(box.copies()).toHaveLength(1);
+      expect([box.journal(), box.last()]).toEqual([false, true]);
     });
 
     it("refuses a record that is a link", () => {
@@ -572,7 +570,7 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
       expect(box.run(["--rollback", "--yes"]).status).toBe(4);
     });
 
-    it("keeps an unfinished update recorded when it can't go back", () => {
+    it("forgets an unfinished update that can't be undone, so the next one can go ahead", () => {
       const box = install({ behaviour: "silent" }, { failRestore: true });
       expect(box.run().status).toBe(2);
       box.setState({ failRestore: false });
@@ -581,7 +579,32 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
       expect(back.status, back.stdout).toBe(2);
       expect(readFileSync(record(box), "utf8")).toBe("frozen");
       expect(box.state().containers.seira.image).toBe(NEW.id);
+      expect([box.journal(), box.last()]).toEqual([false, true]);
+      const next = box.run();
+      expect(next.stdout).toContain("Nothing to do.");
+      expect(box.run(["--rollback", "--yes"]).status).toBe(4);
+    });
+
+    it("puts nothing back when the records can't be compared", () => {
+      const box = install();
+      expect(box.run().status).toBe(0);
+      box.setState({ failCompare: true });
+      const left = tree(box.data);
+      const back = box.run(["--rollback", "--yes"]);
+      expect(back.status).toBe(2);
+      expect(back.stdout).toContain("could not be put back");
+      expect(tree(box.data)).toEqual(left);
       expect(box.journal()).toBe(true);
+    });
+
+    it.each([true, false])("starts the old version without its copy only on a folder that has no record: %s", (held) => {
+      const box = install();
+      expect(box.run().status).toBe(0);
+      if (held) writeFileSync(record(box), "frozen");
+      rmSync(box.backup(), { recursive: true });
+      const back = box.run(["--rollback", "--yes"]);
+      expect(back.status).toBe(held ? 4 : 2);
+      expect(box.state().containers.seira.image).toBe(held ? NEW.id : OLD.id);
     });
   });
 

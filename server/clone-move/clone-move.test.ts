@@ -75,6 +75,7 @@ describe("cutover", () => {
     source.restart(() => { throw new Error("disk full"); });
     expect(() => freeze(source, target, operation)).toThrow("disk full");
     expect(runs(source.move)).toBe(true);
+    expect(dataFormatHeld(source.dataDir)).toBe(false);
     expect(source.restart().source.state(operation)).toBe("reserved");
   });
 
@@ -408,11 +409,14 @@ describe("the record", () => {
     const held = () => [source, target].map(({ dataDir }) => dataFormatHeld(dataDir));
     expect(held()).toEqual([false, true]);
     let atWrite: boolean | undefined;
-    source.restart((path, record) => { atWrite = dataFormatHeld(source.dataDir); writeCloneRecord(path, record); });
+    const watched = (side: Side) => side.restart((path, record) => { atWrite = dataFormatHeld(side.dataDir); writeCloneRecord(path, record); });
+    watched(source);
     const confirmation = freeze(source, target, operation);
     expect(atWrite).toBe(true);
+    watched(target);
     expect(held()).toEqual([true, true]);
     target.move.target.commit(operation, confirmation);
+    expect(atWrite).toBe(true);
     expect(held()).toEqual([true, false]);
     const proof = await target.move.target.revoke(operation, source.move.source.undo(operation), calm);
     source.move.source.resume(operation, proof);
@@ -428,6 +432,9 @@ describe("the record", () => {
     source.restart();
     target.restart();
     expect([source, target].map(({ dataDir }) => dataFormatHeld(dataDir))).toEqual([true, false]);
+    writeFileSync(join(target.dataDir, CLONE_MOVE_FILE), "");
+    target.restart();
+    expect(dataFormatHeld(target.dataDir)).toBe(true);
   });
 
   it("doesn't freeze when the data folder can't be marked", () => {

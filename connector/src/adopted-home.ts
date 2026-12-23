@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { CLONED_SINCE, sameCloneRecord } from "./clone-record.ts";
 import { CUSTOMER_HOME_IMAGE, HOME_READS_COMMAND, VERSION_LABEL, boxReport, olderVersionRefusal, parseHomeReads, type HomeFacts, type JobSource } from "./customer-run.ts";
 import type { ContainerInfo, Docker, Mount } from "./docker.ts";
 import { JobFailure } from "./failure.ts";
@@ -281,6 +282,12 @@ export class AdoptedHome {
         this.finish({});
         if (wasRunning) await this.bringUp().catch(() => {});
         throw error;
+      }
+      const kept = await sameCloneRecord((mounts, command, caps) => this.helper(helper, mounts, command, caps), this.dataMount(dataDir, "/to", true), { Type: "volume", Source: source, Target: "/from" }).catch(() => false);
+      if (!kept) {
+        this.finish({});
+        if (wasRunning) await this.bringUp().catch((error) => this.log(`could not start the home again: ${errorText(error)}`));
+        throw new JobFailure("docker", `Backup ${id} was not restored, and nothing was changed: ${CLONED_SINCE}, or its record of that could not be compared.`);
       }
       this.phase({ phase: "copy", dataAtRisk: true });
       try {

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LEGACY_APP_NAME } from "../../electron/legacy-names.mjs";
+import { HELD_FORMAT } from "../../server/data-format.ts";
 import { parseRun, parseRunner } from "../../server/server-update.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
 import { killRunnerSnippet, verifyCloseOfCutOffRun } from "./close-audit.ts";
@@ -570,7 +571,44 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     writeFileSync(join(box.data, "elsewhere"), "frozen");
     symlinkSync("elsewhere", record);
     expect(box.run(["--rollback", "--yes"]).status).toBe(2);
+    rmSync(record);
+    symlinkSync("nowhere", record);
+    expect(box.run(["--rollback", "--yes"]).status).toBe(2);
     expect(box.installed()).toBe(NEW);
+  });
+
+  it("takes no record from the copy for a held folder that lost its own", () => {
+    for (const [format, status] of [[HELD_FORMAT, 2], [1, 0]] as const) {
+      const box = host();
+      const record = join(box.data, "clone-move.json");
+      writeFileSync(record, "committed");
+      expect(box.run(["--now"]).status).toBe(0);
+      rmSync(record);
+      writeFileSync(join(box.data, "data-format.json"), JSON.stringify({ format }));
+      expect(box.run(["--rollback", "--yes"]).status).toBe(status);
+    }
+  });
+
+  it("keeps the record in place when the copy can't be put back whole", () => {
+    const box = host();
+    const record = join(box.data, "clone-move.json");
+    writeFileSync(record, "frozen");
+    expect(box.run(["--now"]).status).toBe(0);
+    executable(join(box.root, "fakes", "runuser"), '#!/bin/sh\nshift 2\n[ "$1" = -- ] && shift\ncase "$*" in *" -xf -") cat >/dev/null; exit 2 ;; esac\nexec "$@"\n');
+    expect(box.run(["--rollback", "--yes"]).status).toBe(2);
+    expect(readFileSync(record, "utf8")).toBe("frozen");
+  });
+
+  it("can still update after a rollback that the clone record stopped", () => {
+    const box = host();
+    expect(box.run(["--now"]).status).toBe(0);
+    box.stickVersion(NEW);
+    expect(box.run(["--rollback", "--yes"]).status).toBe(2);
+    rmSync(box.file(`stuck-${NEW}`));
+    writeFileSync(join(box.data, "clone-move.json"), "frozen");
+    expect(box.run(["--rollback", "--yes"]).stdout).toContain("--now");
+    expect(existsSync(join(box.state, "journal"))).toBe(false);
+    expect(box.run(["--now"]).status).toBe(0);
   });
 
   it("keeps the new version when it fails after the clone record changed, and settles once it answers", () => {

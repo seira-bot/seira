@@ -393,6 +393,23 @@ describe("a customer-run server: the home its owner installed", () => {
     await expect(fixture.adopted.restore("r2", "20200101-000000-aaaa")).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("restores no backup from before a clone, and starts the home again", async () => {
+    const fixture = await server();
+    await fixture.install();
+    const files = fixture.docker.folder(fixture.dataDir).files;
+    files.set(".seira/clone-move.json", "staged");
+    const { backup } = await fixture.adopted.backup("b1", "local");
+    expect(await fixture.adopted.restore("r1", backup.id)).toMatchObject({ backupId: backup.id });
+    files.set(".seira/clone-move.json", "revoked");
+    for (const failCompare of [false, true]) {
+      fixture.docker.failCompare = failCompare;
+      await expect(fixture.adopted.restore("r2", backup.id)).rejects.toMatchObject({ message: expect.stringContaining("nothing was changed") });
+      expect(files.get(".seira/clone-move.json")).toBe("revoked");
+      expect(fixture.docker.container("seira-seira-1")?.status).toBe("running");
+      expect(fixture.state.home().operation).toBeNull();
+    }
+  });
+
   it("keeps three backups for each sender, so Seira's backups never push out one the owner made", async () => {
     const fixture = await server();
     await fixture.install();

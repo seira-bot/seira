@@ -13,6 +13,7 @@ import {
   APPARMOR_PROFILE, BACKUPS_KEPT, HARDENED_LAUNCHER_VERSION, HIDEPID_CAPABILITIES, HOME_CAPABILITIES, HOME_OOM_SCORE_ADJ, HOME_PORT, HOME_SECRET_ENV, HOME_SECRETS_DIR, HOME_TLS_PORT,
   HOME_SECRETS_TARGET, HOME_SHM_BYTES, HOME_STOP_TIMEOUT_S, LABELS, LEASE_FIXED_VERSION, NAMES,
 } from "./settings.ts";
+import { CLONED_SINCE, sameCloneRecord } from "./clone-record.ts";
 import type { HomeRecord, Operation, StateStore } from "./state.ts";
 import type { Transfer } from "./transfer.ts";
 
@@ -21,12 +22,6 @@ const VERSION_LABEL = "org.opencontainers.image.version";
 /** What a copy of /data needs as root: read every file, and write it back with its owner, mode and times. */
 const COPY_CAPS = ["CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "FSETID"];
 const READ_CAPS = ["DAC_READ_SEARCH"];
-/** Exits 3 when the server's clone record (/to) isn't the one in the copy (/from). A server without one may take any copy. */
-const SAME_CLONE_RECORD = `live=/to/.seira/clone-move.json copy=/from/.seira/clone-move.json
-[ -e "$live" ] || [ -L "$live" ] || exit 0
-for file in "$live" "$copy"; do [ -f "$file" ] && [ ! -L "$file" ] || exit 3; done
-cmp -s "$live" "$copy" || exit 3`;
-const CLONED_SINCE = "this server took part in a move to or from another server since then, and going back would let both servers work";
 const DELETE_CAPS = ["DAC_OVERRIDE", "DAC_READ_SEARCH"];
 
 /** A digest of the home's environment, kept as a label: a start with another environment makes a new container. */
@@ -738,13 +733,10 @@ export class Home {
     if (copied.code !== 0) throw new Error(`copying the data back failed (${lastLine(copied.output)})`);
   }
 
-  /** Whether `copy` holds the same record as `live` of which of two servers may run after a clone. Another state of it could
-   * let both run. */
   private async cloneRecordKept(image: string, live: string, copy: string): Promise<boolean> {
-    const compared = await this.helper(image, [{ Type: "volume", Source: copy, Target: "/from", ReadOnly: true }, { Type: "volume", Source: live, Target: "/to", ReadOnly: true }],
-      ["sh", "-c", SAME_CLONE_RECORD], READ_CAPS);
-    if (compared.code === 0 || compared.code === 3) return compared.code === 0;
-    throw new Error(`comparing the data with its copy failed (${lastLine(compared.output)})`);
+    // A helper that mounts a missing volume would make an empty one.
+    if (!(await this.docker.volumeInspect(copy))) throw new JobFailure("rollback_failed", "The safety copy of the data is missing; the data was left as it is.");
+    return sameCloneRecord((mounts, command, caps) => this.helper(image, mounts, command, caps), { Type: "volume", Source: live, Target: "/to" }, { Type: "volume", Source: copy, Target: "/from" });
   }
 
   private async putBackSnapshot(image: string): Promise<void> {

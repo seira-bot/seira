@@ -431,12 +431,25 @@ drop_older_copies() {
   done
 }
 # Which of two servers may run after a clone is in clone-move.json. Going back to another state of it would let both run,
-# so the data goes back only with the record as it is now. 0: it may; 3: the record has changed; else it can't be told.
-clone_record_kept() { # backup data image
-  helper "$3" "$1:/from:ro" "$2:/to:ro" -- 'live=/to/.seira/clone-move.json copy=/from/.seira/clone-move.json
+# so the data goes back only with the record as it is now. 0: it may; 3: it may not; else there is no answer. 1000000000 is
+# the format a held folder has in its marker (server/data-format.ts). Without a copy, any record or hold is 3.
+clone_record_kept() { # backup or nothing, data, image
+  local from=()
+  [ -z "$1" ] || from=("$1:/from:ro")
+  helper "$3" ${from[@]+"${from[@]}"} "$2:/to:ro" -- 'live=/to/.seira copy=/from/.seira
 [ -e "$live" ] || [ -L "$live" ] || exit 0
-for file in "$live" "$copy"; do [ -f "$file" ] && [ ! -L "$file" ] || exit 3; done
-cmp -s "$live" "$copy" || exit 3'
+[ -d "$live" ] && [ ! -L "$live" ] || exit 3
+if [ ! -e "$live/clone-move.json" ] && [ ! -L "$live/clone-move.json" ]; then
+  marker=$live/data-format.json
+  [ -e "$marker" ] || [ -L "$marker" ] || exit 0
+  [ -f "$marker" ] && [ ! -L "$marker" ] || exit 3
+  grep -q 1000000000 "$marker"
+  case $? in 0) exit 3 ;; 1) exit 0 ;; *) exit 4 ;; esac
+fi
+[ ! -L "$copy" ] || exit 3
+for folder in "$live" "$copy"; do [ -f "$folder/clone-move.json" ] && [ ! -L "$folder/clone-move.json" ] || exit 3; done
+cmp -s "$live/clone-move.json" "$copy/clone-move.json"
+case $? in 0) exit 0 ;; 1) exit 3 ;; *) exit 4 ;; esac'
 }
 # Puts the copy back. The copy goes into a new folder in the data first and is checked there; only then are the data's
 # entries swapped for it, by renames on one filesystem. A restore that fails before the swap leaves the data as it was.
@@ -997,7 +1010,7 @@ refresh_scripts() { # the release that runs
 # Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
 # stays until the data is back, so a rollback that could not finish is tried again, never forgotten.
 roll_back() { # why, exit code when the old version is back
-  local why=$1 code=$2 helper_image=$J_previous_id back=no kept
+  local why=$1 code=$2 helper_image=$J_previous_id back=no kept copy=$J_backup
   trap '' INT TERM
   phase rollback
   say "$why"
@@ -1006,22 +1019,25 @@ roll_back() { # why, exit code when the old version is back
     say "The server could not be stopped (see $LOG), so its data was left as it is. The update's journal is kept: run ./update.sh --rollback again once $STOP_HINT works."
     exit 2
   fi
-  if ! docker volume inspect "$J_backup" >/dev/null 2>&1; then
+  docker volume inspect "$J_backup" >/dev/null 2>&1 || copy=""
+  clone_record_kept "$copy" "$J_data" "$helper_image" >>"$LOG" 2>&1
+  kept=$?
+  if [ "$kept" = 3 ]; then
+    compose up -d --no-build >>"$LOG" 2>&1
+    say "This server took part in a move to or from another server after the copy of its data was made. Going back would let both servers work, so the version and the data were left as they are, and the server was started again. A newer version can still be installed: ./update.sh"
+    if [ -f "$LAST" ]; then rm -f "$JOURNAL"; exit 4; fi
+    # An unfinished update can't be undone any more, so it no longer stands in the way of the next one.
+    J_phase=wait
+    write_record "$JOURNAL" && save_recovery_point keep
+    exit 2
+  fi
+  if [ -z "$copy" ] && [ "$kept" = 0 ]; then
     restore_env
     pin_previous
     compose up -d --no-build >>"$LOG" 2>&1
     rm -f "$JOURNAL" "$LAST"
     say "The copy of the data from before the update ($J_backup) is missing, so the data was left as it is. The server runs $(old_name) again."
     refresh_scripts "$J_previous_version"
-    exit 2
-  fi
-  clone_record_kept "$J_backup" "$J_data" "$helper_image" >>"$LOG" 2>&1
-  kept=$?
-  if [ "$kept" = 3 ]; then
-    compose up -d --no-build >>"$LOG" 2>&1
-    say "This server took part in a move to or from another server after that copy of its data was made. Going back would let both servers work, so the version and the data were left as they are and the server was started again. The $STORE volume $J_backup still holds the copy."
-    # After a finished update there is nothing to resume; an unfinished one stays recorded.
-    if [ -f "$LAST" ]; then rm -f "$JOURNAL"; exit 4; fi
     exit 2
   fi
   # The settings go back with the data, never before it: an old version is not started on data a newer one left.

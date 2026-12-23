@@ -805,10 +805,12 @@ The data folder also records whether this server may work after it was cloned to
 or from another server. An old copy of that record could let both servers work.
 So `--rollback`, and the way back after a failed update, stop when the record
 has changed since the copy was made: the version and the data stay as they are,
-and the server is started again. `seira-service-update` does the same. While a
-clone holds a server, Seira v0.1.153 and newer that don't know about clones
-refuse to start on its data. Older versions don't check, so never start one on
-that folder.
+and the server is started again. A newer version can still be installed.
+`seira-service-update` does the same, and ends with `2`. While a clone holds a
+server, Seira v0.1.153 and newer that don't know about clones refuse to start on
+its data. Older versions don't check, so never start one on that folder. A
+backup that you put back by hand isn't checked either: don't restore one from
+before a clone.
 
 | The script ends with | Meaning |
 | --- | --- |

@@ -83,6 +83,9 @@ describe("the data folder's format marker", () => {
     holdDataFormat(dir, false, "0.1.302");
     expect(JSON.parse(readFileSync(join(dir, DATA_FORMAT_FILE), "utf8"))).toMatchObject({ format: 3, writtenBy: "0.1.302" });
     expect(dataFormatHeld(dir)).toBe(false);
+    writeFileSync(join(dir, DATA_FORMAT_FILE), JSON.stringify({ format: HELD_FORMAT }));
+    expect(dataFormatHeld(dir)).toBe(true);
+    expect(() => checkDataFormat(dir, "0.1.302", 3)).toThrow(DataFormatError);
   });
 
   it("refuses data a newer version left in a format it cannot read, in plain words, and changes nothing", () => {

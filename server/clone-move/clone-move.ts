@@ -80,6 +80,7 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
     } catch (error) {
       // The new record can be in place and still not be safe on disk. Then neither the old nor the new one can be trusted.
       if (!isDeepStrictEqual(readCloneRecord(path, installation), record)) unreadable = true;
+      if (holds && refusal() === null) markLater(false);
       settle();
       throw error;
     }

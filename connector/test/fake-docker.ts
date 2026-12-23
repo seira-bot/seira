@@ -40,6 +40,8 @@ export class FakeDocker implements Docker {
   };
   /** A copy of /data fails, as on a full disk. */
   failCopy = false;
+  /** The comparison of the clone records gives no answer. */
+  failCompare = false;
   /** What the box probe prints and its exit code. */
   probe = { code: 0, output: "" };
   /** What a command run inside a container prints: lets a test act as the home's own loopback. */
@@ -141,6 +143,10 @@ export class FakeDocker implements Docker {
       } else if (!this.volumes.has(mount.Source)) this.volumes.set(mount.Source, { labels: {}, files: new Map() });
     }
     const id = `c${String(this.nextId++).padStart(11, "0")}`;
+    // As Docker does: a volume that a container mounts and that isn't there is made, empty.
+    for (const mount of spec.HostConfig.Mounts ?? []) {
+      if (mount.Type === "volume" && !this.volumes.has(mount.Source)) this.volumes.set(mount.Source, { labels: {}, files: new Map() });
+    }
     this.containers.set(name, { id, name, spec, status: "created", exitCode: 0, startedAt: 0, logs: "" });
     return id;
   }
@@ -282,6 +288,7 @@ export class FakeDocker implements Docker {
       return finish(0, deleted.map((path) => `/data/${path}`).join("\n"));
     }
     if (command[0] === "sh" && line.includes("clone-move.json")) {
+      if (this.failCompare) return finish(4);
       const [copy, live] = ["/from", "/to"].map((target) => mounted(target).volume.files.get(".seira/clone-move.json"));
       return finish(live === undefined || live === copy ? 0 : 3);
     }

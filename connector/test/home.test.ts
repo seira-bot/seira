@@ -560,7 +560,37 @@ describe("the home on an own server", () => {
       expect(f.data()).toEqual({ [RECORD]: "frozen", "n.txt": "now" });
       expect(f.docker.container("seira-home")?.status).toBe("running");
       expect(f.state.home().operation).toBeNull();
+
+      f.docker.failCompare = true;
+      expect((await failure(f.home.restore("restore-2", backup.id))).message).toContain("could not be compared");
+      expect(f.data()).toEqual({ [RECORD]: "frozen", "n.txt": "now" });
+      expect(f.docker.container("seira-home")?.status).toBe("running");
     });
+
+    it("finishes putting the data back when the connector stopped half-way through it", async () => {
+      const f = fixture();
+      await started(f);
+      await f.docker.createVolume("seira-snapshot", {});
+      f.docker.volume("seira-snapshot").files.set(RECORD, "staged");
+      f.write(RECORD, "sta");
+      f.state.saveHome({ ...f.state.home(), operation: { jobId: "update-9", type: "update", phase: "rollback", previousImage: A, nextImage: B, target: null, dataAtRisk: true, wasRunning: true, startedAt: 1 } });
+      expect(await f.home.recover()).toMatchObject({ ok: false, error: { message: expect.stringContaining("the data was put back") } });
+      expect(f.data()[RECORD]).toBe("staged");
+    });
+  });
+
+  it("leaves the data as it is when the safety copy is gone", async () => {
+    const f = fixture();
+    await started(f);
+    f.write("a.txt", "1");
+    f.healthy.delete(B);
+    f.docker.onHomeStart = (container) => { if (container.spec.Image === B) f.docker.volumes.delete("seira-snapshot"); };
+    expect((await failure(f.home.update("update-1", B))).message).toContain("safety copy of the data is missing");
+    expect(f.data()["a.txt"]).toBe("1");
+    f.docker.volumes.delete("seira-snapshot");
+    f.state.saveHome({ ...f.state.home(), operation: { ...f.state.home().operation!, phase: "wait" } });
+    await expect(f.home.recover()).rejects.toThrow("safety copy of the data is missing");
+    expect(f.data()["a.txt"]).toBe("1");
   });
 
   it("never puts a secret in a job's error, even when Docker's own message carries one", async () => {

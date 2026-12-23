@@ -142,6 +142,7 @@ function run(rest) {
   if (state.failCopy && copying) fail("tar: error writing '/to/messages.db': No space left on device");
   // A restore that fails while it copies into its own folder, before the data is touched (a full disk, a killed helper).
   if (state.failRestore && script.includes(".seira-restore")) fail("cp: cannot create regular file '/to/.seira-restore/messages.db': No space left on device");
+  if (state.failCompare && script.includes("clone-move.json")) fail("cannot start the helper", 125);
   if (Object.values(mounts).some((folder) => !folder.startsWith(join(dir, "volumes")))) fail("fake docker: a mount outside the fixture", 64);
   const inFolders = (text) => text.replace(/\/(from|to)(?=[/\s.]|$)/g, (_, name) => mounts[`/${name}`] ?? join(dir, "volumes", "unmounted"));
   // Every /from and /to must become a fixture folder: a script that names one any other way would reach the real disk.
