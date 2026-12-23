@@ -107,6 +107,30 @@ describe.each(Object.entries(CASES))("bundled %s skill", (id, { mount, skip, tem
   });
 });
 
+describe("the home a whiteboard gets", () => {
+  const guide = skills.find((skill) => skill.manifest.id === "whiteboard")!.instructions;
+  const rows = guide.slice(guide.indexOf("## 1."), guide.indexOf("## 2.")).split("\n").filter((line) => line.startsWith("| ")).slice(1);
+
+  it("is Coret.id only for people outside Seira, then the whiteboard tool, then board.html", () => {
+    const homes = rows.map((row) => row.split("|")[2]!.trim());
+    expect(homes).toHaveLength(3);
+    expect(homes[0]).toMatch(/^Coret\.id/);
+    expect(rows[0]).toContain("outside Seira");
+    expect(homes[1]).toMatch(/^The `whiteboard` tool/);
+    expect(homes[2]).toMatch(/^`board\.html`/);
+  });
+
+  it("stays the whiteboard tool when that tool still has to be loaded", () => {
+    expect(rows[1]).toContain("a tool that is not loaded yet still counts");
+  });
+
+  it("is board.html only without the tool or for a guest, whose refusal the guide names as the tool sends it", () => {
+    expect(rows[2]).toContain("You have no `whiteboard` tool");
+    expect(rows[2]).toContain("`whiteboard_read_only`");
+    expect(readFileSync(join(process.cwd(), "server", "routes", "whiteboard-agent.ts"), "utf8")).toContain('error: GUEST_REFUSAL, code: "whiteboard_read_only"');
+  });
+});
+
 describe("design skills together", () => {
   it("mounts all four for the combined coffee shop brief", () => {
     const ids = idsOf(BRIEF);

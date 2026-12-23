@@ -5,6 +5,7 @@ import { whiteboardAgentFixture } from "../testing/whiteboard-agent-fixture.ts";
 import { callTool } from "./agents-call.ts";
 import { availableTools, catalogProfileFromEnv } from "./agents-catalog.ts";
 import { TOOL_GROUP_MEMBERS } from "./agents-tool-groups.ts";
+import { capToolList } from "../tool-count-limit.ts";
 import { WHITEBOARD_DESCRIPTION_LIMIT, WHITEBOARD_TOOL_DEFINITION } from "./agents-whiteboard-tool.ts";
 
 let fixture: ReturnType<typeof whiteboardAgentFixture>;
@@ -32,6 +33,16 @@ describe("the whiteboard tool definition", () => {
     const names = availableTools(catalogProfileFromEnv({ SEIRA_BOT_ID: "bot-whiteboard" })).map((tool) => tool.name);
     expect(names).toContain("whiteboard");
     expect(TOOL_GROUP_MEMBERS.pages.tools.has("whiteboard")).toBe(true);
+  });
+
+  it("comes right after show_html, so a tool limit never leaves a bot with the page and without the whiteboard", () => {
+    for (const room of ["0", "1"]) {
+      const names = availableTools(catalogProfileFromEnv({ SEIRA_BOT_ID: "bot-whiteboard", SEIRA_ROOM: room })).map((tool) => tool.name);
+      const page = names.indexOf("show_html");
+      expect(names[page + 1]).toBe("whiteboard");
+      expect(capToolList(names, page + 2)).toContain("whiteboard");
+      expect(names.length).toBeGreaterThan(page + 2);
+    }
   });
 });
 

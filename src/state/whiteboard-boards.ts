@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import type { DraftPage } from "../../shared/published-apps";
 import type { WhiteboardSummary } from "../../shared/whiteboard";
 import type { ServerFrame } from "../../shared/wire";
 import { listenLiveFrames } from "@/lib/live-events";
@@ -62,4 +63,22 @@ export function useThreadWhiteboards(threadId: string | undefined, enabled: bool
     };
   }, [threadId, enabled]);
   return boards;
+}
+
+/** The whiteboards a bot made as pages in a conversation, newest first. `apps` are the pages and apps it shows: they are
+ * read only while there are some, and again when one is added or changes its title. */
+export function useWhiteboardPages(threadId: string, apps: ReadonlyArray<{ messageId: string; title: string }>): readonly DraftPage[] {
+  const [pages, setPages] = useState<readonly DraftPage[]>([]);
+  const shown = apps.map((app) => `${app.messageId} ${app.title}`).join("\n");
+  useEffect(() => {
+    if (!shown) {
+      setPages([]);
+      return;
+    }
+    let alive = true;
+    api<{ pages: DraftPage[] }>(`/api/draft-pages?threadId=${encodeURIComponent(threadId)}`)
+      .then((list) => { if (alive) setPages(list.pages.filter((page) => page.whiteboard)); }, () => undefined);
+    return () => { alive = false; };
+  }, [threadId, shown]);
+  return pages;
 }

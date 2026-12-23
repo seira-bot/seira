@@ -199,7 +199,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "whiteboard",
     name: "Whiteboard",
-    place: "The + button of the message box, then Whiteboard (Advanced mode: the board button next to the + button); a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
+    place: "The + button of the message box, then Whiteboard (Advanced mode: the whiteboard button next to the + button); a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
     does: "A shared drawing board of one chat: stickies, shapes, arrows, text, pen lines, frames, images and tables. The person and the bot draw on it together. Each bot change shows as a card in the chat with Undo.",
     tools: ["whiteboard"],
     releaseNotes: ["nativeWhiteboard"],
@@ -567,7 +567,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "pages-apps",
     name: "Estates (pages and apps)",
     place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
-    does: "Pages and apps a bot put online, each with its link, who can open it, a preview and Delete. Drafts lists chat whiteboards and show_html pages (slides, mockups). Publishing needs the person's request; app hosting is in Cloud plans.",
+    does: "Pages and apps a bot put online, each with its link, who can open it, a preview and Delete. Drafts lists each chat whiteboard once, and show_html pages (slides, mockups). Publishing needs the person's request; app hosting is in Cloud plans.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
     releaseNotes: ["estates", "estatesDrafts", "chatDrafts"],
   },

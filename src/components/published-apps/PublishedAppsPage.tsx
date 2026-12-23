@@ -33,13 +33,14 @@ export function chatFor(app: PublishedApp, state: Pick<AppState, "bots" | "group
 }
 
 type DraftKind = "all" | "whiteboards" | "apps";
-type Draft = { kind: "whiteboard"; at: number; board: WhiteboardSummary } | { kind: "app"; at: number; page: DraftPage };
+type Draft = { kind: "whiteboard" | "app"; at: number } & ({ board: WhiteboardSummary } | { page: DraftPage });
 
-/** Whiteboards and pages from chats as one list, the latest change first. */
-export function draftList(boards: readonly WhiteboardSummary[], pages: readonly DraftPage[]): Draft[] {
+/** Whiteboards and pages from chats as one list, the latest change first, without a page that is listed as an Estate. */
+export function draftList(boards: readonly WhiteboardSummary[], pages: readonly DraftPage[], online: readonly PublishedApp[]): Draft[] {
+  const links = new Set(online.map((app) => app.url).filter(Boolean));
   return [
     ...boards.map((board): Draft => ({ kind: "whiteboard", at: board.updatedAt, board })),
-    ...pages.map((page): Draft => ({ kind: "app", at: page.at, page })),
+    ...pages.filter((page) => !page.publishedUrl || !links.has(page.publishedUrl)).map((page): Draft => ({ kind: page.whiteboard ? "whiteboard" : "app", at: page.at, page })),
   ].sort((a, b) => b.at - a.at);
 }
 
@@ -103,9 +104,11 @@ export function PublishedAppsPage() {
     const hit = { ...page, role: "bot", kind: "app", snippet: "", matchStart: 0, matchLength: 0, onActivePath: true };
     void landOnSearchHit(hit, state, dispatch, showThreads).catch(() => dispatch({ type: "error", message: t("chat.conversationGone") }));
   };
-  const drafts = draftList(boards, pages);
+  const drafts = draftList(boards, pages, apps ?? []);
+  const boardCount = drafts.filter((draft) => draft.kind === "whiteboard").length;
+  const appCount = drafts.length - boardCount;
   // The kinds can be picked only while both are listed; otherwise every draft shows.
-  const mixed = boards.length > 0 && pages.length > 0;
+  const mixed = boardCount > 0 && appCount > 0;
   const filter: DraftKind = mixed ? shown : "all";
   const listed = drafts.filter((draft) => filter === "all" || (filter === "whiteboards" ? draft.kind === "whiteboard" : draft.kind === "app"));
   const remove = async (app: PublishedApp): Promise<DeleteProblem | null> => {
@@ -155,8 +158,8 @@ export function PublishedAppsPage() {
               <p className="mt-1 mb-3 text-[13px] leading-relaxed text-ink-secondary">{t("publishedApps.drafts.body")}</p>
               {mixed && (
                 <div role="group" aria-label={t("publishedApps.drafts.filterLabel")} className="mb-3 flex flex-wrap gap-1.5">
-                  {([["all", "publishedApps.drafts.filter.all", drafts.length], ["whiteboards", "publishedApps.drafts.filter.whiteboards", boards.length],
-                    ["apps", "publishedApps.drafts.filter.apps", pages.length]] as const).map(([kind, label, count]) => (
+                  {([["all", "publishedApps.drafts.filter.all", drafts.length], ["whiteboards", "publishedApps.drafts.filter.whiteboards", boardCount],
+                    ["apps", "publishedApps.drafts.filter.apps", appCount]] as const).map(([kind, label, count]) => (
                     <button key={kind} type="button" data-draft-filter={kind} aria-pressed={filter === kind} onClick={() => setShown(kind)}
                       className={`rounded-full px-3 py-1 text-[13px] transition-colors ${filter === kind ? "bg-ink text-panel" : "bg-raised/70 text-ink-secondary hover:text-ink"}`}>
                       {t(label, { count })}
@@ -166,7 +169,7 @@ export function PublishedAppsPage() {
               )}
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-4">
                 {listed.map((draft) => {
-                  if (draft.kind === "app") {
+                  if ("page" in draft) {
                     const { page } = draft;
                     const here = page.botId ? state.bots.some((bot) => bot.id === page.botId) : state.groups.some((room) => room.id === page.groupId);
                     return <DraftPageCard key={`app:${page.threadId}:${page.messageId}`} page={page} onShow={here ? () => showPage(page) : undefined} />;
