@@ -403,7 +403,7 @@ function ProviderKeyCard({ provider, status }: { provider: Exclude<ImageProvider
     const normalized = customUrl.trim() ? normalizeImageGenerationUrl(customUrl.trim()) : "";
     return api("/api/config", { method: "PUT", body: JSON.stringify({ imageGen: { customUrl: normalized } }) });
   });
-  // Names the address the person sees, so a yes never covers another one.
+  // Names the saved address, so a yes never covers one that was saved elsewhere since.
   const saveEdits = (on: boolean) => run(() => api("/api/config", { method: "PUT", body: JSON.stringify({ imageGen: { customEditsUrl: on ? status?.customUrl ?? "" : "" } }) }));
 
   const manage = <button type="button" onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "connections" })}
@@ -485,7 +485,7 @@ function ProviderKeyCard({ provider, status }: { provider: Exclude<ImageProvider
         </div>
         {provider === "custom" && status?.customUrl && (
           <SettingRow title={t("imageGen.custom.edits.label")} subtitle={t("imageGen.custom.edits.help")}>
-            <Switch checked={status.customEdits === true} disabled={saving} aria-label={t("imageGen.custom.edits.label")} onClick={() => void saveEdits(status.customEdits !== true)} />
+            <Switch checked={status.customEdits === true} disabled={saving || customUrl !== status.customUrl} aria-label={t("imageGen.custom.edits.label")} onClick={() => void saveEdits(status.customEdits !== true)} />
           </SettingRow>
         )}
       </SettingsRows>

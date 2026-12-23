@@ -51,9 +51,18 @@ function storedImageKeys(disk: Record<string, unknown>): string[] {
     .map((key) => key?.trim() ?? "").filter(Boolean);
 }
 
+function sameAddress(edits: unknown, url: unknown): boolean {
+  try {
+    return typeof edits === "string" && typeof url === "string" && normalizeImageGenerationUrl(edits) === normalizeImageGenerationUrl(url);
+  } catch {
+    return false;
+  }
+}
+
 /** `saveConfig` around a save: a model equal to a key, before or after it, is refused when typed and dropped when stored, since
- * reads hide such a model only while that key stays configured. */
-export function keepKeysOutOfImageModels(disk: Record<string, unknown>, patch: z.output<typeof imageGenPatchSchema> | undefined): () => void {
+ * reads hide such a model only while that key stays configured. A yes to image edits is dropped once the Custom address is another
+ * one, so that going back to an old address does not bring its yes back. */
+export function tidyImageGenSave(disk: Record<string, unknown>, patch: z.output<typeof imageGenPatchSchema> | undefined): () => void {
   const before = storedImageKeys(disk);
   return () => {
     const keys = new Set([...before, ...storedImageKeys(disk)]);
@@ -72,6 +81,7 @@ export function keepKeysOutOfImageModels(disk: Record<string, unknown>, patch: z
       }
     }
     if (isKey(next.customModel)) delete next.customModel;
+    if (patch && !sameAddress(next.customEditsUrl, next.customUrl)) delete next.customEditsUrl;
     disk.imageGen = next;
   };
 }

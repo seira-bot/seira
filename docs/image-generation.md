@@ -149,6 +149,7 @@ on, `edit_image` sends the image itself, and the markup if there is one, to
 `n: 1`, `response_format: "b64_json"`, `image` and `markup`. This also holds
 when Custom is the backup. The setting belongs to the address it was turned on
 for: with another base URL no image is sent until an admin turns it on again.
+Going back to an earlier base URL does not turn it on again either.
 Bots cannot turn it on. The gateway must support edits; if it does not, the bot
 is told the HTTP status. The detail level and animated GIFs stay with OpenAI.
 

@@ -6,7 +6,7 @@ import { avatarImageStatus } from "./avatar-image.ts";
 import { publicFetch } from "./host/linked-servers-egress.ts";
 import { generateElevenLabsImage, testElevenLabsImageKey, type ElevenLabsImageDeps } from "./image-elevenlabs.ts";
 import { generateImage, imageGenerationReady, imageSlotConfigured, shouldUseFallback, type ImageCredentials } from "./image-generation.ts";
-import { imageGenPatchSchema, keepKeysOutOfImageModels } from "./image-generation-config.ts";
+import { imageGenPatchSchema, tidyImageGenSave } from "./image-generation-config.ts";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const KEY = "elevenlabs-secret";
@@ -291,7 +291,7 @@ describe("the ElevenLabs key for images", () => {
 
   it("is refused as a model ID", () => {
     const patch = imageGenPatchSchema.parse({ primary: { provider: "elevenlabs", model: KEY } });
-    expect(() => keepKeysOutOfImageModels({ tts: { key: KEY }, imageGen: {} }, patch)()).toThrow("This is an API key, not a model ID");
+    expect(() => tidyImageGenSave({ tts: { key: KEY }, imageGen: {} }, patch)()).toThrow("This is an API key, not a model ID");
   });
 
   it("offers no model that ElevenLabs has retired", () => {

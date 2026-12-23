@@ -117,6 +117,12 @@ describe("Image generation settings", () => {
       await act(async () => edits()!.click());
       expect(sentPatches().at(-1)).toEqual(["/api/config", { imageGen: { customEditsUrl } }]);
     }
+    const input = container.querySelector<HTMLInputElement>('input[type="url"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "http://127.0.0.1:4001/v1");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(edits()!.disabled).toBe(true);
   });
 
   it("drops the backup when the base becomes the backup's provider, so no hidden backup is kept", async () => {

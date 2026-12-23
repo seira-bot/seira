@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { skillReviewFields } from "./skill-review-settings.ts";
 import type { ImageGenerationConfig } from "../shared/image-generation.ts";
-import { imageGenConfigSchema, imageGenPatchSchema, keepKeysOutOfImageModels, type ImageGenCredentialPatch } from "./image-generation-config.ts";
+import { imageGenConfigSchema, imageGenPatchSchema, tidyImageGenSave, type ImageGenCredentialPatch } from "./image-generation-config.ts";
 import { botAvatarUrlSchema } from "../shared/bot-avatar.ts"; import { personLookSchema, type PersonLook } from "../shared/person-look.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { configBackupRefusal, configSaveRefusal, readConfigFile, writeConfigBackup } from "./config-backup.ts";
@@ -896,7 +896,7 @@ function saveConfigNow(
   const disk: JsonObject = read.state === "ok" ? read.value : {};
   const checkedPatch = appConfigSchema.partial().extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), memory: memoryPatchSchema.optional(), decisions: decisionsPatchSchema.optional() }).parse(patch);
   const before = configSaveListeners.size ? structuredClone(disk) : disk;
-  const keepImageModels = keepKeysOutOfImageModels(disk, checkedPatch.imageGen);
+  const tidyImageGen = tidyImageGenSave(disk, checkedPatch.imageGen);
   const storedProfiles = storedBrowserProfilesSchema.safeParse(disk.browserProfiles);
   if (storedProfiles.success) disk.browserProfiles = storedProfiles.data;
   for (const key of ["xai", "anthropic", "mistral", "cerebras", "treg", "groq", "greenference", "modelgo", "meta", "minimax", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "opencodeGo", "tts", "decider", "imageGen", "live", "profile", "rooms", "mcp", "threads", "context", "memory", "localVm", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor"] as const) {
@@ -911,7 +911,7 @@ function saveConfigNow(
     }
     disk[key] = merged;
   }
-  keepImageModels();
+  tidyImageGen();
   for (const key of RETIRED_CONFIG_SECTIONS) delete disk[key];
   if (checkedPatch.vps !== undefined) disk.vps = normalizeVpsConfig(checkedPatch.vps);
   for (const key of ["language", "computerName", "everyBotRules"] as const) if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key];

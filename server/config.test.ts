@@ -783,6 +783,30 @@ describe("a config.json saved with a byte order mark", () => {
     }
   });
 
+  it("forgets the yes to image edits once the Custom address changes, also after going back to it", () => {
+    const path = join(DATA_DIR, "config.json");
+    const [first, second] = ["http://127.0.0.1:4000/v1", "http://127.0.0.1:4001/v1"];
+    const edits = () => loadConfig().imageGen?.customEditsUrl;
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ imageGen: { customUrl: `${first}/` } }));
+    try {
+      saveConfig({ imageGen: { customEditsUrl: first } });
+      expect(edits()).toBe(first);
+      saveConfig({ imageGen: { maxPerTurn: 2 } });
+      expect(edits()).toBe(first);
+      for (const customUrl of [second, ""]) {
+        saveConfig({ imageGen: { customUrl: first, customEditsUrl: first } });
+        saveConfig({ imageGen: { customUrl } });
+        saveConfig({ imageGen: { customUrl: first } });
+        expect(edits()).toBeUndefined();
+      }
+      saveConfig({ imageGen: { customEditsUrl: second } });
+      expect(edits()).toBeUndefined();
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
   it("saves the memory for bots, shows it to the next engine start, and goes back to Auto on null", () => {
     const path = join(DATA_DIR, "config.json");
     mkdirSync(DATA_DIR, { recursive: true });
