@@ -497,7 +497,8 @@ app's managed phone endpoint.
 
 An admin can link this server to a Seira server of another owner, so that bots
 on each side hand work to the bots the other side exposes. The server that makes
-the invite needs a secure public address (above). [Linked servers](linked-servers.md)
+the invite needs a secure public address (above), or a connection to
+[Seira Relay](linked-servers.md#link-two-servers-through-seira-relay). [Linked servers](linked-servers.md)
 covers the invite, the exposed bots, the approval cap, the limits, the record and
 how to remove a link.
 

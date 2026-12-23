@@ -135,7 +135,7 @@ inside it:
 | Never sees | Frames, bot names, hand-off text, files, file names, server names, origins, invite codes, link tokens, `psk`. |
 | Keeps | In memory only, while it runs: each host's control socket, its admission set, its live sessions. Nothing on disk. |
 | Logs | `relay/src/log.ts`: `hid8`, durations, byte counts, close codes. No IP address, token or admission value has a field. Caddy writes no access log. |
-| Retention | Today the node's journald settings decide it. The first code slice sets journald to keep relay lines for at most 14 days and says so in the relay deploy docs. |
+| Retention | At most 14 days: [`relay/deploy/journald.conf`](../../relay/deploy/journald.conf), with the steps in [`relay/deploy/README.md`](../../relay/deploy/README.md). |
 
 The control plane knows the inviter's installation and account, and how many relay tokens it took. It never learns
 about the joiner.
