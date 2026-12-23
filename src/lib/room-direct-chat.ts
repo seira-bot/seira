@@ -7,12 +7,13 @@ import type { SessionState } from "./session";
 const NOT_TYPED = ["via", "automation", "automated", "relay", "relayed", "peerAsk", "aside", "fromTodo", "reaction"];
 
 /** Security: the viewer sends the draft as their own words, so a line counts as theirs only when that is certain. A
- * signed-in viewer needs their own key on it. A line that names nobody was written on the computer itself, but so are a
- * routine's goal and a calendar call, so only an ordinary one counts, and only for the viewer at that computer. */
+ * signed-in viewer needs their own key on it; a line that names nobody was written on the computer itself. A routine's goal
+ * and a calendar call can look like either. */
 function typedBy(viewer: SessionState | null, line: Message): boolean {
   if (NOT_TYPED.some((mark) => (line as unknown as Record<string, unknown>)[mark] !== undefined)) return false;
+  if (line.channelMode === "goal" || line.sendId?.startsWith("calendar_")) return false;
   if (line.sender) return viewer?.kind === "session" && Boolean(viewer.speaker) && line.sender.id === viewer.speaker;
-  return viewer?.kind === "loopback" && viewer.trust === undefined && line.channelMode !== "goal" && !line.sendId?.startsWith("calendar_");
+  return viewer?.kind === "loopback" && viewer.trust === undefined;
 }
 
 /** The request a room reply answers, when this viewer typed it; "" otherwise. `botName` is dropped from its front. */

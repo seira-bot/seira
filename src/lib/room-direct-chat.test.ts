@@ -31,6 +31,8 @@ describe("the request a room reply takes to a direct chat", () => {
     ["from a browser the server does not trust as its owner", {}, { kind: "loopback", trust: "service" }],
     ["a routine's goal", { channelMode: "goal" }, here],
     ["a calendar call", { sendId: "calendar_c1_1700000000000" }, here],
+    ["a goal with the viewer's key", { ...ada, channelMode: "goal" }, signedIn("p_ada")],
+    ["a calendar call with the viewer's key", { ...ada, sendId: "calendar_c1_1700000000000" }, signedIn("p_ada")],
     ...["via", "automation", "automated", "relay", "relayed", "peerAsk", "aside", "fromTodo", "reaction"].map((mark) => [`marked ${mark}`, { ...ada, [mark]: true }, signedIn("p_ada")]),
   ] as [string, object, SessionState | null][])("stays behind when it is %s, and no older line takes its place", (_name, extra, viewer) => {
     expect(from(extra, viewer)).toBe("");

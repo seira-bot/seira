@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { canWriteIn } from "./cloud-guest";
+import { canWriteIn, readViewer } from "./cloud-guest";
 import { readSessionState } from "./session";
 
 const answer = (body: unknown) => (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
@@ -17,4 +17,14 @@ describe("where a device may write on a Seira Cloud home", () => {
     expect(canWriteIn(await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"] })), "t-owners")).toBe(true);
     expect(canWriteIn(null, "t-owners")).toBe(true);
   });
+});
+
+it("asks who is looking each time, so a sign-in in another tab counts", async () => {
+  const speakers = ["p_ada", "p_ben"];
+  vi.stubGlobal("fetch", (async () => new Response(JSON.stringify({ kind: "session", id: "s", speaker: speakers.shift() }))));
+  try {
+    expect([await readViewer(), await readViewer()]).toMatchObject([{ speaker: "p_ada" }, { speaker: "p_ben" }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
