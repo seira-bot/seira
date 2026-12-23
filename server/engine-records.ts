@@ -28,7 +28,17 @@ type ServerRecord = { pid?: unknown; start?: unknown; boot?: unknown; ns?: unkno
 /** `sid` only where the system shows it (Linux); macOS's ps prints no session id. */
 export type Listed = { pid: number; start: string; zombie: boolean; pgid: number; sid: number | null; env: Map<string, string> | null };
 
-let run: { dir: string; tag: string } | null = null;
+interface Run {
+  dir: string;
+  tag: string;
+  /** Every leader this run started, those that ended included: what one started can outlive it in its group or session. */
+  leaders: Map<number, Leader>;
+  /** One pass over what earlier runs left. True only when nothing of any of them can still run. */
+  sweep: () => Promise<boolean>;
+  earlierGone: boolean;
+}
+
+let run: Run | null = null;
 
 /** The tag spawnCli adds to a child's environment, or null before startEngineRecords (tests, other processes). */
 export function engineRunTag(): string | null {
@@ -57,22 +67,36 @@ function environment(entries: string[]): Map<string, string> {
   }));
 }
 
+function linuxProcesses(): Listed[] | null {
+  let names: string[];
+  try { names = readdirSync("/proc"); } catch { return null; }
+  return names.filter((name) => /^\d+$/.test(name)).flatMap((name) => {
+    const fields = linuxStat(name);
+    if (!fields) return [];
+    let env: Map<string, string> | null = null;
+    try { env = environment(readFileSync(`/proc/${name}/environ`, "utf8").split("\0")); } catch {}
+    return [{ pid: Number(name), start: fields[19] ?? "", zombie: fields[0] === "Z" || fields[0] === "X", pgid: Number(fields[2]), sid: Number(fields[3]), env }];
+  });
+}
+
+/** macOS: `ps -E` appends the environment, space separated, for this user's processes; lstart is five words. */
+const PS_LISTING = ["-A", "-E", "-ww", "-o", "pid=,stat=,pgid=,lstart=,command="];
+
 /** Every process with its start time, group, session and, where the system shows it to this user, its environment. */
 async function processes(): Promise<Listed[] | null> {
-  if (process.platform === "linux") {
-    let names: string[];
-    try { names = readdirSync("/proc"); } catch { return null; }
-    return names.filter((name) => /^\d+$/.test(name)).flatMap((name) => {
-      const fields = linuxStat(name);
-      if (!fields) return [];
-      let env: Map<string, string> | null = null;
-      try { env = environment(readFileSync(`/proc/${name}/environ`, "utf8").split("\0")); } catch {}
-      return [{ pid: Number(name), start: fields[19] ?? "", zombie: fields[0] === "Z" || fields[0] === "X", pgid: Number(fields[2]), sid: Number(fields[3]), env }];
-    });
-  }
-  // macOS: `ps -E` appends the environment, space separated, for this user's processes; lstart is five words.
-  const listing = await psText(["-A", "-E", "-ww", "-o", "pid=,stat=,pgid=,lstart=,command="]);
-  if (listing === null) return null;
+  if (process.platform === "linux") return linuxProcesses();
+  const listing = await psText(PS_LISTING);
+  return listing === null ? null : listedByPs(listing);
+}
+
+function processesNow(): Listed[] | null {
+  if (process.platform === "linux") return linuxProcesses();
+  try {
+    return listedByPs(execFileSync(PS, PS_LISTING, { encoding: "utf8", timeout: 5_000, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LC_ALL: "C" } }));
+  } catch { return null; }
+}
+
+function listedByPs(listing: string): Listed[] {
   return listing.split("\n").flatMap((line) => {
     const [pid, stat, pgid, ...rest] = line.trim().split(/\s+/);
     if (!pid || !/^\d+$/.test(pid) || !pgid || !/^\d+$/.test(pgid)) return [];
@@ -145,6 +169,39 @@ export function leftBehind(table: readonly Listed[], tag: string, leaders: Reado
   }).map((entry) => entry.pid);
 }
 
+/** Everything in `table` that is, or may be, still in the group or session of one of `leaders`. Wider than `leftBehind`,
+ * which names only what may safely be signalled: a process whose environment is hidden or was cleared counts here. */
+export function mayStillRun(table: readonly Listed[], leaders: ReadonlyMap<number, Leader>, self: { pid: number }): number[] {
+  const byPid = new Map(table.map((entry) => [entry.pid, entry]));
+  const theirs = (id: number | null) => {
+    const leader = id === null ? undefined : leaders.get(id);
+    if (!leader) return false;
+    const holder = byPid.get(id!);
+    return !holder || (process.platform === "linux" && !leader.start) || sameStart(leader, holder.start);
+  };
+  return table.filter((entry) => !entry.zombie && entry.pid !== self.pid && entry.pid > 1 && entry.env?.get("AGENT_BROWSER_DAEMON") !== "1"
+    && (theirs(entry.pid) || theirs(entry.pgid) || theirs(entry.sid))).map((entry) => entry.pid);
+}
+
+/** How many processes that this server started through spawnCli still run, with what they started in the same session;
+ * null when that can't be told (no records, or no process list). Answers at once. */
+export function engineProcesses(): number | null {
+  if (!run) return null;
+  if (!run.leaders.size) return 0;
+  const table = processesNow();
+  return table && mayStillRun(table, run.leaders, process).length;
+}
+
+/** True only once it is known that nothing an earlier server of this data folder started still runs. */
+export function earlierEnginesGone(): boolean {
+  return run?.earlierGone === true;
+}
+
+/** Looks again, and stops again what an earlier server left. Passes never overlap. */
+export async function stopEarlierEngines(): Promise<boolean> {
+  return run ? run.sweep() : false;
+}
+
 /** Starts recording for this server and stops what earlier servers of `dataDir` left. Resolves once that sweep is done. It
  * runs alongside the server's own start: what this server starts carries its own tag, and nothing that started after this
  * server (`cutoff`, its own start unless a test plays both servers in one process) is ever taken for an earlier run's. */
@@ -162,10 +219,20 @@ export async function startEngineRecords(dataDir: string, log: (line: string) =>
     log(`engine records: could not write ${dir} (${error instanceof Error ? error.message : String(error)}); engines left by this server are not stopped at the next start`);
     return;
   }
-  run = { dir, tag };
-  let earlier: string[];
-  try { earlier = readdirSync(root).filter((name) => name !== tag && TAG.test(name)); } catch { return; }
-  for (const other of earlier) await sweepRun(join(root, other), other, self, log).catch((error) => log(`engine records: ${other}: ${error instanceof Error ? error.message : String(error)}`));
+  let passing: Promise<boolean> | null = null;
+  const pass = async () => {
+    let earlier: string[];
+    try { earlier = readdirSync(root).filter((name) => name !== tag && TAG.test(name)); } catch { return false; }
+    let gone = true;
+    for (const other of earlier) {
+      const ended = await sweepRun(join(root, other), other, self, log).catch((error) => { log(`engine records: ${other}: ${error instanceof Error ? error.message : String(error)}`); return false; });
+      gone &&= ended;
+    }
+    return gone;
+  };
+  const current: Run = { dir, tag, leaders: new Map(), earlierGone: false, sweep: () => passing ??= pass().then((gone) => { current.earlierGone = gone; return gone; }).finally(() => { passing = null; }) };
+  run = current;
+  await current.sweep();
 }
 
 /** Whether an earlier run's server still runs: "gone" from another boot or another container (none of its processes is
@@ -182,34 +249,36 @@ function serverState(server: ServerRecord, self: { pid: number; boot: string | n
   return now === null ? "unknown" : now === server.start ? "alive" : "dead";
 }
 
-async function sweepRun(dir: string, tag: string, self: SweepSelf & { boot: string | null; ns: string | null }, log: (line: string) => void): Promise<void> {
-  const forgetRun = () => rmSync(dir, { recursive: true, force: true });
+async function sweepRun(dir: string, tag: string, self: SweepSelf & { boot: string | null; ns: string | null }, log: (line: string) => void): Promise<boolean> {
+  const forgetRun = () => { rmSync(dir, { recursive: true, force: true }); return true; };
   if (existsSync(join(dir, CLEAN))) return forgetRun();
   let server: ServerRecord;
-  try { server = JSON.parse(readFileSync(join(dir, "server.json"), "utf8")) as ServerRecord; } catch { return; }
+  try { server = JSON.parse(readFileSync(join(dir, "server.json"), "utf8")) as ServerRecord; } catch { return false; }
   const state = serverState(server, self);
   if (state === "gone") return forgetRun();
   // Never another live server's: the data folder's lease allows one, but its records are its own while it runs.
-  if (state !== "dead") return;
+  if (state !== "dead") return false;
   const leaders = new Map<number, Leader>();
+  let unread = false;
   try {
     for (const name of readdirSync(dir)) {
       if (!/^\d+\.json$/.test(name)) continue;
       try {
         const record = JSON.parse(readFileSync(join(dir, name), "utf8")) as { pid?: unknown; start?: unknown; at?: unknown };
-        if (!Number.isInteger(record.pid)) continue;
+        if (!Number.isInteger(record.pid)) { unread = true; continue; }
         const start = typeof record.start === "string" && record.start ? record.start : null;
         const at = typeof record.at === "number" && Number.isFinite(record.at) ? record.at : null;
         if (start || at !== null) leaders.set(record.pid as number, { start, at });
-      } catch {}
+        else unread = true;
+      } catch { unread = true; }
     }
-  } catch { return; }
+  } catch { return false; }
   const theirs = async (): Promise<number[] | null> => {
     const table = await processes();
     return table && leftBehind(table, tag, leaders, self);
   };
   let left = await theirs();
-  if (left === null) return;
+  if (left === null) return false;
   if (left.length) {
     log(`Stopping ${left.length} process${left.length === 1 ? "" : "es"} an earlier Seira server of this data folder started and left running.`);
     signal(left, "SIGTERM");
@@ -224,8 +293,18 @@ async function sweepRun(dir: string, tag: string, self: SweepSelf & { boot: stri
       left = await theirs() ?? left;
     }
   }
-  if (left.length) log(`engine records: ${left.length} process(es) of an earlier server did not stop`);
-  else forgetRun();
+  if (left.length) {
+    log(`engine records: ${left.length} process(es) of an earlier server did not stop`);
+    return false;
+  }
+  // Read before the records go, because the next pass can't tell any more.
+  const table = await processes();
+  const gone = !unread && table !== null && mayStillRun(table, leaders, self).length === 0;
+  if (!gone) {
+    log("engine records: can't tell whether everything an earlier server started has ended; its records stay");
+    return false;
+  }
+  return forgetRun();
 }
 
 function signal(pids: number[], value: NodeJS.Signals): void {
@@ -238,6 +317,7 @@ function signal(pids: number[], value: NodeJS.Signals): void {
 export function recordEngine(child: ChildProcess, start: string | null): void {
   const pid = child.pid;
   if (!run || !pid) return;
+  run.leaders.set(pid, { start, at: Date.now() });
   const file = join(run.dir, `${pid}.json`);
   try { writeFileAtomic(file, JSON.stringify({ pid, start, at: Date.now() }), { mode: 0o600, durable: false }); } catch { return; }
   child.once("exit", () => {

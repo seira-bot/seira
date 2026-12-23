@@ -1,0 +1,74 @@
+import type { CloneDrain } from "./clone-move.ts";
+
+/** One kind of work this server does. Both questions are answered at once; a throw counts as yes. */
+export interface WorkKind {
+  name: string;
+  /** False only when it is known that none of it runs or is starting. */
+  running(): boolean;
+  /** Work that is accepted and hasn't started. A freeze waits for it; a drain leaves it, because nothing starts it any more. */
+  waiting?(): boolean;
+  /** Stops what runs. It may be called again while it is still at work. */
+  stop?(): unknown;
+  /** The longest one `stop` is waited for. */
+  limitMs?: number;
+  /** Its `stop` cuts no work off: it closes what stays open between two pieces of work. */
+  rests?: true;
+}
+
+export const STOP_MAX_MS = 10_000;
+export const SETTLE_MAX_MS = 45_000;
+const LOOK_MS = 100;
+const STOP_AGAIN_MS = 2_000;
+
+export type ServerWork = ReturnType<typeof createServerWork>;
+
+export function createServerWork({ kinds, settleMs = SETTLE_MAX_MS, log = console.warn }: { kinds: readonly WorkKind[]; settleMs?: number; log?: (line: string) => void }) {
+  const mayBe = (ask: () => boolean) => { try { return ask() !== false; } catch { return true; } };
+  const running = (of = kinds) => of.filter((kind) => mayBe(kind.running));
+  const underWay = (of = kinds) => of.filter((kind) => mayBe(kind.running) || (kind.waiting !== undefined && mayBe(kind.waiting)));
+  const look = () => new Promise<void>((resolve) => { setTimeout(resolve, LOOK_MS); });
+
+  const stopKind = async ({ name, stop, limitMs = STOP_MAX_MS }: WorkKind): Promise<void> => {
+    if (!stop) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(() => { log(`clone move: stopping ${name} takes longer than ${limitMs} ms`); resolve(); }, limitMs);
+    });
+    const stopped = Promise.resolve().then(stop).then(() => {}, (error: unknown) => { log(`clone move: could not stop ${name} (${error instanceof Error ? error.message : String(error)})`); });
+    await Promise.race([stopped, late]).finally(() => clearTimeout(timer));
+  };
+  const stopAll = (of: readonly WorkKind[]) => Promise.all(of.map(stopKind));
+
+  /** Stops `of` until `left` finds nothing or the time is over. A start that was on its way can come up after the first stop. */
+  async function settle(of: readonly WorkKind[], left: () => WorkKind[], mayStop: (kind: WorkKind) => boolean = () => true): Promise<WorkKind[]> {
+    const until = Date.now() + settleMs;
+    await stopAll(of);
+    let stoppedAt = Date.now();
+    for (let still = left(); ; still = left()) {
+      if (!still.length || Date.now() >= until) return still;
+      await look();
+      if (Date.now() - stoppedAt < STOP_AGAIN_MS) continue;
+      await stopAll(still.filter(mayStop));
+      stoppedAt = Date.now();
+    }
+  }
+
+  return {
+    /** Whether anything runs or waits to start, for a freeze or a stage: it answers at once, and yes when it can't tell. */
+    busy: () => underWay().length > 0,
+    /** Closes what stays open between two pieces of work (an idle engine session), so that `busy` can answer no. False,
+     * with nothing closed, while there is work. */
+    async rest(): Promise<boolean> {
+      const resting = kinds.filter((kind) => kind.rests);
+      if (underWay(kinds.filter((kind) => !kind.rests)).length) return false;
+      return (await settle(resting, () => underWay(), (kind) => kind.rests === true)).length === 0;
+    },
+    drain: {
+      async stop() {
+        const still = await settle(kinds.filter((kind) => kind.rests || mayBe(kind.running)), () => running());
+        if (still.length) log(`clone move: still running: ${still.map((kind) => kind.name).join(", ")}`);
+      },
+      idle: () => running().length === 0,
+    } satisfies CloneDrain,
+  };
+}

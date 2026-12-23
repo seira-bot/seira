@@ -43,6 +43,7 @@ export interface BurstHostDeps {
   tier(): string | undefined;
   maxParallel(): number | undefined;
   hasRoom(): boolean;
+  held?(): boolean;
   store: Pick<Store, "bot" | "taskByThread" | "createTask" | "appendMessage" | "patchMessage">;
   language(threadId: string): string | undefined;
   startTurn(botId: string, text: string, opts: BurstTurnOptions): Promise<unknown>;
@@ -77,6 +78,7 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
     store: burstStore,
     limits,
     hasRoom: deps.hasRoom,
+    ...(deps.held ? { held: deps.held } : {}),
     openThread(burst, child) {
       const bot = store.bot(burst.botId);
       if (!bot) return null;

@@ -42,6 +42,8 @@ export interface BurstManagerDeps {
   limits(): BurstLimits;
   /** Whether one more burst thread may start now: the person's own work goes first. */
   hasRoom(): boolean;
+  /** True while this server may start no work: parts and merges then stay as they are. */
+  held?(): boolean;
   /** The bot's name and the thread a child runs in. Null when the bot is gone. */
   openThread(burst: BurstRecord, child: BurstChild): string | null;
   startChild(burst: BurstRecord, child: BurstChild & { threadId: string }, text: string, done: (outcome: BurstTurnOutcome) => void): Promise<void>;
@@ -194,7 +196,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
 
   function merge(burstId: string): void {
     const burst = store.get(burstId);
-    if (!burst || burst.phase !== "merging" || merging.has(burstId)) return;
+    if (deps.held?.() || !burst || burst.phase !== "merging" || merging.has(burstId)) return;
     merging.add(burstId);
     let done: BurstChild[] = [], failed: BurstChild[] = [];
     const read = () => {
@@ -207,6 +209,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
       if (ended) return;
       ended = true;
       merging.delete(burstId);
+      if (!outcome.ok && deps.held?.()) return;
       finish(burst, done, failed, outcome);
     };
     deps.startMerge(burst, read, end).then((started) => {
@@ -215,6 +218,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
       if (ended) return;
       ended = true;
       merging.delete(burstId);
+      if (deps.held?.()) return;
       log(`${burstId} merge could not start: ${error instanceof Error ? error.message : String(error)}`);
       if (done.length === 0 && failed.length === 0) read();
       finish(burst, done, failed, { ok: false, text: "" });
@@ -363,6 +367,14 @@ export function createBurstManager(deps: BurstManagerDeps) {
     /** How many burst threads are running in the lane. */
     runningCount(): number {
       return lane.runningCount();
+    },
+    /** Whether a part or a merge runs or is starting now. */
+    working(): boolean {
+      return lane.runningCount() > 0 || merging.size > 0;
+    },
+    /** Whether any burst has parts still to run or to merge. */
+    open(): boolean {
+      return store.active().length > 0;
     },
     prune(before: number): number {
       return store.prune(before);

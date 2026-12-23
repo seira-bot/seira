@@ -35,6 +35,8 @@ export interface TodoRunnerDeps {
   bots(): readonly TodoBot[];
   /** The bot has no active turn and no routine run, and the server would admit a turn for it now. */
   botReady(botId: string): boolean;
+  /** True while this server may run no work: every todo then stays as it is. */
+  held?(): boolean;
   thread(botId: string, threadId: string): TodoThreadState;
   launch(todo: TodoRecord, launch: TodoLaunch): Promise<void>;
   /** The bot's reply in the conversation, after its last user line. */
@@ -240,6 +242,7 @@ export function createTodoRunner(deps: TodoRunnerDeps) {
   }
 
   async function runTick(): Promise<void> {
+    if (deps.held?.()) return;
     reconcileWorking();
     reconcileOffers();
     await offerOpenTodos();
@@ -338,6 +341,8 @@ export interface TodosRuntimeDeps {
   queue: TodoLauncherDeps["queue"];
   /** The bot may start work now: no active turn, no routine run, not paused, and the server admits a turn. */
   botReady(botId: string): boolean;
+  /** True while this server may run no work. */
+  held?(): boolean;
   threadBusy(botId: string, threadId: string): boolean;
   reachable(fromBotId: string, toBotId: string): boolean;
   /** Team Cloud audiences (audience.ts). Absent: every todo and conversation is the team's. */
@@ -374,6 +379,7 @@ export function createTodosRuntime(deps: TodosRuntimeDeps) {
   const runner = createTodoRunner({
     store, host, bots,
     botReady: deps.botReady,
+    ...(deps.held ? { held: deps.held } : {}),
     thread: (botId, threadId) => {
       const task = deps.store.taskByThread(botId, threadId);
       return { exists: Boolean(task), busy: deps.threadBusy(botId, threadId), waitingOnYou: task?.activity === "waiting-on-you" };

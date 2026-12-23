@@ -376,6 +376,8 @@ export interface SkillReview {
   run(botId: string, threadId: string): Promise<ReviewReport>;
   stop(): void;
   idle(): Promise<void>;
+  /** Whether a review runs now. */
+  working(): boolean;
 }
 
 const key = (botId: string, threadId: string) => `${botId}\u0000${threadId}`;
@@ -704,5 +706,6 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
     async idle() {
       await Promise.allSettled([...running.values()].map((entry) => entry.done));
     },
+    working: () => running.size > 0,
   };
 }

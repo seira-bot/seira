@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ENGINE_RUNS_DIR, ENGINE_TAG_ENV, engineRunTag, leftBehind, markEngineRunClean, resetEngineRecordsForTest, startEngineRecords, type Listed } from "./engine-records.ts";
+import { ENGINE_RUNS_DIR, ENGINE_TAG_ENV, earlierEnginesGone, engineProcesses, engineRunTag, leftBehind, markEngineRunClean, resetEngineRecordsForTest, startEngineRecords, stopEarlierEngines, type Listed } from "./engine-records.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -101,6 +101,54 @@ describe.skipIf(!posix)("engines an earlier server of this data folder left", ()
     expect(running(left.engine)).toBe(true);
     expect(running(left.child)).toBe(true);
     expect(existsSync(left.run)).toBe(false);
+  });
+
+  it("knows whether anything of an earlier server can still run, and says no more than that", async () => {
+    expect([earlierEnginesGone(), await stopEarlierEngines(), engineProcesses()], "without records nothing is known").toEqual([false, false, null]);
+    const dir = dataDir();
+    const left = await leftover(dir, "a".repeat(32), DEAD_SERVER);
+    await sweep(dir);
+    expect(running(left.engine)).toBe(false);
+    expect(earlierEnginesGone()).toBe(true);
+  });
+
+  it("isn't sure while a process of an earlier engine can't be recognised, and looks again", async () => {
+    const dir = dataDir();
+    const left = await leftover(dir, "b".repeat(32), DEAD_SERVER, {});
+    await sweep(dir);
+    expect(running(left.child)).toBe(true);
+    expect(earlierEnginesGone()).toBe(false);
+    process.kill(left.child, "SIGKILL");
+    await vi.waitFor(() => expect(running(left.child)).toBe(false));
+    expect(await stopEarlierEngines()).toBe(true);
+    expect(earlierEnginesGone()).toBe(true);
+  });
+
+  it("isn't sure about a run it can't judge or a record it can't read", async () => {
+    const dir = dataDir();
+    mkdirSync(join(dir, ENGINE_RUNS_DIR, "e".repeat(32)), { recursive: true });
+    await sweep(dir);
+    expect(earlierEnginesGone()).toBe(false);
+    resetEngineRecordsForTest();
+    const other = dataDir(), run = join(other, ENGINE_RUNS_DIR, "d".repeat(32));
+    mkdirSync(run, { recursive: true });
+    writeFileSync(join(run, "server.json"), JSON.stringify(DEAD_SERVER));
+    writeFileSync(join(run, "123.json"), "{");
+    await sweep(other);
+    expect(earlierEnginesGone()).toBe(false);
+  });
+
+  it("counts what this server started, a child that outlived its engine included", async () => {
+    await sweep(dataDir());
+    expect(engineProcesses()).toBe(0);
+    const child = spawnCli("/bin/sh", ["-c", 'sleep 60 & echo $!'], { stdio: ["pipe", "pipe", "pipe"] });
+    started.push(child);
+    let said = "";
+    child.stdout.on("data", (chunk) => { said += chunk; });
+    await vi.waitFor(() => { expect(said.trim()).toMatch(/^\d+$/); expect(child.exitCode).toBe(0); });
+    expect(engineProcesses()).toBe(1);
+    process.kill(Number(said.trim()), "SIGKILL");
+    await vi.waitFor(() => expect(engineProcesses()).toBe(0));
   });
 
   it("tags and records what this server starts, and forgets a record once its whole tree is stopped", async () => {

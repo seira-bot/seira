@@ -14,7 +14,7 @@ import { withLocalContext } from "../drivers/local-inject.ts";
 import { engineStatusFile, snapshotFrom } from "./engine-status-file.ts";
 import { withUnaskedStops } from "./unasked-stop.ts";
 import { withTurnScope } from "../crash-guard.ts";
-import { withStartGate } from "../clone-move/engine-starts.ts";
+import { OPEN_GATE, type StartGate, withStartGate } from "../clone-move/engine-starts.ts";
 import { withWslNotice } from "./wsl-launch.ts";
 import { modelManifest, startModelManifestRefresh } from "../model-manifest/manifest.ts";
 export { engineMemory } from "../engine-memory.ts";
@@ -132,16 +132,16 @@ export class ProviderRegistry {
   private readonly npmPresent: () => boolean;
   private readonly status: ReturnType<typeof engineStatusFile> | null;
   private readonly installStandalone: InstallStandalone;
-  private readonly startGate: () => () => void;
+  private readonly startGate: StartGate;
 
   constructor(
     drivers: readonly AnyProviderDriver[],
-    options: { enginesBaseDir?: string; npmAvailable?: () => boolean; statusFile?: string; installStandalone?: InstallStandalone; startGate?: () => () => void } = {},
+    options: { enginesBaseDir?: string; npmAvailable?: () => boolean; statusFile?: string; installStandalone?: InstallStandalone; startGate?: StartGate } = {},
   ) {
     this.enginesBaseDir = options.enginesBaseDir;
     this.npmPresent = options.npmAvailable ?? npmAvailable;
     this.status = options.statusFile ? engineStatusFile(options.statusFile) : null;
-    this.startGate = options.startGate ?? (() => () => {});
+    this.startGate = options.startGate ?? OPEN_GATE;
     this.installStandalone = options.installStandalone ?? installStandaloneEngine;
     this.driversByKind = new Map(drivers.map((d) => [d.driverKind, macAppStore() && d.driverKind === "opencodeGo" ? storeOpenCodeDriver : d]));
   }

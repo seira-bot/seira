@@ -277,6 +277,8 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.SEIRA_TEST_RESUME_CLOCK === "1") childEnv.SEIRA_TEST_RESUME_CLOCK = "1";
   // The memory gate runs here too, on the memory a fixture file says this machine has.
   if (parentEnv.SEIRA_TEST_MEMORY_GATE === "1") childEnv.SEIRA_TEST_MEMORY_GATE = "1";
+  // A file in the data folder asks this server to undo a clone, as the other server would.
+  if (parentEnv.SEIRA_TEST_CLONE_UNDO === "1") childEnv.SEIRA_TEST_CLONE_UNDO = "1";
   // The first-reply rescue's delay in ms, so a check need not sit through 20 s of silence.
   if (/^\d{1,6}$/.test(parentEnv.SEIRA_FIRST_REPLY_NOTICE_MS ?? "")) childEnv.SEIRA_FIRST_REPLY_NOTICE_MS = parentEnv.SEIRA_FIRST_REPLY_NOTICE_MS;
   // How long a tool call may hold the person's message unread, in ms, so a check need not sit through a minute.
@@ -313,6 +315,7 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
     ...(childEnv.SEIRA_TEST_STALL_CLOCK === "1" ? hook("stall-clock-hooks.mjs") : []),
     ...(childEnv.SEIRA_TEST_RESUME_CLOCK === "1" ? hook("resume-clock-hooks.mjs") : []),
     ...(childEnv.SEIRA_TEST_MEMORY_GATE === "1" ? hook("memory-gate-hooks.mjs") : []),
+    ...(childEnv.SEIRA_TEST_CLONE_UNDO === "1" ? hook("clone-undo-hooks.mjs") : []),
     join(ROOT, "server", "index.ts"),
   ];
 }

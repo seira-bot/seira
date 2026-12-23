@@ -7,7 +7,7 @@ import { openBurstStore, type BurstChild, type BurstRecord, type BurstStore } fr
 
 type Started = { burst: BurstRecord; child: BurstChild & { threadId: string }; text: string; done: (outcome: BurstTurnOutcome) => void };
 
-function harness(input: { limits?: BurstLimits; hasRoom?: () => boolean; store?: BurstStore } = {}) {
+function harness(input: { limits?: BurstLimits; hasRoom?: () => boolean; held?: () => boolean; store?: BurstStore } = {}) {
   const store = input.store ?? openBurstStore(":memory:");
   const started: Started[] = [];
   const stopped: string[] = [];
@@ -21,6 +21,7 @@ function harness(input: { limits?: BurstLimits; hasRoom?: () => boolean; store?:
     store,
     limits: () => limits,
     hasRoom: () => room(),
+    held: input.held,
     openThread: () => `thread-${++thread}`,
     startChild: async (burst, child, text, done) => { started.push({ burst, child, text, done }); },
     stopChild: (_burst, child) => { stopped.push(child.threadId!); },
@@ -103,6 +104,32 @@ describe("a burst", () => {
     const { burstId } = propose(items(2));
     manager.run(burstId);
     expect(manager.run(burstId)).toEqual({ refused: "This burst has already started." });
+  });
+});
+
+describe("a burst on a server that may run no work", () => {
+  it("counts parts that wait and parts being merged, and keeps the merge for later", async () => {
+    let held = false;
+    const { manager, started, merges, posted, store, propose } = fresh({ limits: { parallel: 1, maxTasks: 50, smallPlan: false }, held: () => held, hasRoom: () => !held });
+    const { burstId } = propose(items(2));
+    expect([manager.working(), manager.open()]).toEqual([false, false]);
+    manager.run(burstId);
+    expect([manager.working(), manager.open()]).toEqual([true, true]);
+    held = true;
+    started[0]!.done(ok("first"));
+    expect([manager.working(), manager.open()], "one part still waits").toEqual([false, true]);
+    held = false;
+    manager.pump();
+    started[1]!.done(ok("second"));
+    await vi.waitFor(() => expect(merges).toHaveLength(1));
+    expect([manager.working(), manager.open()], "the merge runs").toEqual([true, true]);
+    held = true;
+    merges[0]!.done({ ok: false, text: "This copy isn't in use." });
+    manager.recover();
+    expect([manager.working(), store.get(burstId)?.phase, posted.length]).toEqual([false, "merging", 0]);
+    held = false;
+    manager.recover();
+    await vi.waitFor(() => expect(merges).toHaveLength(2));
   });
 });
 

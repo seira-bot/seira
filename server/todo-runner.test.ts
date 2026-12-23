@@ -35,6 +35,25 @@ function setup(over: Partial<TodoRunnerDeps> = {}, state: { busy?: boolean; wait
   return { store, host, runner, launched, asked, clock, state };
 }
 
+describe("a server that may run no work", () => {
+  it("leaves every todo as it is, one whose lease ended included, and goes on after", async () => {
+    let held = false;
+    const { store, host, runner, launched, clock } = setup({ held: () => held });
+    const first = "t1";
+    host.add([{ title: "One", botId: "atlas" }], person);
+    await runner.tick();
+    expect(store.get(first)?.status).toBe("working");
+    held = true;
+    clock.now += 60 * 60_000;
+    const before = structuredClone(store.live());
+    await runner.tick();
+    expect(store.live()).toEqual(before);
+    held = false;
+    await runner.tick();
+    expect(launched.length).toBe(2);
+  });
+});
+
 describe("start rule", () => {
   it("leaves Board deliveries for a person until they assign a bot", async () => {
     const { host, runner, launched, asked } = setup();

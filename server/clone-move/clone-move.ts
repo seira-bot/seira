@@ -157,6 +157,21 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
     return signed("stopped", partiesOf(target), target.freeze);
   }
 
+  const counted = (): () => void => {
+    running += 1;
+    let open = true;
+    return () => {
+      if (!open) return;
+      open = false;
+      running -= 1;
+      if (running === 0) {
+        const waiting = quiet;
+        quiet = [];
+        for (const done of waiting) done();
+      }
+    };
+  };
+
   return {
     /** Who this installation is, for the other side to pin over a connection the owner signed in to. */
     identity: self,
@@ -170,19 +185,13 @@ export function createCloneMove({ dataDir, installation, now = Date.now, write =
     enter(): () => void {
       const said = refusal();
       if (said) throw Object.assign(new PublicError(said, 409), { code: "moved" });
-      running += 1;
-      let open = true;
-      return () => {
-        if (!open) return;
-        open = false;
-        running -= 1;
-        if (running === 0) {
-          const waiting = quiet;
-          quiet = [];
-          for (const done of waiting) done();
-        }
-      };
+      return counted();
     },
+    /** Counts one piece of work that runs already, whether it may or not. The returned call ends it. */
+    already: counted,
+    held: () => refusal() !== null,
+    /** How many pieces of work are counted now. */
+    working: () => running,
     /** What to finish after a restart, before this server takes any work. */
     unfinished(): { operation: string; step: "revoking" } | { operation: string; step: "resuming"; automations: readonly string[] } | null {
       if (record?.target?.state === "revoking") return { operation: record.target.operation, step: "revoking" };

@@ -26,7 +26,7 @@ afterEach(async () => {
   otherDir = "";
 });
 
-const STATES = ["staged", "expired", "revoking", "revoked", "frozen", "resuming", "unreadable"] as const;
+const STATES = ["staged", "expired", "revoking", "revoked", "frozen", "unreadable"] as const;
 type State = typeof STATES[number] | "committed" | "resumed";
 
 /** Leaves this server's record in one state of a clone with another synthetic installation. */
@@ -36,7 +36,7 @@ async function record(dataDir: string, state: State): Promise<void> {
   otherDir = mkdtempSync(join(tmpdir(), "seira-clone-other-"));
   const here = createCloneMove({ dataDir, installation: readFileSync(join(dataDir, "environment-id"), "utf8").trim() });
   const there = createCloneMove({ dataDir: otherDir, installation: "the-other-server" });
-  const isSource = ["frozen", "resuming", "resumed"].includes(state);
+  const isSource = ["frozen", "resumed"].includes(state);
   const [source, target] = isSource ? [here, there] : [there, here];
   const { operation } = source.source.reserve(target.identity());
   const staged = target.target.stage({ operation, source: source.identity(), expiresAt: Date.now() + 3_600_000, busy: () => false });
@@ -50,7 +50,7 @@ async function record(dataDir: string, state: State): Promise<void> {
   const proof = await revoked;
   if (state === "revoked") return;
   source.source.resume(operation, proof);
-  if (state === "resumed") source.source.resumed(operation);
+  source.source.resumed(operation);
 }
 
 async function restart(env: NodeJS.ProcessEnv = ENV): Promise<void> {

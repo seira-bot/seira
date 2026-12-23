@@ -272,6 +272,8 @@ export interface MemoryUpkeep {
   pause(): void;
   resume(): void;
   idle(): Promise<void>;
+  /** Whether a pass, a capture, a tidy or a dream runs now. */
+  working(): boolean;
 }
 
 export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
@@ -963,5 +965,6 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     async idle() {
       while (inflight.size) await Promise.allSettled(inflight);
     },
+    working: () => inflight.size > 0 || tidying.size > 0 || dreaming.size > 0,
   };
 }
