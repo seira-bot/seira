@@ -21,8 +21,9 @@ page do the same, with the same sign-in as the rest of the API (`Authorization: 
 
 ## Make a link
 
-In Settings → People → Linked servers on the first server, select **Make an invite** and copy the invite. The page shows
-it only until you select **Done** or leave. On the second server, select **Use an invite**, paste it and select **Link
+In Settings → People → Linked servers on the first server, select **Make an invite** and copy the invite. When the
+server can use Seira Relay, the page first asks how the other server reaches this one: keep **Public address**, or choose
+[**Seira Relay**](#link-two-servers-through-seira-relay). The page shows the invite only until you select **Done** or leave. On the second server, select **Use an invite**, paste it and select **Link
 server**. The routes do the same:
 
 1. **On the first server, make an invite.**
@@ -60,7 +61,8 @@ Relay. Both servers only call out, on port 443. The relay passes on sealed bytes
   connection.
 - **The server that uses the invite** needs no account and no setting. It uses the invite as any other.
 
-Only the route makes such an invite:
+In Settings → People → Linked servers, select **Make an invite**, choose **Seira Relay** and select **Make an invite**
+again. The page offers the choice only when the server's relay connection is ready. The route does the same:
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
@@ -142,6 +144,8 @@ curl -H "Authorization: Bearer $TOKEN" https://seira.example.com/api/linked-serv
 | `cap` | The highest approval level that the other server's work runs at here. |
 | `route` | `relay`: the link goes through Seira Relay. Not there for a link over `https://`. |
 | `bots` | The other server's bots that this server can hand work to, each by its address here (`link-<8 hex>-<bot id>`). |
+
+`relay` beside `servers` is `true` when this server can make an invite through Seira Relay now.
 
 ## Choose what the other server sees
 

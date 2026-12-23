@@ -43,7 +43,7 @@ seira doctor --data [--fix] [--data-dir DIR]
   "send-channel": "seira send-channel --channel ID (TEXT | --text TEXT) [--task new|current|ID] [--title T] [--dry-run]\n  The same as send, for a room named by id.",
   run: `seira run TARGET (TEXT | --message-file FILE | -) [--task new|current|ID] [--title T]
                 [--wait job|turn|none] [--timeout 30m] [--on-input exit|wait|stop] [--on-timeout leave|stop]
-                [--strict] [--export DIR [--force]] [--unwatched | --watched]
+                [--strict] [--export DIR [--force]] [--unwatched | --watched] [--no-memory-upkeep]
   Give a bot or room one job and wait until it, and every teammate it asked, is done.
   It starts a new conversation unless --task says otherwise, prints progress to stderr,
   then the final reply and the files it links. --export writes the job to DIR once it ends
@@ -52,6 +52,8 @@ seira doctor --data [--fix] [--data-dir DIR]
   --on-timeout: leave the work running, or stop it. --strict: a teammate that failed fails the run.
   --unwatched: nobody reads the conversation after it, so the bot's engine closes soon after the job
   (the default with --json; --watched keeps it loaded as for a person).
+  --no-memory-upkeep: memory upkeep does not read this job, which saves one background model call after it.
+  The bot still reads its memory, and other messages in the conversation are read as usual. Not for a room.
   Exit 0 done, 1 failed or stopped, 3 needs you, 4 timed out, 130 Ctrl-C (the work keeps running).
   ${T}`,
   wait: `seira wait TARGET [--for job|turn] [--timeout 30m] [--on-input …] [--on-timeout …] [--strict] [--since MS]

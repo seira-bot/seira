@@ -4,7 +4,7 @@ import { ApiError } from "@/state/api";
 import { api, useStore } from "@/state/store";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
-import { LinkedServersGroup, serverLinks, type ServerLink } from "./LinkedServersGroup";
+import { LinkedServersGroup, relayOffered, serverLinks, type ServerLink } from "./LinkedServersGroup";
 import { Select } from "./Select";
 import { SETTINGS_INPUT, SettingRow, SettingsEmptyRow, SettingsField, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { SettingsSkeletonRows } from "./settings/SettingsStates";
@@ -165,6 +165,7 @@ export function LinkedAgentsSettings() {
   /** Goes up with each change to the servers here, so an answer read before the change is not used. */
   const serversChanged = useRef(0);
   const lastRead = useRef(0);
+  const [relay, setRelay] = useState(false);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -187,6 +188,7 @@ export function LinkedAgentsSettings() {
         if (controller.signal.aborted) return;
         const links = answer.servers ?? [];
         setAgents(links.filter(isAgent));
+        setRelay(relayOffered(answer));
         try { setServers(serverLinks(answer)); } catch { setServersError(true); }
       })
       .catch(() => { if (!controller.signal.aborted) { setLoadError(true); setServersError(true); } });
@@ -197,10 +199,11 @@ export function LinkedAgentsSettings() {
   const reloadServers = async (): Promise<boolean> => {
     const before = serversChanged.current, read = ++lastRead.current;
     try {
-      const links = serverLinks(await api(BASE));
+      const answer: unknown = await api(BASE), links = serverLinks(answer);
       if (!alive.current || read !== lastRead.current) return true;
       if (before !== serversChanged.current) return await reloadServers();
       setServers(links);
+      setRelay(relayOffered(answer));
       setServersError(false);
       return true;
     } catch { return false; }
@@ -309,7 +312,7 @@ export function LinkedAgentsSettings() {
   const stateText = (agent: LinkedAgent) => (agent.state === "online" ? t("linkedAgents.state.online") : agent.state === "offline" ? t("linkedAgents.state.offline") : t("linkedAgents.state.ended"));
 
   return <>
-    <LinkedServersGroup servers={servers} loadError={serversError} reload={reloadServers} onChange={changeServers} />
+    <LinkedServersGroup servers={servers} relay={relay} loadError={serversError} reload={reloadServers} onChange={changeServers} />
     <SettingsGroup label={t("linkedAgents.title")} block="linked-agents" description={t("linkedAgents.description")}
       actions={<button type="button" className="ui-button ui-button-sm" aria-expanded={open} data-linked-agent-open="" onClick={() => { setOpen(!open); setEditing(null); setError(null); }}>
         {open ? t("common.close") : t("linkedAgents.add")}

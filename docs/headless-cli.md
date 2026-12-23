@@ -211,6 +211,19 @@ conversation and when the job began (`since`), so a later `seira wait
   default; `--watched` keeps the engine loaded as for a person. Opening the
   conversation in the app still counts, and so does a message typed there. For
   a room it changes nothing: a room's messages never keep an engine loaded.
+- `--no-memory-upkeep` keeps [memory upkeep](memory.md#memory-upkeep) from
+  reading the job, which saves one background model call after it. On a small
+  server that call can cost about as much CPU as the job
+  ([capacity](capacity.md#the-cost-after-a-job)). It is for a scripted job
+  that has nothing to remember. The bot still reads its memory and can still
+  save a note itself, and other messages in the conversation are read as
+  usual. If the job joins a turn that already runs, memory upkeep still reads
+  the message that started that turn and the bot's reply, but not the message
+  of the job. It works for a bot's own
+  conversation, not for a room (exit 2). With `--json` the result has
+  `memoryUpkeep: false`. A server that is too old to know the option runs the
+  job as usual: `run` prints a warning and the result has
+  `memoryUpkeep: true`.
 
 A teammate the bot sent a one-way notice to, or one still working after the
 bot was stopped, does not hold the job open: nobody is waiting on it. A

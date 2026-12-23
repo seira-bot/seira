@@ -16,7 +16,7 @@ import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restorePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { ephemeralWorkspaceTokenPath, excludedBackupRoot, excludedWorkspaceAuthPath, managedTaskSkillLink, omittedFromWorkspaceBackup, portableWorkspaceConfig, restoredWorkspaceConfig, WAITS_FILE } from "./workspace-backup-policy.ts";
+import { ephemeralWorkspaceTokenPath, excludedBackupRoot, excludedWorkspaceAuthPath, managedTaskSkillLink, omittedFromWorkspaceBackup, signInPeoplePath, portableWorkspaceConfig, restoredWorkspaceConfig, WAITS_FILE } from "./workspace-backup-policy.ts";
 import { generatedBackupFolder, generatedLinkTarget } from "./workspace-backup-folders.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts";
@@ -38,7 +38,7 @@ const HEADER_BYTES = MAGIC.length + 16 + 12;
 const TAG_BYTES = 16;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const EXCLUSION_NOTES = [
-  "Device pairing, server identity, live leases and runtime files (existing destination identities are preserved).",
+  "Device pairing, passkeys, the record of who may sign in, server identity, live leases and runtime files (existing destination identities are preserved).",
   "Saved credentials, provider and MCP connections, managed provider login homes and browser login profiles are not transferred. Destination connections are preserved; reconnect on a new device.",
   "Downloaded tools and caches (they can be installed again), and recorded browser step screenshots (export them from a conversation to keep them).",
   "Installed Node packages, Python virtual environments and project caches. Recreate them from the project files after restore.",
@@ -97,7 +97,7 @@ const SNAPSHOT_DATABASES: Record<string, string> = { "messages.db": "messages-sn
 const DATABASE_LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "workflows.db": "workflow", "whiteboards.db": "whiteboard" };
 const LIVE_DATABASE_SIDECARS = new Set(Object.keys(SNAPSHOT_DATABASES).flatMap((name) => [`${name}-wal`, `${name}-shm`]));
 function keptInPlace(name: string): boolean {
-  return preserved(name) || name.toLowerCase() === "sessions.json.open";
+  return preserved(name) || signInPeoplePath(name) || name.toLowerCase() === "sessions.json.open";
 }
 function folder(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -702,7 +702,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });
   folder(prepared);
-  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path));
+  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !signInPeoplePath(entry.path));
   for (const entry of installed.filter((entry) => entry.type === "directory")) folder(join(prepared, entry.path));
   for (const entry of installed) {
     const destination = join(prepared, entry.path);

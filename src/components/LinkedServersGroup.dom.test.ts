@@ -36,8 +36,8 @@ const tick = async (name: string) => act(async () => { [...group().querySelector
 const callsTo = (method: string) => fixture.api.mock.calls.filter(([, init]) => init?.method === method);
 const refused = (message: string, status: number) => new ApiError(message, status, { error: message });
 
-async function mount(servers: unknown[] = []) {
-  fixture.api.mockResolvedValueOnce({ servers });
+async function mount(servers: unknown[] = [], relay?: boolean) {
+  fixture.api.mockResolvedValueOnce({ servers, ...(relay === undefined ? {} : { relay }) });
   await act(async () => { root.render(createElement(LinkedAgentsSettings)); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
@@ -105,6 +105,65 @@ describe("make an invite", () => {
     fixture.api.mockRejectedValueOnce(new Error("offline"));
     await click("Done");
     expect(group().textContent).toContain("Other Seira");
+  });
+});
+
+describe("choose how the other server connects", () => {
+  const OPEN = "An invite through Seira Relay is still open. Use it, or wait until it expires.";
+  const submit = async () => act(async () => { group().querySelector<HTMLButtonElement>('form button[type="submit"]')!.click(); });
+  const pick = async (way: string) => act(async () => { group().querySelector<HTMLInputElement>(`input[type="radio"][value="${way}"]`)!.click(); });
+  const made = () => fixture.api.mockResolvedValueOnce({ invite: INVITE, expiresAt: Date.now() + 900_000 });
+
+  it("asks nothing when the server cannot use the relay", async () => {
+    await mount([], false);
+    made();
+    await click("Make an invite");
+    expect(group().querySelector('input[type="radio"]')).toBeNull();
+    expect(callsTo("POST")[0]).toEqual([`${BASE}/invites`, { method: "POST" }]);
+    expect(group().textContent).toContain(INVITE);
+  });
+
+  it("makes an invite through the relay only when it is chosen, and says what its operator sees", async () => {
+    await mount([], true);
+    await click("Make an invite");
+    expect(callsTo("POST")).toHaveLength(0);
+    expect(group().querySelector<HTMLInputElement>('input[value="address"]')!.checked).toBe(true);
+    const relay = group().querySelector<HTMLInputElement>('input[value="relay"]')!;
+    expect(document.getElementById(relay.getAttribute("aria-describedby")!)?.textContent).toContain("The relay operator sees which server connects");
+    await pick("relay");
+    made();
+    await submit();
+    const [path, init] = callsTo("POST")[0]!;
+    expect(path).toBe(`${BASE}/invites`);
+    expect(JSON.parse(init.body)).toEqual({ relay: true });
+    expect(group().textContent).toContain(INVITE);
+    expect(group().querySelector("form")).toBeNull();
+    expect(document.activeElement).toBe(button("Make an invite"));
+  });
+
+  it("sends no body for the public address", async () => {
+    await mount([], true);
+    await click("Make an invite");
+    made();
+    await submit();
+    expect(callsTo("POST")[0]).toEqual([`${BASE}/invites`, { method: "POST" }]);
+  });
+
+  it("shows the server's refusal in the form, and keeps the open relay invite on screen", async () => {
+    await mount([], true);
+    await click("Make an invite");
+    await pick("relay");
+    made();
+    await submit();
+    await click("Make an invite");
+    await pick("relay");
+    fixture.api.mockRejectedValueOnce(refused(OPEN, 409));
+    await submit();
+    expect(group().querySelector('form [role="alert"]')?.textContent).toBe(OPEN);
+    expect(group().querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(group().textContent).toContain(INVITE);
+    await click("Close");
+    expect(group().querySelector('[role="alert"]')).toBeNull();
   });
 });
 

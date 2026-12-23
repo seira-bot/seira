@@ -176,13 +176,13 @@ function todoCards(source: NonNullable<BoardSources["todos"]>, viewer: BoardView
     if (todo.status === "open") {
       cards.push(picker
         ? { ...base, column: "todo", state: "open", group: "open" }
-        : { ...base, column: "needs-you", state: "unassigned", group: "open" });
+        : { ...base, column: "todo", state: "unassigned", group: "open" });
     } else if (todo.status === "queued") {
       if (ready.has(todo.id)) cards.push({ ...base, column: "todo", state: "queued", group: "next", place: place.get(todo.id)! });
       else cards.push({ ...base, column: "todo", state: "scheduled", group: "scheduled" });
     } else if (todo.status === "working") cards.push({ ...base, column: "working", state: "running" });
     else if (todo.status === "needs-you") {
-      if (todo.stuck === "unassigned") cards.push({ ...base, column: "needs-you", state: "unassigned", group: "open" });
+      if (todo.stuck === "unassigned") cards.push({ ...base, column: "todo", state: "unassigned", group: "open" });
       else if (todo.question) cards.push({ ...base, column: "needs-you", state: "needs-input", question: todo.question });
       else cards.push({ ...base, column: "needs-you", state: "waiting-on-you" });
     } else {
@@ -242,6 +242,10 @@ export function failedWork<Run extends RunRow>(
     .map((card) => withClosure(card, sources.closed))
     .filter((card) => card.state === "failed" && card.updatedAt >= cutoff);
 }
+
+/** The conversations and todos in the Needs you column. Its other cards, hand-offs and failed runs, have lists of their own. */
+export const waitingCards = (view: BoardView): BoardCard[] =>
+  view.cards.filter((card) => card.column === "needs-you" && (card.kind === "thread" || card.kind === "todo"));
 
 export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date.now()): BoardView {
   const runs = sources.runs(now - BOARD_DONE_WINDOW_MS);

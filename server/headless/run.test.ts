@@ -16,14 +16,14 @@ const waited = (status: string, state: string, jobView: Rec, extra: Rec = {}) =>
   ...extra,
 });
 
-function harness(waits: Rec[], options: { jobRead?: () => unknown; delayMs?: number; drops?: unknown[] } = {}) {
+function harness(waits: Rec[], options: { jobRead?: () => unknown; delayMs?: number; drops?: unknown[]; sent?: Rec } = {}) {
   const calls: Array<{ name: string; args: Rec }> = [];
   const requests: Array<{ path: string; method: string; body?: unknown }> = [];
   let wait = 0;
   const callTool = vi.fn(async (name: string, args: Rec, _fetcher: unknown, signal?: AbortSignal, hooks?: { onProgress?(job: Rec): void }) => {
     calls.push({ name, args });
     if (name === "create_task") return { success: true, task: { taskId: "t1" } };
-    if (name === "send_bot_message") return { success: true, botId: "lead", taskId: "t1", messageId: "m1", at: 5 };
+    if (name === "send_bot_message") return { success: true, botId: "lead", taskId: "t1", messageId: "m1", at: 5, ...options.sent };
     if (name === "interrupt_conversation") return { success: true, targetType: "bot", targetId: "lead", taskId: "t1" };
     if (name === "wait_for_conversation") {
       if (options.drops?.length) throw options.drops.shift();
@@ -40,7 +40,7 @@ function harness(waits: Rec[], options: { jobRead?: () => unknown; delayMs?: num
   });
   const request = vi.fn(async (path: string, init: RequestInit = {}) => {
     requests.push({ path, method: init.method ?? "GET", ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
-    if (path === "/api/bots?messages=0") return { bots: [{ id: "lead", name: "Room Lead", threadId: "t0", tasks: [{ threadId: "t0" }, { threadId: "t1" }] }], groups: [] };
+    if (path === "/api/bots?messages=0") return { bots: [{ id: "lead", name: "Room Lead", threadId: "t0", tasks: [{ threadId: "t0" }, { threadId: "t1" }] }], groups: [{ id: "room", name: "Launch", threadId: "g0", tasks: [{ threadId: "g0" }] }] };
     if (/^\/api\/threads\/t[01]\/job/.test(path)) return options.jobRead ? options.jobRead() : job("idle", "v0", { now: 1_000 });
     if (path.endsWith("/interrupt")) return { ok: true };
     throw new Error(`unexpected path ${path}`);
@@ -128,6 +128,34 @@ describe("run", () => {
     expect(await sendArgs(["run", "--bot", "lead", "Go", "--json", "--watched"])).not.toHaveProperty("unwatched");
     expect(await sendArgs(["run", "--bot", "lead", "Go"])).not.toHaveProperty("unwatched");
     expect(await sendArgs(["run", "--bot", "lead", "Go", "--unwatched"])).toMatchObject({ unwatched: true });
+  });
+
+  it("asks for a job memory upkeep leaves alone only with --no-memory-upkeep, and says so in the result", async () => {
+    const plain = harness([waited("settled", "completed", job("completed", "v1"))]);
+    expect((await plain.run(["run", "--bot", "lead", "Go", "--json"])).result).not.toHaveProperty("memoryUpkeep");
+    expect(plain.calls.find((call) => call.name === "send_bot_message")!.args).not.toHaveProperty("memory_upkeep");
+
+    const h = harness([waited("settled", "completed", job("completed", "v1"))], { sent: { memoryUpkeep: false } });
+    const { result, progress } = await h.run(["run", "--bot", "lead", "Go", "--no-memory-upkeep", "--json"]);
+    expect(h.calls.find((call) => call.name === "send_bot_message")!.args).toMatchObject({ memory_upkeep: false, unwatched: true });
+    expect(result).toMatchObject({ ok: true, memoryUpkeep: false });
+    expect(progress.some((event) => event.event === "warning")).toBe(false);
+  });
+
+  it("warns when an older server does not confirm --no-memory-upkeep, and still finishes the job", async () => {
+    const h = harness([waited("settled", "completed", job("completed", "v1"))]);
+    const { code, result, progress } = await h.run(["run", "--bot", "lead", "Go", "--no-memory-upkeep", "--json"]);
+    expect(code).toBe(0);
+    expect(result).toMatchObject({ ok: true, memoryUpkeep: true });
+    expect(progress).toContainEqual({ event: "warning", message: expect.stringContaining("did not confirm --no-memory-upkeep") });
+  });
+
+  it("refuses --no-memory-upkeep for a room before anything is sent (exit 2)", async () => {
+    const h = harness([]);
+    const { code, result } = await h.run(["run", "--channel", "room", "Go", "--no-memory-upkeep", "--json"]);
+    expect(code).toBe(2);
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("not for a room") });
+    expect(h.calls).toEqual([]);
   });
 
   it("refuses --watched with --unwatched before anything is sent (exit 2)", async () => {

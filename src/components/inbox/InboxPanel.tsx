@@ -17,6 +17,7 @@ import { InboxRowItem } from "./InboxRow";
 import { matchesSearch, nextAfter } from "./inbox-answer";
 import { inboxItems, isDecision, isNews, listedRows, waitingCount } from "./inbox-view";
 import { useInboxActions } from "./use-inbox-actions";
+import { useNeedsYou } from "@/state/needs-you";
 import { roundButtonCls } from "../bot-panel/rows";
 import { SeiraCharacter } from "../seira-character";
 import { SidePaneRoot } from "../panel/side-pane-root";
@@ -24,6 +25,7 @@ import { SidePaneRoot } from "../panel/side-pane-root";
 
 export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }) {
   const view = useInboxView();
+  const needs = useNeedsYou();
   const activity = useInboxActivity(view, recent);
   const panel = useInboxPanel();
   const markingAll = useInboxMarkingAll();
@@ -70,7 +72,7 @@ export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }
     const row = ordered[at + by];
     if (row) open(row);
   };
-  const count = waitingCount(view);
+  const count = waitingCount(needs, view);
   const hasInboxContent = Boolean(activity.entries.length || activity.fixes.length || activity.recentRows.length || view?.summary);
   const body = (
     <>

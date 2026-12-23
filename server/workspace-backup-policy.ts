@@ -82,6 +82,13 @@ export function ephemeralWorkspaceTokenPath(path: string): boolean {
   return /^(?:hook-tokens(?:\/|$)|sessions\.json\.open$)/.test(path);
 }
 
+/** The passkeys, with the copy of a file that was not valid (passkeys.ts), who holds a place and who was removed
+ * (people-limit.ts): an old backup must never bring back a passkey or a person that was removed. Not an excluded auth
+ * path: earlier releases put these files in their backups, and those must still restore. */
+export function signInPeoplePath(path: string): boolean {
+  return /^(?:passkeys\.json(?:\.damaged-\d+)?|sign-in-(?:people|removed)\.json)(?:\.\d+\.[0-9a-f-]+\.tmp)?$/i.test(path);
+}
+
 /** Not a consistent snapshot while the engine holds it open (unflushed WAL), and reloadable from its sources. */
 export function liveDataEnginePath(path: string): boolean {
   return /^bots\/[^/]+\/(?:data\.duckdb(?:\.wal)?$|data-tmp(?:\/|$))/.test(path);
@@ -137,5 +144,5 @@ export function excludedBackupRoot(name: string): boolean {
 }
 
 export function omittedFromWorkspaceBackup(path: string): boolean {
-  return excludedBackupRoot(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || liveDataEnginePath(path);
+  return excludedBackupRoot(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || signInPeoplePath(path) || redownloadedOrgLibraryPath(path) || liveDataEnginePath(path);
 }

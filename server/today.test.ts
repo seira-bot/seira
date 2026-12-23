@@ -1,7 +1,8 @@
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { failedTurnTool } from "../shared/failed-turn.ts";
-import type { NeedsYouItem } from "../shared/today.ts";
+import type { InboxRow } from "../shared/inbox.ts";
+import { countsAsNeed, type NeedsYouItem } from "../shared/today.ts";
 import { TRIAL_CREDIT_REFUSED } from "../shared/trial-credit.ts";
 import { SEES_EVERYTHING, VisibleSet, routineVisible, startRunVisible } from "./bot-visibility.ts";
 import { DATA_DIR } from "./config.ts";
@@ -369,13 +370,117 @@ describe("failed work in needs you", () => {
     expect(needsYouNow(sources, { ...ADMIN, admin: false, thread: (threadId) => threadId !== task.threadId, run: () => false }, NOW)).toEqual([]);
   });
 
-  it("leaves out a to-do with no bot, though the Board lists it under Needs you", () => {
+  it("leaves out a to-do with no bot, which waits in To do", () => {
     const w = world();
     const todo = { id: "t1", title: "Plan the offsite", status: "open", start: { kind: "free" }, rank: 1, madeBy: { kind: "person", name: "R" },
       attempts: 0, depth: 0, createdAt: at(9), updatedAt: at(9) } as unknown as Todo;
     const board: BoardSources = { handoffs: () => [], threads: [], runs: () => w.runs, todos: () => ({ todos: [todo], picker: null }) };
     const everyone = { thread: () => true, bot: () => true, audience: () => true, routine: () => true };
-    expect(boardView(board, everyone, NOW).cards).toEqual([expect.objectContaining({ column: "needs-you", state: "unassigned", todoId: "t1" })]);
+    expect(boardView(board, everyone, NOW).cards).toEqual([expect.objectContaining({ column: "todo", state: "unassigned", todoId: "t1" })]);
     expect(needsYouNow({ ...w.sources(), handoffs: board.handoffs }, ADMIN, NOW)).toEqual([]);
+  });
+});
+
+describe("the one list the Inbox, the Board and a place's dot count", () => {
+  type Card = ReturnType<NonNullable<TodayViewer["waitingCards"]>>[number];
+  const waiting = (id: string, botId: string, threadId: string | undefined, extra: Partial<Card> = {}): Card => ({
+    id, kind: id.startsWith("todo") ? "todo" : "thread", column: "needs-you", state: "waiting-on-you", title: `Title of ${id}`, botId, ...(threadId ? { threadId } : {}), createdAt: at(9), updatedAt: at(9), ...extra,
+  });
+  const row = (id: string, botId: string, threadId: string, extra: Partial<InboxRow> = {}): InboxRow => ({
+    id, kind: "ask", tab: "needs-you", from: { name: "Atlas", botId }, origin: { botId, threadId, title: "" }, text: id, at: at(10), unread: true, ...extra,
+  });
+  const command = { title: "Run a command?", subtitle: "rm -rf build", options: ["Allow", "Deny"], requestType: "permission" as const, tool: "Bash" };
+  const ids = (items: NeedsYouItem[]) => items.map((item) => item.id).sort();
+
+  it("holds nothing of another person's private question in a team member's list, on the Board or in a shared chat (security)", () => {
+    const w = world();
+    const theirs = w.store.createTask(w.atlas.id, "Private pay question", false)!;
+    const shared = w.store.createTask(w.atlas.id, "Shared chat", false)!;
+    const mine = w.store.createTask(w.pepper.id, "My chat", false)!;
+    w.say(theirs.threadId, { role: "bot", kind: "options", at: at(12), card: { title: "Private: what is the salary?", subtitle: "", options: ["A", "B"], requestType: "question", requestId: "q-private" } });
+    w.say(shared.threadId, { role: "bot", kind: "options", at: at(12, 1), card: { ...command, requestId: "p-shared" } });
+    w.parked.push({ id: "a1", botId: w.atlas.id, threadId: shared.threadId, question: "For the owner of Atlas?", createdAt: at(12, 2) });
+    const cards = [waiting("thread:theirs", w.atlas.id, theirs.threadId), waiting("thread:shared", w.atlas.id, shared.threadId),
+      waiting("todo:theirs", w.atlas.id, undefined, { question: "Private todo question" }), waiting("thread:mine", w.pepper.id, mine.threadId)];
+    const rows = [row("not-mine", w.atlas.id, shared.threadId)];
+    const member: TodayViewer = { ...ADMIN, admin: false, thread: (threadId) => threadId !== theirs.threadId, asks: (botId) => botId === w.pepper.id, inbox: { rows }, waitingCards: () => cards };
+    const items = needsYouNow(w.sources(), member, NOW);
+    expect(ids(items)).toEqual(["thread:mine"]);
+    expect(JSON.stringify(items)).not.toMatch(/rivate|salary|rm -rf|owner of Atlas/);
+  });
+
+  it("lists off a team what the Inbox lists, and nothing it leaves out for this viewer", () => {
+    const w = world();
+    const guest = w.store.createTask(w.pepper.id, "Guest chat", false)!;
+    const approval = w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12), card: { ...command, requestId: "p1" } });
+    w.say(guest.threadId, { role: "bot", kind: "options", at: at(12, 1), card: { ...command, requestId: "p2" } });
+    const viewer = (rows: InboxRow[]): TodayViewer => ({ ...ADMIN, inbox: { rows, mine: (threadId) => threadId !== guest.threadId },
+      waitingCards: () => [waiting("thread:atlas", w.atlas.id, w.atlas.threadId), waiting("thread:guest", w.pepper.id, guest.threadId)] });
+    const listed = needsYouNow(w.sources(), viewer([row(approval.id, w.atlas.id, w.atlas.threadId, { card: approval.card! }),
+      row("news", w.atlas.id, w.atlas.threadId, { kind: "message", tab: "info", text: "Pick a date", decision: true })]), NOW);
+    expect(listed).toMatchObject([{ kind: "question", id: approval.id, text: "Approve: rm -rf build" }, { kind: "message", id: "news", from: "Atlas", decision: true }]);
+    expect(listed.every(countsAsNeed)).toBe(true);
+    expect(needsYouNow(w.sources(), viewer([]), NOW), "an approval this viewer may not answer is not theirs through its card either").toEqual([]);
+  });
+
+  it("holds nothing of a conversation the Inbox hides from this viewer, off a team, whichever side reads it (security)", () => {
+    const w = world();
+    const guest = w.store.createTask(w.pepper.id, "Guest chat", false)!, own = w.store.createTask(w.atlas.id, "Own chat", false)!;
+    const each = [[guest.threadId, w.pepper.id, "guest"], [own.threadId, w.atlas.id, "owner"]] as const;
+    const handoffs = each.map(([threadId, botId, who]) => ({ id: `h-${who}`, parentId: "h0", botId, threadId, text: `Draft for ${who}`, createdAt: at(10), status: "failed", result: "", mode: "work" })) as unknown as ReturnType<NonNullable<TodaySources["handoffs"]>>;
+    for (const [threadId, botId, who] of each) {
+      w.parked.push({ id: `parked-${who}`, botId, threadId, question: `Enter ${who} bank password`, createdAt: at(12) });
+      w.runs.push({ id: `run-${who}`, routineId: `r-${who}`, routineName: `Report of ${who}`, botId, status: "failed", manual: false, threadId, scheduledFor: at(9), finishedAt: at(9, 10), error: "x" });
+    }
+    w.runs.push({ id: "run-early", routineId: "r-early", routineName: "Never started", botId: w.atlas.id, status: "failed", manual: false, scheduledFor: at(9), finishedAt: at(9, 10), error: "x" });
+    const list = (mine: (threadId: string) => boolean, admin = true) => needsYouNow({ ...w.sources(), handoffs: () => handoffs }, { ...ADMIN, admin, inbox: { rows: [], mine },
+      waitingCards: () => each.map(([threadId, botId, who]) => waiting(`todo:${who}`, botId, threadId, { question: `Question of ${who}` })) }, NOW);
+    const forOwner = list((threadId) => threadId !== guest.threadId), forGuest = list((threadId) => threadId === guest.threadId, false);
+    expect(ids(forOwner)).toEqual(["handoff:h-owner", "parked-owner", "routine:run-early", "routine:run-owner"]);
+    expect(JSON.stringify(forOwner)).not.toContain("guest");
+    expect(ids(forGuest), "a run with no conversation is its bot's owner's").toEqual(["handoff:h-guest", "parked-guest", "routine:run-guest"]);
+    expect(JSON.stringify(forGuest)).not.toContain("owner");
+  });
+
+  it("tells an admin of an engine or connection problem in another person's conversation, without the words of the tool", () => {
+    const w = world();
+    const guest = w.store.createTask(w.pepper.id, "Guest chat", false)!;
+    w.fail(guest.threadId, at(13), "You've hit your usage limit");
+    w.tool(guest.threadId, at(12), "mcp__composio__GMAIL_FETCH_EMAILS", false, { output: "Error: 401 unauthorized for guest@example.com" });
+    const list = (admin: boolean, mine: boolean) => needsYouNow(w.sources(), { ...ADMIN, admin, inbox: { rows: [], mine: () => mine } }, NOW);
+    expect(list(true, false).map((item) => [item.kind, "text" in item && item.text])).toEqual(expect.arrayContaining([["connection", ""], ["usage-limit", "You've hit your usage limit"]]));
+    expect(JSON.stringify(list(true, false))).not.toContain("guest@example.com");
+    expect(JSON.stringify(list(true, true))).toContain("guest@example.com");
+    expect(list(false, true), "only an admin can fix it").toEqual([]);
+  });
+
+  it("leaves out a card of a conversation that waits on someone else, with nothing else open there (security)", () => {
+    const w = world();
+    const guest = w.store.createTask(w.pepper.id, "Guest chat", false)!;
+    const viewer: TodayViewer = { ...ADMIN, inbox: { rows: [], mine: (threadId) => threadId === w.atlas.threadId },
+      waitingCards: () => [waiting("thread:guest", w.pepper.id, guest.threadId), waiting("todo:guest", w.pepper.id, undefined), waiting("thread:atlas", w.atlas.id, w.atlas.threadId)] };
+    expect(ids(needsYouNow(w.sources(), viewer, NOW))).toEqual(["thread:atlas"]);
+  });
+
+  it("counts a stopped todo, which has no conversation, beside a question open in its bot's main one", () => {
+    const w = world();
+    const viewer = (rows: InboxRow[]): TodayViewer => ({ ...ADMIN, inbox: { rows, mine: () => true }, waitingCards: () => [waiting("todo:stopped", w.atlas.id, undefined)] });
+    expect(ids(needsYouNow(w.sources(), viewer([row("asked", w.atlas.id, w.atlas.threadId)]), NOW))).toEqual(["asked", "todo:stopped"]);
+    expect(ids(needsYouNow(w.sources(), viewer([]), NOW)), "one answer takes one away").toEqual(["todo:stopped"]);
+  });
+
+  it("counts every ask of one conversation, a copied ask once, and a conversation or todo that waits with no ask", () => {
+    const w = world();
+    const run = w.store.createTask(w.atlas.id, "Run", false)!, quiet = w.store.createTask(w.pepper.id, "Quiet", false)!, todo = w.store.createTask(w.pepper.id, "Todo work", false)!;
+    const card = (requestId: string) => ({ title: "Which?", subtitle: "", options: ["A"], requestType: "question" as const, requestId });
+    const rows = [row("one", w.atlas.id, w.atlas.threadId, { card: card("q1") }), row("two", w.atlas.id, w.atlas.threadId, { card: card("q2"), at: at(10, 2) }),
+      row("run-original", w.atlas.id, run.threadId, { card: card("q2"), at: at(10, 1) })];
+    const viewer: TodayViewer = { ...ADMIN, inbox: { rows, mine: () => true }, waitingCards: () => [
+      waiting("thread:atlas", w.atlas.id, w.atlas.threadId), waiting("thread:quiet", w.pepper.id, quiet.threadId),
+      waiting("todo:t", w.pepper.id, todo.threadId, { question: "Which venue?" }), waiting("todo:same", w.atlas.id, w.atlas.threadId, { question: "Which?" }),
+    ] };
+    const items = needsYouNow(w.sources(), viewer, NOW);
+    expect(ids(items)).toEqual(["one", "thread:quiet", "todo:t", "two"]);
+    expect(items.find((item) => item.id === "todo:t")).toMatchObject({ kind: "question", threadId: todo.threadId, text: "Which venue?" });
   });
 });

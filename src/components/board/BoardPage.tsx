@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { loadBoard, setBoardFilter, useBoardFilter, useBoardView } from "@/state/board";
+import { useNeedsYou } from "@/state/needs-you";
 import { useStore } from "@/state/store";
 import { useTodos } from "@/state/todos";
 import { SeiraCharacter } from "../seira-character";
@@ -23,7 +24,7 @@ import { chiefFirst, defaultTodoBotId, isNewTodoKey, readLastTodoBot } from "./n
 import { PickerMenu } from "./PickerMenu";
 import { TodoBotMenu } from "./TodoBotMenu";
 import { TodoPanel } from "./TodoPanel";
-import { COLUMNS, cardsIn, closerName, isOpenTodo, isTodoCard, visibleCards } from "./board-model";
+import { COLUMNS, cardsIn, closerName, isOpenTodo, isTodoCard, needsYouTotal, visibleCards } from "./board-model";
 import { readBoardViewMode, writeBoardViewMode, type BoardViewMode } from "./board-view-mode";
 import { moveTodoCard } from "./todo-actions";
 import { todoLine, todoMap } from "./todo-line";
@@ -36,6 +37,7 @@ interface NewTodo { title: string; botId: string | null }
 export function BoardPage() {
   const { state, dispatch } = useStore();
   const board = useBoardView();
+  const needs = useNeedsYou(board.cards);
   const filter = useBoardFilter();
   const todoState = useTodos();
   const request = useBoardCardRequest();
@@ -97,6 +99,7 @@ export function BoardPage() {
   usePageRequest("new-todo", () => { if (!openId && !adding) startAdding(); });
   const chooseView = (next: BoardViewMode) => { setMode(next); writeBoardViewMode(next); };
   const counts = Object.fromEntries(COLUMNS.map((column) => [column.id, cardsIn(cards, column.id).length])) as Record<BoardColumnId, number>;
+  if (needs) counts["needs-you"] = needsYouTotal(needs, filter);
   const empty = board.loaded && cards.length === 0 && !adding;
   const newTodoButton = (
     <button type="button" data-ui={ui("board.new-todo")} aria-expanded={Boolean(adding)} onClick={() => startAdding()} className="ui-button ui-button-primary ui-button-pill">

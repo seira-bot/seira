@@ -1,8 +1,11 @@
+import { randomUUID } from "node:crypto";
+
 import type { ResolvedSender } from "../../shared/wire.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
 import type { DataContext } from "../data-context.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
+import { keepSendOutOfUpkeep, takeKeptOut } from "../memory-chat-turn.ts";
 import { createQuotaSwitch, type QuotaRequest, type QuotaSwitchDeps } from "../quota-switch.ts";
 import type { BotRecord, Message } from "../store.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
@@ -40,7 +43,12 @@ export function createQuotaSwitchHost(deps: QuotaSwitchHostDeps) {
     reset: (from, to) => hostedModels?.resetTask(from, to),
     busy: threadBusy,
     request: threadId => directRequestOwners.get(threadId),
-    resend: (botId, threadId, message, replyTo, spoken, recoveryTried) => startOrQueueDirectMessage(botId, threadId, message.text ?? "", replyTo, undefined, message.sender, undefined, spoken.via, spoken.callId, message.dataContext, undefined, undefined, recoveryTried),
+    resend: (botId, threadId, message, replyTo, spoken, recoveryTried) => {
+      const sendId = message.memoryUpkeep === false ? randomUUID() : undefined;
+      if (sendId) keepSendOutOfUpkeep(threadId, sendId);
+      return startOrQueueDirectMessage(botId, threadId, message.text ?? "", replyTo, sendId, message.sender, undefined, spoken.via, spoken.callId, message.dataContext, undefined, undefined, recoveryTried)
+        .finally(() => takeKeptOut(threadId, sendId));
+    },
   });
 
   /** Settles a card the harness raised itself (a use-your-computer ask or a quota-switch offer); undefined for any other card. */

@@ -199,6 +199,7 @@ export const TOOLS: McpToolDefinition[] = [
         text: { type: "string", description: "The message content/instruction to send." },
         send_id: SEND_ID_SCHEMA,
         unwatched: { type: "boolean", description: "True when nobody will read the conversation after this send (a script or a scheduled job): the bot's engine then closes soon after the work instead of staying loaded for a person." },
+        memory_upkeep: { type: "boolean", description: "False keeps memory upkeep from reading the turn this send starts, so no background model call is made for it. The bot still reads its memory." },
       },
       required: ["bot_id", "text"],
       additionalProperties: false,
@@ -748,7 +749,7 @@ function sendReceipt(receipt: unknown) {
   return {
     ...(message && typeof message.id === "string" ? { messageId: message.id, at: message.at } : {}),
     ...(body.queued === true ? { queued: true, queueId: body.queueId } : {}),
-    ...(body.steered === true ? { steered: true } : {}),
+    ...(body.steered === true ? { steered: true } : {}), ...(body.memoryUpkeep === false ? { memoryUpkeep: false } : {}),
   };
 }
 
@@ -849,7 +850,7 @@ export async function handleToolCall(
       }
       const receipt = await fetcher(`/api/bots/${encodeURIComponent(botId)}/messages`, {
         method: "POST",
-        body: JSON.stringify({ text, threadId: taskId, ...sendIdArg(args), ...(args.unwatched === true ? { unwatched: true } : {}) }),
+        body: JSON.stringify({ text, threadId: taskId, ...sendIdArg(args), ...(args.unwatched === true ? { unwatched: true } : {}), ...(args.memory_upkeep === false ? { memoryUpkeep: false } : {}) }),
       });
       return { success: true, botId, taskId, ...sendReceipt(receipt) };
     }

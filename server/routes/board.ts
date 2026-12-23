@@ -2,7 +2,7 @@ import { z } from "zod";
 import { atLeast } from "../../shared/bot-access.ts";
 import { BOARD_CLOSE_REASON_CHARS, type BoardCard, type BoardColumn } from "../../shared/board.ts";
 import { startRunVisible, type VisibleSet } from "../bot-visibility.ts";
-import { boardView, type BoardSources, type BoardViewer } from "../board.ts";
+import { boardView, waitingCards, type BoardSources, type BoardViewer } from "../board.ts";
 import type { BoardClosures } from "../board-closed.ts";
 import { TodoError } from "../host/todos-host.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -50,20 +50,27 @@ function moveOf(card: BoardCard, column: BoardColumn): { action: "close" | "star
   return card.column === "done" ? { action: "queue" } : { refusal: "only a finished todo can go back to To do" };
 }
 
+const viewerOf = (deps: BoardRouteDeps, visible: VisibleSet, auth: RequestAuth): BoardViewer => ({
+  thread: (threadId) => visible.thread(threadId),
+  bot: (botId) => visible.bot(botId),
+  audience: (audience) => visible.shows(audience),
+  routine: (run) => startRunVisible(run, visible),
+  ...(deps.todoReadable ? { todo: (todoId: string) => deps.todoReadable!(auth, todoId) } : {}),
+});
+
+const viewOf = (deps: BoardRouteDeps, visible: VisibleSet, auth: RequestAuth) =>
+  boardView({ ...deps.sources(), closed: (cardId) => deps.closures.get(cardId) }, viewerOf(deps, visible, auth), deps.now?.() ?? Date.now());
+
+/** The conversations and todos that wait on the person on this viewer's Board; none for someone without a Board. */
+export const waitingCardsFor = (deps: BoardRouteDeps, auth: RequestAuth): BoardCard[] =>
+  (deps.memberRefusal?.(auth) ?? null) !== null ? [] : waitingCards(viewOf(deps, deps.visibleFor(auth), auth));
+
 /** GET /api/board: every open or recently finished piece of work this viewer may see, as cards in four columns.
  * POST /api/board/close: move one of the viewer's Needs you cards to Done.
  * POST /api/board/move {cardId, column, reason?}: the same for `done`; a todo in To do starts with `working`; a finished
  * todo goes back to its bot's queue with `todo`. Every other move gets 409. */
 export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
-  const viewerOf = (visible: VisibleSet, auth: RequestAuth): BoardViewer => ({
-    thread: (threadId) => visible.thread(threadId),
-    bot: (botId) => visible.bot(botId),
-    audience: (audience) => visible.shows(audience),
-    routine: (run) => startRunVisible(run, visible),
-    ...(deps.todoReadable ? { todo: (todoId: string) => deps.todoReadable!(auth, todoId) } : {}),
-  });
-  const view = (visible: VisibleSet, auth: RequestAuth) =>
-    boardView({ ...deps.sources(), closed: (cardId) => deps.closures.get(cardId) }, viewerOf(visible, auth), deps.now?.() ?? Date.now());
+  const view = (visible: VisibleSet, auth: RequestAuth) => viewOf(deps, visible, auth);
   /** Moves a Needs you card to Done; its error, or null once it moved. */
   const close = (visible: VisibleSet, auth: RequestAuth, card: BoardCard, reason: string | undefined): { status: number; error: string } | null => {
     if (card.column !== "needs-you") return { status: 409, error: "only a card in Needs you can be moved to Done" };
@@ -81,7 +88,7 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
     if (path !== "/api/board" && path !== "/api/board/close" && path !== "/api/board/move") return PASS;
     const memberRefused = deps.memberRefusal?.(auth) ?? null;
     if (memberRefused !== null) {
-      return path === "/api/board" && method === "GET" ? json(res, 200, boardView(NO_WORK, viewerOf(deps.visibleFor(auth), auth), deps.now?.() ?? Date.now())) : json(res, 403, { error: memberRefused });
+      return path === "/api/board" && method === "GET" ? json(res, 200, boardView(NO_WORK, viewerOf(deps, deps.visibleFor(auth), auth), deps.now?.() ?? Date.now())) : json(res, 403, { error: memberRefused });
     }
     if (path === "/api/board/close") {
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });

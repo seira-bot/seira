@@ -21,12 +21,7 @@ The server that makes the invite needs a public `https://` address. The other se
 
 The link can go through Seira Relay. Both servers only call out, and the relay passes on sealed bytes that it cannot open.
 
-The server that makes the invite must run `seira serve --relay`. That needs an account service whose tokens the relay accepts (`SEIRA_CONTROL_PLANE_URL`; the relay operator adds its public key) and a sign-in with `seira login --relay`. Then make the invite with the API:
-
-```sh
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
-  -d '{"relay":true}' http://127.0.0.1:8799/api/linked-servers/invites
-```
+The server that makes the invite must run `seira serve --relay`. That needs an account service whose tokens the relay accepts (`SEIRA_CONTROL_PLANE_URL`; the relay operator adds its public key) and a sign-in with `seira login --relay`. Then select **Make an invite** in **Settings → People → Linked servers**, choose **Seira Relay** and select **Make an invite** again. The choice shows only when the server's relay connection is ready.
 
 The other server uses the invite as usual, with no account and no setting.
 

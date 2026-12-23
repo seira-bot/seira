@@ -1,4 +1,4 @@
-// How many inbox lines wait in each place the window isn't showing, for the rail's "{name}: needs you". Each place keeps its
+// How many things need the person in each place the window isn't showing, for the rail's "{name}: needs you". Each place keeps its
 // own inbox and nothing syncs: main only asks each place for its count, as the signed-in person, and keeps the number.
 // A Cloud the Admin says is asleep is never asked, since any request would wake it; it keeps the last number it gave.
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";

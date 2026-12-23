@@ -161,7 +161,7 @@ describe.each([
     await until(async () => (await h.messages(work)).some((line) => line.text === "M1: told them"), "the bot's turn");
     const line = (await h.listed()).find((row) => row.kind === "message")!;
     expect(line).toMatchObject({ tab: "info", unread: true, replies: true, text: "The report is ready.", from: { name: eli.name }, origin: { threadId: work, title: "Background work" } });
-    expect(await h.count()).toBe(1);
+    expect(await h.count(), "news needs nobody").toBe(0);
     expect((await h.notes()).filter((note) => note.threadId === work && note.body === "The report is ready."), "one notification, not one for the chat and one for the inbox").toHaveLength(1);
     expect((await h.messages(work)).filter((one) => one.text === "The report is ready."), "one line").toHaveLength(1);
 
@@ -200,7 +200,7 @@ describe.each([
     expect(await h.count()).toBe(0);
   }, hostTimeout(180_000));
 
-  it("clears news once it is read, and keeps it listed until it is done", async () => {
+  it("marks news read, and keeps it listed until it is done", async () => {
     const h = here();
     const eli = await h.bot(`Nia ${role}`);
     h.script(eli.id, { key: "N1", match: ["N1-GO"], steps: [{ server: "agents", tool: "message_person", arguments: { message: "News for you." } }], reply: "N1: told them" });

@@ -80,7 +80,7 @@ describe("finished work reaches the inbox once", () => {
     f.tick(1);
     f.inbox.route(summary, { summary: true });
     expect(infoRows(f).map((row) => row.text)).toEqual(["All three pages are live.", "Weekly report."]);
-    expect(f.inbox.count(OWNER)).toBe(2);
+    expect(f.inbox.waiting(OWNER).rows, "news needs nobody").toEqual([]);
     expect(f.sent).toEqual([]);
   });
 
@@ -153,7 +153,7 @@ describe("the inbox of a place that is no team's", () => {
       ["card-new", "ask", "needs-you", "Mira", "mira-main", "new"],
       ["card-old", "ask", "needs-you", "Eli", "eli-main", "old"],
     ]);
-    expect(f.inbox.count(OWNER)).toBe(2);
+    expect(f.inbox.waiting(OWNER).rows.length).toBe(2);
     expect(f.sent).toEqual([]);
     expect(f.said.size, "nothing was copied anywhere").toBe(0);
   });
@@ -161,9 +161,9 @@ describe("the inbox of a place that is no team's", () => {
   it("drops an ask as soon as its card leaves the open cards, however it was answered", () => {
     const f = setup();
     f.ask("eli-main", "q");
-    expect(f.inbox.count(OWNER)).toBe(1);
+    expect(f.inbox.waiting(OWNER).rows.length).toBe(1);
     f.cards.length = 0;
-    expect(f.inbox.count(OWNER)).toBe(0);
+    expect(f.inbox.waiting(OWNER).rows.length).toBe(0);
     expect(f.inbox.view(OWNER).rows).toEqual([]);
   });
 
@@ -172,7 +172,7 @@ describe("the inbox of a place that is no team's", () => {
     const f = setup({ live: (_threadId, requestId) => live.has(requestId) });
     const row = f.ask("eli-main", "q");
     f.said.set("eli-main", [{ ...row, role: "bot", kind: "options", card: JSON.parse(row.card!) } as Said, { id: "said", at: 2_000, role: "user", text: "Do the report instead" }]);
-    expect(f.inbox.count(OWNER)).toBe(0);
+    expect(f.inbox.waiting(OWNER).rows.length).toBe(0);
     live.add("q");
     expect(f.inbox.view(OWNER).rows.map((one) => one.id)).toEqual(["card-q"]);
   });
@@ -209,7 +209,7 @@ describe("the inbox of a place that is no team's", () => {
     expect(rows.find((row) => row.id === "pw")).toMatchObject({ kind: "ask", tab: "needs-you", text: "Stripe key", secret, origin: { threadId: "eli-pricing", title: "Pricing work", messageId: "pw" } });
     expect(rows.find((row) => row.id === "si")).toMatchObject({ signIn });
     expect(rows.find((row) => row.id === "co")).toMatchObject({ connector });
-    expect(f.inbox.count(OWNER)).toBe(3);
+    expect(f.inbox.waiting(OWNER).rows.length).toBe(3);
     expect(f.inbox.view(GUEST).rows.map((row) => row.id), "a guest's own password is theirs alone").toEqual(["gpw"]);
     expect(f.inbox.view(SHELL).rows).toEqual([]);
     expect(f.inbox.markRead(OWNER, "pw")).toBe(true);
@@ -238,7 +238,7 @@ describe("the inbox of a place that is no team's", () => {
     const [row] = f.inbox.view(OWNER).rows;
     expect(row).toMatchObject({ kind: "message", tab: "info", unread: true, replies: true, from: { name: "Eli" }, origin: { threadId: "eli-pricing", messageId: row!.id } });
     expect(f.said.get("eli-pricing")!.map((line) => line.id)).toEqual([row!.id]);
-    expect(f.inbox.count(OWNER)).toBe(1);
+    expect(f.inbox.waiting(OWNER).rows).toEqual([]);
 
     f.tick(10);
     f.store.appendMessage("eli-pricing", { role: "user", relayed: true });
@@ -247,7 +247,6 @@ describe("the inbox of a place that is no team's", () => {
     expect(f.inbox.view(OWNER).rows[0]!.tab, "nor one through the API").toBe("info");
     f.store.appendMessage("eli-pricing", { role: "user", text: "Thanks" });
     expect(f.inbox.view(OWNER).rows[0]!.tab).toBe("done");
-    expect(f.inbox.count(OWNER)).toBe(0);
   });
 
   it("keeps a bot's message from a room open until the person replies to that line or taps Done, since the room's other talk isn't their answer", () => {
@@ -300,7 +299,7 @@ describe("the inbox of a place that is no team's", () => {
     expect(f.inbox.message("nobody", "eli-main", "hi").status).toBe(403);
   });
 
-  it("counts news until it is read, and a routine's report notifies only through the notification it came with", () => {
+  it("lists news that needs nobody until it is done, and a routine's report notifies only through the notification it came with", () => {
     const f = setup();
     const note: Notification = { kind: "done", botId: "eli", botName: "Eli", threadId: "eli-main", title: "Daily digest", body: "3 new leads" };
     expect(f.inbox.route(note, { routine: true })).toBe(note);
@@ -308,9 +307,8 @@ describe("the inbox of a place that is no team's", () => {
     const [row] = f.inbox.view(OWNER).rows;
     expect(row).toMatchObject({ kind: "result", text: "3 new leads", tab: "info", unread: true });
     expect(row!.replies).toBeUndefined();
-    expect(f.inbox.count(OWNER)).toBe(1);
+    expect(f.inbox.waiting(OWNER).rows).toEqual([]);
     expect(f.inbox.markRead(OWNER, row!.id)).toBe(true);
-    expect(f.inbox.count(OWNER)).toBe(0);
     expect(f.inbox.markDone(OWNER, row!.id)).toBe("done");
     expect(f.inbox.view(OWNER).rows[0]!.tab).toBe("done");
   });
@@ -333,7 +331,7 @@ describe("the inbox of a place that is no team's", () => {
     expect(f.inbox.view(OWNER).rows[0]!.unread).toBe(true);
     expect(f.inbox.markRead(OWNER, "card-q")).toBe(true);
     expect(f.inbox.view(OWNER).rows[0]!.unread).toBe(false);
-    expect(f.inbox.count(OWNER)).toBe(1);
+    expect(f.inbox.waiting(OWNER).rows.length).toBe(1);
     expect(f.inbox.markDone(OWNER, "card-q")).toBe("an ask");
     expect(f.inbox.markRead(OWNER, "not-a-line")).toBe(false);
     expect(f.inbox.markDone(OWNER, "not-a-line")).toBe("unknown");
@@ -365,7 +363,7 @@ describe("the inbox of a place that is no team's", () => {
     f.inbox.message("eli", "guest-chat", "For the guest");
     expect(f.inbox.markAllRead(OWNER)).toBe(2);
     expect(f.inbox.view(OWNER).rows.map((row) => [row.kind, row.tab, row.unread])).toEqual(expect.arrayContaining([["ask", "needs-you", false], ["message", "info", false]]));
-    expect(f.inbox.count(OWNER), "the ask still waits on them").toBe(1);
+    expect(f.inbox.waiting(OWNER).rows.length, "the ask still waits on them").toBe(1);
     expect(f.inbox.markDone(OWNER, "card-q")).toBe("an ask");
     expect(f.inbox.view(GUEST).rows.map((row) => row.unread), "the guest's line is not the owner's to read").toEqual([true]);
     expect(f.inbox.markAllRead(OWNER)).toBe(0);
@@ -498,19 +496,19 @@ describe("the inbox of a place that is no team's", () => {
       expect(decisionRows(f)).toEqual([]);
     });
 
-    it("AC-10: counts each open decision, read or not, with the asks and unread news", async () => {
+    it("AC-10: has each open decision wait, read or not, with the asks and without the news", async () => {
       const f = setup({ sort: async (input) => (input.text.startsWith("Approve") ? "decision" : "news") });
       f.inbox.message("eli", "eli-pricing", "Approve the price?");
       f.tick(1);
       f.inbox.message("eli", "eli-launch", "The launch is live.");
       await settle();
       f.ask("eli-main", "q");
-      expect(f.inbox.count(OWNER)).toBe(3);
+      expect(f.inbox.waiting(OWNER).rows.map((row) => row.text)).toEqual(["Ask q", "Approve the price?"]);
       f.inbox.markAllRead(OWNER);
-      expect(f.inbox.count(OWNER), "an open ask and an open decision stay counted once read").toBe(2);
+      expect(f.inbox.waiting(OWNER).rows.length, "an open ask and an open decision still wait once read").toBe(2);
       const [decision] = decisionRows(f);
       f.inbox.markDone(OWNER, decision!.id);
-      expect(f.inbox.count(OWNER), "a done decision no longer counts").toBe(1);
+      expect(f.inbox.waiting(OWNER).rows.length, "a done decision no longer counts").toBe(1);
     });
 
     it("AC-11: with no verdict, an error, or no sort at all, the line stays news and nothing is added", async () => {
@@ -554,16 +552,28 @@ describe("the inbox of a place that is no team's", () => {
     it("shows a guest only their own news, none of the owner's, and no ask they can't answer", () => {
       const f = shared();
       expect(f.inbox.view(GUEST).rows.map((row) => row.text)).toEqual(["For the guest"]);
-      expect(f.inbox.count(GUEST)).toBe(1);
+      expect(f.inbox.waiting(GUEST).rows).toEqual([]);
+      expect(["guest-chat", "eli-main"].map(f.inbox.waiting(GUEST).mine!), "a guest's conversation waits on them, the owner's does not").toEqual([true, false]);
+      expect(["guest-chat", "eli-main"].map(f.inbox.waiting(OWNER).mine!)).toEqual([false, true]);
       const ownerLine = f.inbox.view(OWNER).rows.find((row) => row.kind === "message")!.id;
       expect(f.inbox.markRead(GUEST, ownerLine), "not theirs to mark").toBe(false);
       expect(f.inbox.markDone(GUEST, ownerLine)).toBe("unknown");
     });
 
+    it("counts a decision only for the person whose conversation it is in (security)", async () => {
+      const f = setup({ sort: async () => "decision" });
+      f.guests.set("guest-chat", "p_guest");
+      f.inbox.message("eli", "guest-chat", "For the guest");
+      f.inbox.message("eli", "eli-main", "For the owner");
+      const texts = (auth: RequestAuth | null) => f.inbox.waiting(auth).rows.map((row) => row.text);
+      await expect.poll(() => [texts(OWNER), texts(null), texts(GUEST), texts(SHELL)]).toEqual([["For the owner"], ["For the owner"], ["For the guest"], []]);
+    });
+
     it("gives nothing to a bot's shell on the Cloud", () => {
       const f = shared();
       expect(f.inbox.view(SHELL).rows).toEqual([]);
-      expect(f.inbox.count(SHELL)).toBe(0);
+      expect(f.inbox.waiting(SHELL).rows).toEqual([]);
+      expect(f.inbox.waiting(SHELL).mine!("eli-main")).toBe(false);
     });
   });
 });

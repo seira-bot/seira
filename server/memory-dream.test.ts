@@ -64,6 +64,19 @@ describe("the chats a dream reads", () => {
     expect(read[0]!.threadId).toBe("t14");
   });
 
+  it("leaves out a line sent to be kept out of memory upkeep, with its reply, and a chat that has only such lines", () => {
+    const kept: Path = [
+      { id: "job", ...said("Nightly report", { memoryUpkeep: false }) },
+      { ...replied("The report is done."), requestMessageId: "job" },
+    ];
+    expect(dreamConversations(source({
+      jobs: { askedAt: 20, path: kept },
+      mixed: { askedAt: 10, path: [...kept, { id: "own", ...said("Shorter please") }, { ...replied("Done."), requestMessageId: "own" }] },
+    }), "bot", 0)).toEqual([
+      { threadId: "mixed", lines: [{ by: "person", text: "Shorter please" }, { by: "bot", text: "Done." }] },
+    ]);
+  });
+
   it("skips a chat with nothing the person said", () => {
     expect(dreamConversations(source({ a: { askedAt: 10, path: [replied("Hello!")] } }), "bot", 0)).toEqual([]);
   });

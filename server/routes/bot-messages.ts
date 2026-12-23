@@ -42,6 +42,7 @@ import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { companionAccessCurrent } from "./paired-device.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { markUnwatchedSend } from "../thread-presence.ts";
+import { keepSendOutOfUpkeep, keptOutField, takeKeptOut } from "../memory-chat-turn.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { ownerReview as sharedOwnerReview } from "./owner-review.ts";
@@ -159,7 +160,7 @@ export interface BotMessageRouteDeps {
   teamAiOwnerName?(): string;
   inboxReply?(auth: RequestAuth, threadId: string, replyToId: string, text: string, line: { sendId?: string; sender?: ResolvedSender }): { status: number; message?: Message; error?: string } | null;
   /** A typed line that answers a bot's question card; null sends it as usual. */
-  typedCardAnswer?(auth: RequestAuth, threadId: string, text: string, target: Message | undefined, line: { sendId?: string; sender?: ResolvedSender }): Promise<{ status: number; message?: Message; error?: string } | null>;
+  typedCardAnswer?(auth: RequestAuth, threadId: string, text: string, target: Message | undefined, line: Pick<Message, "sendId" | "sender" | "memoryUpkeep">): Promise<{ status: number; message?: Message; error?: string } | null>;
   /** On a Team Cloud: why the person a relayed message names may not chat with this bot; null when they may. */
   relayRefusal?(bot: BotRecord, email: string | undefined): string | null;
   /** The answer to someone's ask to chat with a team bot; null for any other card. */
@@ -237,6 +238,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (body.unwatched !== undefined && typeof body.unwatched !== "boolean") return json(res, 400, { error: "unwatched must be true or false" });
       const unwatched = body.unwatched === true;
       if (unwatched && (pressed || fromAnApp || pointing || pageOpen)) return json(res, 400, { error: "only a typed message can be sent unwatched" });
+      if (body.memoryUpkeep !== undefined && typeof body.memoryUpkeep !== "boolean") return json(res, 400, { error: "memoryUpkeep must be true or false" });
+      const keptOut = body.memoryUpkeep === false;
+      if (keptOut && (pressed || fromAnApp || pointing || pageOpen || body.mode === "goal")) return json(res, 400, { error: "only a typed message can be kept out of memory upkeep" });
       // A distinct route, so an older server answers 404 instead of ignoring the safety preconditions.
       const guardedBody = guarded ? guardedSendSchema.safeParse(body) : null;
       if (guardedBody && !guardedBody.success) {
@@ -285,8 +289,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // Security invariant: another bot's thread answers like a missing one, before anything reads a widget in it.
       if (pressed && !store.taskByThread(bot.id, threadId)) return json(res, 409, { error: "the bot switched tasks before it could receive the message" });
       const phone = fromPhone(auth);
-      // A phone's or an unwatched send without an id gets one, so the turn it starts can be known as such.
-      const sendId = parseSendId(body.sendId) ?? (phone || unwatched ? randomUUID() : undefined);
+      // A phone's, an unwatched or a kept-out send without an id gets one, so the turn it starts can be known as such.
+      const sendId = parseSendId(body.sendId) ?? (phone || unwatched || keptOut ? randomUUID() : undefined);
       const press = pressed ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
       const answered = press ? serverPress(bot, threadId, press.messageId, press.action, auth) : null;
@@ -306,7 +310,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const target = resolveReplyTarget(threadId, press ? press.messageId : appSent ? appSent.messageId : body.replyToId);
       if (relayed && target?.role !== "bot") return json(res, 400, { error: "a relayed reaction answers a bot's message" });
       const passedBack = !guarded && !press && !appSent && !pointed && target ? deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) }) : null;
-      const typedAnswer = passedBack || guarded || press || appSent || pointed ? null : await deps.typedCardAnswer?.(auth, threadId, text, target, { sendId, sender: messageSender(auth) });
+      const typedAnswer = passedBack || guarded || press || appSent || pointed ? null : await deps.typedCardAnswer?.(auth, threadId, text, target, { sendId, sender: messageSender(auth), ...(keptOut ? { memoryUpkeep: false as const } : {}) });
       const answeredBack = passedBack ?? typedAnswer;
       if (answeredBack) return json(res, answeredBack.status, answeredBack.message ? { ok: true, threadId, message: answeredBack.message } : refusalText(answeredBack.error ?? ""));
       // Only a real press or reaction, or an app's own words, marks the reply; a typed reply to the same row never does, whatever its words.
@@ -369,6 +373,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const ownerProof = !guarded && !appSent && (deps.ownerAdmits?.(auth) ?? false);
       // A script nobody watches (seira run --json): the turn it starts is no sighting of the conversation.
       if (unwatched && sendId) markUnwatchedSend(threadId, sendId);
+      if (keptOut && sendId) keepSendOutOfUpkeep(threadId, sendId);
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
@@ -379,13 +384,16 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
         appContext?.deliver();
         if (relayed && target && onBehalfOf) relayedReaction(threadId, target.id, onBehalfOf, relayed);
-        return json(res, 202, receipt);
+        // Said back, so a client can tell this server from an older one, which reads the turn as usual.
+        const confirmed = keptOut && ("queued" in receipt || receipt.message.memoryUpkeep === false);
+        return json(res, 202, confirmed ? { ...receipt, memoryUpkeep: false } : receipt);
       } catch (error) {
         slot?.release();
         if (error instanceof DirectSendRefused) return json(res, error.status, error.body);
         throw error;
       } finally {
         if (pressKey) pressesInFlight.delete(pressKey);
+        takeKeptOut(threadId, sendId);
       }
     }
 
@@ -464,6 +472,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           sender: item.sender,
           ...spokenLineFields(item.via, item.callId),
           ...(item.fromApp ? { fromApp: item.fromApp } : {}),
+          ...keptOutField(item),
         }));
         const asked = messages.filter((_, index) => !held.items[index]?.unattended && !held.items[index]?.peerAsk).at(-1);
         if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at);

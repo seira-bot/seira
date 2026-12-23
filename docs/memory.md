@@ -131,7 +131,9 @@ off. It keeps the notes in shape without the bot having to decide to:
   A fact that ends on a known day gets its `until` date; a birthday or other
   yearly date never does. Turns started by another bot or by the harness,
   routine runs and failed turns are never read; rooms only with **Learn from
-  group chats** (below).
+  group chats** (below). A job sent with `seira run --no-memory-upkeep` is not
+  read either ([the option](headless-cli.md)), and a dream leaves it
+  out too.
 - **Learning from group chats.** The **Learn from group chats** switch under
   Memory upkeep (`features.roomMemoryCapture`, one switch for every bot,
   off by default) lets a member bot's room turns feed its capture the same

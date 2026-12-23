@@ -103,6 +103,21 @@ describe("steer-queue module", () => {
     expect(store.messages[0].text).toBe(prompt);
   });
 
+  it("runs a line kept out of memory upkeep apart from the ones around it, also after a restart", () => {
+    const bot = fakeBot("bot-kept-out", "thread-kept-out", true);
+    const store = fakeStore([bot]);
+    const queuedAt = Date.now();
+    queueSteeredMessage(bot.id, bot.threadId, "Before", { queuedAt });
+    queueSteeredMessage(bot.id, bot.threadId, "Nightly report", { queuedAt, memoryUpkeep: false });
+    queueSteeredMessage(bot.id, bot.threadId, "After", { queuedAt });
+    restoreSteeredMessages();
+    bot.busy = false;
+    const run = vi.fn();
+    for (let turn = 0; turn < 3; turn += 1) drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => call[2])).toEqual(["Before", "Nightly report", "After"]);
+    expect(store.messages.map((message) => message.memoryUpkeep)).toEqual([undefined, false, undefined]);
+  });
+
   // After a crash the first coordinator read opens the job runtime, whose restart changes drain the queue from inside it.
   it("drains a send once when the block check re-enters the drain", () => {
     const bot = fakeBot("bot-reentrant-drain", "thread-reentrant-drain", false);

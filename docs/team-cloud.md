@@ -741,7 +741,8 @@ owner. Each face is the person's picture from their team profile, or their initi
 | `GET /api/team/people/<person>/picture?v=<version>` | the team's members | that member's picture (`<person>` is their person key). `pictureUrl` names it, and its `v` changes whenever they change it; it is revalidated on every use (`private, no-cache` with an ETag). A session that isn't a member of this team gets 403, anything off a team or not a current member's picture 404 |
 | `PUT /api/bots/<id>/reports-to {email}` | an Admin, or the bot's owner handing it over | one bot's owner; `null` hands it back to its creator |
 | `PUT /api/team/reports-to {botIds, email}` | an Admin | one owner for several bots; the app has no control for it |
-| `GET /api/needs-you` | any member | what bots ask of this person now, and the tags and passed messages waiting for them |
+| `GET /api/needs-you` | any member | the one list of what needs this person now: what bots ask of them, failed work, and conversations and todos that wait on them, plus the tags and passed messages waiting for them |
+| `GET /api/inbox/count` | any member | how many items of that list need them. Tags and messages do not count |
 | `GET /api/needs-you/answered` | any member | the questions and approvals of this person that were answered in the last 30 days, newest first (`limit`: 20, at most 50) |
 
 **Routing** (`server/ask-routing.ts`). A bot's ask is a question or approval card, a sign-in, a failure, or a routine's

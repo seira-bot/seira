@@ -378,7 +378,7 @@ describe("the admin routes", () => {
     let made: ReturnType<LinkedServers["invite"]> = { error: "no_address" };
     const asked: unknown[] = [];
     const routes = createLinkedServerRoutes({
-      manager: { list: () => [], invite: (_actor, options) => { asked.push(options); return made; }, join: async () => { throw new Error("not used"); }, update: () => null, remove: async () => false },
+      manager: { list: () => [], relayReady: () => false, invite: (_actor, options) => { asked.push(options); return made; }, join: async () => { throw new Error("not used"); }, update: () => null, remove: async () => false },
       knownBot: () => true, actor: () => ({ kind: "loopback" }),
     });
     const server = createServer((req, res) => {

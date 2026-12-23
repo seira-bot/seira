@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Check, Copy } from "lucide-react";
 import { ApiError } from "@/state/api";
 import { api, useStore } from "@/state/store";
@@ -34,9 +34,13 @@ function serverLink(value: unknown): ServerLink {
   return link as ServerLink;
 }
 
+/** Whether the server can make an invite through Seira Relay now. A server of an older version does not say so. */
+export const relayOffered = (answer: unknown): boolean => (answer as { relay?: unknown } | null)?.relay === true;
+
 /** It lives only in this state: closing the card or leaving the page drops it. */
 interface Invite { invite: string; expiresAt: number }
-type Panel = "join" | { edit: string } | { remove: string } | null;
+type Way = "address" | "relay";
+type Panel = "invite" | "join" | { edit: string } | { remove: string } | null;
 type Patch = { exposed?: string[]; cap?: Cap };
 
 const failure = (cause: unknown) => (cause instanceof ApiError && cause.status < 500 ? cause.message : t("linkedAgents.failed"));
@@ -58,6 +62,41 @@ function InviteCard({ made, onDone }: { made: Invite; onDone: () => void }) {
         <button type="button" className="ui-button ui-button-md ui-button-primary rounded-full" onClick={onDone}>{t("common.done")}</button>
       </div>
     </div>
+  );
+}
+
+function InviteForm({ busy, error, onMake }: { busy: boolean; error: string | null; onMake: (way: Way) => void }) {
+  const [way, setWay] = useState<Way>("address");
+  const id = useId();
+  const choices = [
+    { value: "address", label: t("linkedServers.wayAddress"), hint: t("linkedServers.wayAddressHint") },
+    { value: "relay", label: t("linkedServers.wayRelay"), hint: t("linkedServers.wayRelayHint") },
+  ] as const;
+  const make = (event: FormEvent) => {
+    event.preventDefault();
+    if (!busy) onMake(way);
+  };
+  return (
+    <form data-linked-server-make="" onSubmit={make} className="flex flex-col gap-2 px-4 pb-4 pt-3">
+      <fieldset disabled={busy} className="flex flex-col gap-2">
+        <legend className="mb-2 text-[13px] font-medium leading-[18px] text-ink">{t("linkedServers.way")}</legend>
+        {choices.map(({ value, label, hint }) => (
+          <label key={value} className="flex items-start gap-2 text-[13px] leading-[18px] text-ink">
+            <input type="radio" name={id} value={value} checked={way === value} onChange={() => setWay(value)} aria-describedby={`${id}-${value}`} className="mt-0.5 shrink-0" />
+            <span className="flex min-w-0 flex-col">
+              {label}
+              <span id={`${id}-${value}`} className="text-[12px] leading-4 text-ink-secondary">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
+      <div className="flex items-center justify-end gap-2" data-settings-form-foot="">
+        <button type="submit" disabled={busy} className="ui-button ui-button-md ui-button-primary rounded-full">
+          {t(busy ? "linkedAgents.making" : "linkedServers.makeInvite")}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -132,8 +171,10 @@ function EditForm({ server, busy, saving, error, onSave, onClose }: { server: Se
 }
 
 /** The Seira servers linked to this one. The page around it loads the list; `reload` reads it again. */
-export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
+export function LinkedServersGroup({ servers, relay, loadError, onChange, reload }: {
   servers: ServerLink[] | null;
+  /** This server can also make an invite through Seira Relay. */
+  relay: boolean;
   loadError: boolean;
   onChange: (change: (now: ServerLink[]) => ServerLink[]) => void;
   reload: () => Promise<boolean>;
@@ -186,14 +227,23 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
   };
   const upsert = (server: ServerLink) => onChange((now) => (now.some((one) => one.id === server.id) ? now.map((one) => (one.id === server.id ? server : one)) : [...now, server]));
 
-  const makeInvite = () => {
-    setPanel(null);
-    setMade(null);
+  const makeInvite = (way: Way) => {
+    // The server refuses a second relay invite while one is open, so the one on screen stays until a new one is made.
+    if (way === "address") setMade(null);
     void run("invite", async () => {
-      const answer: Invite = await api(`${BASE}/invites`, { method: "POST" });
+      const answer: Invite = await api(`${BASE}/invites`, { method: "POST", ...(way === "relay" ? { body: JSON.stringify({ relay: true }) } : {}) });
       if (typeof answer.invite !== "string" || !Number.isFinite(answer.expiresAt)) throw new Error("not an invite");
-      return () => setMade({ invite: answer.invite, expiresAt: answer.expiresAt });
+      return () => {
+        setMade({ invite: answer.invite, expiresAt: answer.expiresAt });
+        if (panel === "invite") { setPanel(null); focusNext.current = "invite"; }
+      };
     });
+  };
+  const inviteClicked = () => {
+    if (panel === "invite") return show(null);
+    if (relay) return show("invite");
+    setPanel(null);
+    makeInvite("address");
   };
   const join = (invite: string) => void run("join", async () => {
     const server = serverLink((await api(`${BASE}/join`, { method: "POST", body: JSON.stringify({ invite }) }))?.server);
@@ -226,8 +276,8 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
   return (
     <SettingsGroup label={t("linkedServers.title")} block="linked-servers" description={t("linkedServers.description")}
       actions={<>
-        <button ref={inviteButton} type="button" disabled={waiting} className="ui-button ui-button-sm" onClick={makeInvite}>
-          {t(busy === "invite" ? "linkedAgents.making" : "linkedServers.makeInvite")}
+        <button ref={inviteButton} type="button" disabled={waiting} className="ui-button ui-button-sm" aria-expanded={relay || panel === "invite" ? panel === "invite" : undefined} onClick={inviteClicked}>
+          {t(panel === "invite" ? "common.close" : busy === "invite" ? "linkedAgents.making" : "linkedServers.makeInvite")}
         </button>
         <button type="button" disabled={waiting} className="ui-button ui-button-sm" aria-expanded={panel === "join"} onClick={() => show(panel === "join" ? null : "join")}>
           {t(panel === "join" ? "common.close" : "linkedServers.useInvite")}
@@ -237,8 +287,9 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
         {servers === null && !loadError && <SettingsSkeletonRows />}
         {loadError && <SettingsEmptyRow><span role="alert" className="text-danger">{t("linkedServers.loadFailed")}</span></SettingsEmptyRow>}
         {made && <InviteCard made={made} onDone={() => { setMade(null); focusNext.current = "invite"; void reload(); }} />}
+        {panel === "invite" && <InviteForm busy={busy === "invite"} error={error} onMake={makeInvite} />}
         {panel === "join" && <JoinForm busy={busy === "join"} error={error} onJoin={join} />}
-        {servers?.length === 0 && !made && panel !== "join" && <SettingsEmptyRow>{t("linkedServers.empty")}</SettingsEmptyRow>}
+        {servers?.length === 0 && !made && panel !== "join" && panel !== "invite" && <SettingsEmptyRow>{t("linkedServers.empty")}</SettingsEmptyRow>}
         {servers?.map((server) => (
           <Fragment key={server.id}>
             <SettingRow title={server.name}
@@ -257,7 +308,7 @@ export function LinkedServersGroup({ servers, loadError, onChange, reload }: {
             {editing === server.id && server.state !== "ended" && <EditForm key={JSON.stringify([server.exposed, server.cap])} server={server} busy={busy !== null || reading} saving={busy !== null} error={error} onSave={(patch) => save(server.id, patch)} onClose={() => show(null)} />}
           </Fragment>
         ))}
-        {error && panel !== "join" && editing === null && <SettingsEmptyRow><span role="alert" className="text-danger">{error}</span></SettingsEmptyRow>}
+        {error && panel !== "join" && panel !== "invite" && editing === null && <SettingsEmptyRow><span role="alert" className="text-danger">{error}</span></SettingsEmptyRow>}
         {notice && <SettingsEmptyRow><span role="status">{notice}</span></SettingsEmptyRow>}
       </SettingsRows>
     </SettingsGroup>

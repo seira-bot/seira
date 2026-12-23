@@ -1193,7 +1193,7 @@ release: an older server says to update it first.
 
 To move by hand instead, export a backup from this computer in **Settings → Import & export → Take things out → Export full
 backup**, then import it on the server in **Settings → Import & export → Bring things in → Import
-backup**. API keys, engine sign-ins and paired devices stay where they
+backup**. API keys, engine sign-ins, paired devices and passkeys stay where they
 are on both sides; routines arrive paused. An older desktop app's **Copy this
 computer here** is answered with "Update Seira to bring your bots here by
 itself."
@@ -1532,6 +1532,12 @@ device PIN, and no emailed code. It needs no mail server once it exists.
   its owner. The owner signs in with email once to use it again.
 - When email sign-in for an address later gives another account, the old
   passkeys of that address stop working. The person adds a new one.
+- A Seira backup does not hold passkeys or the record of who was removed, and a
+  restore keeps the ones that are on the server. After a move to another
+  server, each person signs in by email once and adds a passkey again. An
+  `@domain` entry there lets in an address that you removed on the old server.
+- Going back after an update puts these files back as they were. If you removed
+  a passkey or a person after the update, remove them again.
 - Removing a person from the sign-in lists deletes their passkeys and ends
   their sessions.
 

@@ -556,6 +556,7 @@ describe("a link through Seira Relay", () => {
   it("makes no relay invite where the relay does not run", () => {
     const alone = createLinkedServersWithoutRelay();
     expect(alone.invite(CLI, { relay: true })).toEqual({ error: "no_relay" });
+    expect(alone.relayReady()).toBe(false);
     expect(alone.invite(CLI)).toMatchObject({ invite: expect.any(String) });
   });
 });

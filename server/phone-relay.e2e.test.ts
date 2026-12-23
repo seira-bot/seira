@@ -143,6 +143,8 @@ describe("serve --relay", () => {
       return { status: response.status, body: await response.json() as Record<string, any> };
     };
     expect(await owner("/api/linked-servers/invites", { method: "POST" })).toMatchObject({ status: 409 });
+    expect((await owner("/api/linked-servers")).body.relay).toBe(true);
+    expect((await ask("GET", "/api/linked-servers")).body.relay).toBe(false);
     expect((await ask("POST", "/api/linked-servers/invites", { relay: true })).status).toBe(409);
     expect((await owner("/api/linked-servers/invites", { method: "POST", body: JSON.stringify({ relay: "yes" }) })).status).toBe(400);
     const made = await owner("/api/linked-servers/invites", { method: "POST", body: JSON.stringify({ relay: true }) });

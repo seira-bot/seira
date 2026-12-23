@@ -12,7 +12,7 @@ afterEach(() => { for (const made of fixtures.splice(0)) made.close(); });
 function setup(options: Parameters<typeof teamInbox>[0] = {}) {
   const f = teamInbox(options);
   fixtures.push(f);
-  const route = createInboxRoutes(f.team);
+  const route = createInboxRoutes({ ...f.team, count: (auth) => f.team.waiting(auth)?.rows.length ?? null });
   const call = async (method: string, path: string, auth: RequestAuth = session(BEN.email), body: unknown = {}) => {
     const sent: { status?: number; body?: any } = {};
     const out = await route({
@@ -28,7 +28,7 @@ function setup(options: Parameters<typeof teamInbox>[0] = {}) {
 it("answers each member with their own inbox, which a client session may read and mark", async () => {
   const { f, call } = setup();
   f.team.pass("scout", "cleo-private", "Ben", "The launch moved to Friday.");
-  expect(await call("GET", "/api/inbox/count")).toMatchObject({ status: 200, body: { count: 1 } });
+  expect(await call("GET", "/api/inbox/count")).toMatchObject({ status: 200, body: { count: 0 } });
   expect(requiredScope("GET", "/api/inbox/count")).toBe("client");
   const mine = await call("GET", "/api/inbox");
   expect(mine).toMatchObject({ status: 200, body: { botId: "bens-chief", rows: [{ text: "The launch moved to Friday.", tab: "info", unread: true }] } });

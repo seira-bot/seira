@@ -659,6 +659,9 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   return {
     list(): LinkedServerView[] { return [...file.links.map(view), ...a2a.list()]; },
 
+    /** Whether an invite can go through Seira Relay: this server's relay connection has told it its route. */
+    relayReady(): boolean { return relayDescriptor(relay.descriptor()) !== null; },
+
     /** `relay`: the link this invite makes goes through Seira Relay, so this server needs no public address. */
     invite(actor: AdminActor, { relay: throughRelay = false }: { relay?: boolean | undefined } = {}): { invite: string; expiresAt: number } | { error: InviteRefusal } {
       const address = deps.publicOrigin();

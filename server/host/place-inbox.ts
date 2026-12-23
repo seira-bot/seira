@@ -19,6 +19,7 @@ import { markRoomThreadUnread } from "../group-task-state.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { Message, Store, StoreChange } from "../store.ts";
+import type { InboxWaits } from "../today.ts";
 import { buildSummary, needsSummary, parseSummary, summaryCandidates, summaryPrompt, SUMMARY_MIN_FORCED, SUMMARY_TIMEOUT_MS } from "./inbox-summary.ts";
 import { clip, oneLine } from "./text-clip.ts";
 
@@ -75,6 +76,10 @@ export function placeInboxViewer(auth: RequestAuth, cloud: { personal: boolean; 
   if (cloud.personal && !cloud.owner(auth)) return auth.kind === "session" ? { kind: "guest", key: cloud.personOf(auth.session) } : { kind: "nobody" };
   return auth.kind === "loopback" && auth.trust === "service" ? { kind: "nobody" } : { kind: "owner" };
 }
+
+/** Who the inbox is read for, and what they may see and answer. */
+interface Reader { viewer: InboxViewer; sees(threadId: string): boolean; mayAnswer(threadId: string, requestId: string): boolean }
+const THE_OWNER: Reader = { viewer: { kind: "owner" }, sees: () => true, mayAnswer: () => true };
 
 export interface PlaceInboxDeps {
   dataDir: string;
@@ -156,14 +161,22 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
   }
 
   const lineTab = (line: Line): InboxRow["tab"] => (line.done || answeredThere(line) ? "done" : "info");
-  const lineFor = (auth: RequestAuth, line: Line): boolean => {
-    const viewer = deps.viewer(auth);
-    if (viewer.kind === "nobody" || !deps.sees(auth, line.threadId)) return false;
+  const readerOf = (auth: RequestAuth): Reader =>
+    ({ viewer: deps.viewer(auth), sees: (threadId) => deps.sees(auth, threadId), mayAnswer: (threadId, requestId) => deps.mayAnswer(auth, threadId, requestId) });
+  const lineOf = ({ viewer, sees }: Reader, line: Line): boolean => {
+    if (viewer.kind === "nobody" || !sees(line.threadId)) return false;
     return viewer.kind === "guest" ? line.guest === viewer.key : line.guest === undefined;
   };
 
-  function askRows(auth: RequestAuth): InboxRow[] {
-    if (deps.viewer(auth).kind === "nobody") return [];
+  const lineFor = (auth: RequestAuth, line: Line): boolean => lineOf(readerOf(auth), line);
+  /** What this conversation waits for is this viewer's: a guest's own for the guest, everything else for the owner. */
+  const waitsOn = (viewer: InboxViewer, threadId: string): boolean => {
+    const guest = deps.guestOf(threadId);
+    return viewer.kind === "guest" ? guest === viewer.key : viewer.kind === "owner" && guest === null;
+  };
+
+  function askRows({ viewer, sees, mayAnswer }: Reader): InboxRow[] {
+    if (viewer.kind === "nobody") return [];
     const rows = new Map<string, InboxRow>();
     const passed = new Map<string, Set<string>>();
     const overtaken = (threadId: string, messageId: string): boolean => {
@@ -174,7 +187,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     for (const row of deps.openCards()) {
       let card: OptionCardData | null = null;
       try { card = row.card ? JSON.parse(row.card) as OptionCardData : null; } catch { continue; }
-      if (!card || !personWait({ id: row.id, at: row.at, kind: "options", card }) || !deps.sees(auth, row.threadId) || !deps.mayAnswer(auth, row.threadId, card.requestId!)) continue;
+      if (!card || !personWait({ id: row.id, at: row.at, kind: "options", card }) || !sees(row.threadId) || !mayAnswer(row.threadId, card.requestId!)) continue;
       if (overtaken(row.threadId, row.id) && !deps.live(row.threadId, card.requestId!)) continue;
       const bot = (row.fromBotId ? store.bot(row.fromBotId) : undefined) ?? store.botByThread(row.threadId);
       if (!bot) continue;
@@ -189,16 +202,13 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       });
     }
     const listed = new Set([...rows.values()].map((row) => row.id));
-    const viewer = deps.viewer(auth);
     for (const wait of deps.waiting?.() ?? []) {
-      if (listed.has(wait.messageId) || !deps.sees(auth, wait.threadId)) continue;
-      const guest = deps.guestOf(wait.threadId);
-      if (viewer.kind === "guest" ? guest !== viewer.key : guest !== null) continue;
+      if (listed.has(wait.messageId) || !sees(wait.threadId) || !waitsOn(viewer, wait.threadId)) continue;
       const said = store.messagesFor(wait.threadId).find((one) => one.id === wait.messageId);
       const bot = (wait.botId ? store.bot(wait.botId) : undefined) ?? store.botByThread(wait.threadId);
       if (!said || !bot) continue;
       const card = said.kind === "options" ? said.card : undefined;
-      if (card && !(card.requestId && deps.mayAnswer(auth, wait.threadId, card.requestId))) continue;
+      if (card && !(card.requestId && mayAnswer(wait.threadId, card.requestId))) continue;
       const group = store.groupByThread(wait.threadId);
       const handed = workingFor(wait.threadId);
       rows.set(wait.messageId, {
@@ -221,7 +231,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
   const summarizerOf = (): string | null => (summarizer ? summarizer.botId : store.bots.find((bot) => bot.defaultBot)?.id ?? null);
 
   function view(auth: RequestAuth): InboxView {
-    const rows = [...askRows(auth), ...lines.filter((line) => lineFor(auth, line)).map(lineRow)].sort((a, b) => b.at - a.at).slice(0, VIEW_ROWS);
+    const rows = [...askRows(readerOf(auth)), ...lines.filter((line) => lineFor(auth, line)).map(lineRow)].sort((a, b) => b.at - a.at).slice(0, VIEW_ROWS);
     const owner = deps.summarize && deps.viewer(auth).kind === "owner";
     const covers = summary && !summary.hidden ? new Set(summary.covers) : null;
     const card = owner && summary && covers && lines.some((line) => covers.has(line.id) && lineTab(line) === "info" && lineFor(auth, line))
@@ -334,9 +344,11 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     view,
     message,
     route,
-    /** What waits on this viewer: every open ask, every open decision, and news they have not read. */
-    count(auth: RequestAuth): number {
-      return view(auth).rows.filter((row) => row.tab === "needs-you" || (row.tab === "info" && (row.unread || row.decision))).length;
+    /** What waits on this viewer, or on the owner when nobody asks: every open ask and every open decision, never news. */
+    waiting(auth: RequestAuth | null): InboxWaits {
+      const reader = auth ? readerOf(auth) : THE_OWNER;
+      const decisions = lines.filter((line) => line.decision && lineOf(reader, line)).map(lineRow).filter((row) => row.tab === "info");
+      return { rows: [...askRows(reader), ...decisions], mine: (threadId) => waitsOn(reader.viewer, threadId) };
     },
     /** The owner asks for the summary of their news: written when enough is unread (or at once with `force`), one at a
      * time, and joined by a second ask that arrives meanwhile. Anyone else gets the inbox back unchanged. */
@@ -381,7 +393,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
         if (!line.seen) { line.seen = true; save(); }
         return true;
       }
-      if (!askRows(auth).some((row) => row.id === lineId)) return false;
+      if (!askRows(readerOf(auth)).some((row) => row.id === lineId)) return false;
       if (!seenAsks.has(lineId)) { seenAsks.add(lineId); save(); }
       return true;
     },
@@ -389,7 +401,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     markAllRead(auth: RequestAuth): number {
       let changed = 0;
       for (const line of lines) if (!line.seen && lineFor(auth, line)) { line.seen = true; changed++; }
-      for (const row of askRows(auth)) if (!seenAsks.has(row.id)) { seenAsks.add(row.id); changed++; }
+      for (const row of askRows(readerOf(auth))) if (!seenAsks.has(row.id)) { seenAsks.add(row.id); changed++; }
       if (changed) save();
       return changed;
     },
@@ -399,7 +411,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
         if (!line.done) { line.done = true; line.seen = true; save(); }
         return "done";
       }
-      return askRows(auth).some((row) => row.id === lineId) ? "an ask" : "unknown";
+      return askRows(readerOf(auth)).some((row) => row.id === lineId) ? "an ask" : "unknown";
     },
     /** Marks done the named lines this viewer lists, or with no ids every news line that is no decision; asks stay open.
      * Returns how many changed. */

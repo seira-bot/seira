@@ -19,8 +19,9 @@ protection. The latest successful restore's staging is retained for recovery.
 
 Saved account credentials and connections are not transferred. Reconnect on a
 new machine; existing credentials and connections on the destination remain
-unchanged. Conversations, drafts and user files are not automatically redacted
-and may still contain pasted secrets, so the archive must remain private.
+unchanged. The same goes for passkeys, sign-in sessions and the record of who
+was removed; an older backup that still holds these files restores without them.
+Conversations, drafts and user files are not automatically redacted and may still contain pasted secrets, so the archive must remain private.
 
 ## Launch and drive
 

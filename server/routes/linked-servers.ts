@@ -47,7 +47,7 @@ const updateBody = z.object({
 
 export interface LinkedServerRouteDeps {
   /** Without `addA2a` and `rotateA2a`, the routes for A2A agents are not here. */
-  manager: Pick<LinkedServers, "list" | "invite" | "join" | "update" | "remove"> & Partial<Pick<LinkedServers, "addA2a" | "rotateA2a" | "renew">>;
+  manager: Pick<LinkedServers, "list" | "relayReady" | "invite" | "join" | "update" | "remove"> & Partial<Pick<LinkedServers, "addA2a" | "rotateA2a" | "renew">>;
   /** Whether a bot of this server has this id. */
   knownBot(id: string): boolean;
   /** Who did it, for the activity record. */
@@ -68,7 +68,7 @@ export function createLinkedServerRoutes(deps: LinkedServerRouteDeps): RouteHand
     if (!auth.scopes.includes("admin")) { req.resume(); return json(res, 403, { error: ADMIN_ONLY }); }
     const actor = deps.actor(auth, req);
 
-    if (path === BASE) return json(res, 200, { servers: manager.list() });
+    if (path === BASE) return json(res, 200, { servers: manager.list(), relay: manager.relayReady() });
 
     try {
       if (path === INVITES) {
