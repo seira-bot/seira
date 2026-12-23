@@ -114,6 +114,9 @@ describe("the document routes", () => {
     store.write(id, { ops: [{ op: "update", id: block, set: { text: "one, by a bot" } }], author: { kind: "bot", id: "bot-1" }, base: 1 });
     const stale = await call("POST", `/api/documents/${id}/write`, { seq: 1, ops: [{ op: "update", id: block, set: { text: "mine" } }] });
     expect(stale).toMatchObject({ status: 409, body: { code: "document_refused", document: { seq: 2, blocks: [{ text: "one, by a bot" }] } } });
+    expect(stale.body.error).toBe("Someone else changed this document. It was loaded again.");
+    const shape = await call("POST", `/api/documents/${id}/write`, { seq: 2, ops: [{ op: "insert", block: { type: "heading", level: 9 } }] });
+    expect(shape).toMatchObject({ status: 409, body: { error: "This change could not be saved. The document was loaded again.", refused: [{ code: "bad_block" }] } });
   });
 
   it("lets a phone read documents and never change them", () => {
@@ -136,10 +139,23 @@ describe("the document tool", () => {
     const wrote = await tool({ action: "write", document_id: id, seq: 0, ops: [
       { op: "insert", block: { type: "heading", text: "Goal", level: 2 } }, { op: "insert", block: { type: "paragraph", text: "Ship it." } },
     ] });
-    expect(wrote.text).toMatch(/^Wrote to "Brief": 2 added, 0 changed, 0 removed\. It is now at seq 1, 2 blocks\. New block ids: b1, b2\.$/);
+    expect(wrote.text).toMatch(/^Wrote to "Brief": 2 added, 0 changed, 0 removed\. It has 2 blocks; send seq 1 with your next write\. New block ids: b1, b2\.$/);
     expect((await tool({ action: "read", document_id: id })).text).toBe('"Brief" seq 1, 2 blocks:\nb1 h2: Goal\nb2 paragraph: Ship it.');
-    expect((await tool({ action: "list" })).text).toBe(`${id} "Brief" seq 1, 2 blocks`);
+    expect((await tool({ action: "list" })).text).toBe(`${id} "Brief", 2 blocks\nRead a document to get its seq before you write.`);
     expect(posted).toEqual([{ added: 0, created: true }, { added: 2 }]);
+  });
+
+  it("tells a bot to read again when a person wrote after its read, and keeps its old seq", async () => {
+    const { tool } = agent();
+    const id = /doc_[0-9a-z]{16}/.exec((await tool({ action: "create", title: "Brief" })).text)![0];
+    await tool({ action: "write", document_id: id, seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }, { op: "insert", block: { type: "paragraph", text: "two" } }] });
+    expect(store.write(id, { author: { kind: "person", id: "ada" }, base: 1, ops: [{ op: "update", id: "b1", set: { text: "Ada's" } }] }).ok).toBe(true);
+    const next = await tool({ action: "write", document_id: id, seq: 1, ops: [{ op: "update", id: "b2", set: { text: "two!" } }] });
+    expect(next.text).toContain("send seq 1 with your next write");
+    expect(next.text).toContain("Someone else changed it since your last read");
+    expect(await tool({ action: "write", document_id: id, seq: 1, ops: [{ op: "delete", id: "b1" }] })).toMatchObject({ isError: true, text: expect.stringContaining("document_changed") });
+    expect(await tool({ action: "write", document_id: id, seq: 50, ops: [{ op: "delete", id: "b1" }] })).toMatchObject({ isError: true, text: expect.stringContaining("bad_seq") });
+    expect(store.get(id)?.blocks.map((block) => block.text)).toEqual(["Ada's", "two!"]);
   });
 
   it("refuses a write without seq, a batch with a wrong op, and says what to fix", async () => {

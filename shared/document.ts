@@ -89,7 +89,11 @@ export function blockMarkdown(block: DocumentBlockContent, number = 1): string {
     case "numbered": return `${pad}${number}. ${text}`;
     case "todo": return `${pad}- [${block.checked ? "x" : " "}] ${text}`;
     case "quote": return text.split("\n").map((line) => `> ${line}`).join("\n");
-    case "code": return `\`\`\`${block.language ?? ""}\n${text}\n\`\`\``;
+    case "code": {
+      // A fence longer than any run of backticks inside, so the code can't close it early.
+      const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((run) => run[0].length + 1)));
+      return `${fence}${block.language ?? ""}\n${text}\n${fence}`;
+    }
     case "divider": return "---";
     case "table": {
       const rows = block.rows ?? [];

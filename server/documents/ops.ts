@@ -83,7 +83,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
       return last && at(last) >= 0 ? at(last) + 1 : 0;
     }
     if (typeof after !== "string" || !DOCUMENT_BLOCK_ID_PATTERN.test(after) || at(after) < 0) {
-      refused.push({ index, code: "block_not_found", message: `No block ${String(after)} to put it after. Read the document again.` });
+      refused.push({ index, code: "block_not_found", message: `No block ${typeof after === "string" ? `${after} ` : ""}to put it after. Read the document again.` });
       return null;
     }
     const last = lastAfter.get(after);

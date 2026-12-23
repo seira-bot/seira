@@ -12,7 +12,7 @@ export const DOCUMENT_TOOL_DEFINITION = {
     + "list: documents here. create: a new, empty one. read: one line per block (id, type, start of text); ids gives full blocks. write: ops in one batch, all or nothing. "
     + `Batch the whole draft into ONE write, up to ${L.opsPerWrite} ops: {op:"insert",after?,block}, {op:"update",id,set}, {op:"delete",id}, {op:"move",id,after?}. after is a block id, null for the start, absent for the end; inserts after the same block keep their order. `
     + `block: {type: ${DOCUMENT_BLOCK_TYPES.join("|")}, text} with inline Markdown in text (**bold**, _italic_, \`code\`, [link](url)); heading has level 1-3; bullet, numbered and todo have indent 0-4; todo has checked; code has language; table has rows (first row the header) instead of text. `
-    + "Send seq from your last list, create, read or write. A block the person changed after it is refused: read again, then write. Don't paste the document into your reply; say what you wrote.",
+    + "Send seq from your last create, read or write. A block the person changed after it is refused: read again, then write. Don't paste the document into your reply; say what you wrote.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
@@ -20,7 +20,7 @@ export const DOCUMENT_TOOL_DEFINITION = {
       action: { type: "string", enum: ["list", "create", "read", "write"] },
       document_id: { type: "string", description: "read, write: from list or create." },
       title: { type: "string", maxLength: L.title, description: "create: its title. write: a new title." },
-      seq: { type: "integer", minimum: 0, description: "write: the document's change from your last list, create, read or write." },
+      seq: { type: "integer", minimum: 0, description: "write: the document's change from your last create, read or write." },
       ids: { type: "array", maxItems: L.readBlocks, items: { type: "string" }, description: "read: full blocks of these ids." },
       cursor: { type: "integer", minimum: 0, description: "read: from the last result, for the next part." },
       ops: { type: "array", maxItems: L.opsPerWrite, items: { type: "object", additionalProperties: true }, description: "write: the changes." },
@@ -31,6 +31,7 @@ export const DOCUMENT_TOOL_DEFINITION = {
 
 const ACTIONS: ReadonlySet<string> = new Set(["list", "create", "read", "write"]);
 type Brief = { id: string; title: string; seq: number; blocks: number };
+type Listed = Omit<Brief, "seq">;
 
 function problemText(body: Json): string {
   const refused = Array.isArray(body.refused) ? (body.refused as Array<{ index?: unknown; id?: unknown; code?: unknown; message?: unknown }>) : [];
@@ -42,8 +43,8 @@ function problemText(body: Json): string {
 
 function describe(action: string, body: Json): string {
   if (action === "list") {
-    const docs = (body.documents as Brief[]) ?? [];
-    return docs.length ? docs.map((one) => `${one.id} ${JSON.stringify(one.title)} seq ${one.seq}, ${one.blocks} blocks`).join("\n") : "No documents in this conversation. Call document action=create.";
+    const docs = (body.documents as Listed[]) ?? [];
+    return docs.length ? `${docs.map((one) => `${one.id} ${JSON.stringify(one.title)}, ${one.blocks} blocks`).join("\n")}\nRead a document to get its seq before you write.` : "No documents in this conversation. Call document action=create.";
   }
   const doc = body.document as Brief;
   if (action === "create") return `Created the document ${doc.id} (seq ${doc.seq}). It is empty and shows as a card in the chat. Call document action=write with document_id ${doc.id} and seq ${doc.seq}.`;
@@ -53,7 +54,8 @@ function describe(action: string, body: Json): string {
   }
   const count = (key: string) => (Array.isArray(body[key]) ? (body[key] as unknown[]).length : 0);
   const added = Array.isArray(body.added) && body.added.length ? ` New block ids: ${(body.added as string[]).join(", ")}.` : "";
-  return `Wrote to ${JSON.stringify(doc.title)}: ${count("added")} added, ${count("changed")} changed, ${count("removed")} removed. It is now at seq ${doc.seq}, ${doc.blocks} blocks.${added}`;
+  const missed = body.missed === true ? " Someone else changed it since your last read: read it again before you write more." : "";
+  return `Wrote to ${JSON.stringify(doc.title)}: ${count("added")} added, ${count("changed")} changed, ${count("removed")} removed. It has ${doc.blocks} blocks; send seq ${doc.seq} with your next write.${added}${missed}`;
 }
 
 export async function callDocumentTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {

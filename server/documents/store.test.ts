@@ -66,6 +66,35 @@ describe("a document", () => {
     expect(store.write(doc.id, { author: ADA, base: 0, ops: [{ op: "insert", block: { type: "divider" } }] }).ok).toBe(true);
   });
 
+  it("keeps a writer at its old base when someone else wrote after it, so a later write can't skip their change", () => {
+    const { store, doc } = fresh();
+    const made = store.write(doc.id, { author: BOT, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }, { op: "insert", block: { type: "paragraph", text: "two" } }] });
+    if (!made.ok) throw new Error("not written");
+    expect(made.seen).toBe(1);
+    const [one, two] = made.state.blocks.map((block) => block.id);
+    expect(store.write(doc.id, { author: ADA, base: 1, ops: [{ op: "update", id: one, set: { text: "one, by Ada" } }] })).toMatchObject({ ok: true, seen: 2 });
+    // The bot writes another block from its old read: allowed, but it is not told it has seen Ada's change.
+    const next = store.write(doc.id, { author: BOT, base: 1, ops: [{ op: "update", id: two, set: { text: "two!" } }] });
+    expect(next).toMatchObject({ ok: true, seen: 1, state: { seq: 3 } });
+    expect(store.write(doc.id, { author: BOT, base: 1, ops: [{ op: "update", id: one, set: { text: "gone" } }] })).toMatchObject({ ok: false, refused: [{ id: one, code: "document_changed" }] });
+    expect(store.write(doc.id, { author: BOT, base: 3, ops: [{ op: "update", id: one, set: { text: "read first" } }] })).toMatchObject({ ok: true, seen: 4 });
+  });
+
+  it("refuses a base newer than the document, and a rename over someone else's newer title", () => {
+    const { store, doc } = fresh();
+    expect(store.write(doc.id, { author: BOT, base: 999, ops: [{ op: "insert", block: { type: "paragraph", text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "bad_seq" }] });
+    expect(store.write(doc.id, { author: ADA, base: 0, ops: [], title: "Ada's title" })).toMatchObject({ ok: true, state: { title: "Ada's title", seq: 1 } });
+    expect(store.write(doc.id, { author: BOT, base: 0, ops: [], title: "Bot's title" })).toMatchObject({ ok: false, refused: [{ code: "document_changed" }] });
+    expect(store.write(doc.id, { author: ADA, base: 0, ops: [], title: "Ada again" })).toMatchObject({ ok: true });
+    expect(store.write(doc.id, { author: BOT, base: 2, ops: [], title: "Bot's title" })).toMatchObject({ ok: true, state: { title: "Bot's title" } });
+    // `after` that is not a string is refused, not thrown.
+    expect(store.write(doc.id, { author: BOT, base: 3, ops: [{ op: "insert", after: Object.create(null), block: { type: "paragraph", text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "block_not_found" }] });
+  });
+
+  it("fences code so backticks inside can't close it", () => {
+    expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "code", text: "a\n```\nb", language: "md" }] })).toBe("# T\n\n````md\na\n```\nb\n````\n");
+  });
+
   it("keeps only the fields a block's type uses, pads a table's rows and moves a block", () => {
     const { store, doc } = fresh();
     const outcome = store.write(doc.id, { author: BOT, base: 0, ops: [

@@ -106,7 +106,9 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
     const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
     if (!outcome.ok) {
       if (outcome.code === "document_not_found") return notFound();
-      return json(res, 409, { error: "Someone else changed this document. It was loaded again.", code: "document_refused", refused: outcome.refused, document: store.get(documentId) });
+      const error = outcome.refused.some((one) => one.code === "document_changed" || one.code === "bad_seq")
+        ? "Someone else changed this document. It was loaded again." : "This change could not be saved. The document was loaded again.";
+      return json(res, 409, { error, code: "document_refused", refused: outcome.refused, document: store.get(documentId) });
     }
     deps.changed({ state: outcome.state });
     return json(res, 200, outcome.state);

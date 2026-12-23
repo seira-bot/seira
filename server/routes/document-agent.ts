@@ -27,6 +27,7 @@ const body = z.object({
 }).passthrough();
 
 const brief = (summary: DocumentSummary) => ({ id: summary.id, title: summary.title, seq: summary.seq, blocks: summary.blockCount });
+const listed = (summary: DocumentSummary) => ({ id: summary.id, title: summary.title, blocks: summary.blockCount });
 
 /** The `document` tool's route. A bot reads and writes only the documents of the conversation its turn runs in. */
 export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: InternalTriggerContext) => RouteHandler {
@@ -39,7 +40,8 @@ export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: In
     if (!parsed.success) return json(res, 400, { error: "Send an action (list, create, read or write) and a valid document_id.", code: "document_shape" });
     const input = parsed.data, bot = context.from, author = { kind: "bot", id: bot.id } as const;
 
-    if (input.action === "list") return json(res, 200, { documents: store.list(context.threadId).map(brief) });
+    // Security: a list shows no seq. A seq comes only with content the bot read or wrote, so it can't skip a person's edit.
+    if (input.action === "list") return json(res, 200, { documents: store.list(context.threadId).map(listed) });
     if (input.action !== "read") {
       if (context.guestDriven) return json(res, 403, { error: GUEST_REFUSAL, code: "document_read_only" });
       if (!context.canCommit()) return json(res, 401, { error: "The requesting turn ended before this change could be saved" });
@@ -63,7 +65,7 @@ export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: In
       return json(res, 200, { document: brief(doc), text: documentOutline(part), ...(next !== undefined ? { cursor: next } : {}) });
     }
 
-    if (input.seq === undefined) return json(res, 400, { error: "Send seq: the document's change from your last read or list, so a person's newer edits are not overwritten.", code: "document_shape" });
+    if (input.seq === undefined) return json(res, 400, { error: "Send seq: the document's change from your last read, create or write, so a person's newer edits are not overwritten.", code: "document_shape" });
     if (!input.ops?.length && input.title === undefined) return json(res, 400, { error: "Send ops: insert, update, delete or move steps.", code: "document_shape" });
     const outcome = store.write(doc.id, { ops: input.ops ?? [], author, base: input.seq, ...(input.title !== undefined ? { title: input.title } : {}) });
     if (!outcome.ok) {
@@ -71,6 +73,9 @@ export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: In
       return json(res, 409, { error: "Nothing was changed.", code: "document_refused", refused: outcome.refused });
     }
     deps.changed({ state: outcome.state, from: bot, added: outcome.added.length, changed: outcome.changed.length, removed: outcome.removed.length });
-    return json(res, 200, { document: brief(outcome.state), added: outcome.added, changed: outcome.changed, removed: outcome.removed });
+    // Security: when someone else wrote after the bot's base, the answer keeps that base, so the next write is still
+    // checked against the change the bot has not read.
+    const missed = outcome.seen < outcome.state.seq;
+    return json(res, 200, { document: { ...brief(outcome.state), seq: outcome.seen }, ...(missed ? { missed: true } : {}), added: outcome.added, changed: outcome.changed, removed: outcome.removed });
   };
 }

@@ -17,15 +17,25 @@ CREATE TABLE IF NOT EXISTS documents (
   blocks TEXT NOT NULL,
   creator TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  title_seq INTEGER NOT NULL DEFAULT 0,
+  title_by TEXT NOT NULL DEFAULT 'null',
+  writers TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS documents_thread ON documents(thread_id, created_at);
 CREATE INDEX IF NOT EXISTS documents_updated ON documents(updated_at);
 `;
 
 export type DocumentWrite =
-  | { ok: true; state: DocumentState; added: string[]; changed: string[]; removed: string[] }
+  | { ok: true; state: DocumentState; seen: number; added: string[]; changed: string[]; removed: string[] }
   | { ok: false; code: "document_not_found" } | { ok: false; code: "refused"; refused: Refusal[] };
+
+/** One write, newest last: [seq, author kind, author id]. */
+type Writer = [number, DocumentAuthor["kind"], string];
+/** Writes remembered per document. A base older than all of them counts as having missed someone else's change. */
+const WRITERS_KEPT = 200;
+const same = (a: DocumentAuthor, b: DocumentAuthor) => a.kind === b.kind && a.id === b.id;
+const refuse = (refusal: Refusal): DocumentWrite => ({ ok: false, code: "refused", refused: [refusal] });
 
 /** Documents, one SQLite file in the data folder. Every write is one transaction, so a document is never half changed. */
 export function openDocumentStore(dataDir: string, options: { now?: () => number } = {}) {
@@ -46,7 +56,7 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
     count: db.prepare("SELECT COUNT(*) AS n FROM documents WHERE thread_id = ?"),
     recent: db.prepare("SELECT id, thread_id, title, seq, block_count, creator, created_at, updated_at FROM documents ORDER BY updated_at DESC, id LIMIT ?"),
     insert: db.prepare("INSERT INTO documents (id, thread_id, title, seq, next_b, block_count, blocks, creator, created_at, updated_at) VALUES (?, ?, ?, 0, 1, 0, '[]', ?, ?, ?)"),
-    update: db.prepare("UPDATE documents SET title = ?, seq = ?, next_b = ?, block_count = ?, blocks = ?, updated_at = ? WHERE id = ? AND seq = ?"),
+    update: db.prepare("UPDATE documents SET title = ?, title_seq = ?, title_by = ?, seq = ?, next_b = ?, block_count = ?, blocks = ?, writers = ?, updated_at = ? WHERE id = ? AND seq = ?"),
     remove: db.prepare("DELETE FROM documents WHERE id = ?"),
     dropThread: db.prepare("DELETE FROM documents WHERE thread_id = ?"),
   };
@@ -98,14 +108,29 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
       return transaction(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
         if (!row) return { ok: false, code: "document_not_found" } as const;
-        const seq = (row.seq as number) + 1;
+        const current = row.seq as number, seq = current + 1;
+        // Security: a base above the document's own change would make every block look already read.
+        if (input.base > current) return refuse({ index: -1, code: "bad_seq", message: `seq ${input.base} is newer than the document (${current}). Read it again.` });
+        const author = input.author;
+        const writers = JSON.parse(row.writers as string) as Writer[];
+        const renamed = input.title === undefined ? null : title(input.title);
+        const titleBy = JSON.parse(row.title_by as string) as DocumentAuthor | null;
+        if (renamed !== null && renamed !== row.title && (row.title_seq as number) > input.base && titleBy && !same(titleBy, author)) {
+          return refuse({ index: -1, code: "document_changed", message: "Someone else renamed this document after your last read. Read it again." });
+        }
         let nextB = row.next_b as number;
-        const applied = applyDocumentOps(JSON.parse(row.blocks as string) as DocumentBlock[], input.ops, {
-          author: input.author, seq, base: input.base, newId: () => `b${(nextB++).toString(36)}`,
-        });
+        const applied = applyDocumentOps(JSON.parse(row.blocks as string) as DocumentBlock[], input.ops, { author, seq, base: input.base, newId: () => `b${(nextB++).toString(36)}` });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
-        q.update.run(input.title === undefined ? (row.title as string) : title(input.title), seq, nextB, applied.blocks.length, JSON.stringify(applied.blocks), now(), id, row.seq as number);
-        return { ok: true, state: stateOf(q.get.get(id) as Record<string, unknown>), added: applied.added, changed: applied.changed, removed: applied.removed } as const;
+        const titleChanged = renamed !== null && renamed !== row.title;
+        q.update.run(
+          titleChanged ? renamed : (row.title as string), titleChanged ? seq : (row.title_seq as number), titleChanged ? JSON.stringify(author) : (row.title_by as string),
+          seq, nextB, applied.blocks.length, JSON.stringify(applied.blocks), JSON.stringify([...writers, [seq, author.kind, author.id]].slice(-WRITERS_KEPT)), now(), id, current,
+        );
+        // What the writer has now seen: everything, unless someone else wrote after its base. Then it keeps its base, so
+        // its next write is still checked against the change it never read.
+        const oldest = writers[0]?.[0] ?? 1;
+        const othersWrote = (input.base + 1 < oldest && current > input.base) || writers.some(([at, kind, who]) => at > input.base && (kind !== author.kind || who !== author.id));
+        return { ok: true, state: stateOf(q.get.get(id) as Record<string, unknown>), seen: othersWrote ? input.base : seq, added: applied.added, changed: applied.changed, removed: applied.removed } as const;
       });
     },
     remove(id: string): boolean {
