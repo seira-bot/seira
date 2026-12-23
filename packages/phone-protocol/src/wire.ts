@@ -141,6 +141,8 @@ export interface WireTask extends InboxTask {
   /** Team Cloud, where several people write, while it works: whose request runs (they or an Owner or Admin stop it). */ askedBy?: ResolvedSender;
   /** Set by close_thread; absent while the thread is open. */
   closedBy?: TaskClosedBy; archivedAt?: number;
+  /** A person tracks this conversation as work. Only true is stored. */ tracked?: true;
+  /** Epoch ms when a person last chose not to track it; absent while it is tracked. */ untrackedAt?: number;
   /** Epoch ms when a person moved this conversation to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed conversation out. */ trashedAt?: number;
   /** Only true is stored; absent means unpinned. */ pinned?: boolean;
   link?: string; linkAuto?: boolean;
@@ -426,6 +428,7 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app";
   text?: string;
+  /** On the server's own line about a change of tracked work. Only the server sets it. */ tracking?: "tracked" | "untracked" | "renamed";
   digest?: TurnDigest;
   /** kind "compaction" with no `compaction` record: the engine condensed its own session. A marker for people, never context. */
   engineCompaction?: true;
@@ -810,6 +813,8 @@ export interface GroupTask {
    * the global group turn limit. Direct chats do not use this limit. */
   turnTimeoutMinutes?: number;
   /** Epoch ms when the person archived this thread; absent while it is in the list. */ archivedAt?: number;
+  /** A person tracks this conversation as work. Only true is stored. */ tracked?: true;
+  /** Epoch ms when a person last chose not to track it; absent while it is tracked. */ untrackedAt?: number;
   /** Epoch ms until the person snoozed this thread, or 0 until new activity. */ snoozedUntil?: number;
   /** Epoch ms when a person moved this thread to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed thread out. */ trashedAt?: number; /** Server-only mark: epoch ms when the removal of this trashed thread began. Never sent to a client. */ purgingAt?: number; /** Server-only: upload names kept while that removal runs. */ purgeUploads?: string[]; /** Server-only: engine sessions kept while that removal runs. */ purgeSessions?: string[];
   /** A card in this thread waits on the person, with no turn running. */ activity?: "waiting-on-you";
