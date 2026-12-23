@@ -75,11 +75,16 @@ const media = z.strictObject({
 /**
  * One message as the child reports it. `change` marks a later edit or a delete for everyone of an
  * earlier message with the same `id`: an edit carries the new `text`, a delete carries no body.
+ *
+ * `sender` is the author, also for a change: when a group admin deletes the message of a member, it is
+ * that member. `sender_alt` is the other address of the same person, when the child knows it: a person
+ * has a phone-number address and a LID, and WhatsApp uses either one.
  */
 const message = z.strictObject({
   chat: jid,
   id: messageId,
   sender: person,
+  sender_alt: person.optional(),
   from_me: z.boolean(),
   at: time,
   kind: z.enum(WA_MESSAGE_KINDS),
@@ -112,7 +117,8 @@ const linkCode = z.strictObject({
 
 /**
  * Send one message. At least one of `text` and `media` is required. `media.path` is a file that the
- * server owns. The child answers with one `result`; `result.message` is the new message id.
+ * server owns. `quoted_sender` is the author of the message `quoted`, and the two go together. The
+ * child answers with one `result`; `result.message` is the new message id.
  */
 const send = z
   .strictObject({
@@ -122,9 +128,11 @@ const send = z
     chat: jid,
     text: text.min(1).optional(),
     quoted: messageId.optional(),
+    quoted_sender: jid.optional(),
     media: z.strictObject({ path: z.string().min(1).max(4096), mime: z.string().max(127), name: z.string().max(255).optional() }).optional(),
   })
-  .refine((command) => command.text !== undefined || command.media !== undefined);
+  .refine((command) => command.text !== undefined || command.media !== undefined)
+  .refine((command) => (command.quoted === undefined) === (command.quoted_sender === undefined));
 
 /** Delete one message of the number for everyone. */
 const revoke = z.strictObject({ type: z.literal("revoke"), id: opaqueId, number: opaqueId, chat: jid, message: messageId });
@@ -138,13 +146,19 @@ const typing = z.strictObject({
   state: z.enum(["composing", "paused"]),
 });
 
-/** Ask the phone for up to `count` messages older than the message `before`. The messages arrive as `history` events. */
+/**
+ * Ask the phone for up to `count` messages older than the message `before`, which `before_at` and
+ * `before_from_me` describe as the server stored it. The `result` says that the phone was asked. The
+ * messages arrive later as `history` events.
+ */
 const historyRequest = z.strictObject({
   type: z.literal("history_request"),
   id: opaqueId,
   number: opaqueId,
   chat: jid,
   before: messageId,
+  before_at: time,
+  before_from_me: z.boolean(),
   count: z.number().int().min(1).max(WA_MAX_HISTORY_REQUEST),
 });
 

@@ -15,6 +15,7 @@ import (
 const (
 	MaxTextUnits    = 65_536
 	MaxHistoryCount = 50
+	MaxTime         = 8_640_000_000_000_000
 )
 
 // Command types, as the server writes them in the "type" field.
@@ -39,20 +40,23 @@ var (
 
 // Command is one frame from the server. Only the fields of its type are set.
 type Command struct {
-	Type    string        `json:"type"`
-	ID      string        `json:"id"`
-	Number  string        `json:"number"`
-	Phone   string        `json:"phone"`
-	Chat    string        `json:"chat"`
-	Text    *string       `json:"text"`
-	Quoted  string        `json:"quoted"`
-	Media   *CommandMedia `json:"media"`
-	Message string        `json:"message"`
-	State   string        `json:"state"`
-	Before  string        `json:"before"`
-	Count   int           `json:"count"`
-	Event   string        `json:"event"`
-	Outcome string        `json:"outcome"`
+	Type         string        `json:"type"`
+	ID           string        `json:"id"`
+	Number       string        `json:"number"`
+	Phone        string        `json:"phone"`
+	Chat         string        `json:"chat"`
+	Text         *string       `json:"text"`
+	Quoted       string        `json:"quoted"`
+	QuotedSender string        `json:"quoted_sender"`
+	Media        *CommandMedia `json:"media"`
+	Message      string        `json:"message"`
+	State        string        `json:"state"`
+	Before       string        `json:"before"`
+	BeforeAt     int64         `json:"before_at"`
+	BeforeFromMe bool          `json:"before_from_me"`
+	Count        int           `json:"count"`
+	Event        string        `json:"event"`
+	Outcome      string        `json:"outcome"`
 }
 
 // CommandMedia is the file that a send command attaches. The server owns the file.
@@ -70,27 +74,30 @@ type fields struct {
 var specs = map[string]fields{
 	TypeLinkQR:         {required: []string{"type", "id", "number"}},
 	TypeLinkCode:       {required: []string{"type", "id", "number", "phone"}},
-	TypeSend:           {required: []string{"type", "id", "number", "chat"}, optional: []string{"text", "quoted", "media"}},
+	TypeSend:           {required: []string{"type", "id", "number", "chat"}, optional: []string{"text", "quoted", "quoted_sender", "media"}},
 	TypeRevoke:         {required: []string{"type", "id", "number", "chat", "message"}},
 	TypeTyping:         {required: []string{"type", "id", "number", "chat", "state"}},
-	TypeHistoryRequest: {required: []string{"type", "id", "number", "chat", "before", "count"}},
+	TypeHistoryRequest: {required: []string{"type", "id", "number", "chat", "before", "before_at", "before_from_me", "count"}},
 	TypeLogout:         {required: []string{"type", "id", "number"}},
 	TypeShutdown:       {required: []string{"type"}},
 	TypeStored:         {required: []string{"type", "number", "event", "outcome"}},
 }
 
 var checks = map[string]func(c *Command) bool{
-	"type":    func(c *Command) bool { return c.Type != "" },
-	"id":      func(c *Command) bool { return opaqueID.MatchString(c.ID) },
-	"number":  func(c *Command) bool { return opaqueID.MatchString(c.Number) },
-	"phone":   func(c *Command) bool { return phone.MatchString(c.Phone) },
-	"chat":    func(c *Command) bool { return jid.MatchString(c.Chat) },
-	"message": func(c *Command) bool { return messageID.MatchString(c.Message) },
-	"before":  func(c *Command) bool { return messageID.MatchString(c.Before) },
-	"quoted":  func(c *Command) bool { return messageID.MatchString(c.Quoted) },
-	"state":   func(c *Command) bool { return c.State == "composing" || c.State == "paused" },
-	"count":   func(c *Command) bool { return c.Count >= 1 && c.Count <= MaxHistoryCount },
-	"event":   func(c *Command) bool { return opaqueID.MatchString(c.Event) },
+	"type":           func(c *Command) bool { return c.Type != "" },
+	"id":             func(c *Command) bool { return opaqueID.MatchString(c.ID) },
+	"number":         func(c *Command) bool { return opaqueID.MatchString(c.Number) },
+	"phone":          func(c *Command) bool { return phone.MatchString(c.Phone) },
+	"chat":           func(c *Command) bool { return jid.MatchString(c.Chat) },
+	"message":        func(c *Command) bool { return messageID.MatchString(c.Message) },
+	"before":         func(c *Command) bool { return messageID.MatchString(c.Before) },
+	"quoted":         func(c *Command) bool { return messageID.MatchString(c.Quoted) },
+	"quoted_sender":  func(c *Command) bool { return jid.MatchString(c.QuotedSender) },
+	"before_at":      func(c *Command) bool { return c.BeforeAt >= 0 && c.BeforeAt <= MaxTime },
+	"before_from_me": func(*Command) bool { return true },
+	"state":          func(c *Command) bool { return c.State == "composing" || c.State == "paused" },
+	"count":          func(c *Command) bool { return c.Count >= 1 && c.Count <= MaxHistoryCount },
+	"event":          func(c *Command) bool { return opaqueID.MatchString(c.Event) },
 	"outcome": func(c *Command) bool {
 		switch c.Outcome {
 		case "stored", "duplicate", "discarded", "failed":
@@ -136,6 +143,9 @@ func ParseCommand(frame []byte) (Command, error) {
 		}
 	}
 	if kind == TypeSend && command.Text == nil && command.Media == nil {
+		return Command{}, stdio.ErrInvalidFrame
+	}
+	if (command.Quoted == "") != (command.QuotedSender == "") {
 		return Command{}, stdio.ErrInvalidFrame
 	}
 	if media, present := raw["media"]; present && !mediaKeysValid(media) {

@@ -11,6 +11,9 @@ const number = "n1";
 const person = "1555010001@s.whatsapp.net";
 const group = "120363000000000001@g.us";
 const community = "120363000000000002@g.us";
+const ann = "1555010002@s.whatsapp.net";
+const annLid = "2555010002@lid";
+const ben = "1555010003@s.whatsapp.net";
 
 const folders: string[] = [];
 const stores: ChatStore[] = [];
@@ -336,9 +339,89 @@ describe("edit and delete for everyone (AC-34)", () => {
 
   it("lets a group admin delete the message of another sender", () => {
     const { store } = open();
-    store.store(number, msg({ chat: group, sender: "a@s.whatsapp.net" }), "live");
-    store.store(number, msg({ chat: group, sender: "admin@s.whatsapp.net", change: "delete", text: undefined }), "live");
-    expect(store.messages(number, group)[0]).toMatchObject({ sender: "a@s.whatsapp.net", deleted: true, text: null });
+    store.store(number, msg({ chat: group, sender: ann }), "live");
+    // The engine names the author of the deleted message, not the admin.
+    expect(store.store(number, msg({ chat: group, sender: ann, change: "delete", text: undefined }), "live").outcome).toBe("stored");
+    expect(store.messages(number, group)).toHaveLength(1);
+    expect(store.messages(number, group)[0]).toMatchObject({ sender: ann, deleted: true, text: null });
+  });
+
+  it.each(["edit", "delete"] as const)("matches the %s of a message with its author", (change) => {
+    const { store } = open();
+    const media = { mime: "image/png", size: 10, sha256: "d".repeat(64) };
+    store.store(number, msg({ chat: group, sender: ann, media }), "live");
+    const other = msg({ chat: group, sender: ben, change, text: change === "edit" ? "other words" : undefined });
+    expect(store.store(number, other, "live").droppedMedia).toEqual([]);
+    expect(store.messages(number, group).find((row) => row.sender === ann)).toMatchObject({ text: "hello there", edited: false, deleted: false });
+    expect(store.search(number, "hello")).toHaveLength(1);
+  });
+
+  it("does not let a delete of one author hold back a later message of another author", () => {
+    const { store } = open();
+    store.store(number, msg({ chat: group, sender: ben, change: "delete", text: undefined }), "live");
+    expect(store.store(number, msg({ chat: group, sender: ann }), "live").outcome).toBe("stored");
+    expect(store.search(number, "hello")).toHaveLength(1);
+  });
+
+  it.each([
+    ["a phone number", "a LID", { sender: ann }, { sender: annLid, sender_alt: ann }],
+    ["a LID", "a phone number", { sender: annLid }, { sender: ann, sender_alt: annLid }],
+    ["both", "a LID", { sender: ann, sender_alt: annLid }, { sender: annLid }],
+    ["one of the own addresses", "the other", { sender: ann, from_me: true }, { sender: annLid, from_me: true }],
+  ])("knows an author with %s in an edit and a delete with %s", (_stored, _changed, original, change) => {
+    const { store } = open();
+    store.store(number, msg({ chat: group, ...original }), "live");
+    expect(store.store(number, msg({ chat: group, ...change }), "history").outcome).toBe("duplicate");
+    store.store(number, msg({ chat: group, ...change, change: "edit", text: "better words" }), "live");
+    expect(store.messages(number, group)).toMatchObject([{ text: "better words", edited: true }]);
+    store.store(number, msg({ chat: group, ...change, change: "delete", text: undefined }), "live");
+    expect(store.messages(number, group)).toMatchObject([{ text: null, deleted: true }]);
+  });
+});
+
+describe("a channel", () => {
+  const channel = "120363000000000003@newsletter";
+  const post = (overrides: Partial<WaMessage> = {}) => msg({ chat: channel, sender: channel, ...overrides });
+
+  it("stores its details, a post and the newest reaction counts", () => {
+    const { store } = open();
+    expect(store.storeNewsletter(number, { chat: channel, title: "News" }).outcome).toBe("stored");
+    expect(store.storeNewsletter(number, { chat: channel, post: post(), reactions: [{ emoji: "\u{1F44D}", count: 2 }] }).outcome).toBe("stored");
+    const more = { chat: channel, post: post(), reactions: [{ emoji: "\u{1F44D}", count: 3 }] };
+    expect(store.storeNewsletter(number, more).outcome).toBe("stored");
+    expect(store.storeNewsletter(number, more).outcome).toBe("duplicate");
+    // A post that arrives without counts says nothing about them.
+    expect(store.storeNewsletter(number, { chat: channel, post: post() }).outcome).toBe("duplicate");
+    expect(store.chat(number, channel)).toMatchObject({ kind: "newsletter", title: "News" });
+    expect(store.messages(number, channel)).toMatchObject([{ text: "hello there", reactions: more.reactions }]);
+  });
+
+  it("removes the counts with the post", () => {
+    const { store } = open();
+    store.storeNewsletter(number, { chat: channel, post: post(), reactions: [{ emoji: "\u{1F44D}", count: 2 }] });
+    store.storeNewsletter(number, { chat: channel, post: post({ change: "delete", text: undefined }), reactions: [{ emoji: "\u{1F44D}", count: 2 }] });
+    expect(store.messages(number, channel)).toMatchObject([{ deleted: true, reactions: [] }]);
+  });
+
+  it("refuses a post of another chat, and keeps no post in Keep private", () => {
+    const { store, dir } = open({ keepPrivate: (_number, chat) => chat === channel });
+    expect(store.storeNewsletter(number, { chat: channel, post: post(), reactions: [{ emoji: "\u{1F44D}", count: 2 }] }).outcome).toBe("discarded");
+    expect(store.storeNewsletter(number, { chat: channel, post: msg() }).outcome).toBe("discarded");
+    expect(count(dir, "wa_message")).toBe(0);
+  });
+});
+
+describe("a store of an earlier version", () => {
+  it("gets the new columns and keeps its messages", () => {
+    const { store, dir } = open();
+    store.store(number, msg(), "live");
+    store.close();
+    const raw = new DatabaseSync(join(dir, "chats.db"));
+    raw.exec("ALTER TABLE wa_message DROP COLUMN sender_alt; ALTER TABLE wa_message DROP COLUMN reactions");
+    raw.close();
+    const again = openChatStore({ dir });
+    stores.push(again);
+    expect(again.messages(number, person)).toMatchObject([{ text: "hello there", reactions: [] }]);
   });
 });
 

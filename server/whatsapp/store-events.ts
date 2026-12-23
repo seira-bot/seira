@@ -1,4 +1,4 @@
-import type { ChatStore } from "./chat-store.ts";
+import type { ChatStore, StoreResult } from "./chat-store.ts";
 import type { WhatsAppDriver, WhatsAppDriverEvent, WhatsAppEventToken } from "./driver.ts";
 import { importHistory, yieldToEventLoop } from "./history-import.ts";
 
@@ -20,8 +20,8 @@ export type ChatStoreEventsOptions = {
  * only then does the server answer `stored`, so the engine confirms it to WhatsApp after it is safe.
  * If the store fails, the answer is `failed` and the engine keeps the message unconfirmed.
  *
- * Only `msg`, `history` and `group` are handled here. Another event that needs an answer (`newsletter`,
- * `call`) gets none yet: the engine keeps it unconfirmed until a later slice stores it.
+ * A call becomes a message without text in the chat that rang. The offer and the missed call have one id, so they
+ * are one message.
  *
  * A `history` batch goes into the store in chunks of at most `HISTORY_BATCH_MESSAGES` messages, with a yield to the
  * event loop between two chunks. Batches run one after another, in the order they came, and a live message
@@ -46,6 +46,24 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
     }
     // `busy` after the last try, `refused` or `failed`: the event stays unconfirmed. Log the reason, not the event.
     log(result === "busy" ? "the engine pipe stayed full: an event stays unconfirmed" : `an answer was ${result}: an event stays unconfirmed`);
+  }
+
+  function storeEvent(event: Extract<WhatsAppDriverEvent, { type: "msg" | "newsletter" | "call" }>): StoreResult {
+    switch (event.type) {
+      case "msg":
+        return store.store(event.number, event.message, event.source);
+      case "newsletter":
+        return store.storeNewsletter(event.number, {
+          chat: event.chat,
+          title: event.title,
+          weAdmin: event.role === undefined ? undefined : event.role === "owner" || event.role === "admin",
+          post: event.post,
+          reactions: event.reactions,
+        });
+      case "call":
+        // WhatsApp does not always say who called in a group, so the chat stands for the caller.
+        return store.store(event.number, { chat: event.chat, id: event.id, sender: event.chat, from_me: false, at: event.at, kind: "call" }, "live");
+    }
   }
 
   /** History batches run one at a time, so a batch never overtakes an older one. */
@@ -94,10 +112,10 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
       enqueueHistory(event);
       return;
     }
-    if (event.type !== "msg") return;
+    if (event.type !== "msg" && event.type !== "newsletter" && event.type !== "call") return;
     let outcome: "stored" | "duplicate" | "discarded" | "failed";
     try {
-      outcome = store.store(event.number, event.message, event.source).outcome;
+      outcome = storeEvent(event).outcome;
     } catch {
       outcome = "failed";
     }
