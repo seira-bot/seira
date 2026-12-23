@@ -25,6 +25,8 @@ export interface SubagentGroupsHostDeps {
   standing(chat: SubagentGroup["chat"], person: string): Omit<GroupAuthority, "models"> | null;
   /** Whether this key still stands for someone who may come here. */
   known(person: string): boolean;
+  /** Whom the keys stand for now. A change ends the running groups, and everyone chooses again. */
+  keysOf(): string;
   /** The key of the person whose models a proposal in this chat is checked with. */
   proposer(threadId: string): string;
   folder: TaskRunnerOptions["folder"];
@@ -49,12 +51,9 @@ export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get
   propose(chat: SubagentGroup["chat"], proposal: unknown): Promise<ProposeResult>;
   /** What each person allows. A model that is taken back ends the tasks that use it. */
   grants: Pick<GroupGrants, "get" | "set">;
-  /** Ends what the running groups may no longer do: who may use a chat, or its level, may have changed. */
+  /** Looks soon at who may still come here, what they may do in a chat, and its level: ends what the running groups may no
+   * longer do, and forgets what people who left allowed. Never throws, so a sign-out can call it. */
   review(): void;
-  /** The sign-in list changed: people who are off it lose what they allowed, and their groups. */
-  peopleChanged(): void;
-  /** A device was signed out. One without an address was a person of its own. */
-  deviceGone(person: string): void;
   /** Starts the group whose plan has this digest for the person who sent the request. "not_yours": the chat is not theirs. */
   approve(id: string, digest: string, auth: RequestAuth): ApproveResult | { ok: false; reason: "not_yours" };
   /** What the person's Stop does: it ends the running groups whose approver they may stop, or all of them without `may`.
@@ -103,7 +102,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
 
   const { grants } = deps.groups;
   function authority(chat: SubagentGroup["chat"], person: string): GroupAuthority | null {
-    const standing = deps.standing(chat, person);
+    const standing = grants.madeFor() === deps.keysOf() ? deps.standing(chat, person) : null;
     return standing && { ...standing, models: grants.get(person) };
   }
   /** Security invariant: what the person allows is read after the providers, which can take seconds to answer. */
@@ -135,19 +134,34 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     },
   });
 
+  /** Security invariant: a choice counts only for the person who made it. */
+  function settlePeople(): void {
+    const keysOf = deps.keysOf();
+    if (grants.madeFor() !== keysOf) {
+      scheduler.cancelGroups(({ phase }) => phase === "running");
+      grants.clear();
+      grants.noteMadeFor(keysOf);
+    }
+    for (const person of grants.people()) if (!deps.known(person)) grants.forget(person);
+  }
+  const notChecked = (what: string, error: unknown) => (deps.log ?? console.error)(`subagent groups: ${what} was not checked: ${String(error)}`);
   function review(): void {
     if (!started) return;
+    try { settlePeople(); } catch (error) { notChecked("who may still come here", error); }
+    // A group that cannot be checked runs on, and the others are checked all the same.
+    const now = new Map<string, GroupAuthority | null | "unknown">();
+    const of = ({ id, chat, approvedBy }: SubagentGroup) => {
+      let allowed = now.get(id);
+      if (allowed === undefined) {
+        try { allowed = approvedBy === undefined ? null : authority(chat, approvedBy); } catch (error) { allowed = "unknown"; notChecked(`what group ${id} may do`, error); }
+        now.set(id, allowed);
+      }
+      return allowed;
+    };
     try {
-      const now = new Map<string, GroupAuthority | null>();
-      const of = ({ id, chat, approvedBy }: SubagentGroup) => {
-        if (!now.has(id)) now.set(id, approvedBy === undefined ? null : authority(chat, approvedBy));
-        return now.get(id)!;
-      };
       scheduler.cancelGroups((group) => group.phase === "running" && of(group) === null);
-      scheduler.cancelTasks((task, group) => { const allowed = of(group); return allowed === null || authorityProblem(task, allowed) !== null; });
-    } catch (error) {
-      (deps.log ?? console.error)(`subagent groups: what the running groups may do was not checked: ${String(error)}`);
-    }
+      scheduler.cancelTasks((task, group) => { const allowed = of(group); return allowed !== "unknown" && (allowed === null || authorityProblem(task, allowed) !== null); });
+    } catch (error) { notChecked("what the running groups may do", error); }
   }
   let reviewing = false;
   /** Once after a run of changes, when the last of them is complete. */
@@ -165,6 +179,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
 
   return {
     async propose(chat, proposal) {
+      settlePeople();
       const now = await current(chat, deps.proposer(chat.threadId));
       if (held()) return { ok: false, reason: "held" };
       if (!now) return { ok: false, reason: "not_here" };
@@ -172,23 +187,19 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
       return plan.ok ? { ok: true, group: scheduler.propose(chat, plan.tasks) } : { ok: false, reason: "problems", problems: plan.problems };
     },
     grants: {
-      get: grants.get,
-      set(person, models) { grants.set(person, models); review(); },
+      get(person) { settlePeople(); return grants.get(person); },
+      set(person, models) { settlePeople(); grants.set(person, models); review(); },
     },
     review: reviewSoon,
-    peopleChanged() {
-      for (const person of grants.people()) if (!deps.known(person)) grants.forget(person);
-      reviewSoon();
-    },
-    deviceGone(person) { grants.forget(person); reviewSoon(); },
     get: scheduler.get, cancel: scheduler.cancel, working: scheduler.working, approversIn: scheduler.approversIn, open: scheduler.open, cut: scheduler.cut,
-    endAll() { grants.clear(); scheduler.endAll(); },
+    endAll() { try { scheduler.endAll(); } finally { grants.clear(); } },
     approve(id, digest, auth) {
       const group = scheduler.get(id);
       if (!group || group === "unreadable") return { ok: false, reason: group ?? "unknown" };
       const by = deps.approver(auth, group);
       if (by === null) return { ok: false, reason: "not_yours" };
       if (deps.paused(group.chat.botId)) return { ok: false, reason: "held" };
+      settlePeople();
       const answer = scheduler.approve(id, digest, by);
       // The timer may be set for an idle server, an hour ahead.
       ticks.kick();

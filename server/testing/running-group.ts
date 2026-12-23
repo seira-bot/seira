@@ -28,6 +28,15 @@ export function runningGroups(dataDir: () => string) {
     const seen = running(chat, approvedBy);
     for (let wait = 0; wait < 40 && outcome(seen) === "running"; wait += 1) await new Promise((next) => setTimeout(next, 250));
   }
+  /** Waits until the server stops a group that `make` starts. One that it looked at first and refused says nothing, so the
+   * next takes its place. */
+  async function stops(make: () => string, timeout = 40_000): Promise<void> {
+    let id = make();
+    for (const end = Date.now() + timeout; outcome(id) !== "stopped"; await new Promise((next) => setTimeout(next, 100))) {
+      if (Date.now() > end) throw new Error(`the group was not stopped, it is ${String(outcome(id))}`);
+      if (outcome(id) === "refused") id = make();
+    }
+  }
   const allowed = (person: string) => groups((store) => store.grants.get(person));
-  return { running, outcome, firstLook, allowed };
+  return { running, outcome, stops, firstLook, allowed };
 }

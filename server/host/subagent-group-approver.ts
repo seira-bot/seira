@@ -4,7 +4,7 @@ import { atLeast } from "../../shared/bot-access.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { allowedScopes, type SignInAllowList } from "../account-signin.ts";
 import type { Viewer, VisibleSet } from "../bot-visibility.ts";
-import { personKey } from "../person-key.ts";
+import { OWN_SERVER_LENDER, lendingPerson, lendingPersonKey, personKey, type OwnServer } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { PublicSession } from "../sessions.ts";
 import type { BotRecord, Store } from "../store.ts";
@@ -14,26 +14,54 @@ import { LOCAL_APPROVER, type SubagentGroup } from "../subagent-groups/store.ts"
 type Chat = SubagentGroup["chat"];
 
 export interface GroupPersonDeps {
-  /** Whether anyone but the owner may reach this server. */
-  severalPeople(): boolean;
+  /** A server of one person's own, else null. */
+  ownServer(): OwnServer;
   personOf(auth: RequestAuth & { kind: "session" }): string;
+  /** Whether this session is still signed in. */
+  live(sessionId: string): boolean;
 }
 
 export interface GroupApproverDeps extends GroupPersonDeps {
   sees(auth: RequestAuth, threadId: string): boolean;
   /** Why this person may not answer a card of this bot in this chat, or null when they may. */
   cardRefusal(auth: RequestAuth, group: Pick<SubagentGroup, "id" | "chat">): string | null;
-  /** The key of the person who opened the chat, when known. */
-  starter(threadId: string): string | undefined;
+  /** The key of the person whose own chat it is, when known. */
+  chatOwner(threadId: string): string | undefined;
 }
 
+/** Whom the keys stand for. When this changes, the key of a person can change with it, or stand for someone else. */
+export const groupKeysOf = (own: OwnServer): string => (own ? `own:${own.admin === null ? "" : personKey({ id: "", email: own.admin })}` : "several");
+
 /** The key that a person's grants and approvals are stored under, or null for a request that is nobody's own action: a
- * script's access token or a local service. Where only the owner comes, all their devices are one person. Where several
- * people come, a device paired without an address could be anyone's, so each stays a person of its own. */
+ * script's access token, a local service or a session that ended. On a server of one person's own, all their full-access
+ * devices are one person, and any other device is a person of its own. Where several people come, a device paired without
+ * an address could be anyone's, so there each is a person of its own. */
 export function createGroupPerson(deps: GroupPersonDeps) {
   return (auth: RequestAuth): string | null => {
     if (auth.kind === "loopback" ? auth.trust === "service" : auth.session.token) return null;
-    return auth.kind === "session" && deps.severalPeople() ? deps.personOf(auth) : LOCAL_APPROVER;
+    if (auth.kind === "loopback") return LOCAL_APPROVER;
+    if (!deps.live(auth.session.id)) return null;
+    const own = deps.ownServer();
+    return own && lendingPersonKey({ ...auth.session, scopes: [...auth.scopes] }, own) === OWN_SERVER_LENDER ? LOCAL_APPROVER : deps.personOf(auth);
+  };
+}
+
+export interface GroupChatOwnerDeps {
+  ownServer(): OwnServer;
+  /** The key of the person who opened the chat, when known. */
+  starter(threadId: string): string | undefined;
+  sessions(): readonly PublicSession[];
+  /** Whether this key still stands for someone who may come here. */
+  known(person: string): boolean;
+}
+
+/** The key of the person whose own chat this is, or undefined when nobody knows. On a server of one person's own, the chats
+ * of someone who no longer comes are the owner's too. */
+export function createGroupChatOwner(deps: GroupChatOwnerDeps) {
+  return (threadId: string): string | undefined => {
+    const starter = deps.starter(threadId), own = deps.ownServer();
+    if (!own) return starter;
+    return starter === undefined || lendingPerson(starter, own, deps.sessions) === OWN_SERVER_LENDER || !deps.known(starter) ? LOCAL_APPROVER : starter;
   };
 }
 
@@ -44,25 +72,26 @@ export function createGroupApprover(deps: GroupApproverDeps) {
   return (auth: RequestAuth, group: Pick<SubagentGroup, "id" | "chat">): string | null => {
     const person = personOf(auth);
     if (person === null || !deps.sees(auth, group.chat.threadId) || deps.cardRefusal(auth, group) !== null) return null;
-    if (!deps.severalPeople()) return person;
-    const starter = deps.starter(group.chat.threadId);
-    return starter === undefined ? (auth.scopes.includes("admin") ? person : null) : starter === person ? person : null;
+    const owner = deps.chatOwner(group.chat.threadId);
+    return owner === undefined ? (auth.scopes.includes("admin") ? person : null) : owner === person ? person : null;
   };
 }
 
 export interface GroupPeopleDeps {
+  ownServer(): OwnServer;
   /** On a Cloud home nobody sits at the server's own computer. */
   cloudHome: boolean;
   /** The key of a personal Cloud's owner, the only one who approves there. */
   cloudOwner?: string;
   /** The people who are in the team now, on a Team Cloud. */
   team(): ReadonlyArray<{ email: string; role: string }> | null;
-  sessions(): ReadonlyArray<Pick<PublicSession, "id" | "email" | "scopes" | "token">>;
+  sessions(): readonly PublicSession[];
   signIn(): SignInAllowList;
 }
 
 /** What the person behind a key may see now, or null when they are no longer here: they left the team, they are off the
- * sign-in list, or their paired device was removed. Security invariant: a key that nothing vouches for is nobody. */
+ * sign-in list, or their paired device was removed. Security invariant: a key that nothing vouches for is nobody, and so is
+ * the own key of a device that counts as the owner, so that what the owner takes back is taken back everywhere. */
 export function createGroupPeople(deps: GroupPeopleDeps) {
   return (person: string): Viewer | null => {
     if (person === LOCAL_APPROVER) return deps.cloudHome ? null : { kind: "all" };
@@ -72,6 +101,7 @@ export function createGroupPeople(deps: GroupPeopleDeps) {
       return member ? { kind: member.role === "member" ? "member" : "all", email: member.email } : null;
     }
     if (deps.cloudHome) return deps.cloudOwner !== undefined && person === deps.cloudOwner ? { kind: "all" } : null;
+    if (lendingPerson(person, deps.ownServer(), deps.sessions) === OWN_SERVER_LENDER) return null;
     const devices = deps.sessions().filter((session) => !session.token && personKey(session) === person);
     const list = deps.signIn();
     const listed = [...list.admins, ...list.members].find((entry) => !entry.startsWith("@") && personKey({ id: "", email: entry }) === person);

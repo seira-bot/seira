@@ -1,5 +1,8 @@
 // What ends a running group on a real server.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlSeira, type VerificationServer } from "../scripts/control-seira.ts";
@@ -49,11 +52,72 @@ it("a lower level of the chat ends the running task that was approved above it, 
 
 it("someone who is taken off the sign-in list loses the group that runs on their approval, and what they allowed", async () => {
   const bot = await newBot("Dee"), bo = personKey({ id: "", email: "bo@acme.test" });
-  const members = (list: string[]) => call("PUT", "/api/config", { signIn: { admins: ["ada@acme.test"], members: list } });
-  await members(["bo@acme.test"]);
-  const at = { botId: bot.id, threadId: bot.activeTaskId }, his = running(at, bo), owners = running(at, LOCAL_APPROVER);
-  await members([]);
+  await signIn(["ada@acme.test"], ["bo@acme.test", "cy@acme.test"]);
+  await choice();
+  const at = { botId: bot.id, threadId: bot.activeTaskId };
+  const his = running(at, bo), owners = running(at, LOCAL_APPROVER);
+  await signIn(["ada@acme.test"], ["cy@acme.test"]);
   await expect.poll(() => outcome(his), { timeout: 10_000 }).toBe("stopped");
   expect(outcome(owners)).not.toBe("stopped");
   expect(allowed(bo)).toEqual([]);
+}, 60_000);
+
+const CLAUDE = [{ instanceId: "claude" }];
+const signIn = (admins: string[], members: string[] = []) => call("PUT", "/api/config", { signIn: { admins, members } });
+const ask = (method: string, path: string, body?: unknown, token?: string) => fetch(fixture.info.url + path, {
+  method, headers: { "content-type": "application/json", origin: fixture.info.url, ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+});
+/** What this device sees as its own choice, after it saved `models` when given. Without a token, the server's own computer. */
+async function choice(token?: string, models?: unknown[]): Promise<unknown> {
+  const answer = await ask(models ? "PUT" : "GET", "/api/subagent-groups/models", models && { models }, token);
+  expect(answer.status).toBe(200);
+  return (await answer.json() as { models: unknown }).models;
+}
+async function pair(scopes: string[]): Promise<{ token: string; id: string }> {
+  const { code } = await (await ask("POST", "/api/auth/pairing", { scopes })).json() as { code: string };
+  const { token } = await (await ask("POST", "/api/auth/pair", { code })).json() as { token: string };
+  const { sessions } = await (await ask("GET", "/api/auth/sessions")).json() as { sessions: Array<{ id: string; createdAt: number }> };
+  return { token, id: sessions.toSorted((a, b) => b.createdAt - a.createdAt)[0]!.id };
+}
+
+it("on a server of one person's own, what any of their devices takes back is taken back, while a limited device comes and goes", async () => {
+  await signIn(["ada@acme.test"]);
+  const bot = await newBot("Fay"), at = { botId: bot.id, threadId: bot.activeTaskId };
+  const phone = await pair(["admin", "client"]), tablet = await pair(["client"]);
+  expect(await choice(phone.token, CLAUDE)).toEqual(CLAUDE);
+  expect([await choice(), await choice(tablet.token)]).toEqual([CLAUDE, []]);
+  expect((await ask("DELETE", `/api/auth/sessions/${tablet.id}`)).status).toBe(200);
+  const mine = running(at, LOCAL_APPROVER);
+  expect(await choice(phone.token, [])).toEqual([]);
+  expect(["stopped", "refused"]).toContain(outcome(mine));
+  expect(allowed(LOCAL_APPROVER)).toEqual([]);
+}, 60_000);
+
+it("with two admins, each device has its own choice, and everyone chooses again when a server stops being one person's own", async () => {
+  await signIn(["ada@acme.test"]);
+  await choice(undefined, CLAUDE);
+  await signIn(["ada@acme.test", "bo@acme.test"]);
+  expect(await choice()).toEqual([]);
+  const one = await pair(["admin", "client"]), two = await pair(["admin", "client"]);
+  await choice(undefined, CLAUDE);
+  await choice(one.token, [{ instanceId: "claude", model: "opus" }]);
+  expect(await choice(two.token)).toEqual([]);
+  expect(await choice(two.token, [])).toEqual([]);
+  expect([await choice(), await choice(one.token)]).toEqual([CLAUDE, [{ instanceId: "claude", model: "opus" }]]);
+}, 60_000);
+
+it("signs a device out for good while the database is busy, and forgets what it allowed after that", async () => {
+  await signIn(["ada@acme.test", "bo@acme.test"]);
+  const phone = await pair(["admin", "client"]), key = personKey({ id: phone.id });
+  await choice(phone.token, CLAUDE);
+  expect(allowed(key)).toEqual(CLAUDE);
+  const other = new DatabaseSync(join(fixture.info.dataDir, "runtime.db"));
+  try {
+    other.exec("BEGIN IMMEDIATE");
+    expect((await ask("DELETE", `/api/auth/sessions/${phone.id}`)).status).toBe(200);
+    expect(readFileSync(join(fixture.info.dataDir, "sessions.json"), "utf8")).not.toContain(phone.id);
+    other.exec("ROLLBACK");
+  } finally { other.close(); }
+  await choice();
+  expect(allowed(key)).toEqual([]);
 }, 60_000);

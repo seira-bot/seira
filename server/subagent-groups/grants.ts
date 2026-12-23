@@ -20,15 +20,22 @@ export interface GroupGrants {
   set(person: string, models: z.infer<typeof grantsSchema>): void;
   forget(person: string): void;
   people(): string[];
+  /** Forgets everyone's choice, and who they were. */
   clear(): void;
+  /** Whom the keys stood for when the choices were made. Undefined when nobody noted it. */
+  madeFor(): string | undefined;
+  noteMadeFor(who: string): void;
 }
+
+/** The row that notes whom the keys stand for. No person has this key. */
+const MADE_FOR = "";
 
 export function groupGrants(db: DatabaseSync): GroupGrants {
   const rows = {
     get: db.prepare("SELECT json FROM subagent_group_grants WHERE person = ?"),
     set: db.prepare("INSERT INTO subagent_group_grants (person, json) VALUES (?, ?) ON CONFLICT (person) DO UPDATE SET json = excluded.json"),
     forget: db.prepare("DELETE FROM subagent_group_grants WHERE person = ?"),
-    people: db.prepare("SELECT person FROM subagent_group_grants ORDER BY person"),
+    people: db.prepare("SELECT person FROM subagent_group_grants WHERE person <> '' ORDER BY person"),
   };
   return {
     get(person) {
@@ -43,5 +50,7 @@ export function groupGrants(db: DatabaseSync): GroupGrants {
     forget: (person) => { rows.forget.run(person); },
     people: () => rows.people.all().map((row) => String(row.person)),
     clear: () => { db.exec("DELETE FROM subagent_group_grants"); },
+    madeFor() { const row = rows.get.get(MADE_FOR); return row && String(row.json); },
+    noteMadeFor: (who) => { rows.set.run(MADE_FOR, who); },
   };
 }

@@ -10,7 +10,7 @@ export interface SubagentGroupRoutesDeps {
 }
 
 /** GET and PUT /api/subagent-groups/models: which AI providers and models the person who asks allows for their own groups of
- * helper tasks. Security invariant: no tool of a bot reaches this. */
+ * helper tasks. Security invariant: a script's token, a local service and a session that ended choose nothing. */
 export function createSubagentGroupRoutes({ person, grants, provider }: SubagentGroupRoutesDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/subagent-groups/models") return PASS;
@@ -18,6 +18,8 @@ export function createSubagentGroupRoutes({ person, grants, provider }: Subagent
     if (key === null) return json(res, 403, { error: "Only a person can choose this, in Seira." });
     if (method === "PUT") {
       const body = await readBody(req, 128 * 1024);
+      // The body can take a while, and the person can leave meanwhile.
+      if (person(auth) !== key) return json(res, 403, { error: "You are signed out. Sign in again." });
       const parsed = grantsSchema.safeParse(body && typeof body === "object" ? (body as { models?: unknown }).models : undefined);
       if (!parsed.success) return json(res, 400, { error: "send { models: [{ instanceId, model }] }: a provider without a model allows all of its models" });
       const had = new Set(grants.get(key).map(({ instanceId }) => instanceId));

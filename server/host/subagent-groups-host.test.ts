@@ -45,7 +45,7 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}, start = true) {
   let off = () => {};
   const host = createSubagentGroupsHost({
     groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null },
-    engines: async () => [], standing: () => EVERYTHING, known: () => true, proposer: () => ADA, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), language: () => "en", log: () => {},
+    engines: async () => [], standing: () => EVERYTHING, known: () => true, keysOf: () => "several", proposer: () => ADA, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), language: () => "en", log: () => {},
     workspaces: createGroupWorkspaces({ storeDir: FILES, workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
     run: (run) => new Promise((end) => { live.set(run.task.id, { run, end }); }), ...over,
   });
@@ -59,7 +59,9 @@ function crash() { const { runtime, host, off } = open.pop()!; off(); host.stop(
 function propose(chat: SubagentGroup["chat"], tasks: PlannedTask[], taskMs = 3_600_000): SubagentGroup {
   const limits = { group: 3, taskMs, groupMs: 14_400_000 };
   const group: SubagentGroup = { version: 1, id: randomUUID(), chat, phase: "proposed", limits, digest: planDigest(tasks, limits), createdAt: Date.now(), tasks: tasks.map((plan) => ({ plan, status: "queued", starts: 0 })) };
-  const { groups } = open.at(-1)!.runtime;
+  const { runtime: { groups }, host } = open.at(-1)!;
+  // The host notes whom the keys stand for before the first choice.
+  host.grants.get(ADA);
   for (const person of [ADA, BO]) groups.grants.set(person, [{ instanceId: "claude" }, { instanceId: "other" }]);
   groups.insert(group);
   return group;
@@ -163,7 +165,11 @@ describe("what the person allows", () => {
     approved(host, at, task("a"));
     const { id, digest } = propose(at, [task("b")]);
     host.approve(id, digest, asked(BO));
+    // Past the check that the new chat itself asked for.
+    await wait(0);
     gone.add(ADA);
+    await wait(0);
+    expect(ended("a", "b")).toEqual([false, false]);
     await wait(11_000);
     expect(ended("a", "b")).toEqual([true, false]);
   });
@@ -180,24 +186,77 @@ describe("what the person allows", () => {
     broken = false;
   });
 
-  it("is forgotten when the person leaves, is off the sign-in list, or their device is signed out", () => {
-    const here = new Set([ADA]);
+  it("is checked for every group, also when one of them cannot be checked", async () => {
+    let broken = "", gone = false;
+    const { host, store } = boot({ standing: ({ threadId }) => { if (threadId === broken) throw new Error("no access file"); return gone ? null : EVERYTHING; } });
+    const first = chat(store), second = chat(store);
+    approved(host, first, task("a"));
+    approved(host, second, task("b"));
+    for (const [at, answer] of [[first, [false, true]], [second, [true, true]]] as const) {
+      [broken, gone] = [at.threadId, true];
+      host.review();
+      await wait(0);
+      expect(ended("a", "b")).toEqual(answer);
+    }
+  });
+
+  it("is forgotten, and the running groups end, when the keys come to stand for other people, also while the server is stopped", async () => {
+    let keys = "own:";
+    const { host, store, runtime } = boot({ keysOf: () => keys }), at = chat(store);
+    approved(host, at, task("a"));
+    const { id: proposal } = propose(at, [task("p")]);
+    host.review();
+    await wait(0);
+    expect([ended("a"), runtime.groups.grants.people()]).toEqual([[false], [ADA, BO]]);
+    keys = "several";
+    expect(host.grants.get(BO)).toEqual([]);
+    expect([ended("a"), phase(host, proposal)]).toEqual([[true], "proposed"]);
+    host.grants.set(ADA, [{ instanceId: "claude" }]);
+    crash();
+    expect(boot({ keysOf: () => "several" }).host.grants.get(ADA)).toEqual([{ instanceId: "claude" }]);
+    crash();
+    expect(boot({ keysOf: () => "own:" }).host.grants.get(ADA)).toEqual([]);
+  });
+
+  it("does not fail a sign-out when it cannot be forgotten, and is forgotten later", async () => {
+    const here = new Set([ADA, BO]), log = vi.fn();
+    const { host, store, runtime } = boot({ log, known: (person) => here.has(person) }), at = chat(store);
+    approved(host, at, task("a"));
+    sql("CREATE TRIGGER full BEFORE DELETE ON subagent_group_grants BEGIN SELECT RAISE(ABORT, 'full'); END");
+    here.delete(BO);
+    expect(() => host.review()).not.toThrow();
+    await wait(0);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("full"));
+    expect(runtime.groups.grants.people()).toEqual([ADA, BO]);
+    sql("DROP TRIGGER full");
+    await wait(11_000);
+    expect(runtime.groups.grants.people()).toEqual([ADA]);
+  });
+
+  it("is forgotten when the person leaves, is off the sign-in list, or their device is signed out", async () => {
+    const here = new Set([ADA, BO]);
     const { host, runtime } = boot({ known: (person) => here.has(person) });
     const allow = (...people: string[]) => { for (const person of people) host.grants.set(person, [{ instanceId: "claude" }]); };
     allow(ADA, BO);
-    host.peopleChanged();
-    expect(runtime.groups.grants.people()).toEqual([ADA]);
-    allow(BO);
     host.approverLeft(ADA);
     expect(runtime.groups.grants.people()).toEqual([BO]);
-    host.deviceGone(BO);
-    expect(host.grants.get(BO)).toEqual([]);
+    here.delete(BO);
+    host.review();
+    await wait(0);
+    expect(runtime.groups.grants.people()).toEqual([]);
   });
 
   it("is forgotten when the server gets a new owner", () => {
     const { host, at } = both(), { id } = propose(at, [task("p")]);
     host.endAll();
     expect([host.grants.get(ADA), host.approversIn(at.threadId), phase(host, id)]).toEqual([[], [], "withdrawn"]);
+  });
+
+  it("does not keep the groups running for a new owner when it cannot be forgotten", () => {
+    const { host, at } = both();
+    sql("CREATE TRIGGER full BEFORE DELETE ON subagent_group_grants BEGIN SELECT RAISE(ABORT, 'full'); END");
+    expect(() => host.endAll()).toThrow("full");
+    expect([ended("a", "b"), host.approversIn(at.threadId)]).toEqual([[true, true], []]);
   });
 });
 
@@ -222,6 +281,14 @@ describe("a proposal", () => {
     host.grants.set(ADA, []);
     answer([engine]);
     expect(await asking).toMatchObject({ ok: false, reason: "problems" });
+  });
+
+  it("is not checked with a choice that was made when the keys stood for other people", async () => {
+    let keys = "own:";
+    const { host, store } = boot({ keysOf: () => keys, engines: async () => { keys = "several"; return [engine]; } }), at = chat(store);
+    host.grants.set(ADA, [{ instanceId: "claude" }]);
+    await wait(0);
+    expect(await host.propose(at, proposal)).toEqual({ ok: false, reason: "not_here" });
   });
 
   it("is refused where the person may not use the chat, and while the bot is paused or the server is held", async () => {

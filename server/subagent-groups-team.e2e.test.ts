@@ -18,7 +18,7 @@ const [ADA, PRIYA, TOM] = [keyOf("ada"), keyOf("priya"), keyOf("tom")];
 let fx: CloudSendFixture, team: CloudTeamFixture;
 let ada = "", priya = "", tom = "", botId = "", shared = "";
 // The end of a group makes the server look at the others, so one that nobody stopped can read "refused" after that.
-const { running, outcome, firstLook } = runningGroups(() => join(team.home, ".seira"));
+const { running, outcome, stops, firstLook } = runningGroups(() => join(team.home, ".seira"));
 
 const home = (name: string) => join(team.home, name);
 const group = (approver: string, threadId = shared) => running({ botId, threadId }, approver);
@@ -151,6 +151,12 @@ it("a model that Priya takes back ends her group, and only her own action does",
   expect(outcome(adas)).not.toBe("stopped");
 }, hostTimeout(60_000));
 
+it("a task that changes files ends in a chat of a Team Cloud, and one that reads does not", async () => {
+  const reads = running({ botId, threadId: shared }, ADA);
+  await stops(() => running({ botId, threadId: shared }, ADA, { job: "write", access: "write", writes: ["a/"] }), hostTimeout(20_000));
+  expect(outcome(reads)).not.toBe("stopped");
+}, hostTimeout(60_000));
+
 it("the cancel of a routine run that is over ends no group", async () => {
   const routine = await team.as(ada, "POST", "/api/routines", { name: "Short check", prompt: "Check.", botId, resultsThreadId: null, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
   const ran = await team.as(ada, "POST", `/api/routines/${routine.body.routine.id}/run`);
@@ -163,10 +169,10 @@ it("the cancel of a routine run that is over ends no group", async () => {
 }, hostTimeout(90_000));
 
 it("the groups of someone whose access to the bot is lowered to viewing end", async () => {
-  const his = group(TOM), adas = group(ADA);
+  const adas = group(ADA);
   const share = async (access: object) => { const saved = await team.as(ada, "PUT", `/api/bots/${botId}/access`, access); expect(saved.status, JSON.stringify(saved.body)).toBe(200); };
   await share({ everyone: "view", people: { "priya@acme.test": "chat" } });
-  await expect.poll(() => outcome(his), { timeout: hostTimeout(20_000), interval: 100 }).toBe("stopped");
+  await stops(() => group(TOM), hostTimeout(20_000));
   expect(outcome(adas)).not.toBe("stopped");
   await share({ everyone: "chat", people: {} });
 }, hostTimeout(60_000));
@@ -174,18 +180,19 @@ it("the groups of someone whose access to the bot is lowered to viewing end", as
 it("the roster check asks about an approver who has no session, and ends the groups of one who is not listed", async () => {
   const uma = (await team.pair({ email: "uma@acme.test", role: "member" })).token!;
   expect((await team.as(uma, "POST", "/api/auth/logout")).status).toBeLessThan(300);
-  const hers = group(keyOf("uma"));
   team.unlist("uma@acme.test");
-  expect((await team.pair({ email: "max@acme.test", role: "member" })).token).toBeTruthy();
-  await expect.poll(() => outcome(hers), { timeout: hostTimeout(40_000), interval: 250 }).toBe("stopped");
+  // The check asks about her only while her group runs, and a new session makes the server check soon.
+  const pairs: Array<ReturnType<typeof team.pair>> = [];
+  await stops(() => { const hers = group(keyOf("uma")); pairs.push(team.pair({ email: `max${pairs.length}@acme.test`, role: "member" })); return hers; }, hostTimeout(40_000));
+  for (const { token } of await Promise.all(pairs)) expect(token).toBeTruthy();
 }, hostTimeout(90_000));
 
 it("the roster check ends the groups of someone whom the Admin no longer lists", async () => {
-  const hers = group(PRIYA), adas = group(ADA);
+  const ends = stops(() => group(PRIYA), hostTimeout(40_000)), adas = group(ADA);
   team.unlist("priya@acme.test");
   // A new session makes the server check soon.
   expect((await team.pair({ email: "sam@acme.test", role: "member" })).token).toBeTruthy();
-  await expect.poll(() => outcome(hers), { timeout: hostTimeout(40_000), interval: 250 }).toBe("stopped");
+  await ends;
   expect(outcome(adas)).not.toBe("stopped");
 }, hostTimeout(90_000));
 
