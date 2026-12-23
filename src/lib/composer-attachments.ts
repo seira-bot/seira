@@ -855,7 +855,7 @@ export function composerShouldRefocus(active: FocusNode | null, input: ComposerI
   if (!active || active === input) return true;
   const root = input.ownerDocument;
   if (active === root.body || active === root.documentElement) return true;
-  const composer = input.closest("[data-tour=composer]");
+  const composer = input.closest("[data-tour=composer], [data-room-thread-form]");
   return Boolean(composer?.contains(active));
 }
 

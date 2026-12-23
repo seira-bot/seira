@@ -144,6 +144,7 @@ export function ComposerAttachments({
         <div className="mb-2 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning">
           <span className="min-w-0 flex-1">{notice}</span>
           <button
+            type="button"
             onClick={() => onNotice(null)}
             aria-label={t("composer.notice.dismiss")}
             className="shrink-0 rounded p-0.5"
@@ -270,6 +271,7 @@ function Chip({
       </div>
       {/* Not `hidden`: that would take the only way to remove a chip out of the keyboard's reach. */}
       <button
+        type="button"
         onClick={onRemove}
         aria-label={t(label === "PASTED" ? "composer.chip.removePasted" : "composer.chip.removeFile")}
         data-corner-remove=""

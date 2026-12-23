@@ -740,7 +740,7 @@ describe("composerShouldRefocus", () => {
       parent,
       closest: (sel) => {
         for (let cur: Fake | undefined = self; cur; cur = cur.parent) {
-          if (sel === "[data-tour=composer]" && cur.name === "composer") return cur;
+          if (sel.split(", ").includes("[data-tour=composer]") && cur.name === "composer") return cur;
         }
         return null;
       },
@@ -804,7 +804,7 @@ describe("composerTakesFocusOnOpen", () => {
       ...props,
       closest: (sel) => {
         for (let cur: Fake | undefined = self; cur; cur = cur.parent) {
-          if (sel === "[data-tour=composer]" && cur.role === "composer") return cur;
+          if (sel.split(", ").includes("[data-tour=composer]") && cur.role === "composer") return cur;
           if (sel.includes("[role=dialog]") && cur.role === "dialog") return cur;
         }
         return null;

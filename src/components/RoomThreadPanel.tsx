@@ -111,7 +111,9 @@ export function RoomThreadPanel({ group, members, rootId, focusRequest, dispatch
     setAlsoInRoom(false);
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.key !== "Escape" || event.defaultPrevented || imeComposing(event.nativeEvent)) return;
+    // An open image preview is a portal: its keys come up here too, but Esc is for the preview.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();
     close();
   };
@@ -139,7 +141,7 @@ export function RoomThreadPanel({ group, members, rootId, focusRequest, dispatch
           <ThreadRows group={group} rows={rows} tagged={tagged} dispatch={dispatch} />
         </ol>
       </div>
-      <form onSubmit={send} className="shrink-0 border-t border-hairline/40 p-3">
+      <form data-room-thread-form onSubmit={send} className="shrink-0 border-t border-hairline/40 p-3">
         {root && (
           <div className={cn(attachments.length > 0 && "-me-2 max-h-52 overflow-y-auto pe-2 pt-2")}>
             <ComposerAttachments {...files.tray} dropZone={paneRef} />
