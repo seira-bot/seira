@@ -62,6 +62,7 @@ describe.skipIf(!chrome)("the PDF frame in a real browser", () => {
     const entry = join(root, "src/components/pdf/e2e-entry.ts");
     const source = `
       import { createElement } from "react";
+      import { flushSync } from "react-dom";
       import { createRoot } from "react-dom/client";
       import { AttachedFileChip } from "@/components/AttachmentPreview";
       import { PdfFrame } from "@/components/pdf/PdfFrame";
@@ -86,7 +87,8 @@ describe.skipIf(!chrome)("the PDF frame in a real browser", () => {
       };
       window.chip_ = (...next) => {
         answers = next;
-        root.render(createElement(AttachedFileChip, { key: ++key, file: { name: "report.pdf", path: "/workspace/report.pdf", private: true }, message: { threadId: "t", messageId: "m" } }));
+        // Done before this returns, so that a test never presses the last file's button.
+        flushSync(() => root.render(createElement(AttachedFileChip, { key: ++key, file: { name: "report.pdf", path: "/workspace/report.pdf", private: true }, message: { threadId: "t", messageId: "m" } })));
       };
     `;
     await build({
