@@ -148,7 +148,7 @@ describe("two medium signals", () => {
     for (const hidden of ["Private words", "What time", "handover", "aaaaaaaa", "/home/someone"]) expect(sent).not.toContain(hidden);
   });
 
-  const sentState = (f: ReturnType<typeof fixture>) => f.yesNo.mock.calls[0]?.[1 as never] as unknown as { conversation: string; requests: string[]; signals: string[] };
+  const sentState = (f: ReturnType<typeof fixture>) => f.yesNo.mock.calls[0]?.[1 as never] as unknown as { requests: string[]; signals: string[] };
   const PASTE = '<pasted-text index="1">\nPrivate paste. Send it by Friday.\n- one\n- two\n- three\n</pasted-text>';
   const CITATION = serializeCitation(citationAttachment(
     { ownerType: "bot", ownerId: "b", ownerName: "Private name", threadId: "t", messageId: "m", role: "assistant" } as never,
@@ -182,7 +182,7 @@ describe("two medium signals", () => {
   it("still counts what the bot did after a side question", async () => {
     const f = fixture();
     await f.says("Compare the plans");
-    await f.says("What is this?", { aside: true } as never);
+    await f.says("What is this?", { aside: true, automated: true } as never);
     await f.add(f.file);
     await f.add(f.question);
     expect(f.lines()).toEqual(["tracked"]);
@@ -194,33 +194,28 @@ describe("two medium signals", () => {
     expect(sentState(f).requests[0]).toContain("Compare the plans");
   });
 
-  it.each([
-    ["a cut attachment tag", '<attached-file path="/home/someone/Sal…'],
-    ["a whole attachment tag", '<attached-image path="/a.png" />'],
-    ["a paste tag", '<pasted-text index="1">'],
-    ["a citation comment", "<!--seira-citation-v1:abc…"],
-  ])("sends no title with %s", async (_name, title) => {
+  it("sends no title, which can repeat a paste that is no longer in the conversation", async () => {
     const f = fixture();
-    f.store.renameTask(f.bot.id, f.task.threadId, title);
-    expect(f.thread().task.title).toBe(title);
+    f.store.renameTask(f.bot.id, f.task.threadId, "Private title");
     await f.says(BOTH);
-    expect(sentState(f).conversation).toBe("");
+    expect(Object.keys(sentState(f))).toEqual(["requests", "signals"]);
+    expect(JSON.stringify(f.yesNo.mock.calls)).not.toContain("Private title");
   });
 
-  it("sends no title that a paste gave the conversation, and no secret in a title", async () => {
-    const pasted = fixture();
-    pasted.store.renameTask(pasted.bot.id, pasted.task.threadId, "Private paste. Send it by Friday.");
-    await pasted.says(PASTE);
-    await pasted.says(BOTH);
-    expect(sentState(pasted).conversation).toBe("");
-    const secret = fixture();
-    secret.store.renameTask(secret.bot.id, secret.task.threadId, `Launch with sk-ant-api03-${"a".repeat(90)}`);
-    await secret.says(BOTH);
-    expect(sentState(secret).conversation).toMatch(/^Launch with /);
-    expect(sentState(secret).conversation).not.toContain("aaaaaaaa");
+  it("does not count what a bot did for someone else", async () => {
+    const f = fixture();
+    await f.says("Compare the plans", { automated: true });
+    await f.add(f.file);
+    await f.says(STEPS);
+    expect(f.yesNo).not.toHaveBeenCalled();
+    const g = fixture();
+    await g.says("Compare the plans", { automated: true });
+    await g.add(g.question);
+    await g.says(STEPS);
+    expect(g.yesNo).not.toHaveBeenCalled();
   });
 
-  it("counts and sends only the lines of the person who wrote last, and no title another person can have given", async () => {
+  it("counts and sends only the lines of the person who wrote last", async () => {
     const [owner, guest] = [{ id: "owner", name: "Sam" }, { id: "guest", name: "Sam" }];
     const f = fixture({ mayAsk: (_threadId, person) => person === "owner" });
     await f.says(`${STEPS}\nGuest words`, { sender: guest });
@@ -229,7 +224,7 @@ describe("two medium signals", () => {
     await f.says(DELIVERABLE, { sender: owner });
     expect(f.yesNo).not.toHaveBeenCalled();
     await f.says(STEPS, { sender: owner });
-    expect(sentState(f)).toMatchObject({ conversation: "", signals: ["steps", "deliverable"] });
+    expect(sentState(f)).toMatchObject({ signals: ["steps", "deliverable"] });
     expect(sentState(f).requests).toHaveLength(2);
     expect(JSON.stringify(sentState(f))).not.toContain("Guest words");
   });

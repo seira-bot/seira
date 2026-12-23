@@ -9,7 +9,6 @@ import {
 } from "../decider/tracking-rule.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { Message, Store } from "../store.ts";
-import { titleFromMessage } from "../thread-title.ts";
 import { dontTrackCount, setTracked, trackableThread, type TrackedThread, type TrackingStore } from "../thread-tracking.ts";
 import { helperModelAllowed } from "../../shared/wire.ts";
 import { personWait, personWrote } from "../../shared/person-wait.ts";
@@ -66,14 +65,6 @@ const personOf = (row: Message): string | undefined => row.sender?.id ?? row.sen
 const MARKUP = /<\/?(?:pasted-text|attached-)|<!--\s*seira-citation/i;
 /** What they typed, without secrets: no paste, quote, code or attachment, and nothing after markup that is broken. */
 const textOf = (row: Message): string => ownWords(redactSecretsInText(ownTypedWords(row.text ?? "").split(MARKUP, 1)[0]!));
-/** The title as far as it is this person's: a first message names its conversation, also with a paste, a path or a guest's words. */
-function titleFor(title: string, rows: readonly Message[], person: string | undefined): string {
-  if (MARKUP.test(title)) return "";
-  const foreign = rows.some((row) => row.role === "user" && row.kind === "text" && row.text && (
-    (personLine(row) && personOf(row) !== person) ||
-    (titleFromMessage(row.text) === title && (!personLine(row) || titleFromMessage(textOf(row)) !== title))));
-  return foreign ? "" : redactSecretsInText(title);
-}
 const botDelivered = (row: Message): boolean => row.role === "bot" && row.kind !== "activity" && Boolean(
   row.publishedPage || row.documentCard || row.sheetCard || row.whiteboardCard || row.dataResult ||
   row.attachments?.some((item) => item.kind === "file" || (item.kind === "image" && !item.fromTool)));
@@ -145,7 +136,7 @@ export function startTrackingRule(deps: TrackingRuleDeps): () => void {
   }
 
   async function ask(thread: TrackedThread): Promise<void> {
-    const { threadId, title } = thread.task;
+    const { threadId } = thread.task;
     const at = now();
     const path = store.activePath(threadId);
     const newest = path.findLast(personSaid);
@@ -160,7 +151,7 @@ export function startTrackingRule(deps: TrackingRuleDeps): () => void {
     recentAsks.push(at);
     const entry = { signals: new Set([...heard, ...signals]), until: at + RETRY_AFTER_FAILURE_MS, running: true };
     asked.set(threadId, entry);
-    const { state, instructions } = trackingRequest({ title: titleFor(title, path, personOf(newest)), requests, signals });
+    const { state, instructions } = trackingRequest({ requests, signals });
     try {
       const answer = await deps.decider.yesNo("threadTracking", state, instructions, { timeoutMs: TRACKING_TIMEOUT_MS });
       if (!answer.ok) return;

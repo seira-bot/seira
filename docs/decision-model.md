@@ -352,18 +352,16 @@ takes it away ("Don't track"). Seira then never marks that conversation again by
 itself. After 3 such choices in the conversations of one bot or room, weaker
 signals do nothing there.
 
-The job sends three things to the provider whose key decides:
+The job sends two things to the provider whose key decides:
 
 - up to 5 requests from the last 7 days, 600 characters each, all from the person
   who wrote last;
-- the conversation's title, or an empty one when it holds the markup of an
-  attachment, a paste or a quote, when it repeats a first message that is not only
-  that person's typed words, or when another person wrote in the conversation too;
 - the names of the signals.
 
 Pasted text, quotes, code, attachments and recognised secrets are taken out
-first. It never sends the bot's messages or another person's. A title that you or
-a model gave the conversation later is sent as it is, without recognised secrets.
+first. It never sends the conversation's title, the bot's messages or another
+person's messages.
+
 It asks once for each new combination of signals, and at most 30 times an hour in
 all. When it is off, late or fails, the conversation stays as it was.
 
