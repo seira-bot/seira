@@ -5,7 +5,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { isNewerVersion } from "./updater-coordinator.mjs";
+import { isNewerVersion } from "./newer-version.mjs";
 
 /** Where electron-updater keeps its downloads. Keep in parity with updaterCacheDir in server/storage-report.ts. */
 export function updateDownloadsDir(platform = process.platform, env = process.env, home = os.homedir()) {

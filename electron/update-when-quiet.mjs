@@ -3,7 +3,7 @@
 // asking anything: macOS (Squirrel.Mac, from the ZIP) and Windows (the per-user NSIS installer, run with /S). The
 // window comes back only if it was open, and the first launch on the new version says once that the app updated itself.
 import { QUIET_MS } from "./one-home.mjs";
-import { isNewerVersion } from "./updater-coordinator.mjs";
+import { isNewerVersion } from "./newer-version.mjs";
 
 /** Nobody has touched this computer's keyboard or mouse for this long: the person is away. */
 export const AWAY_MS = 10 * 60_000;
