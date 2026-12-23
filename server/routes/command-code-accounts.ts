@@ -14,7 +14,7 @@ export function createCommandCodeAccountRoutes(deps: AntigravityAccountRouteDeps
     const parsed = addAccount.safeParse(await readBody(req, 8192));
     if (!parsed.success) return json(res, 400, { error: "Enter an account name (up to 80 characters)." });
     // Security: without a box around every bot, any bot's shell could read the added account's key.
-    if (!deps.everyBotBoxed()) return json(res, 409, { error: "More Command Code accounts need every bot to run in Seira's protected box, which is off on this server." });
+    if (!deps.everyBotBoxed()) return json(res, 409, { error: "More Command Code accounts need every bot to run in Seira's protected box, which is off here." });
     const answered = deps.exclusive(async () => {
       const instances = deps.instances();
       const cli = Object.values(instances).filter((entry) => entry.driver === "commandCodeAgent")
