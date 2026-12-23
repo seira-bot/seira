@@ -336,22 +336,23 @@ function signal(pids: number[], value: NodeJS.Signals): void {
 }
 
 const DROP_AFTER_MS = 250;
-let dropping: Map<number, string> | null = null;
+type Ended = { pid: number; file: string; leader: Leader };
+let dropping: Set<Ended> | null = null;
 
 /** Drops the record of a leader once nothing is left in its group or session; else it stays for the next start's sweep.
  * All engines that end within DROP_AFTER_MS share one reading of the process list, and none is made while its group lives. */
-function dropRecordOnceGone(pid: number, file: string): void {
-  try { process.kill(-pid, 0); return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") return; }
-  if (dropping) { dropping.set(pid, file); return; }
-  const batch = dropping = new Map([[pid, file]]);
+function dropRecordOnceGone(ended: Ended): void {
+  try { process.kill(-ended.pid, 0); return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") return; }
+  if (dropping) { dropping.add(ended); return; }
+  const batch = dropping = new Set([ended]);
   const owner = run;
   setTimeout(() => {
     dropping = null;
     void processesGently().then((table) => {
       if (!table || !owner) return;
-      for (const [ended, record] of batch) {
-        const leader = owner.leaders.get(ended);
-        if (leader && mayStillRun(table, null, new Map([[ended, leader]]), process).length === 0) forget(record);
+      for (const { pid, file, leader } of batch) {
+        // The system can give the number to a new engine, and the record is then that one's.
+        if (owner.leaders.get(pid) === leader && mayStillRun(table, null, new Map([[pid, leader]]), process).length === 0) forget(file);
       }
     });
   }, DROP_AFTER_MS).unref();
@@ -361,14 +362,16 @@ function dropRecordOnceGone(pid: number, file: string): void {
 export function recordEngine(child: ChildProcess, start: string | null): void {
   const pid = child.pid;
   if (!run || !pid) return;
-  run.leaders.set(pid, { start, at: Date.now() });
+  const leader: Leader = { start, at: Date.now() };
+  run.leaders.set(pid, leader);
   const file = join(run.dir, `${pid}.json`);
   try { writeFileAtomic(file, JSON.stringify({ pid, start, at: Date.now() }), { mode: 0o600, durable: false }); } catch { return; }
-  child.once("exit", () => dropRecordOnceGone(pid, file));
-  stoppedFiles.set(child, file);
+  const ended = { pid, file, leader };
+  child.once("exit", () => dropRecordOnceGone(ended));
+  recorded.set(child, ended);
 }
 
-const stoppedFiles = new WeakMap<ChildProcess, string>();
+const recorded = new WeakMap<ChildProcess, Ended>();
 
 function forget(file: string): void {
   try { rmSync(file, { force: true }); } catch {}
@@ -376,8 +379,8 @@ function forget(file: string): void {
 
 /** killCliTree confirmed the group and every process below the engine gone; a job that left both can still run. */
 export function engineStopped(child: ChildProcess): void {
-  const file = stoppedFiles.get(child);
-  if (file && child.pid) dropRecordOnceGone(child.pid, file);
+  const ended = recorded.get(child);
+  if (ended) dropRecordOnceGone(ended);
 }
 
 /** At a graceful exit: once its engines' groups are all gone, the next start signals nothing of this run. It is marked

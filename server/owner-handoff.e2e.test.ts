@@ -8,9 +8,11 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { cloudRequestSignature } from "./cloud-home.ts";
+import { personKey } from "./person-key.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { runningGroups } from "./testing/running-group.ts";
 import { childEnv } from "./testing/seira-env.ts";
 import { createWorkspaceBackup, stageWorkspaceBackup } from "./workspace-backup.ts";
 
@@ -131,17 +133,21 @@ it("opens the server for its owner with a signed request, only after the owner a
   for (const secret of [key, credential]) expect(log).not.toContain(secret);
 }, 60_000);
 
-it("goes to a new owner with `seira handoff`: every sign-in of the previous one ends", async () => {
+it("goes to a new owner with `seira handoff`: every sign-in of the previous one ends, and every group that runs on their approval", async () => {
   const nextKey = randomBytes(32).toString("base64url");
   const next = JSON.stringify({ version: 1, key: nextKey, owner: { id: "acct_5678", email: "bob@example.test" }, address: `https://${HOST}` });
   expect(cli(["place"], next)).toMatchObject({ status: 1 });
   expect((await send("GET", HANDOFF, { headers: as("other") })).status).toBe(200);
 
+  const groups = runningGroups(() => data), chat = { botId: "scout", threadId: "scout-chat" }, approver = personKey({ id: "", email: "ada@example.test" });
+  await groups.firstLook(chat, approver);
+  const group = groups.running(chat, approver);
   const late = { headers: as("other"), body: JSON.stringify({ role: "admin", entries: ["late@example.test"] }), pause: async () => { placed = cli(["place", "--new-owner"], next); } };
   let placed!: ReturnType<typeof cli>;
   expect((await send("POST", "/api/people/invite", late)).status).toBe(401);
   expect(placed.stderr + placed.stdout).toContain("every sign-in of the previous owner has ended");
   expect(placed.status).toBe(0);
+  expect(groups.outcome(group)).toBe("stopped");
   for (const who of ["owner", "other"] as const) expect((await send("GET", HANDOFF, { headers: as(who) })).status).toBe(401);
   expect(signIn()).toMatchObject({ admins: [], members: [] });
   expect((await signed("POST", PAIRING, request)).body).toEqual({ error: "invalid_signature" });

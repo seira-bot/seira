@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import { openRuntimeStore, type RuntimeStore } from "../runtime/store.ts";
 import { Store } from "../store.ts";
 import type { PlannedTask } from "../subagent-groups/plan.ts";
@@ -16,6 +17,9 @@ const task = (id: string, more: Partial<PlannedTask> = {}): PlannedTask => ({
   id, title: `Task ${id}`, instructions: "Look.", job: "research", access: "none", writes: [], after: [],
   selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [], ...more,
 });
+const ADA = "p_ada", BO = "p_bo";
+/** A request of this person. */
+const asked = (id: string) => ({ kind: "session", scopes: [], session: { id } }) as unknown as RequestAuth;
 const RUNTIME = join(DATA_DIR, "runtime.db"), FILES = join(DATA_DIR, "subagent-groups");
 
 let live: Map<string, { run: TaskRun; end(result: TaskRunResult): void }>;
@@ -40,7 +44,7 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}, start = true) {
   let off = () => {};
   const host = createSubagentGroupsHost({
     groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null },
-    current: async () => null, folder: () => DATA_DIR, held: () => false, paused: () => false, language: () => "en", log: () => {},
+    current: async () => null, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), language: () => "en", log: () => {},
     workspaces: createGroupWorkspaces({ storeDir: FILES, workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
     run: (run) => new Promise((end) => { live.set(run.task.id, { run, end }); }), ...over,
   });
@@ -61,7 +65,7 @@ function chat(store: Store) {
 }
 function approved(host: SubagentGroupsHost, at: { botId: string; threadId: string }, ...tasks: PlannedTask[]) {
   const { id, digest } = host.propose(at, tasks);
-  expect(host.approve(id, digest)).toEqual({ ok: true, duplicate: false });
+  expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
   return id;
 }
 const said = (store: Store, threadId: string) => store.messagesFor(threadId).filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text);
@@ -109,7 +113,41 @@ describe("the result of a subagent group", () => {
   });
 });
 
+describe("an approval", () => {
+  it("counts only from the person whose chat it is, and names them", () => {
+    const { store, host } = boot(), at = chat(store), { id, digest } = host.propose(at, [task("a")]);
+    expect(host.approve(id, digest, { kind: "loopback", scopes: [] })).toEqual({ ok: false, reason: "not_yours" });
+    expect(phase(host, id)).toBe("proposed");
+    expect(live.size).toBe(0);
+    expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
+    expect(host.get(id)).toMatchObject({ approvedBy: ADA });
+    expect(host.approve("nothing", digest, asked(ADA))).toEqual({ ok: false, reason: "unknown" });
+  });
+});
+
 describe("what ends a group from outside", () => {
+  it("is a Stop only of the groups whose approver may be stopped", () => {
+    const { store, host } = boot(), at = chat(store);
+    approved(host, at, task("a"));
+    const { id, digest } = host.propose(at, [task("b")]);
+    host.approve(id, digest, asked(BO));
+    expect(host.stopChat(at.threadId, () => false)).toBe(false);
+    expect(host.stopChat(at.threadId, (approver) => approver === BO)).toBe(true);
+    expect([live.get("a")!.run.signal.aborted, live.get("b")!.run.signal.aborted]).toEqual([false, true]);
+    expect(host.approversIn(at.threadId)).toEqual([ADA]);
+  });
+
+  it("is that its approver left, in whichever chat, which leaves proposals", () => {
+    const { store, host } = boot(), at = chat(store), other = chat(store);
+    approved(host, at, task("a"));
+    approved(host, other, task("b"));
+    const { id, digest } = host.propose(at, [task("c")]), { id: proposal } = host.propose(at, [task("p")]);
+    host.approve(id, digest, asked(BO));
+    host.stopApprover(ADA);
+    expect(["a", "b", "c"].map((name) => live.get(name)!.run.signal.aborted)).toEqual([true, true, false]);
+    expect(phase(host, proposal)).toBe("proposed");
+  });
+
   it("is the end of its bot", async () => {
     const { store, host } = boot(), at = chat(store), other = chat(store);
     const id = approved(host, at, task("a")), kept = approved(host, other, task("b"));
@@ -156,9 +194,9 @@ describe("what ends a group from outside", () => {
     let paused = true;
     const { store, host } = boot({ paused: () => paused }), at = chat(store);
     const { id, digest } = host.propose(at, [task("a")]);
-    expect(host.approve(id, digest)).toEqual({ ok: false, reason: "held" });
+    expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: false, reason: "held" });
     paused = false;
-    expect(host.approve(id, digest)).toEqual({ ok: true, duplicate: false });
+    expect(host.approve(id, digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
   });
 
   it("is the shutdown, after which a failure of a run counts as cut", async () => {

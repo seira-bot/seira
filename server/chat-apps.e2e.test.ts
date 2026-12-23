@@ -48,8 +48,14 @@ it("shows, replaces and serves a bot's page, and carries its context and its mes
     expect(await card({ tool: "update_html", app_id: shown.messageId, html: APP_SAMPLES.counter!.html.replace("Cups of coffee today", "Cups today"), title: "Coffee" }, 201, token))
       .toEqual({ messageId: shown.messageId });
     expect(await card({ tool: "update_html", app_id: "no-such-message", html: "<p>x</p>" }, 404, token)).toEqual({ error: "No page with that id in this conversation." });
+    const board = readFileSync(join(process.cwd(), "skills", "whiteboard", "board.html"), "utf8");
+    const map = await card({ tool: "show_html", html: board, title: "Customer journey" }, 201, token);
     writeFileSync(gate, "finish");
     await settledTurn();
+
+    const drafts = (await api("GET", `/api/draft-pages?threadId=${bot.threadId}`)).pages;
+    expect(drafts.find((one: any) => one.messageId === map.messageId)).toMatchObject({ title: "Customer journey", whiteboard: true });
+    expect(drafts.find((one: any) => one.messageId === shown.messageId)).not.toHaveProperty("whiteboard");
 
     const row = (await transcript()).find((message) => message.id === shown.messageId);
     expect(row).toMatchObject({ role: "bot", kind: "app", text: expect.stringMatching(/^\[App\] Coffee\n/), app: { v: 1, source: "html", title: "Coffee", rev: 1, border: true, height: 200 } });

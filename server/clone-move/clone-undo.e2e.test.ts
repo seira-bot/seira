@@ -122,7 +122,8 @@ describe.skipIf(process.platform !== "linux")("undo on a server at work", () => 
       }
       await Promise.all(sent);
     })();
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    // A slow host can need longer than any fixed wait to take its first message.
+    await expect.poll(() => answers.includes(202), { timeout: hostTimeout(30_000), interval: 5 }).toBe(true);
     const answer = await ask({ operation, request: undo }) as { proof?: CloneMessage; at: number; error?: string };
     expect(turnsIn(dumps).filter(({ pid }) => alive(pid)), "an engine outlived the proof").toEqual([]);
     expect(answer.error).toBeUndefined();

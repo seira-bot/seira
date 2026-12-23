@@ -1,0 +1,154 @@
+// Whose subagent groups a Stop ends in a Team Cloud chat that several people read, and what ends the groups of someone
+// who left. Disposable homes and the synthetic Claude CLI; nothing leaves this machine.
+import { randomBytes, randomUUID } from "node:crypto";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+
+import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { personKey } from "./person-key.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+import { runningGroups } from "./testing/running-group.ts";
+
+const ENGINE = `process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json";
+process.env.FAKE_CLAUDE_RELEASE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/release";`;
+const keyOf = (name: string) => personKey({ id: "", email: `${name}@acme.test` });
+const [ADA, PRIYA, TOM] = [keyOf("ada"), keyOf("priya"), keyOf("tom")];
+
+let fx: CloudSendFixture, team: CloudTeamFixture;
+let ada = "", priya = "", tom = "", botId = "", shared = "";
+// The end of a group makes the server look at the others, so one that nobody stopped can read "refused" after that.
+const { running, outcome, firstLook } = runningGroups(() => join(team.home, ".seira"));
+
+const home = (name: string) => join(team.home, name);
+const group = (approver: string, threadId = shared) => running({ botId, threadId }, approver);
+const stop = (token: string) => team.as(token, "POST", `/api/bots/${botId}/interrupt`, { threadId: shared });
+const send = (token: string, text: string) => team.as(token, "POST", `/api/bots/${botId}/messages`, { text, threadId: shared, sendId: randomUUID() });
+const rows = async () => (await team.as(ada, "GET", `/api/threads/${shared}/messages?limit=200`)).body.messages as Array<{ kind: string; role: string; tool?: unknown; requestCancelled?: boolean }>;
+const busy = async () => {
+  const bot = ((await team.as(ada, "GET", "/api/bots?messages=0")).body.bots as Array<{ id: string; tasks?: Array<{ threadId: string; busy?: boolean }> }>).find((one) => one.id === botId);
+  return Boolean(bot?.tasks?.find((task) => task.threadId === shared)?.busy);
+};
+const idle = () => expect.poll(busy, { timeout: hostTimeout(60_000), interval: 100 }).toBe(false);
+/** Priya's request holds in a tool call until `release`. */
+async function priyaRuns() {
+  rmSync(home("release"), { force: true });
+  writeFileSync(home("tool-calls.json"), JSON.stringify([{ name: "Bash", input: { command: "gh run watch 42" }, hold: true }]));
+  const holds = async () => (await rows()).filter((row) => row.kind === "activity" && JSON.stringify(row.tool ?? {}).includes("gh run watch 42")).length;
+  const before = await holds();
+  expect((await send(priya, "Watch CI for PR 42")).status).toBe(202);
+  await expect.poll(holds, { timeout: hostTimeout(30_000), interval: 100 }).toBe(before + 1);
+}
+function release() {
+  writeFileSync(home("release"), "");
+  writeFileSync(home("tool-calls.json"), "[]");
+}
+
+beforeAll(async () => {
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-groups-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-groups", name: "Acme", engine: ENGINE, roster: true, env: { SEIRA_BOT_BOX: "0" } } });
+  team = fx.team!;
+  release();
+  ada = (await team.pair({ email: "ada@acme.test", role: "owner" })).token!;
+  priya = (await team.pair({ email: "priya@acme.test", role: "member" })).token!;
+  tom = (await team.pair({ email: "tom@acme.test", role: "member" })).token!;
+  for (const [token, name] of [[ada, "Ada"], [priya, "Priya"], [tom, "Tom"]]) expect((await team.as(token, "PUT", "/api/me", { name })).status).toBe(200);
+  const created = await team.as(ada, "POST", "/api/bots", { name: "Scout", visibility: "everyone" });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  botId = created.body.bot.id;
+  shared = created.body.bot.threadId;
+  await firstLook({ botId, threadId: shared }, ADA);
+  // When that look was over before, its group still runs.
+  await stop(ada);
+}, hostTimeout(120_000));
+
+/** Ends what a test left, so that the next one starts with no group and no turn. */
+afterEach(async () => {
+  release();
+  await stop(ada);
+  await idle();
+}, hostTimeout(90_000));
+
+afterAll(async () => { await fx?.close(); });
+
+it("after Priya's turn is over, Tom ends his own group and nobody else's, and she cannot end his", async () => {
+  await priyaRuns();
+  release();
+  await idle();
+  const asked = async () => (await rows()).findLast((row) => row.role === "user");
+  const request = await asked();
+  const his = group(TOM);
+  const refused = await stop(priya);
+  expect([refused.status, refused.body.error]).toEqual([403, "Only Tom or an admin can stop this."]);
+  expect((await send(priya, "stop")).status).toBe(403);
+  expect(outcome(his)).toBe("running");
+  const hers = group(PRIYA);
+  expect((await stop(tom)).status).toBe(200);
+  expect(outcome(his)).toBe("stopped");
+  expect(outcome(hers)).not.toBe("stopped");
+  expect(await asked(), "her finished request is not stopped with his group").toEqual(request);
+}, hostTimeout(120_000));
+
+it.each([["the Stop button", stop, 200], ["a typed stop", (token: string) => send(token, "stop"), 202]] as const)("next to Priya's turn, %s of Tom ends his own group and leaves her turn and her group", async (_way, press, status) => {
+  await priyaRuns();
+  const his = group(TOM), hers = group(PRIYA);
+  const pressed = await press(tom);
+  expect(pressed.status, JSON.stringify(pressed.body)).toBe(status);
+  expect(outcome(his)).toBe("stopped");
+  const again = await press(tom);
+  expect([again.status, again.body.error]).toEqual([403, "Only Priya or an admin can stop this."]);
+  expect(outcome(hers)).not.toBe("stopped");
+  expect(await busy()).toBe(true);
+}, hostTimeout(120_000));
+
+it("Priya's Stop ends her turn and her group, not Tom's", async () => {
+  await priyaRuns();
+  const his = group(TOM), hers = group(PRIYA);
+  expect((await stop(priya)).status).toBe(200);
+  expect(outcome(hers)).toBe("stopped");
+  expect(outcome(his)).not.toBe("stopped");
+  await idle();
+}, hostTimeout(120_000));
+
+it("an Owner's Stop ends the groups of everyone in the chat", async () => {
+  const all = [group(TOM), group(PRIYA)];
+  expect((await stop(ada)).status).toBe(200);
+  expect(all.map(outcome)).toEqual(["stopped", "stopped"]);
+}, hostTimeout(60_000));
+
+it("a routine run that is cancelled ends the groups in its own chat that the person who cancels approved, and only while it runs", async () => {
+  const routine = await team.as(ada, "POST", "/api/routines", { name: "Pay check", prompt: "Check the pay runs.", botId, resultsThreadId: null, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
+  expect(routine.status, JSON.stringify(routine.body)).toBe(201);
+  rmSync(home("release"), { force: true });
+  writeFileSync(home("tool-calls.json"), JSON.stringify([{ name: "Bash", input: { command: "sleep" }, hold: true }]));
+  const ran = await team.as(ada, "POST", `/api/routines/${routine.body.routine.id}/run`);
+  expect(ran.status, JSON.stringify(ran.body)).toBe(201);
+  const run = async () => ((await team.as(ada, "GET", "/api/routines")).body.runs as Array<{ id: string; threadId?: string; status: string }>).find((one) => one.id === ran.body.run.id);
+  await expect.poll(async () => (await run())?.threadId, { timeout: hostTimeout(30_000), interval: 100 }).toBeTruthy();
+  const { threadId } = (await run())!, act = (what: "seen" | "cancel") => team.as(priya, "POST", `/api/routine-runs/${ran.body.run.id}/${what}`);
+  const hers = group(PRIYA, threadId), adas = group(ADA, threadId), elsewhere = group(PRIYA);
+  expect((await act("seen")).status).toBe(200);
+  expect(outcome(hers)).toBe("running");
+  const cancelled = await act("cancel");
+  expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+  expect(outcome(hers)).toBe("stopped");
+  for (const other of [adas, elsewhere]) expect(outcome(other)).not.toBe("stopped");
+  const later = group(PRIYA, threadId);
+  expect((await act("cancel")).status).toBe(404);
+  expect(outcome(later)).not.toBe("stopped");
+}, hostTimeout(90_000));
+
+it("the roster check ends the groups of someone whom the Admin no longer lists", async () => {
+  const hers = group(PRIYA), adas = group(ADA);
+  team.unlist("priya@acme.test");
+  // A new session makes the server check soon.
+  expect((await team.pair({ email: "sam@acme.test", role: "member" })).token).toBeTruthy();
+  await expect.poll(() => outcome(hers), { timeout: hostTimeout(40_000), interval: 250 }).toBe("stopped");
+  expect(outcome(adas)).not.toBe("stopped");
+}, hostTimeout(90_000));
+
+it("the groups of someone who left end at once when the Admin says so", async () => {
+  const his = group(TOM), adas = group(ADA);
+  expect((await team.signed("POST", "/api/cloud/team/member-left", { email: "tom@acme.test" })).status).toBe(200);
+  expect(outcome(his)).toBe("stopped");
+  expect(outcome(adas)).not.toBe("stopped");
+}, hostTimeout(60_000));

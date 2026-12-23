@@ -208,11 +208,20 @@ describe("POST /api/bots/:id/interrupt on a routine run", () => {
   });
 
   it("ends the groups of helper tasks in the run's chat too", async () => {
-    const stopGroups = vi.fn();
+    const stopGroups = vi.fn(() => false);
     const { base, bot } = await fixture({ ...around(), stopGroups, routineRunRefusal: () => null,
       routines: () => ({ ...manager(), activeBotRunForBot: () => ({ ...run, threadId: "run-thread" }) }) });
     expect((await stop(base, bot.id)).status).toBe(200);
-    expect(stopGroups).toHaveBeenCalledWith("run-thread");
+    expect(stopGroups).toHaveBeenCalledWith("run-thread", { admin: false });
+  });
+
+  it.each([["the conversation it names", true], ["the bot's own conversation", false]])("stops %s for the person who presses it", async (_what, named) => {
+    const stopThreadForPerson = vi.fn(async () => {});
+    const actor = { person: "p_priya", admin: false };
+    const { base, bot, threadId } = await fixture({ ...around(), stopThreadForPerson, runActor: () => actor, routines: () => ({ ...manager(), activeBotRunForBot: () => undefined }) });
+    const response = await fetch(`${base}/api/bots/${bot.id}/interrupt`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(named ? { threadId } : {}) });
+    expect(response.status, await response.text()).toBe(200);
+    expect(stopThreadForPerson.mock.calls[0]!.slice(0, 3)).toEqual([bot.id, threadId, actor]);
   });
 
   it("refuses a shared desktop member and leaves the run running", async () => {

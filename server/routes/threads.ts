@@ -17,6 +17,7 @@ import type { Coordinator } from "../coordinator.ts";
 import type { WorkspaceAccess } from "../enterprise.ts";
 import type { GroupUsageReader } from "../group-thread-usage.ts";
 import { recentAppPages } from "../app-pages-db.ts";
+import type { DraftPageKind } from "../draft-page-kind.ts";
 import { readMessage, searchMessagesAsync } from "../message-db.ts";
 import { cappedMediaRange, MessageMediaLinks, STREAMABLE_MEDIA_MIMES } from "../message-media-links.ts";
 import {
@@ -81,6 +82,8 @@ export interface ThreadRouteDeps {
   attachmentInUse(name: string): boolean;
   /** The stored files a Settings clear must leave (pictures, banner, routine and calendar-call files), null until those load; absent on a Team Cloud, which has no clear. */
   keptAttachments?(): ReadonlySet<string> | null;
+  /** What a stored page is, for the Estates drafts list. */
+  draftPageKind(doc: string): DraftPageKind;
 }
 
 export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
@@ -514,14 +517,25 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         if (!ids) activePaths.set(threadId, (ids = new Set(store.activePath(threadId).map((message) => message.id))));
         return ids.has(messageId);
       };
+      const threadId = url.searchParams.get("threadId") || undefined;
       const pages: DraftPage[] = [];
-      for (const row of recentAppPages(DRAFT_PAGES_READ)) {
+      const boards = new Map<string, DraftPage>();
+      for (const { doc, ...row } of recentAppPages(DRAFT_PAGES_READ, threadId)) {
         if (pages.length >= DRAFT_PAGES_SENT) break;
         if (trashed.has(row.threadId) || !visible.thread(row.threadId)) continue;
         const bot = store.botByThread(row.threadId, true);
         const group = bot ? undefined : store.groupByThread(row.threadId, true);
         if ((!bot && !group) || !onActivePath(row.threadId, row.messageId)) continue;
-        pages.push({ ...row, ...(bot ? { botId: bot.id, name: bot.name } : { groupId: group!.id, name: group!.name }) });
+        const kind = deps.draftPageKind(doc);
+        const board = kind.whiteboard && kind.folder ? `${row.threadId}\n${kind.folder}` : undefined;
+        const newer = board ? boards.get(board) : undefined;
+        if (newer) {
+          (newer.repeats ??= []).push(row.messageId);
+          continue;
+        }
+        const page: DraftPage = { ...row, ...(kind.whiteboard ? { whiteboard: true as const } : {}), ...(bot ? { botId: bot.id, name: bot.name } : { groupId: group!.id, name: group!.name }) };
+        if (board) boards.set(board, page);
+        pages.push(page);
       }
       return json(res, 200, { pages });
     }

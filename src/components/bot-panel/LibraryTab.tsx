@@ -7,7 +7,7 @@ import { usePageOpener } from "@/lib/page-open";
 import { shortPath } from "@/lib/short-path";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { openWhiteboard } from "@/lib/whiteboard-open";
-import { useThreadWhiteboards } from "@/state/whiteboard-boards";
+import { useThreadWhiteboards, useWhiteboardPages } from "@/state/whiteboard-boards";
 import { useStore, visibleMessages, type Bot, type Message } from "@/state/store";
 import { AttachedFileChip } from "../AttachmentPreview";
 import { recentChangedFiles, sharedFileReferences } from "../ComputerFilesPane";
@@ -21,7 +21,7 @@ import { useMemoryDoc } from "./use-memory-doc";
 
 export interface LibraryItems {
   pages: Array<{ messageId: string; title: string; url: string }>;
-  apps: Array<{ messageId: string; title: string }>;
+  apps: Array<{ messageId: string; title: string; doc: string; online: boolean }>;
   shared: Array<NonNullable<ReturnType<ReturnType<typeof sharedFileReferences>["get"]>>>;
   unshared: string[];
 }
@@ -37,7 +37,7 @@ export function libraryItems(bot: Bot, messages: readonly Message[] = visibleMes
       seenPages.add(page.url);
       pages.push({ messageId: message.id, title: page.title || page.url, url: page.url });
     }
-    if (message.kind === "app" && message.app?.doc) apps.push({ messageId: message.id, title: message.app.title });
+    if (message.kind === "app" && message.app?.doc) apps.push({ messageId: message.id, title: message.app.title, doc: message.app.doc, online: page?.state === "live" });
   }
   const references = sharedFileReferences(bot);
   const shared: LibraryItems["shared"] = [];
@@ -62,6 +62,10 @@ export function LibraryTab({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePag
   const memory = useMemoryDoc(bot);
   const { pages, apps, shared, unshared } = useMemo(() => libraryItems(bot), [bot]);
   const boards = useThreadWhiteboards(bot.threadId, true);
+  const boardPages = useWhiteboardPages(bot.threadId, apps);
+  const boardIds = new Set(boardPages.flatMap((page) => [page.messageId, ...(page.repeats ?? [])]));
+  const plainApps = apps.filter((app) => !boardIds.has(app.messageId));
+  const draftBoards = boardPages.filter((page) => !apps.some((app) => app.messageId === page.messageId && app.online));
   const showWhiteboard = (boardId: string) => {
     openWhiteboard(bot.threadId, { boardId });
     if (phone) dispatch({ type: "toggleSettings", open: false });
@@ -106,23 +110,26 @@ export function LibraryTab({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePag
   return (
     <div data-panel-tabpanel="library">
       {pages.length > 0 && (
-        <Card label={t("botPanel.library.pages")} anchor="pages">
+        <Card label={t("publishedApps.title")} anchor="pages">
           {pages.map((page) => (
             <NavRow key={page.url} data-panel-row="page" icon={Globe} title={<span className="block truncate">{page.title}</span>} hint={<span className="block truncate">{page.url}</span>} onClick={() => openPage(page.url)} />
           ))}
         </Card>
       )}
-      {apps.length > 0 && (
+      {plainApps.length > 0 && (
         <Card label={t("botPanel.library.apps")} anchor="apps">
-          {apps.map((app) => (
+          {plainApps.map((app) => (
             <NavRow key={app.messageId} data-panel-row="app" icon={AppWindow} title={<span className="block truncate">{app.title}</span>} onClick={() => showInChat(app.messageId)} />
           ))}
         </Card>
       )}
-      {boards.length > 0 && (
+      {boards.length + draftBoards.length > 0 && (
         <Card label={t("botPanel.library.whiteboards")} anchor="whiteboards">
           {boards.map((board) => (
             <NavRow key={board.id} data-panel-row="whiteboard" data-ui={ui("panel.whiteboard")} icon={Presentation} title={<span className="block truncate">{board.title}</span>} onClick={() => showWhiteboard(board.id)} />
+          ))}
+          {draftBoards.map((page) => (
+            <NavRow key={page.messageId} data-panel-row="whiteboard-page" icon={Presentation} title={<span className="block truncate">{page.title}</span>} onClick={() => showInChat(page.messageId)} />
           ))}
         </Card>
       )}

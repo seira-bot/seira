@@ -61,22 +61,23 @@ export function DraftBoardCard({ board, place, onOpen }: { board: WhiteboardSumm
   );
 }
 
-/** A page a bot showed in a chat with show_html (slides, a mockup, a design): no picture of it is drawn here, since that
+/** A page a bot showed in a chat with show_html (slides, a mockup, a design, a whiteboard made as a page): no picture of it is drawn here, since that
  * would run the bot's page outside its chat; Show in chat scrolls to the reply that holds it. */
 export function DraftPageCard({ page, onShow }: { page: DraftPage; onShow?: () => void }) {
   const pill = "inline-block rounded-full bg-inset px-2 py-0.5 text-[12px] text-ink-secondary";
+  const Icon = page.whiteboard ? Presentation : AppWindow;
   const facts = [page.name, relativeTime(page.at)].filter(Boolean).join(" · ");
   return (
     <li data-draft-page={page.messageId} className="flex flex-col overflow-hidden rounded-2xl border border-hairline/40 bg-card">
       <div className="flex aspect-[16/10] w-full items-center justify-center border-b border-hairline/30 bg-raised">
-        <AppWindow size={28} aria-hidden className="text-ink-tertiary" />
+        <Icon size={28} aria-hidden className="text-ink-tertiary" />
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-2 p-3.5">
         <div className="min-w-0">
           <h3 dir="auto" className="truncate text-[15px] font-semibold text-ink" title={page.title}>{page.title}</h3>
           <p dir="auto" className="mt-0.5 truncate text-[13px] text-ink-secondary">{facts}</p>
           <p className="mt-1.5 flex flex-wrap gap-1.5">
-            <span className={pill}>{t("publishedApps.drafts.app")}</span>
+            <span className={pill}>{t(page.whiteboard ? "publishedApps.drafts.whiteboard" : "publishedApps.drafts.app")}</span>
             <span data-draft-badge className={pill}>{t("publishedApps.drafts.badge")}</span>
           </p>
         </div>

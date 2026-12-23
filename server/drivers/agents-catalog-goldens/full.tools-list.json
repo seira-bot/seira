@@ -710,6 +710,94 @@
       }
     },
     {
+      "name": "whiteboard",
+      "description": "The shared whiteboard of this chat, where you and the person draw. list: boards here. create: a new board. claim: say where you will work, before you think. read: an outline, one line per element; ids gives full elements. write: ops in one batch, all or nothing. Batch every change into ONE write, up to 200 ops. ops: {op:\"add\",element:{type,...}} (sticky, shape, text, arrow, stroke, frame, image, table), {op:\"update\",id,set:{...}} (null removes a field), {op:\"delete\",id}. Give an arrow from and to as an element id, not x and y. Place with near:{id,side,gap} or layout:{kind:row|column|grid,gap} instead of x and y. Put an open question on the board as an empty text with a hint. A person's locked element or text they are typing in is refused: leave it. Read first before you change a board that a person changed. The result lists layout problems: fix them.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "create",
+              "claim",
+              "read",
+              "write"
+            ]
+          },
+          "board_id": {
+            "type": "string",
+            "description": "claim, read, write: from list or create."
+          },
+          "title": {
+            "type": "string",
+            "description": "create: shown on the card."
+          },
+          "page": {
+            "type": "string",
+            "description": "Page id. Default: the first page."
+          },
+          "area": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "description": "claim: the area you work in."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "claim: elements you work on. read: full elements of these ids, up to 50."
+          },
+          "frame": {
+            "type": "string",
+            "description": "read: only what lies in this frame."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "read: from the last result, for the next part."
+          },
+          "ops": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "description": "write: the changes."
+          },
+          "layout": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "write: place the added elements that have no x and y."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
       "name": "publish_page",
       "description": "Publish a page you made to a public link, only when the person asks to share or publish it: an .html file, or a folder with an index.html (static files and data too, up to 5 MB). Publishing the same path again, or passing page_id, updates the same link. Never publish secrets or personal details the person didn't ask to share. For a data dashboard, follow the data-dashboards skill.",
       "inputSchema": {
@@ -2549,94 +2637,6 @@
                 "kind"
               ]
             }
-          }
-        },
-        "required": [
-          "action"
-        ]
-      }
-    },
-    {
-      "name": "whiteboard",
-      "description": "The shared whiteboard of this chat, where you and the person draw. list: boards here. create: a new board. claim: say where you will work, before you think. read: an outline, one line per element; ids gives full elements. write: ops in one batch, all or nothing. Batch every change into ONE write, up to 200 ops. ops: {op:\"add\",element:{type,...}} (sticky, shape, text, arrow, stroke, frame, image, table), {op:\"update\",id,set:{...}} (null removes a field), {op:\"delete\",id}. Give an arrow from and to as an element id, not x and y. Place with near:{id,side,gap} or layout:{kind:row|column|grid,gap} instead of x and y. Put an open question on the board as an empty text with a hint. A person's locked element or text they are typing in is refused: leave it. Read first before you change a board that a person changed. The result lists layout problems: fix them.",
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "list",
-              "create",
-              "claim",
-              "read",
-              "write"
-            ]
-          },
-          "board_id": {
-            "type": "string",
-            "description": "claim, read, write: from list or create."
-          },
-          "title": {
-            "type": "string",
-            "description": "create: shown on the card."
-          },
-          "page": {
-            "type": "string",
-            "description": "Page id. Default: the first page."
-          },
-          "area": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "x": {
-                "type": "number"
-              },
-              "y": {
-                "type": "number"
-              },
-              "w": {
-                "type": "number"
-              },
-              "h": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "w",
-              "h"
-            ],
-            "description": "claim: the area you work in."
-          },
-          "ids": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "claim: elements you work on. read: full elements of these ids, up to 50."
-          },
-          "frame": {
-            "type": "string",
-            "description": "read: only what lies in this frame."
-          },
-          "cursor": {
-            "type": "string",
-            "description": "read: from the last result, for the next part."
-          },
-          "ops": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            },
-            "description": "write: the changes."
-          },
-          "layout": {
-            "type": "object",
-            "additionalProperties": true,
-            "description": "write: place the added elements that have no x and y."
           }
         },
         "required": [

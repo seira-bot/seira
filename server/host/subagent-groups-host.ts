@@ -2,11 +2,12 @@
 import type { Command } from "../commands.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { createHandoffTicks } from "../handoff-ticks.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import { serverLine } from "../server-lines.ts";
 import type { BotRecord, Store, StoreChange } from "../store.ts";
 import { createTaskRunner, removeTaskLogs, type TaskRunnerOptions } from "../subagent-groups/run-task.ts";
-import { createGroupScheduler, type GroupLimits, type GroupResult, type GroupRunner, type GroupScheduler, type TaskReport } from "../subagent-groups/scheduler.ts";
-import type { GroupStore } from "../subagent-groups/store.ts";
+import { createGroupScheduler, type GroupLimits, type GroupResult, type GroupRunner, type GroupScheduler, type TaskReport, type ApproveResult } from "../subagent-groups/scheduler.ts";
+import type { GroupStore, SubagentGroup } from "../subagent-groups/store.ts";
 import type { GroupWorkspaces } from "../subagent-groups/workspaces.ts";
 
 export interface SubagentGroupsHostDeps {
@@ -21,6 +22,8 @@ export interface SubagentGroupsHostDeps {
   held(): boolean;
   /** Whether the person paused this bot: no group of it starts then. */
   paused(botId: string): boolean;
+  /** The key of the person this request comes from when the group's chat is their own, else null. */
+  approver(auth: RequestAuth, group: Pick<SubagentGroup, "id" | "chat">): string | null;
   language(threadId: string): string | undefined;
   /** Replaces the runner of tasks, for a test. */
   run?: GroupRunner["run"];
@@ -29,10 +32,15 @@ export interface SubagentGroupsHostDeps {
   log?: (line: string) => void;
 }
 
-export interface SubagentGroupsHost extends Pick<GroupScheduler, "propose" | "approve" | "cancel" | "get" | "working" | "runsIn" | "open" | "cut"> {
-  /** What the person's Stop does: it ends the running groups. A proposal runs nothing, so it stays for the person to decide on. */
-  stopChat(threadId: string): void;
+export interface SubagentGroupsHost extends Pick<GroupScheduler, "propose" | "cancel" | "get" | "working" | "approversIn" | "open" | "cut" | "endAll"> {
+  /** Starts the group whose plan has this digest for the person who sent the request. "not_yours": the chat is not theirs. */
+  approve(id: string, digest: string, auth: RequestAuth): ApproveResult | { ok: false; reason: "not_yours" };
+  /** What the person's Stop does: it ends the running groups whose approver they may stop, or all of them without `may`.
+   * A proposal runs nothing, so it stays for the person to decide on. Returns whether that ended any. */
+  stopChat(threadId: string, may?: (approver: string) => boolean): boolean;
   stopBot(botId: string): void;
+  /** Ends the running groups that this person approved: they are no longer here. */
+  stopApprover(person: string): void;
   /** Ends the tasks that run on these AI providers, or would. */
   stopInstances(instanceIds: readonly string[]): void;
   /** Starts the timer. Its first tick picks up what the last run of the server left. */
@@ -95,22 +103,31 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   });
 
   deps.onChange((change) => {
-    if (change.type === "bot.deleted") scheduler.cancelChats(({ botId }) => botId === change.botId, { gone: true });
-    else if (change.type === "thread.deleted" || change.type === "thread.trashed") scheduler.cancelChats(({ threadId }) => threadId === change.threadId, { gone: true });
+    if (change.type === "bot.deleted") scheduler.cancelGroups(({ chat }) => chat.botId === change.botId, { gone: true });
+    else if (change.type === "thread.deleted" || change.type === "thread.trashed") scheduler.cancelGroups(({ chat }) => chat.threadId === change.threadId, { gone: true });
   });
 
   return {
-    propose: scheduler.propose, get: scheduler.get, cancel: scheduler.cancel, working: scheduler.working, runsIn: scheduler.runsIn, open: scheduler.open, cut: scheduler.cut,
-    approve(id, digest) {
+    propose: scheduler.propose, get: scheduler.get, cancel: scheduler.cancel, working: scheduler.working, approversIn: scheduler.approversIn, open: scheduler.open, cut: scheduler.cut, endAll: scheduler.endAll,
+    approve(id, digest, auth) {
       const group = scheduler.get(id);
-      if (group && group !== "unreadable" && deps.paused(group.chat.botId)) return { ok: false, reason: "held" };
-      const answer = scheduler.approve(id, digest);
+      if (!group || group === "unreadable") return { ok: false, reason: group ?? "unknown" };
+      const by = deps.approver(auth, group);
+      if (by === null) return { ok: false, reason: "not_yours" };
+      if (deps.paused(group.chat.botId)) return { ok: false, reason: "held" };
+      const answer = scheduler.approve(id, digest, by);
       // The timer may be set for an idle server, an hour ahead.
       ticks.kick();
       return answer;
     },
-    stopChat: (threadId) => scheduler.cancelChats((chat) => chat.threadId === threadId),
-    stopBot: (botId) => scheduler.cancelChats((chat) => chat.botId === botId),
+    stopChat(threadId, may = () => true) {
+      const ends = ({ chat, approvedBy }: Pick<SubagentGroup, "chat" | "approvedBy">) => chat.threadId === threadId && approvedBy !== undefined && may(approvedBy);
+      let any = false;
+      scheduler.cancelGroups((group) => { any ||= ends(group); return ends(group); });
+      return any;
+    },
+    stopBot: (botId) => scheduler.cancelGroups(({ chat }) => chat.botId === botId),
+    stopApprover: (person) => scheduler.cancelGroups(({ approvedBy }) => approvedBy === person),
     stopInstances: (instanceIds) => scheduler.cancelTasks(({ selection }) => instanceIds.includes(selection.instanceId)),
     start() {
       started = true;

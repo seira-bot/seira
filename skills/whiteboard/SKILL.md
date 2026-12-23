@@ -1,6 +1,6 @@
 ---
 name: whiteboard
-description: "Make a hand-drawn whiteboard (a sketch, a flow, a customer journey, a mind map, a brainstorm) as a Seira whiteboard that people edit with you, as a board in the chat that people can move and save as PNG, or in Coret.id when that app is connected. Use whenever the person asks for a whiteboard, a sketch, coret-coretan, a mind map or a flowchart."
+description: "Make a hand-drawn whiteboard (a sketch, a flow, a customer journey, a mind map, a brainstorm) as a Seira whiteboard that people edit with you, as a page in the chat that people can move things on and save as PNG when that tool is off, or in Coret.id when that app is connected. Use whenever the person asks for a whiteboard, a sketch, coret-coretan, a mind map or a flowchart."
 ---
 
 # Whiteboard
@@ -14,11 +14,18 @@ Make a new folder for each task, and keep previews and rendered files in it.
 
 ## 1. Pick the home
 
-| The person wants | Use |
+Take the first row that fits:
+
+| When | Use |
 |---|---|
-| Any board, and the `whiteboard` tool is in your list | The `whiteboard` tool. The board opens beside the chat, people edit it with you, and each write shows in the chat with Undo. |
-| A board that people edit outside Seira, and the Coret.id app is connected (its tools are in your list) | Coret.id: make the map or sketch with its tools, then send its share link. |
-| Anything else | `board.html`, shown in the chat. |
+| The person wants to edit it with people outside Seira, and the Coret.id app is connected (you have its tools) | Coret.id: make the map or sketch with its tools, then send its share link. |
+| You have the `whiteboard` tool. If your tools load on demand, look for it by name first: a tool that is not loaded yet still counts. | The `whiteboard` tool. The whiteboard opens beside the chat, people edit it with you, and each write shows in the chat with Undo. |
+| You have no `whiteboard` tool, because the person chose your tools and left it out, or it answers `whiteboard_read_only`, because a guest is asking | `board.html`, shown in the chat with `show_html`. |
+
+Any other error of the `whiteboard` tool is not a reason to switch: read it, fix the call and try again,
+and say so if it still fails. With neither
+`whiteboard` nor `show_html`, say in one line that whiteboards are turned off for you. Make each whiteboard in one home only.
+In what you write to the person, say "whiteboard" (or their own word for it), not "board": the Board in Seira is the task list.
 
 With the `whiteboard` tool, section 3 still applies. Sections 2, 4, 5 and 6 do not:
 
@@ -89,7 +96,8 @@ could not look at the board.
 
 ## 6. Show and send
 
-- Show the folder in the chat with `show_html` (`path`). The person can move things there.
+- Show the folder in the chat with `show_html` (`path`). The person can move things there. After a change, show it again
+  with its `app_id`, so the chat keeps one whiteboard.
 - When the person asked for a file, attach your screenshot as PNG with `attach_file`.
 - Use `publish_page` only when the person asks for a link.
 - In the reply, name the problems you marked and the open questions, in one line each.

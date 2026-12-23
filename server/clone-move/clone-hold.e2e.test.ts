@@ -1,6 +1,6 @@
 // Every way to start work, on a real server with the fake engine whose clone record holds it: nothing reaches the engine.
 import { type ChildProcess, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,6 +85,8 @@ it("refuses every kind of start while the record holds this server, and works ag
   const botApi = await made("POST", `/api/bots/${bot.id}/bot-api`, { enabled: true });
   const room = (await made("POST", "/api/groups", { name: "Room", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } } })).group;
   await waitForExit(fixture.child, { signal: "SIGTERM" });
+  const configFile = join(dataDir, "config.json"), config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, "utf8")) : {};
+  writeFileSync(configFile, JSON.stringify({ ...config, features: { ...config.features, usbPhoneTakeover: true } }));
 
   for (const state of STATES) {
     await record(dataDir, state);
@@ -102,6 +104,7 @@ it("refuses every kind of start while the record holds this server, and works ag
     expect((await request("DELETE", "/api/move/freeze", {})).body, "the local freeze is another one").toEqual({ frozen: false });
     expect((await request("POST", `/api/bots/${bot.id}/messages`, { text: "Hi", threadId: bot.threadId })).status, `after lifting the local freeze while ${state}`).toBe(409);
     expect((await request("GET", "/api/bots")).status).toBe(200);
+    expect((await request("GET", "/api/usb-phones")).status, `a phone's screen while ${state}`).toBe(404);
     expect(engineRan(), `the engine ran while ${state}`).toBe(false);
     await waitForExit(child, { signal: "SIGTERM" });
   }
@@ -110,6 +113,7 @@ it("refuses every kind of start while the record holds this server, and works ag
     await record(dataDir, state);
     rmSync(fixture.fixtureDumpPath, { force: true });
     await restart();
+    expect((await request("GET", "/api/usb-phones")).status).toBe(200);
     expect((await request("POST", `/api/bots/${bot.id}/messages`, { text: "Hi", threadId: bot.threadId })).status).toBe(202);
     await expect.poll(engineRan, { timeout: hostTimeout(30_000) }).toBe(true);
     await waitForExit(child, { signal: "SIGTERM" });

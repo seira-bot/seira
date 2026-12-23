@@ -113,6 +113,8 @@ export interface RunOwnersDeps {
   /** The person's line the group chat's live run answers, if one does. */
   roomRequestMessageId(threadId: string): string | undefined;
   isRoom(threadId: string): boolean;
+  /** Who approved the subagent groups that run in this chat while nothing else runs there. Absent: none does. */
+  onlyGroupsOf?(threadId: string): readonly string[];
   messages(threadId: string): readonly Line[];
   personName(person: string): string | undefined;
   language(threadId: string): string | undefined;
@@ -136,6 +138,14 @@ export function createRunOwners(deps: RunOwnersDeps) {
     if (own) return own;
     const handedFor = request.origin?.kind === "user" ? request.origin.person : undefined;
     return handedFor ? { person: handedFor, name: handedFor } : null;
+  };
+
+  /** Whose work a Stop here would end. The last request stays known after its run, so it says nothing where only groups run. */
+  const stopOwner = (threadId: string, by: Actor): RunAsker => {
+    const approvers = deps.onlyGroupsOf?.(threadId) ?? [];
+    if (!approvers.length) return asker(threadId);
+    const person = approvers.find((approver) => approver === by.person) ?? approvers[0]!;
+    return named({ person, name: person });
   };
 
   /** The run that answers a line a person typed, and who wrote that line; null when none does (a bot's own work, an
@@ -180,13 +190,17 @@ export function createRunOwners(deps: RunOwnersDeps) {
     /** The sentence someone who may not stop this conversation's run reads, or null when they may. */
     stopRefusal(threadId: string, by: Actor): string | null {
       const shared = deps.shared(threadId);
-      const owner = shared ? asker(threadId) : null;
+      const owner = shared ? stopOwner(threadId, by) : null;
       return mayStop({ shared, asker: owner, by }) ? null : serverLine(deps.language(threadId), "server.runOwner.onlyAskerStops", { name: owner!.name });
     },
     /** Where several read, the running request's asker: their own line added to it goes ahead of everyone else's waiting
      * lines, as it does in a private chat. */
     askerFirst(threadId: string): string | undefined {
       return deps.shared(threadId) ? asker(threadId)?.person : undefined;
+    },
+    /** Whether this person's Stop also ends a subagent group that `approver` started in this conversation. */
+    mayStopGroup(threadId: string, approver: string, by: Actor): boolean {
+      return mayStop({ shared: deps.shared(threadId), asker: { person: approver, name: approver }, by });
     },
     removeRefusal(threadId: string, sender: ResolvedSender | undefined, by: Actor): string | null {
       return mayRemoveQueued({ shared: deps.shared(threadId), sender, by }) ? null : serverLine(deps.language(threadId), "server.runOwner.notYourQueued");
@@ -214,6 +228,7 @@ export type RouteRunOwners = Pick<RunOwners, "shared" | "stopRefusal" | "removeR
 export function routeRunOwners(owners: RouteRunOwners | undefined, actorOf: ((auth: RequestAuth) => Actor) | undefined) {
   const by = (auth: RequestAuth): Actor => actorOf?.(auth) ?? { admin: false };
   return {
+    actor: by,
     admin: (auth: RequestAuth) => by(auth).admin,
     /** Where several people write, who wrote a request decides who runs it again or rewords it, not who opened the conversation. */
     decidesRetry: (threadId: string) => owners?.shared(threadId) ?? false,

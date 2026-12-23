@@ -23,9 +23,9 @@ afterEach(async () => {
   closeMessageDb();
 });
 
-async function serve(store: Store, thread: (threadId: string) => boolean = () => true): Promise<string> {
+async function serve(store: Store, thread: (threadId: string) => boolean = () => true, draftPageKind: ThreadRouteDeps["draftPageKind"] = () => ({ whiteboard: false })): Promise<string> {
   const deps = {
-    store, viewerFor: () => ({}),
+    store, viewerFor: () => ({}), draftPageKind,
     visibleTo: () => ({ everything: false, bot: () => true, group: () => true, thread, sections: () => [] }),
     hostedWorkspace: false, sessionCookie: "seira_session", sessions: {},
     loopback: { trust: "owner", localBrowsers: true }, lendingEnabled: () => false,
@@ -48,8 +48,8 @@ const page = (title: string, at: number, source: "html" | "mcp" = "html") => ({
   app: { v: 1, source, title, doc: `doc-${title}`, rev: 0, bytes: 10, border: true, network: { connect: [], resources: [] } },
 }) as unknown as Omit<Message, "id" | "at"> & { at: number };
 
-async function drafts(base: string): Promise<DraftPage[]> {
-  const res = await fetch(`${base}/api/draft-pages`);
+async function drafts(base: string, query = ""): Promise<DraftPage[]> {
+  const res = await fetch(`${base}/api/draft-pages${query}`);
   expect(res.status).toBe(200);
   return (await res.json() as { pages: DraftPage[] }).pages;
 }
@@ -79,4 +79,40 @@ it("leaves out a page in a chat this person can't read", async () => {
   const base = await serve(store, (threadId) => threadId === mine.threadId);
 
   expect((await drafts(base)).map((draft) => draft.title)).toEqual(["My deck"]);
+});
+
+it("lists a whiteboard shown twice from its folder once, by its newest page, which is a draft while only an older one is online", async () => {
+  const store = new Store(() => sonnet);
+  const maker = store.createBot({ name: "Maker" }, { seedMessages: false });
+  const other = store.createBot({ name: "Other" }, { seedMessages: false });
+  const show = (threadId: string, title: string, at: number, more = {}) => store.appendMessage(threadId, { ...page(title, at), ...more });
+  const first = show(maker.threadId, "Board v1", 1_000, { publishedPage: { state: "live", title: "Board", pageId: "p1", url: "https://p1.seira.page/" } });
+  const second = show(maker.threadId, "Board v2", 2_000);
+  show(maker.threadId, "Second board", 3_000);
+  show(maker.threadId, "Deck v1", 4_000);
+  show(maker.threadId, "Deck v2", 5_000);
+  show(other.threadId, "Board v3", 6_000);
+  const kinds: Record<string, { whiteboard: boolean; folder: string }> = {
+    "doc-Board v1": { whiteboard: true, folder: "/w/funnel" }, "doc-Board v2": { whiteboard: true, folder: "/w/funnel" }, "doc-Board v3": { whiteboard: true, folder: "/w/funnel" },
+    "doc-Second board": { whiteboard: true, folder: "/w/other" }, "doc-Deck v1": { whiteboard: false, folder: "/w/deck" }, "doc-Deck v2": { whiteboard: false, folder: "/w/deck" },
+  };
+  const base = await serve(store, undefined, (doc) => kinds[doc]!);
+
+  const listed = await drafts(base);
+  expect(listed.map((draft) => [draft.title, draft.whiteboard ?? false])).toEqual([
+    ["Board v3", true], ["Deck v2", false], ["Deck v1", false], ["Second board", true], ["Board v2", true],
+  ]);
+  expect(listed.at(-1)).toMatchObject({ messageId: second.id, repeats: [first.id] });
+  expect(listed.at(-1)).not.toHaveProperty("publishedUrl");
+  expect(JSON.stringify(listed)).not.toContain("/w/");
+  expect((await drafts(base, `?threadId=${other.threadId}`)).map((draft) => draft.title)).toEqual(["Board v3"]);
+});
+
+it("lists nothing for one conversation this person can't read", async () => {
+  const store = new Store(() => sonnet);
+  const theirs = store.createBot({ name: "Theirs" }, { seedMessages: false });
+  store.appendMessage(theirs.threadId, page("Their deck", 2_000));
+  const base = await serve(store, () => false);
+
+  expect(await drafts(base, `?threadId=${theirs.threadId}`)).toEqual([]);
 });

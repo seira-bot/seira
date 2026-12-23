@@ -153,6 +153,8 @@ export interface CloudTeamFixture {
   as(token: string, method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ status: number; body: any }>;
   /** The Admin's signed power request (the sleep handshake). */
   signed(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }>;
+  /** The Admin (`roster`) no longer lists this person, and this Cloud was not told. */
+  unlist(email: string): void;
   /** A turn's own bearer for the internal routes, as the harness gives a bot's tools. */
   capability(botId: string, threadId: string, kind?: string): Promise<string>;
   /** The server stopped and started again on the same data (a deploy). */
@@ -430,6 +432,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
         return { status: paired.status, body: session, token: session.token as string };
       },
       as,
+      unlist: (email) => { members.delete(email.trim().toLowerCase()); },
       signed: (method, path, body) => {
         if (path === "/api/cloud/team/member-left") members.delete(String((body as { email?: unknown } | undefined)?.email ?? "").trim().toLowerCase());
         return signedRequest(teamBase, method, path, body === undefined ? "" : JSON.stringify(body));

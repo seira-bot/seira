@@ -17,7 +17,7 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 const L = WHITEBOARD_LIMITS;
 const ROUTE = "/api/internal/whiteboard";
-const GUEST_REFUSAL = "Only the Cloud's owner can change whiteboards. Tell the person to ask from their own conversation.";
+const GUEST_REFUSAL = "Only the Cloud's owner can change whiteboards. Show this person a page with show_html instead, or tell them to ask the owner.";
 const NOT_YOURS = "This whiteboard belongs to a conversation you do not work in, and you may not manage a bot in it.";
 const NOT_FOUND = "This whiteboard does not exist. Call whiteboard action=list to see the boards of this conversation.";
 const BODY_BYTES = 3_000_000;

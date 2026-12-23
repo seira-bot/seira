@@ -64,8 +64,8 @@ export interface BotMessageRouteDeps {
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
   registry: Pick<ProviderRegistry, "get">;
-  /** Ends the groups of helper tasks that run for this chat. */
-  stopGroups(threadId: string): void;
+  /** Ends the subagent groups that run for this chat and that `by` may stop. Returns whether that ended any. */
+  stopGroups(threadId: string, by: Actor): boolean;
   /** The whiteboards a person can have open beside a chat. */
   whiteboards?(): OpenWhiteboards | null;
   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
@@ -131,7 +131,7 @@ export interface BotMessageRouteDeps {
     decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean,
   ): Promise<RequestOutcome>;
   deliverLateQuestionAnswer(auth: RequestAuth, threadId: string, requestId: string, answer: string, cardMessage: Message, owner: BotRecord): Promise<{ queued: boolean }>;
-  stopThreadForPerson(botId: string, threadId: string, by?: ResolvedSender): Promise<void>;
+  stopThreadForPerson(botId: string, threadId: string, actor: Actor, by?: ResolvedSender): Promise<void>;
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
   runActor?(auth: RequestAuth): Actor;
@@ -862,13 +862,16 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
       const stopRefused = (threadId: string): boolean => {
         const refusal = owners.stopRefusal(auth, threadId);
-        if (refusal) json(res, 403, { error: refusal, code: "stop_not_yours" });
-        return refusal !== null;
+        if (refusal === null) return false;
+        // Someone else's turn goes on, but not the groups that this person approved next to it.
+        if (deps.stopGroups(threadId, owners.actor(auth))) json(res, 200, { ok: true });
+        else json(res, 403, { error: refusal, code: "stop_not_yours" });
+        return true;
       };
       if (typeof expectedThreadId === "string" && store.taskByThread(bot.id, expectedThreadId)) {
         if (!stopReachesLiveTurn(turnId, liveTurn(expectedThreadId))) return json(res, 200, { ok: true, outcome: "already-stopped" });
         if (stopRefused(expectedThreadId)) return;
-        await stopThreadForPerson(bot.id, expectedThreadId, messageSender(auth));
+        await stopThreadForPerson(bot.id, expectedThreadId, owners.actor(auth), messageSender(auth));
         return json(res, 200, { ok: true });
       }
       const directClaim = directTurnDispatchClaims.get(bot.threadId);
@@ -881,7 +884,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (expectedThreadId !== undefined && routineRun.threadId !== expectedThreadId) {
           return json(res, 409, userError("serverError.chat.routineElsewhere"));
         }
-        if (routineRun.threadId) deps.stopGroups(routineRun.threadId);
+        if (routineRun.threadId) deps.stopGroups(routineRun.threadId, owners.actor(auth));
         cancelDirectTurnDispatch(bot.id, routineRun.threadId ?? expectedThreadId);
         if (routineRun.threadId) {
           revokeInternalCapabilitiesForThread(routineRun.threadId);
@@ -912,7 +915,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
       if (!stopReachesLiveTurn(turnId, liveTurn(expectedThreadId ?? bot.threadId))) return json(res, 200, { ok: true, outcome: "already-stopped" });
       if (stopRefused(expectedThreadId ?? bot.threadId)) return;
-      await stopThreadForPerson(bot.id, expectedThreadId ?? bot.threadId, messageSender(auth));
+      await stopThreadForPerson(bot.id, expectedThreadId ?? bot.threadId, owners.actor(auth), messageSender(auth));
       return json(res, 200, { ok: true });
     }
     return PASS;

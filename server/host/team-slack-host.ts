@@ -67,7 +67,7 @@ export interface TeamSlackHostDeps {
   request(threadId: string): { messageId?: string } | undefined;
   stopRefusal(threadId: string, by: Actor): string | null;
   removeRefusal(threadId: string, sender: ResolvedSender | undefined, by: Actor): string | null;
-  stopThread(botId: string, threadId: string, by?: ResolvedSender): Promise<void>;
+  stopThread(botId: string, threadId: string, actor: Actor, by?: ResolvedSender): Promise<void>;
   language(person?: string): string | undefined;
   reporter?: TeamSlackReporter;
   now?: () => number;
@@ -347,7 +347,7 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
       if (!lines || lines.request < 0 || deps.request(record.threadId)?.messageId !== path[lines.request]!.id) return { status: 200, body: { stopped: false } };
       const refused = deps.stopRefusal(record.threadId, by);
       if (refused) return refusal(403, "stop_not_yours", refused);
-      await deps.stopThread(record.botId, record.threadId, deps.sender(auth));
+      await deps.stopThread(record.botId, record.threadId, by, deps.sender(auth));
       settle(id);
       return { status: 200, body: { stopped: messages.get(id)?.state === "stopped" } };
     },

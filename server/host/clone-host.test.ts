@@ -13,6 +13,7 @@ function server() {
   const state = {
     botWorks: false, roomWorks: false, runs: [] as Array<{ id: string; status: string }>, unreadable: false, read: true, ticking: false,
     handoffs: [] as Array<{ status: string }>, burstWorks: false, burstOpen: false, groupWorks: false, groupOpen: false, call: false, signIn: false, upkeep: false, machine: false, working: 0,
+    whileClosing: () => {},
   };
   const closed: string[] = [];
   let hold = () => {};
@@ -33,7 +34,7 @@ function server() {
     signIns: { get active() { return state.signIn; }, clearInstance: () => {} },
     upkeep: () => state.upkeep,
     machineWorks: () => state.machine,
-    closeHelpers: async () => { closed.push("helpers"); },
+    closeHelpers: async (goOn: () => boolean) => { closed.push("helpers"); state.whileClosing(); if (!goOn()) closed.push("told to stop"); },
   } as unknown as CloneHostDeps);
   return { host, state, closed, hold: () => hold() };
 }
@@ -99,6 +100,13 @@ describe("what it closes", () => {
     const { host, closed } = server();
     expect(await host.rest()).toBe(true);
     expect([closed.sort(), records.swept]).toEqual([["engines", "helpers"], 1]);
+  });
+
+  it("tells the helpers' stop once work begins, so it closes nothing that work uses", async () => {
+    const { host, state, closed } = server();
+    state.whileClosing = () => { state.botWorks = true; };
+    expect(await host.rest()).toBe(false);
+    expect(closed).toContain("told to stop");
   });
 
   it("cuts the runs of subagent groups in a drain", async () => {

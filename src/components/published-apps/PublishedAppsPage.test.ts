@@ -363,6 +363,29 @@ describe("drafts on the Estates page", () => {
     expect(order()).toEqual(["b-task"]);
   });
 
+  it("lists a whiteboard a bot made as a page as a Whiteboard, counted and filtered with the others", async () => {
+    boards = [board("wb-1", "main", "Launch map")];
+    pages = [{ ...draftPage("m-board", "Funnel sketch", 60_000), whiteboard: true }, draftPage("m-deck", "Pitch slides", 120_000)];
+    await show();
+    const made = host.querySelector<HTMLElement>('[data-draft-page="m-board"]')!;
+    expect(made.textContent).toContain("Whiteboard");
+    expect(made.textContent).not.toContain("App");
+    expect(host.querySelector('[data-draft-filter="whiteboards"]')?.textContent).toBe("Whiteboards (2)");
+    expect(host.querySelector('[data-draft-filter="apps"]')?.textContent).toBe("Apps (1)");
+    act(() => host.querySelector<HTMLButtonElement>('[data-draft-filter="whiteboards"]')!.click());
+    expect(host.querySelectorAll("[data-draft-board], [data-draft-page]")).toHaveLength(2);
+    expect(host.querySelector('[data-draft-page="m-deck"]')).toBeNull();
+  });
+
+  it("lists a page that is online once, as an Estate and not as a draft too", async () => {
+    pages = [
+      { ...draftPage("m-online", "Sales map", 60_000), whiteboard: true, publishedUrl: PAGE.url },
+      { ...draftPage("m-elsewhere", "Old map", 60_000), whiteboard: true, publishedUrl: "https://not-listed.seira.page/" },
+    ];
+    await show();
+    expect([...host.querySelectorAll("[data-draft-page]")].map((one) => one.getAttribute("data-draft-page"))).toEqual(["m-elsewhere"]);
+  });
+
   it("offers no Show in chat for a page whose bot is gone", async () => {
     pages = [draftPage("m-gone", "Old page", 60_000, { botId: "gone" }, "Gone")];
     await show();

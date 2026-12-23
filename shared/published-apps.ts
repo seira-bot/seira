@@ -39,6 +39,12 @@ export interface DraftPage {
   messageId: string;
   title: string;
   at: number;
+  /** A whiteboard the bot made as a page, not on Seira's own canvas. */
+  whiteboard?: true;
+  /** The page's link while it is online: it is an Estate then, not a draft. */
+  publishedUrl?: string;
+  /** Older messages of the conversation that show this same whiteboard. */
+  repeats?: string[];
   botId?: string;
   groupId?: string;
   /** The bot or room that conversation belongs to. */
