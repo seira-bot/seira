@@ -45,7 +45,7 @@ describe("documentDocx", () => {
   });
 
   it("writes no images, fields or links to files, only web and mail links", () => {
-    const files = parts([{ type: "paragraph", text: "![logo](https://example.com/a.png) [notes](file:///etc/passwd) [x](\\\\host\\share) {INCLUDETEXT \"c:\\\\a\"} [mail](mailto:a@example.com)" }]);
+    const files = parts([{ type: "paragraph", text: "![](https://example.com/a.png) [notes](file:///etc/passwd) [x](\\\\host\\share) {INCLUDETEXT \"c:\\\\a\"} [mail](mailto:a@example.com)" }]);
     const all = Object.values(files).join("");
     expect(all).not.toMatch(/<w:drawing|<w:pict|w:fldSimple|w:instrText|example\.com\/a\.png|file:|host/);
     expect(files["word/_rels/document.xml.rels"]).toContain('Target="mailto:a@example.com" TargetMode="External"');
@@ -56,6 +56,26 @@ describe("documentDocx", () => {
     const xml = parts([{ type: "paragraph", text: "*a*".repeat(600) }, { type: "paragraph", text: "**bold**" }])["word/document.xml"]!;
     expect(xml).toContain("*a**a*");
     expect(xml).toContain("<w:b/>");
+  });
+
+  it("reads only inline Markdown in a block's text, so list and heading marks stay text", () => {
+    const xml = parts([
+      { type: "paragraph", text: "1986. A great year" }, { type: "paragraph", text: "# 5 items" },
+      { type: "bullet", text: "- 5 degrees" }, { type: "paragraph", text: "***" },
+    ])["word/document.xml"]!;
+    for (const text of ["1986. A great year", "# 5 items", "- 5 degrees", "***"]) expect(xml).toContain(`>${text}<`);
+  });
+
+  it("writes a long run of list marks quickly and whole", () => {
+    const text = "- ".repeat(9_500);
+    const started = performance.now();
+    const xml = parts([{ type: "paragraph", text }])["word/document.xml"]!;
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(xml.split("- ").length).toBeGreaterThan(9_000);
+  });
+
+  it("writes an image's alt text", () => {
+    expect(parts([{ type: "paragraph", text: "See ![the launch chart](https://example.com/c.png) below" }])["word/document.xml"]).toContain("the launch chart");
   });
 
   it("refuses a document whose Word text would pass the limit", () => {

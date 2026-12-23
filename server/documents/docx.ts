@@ -24,6 +24,9 @@ const BLOCK_MARKS = 1_000;
 const PARSE_MS = 1_000;
 const MARK = /[*_~`[\]<>!\\&\n]/g;
 
+// The block's type says what it is, so only inline Markdown is read: "1986. A year" stays a sentence, not a list.
+const INLINE_ONLY = { extensions: [{ disable: { null: ["list", "blockQuote", "codeFenced", "codeIndented", "definition", "headingAtx", "htmlFlow", "setextUnderline", "thematicBreak"] } }] };
+
 class Links {
   readonly list: string[] = [];
   readonly parseUntil = performance.now() + PARSE_MS;
@@ -53,6 +56,7 @@ function runs(nodes: readonly Node[], marks: Marks, links: Links): string {
     if (index > 0 && !PHRASING.has(node.type) && !PHRASING.has(nodes[index - 1]!.type)) out += "<w:r><w:br/></w:r>";
     switch (node.type) {
       case "text": case "html": out += run(node.value ?? "", marks); break;
+      case "image": out += run((node as Node & { alt?: string }).alt ?? "", marks); break;
       case "inlineCode": out += run(node.value ?? "", { ...marks, code: true }); break;
       case "break": out += "<w:r><w:br/></w:r>"; break;
       case "strong": out += runs(node.children ?? [], { ...marks, bold: true }, links); break;
@@ -77,7 +81,7 @@ function inline(text: string, links: Links, marks: Marks = {}): string {
   if (!text) return "";
   const count = text.match(MARK)?.length ?? 0;
   if (count > BLOCK_MARKS || performance.now() > links.parseUntil) return run(text, marks);
-  return runs((fromMarkdown(text) as Node).children ?? [], marks, links);
+  return runs((fromMarkdown(text, INLINE_ONLY) as Node).children ?? [], marks, links);
 }
 
 const paragraph = (props: string, body: string) => `<w:p>${props ? `<w:pPr>${props}</w:pPr>` : ""}${body}</w:p>`;
