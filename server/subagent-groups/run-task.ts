@@ -7,6 +7,7 @@ import { startProblem, type GroupAuthority, type PlannedTask, type StartProblem,
 import { removeNativeLogs } from "../drivers/native.ts";
 import { safetyFloorBlock, safetyFloorClears, safetyFloorOn } from "../safety-floor-gate.ts";
 import type { GroupRunner, TaskRun, TaskRunResult } from "./scheduler.ts";
+import { countTurns, type TaskSpending } from "./spending.ts";
 import { WorkspaceRefusal, type GroupWorkspaces, type OpenWorkspace } from "./workspaces.ts";
 
 const THREAD = "subagent-task-";
@@ -25,6 +26,7 @@ export interface TaskRunnerOptions {
   /** The folder the group's chat works in. */
   folder(chat: TaskRun["chat"]): string;
   workspaces: Pick<GroupWorkspaces, "freeze" | "openReader" | "openEmpty" | "openWriter" | "holds" | "collect" | "discard">;
+  spending: TaskSpending;
   log?: (line: string) => void;
 }
 
@@ -129,7 +131,7 @@ async function endEngine(adapter: ProviderAdapter, threadId: string, log: (line:
 
 /** Runs each task as one turn in a folder of its own: without a shell, or for a task that changes files, in a box that can
  * change only its paths. */
-export function createTaskRunner({ registry, current, folder, workspaces, log = (line) => console.error("subagent groups:", line) }: TaskRunnerOptions): Pick<GroupRunner, "run"> {
+export function createTaskRunner({ registry, current, folder, workspaces, spending, log = (line) => console.error("subagent groups:", line) }: TaskRunnerOptions): Pick<GroupRunner, "run"> {
   async function open({ groupId, chat, task, writers }: TaskRun): Promise<OpenWorkspace> {
     if (task.access === "none") return workspaces.openEmpty(groupId, task.id);
     await workspaces.freeze(groupId, folder(chat));
@@ -148,9 +150,12 @@ export function createTaskRunner({ registry, current, folder, workspaces, log = 
     if (!adapter) return refused(`Not started: ${NOT_STARTED.unknown_provider}.`);
     if (writes ? !adapter.endSession : adapter.capabilities.guestTurns !== "confined") return refused(`Not started: ${NOT_STARTED.access_unsupported}.`);
     if (signal.aborted) return stopped;
+    const spend = spending.start(run);
+    if (!spend.ok) return refused(spend.text);
 
     const threadId = `${THREAD}${randomUUID()}-${task.id}`;
     const approvalMode = writes ? task.approvalMode : "ask";
+    const counting = countTurns(adapter, threadId, signal, spend.count);
     const following = follow(adapter, threadId, approvalMode);
     const aborted = new Promise<TaskRunResult>((resolve) => signal.addEventListener("abort", () => resolve(stopped), { once: true }));
     const { model, effort, variant } = task.selection;
@@ -170,6 +175,7 @@ export function createTaskRunner({ registry, current, folder, workspaces, log = 
     } finally {
       await endEngine(adapter, threadId, log);
       following.close();
+      counting.close();
       // It holds the prompt and the answer, and no chat that is deleted later would take it along.
       removeNativeLogs(threadId);
     }

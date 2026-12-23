@@ -105,11 +105,11 @@ function runner(engine: Engine, instance: ProviderInstance, more: Partial<TaskRu
   const holds: GroupWorkspaces["holds"] = (groupId, open, plan) => { plans.push(plan); return workspaces.holds(groupId, open, plan); };
   const { run } = createTaskRunner({
     registry, current: async () => ({ engines: subagentEngines(described, registry), authority: { models: [{ instanceId: "one" }], approvalMode: "full" } }),
-    folder: () => folder, workspaces: { ...workspaces, holds }, log: () => {}, ...more,
+    folder: () => folder, workspaces: { ...workspaces, holds }, spending: { start: () => ({ ok: true, count: () => {} }) }, log: () => {}, ...more,
   });
   return {
     answers, plans,
-    run: (plan: PlannedTask, signal = new AbortController().signal) => run({ groupId: "group", chat: { botId: "chief", threadId: "chat" }, task: plan, start: 1, prerequisites: [], writers: [], signal }),
+    run: (plan: PlannedTask, signal = new AbortController().signal) => run({ groupId: "group", chat: { botId: "chief", threadId: "chat" }, approvedBy: "p_ada", task: plan, start: 1, prerequisites: [], writers: [], signal }),
   };
 }
 /** What a later task would get of it. */

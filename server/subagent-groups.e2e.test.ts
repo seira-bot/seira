@@ -1,4 +1,4 @@
-// What ends a running group on a real server.
+// What ends a running group on a real server, and the notification of its result.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
@@ -7,11 +7,12 @@ import { LOCAL_APPROVER } from "./subagent-groups/store.ts";
 import { runningGroups } from "./testing/running-group.ts";
 
 let fixture: VerificationServer;
+let first: { id: string; activeTaskId: string };
 const { running, outcome, firstLook } = runningGroups(() => fixture.info.dataDir);
 beforeAll(async () => {
   fixture = await launchVerificationServer(process.env);
-  const bot = await newBot("First");
-  await firstLook({ botId: bot.id, threadId: bot.activeTaskId }, LOCAL_APPROVER);
+  first = await newBot("First");
+  await firstLook({ botId: first.id, threadId: first.activeTaskId }, LOCAL_APPROVER);
 }, 120_000);
 afterAll(async () => { await fixture?.close(); });
 
@@ -35,3 +36,12 @@ it.each(WAYS)("%s ends the running group, not that of another bot", async (_way,
   await expect.poll(() => outcome(id), { timeout: 10_000 }).toBe("stopped");
   expect(outcome(left)).not.toBe("stopped");
 }, 60_000);
+
+it("the result of a group is in its chat and in the list of notifications, once", async () => {
+  const get = async (path: string) => (await fetch(fixture.info.url + path)).json() as Promise<any>;
+  const listed = async () => ((await get("/api/notifications")).notifications as Array<{ threadId: string; kind: string; title: string; body: string }>).filter((one) => one.threadId === first.activeTaskId);
+  await expect.poll(async () => (await listed()).length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(await listed()).toEqual([expect.objectContaining({ kind: "done", title: "First finished", body: expect.stringContaining("0 of 1 tasks are done") })]);
+  const lines = (await get(`/api/threads/${first.activeTaskId}/messages?limit=50`)).messages as Array<{ text?: string }>;
+  expect(lines.filter((line) => line.text?.startsWith("The helpers have finished"))).toHaveLength(1);
+}, 30_000);

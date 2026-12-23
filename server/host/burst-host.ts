@@ -2,7 +2,6 @@
 // so a burst thread gets the memory gate, the budget check and every other guard of a normal turn. The seam for a thread's
 // own computer is `openThread`: each part is one thread with one model today, and the same place can ask for a computer.
 import { fastModelFor } from "../turn-route.ts";
-import { buildNotification, summarize, type NotifyBot } from "../notify.ts";
 import type { BurstCardData, BurstPhase } from "../../shared/burst.ts";
 import type { Notification } from "../../shared/notification.ts";
 import { redactSecretsInText } from "../../shared/redact.ts";
@@ -15,8 +14,8 @@ import type { HostTurnResult } from "../coordinator.ts";
 import type { WorkOrigin } from "../peer-provenance.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
+import { resultNotification } from "./result-notification.ts";
 
-const INBOX_TEXT_MAX = 2_000;
 const CARD_LINE: Record<BurstPhase, ServerLineKey> = {
   preview: "server.burst.preview",
   running: "server.burst.running",
@@ -123,12 +122,8 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
     deliver(burst, text) {
       const bot = store.bot(burst.botId);
       if (!bot) return;
-      const notifiable: NotifyBot = { id: bot.id, name: bot.name, threadId: burst.threadId, notifications: bot.notifications };
-      const short = buildNotification("done", notifiable, burst.threadId, text, { avatarUrl: bot.avatarUrl });
-      if (!short) return;
-      const clean = redactSecretsInText(text);
-      const routed = deps.route({ ...short, body: clean.length > INBOX_TEXT_MAX ? `${clean.slice(0, INBOX_TEXT_MAX - 1).trimEnd()}…` : clean });
-      if (routed) deps.announce({ ...routed, body: summarize(clean) });
+      const notification = resultNotification(bot, burst.threadId, text, deps.route);
+      if (notification) deps.announce(notification);
     },
     ...(deps.log ? { log: deps.log } : {}),
   });

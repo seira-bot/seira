@@ -22,6 +22,7 @@ export type TaskReport = Pick<GroupTask, "status" | "outcome" | "skippedFor" | "
 export interface TaskRun {
   groupId: string;
   chat: SubagentGroup["chat"];
+  approvedBy: string;
   task: PlannedTask;
   /** 1, or 2 when a restart cut the first run. */
   start: number;
@@ -41,6 +42,7 @@ export interface GroupResult {
   deliveryId: string;
   groupId: string;
   chat: SubagentGroup["chat"];
+  approvedBy?: string;
   /** In the proposal's order, whatever order they ended in. */
   tasks: TaskReport[];
 }
@@ -273,7 +275,7 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
     runs.set(runKey(groupId, taskId), { groupId, taskId, abort });
     const waitedFor = group.tasks.filter((task) => plan.after.includes(task.plan.id));
     const writers = waitedFor.filter((task) => task.plan.access === "write").map((task) => task.plan.id);
-    void (async () => runner.run({ groupId, chat: group.chat, task: plan, start: starts, prerequisites: waitedFor.map(report), writers, signal: abort.signal }))()
+    void (async () => runner.run({ groupId, chat: group.chat, approvedBy: group.approvedBy!, task: plan, start: starts, prerequisites: waitedFor.map(report), writers, signal: abort.signal }))()
       .catch((error: unknown): TaskRunResult => {
         // The chat gets no raw error: one of the file system or of git names folders of this server.
         log(`${taskId} in group ${groupId} failed: ${String(error)}`);
@@ -301,7 +303,7 @@ export function createGroupScheduler({ store, runner, held = () => false, now = 
   async function deliver(group: SubagentGroup): Promise<void> {
     delivering.add(group.id);
     try {
-      await runner.deliver({ deliveryId: `subagent-group:${group.id}`, groupId: group.id, chat: group.chat, tasks: group.tasks.map(report) });
+      await runner.deliver({ deliveryId: `subagent-group:${group.id}`, groupId: group.id, chat: group.chat, ...(group.approvedBy === undefined ? {} : { approvedBy: group.approvedBy }), tasks: group.tasks.map(report) });
       store.change(group.id, (current) => { current.phase = "delivered"; return true; });
       untidy = true;
     } catch (error) {

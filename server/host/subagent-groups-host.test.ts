@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Notification } from "../../shared/notification.ts";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
+import { recentNotificationLog } from "../message-db.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { openRuntimeStore, type RuntimeStore } from "../runtime/store.ts";
 import { Store } from "../store.ts";
@@ -23,6 +25,7 @@ const asked = (id: string) => ({ kind: "session", scopes: [], session: { id } })
 const RUNTIME = join(DATA_DIR, "runtime.db"), FILES = join(DATA_DIR, "subagent-groups");
 
 let live: Map<string, { run: TaskRun; end(result: TaskRunResult): void }>;
+let announced: Notification[];
 let open: Array<{ runtime: RuntimeStore; host: SubagentGroupsHost; off(): void }>;
 
 beforeEach(() => {
@@ -30,6 +33,7 @@ beforeEach(() => {
   mkdirSync(DATA_DIR, { recursive: true });
   vi.useFakeTimers();
   live = new Map();
+  announced = [];
   open = [];
 });
 afterEach(() => {
@@ -46,6 +50,7 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}, start = true) {
     groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null },
     current: async () => null, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), language: () => "en", log: () => {},
     workspaces: createGroupWorkspaces({ storeDir: FILES, workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
+    spending: { start: () => ({ ok: true, count: () => {} }) }, notice: { route: (notification) => notification, announce: (notification) => { announced.push(notification); } },
     run: (run) => new Promise((end) => { live.set(run.task.id, { run, end }); }), ...over,
   });
   open.push({ runtime, host, off: () => off() });
@@ -110,6 +115,63 @@ describe("the result of a subagent group", () => {
     await wait();
     expect([phase(host, id), phase(host, proposal)]).toEqual(["delivered", "withdrawn"]);
     expect(store.messagesFor(at.threadId)).toEqual([]);
+  });
+});
+
+describe("the notification of a result", () => {
+  const finished = { kind: "done", title: "Scout finished", body: expect.stringContaining("The helpers have finished: 1 of 1 tasks are done.") };
+  const listed = (threadId: string) => recentNotificationLog().filter((entry) => entry.threadId === threadId);
+
+  it("goes once to the person who approved, over a restart before the group was noted as delivered", async () => {
+    const people: unknown[] = [];
+    const notice: SubagentGroupsHostDeps["notice"] = { route: (notification, person) => { people.push(person); return notification; }, announce: (notification) => { announced.push(notification); } };
+    const first = boot({ notice }), at = chat(first.store);
+    approved(first.host, at, task("a"));
+    sql("CREATE TRIGGER cut BEFORE UPDATE ON subagent_groups WHEN NEW.phase = 'delivered' BEGIN SELECT RAISE(ABORT, 'cut'); END");
+    live.get("a")!.end({ ok: true, text: "Once." });
+    await wait();
+    crash();
+    sql("DROP TRIGGER cut");
+    boot({ notice });
+    await wait();
+    expect(announced).toEqual([expect.objectContaining({ ...finished, botId: at.botId, threadId: at.threadId })]);
+    expect(listed(at.threadId)).toEqual([expect.objectContaining(finished)]);
+    expect(people).toEqual([ADA]);
+  });
+
+  it("still comes once when the server ended between the message and the notification", async () => {
+    const first = boot({ notice: { route: () => { throw new Error("cut"); }, announce: () => {} } }), at = chat(first.store);
+    const id = approved(first.host, at, task("a"));
+    live.get("a")!.end({ ok: true, text: "Once." });
+    await wait();
+    expect(phase(first.host, id)).toBe("done");
+    expect([said(first.store, at.threadId).length, listed(at.threadId).length]).toEqual([1, 0]);
+    crash();
+    const { store, host } = boot();
+    await wait();
+    expect(phase(host, id)).toBe("delivered");
+    expect([said(store, at.threadId).length, listed(at.threadId).length, announced.length]).toEqual([1, 1, 1]);
+  });
+
+  it("does not come from a bot whose notifications are off, to someone who may not have it, or for a group that was stopped", async () => {
+    let seen = true;
+    const { store, host } = boot({ notice: { route: (notification) => (seen ? notification : null), announce: (notification) => { announced.push(notification); } } });
+    const muted = chat(store), at = chat(store);
+    store.patchBot(muted.botId, { notifications: false });
+    approved(host, muted, task("a"));
+    live.get("a")!.end({ ok: true, text: "Quiet." });
+    await wait();
+    approved(host, at, task("b"));
+    host.stopChat(at.threadId);
+    live.get("b")!.end({ ok: false, outcome: "provider_error", text: "Stopped." });
+    await wait();
+    seen = false;
+    approved(host, at, task("c"));
+    live.get("c")!.end({ ok: true, text: "Hidden." });
+    await wait();
+    expect([said(store, muted.threadId).length, said(store, at.threadId).length]).toEqual([1, 2]);
+    expect(announced).toEqual([]);
+    expect([...listed(at.threadId), ...listed(muted.threadId)]).toEqual([]);
   });
 });
 

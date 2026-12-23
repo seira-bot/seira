@@ -387,10 +387,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
 
   /** An ask, a failure or a routine's report routed to a person reaches their inbox, and the one notification about it
    * comes from there. Anything else, and an ask in the person's own chat where they are, goes out as it is. */
-  function route(notification: Notification, how: { routine?: boolean } = {}): Notification | null {
+  function route(notification: Notification, how: { routine?: boolean; person?: string } = {}): Notification | null {
     const result = notification.kind === "done" && how.routine === true;
     if (!team || notification.forPerson || (!ASK_NOTIFICATIONS.has(notification.kind) && !result)) return notification;
-    const person = deps.askedPerson(notification.botId, notification.threadId);
+    if (how.person && !deps.sees(how.person, notification.threadId)) return null;
+    const person = how.person ?? deps.askedPerson(notification.botId, notification.threadId);
     if (!person || personOf(notification.threadId)) return notification;
     if (deps.confined?.(notification.threadId)) return { ...notification, forPerson: person };
     const own = audienceMember(deps.audienceOf(notification.threadId)) === person;
@@ -403,7 +404,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       origin: { botId: notification.botId, threadId: notification.threadId, ...(notification.groupId ? { groupId: notification.groupId } : {}) },
       text: notification.body || notification.title, title: notification.title, notify: notification.kind, ...(card ? { card } : {}), quiet: true,
     });
-    if (!delivered) return notification;
+    if (!delivered) return how.person ? { ...notification, forPerson: how.person } : notification;
     const bot = store.bot(delivered.botId);
     if (!bot || bot.notifications === false) return null;
     const { groupId: _room, avatarUrl: _face, requestId, ...rest } = notification;

@@ -7,8 +7,10 @@ import { serverLine } from "../server-lines.ts";
 import type { BotRecord, Store, StoreChange } from "../store.ts";
 import { createTaskRunner, removeTaskLogs, type TaskRunnerOptions } from "../subagent-groups/run-task.ts";
 import { createGroupScheduler, type GroupLimits, type GroupResult, type GroupRunner, type GroupScheduler, type TaskReport, type ApproveResult } from "../subagent-groups/scheduler.ts";
+import type { TaskSpending } from "../subagent-groups/spending.ts";
 import type { GroupStore, SubagentGroup } from "../subagent-groups/store.ts";
 import type { GroupWorkspaces } from "../subagent-groups/workspaces.ts";
+import { createGroupNotice, type GroupNoticeDeps } from "./subagent-group-notice.ts";
 
 export interface SubagentGroupsHostDeps {
   groups: GroupStore;
@@ -19,6 +21,8 @@ export interface SubagentGroupsHostDeps {
   current: TaskRunnerOptions["current"];
   folder: TaskRunnerOptions["folder"];
   workspaces: GroupWorkspaces;
+  spending: TaskSpending;
+  notice: GroupNoticeDeps;
   held(): boolean;
   /** Whether the person paused this bot: no group of it starts then. */
   paused(botId: string): boolean;
@@ -52,6 +56,7 @@ export interface SubagentGroupsHost extends Pick<GroupScheduler, "propose" | "ca
 
 export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): SubagentGroupsHost {
   const { store, workspaces } = deps;
+  const notice = createGroupNotice(deps.notice);
   let started = false;
   // Chats are deleted while the server still boots: what a group does about that waits for the start.
   const held = () => !started || deps.held();
@@ -79,7 +84,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     store.appendMessage(threadId, { role: "bot", kind: "text", text, from: { botId: bot.id, name: bot.name, color: bot.color } }, once);
   }
 
-  const { run } = deps.run ? { run: deps.run } : createTaskRunner({ registry: deps.registry, current: deps.current, folder: deps.folder, workspaces, ...(deps.log ? { log: deps.log } : {}) });
+  const { run } = deps.run ? { run: deps.run } : createTaskRunner({ registry: deps.registry, current: deps.current, folder: deps.folder, workspaces, spending: deps.spending, ...(deps.log ? { log: deps.log } : {}) });
   const scheduler = createGroupScheduler({
     store: deps.groups, held,
     ...(deps.limits ? { limits: deps.limits } : {}), ...(deps.now ? { now: deps.now } : {}), ...(deps.log ? { log: deps.log } : {}),
@@ -90,7 +95,9 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
         const bot = store.bot(botId);
         // A chat that was deleted, or is in the Trash, gets nothing, and the group is done with.
         if (!bot || !store.taskByThread(botId, threadId)) return;
-        say(bot, threadId, resultText(result, deps.language(threadId)), { kind: "subagent-group.result", key: result.deliveryId });
+        const text = resultText(result, deps.language(threadId));
+        say(bot, threadId, text, { kind: "subagent-group.result", key: result.deliveryId });
+        notice(result, bot, text);
       },
       async unreadable(groupId, threadId) {
         const bot = store.botByThread(threadId, true);
