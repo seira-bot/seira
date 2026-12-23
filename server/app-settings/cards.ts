@@ -54,7 +54,7 @@ export function cardShownStatus(card: SettingsCard, on: true | null): string {
 
 /** A room draws no settings control: the bot is told so, and where the person finds it. */
 export function cardNotInRoom(card: SettingsCard): string {
-  return `No card shown: a settings control is not drawn in a room. Tell the user in one line to open ${card.path ?? `${card.where} → ${card.label}`} in Seira on the computer itself, or to ask you in your own chat, where you can show it.`;
+  return `No card shown: a settings control is not drawn in a room. Tell the user in one line to open ${card.path ?? `${card.where} → ${card.label}`} in Seira on the computer itself, or to ask you in your own chat, where you can show it: Continue in direct chat, in the menu of your message, opens it with their request.`;
 }
 
 export function cardElsewhere(card: SettingsCard): string {

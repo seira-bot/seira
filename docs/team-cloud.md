@@ -72,7 +72,9 @@ opening the website.
   the Cloud opens one (`server/provenance-label.ts`).
 - **Memory.** Each bot keeps three kinds of notes: the team's, a group chat's and a person's. A turn reads the team's notes and
   the notes of where it is, and saves into where it is. What you tell a bot privately never reaches a room or another
-  person's chat; what a group chat decides never reaches your private chat. You can open, edit and delete what a bot
+  person's chat; what a group chat decides never reaches your private chat. **Continue in direct chat**, in the menu of a
+  bot's message in a group chat, opens the chat with that bot and puts your own request in the message box: nobody else's words,
+  no reply and no file go along, and nothing is sent until you send it. You can open, edit and delete what a bot
   remembers about you (the bot panel's What it remembers, `/api/bots/<bot>/memory/mine`); nobody else can. "About you" is yours alone: `GET`/`PUT /api/me`
   (the app's Profile on a team), read into your own conversations only.
 - **Profile.** "You" is the person signed in: your own name, picture and About you (`people/<person>/profile.json` and

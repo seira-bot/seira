@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group, Message } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), canWrite: true as boolean | null, config: null as { tts: { configured: boolean; ready: boolean; voice: string } } | null }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), draft: vi.fn(), canWrite: true as boolean | null, config: null as { tts: { configured: boolean; ready: boolean; voice: string } } | null }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
@@ -19,6 +19,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false, reasonCode: "x", message: "" } }, ready: true }),
   useCaptionChrome: () => ({}),
 }));
+vi.mock("@/lib/drafts", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/drafts")>(), appendComposerDraft: fixture.draft }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => fixture.canWrite, useReactor: () => "user" }));
 
@@ -136,6 +137,22 @@ describe("room message actions", () => {
     expect(menuItems({ ...room, messages: [{ ...finished, turnTerminal: undefined }] })).not.toContain("Draw as workflow");
     flushSync(() => root.render(createElement("div")));
     expect(menuItems({ ...room, working: true, messages: [finished] })).not.toContain("Draw as workflow");
+  });
+
+  it("continues in the bot's direct chat with the viewer's own request in the message box, and sends nothing", () => {
+    vi.unstubAllGlobals();
+    const direct = { ...lead, threadId: "lead-thread" } as Bot;
+    const messages = [text("u", "user", "Turn on the browser"), text("a", "bot", "Ask me in my own chat")];
+    const open = (group: Group) => {
+      flushSync(() => root.render(createElement(Transcript, { group, members: [direct], locale: "en", messages, transcript: messages, onReply: () => {} })));
+      flushSync(() => [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].at(-1)!.click());
+      return [...host.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((item) => item.textContent === "Continue in direct chat");
+    };
+    flushSync(() => open({ ...room, messages })!.click());
+    expect(fixture.draft.mock.calls).toEqual([["bot:lead:lead-thread", "Turn on the browser"]]);
+    expect(fixture.dispatch.mock.calls).toEqual([[{ type: "select", id: "lead" }]]);
+    flushSync(() => root.render(createElement("div")));
+    expect(open({ ...room, dm: true, messages } as Group)).toBeUndefined();
   });
 
   it("copies a person's message and folds a long one", () => {

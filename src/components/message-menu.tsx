@@ -1,4 +1,4 @@
-import { BookmarkPlus, Code, Copy, Eye, MessagesSquare, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
+import { BookmarkPlus, Code, Copy, Eye, MessageCircle, MessagesSquare, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
@@ -23,6 +23,10 @@ export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem
 
 export function replyInThreadItem(onSelect: () => void): MessageMenuItem {
   return { key: "reply-in-thread", icon: <MessagesSquare {...ACTION_ICON} />, label: t("room.thread.replyInThread"), onSelect };
+}
+
+export function directChatItem(onSelect: () => void): MessageMenuItem {
+  return { key: "direct-chat", icon: <MessageCircle {...ACTION_ICON} />, label: t("room.continueDirect"), title: t("room.continueDirectHint"), onSelect };
 }
 
 export function roomPin(group: Group, message: Message, dispatch: ReturnType<typeof useStore>["dispatch"]): PinAction | undefined {

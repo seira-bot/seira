@@ -6243,6 +6243,8 @@
   "room.threadSummary.meta": "{replies} · last {time}",
   "room.threadSummary.more.one": "{count} more thread",
   "room.threadSummary.more.many": "{count} more threads",
+  "room.continueDirect": "Continue in direct chat",
+  "room.continueDirectHint": "Opens this bot's direct chat with your request in the message box. Nothing is sent until you send it.",
   "room.thread.replyInThread": "Reply in thread",
   "room.thread.alsoSendToRoom": "Also send to group chat",
   "room.thread.sentFromThread": "Replied in a thread",

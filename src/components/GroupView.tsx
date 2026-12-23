@@ -38,7 +38,7 @@ import { canReplyInThread, replyInThread, RoomThreadPanel } from "./RoomThreadPa
 import { RoomThreadSummaries } from "./RoomThreadSummaries";
 import { RoomActivityRow, RoomToolChip } from "./RoomToolChip";
 import { ClusterLabel } from "./RoomClusterLabel";
-import { copyItem, replyAndCopy, replyInThreadItem, roomPin, useBotMessageMenu, userMessageMenu, userSaveItems } from "./message-menu";
+import { copyItem, directChatItem, replyAndCopy, replyInThreadItem, roomPin, useBotMessageMenu, userMessageMenu, userSaveItems } from "./message-menu";
 import { forkMessageItem, ForkLinks } from "./ForkMessage";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { RawMarkdownView, RawToggleAction } from "./RawMarkdownToggle";
@@ -86,7 +86,7 @@ import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import 
 import { useUnreadDivider } from "@/hooks/use-unread-divider";
 import { unreadMessageIds } from "@/lib/unread-divider";
 import { NewMessagesDivider } from "./NewMessagesDivider";
-import { appendDraftAttachments, useReplyDraft } from "@/lib/drafts";
+import { appendComposerDraft, appendDraftAttachments, useReplyDraft } from "@/lib/drafts";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
 import { highlightCitationSource } from "@/lib/citations-dom";
 import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
@@ -94,6 +94,7 @@ import { pendingApprovals } from "./PendingApproval";
 import { PublishedPageCard } from "./PublishedPageCard"; import { TemplateChatCard } from "./TemplateCard"; import { RoomRichRow, UserLineNote } from "./RichMessageRow"; import { TodoChips, useTodoChips } from "./todo/TodoChips"; import { TodoBatchCard } from "./todo/TodoBatchCard";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
 import { dayLabel, localDay } from "@/lib/transcript-derivations";
+import { ownRequestBefore } from "@/lib/room-direct-chat";
 import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { RoomQueueList, RoutedByLine } from "./RoomQueueList";
 import { JumpToLatestButton } from "./JumpToLatestButton";
@@ -158,6 +159,11 @@ function RoomTextMessage({
   const replyAction = group.dm ? <ReplyAction onReply={() => onReply(m)} /> : threadable && <ReplyInThreadAction onReply={openThread} />;
   const forkAction = !phone && !group.dm && m.kind === "text" && !m.id.startsWith("optimistic-")
     ? [forkMessageItem({ kind: "group", ownerId: group.id, threadId: group.threadId, messageId: m.id }, dispatch, roomThreadWorking(group, group.threadId))] : [];
+  const directAction = !group.dm && !user && speakerBot && !isLiveReply(m) ? [directChatItem(() => {
+    const request = ownRequestBefore(transcript, m, reactor, speakerBot.name);
+    if (request) appendComposerDraft(`bot:${speakerBot.id}:${speakerBot.threadId}`, request);
+    dispatch({ type: "select", id: speakerBot.id });
+  })] : [];
   const botMenu = useBotMessageMenu({
     text: botText,
     botId: speakerBot?.id,
@@ -176,7 +182,7 @@ function RoomTextMessage({
   const blocks = useMemo(() => simple && !user && !viewRaw && botText.trim() ? splitReplyBlocks(botText) : null, [simple, user, viewRaw, botText]);
   const tabled = Boolean(blocks?.some((block) => block.kind === "table"));
   const botActions = !user && (
-    <MessageActions side="bot" forceOpen={viewRaw || speaking} menu={[...botMenu, ...forkAction]} contextItems={replyItems(botText)}>
+    <MessageActions side="bot" forceOpen={viewRaw || speaking} menu={[...botMenu, ...directAction, ...forkAction]} contextItems={replyItems(botText)}>
       {replyAction}
       {canReact && m.from && <ReactAction threadId={group.threadId} message={m} />}
       {botText && <CopyButton text={botText} className={messageActionClass} />}
