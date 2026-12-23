@@ -26,6 +26,7 @@ import type { PlannedTask } from "./plan.ts";
 import { subagentEngines } from "./plan.ts";
 import { createTaskRunner, type TaskRunnerOptions } from "./run-task.ts";
 import { createGroupWorkspaces, type GroupWorkspaces } from "./workspaces.ts";
+import { BINDING, bound } from "../testing/provider-binding.ts";
 
 const FAKE = (name: string) => join(dirname(fileURLToPath(import.meta.url)), "..", "testing", name);
 const PATH = `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`;
@@ -82,7 +83,7 @@ const OPENCODE: [string, Engine] = ["OpenCode (ACP, with rules of its own)", {
 
 const task = (engine: Engine, more: Partial<PlannedTask> = {}): PlannedTask => ({
   id: "write", title: "Write", instructions: "Change the API.", job: "write", access: "write", writes: ["api"], after: [],
-  selection: { instanceId: "one", model: engine.model }, approvalMode: engine.level, skipped: [], ...more,
+  selection: { instanceId: "one", model: engine.model }, approvalMode: engine.level, provider: BINDING, skipped: [], ...more,
 });
 
 /** An engine that first runs `script` in its folder, as a tool of it would, and then answers as the fixture does. */
@@ -92,6 +93,8 @@ async function start(engine: Engine, script: string, env: Record<string, string>
   writeFileSync(cli, `#!/bin/sh\n${lines.join("\n")}\ncase "$PWD" in ${spaces}/*) ( ${script} ) 2>/dev/null;; esac\nexec ${quoted(process.execPath)} ${quoted(FAKE(engine.fake))} "$@"\n`);
   chmodSync(cli, 0o755);
   const instance = withTurnScope(await engine.create(cli));
+  // The box is what is looked at here, also for an engine that no plan can use yet because it cannot name its account.
+  instance.identity ??= async () => ({ endpoint: "one", account: "one" });
   disposals.push(() => instance.dispose());
   return instance;
 }
@@ -104,7 +107,7 @@ function runner(engine: Engine, instance: ProviderInstance, more: Partial<TaskRu
   const described = [{ instanceId: "one", driverKind: engine.driverKind, displayName: "One", enabled: true, snapshot: { state: "available" as const, authenticated: true }, models: { default: engine.model, options: [{ id: engine.model, label: "M" }] } }];
   const holds: GroupWorkspaces["holds"] = (groupId, open, plan) => { plans.push(plan); return workspaces.holds(groupId, open, plan); };
   const { run } = createTaskRunner({
-    registry, current: async () => ({ engines: subagentEngines(described, registry), authority: { models: [{ instanceId: "one" }], approvalMode: "full", mayWrite: true } }),
+    registry, bind: async () => bound(instance), current: async () => ({ engines: subagentEngines(described, registry), bound: bound(instance), authority: { models: [{ instanceId: "one" }], approvalMode: "full", mayWrite: true } }),
     folder: () => folder, workspaces: { ...workspaces, holds }, spending: { start: () => ({ ok: true, count: () => {} }) }, log: () => {}, ...more,
   });
   return {

@@ -124,6 +124,7 @@ export class ProviderRegistry {
   private unread: Set<InstanceId> | null = null;
   private snapshotGeneration = 0;
   private manifestWatched = false;
+  private readonly replacedListeners = new Set<(instanceId: InstanceId) => void>();
   private readonly signedInListeners = new Set<(instanceId: InstanceId) => void>();
   /** Per instance object: settings that reload an engine make a new one, so its status is read afresh. */
   private readsOf = new WeakMap<ProviderInstance, { snapshot: ProviderSnapshot; at: number; generation: number }>();
@@ -598,8 +599,14 @@ export class ProviderRegistry {
     return { ok: failed.length === 0, failed };
   }
 
+  /** `listener` hears of each engine that is removed or made anew, before it stops, whatever caused it. Not of a shutdown. */
+  onReplaced(listener: (instanceId: InstanceId) => void): void {
+    this.replacedListeners.add(listener);
+  }
+
   async dispose(instanceId: InstanceId) {
     const entry = this.byId.get(instanceId);
+    if (entry) for (const listener of this.replacedListeners) listener(instanceId);
     this.byId.delete(instanceId);
     this.cliByInstance.delete(instanceId);
     this.lastSnapshots.delete(instanceId);

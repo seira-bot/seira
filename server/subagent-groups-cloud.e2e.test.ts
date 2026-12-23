@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import type { PlannedTask } from "./subagent-groups/plan.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { BINDING } from "./testing/provider-binding.ts";
 import { runningGroups } from "./testing/running-group.ts";
 
 const MODEL = { instanceId: "claude", model: "claude-sonnet-5" };
@@ -37,11 +39,16 @@ it("counts a task that the owner approved for the same person as a message of th
   await api("POST", `/api/bots/${chat.botId}/messages`, { text: "Hello", threadId: chat.threadId });
   await expect.poll(() => rows(chat.threadId).length, { timeout: hostTimeout(30_000), interval: 100 }).toBe(1);
 
-  const id = running(at, owner, { selection: MODEL }, null);
-  // The end of another group makes the server look at this one.
-  running(chat, owner, {}, null);
-  await api("POST", `/api/bots/${chat.botId}/interrupt`, { threadId: chat.threadId });
-  await expect.poll(() => outcome(id), { timeout: hostTimeout(30_000), interval: 100 }).toBe("done");
+  const ended = async (more: Partial<PlannedTask> = {}) => {
+    const id = running(at, owner, { selection: MODEL, ...more }, null);
+    // The end of another group makes the server look at this one.
+    running(chat, owner, {}, null);
+    await api("POST", `/api/bots/${chat.botId}/interrupt`, { threadId: chat.threadId });
+    await expect.poll(() => outcome(id), { timeout: hostTimeout(30_000), interval: 100 }).not.toBe("running");
+    return outcome(id);
+  };
+  expect(await ended({ provider: BINDING }), "a plan made for another account").toBe("refused");
+  expect(await ended(), "a plan with what the server saw at that start").toBe("done");
   await expect.poll(() => rows(at.threadId).length, { timeout: hostTimeout(10_000), interval: 100 }).toBe(1);
   expect(rows(at.threadId)[0].trigger).toEqual(rows(chat.threadId)[0].trigger);
   expect(rows(at.threadId)[0].trigger).toEqual({ kind: "user", label: expect.any(String) });

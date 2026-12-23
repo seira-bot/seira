@@ -14,7 +14,7 @@ const ACCOUNT_FILE_MAX_BYTES = 32 * 1024 * 1024;
 
 /** 2.1.312 builds its deny list only on its first-party and gateway backends: on these the cloud account decides, and a
  * list left by an earlier claude.ai login means nothing. */
-const CLOUD_BACKEND_ENV = [
+export const CLOUD_BACKEND_ENV = [
   "CLAUDE_CODE_USE_BEDROCK",
   "CLAUDE_CODE_USE_FOUNDRY",
   "CLAUDE_CODE_USE_ANTHROPIC_AWS",

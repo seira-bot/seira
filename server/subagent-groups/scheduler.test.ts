@@ -10,6 +10,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import type { PlannedTask } from "./plan.ts";
 import { createGroupScheduler, DEFAULT_GROUP_LIMITS, type GroupLimits, type GroupResult, type GroupScheduler, type TaskRun, type TaskRunResult } from "./scheduler.ts";
 import { planDigest, stopRestoredGroups, type SubagentGroup } from "./store.ts";
+import { BINDING } from "../testing/provider-binding.ts";
 
 const CHAT = { botId: "chief", threadId: "chat" };
 const ADA = "p_ada", BO = "p_bo";
@@ -17,7 +18,7 @@ const MINUTE = 60_000;
 
 const reader = (id: string, after: string[] = []): PlannedTask => ({
   id, title: `Task ${id}`, instructions: "Look.", job: "research", access: "read", writes: [], after,
-  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", skipped: [],
+  selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", provider: BINDING, skipped: [],
 });
 const writer = (id: string, after: string[] = []): PlannedTask => ({ ...reader(id, after), job: "write", access: "write", writes: [id] });
 

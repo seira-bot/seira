@@ -28,6 +28,23 @@ it("tells a finished sign-out, and not one that failed", async () => {
   expect(signedOut.mock.calls).toEqual([["codex"]]);
 });
 
+it("tells of an account that changes before and after a sign-out, also one that failed, and after a sign-in", async () => {
+  const { instance, auth } = fixture();
+  const order: string[] = [];
+  const sessions = new ProviderAuthSessions({ accountChanging: (id) => order.push(id), signedIn: () => order.push("signed in") });
+  instance.signOut.mockImplementation(async () => { order.push("sign-out"); });
+  await sessions.signOut(instance, "owner");
+  expect(order.splice(0)).toEqual(["codex", "sign-out", "codex"]);
+  instance.signOut.mockRejectedValueOnce(new Error("no"));
+  await expect(sessions.signOut(instance, "owner")).rejects.toThrow("no");
+  expect(order.splice(0)).toEqual(["codex", "codex"]);
+  await sessions.start(instance, "owner");
+  expect(order).toEqual([]);
+  instance.getAuthentication.mockResolvedValueOnce({ ...auth, phase: "succeeded" } as never);
+  await sessions.status("codex", "owner", "random-flow");
+  expect(order).toEqual(["codex", "signed in"]);
+});
+
 describe("a finished sign-in", () => {
   it("is told for the AI it signed in to, whichever way it finished, and never for a flow still waiting or one that failed", async () => {
     const { instance, auth } = fixture();

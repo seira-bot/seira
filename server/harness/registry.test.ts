@@ -25,6 +25,22 @@ describe("ProviderRegistry", () => {
     expect(registry.instances()).toHaveLength(1);
   });
 
+  it("tells of each instance that is made anew or removed, before it stops, and not of a first load or a shutdown", async () => {
+    const registry = new ProviderRegistry([makeFakeDriver().driver]);
+    const told: string[] = [];
+    registry.onReplaced((id) => told.push(`${id} ${registry.get(id) ? "still here" : "gone"}`));
+    const configs = { a: { driver: "fake" }, b: { driver: "fake" } };
+    await registry.load(configs);
+    expect(told).toEqual([]);
+    await registry.load({ a: { driver: "fake" } });
+    expect(told).toEqual(["a still here"]);
+    await registry.dispose("b");
+    await registry.dispose("b");
+    expect(told).toEqual(["a still here", "b still here"]);
+    await registry.disposeAll();
+    expect(told).toHaveLength(2);
+  });
+
   it("uses defaultConfig when the entry has no config", async () => {
     const fake = makeFakeDriver();
     const registry = new ProviderRegistry([fake.driver]);

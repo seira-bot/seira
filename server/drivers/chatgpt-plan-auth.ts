@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 import { writeFileAtomic } from "../atomic.ts";
-import type { ModelCatalog, ProviderAuthenticationStart, ProviderAuthenticationStatus, ProviderSnapshot } from "../contracts.ts";
+import type { ModelCatalog, ProviderAuthenticationStart, ProviderAuthenticationStatus, ProviderIdentity, ProviderSnapshot } from "../contracts.ts";
 
 const ISSUER = "https://auth.openai.com";
 const RESOURCE = "https://api.openai.com/v1";
@@ -419,6 +419,11 @@ export class ChatGptPlanAuthController {
       ...(record ? { account: { method: "login" as const, ...(record.email ? { email: record.email } : {}), organization: `ChatGPT · ${record.clientId.slice(-8)}` } } : {}),
       ...(!record?.tokens ? { reason: SIGN_IN } : !record.tokens.scopes.includes(DIRECT_SCOPE) ? { reason: CONSENT } : {}),
     };
+  }
+  /** Whom the next turn would run as, by what ChatGPT signed and not by the tokens, which are renewed. Null when signed out. */
+  turnIdentity(): ProviderIdentity | null {
+    const record = this.disposed ? null : this.current();
+    return record?.tokens?.scopes.includes(DIRECT_SCOPE) ? { endpoint: JSON.stringify([this.resource]), account: JSON.stringify(["chatgpt", this.issuer, record.clientId, record.subject]) } : null;
   }
   async accessToken(): Promise<string> {
     if (this.disposed) throw new Error("This ChatGPT provider was removed.");

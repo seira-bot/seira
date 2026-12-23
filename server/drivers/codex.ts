@@ -58,6 +58,7 @@ import { volatilePartsOf, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
 import { codexAccountEmail, codexHome } from "./codex-identity.ts";
+import { codexTurnIdentity } from "./codex-turn-identity.ts";
 import { instanceHome } from "./instance-home.ts";
 import { codexOwnHome, keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
 import { mcpAppApprovalForm, mcpAppApprovalText, mcpElicitationDeclined, plainRecord } from "./codex-app-approval.ts";
@@ -1604,6 +1605,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     } : {}),
     startLiveVoice: (input) => live.start(input),
     snapshot,
+    identity: async ({ model, cwd }) => {
+      if (planUnavailable || planSigningOut || disposed) return null;
+      if (planAuth) return planAuth.turnIdentity();
+      if (!routed) return codexTurnIdentity({ cli: config.cli, env: childEnv(), model, cwd });
+      const key = config.endpoint ? input.environment.SEIRA_CODEX_API_KEY : input.environment.SEIRA_COMPANY_API_KEY;
+      return key ? { endpoint: JSON.stringify([routed.url]), account: JSON.stringify(["key", key]) } : null;
+    },
     adapter: {
       provider: DRIVER_KIND,
       capabilities: {

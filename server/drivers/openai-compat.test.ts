@@ -35,6 +35,23 @@ describe("OpenAICompatDriver", () => {
     expect(cfg.apiKeyEnv).toBe("OPENAI_COMPAT_API_KEY");
   });
 
+  it("names the address, the pinned provider and the key that its turns use", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const identity = async (config: Record<string, unknown>, key: string) => {
+      const instance = await OpenAICompatDriver.create({ instanceId: "named", displayName: "Named", enabled: true,
+        config: OpenAICompatDriver.decodeConfig({ url: "https://one.test/v1", ...config }), environment: { OPENAI_COMPAT_API_KEY: key } });
+      try { return await instance.identity!({ model: "m" }); } finally { await instance.dispose(); }
+    };
+    const first = await identity({}, "k1");
+    expect(await identity({}, "k1")).toEqual(first);
+    expect(await identity({}, "k2")).toEqual({ endpoint: first!.endpoint, account: expect.not.stringContaining("k1") });
+    for (const other of [{ url: "https://two.test/v1" }, { provider: "deepinfra" }]) {
+      const now = await identity(other, "k1");
+      expect([now!.endpoint === first!.endpoint, now!.account === first!.account]).toEqual([false, true]);
+    }
+    expect(await identity({}, "")).toBeNull();
+  });
+
   it.each([
     ["I'll open the browser first.", {}, 2],
     ["I'm working in the Cua Local VM and will launch XFCE Terminal first.", {}, 2],
