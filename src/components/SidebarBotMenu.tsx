@@ -26,6 +26,7 @@ import type { MenuState } from "./Sidebar";
 import { departmentNames, moveBotsToSection, useMayMoveBots } from "./bot-sections";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { isArchived } from "./SidebarThreadRow";
+import { PanelActionSheet } from "./panel/PanelActionSheet";
 
 type Flyout = "more" | "move";
 
@@ -40,6 +41,7 @@ export function BotContextMenu({
   onRename,
   onNewSection,
   onInvite,
+  sheet = false,
 }: {
   menu: MenuState | null;
   onClose: () => void;
@@ -53,6 +55,8 @@ export function BotContextMenu({
   onNewSection?: (botId: string) => void;
   /** Given only where the admin may invite people to this server. */
   onInvite?: (botId: string) => void;
+  /** Panel on a phone: the items are in a sheet from the bottom. */
+  sheet?: boolean;
 }) {
   const motion = useHeldMenuMotion(menu);
   const simpleMenu = !useAdvancedMode();
@@ -121,13 +125,13 @@ export function BotContextMenu({
   // Kept apart from the listeners: onClose is fresh every render, and re-running this would pull focus back to the
   // first item.
   useEffect(() => {
-    if (!menu) return;
+    if (!menu || sheet) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     menuRef.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
     return () => { if (opener?.isConnected) opener.focus(); };
-  }, [menu]);
+  }, [menu, sheet]);
   useEffect(() => {
-    if (!menu) return;
+    if (!menu || sheet) return;
     const onDown = (e: MouseEvent) => {
       if (!(e.target instanceof Element) || !e.target.closest("[data-bot-menu]")) onClose();
     };
@@ -140,7 +144,7 @@ export function BotContextMenu({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", onClose);
     };
-  }, [menu, onClose]);
+  }, [menu, onClose, sheet]);
   useEffect(() => {
     moreIntent.current?.reset();
     hoveredRow.current = null;
@@ -156,7 +160,7 @@ export function BotContextMenu({
     sheetOut.style.top = `${place.top}px`;
   });
 
-  if (!motion.shown || !bot || !shown) return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}</>;
+  if (!motion.shown || !bot || !shown || (sheet && !menu)) return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}</>;
   const deleting = state.deletingBots[bot.id] === true;
   const engine = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
   const canCoordinate = engine?.capabilities?.agentsMcp === true;
@@ -385,17 +389,9 @@ export function BotContextMenu({
     )}</>;
   }
 
-  return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{createPortal(
-    <div
-      ref={menuRef}
-      data-bot-menu
-      data-sidebar
-      role="menu" data-look="menu"
-      aria-label={t("sidebar.bot.actions", { name: bot.name })}
-      onKeyDown={navigateThreadMenu}
-      style={{ top: shown.y, left: shown.x }}
-      className={cn("fixed z-40 max-h-[calc(100dvh-16px)] w-max min-w-[198px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain", MENU_SHEET, motion.className)} {...motion.exitProps}
-    >
+  const label = t("sidebar.bot.actions", { name: bot.name });
+  const items = (
+    <>
       {showThreads && <>
         {item(<SquarePen size={16} className="text-ink-secondary" />, t("task.newShort"), () => dispatch({ type: "newTask", botId: bot.id }))}
         {admin && item(<FolderOpen size={16} className="shrink-0 text-ink-secondary" />, t("task.folder.new"), () => onNewTaskFolder(bot.id))}
@@ -458,7 +454,23 @@ export function BotContextMenu({
         ]),
       ]}
       {readError?.botId === bot.id && <p role="alert" className="px-2 py-1.5 text-[12px] text-danger">{readError.message}</p>}
-    </div>,
-    document.body,
-  )}</>;
+    </>
+  );
+  return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{sheet
+    ? <PanelActionSheet title={bot.name} label={label} opener={() => document.querySelector<HTMLElement>(`[data-sidebar-bot-row="${CSS.escape(bot.id)}"]`)} onClose={onClose}>{items}</PanelActionSheet>
+    : createPortal(
+      <div
+        ref={menuRef}
+        data-bot-menu
+        data-sidebar
+        role="menu" data-look="menu"
+        aria-label={label}
+        onKeyDown={navigateThreadMenu}
+        style={{ top: shown.y, left: shown.x }}
+        className={cn("fixed z-40 max-h-[calc(100dvh-16px)] w-max min-w-[198px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain", MENU_SHEET, motion.className)} {...motion.exitProps}
+      >
+        {items}
+      </div>,
+      document.body,
+    )}</>;
 }

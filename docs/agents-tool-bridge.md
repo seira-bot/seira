@@ -19,8 +19,10 @@ have been listed.
 It is off by default, except for a bot on a local model: one picked from a local
 server, or one on an OpenAI-compatible engine whose URL is on this machine or
 network. A small window cannot spare the full list, so those bots get the bridge
-without the switch. `SEIRA_AGENTS_TOOL_BRIDGE=0` turns that off too, and the rules
-under "Which bots and engines get it" still apply.
+without the switch. So does a bot on a Direct API or Company Codex engine whose
+model gets the whole list from Codex (see "Codex"). `SEIRA_AGENTS_TOOL_BRIDGE=0`
+turns both off too, and the rules under "Which bots and engines get it" still
+apply.
 
 ## Why it stays off by default
 
@@ -49,27 +51,32 @@ binary, a loopback Responses endpoint and the catalog goldens, without a
 login. It reports the bytes of agents tool definitions in the first request
 of a turn.
 
-On Codex 0.179.0 the three launch modes (ChatGPT plan, Direct API, own API
+On Codex 0.180.0 the three launch modes (ChatGPT plan, Direct API, own API
 key) gave the same numbers:
 
 | Model | Full catalog | Bridged |
 |---|---|---|
 | gpt-5.6-sol, gpt-5.5 (tool search in Codex's list) | 0 bytes, deferred | 0 bytes, deferred |
-| gpt-5.4, gpt-5.4-mini, or a model Codex does not list | 87,846 bytes | 20,527 bytes |
+| gpt-5.4-mini, or another model Codex does not list | 87,859 bytes | 20,527 bytes |
 
 - Codex 0.159.0, 0.165.0, 0.170.0 and 0.175.0 sent no agents definitions
   for gpt-5.6-sol and gpt-5.5 either.
 - `features.tool_search=false`, which the ChatGPT plan and Direct API
   launches pass, does not change this. Codex now ignores the flag.
 
-So the bridge stays off for Codex: on Seira's default Codex model it would
-change nothing. A Codex turn on a model outside Codex's list, which includes
-Direct API and Company engines that serve other models, still pays about 22k
-tokens a call for the catalog. Bridging those turns needs Codex's own
-configuration and hooks examined first (see "Which bots and engines get it").
+So Seira bridges a Codex turn only on a model without tool search, and does so
+without the switch, on Direct API and Company engines. The first request of a
+gpt-5.4-mini turn through Direct API is then 59,841 bytes instead of 127,149.
 
-The probe does not cover a ChatGPT sign-in: Codex may then read its model list
-from the account, so an older model could have tool search there.
+Seira asks the CLI which models have tool search (`codex debug models
+--bundled`, once per CLI version, when it describes its engines) and matches a
+model to that list as Codex does: the longest listed name it starts with, then
+the same without one `provider/` in front. While the CLI has not answered, or
+answers something else, the turn is not bridged.
+
+A Codex turn on a ChatGPT sign-in is never bridged. Codex may then read its
+model list from the account, so an older model could have tool search there,
+and it works from the person's own Codex configuration.
 
 ## Turning it on
 
@@ -119,7 +126,8 @@ name can be read by Seira too:
 |---|---|---|
 | Claude Code | Yes, with the exceptions below | The agents server is pre-allowed as a whole (`--allowedTools mcp__agents`, `server/drivers/claude.ts:1673`), and the settings the CLI reads for the turn are checked. |
 | API models: OpenAI-compatible, Cerebras, Greenference, ModelGo, Grok API, Groq, Meta, MiniMax, Mistral | Yes | The chat runtime never asks for the agents server (`server/drivers/chat-mcp-tools.ts:371`) and reads no configuration of the person's about a tool. |
-| Codex, including the ChatGPT plan | No | Codex reads a layered configuration of its own: `config.toml` under `CODEX_HOME` or `~/.codex`, a Company engine's own home under Seira's data, a trusted project's `.codex/config.toml`, `/etc/codex/config.toml` and `/etc/codex/managed_config.toml`; and it has `PreToolUse` and `PermissionRequest` hooks of its own. Any of these can take a rule about a tool by name, and this version does not examine them. |
+| Codex on Direct API or a Company model | On a model without tool search, with the exceptions below | The agents server is mounted with `default_tools_approval_mode="approve"` (`server/drivers/codex.ts`), and the engine has a Codex home of its own under Seira's data, so what Codex reads for the turn can be checked. |
+| Codex on a ChatGPT sign-in | No | It works from the person's own `config.toml`, hooks and account settings. |
 | Pi | No | pi is launched with `-e` for Seira's extension and nothing that keeps the person's own extensions out (`server/drivers/pi.ts`, `PI_ARGS`), in the person's home. Pi loads the extensions it finds there, and an extension's `tool_call` handler can block a call by the name it sees, as Seira's own does (`server/drivers/pi-mcp-extension.ts`). This version does not examine them. |
 | ACP agents: Grok, Kimi, Droid, Cursor, Antigravity, OpenCode, Qwen, Hermes, Cline, Gemini, custom | No | They keep their own permissions. "Allow for this session" hands the agent its own remembered approval ([approval levels](approval-levels.md)); given once for a harmless `use_tool` call it would cover every hidden tool. A reviewer would also lose the read-only marks the hidden reads carry, and Grok has native tools named `use_tool` and `search_tool`. |
 | Muse Code, and any engine not named above | No | Not shown to qualify. |
@@ -212,6 +220,41 @@ An organisation or a project that uses any of these to restrict Seira's
 own tools should leave the bridge off: a rule there would see `use_tool`, not
 the tool it ran.
 
+### Codex on Direct API or a Company model
+
+Codex can judge a tool by its name through a hook (`PreToolUse`,
+`PermissionRequest`), through `mcp_servers.agents` in any layer of its
+configuration, or through an administrator's requirements. Rather than read
+each rule, `server/agents-bridge-codex.ts` does not bridge a turn when any of
+these is there:
+
+- `config.toml`, `requirements.toml`, `managed_config.toml` or `hooks.json` in
+  the machine's Codex folder: `/etc/codex`, or `%ProgramData%\OpenAI\Codex` on
+  Windows. What the file says is not looked at.
+- `hooks.json` in the engine's own Codex home, or a `config.toml` there with any
+  key other than `projects`, `notice`, `tui`, `model` and
+  `model_reasoning_effort` (Codex writes the first two itself), or one that
+  cannot be read as TOML.
+- `.codex/config.toml` or `.codex/hooks.json` in the folder the turn runs in or,
+  inside a git repository, in any folder from there up to the repository's top.
+  Both the folder's path as given and its real path are followed.
+- A `CODEX_…TOKEN` variable, such as `CODEX_ACCESS_TOKEN`, in Seira's environment
+  or the engine's: Codex signs in with it even on Direct API, and then follows
+  the policy that account's organisation sends.
+- Seira runs as a Flatpak: Codex then runs outside it and reads files Seira
+  cannot see.
+- A repository whose `.git/HEAD` is not a plain file, which Codex may walk past.
+- A `.git` that is a file: the folder is a linked worktree or a submodule, and
+  Codex takes a linked worktree's hooks from the main checkout.
+
+Plugins, which can bring hooks, are off on every turn Seira starts
+(`features.plugins=false`).
+
+**Not read.** macOS managed preferences, and on Windows a requirements file whose
+place is set in the registry (`SOFTWARE\Policies\OpenAI\Codex`). An
+organisation that uses either to restrict Seira's own tools should set
+`SEIRA_AGENTS_TOOL_BRIDGE=0`.
+
 ## What changes for the person
 
 Tool rows in a conversation, work summaries and the daily log name a bridged
@@ -222,8 +265,8 @@ exists, keeps its own name.
 In a conversation this renaming happens only on a turn that was bridged. On
 any other turn a tool called `use_tool` is left as it is: it belongs to some
 other server. On a bridged turn the engines that are covered report a tool
-with its server (`mcp__agents__use_tool` on Claude Code, `agents_use_tool` on
-the chat runtime); were one to report a bare `use_tool`, another MCP server's
+with its server (`mcp__agents__use_tool` on Claude Code and Codex,
+`agents_use_tool` on the chat runtime); were one to report a bare `use_tool`, another MCP server's
 own tool of that name that happened to name one of Seira's tools would
 be shown under the name it was given.
 
@@ -248,7 +291,7 @@ names instead.
 ## Checking a change
 
 ```sh
-pnpm exec vitest run server/drivers/agents-bridge.test.ts server/drivers/agents-bridge-wire.test.ts server/drivers/agents-bridge-chat.test.ts server/drivers/agents-proxy.test.ts server/agents-bridge-switch.test.ts server/agents-bridge-names.test.ts server/agents-bridge-gates.test.ts server/agents-bridge.e2e.test.ts
+pnpm exec vitest run server/drivers/agents-bridge.test.ts server/drivers/agents-bridge-wire.test.ts server/drivers/agents-bridge-chat.test.ts server/drivers/agents-proxy.test.ts server/agents-bridge-switch.test.ts server/agents-bridge-codex.test.ts server/drivers/codex-tool-search.test.ts server/agents-bridge-names.test.ts server/agents-bridge-gates.test.ts server/agents-bridge.e2e.test.ts
 ```
 
 The bridged list is pinned byte for byte, like the catalog itself. After any

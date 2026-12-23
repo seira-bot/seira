@@ -271,6 +271,9 @@
   cursor: pointer;
   transition: background-color 120ms;
 }
+.power-toast[data-panel-phone] .power-toast-button {
+  height: 44px;
+}
 .power-toast-button:hover {
   background: color-mix(in srgb, var(--color-control) 88%, var(--color-ink));
 }

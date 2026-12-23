@@ -103,6 +103,13 @@ describe("which AI carries on while one is limited", () => {
       .toEqual([on("claude-api", "claude-opus-5-5")]);
   });
 
+  it("names every backup the person chose, also one that cannot run now, unless nothing carries on by itself", () => {
+    const chosen = () => [on("claude", "claude-opus-5-5"), on("codex", "gpt-6-mini")];
+    const limited = { chosen, blockedUntil: (id: string) => id === "claude" ? NOW + HOUR : null };
+    expect(takeover(limited).instance.chosenBackups("kai", on("opencode", "go-default"))).toEqual(chosen());
+    expect(takeover({ ...limited, enabled: () => false }).instance.chosenBackups("kai", on("opencode", "go-default"))).toEqual([]);
+  });
+
   it("takes the backups the person chose, in their order, and never the limited AI", () => {
     const { instance } = takeover({ chosen: () => [on("opencode", "go-default"), on("codex", "gpt-6-mini"), on("claude", "claude-opus-5-5")] });
     expect(instance.backups("kai", on("codex", "gpt-6"))).toEqual([on("opencode", "go-default"), on("claude", "claude-opus-5-5")]);

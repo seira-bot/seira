@@ -1,10 +1,11 @@
-import { memo, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useRef, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Activity, BellOff, MoreHorizontal } from "lucide-react";
 
 import { botShowsUnread } from "@/lib/bot-unread";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { closePanelActivity, openPanelActivity, usePanelActivityOpen } from "@/lib/panel-activity";
+import { usePanelPhone } from "@/lib/panel-sidebar";
 import { panelActivity, panelStatusCounts } from "@/lib/panel-threads";
 import { stepKey, type BotDropPlace } from "@/lib/sidebar-bot-drop";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
@@ -21,6 +22,7 @@ import { AdvancedRoomStack } from "./SidebarAdvancedRows";
 import { BotDropLine, botRowDropClass } from "./SidebarBotDrag";
 import { rowSelectedSurface } from "./SidebarRowMarkers";
 import { SIMPLE_ROW_FOCUS } from "./SidebarSimpleTop";
+import { useLongPress } from "./tile-long-press";
 
 type Menu = { x: number; y: number };
 type Drag = { row: HTMLAttributes<HTMLDivElement>; drop: BotDropPlace | null | undefined; dragging: boolean | undefined; step: (direction: -1 | 1) => void };
@@ -52,12 +54,23 @@ function PanelRow({ id, kind, name, avatar, unread, muted, waiting, density, onO
   const open = () => { closePanelActivity(); onOpen(); };
   const [renaming, setRenaming] = useState(false);
   const icons = density === "icons";
+  const phone = usePanelPhone();
+  const button = useRef<HTMLDivElement>(null);
+  const openMenu = (element: Element) => {
+    const rect = element.getBoundingClientRect();
+    onMenu({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+  };
+  const press = useLongPress(() => { if (phone && !renaming && button.current) openMenu(button.current); });
   const label = panelRowLabel(name, waiting, unread, muted);
   const menuAt = (event: MouseEvent | KeyboardEvent) => {
     event.preventDefault();
-    if ("clientX" in event && event.type === "contextmenu") return onMenu({ x: event.clientX, y: event.clientY });
-    const rect = event.currentTarget.getBoundingClientRect();
-    onMenu({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+    if (!("clientX" in event && event.type === "contextmenu")) return openMenu(event.currentTarget);
+    if (!phone || press.claim()) onMenu({ x: event.clientX, y: event.clientY });
+  };
+  const onClick = (event: MouseEvent) => {
+    // The sidebar closes over a click on a row, so the end of a hold or a drag must not reach it.
+    if (phone && event.detail > 0 && press.dropsLift()) return event.stopPropagation();
+    if (!renaming && !(event.target instanceof HTMLInputElement)) open();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (renaming) return;
@@ -74,12 +87,12 @@ function PanelRow({ id, kind, name, avatar, unread, muted, waiting, density, onO
   return (
     <div className={cn("group relative", drag && botRowDropClass(drag.drop, drag.dragging))} data-panel-row={kind} data-bot-drop={drag?.drop ?? undefined} {...(drag && !renaming ? drag.row : {})}>
       {drag && <BotDropLine place={drag.drop} />}
-      <div role={renaming ? undefined : "button"} tabIndex={renaming ? undefined : 0} data-panel-row-button={id} {...(kind === "bot" ? { "data-sidebar-bot-row": id } : { "data-sidebar-group-row": id })}
+      <div ref={button} role={renaming ? undefined : "button"} tabIndex={renaming ? undefined : 0} data-panel-row-button={id} {...(kind === "bot" ? { "data-sidebar-bot-row": id } : { "data-sidebar-group-row": id })}
         aria-label={renaming ? undefined : label} title={icons ? name : undefined} aria-current={current && !renaming ? "true" : undefined}
         aria-keyshortcuts={drag ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
-        onClick={(event) => { if (!renaming && !(event.target instanceof HTMLInputElement)) open(); }} onContextMenu={menuAt} onKeyDown={onKeyDown}
+        {...(phone ? press.handlers : {})} onClick={onClick} onContextMenu={menuAt} onKeyDown={onKeyDown}
         className={cn("relative flex w-full cursor-default items-center rounded-lg text-left", SIMPLE_ROW_FOCUS,
-          icons ? "h-11 justify-center" : "h-9 gap-2 ps-2 pe-9", current ? rowSelectedSurface : "hover:bg-raised/50")}>
+          icons ? "h-11 justify-center" : phone ? "h-12 select-none gap-2 ps-2 pe-12 [-webkit-touch-callout:none]" : "h-9 gap-2 ps-2 pe-9", current ? rowSelectedSurface : "hover:bg-raised/50")}>
         <span className={cn("relative flex shrink-0", muted && "opacity-60")}>{avatar}{icons && pill}</span>
         {!icons && <>
           <span data-panel-row-name="" className={cn("min-w-0 flex-1 truncate text-[0.875rem] leading-[1.125rem]", unread ? "font-semibold text-ink" : "font-normal text-ink-secondary", muted && "opacity-60")}>
@@ -92,9 +105,9 @@ function PanelRow({ id, kind, name, avatar, unread, muted, waiting, density, onO
       </div>
       {!icons && !renaming && <button type="button" aria-label={t("sidebar.bot.actions", { name })} title={t("sidebar.bot.actions", { name })} aria-haspopup="menu"
         onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); onMenu({ x: rect.left, y: rect.bottom }); }}
-        className={cn("absolute end-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink",
-          current ? "opacity-100" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 touch:pointer-events-auto touch:opacity-100")}>
-        <MoreHorizontal aria-hidden="true" size={15} />
+        className={cn("absolute end-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink", phone && "size-11",
+          current || phone ? "opacity-100" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 touch:pointer-events-auto touch:opacity-100")}>
+        <MoreHorizontal aria-hidden="true" size={phone ? 18 : 15} />
       </button>}
     </div>
   );

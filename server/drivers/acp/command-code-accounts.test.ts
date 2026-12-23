@@ -1,4 +1,5 @@
 // Command Code's accounts with synthetic keys only: which key a process gets, and that no conversation changes accounts.
+import { scryptSync } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,12 +13,17 @@ import { DATA_DIR, ensureDirs } from "../../config.ts";
 import type { ProviderInstance, SendTurnInput } from "../../contracts.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents } from "../../testing/events.ts";
-import { bindCommandCodeAccount, carryCommandCodeAccounts, commandCodeAccountsOf, commandCodeHome, mixCommandCodeAccounts, newCommandCodeAccountId, outsideLoginPaths, removeCommandCodeAccount, signOutCommandCodeAccount } from "./command-code-accounts.ts";
+import { bindCommandCodeAccount, carryCommandCodeAccounts, commandCodeAccountsOf, commandCodeCredential, commandCodeHome, mixCommandCodeAccounts, newCommandCodeAccountId, outsideLoginPaths, removeCommandCodeAccount, signOutCommandCodeAccount } from "./command-code-accounts.ts";
 import { CommandCodeAgentDriver } from "./command-code.ts";
 
 vi.mock("../../atomic.ts", async (original) => {
   const real = await original<typeof import("../../atomic.ts")>();
   return { ...real, writeFileDurably: vi.fn(real.writeFileDurably) };
+});
+
+vi.mock("node:crypto", async (original) => {
+  const real = await original<typeof import("node:crypto")>();
+  return { ...real, scryptSync: vi.fn(real.scryptSync) };
 });
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
@@ -173,6 +179,18 @@ describe("the login outside Seira", () => {
     expect(launches()).toEqual([]);
     expect((await send("thread")).ok, "the refused start bound nothing").toBe(true);
     expect(keys()).toEqual([B]);
+  });
+
+  it.each([["empty", () => login("")], ["deleted", () => rmSync(join(home, ".commandcode", "auth.json"))]])("keeps nothing of a login in memory once its file is %s", (_how, logout) => {
+    const look = () => commandCodeCredential({ [homeVar]: home }, id);
+    login(A);
+    look();
+    const hashed = vi.mocked(scryptSync).mock.calls.length;
+    logout();
+    expect(look()).toBeNull();
+    login(A);
+    expect(look()).not.toBeNull();
+    expect(vi.mocked(scryptSync).mock.calls.length).toBe(hashed + 1);
   });
 
   it("starts nothing when signed out, though a login may appear later", async () => {
@@ -361,6 +379,24 @@ describe("added accounts", () => {
     expect(existsSync(join(commandCodeHome(one.id), ".."))).toBe(false);
     expect(readFileSync(join(DATA_DIR, "providers", "command-code", "conversations.json"), "utf8")).not.toContain(one.id);
     removeCommandCodeAccount("commandCode");
+  });
+
+  it.each([["signs out", signOutCommandCodeAccount], ["is removed", removeCommandCodeAccount]])("keeps nothing of a key in memory once its account %s", async (_when, end) => {
+    const one = await added(A), two = await added(B);
+    const folder = join(commandCodeHome(one.id), ".."), saved = readFileSync(join(folder, "account.json"), "utf8");
+    const { digest } = commandCodeCredential({}, one.id)!;
+    commandCodeCredential({}, two.id);
+    const hashed = vi.mocked(scryptSync).mock.calls.length;
+    commandCodeCredential({}, one.id);
+    expect(vi.mocked(scryptSync).mock.calls.length, "a second look needs no hash").toBe(hashed);
+    end(one.id);
+    // Only a look at the same key and generation can show whether its hash was still there.
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "account.json"), saved, { mode: 0o600 });
+    expect(commandCodeCredential({}, one.id)?.digest).toBe(digest);
+    expect(vi.mocked(scryptSync).mock.calls.length).toBe(hashed + 1);
+    commandCodeCredential({}, two.id);
+    expect(vi.mocked(scryptSync).mock.calls.length, "the other account's stays").toBe(hashed + 1);
   });
 
   it("takes no key for an account that was removed before its first sign-in", async () => {

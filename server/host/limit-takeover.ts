@@ -292,6 +292,8 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
 
   return {
     backups,
+    /** Every backup the person chose for a limit or an outage, also one that cannot run now: it may by the time one comes. */
+    chosenBackups: (botId: string, from: ModelSelection): ModelSelection[] => deps.enabled?.() === false ? [] : deps.chosen(botId, from),
     /** Whether `to` may take over a turn `from`'s usage limit refused, with account rotation as the person set it. */
     limitBackupAllowed(from: TakeoverAccount, to: TakeoverAccount): boolean {
       const engines = deps.rotates?.() ? deps.engines() : [], find = (id: string) => engines.find((engine) => engine.instanceId === id);

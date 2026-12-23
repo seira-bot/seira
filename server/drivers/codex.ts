@@ -68,6 +68,8 @@ import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptF
 import { extractMcpImages } from "../mcp-tool-images.ts"; import { codexImageInputs, withoutInlineImages } from "./codex-images.ts";
 import { parseProtocolAskQuestions, questionChoices } from "../../shared/ask-question.ts";
 import { codexQuestionReply, openAsyncQuestion, type CodexAsk } from "./codex-questions.ts";
+import { learnCodexToolSearch } from "./codex-tool-search.ts";
+import { USE_TOOL } from "./agents-bridge.ts";
 import { codexReleaseUpdate, codexUpdateCommand } from "./codex-update.ts";
 export { codexUpdateCommand };
 import { customApprovalParams, namedApprovalParams, permissionProfileUnsupported, withFolderGrants, withResolvedSandbox, type CodexApprovalParams } from "./codex-approval-params.ts"; import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts"; import { BROWSER_PROXY_TIMEOUT_MS, COMPUTER_PROXY_TIMEOUT_MS } from "../harness-budget.ts";
@@ -991,7 +993,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 : item.type === "fileChange"
                   ? "edit"
                   : item.type === "mcpToolCall"
-                    ? (runs ?? item.tool ?? item.name ?? "mcp")
+                    ? (runs ?? (item.tool === USE_TOOL && item.server ? `mcp__${item.server}__${USE_TOOL}` : item.tool) ?? item.name ?? "mcp")
                     : item.type === "webSearch"
                       ? "web_search"
                       : null;
@@ -1465,6 +1467,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     const warning = planWarning ?? (planAuth && !planRenewal.noteVersion(version) ? "Update Codex to 0.165.0 or newer to renew ChatGPT credentials during a running task." : undefined);
     if (planAuth) return { state: "available", version, chatgptPlan: true, billing: "subscription", ...await planAuth.snapshot(), update: await codexReleaseUpdate(version, config.cli),
       ...(warning ? { warning: { title: "Check ChatGPT connection", message: warning } } : {}) };
+    if (routed) await learnCodexToolSearch(config.cli, version, env);
     if (config.endpoint) return { state: "available", version, authenticated: Boolean(input.environment.SEIRA_CODEX_API_KEY && input.environment.CODEX_HOME), billing: "metered" };
     if (config.managed) return { state: "available", version, authenticated: Boolean(input.environment.SEIRA_COMPANY_API_KEY && input.environment.CODEX_HOME), billing: "metered" };
     const previousCliVersion = modelsCliVersion;

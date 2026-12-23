@@ -132,11 +132,10 @@ export function commandCodeCredential(env: Env, instanceId: string): CommandCode
       }
       facts = [source, ...API_TARGET_ENV.map((name) => env[name] ?? null)];
     }
-    if (!key) return null;
-    return { key, digest: digestOf(JSON.stringify([instanceId, ...facts, key])) };
-  } catch {
-    return null;
-  }
+    if (key) return { key, digest: digestOf(instanceId, JSON.stringify([instanceId, ...facts, key])) };
+  } catch {}
+  digests.delete(instanceId);
+  return null;
 }
 
 /** An added account's environment: its own HOME, and none of the server's Command Code settings, whatever their case. */
@@ -173,20 +172,20 @@ function digestSecret(): string {
   return secret;
 }
 
-/** A slow hash, as for a password, so each credential's is kept in memory. */
-const digests = new Map<string, string>();
-function digestOf(credential: string): string {
-  const secret = digestSecret(), known = `${secret}${credential}`;
-  let digest = digests.get(known);
-  if (digest === undefined) {
-    if (digests.size >= 64) digests.clear();
-    digests.set(known, digest = scryptSync(credential, secret, 32).toString("hex"));
-  }
+/** A slow hash, as for a password, so the one of each instance's credential is kept in memory. Security: an entry holds
+ * the key, so it goes when the account signs out. */
+const digests = new Map<string, { of: string; digest: string }>();
+function digestOf(instanceId: string, credential: string): string {
+  const secret = digestSecret(), of = `${secret}${credential}`, known = digests.get(instanceId);
+  if (known?.of === of) return known.digest;
+  const digest = scryptSync(credential, secret, 32).toString("hex");
+  digests.set(instanceId, { of, digest });
   return digest;
 }
 
 /** One conversation's accounts on one instance, by the Start fresh divider its messages follow ("" before any). Each part
- * stays with the account its first turn ran on. */
+ * stays with the account its first turn ran on. Security: a conversation without a row may be read by every account, so its
+ * row stays after it is deleted: its text can live on in a backup, a hand-off or a run, and come back from there. */
 type ConversationAccounts = Record<string, string>;
 /** The account of a conversation from before Seira kept track: no credential matches it. */
 const UNTRACKED = "untracked";
@@ -307,6 +306,7 @@ export function trackCommandCodeAccounts(ran: () => Iterable<TrackedConversation
  * nothing of it could be saved; the account is then signed out until this server ends. */
 export function signOutCommandCodeAccount(instanceId: string): void {
   signedOutHere.add(instanceId);
+  digests.delete(instanceId);
   const attempts = [
     () => writeAccount(instanceId),
     // A full disk refuses a write but not a removal.

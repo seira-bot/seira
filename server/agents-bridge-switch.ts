@@ -2,19 +2,22 @@
 // Security invariant: the default is no bridge. A use_tool call reaches the host and the engine as
 // use_tool, so a turn is bridged only when nothing judges an agents tool by its own name: the bot has
 // no tool selection and its engine pre-approves the whole agents server.
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { parseToolScope } from "../shared/tool-scope.ts";
 
+import { codexRefusal, codexSystemFolder } from "./agents-bridge-codex.ts";
 import { bridgedCallName } from "./agents-bridge-names.ts";
 import { TOOL_BRIDGE_ENV } from "./drivers/agents-bridge.ts";
+import { codexDefersTools } from "./drivers/codex-tool-search.ts";
 import { decodeInjectId } from "./drivers/local-inject.ts";
 import { onThisNetwork } from "./drivers/openai-compat.ts";
 import { claudeCliSupports, parseClaudeCliVersion, resolveClaudeConfigDir } from "./drivers/claude.ts";
 import { claudeToolSearchOn, claudeToolSearchSetting } from "./drivers/claude-tool-search.ts";
 import { AGENTS_NODE_FLAG, ownNode, SPAWNED_PROXIES } from "./proxy-paths.ts";
+import { settingsFileText } from "./settings-file-text.ts";
 
 export { TOOL_BRIDGE_ENV };
 
@@ -76,10 +79,12 @@ export function turnEngine(
   };
 }
 
-/** The person's home and managed Claude Code policy files; passed in so a test never reads the real ones. */
+/** The person's home, the managed Claude Code policy files and the machine's Codex folder; passed in so a test never
+ * reads the real ones. */
 export interface EngineHost {
   home: string;
   managedPolicyFiles: readonly string[];
+  codexSystemFolder?: string;
 }
 
 const CHAT_RUNTIME_DRIVERS: ReadonlySet<string> = new Set(["cerebras", "greenference", "modelgo", "grok", "groq", "meta", "minimax", "mistral", "openai-compat"]);
@@ -117,21 +122,6 @@ export function claudeManagedPolicyFiles(platform: NodeJS.Platform = process.pla
   if (platform === "darwin") return ["/Library/Application Support/ClaudeCode/managed-settings.json"];
   if (platform === "win32") return ["C:\\Program Files\\ClaudeCode\\managed-settings.json", "C:\\ProgramData\\ClaudeCode\\managed-settings.json"];
   return ["/etc/claude-code/managed-settings.json"];
-}
-
-const SETTINGS_FILE_MAX_BYTES = 1024 * 1024;
-
-/** A settings file's text, null when absent, or "unreadable". Security: only a regular file of at most
- * 1 MB is opened, so a FIFO (which would hold the server's one thread), socket or device never is. */
-function textOf(file: string): string | null | "unreadable" {
-  try {
-    const stat = statSync(file);
-    if (!stat.isFile() || stat.size > SETTINGS_FILE_MAX_BYTES) return "unreadable";
-    return readFileSync(file, "utf8");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === "ENOENT" || code === "ENOTDIR" ? null : "unreadable";
-  }
 }
 
 /** The files of a managed policy's `managed-settings.d` drop-in folder, or "unreadable". */
@@ -193,7 +183,7 @@ type SettingsReading = "silent" | "names" | "hooks" | "wildcard" | "managed-only
  * Seira's own hooks reach the CLI through a private --settings file this never reads, so none of
  * them may be a PreToolUse or PermissionRequest hook. */
 function claudeSettings(file: string, managed: boolean): SettingsReading {
-  const text = textOf(file);
+  const text = settingsFileText(file);
   if (text === null) return "silent";
   if (text === "unreadable") return "unreadable";
   if (namesAgentsServer(text)) return "names";
@@ -248,11 +238,8 @@ function claudeRefusal(cfg: BridgeConfig, engine: BridgeEngine, env: NodeJS.Proc
 
 /** Why this engine's turns are not bridged, or null. An engine qualifies only when the harness
  * pre-approves the whole agents server and everything the engine reads that could name an agents tool
- * can be read here: Claude Code (claudeRefusal) and the chat runtime, which never asks for an agents
- * tool and reads no per-tool configuration. Left out:
- *   Codex       reads layered config.toml files (CODEX_HOME or ~/.codex, a trusted project's .codex/,
- *               /etc/codex, managed_config.toml) and PreToolUse/PermissionRequest hooks, any of which
- *               can name a tool.
+ * can be read here: Claude Code (claudeRefusal), Codex with a home of its own (codexRefusal) and the chat
+ * runtime, which never asks for an agents tool and reads no per-tool configuration. Left out:
  *   Pi          loads the extensions in the person's home, and an extension's tool_call handler can
  *               block a call by the name it sees.
  *   ACP agents  keep their own permissions: one "always allow" for use_tool would cover every hidden
@@ -268,7 +255,7 @@ export function engineBridgeRefusal(
   const { driverKind } = engine;
   if (driverKind === "claudeAgent") return claudeRefusal(cfg, engine, env, host);
   if (CHAT_RUNTIME_DRIVERS.has(driverKind)) return null;
-  if (driverKind === "codex") return "Codex reads its own layered configuration and hooks, which this version does not examine";
+  if (driverKind === "codex") return codexRefusal(engine, env, host.home, host.codexSystemFolder ?? codexSystemFolder());
   if (driverKind === "piAgent") return "Pi loads the person's own extensions, which can block a tool by its name, and this version does not examine them";
   return "this engine keeps its own tool permissions";
 }
@@ -284,6 +271,13 @@ function claudeDefersAgentsTools(engine: BridgeEngine | null | undefined, env: N
   return claudeToolSearchOn(claudeToolSearchSetting(engine.cwd ?? host.home, turnEnv));
 }
 
+/** Whether Codex sends this turn's model every agents tool in full: about 22,000 tokens on every call. False too while
+ * the CLI has not said which models it defers tools for. */
+function codexSendsWholeCatalog(bot: { modelSelection?: { model?: unknown } } | null | undefined, engine: BridgeEngine | null | undefined): boolean {
+  const model = bot?.modelSelection?.model;
+  return engine?.driverKind === "codex" && typeof model === "string" && codexDefersTools(engine.version, model) === false;
+}
+
 /** Why a turn of `bot` on `engine` is not bridged, or null: the one decision. Security: anything thrown
  * means no bridge, and the log names only the error's class and code, never its message (it may hold a
  * path or file content). */
@@ -296,7 +290,9 @@ export function agentsToolBridgeRefusal(
 ): string | null {
   try {
     const localModel = runsLocalModel(bot, engine);
-    if (!agentsToolBridgeEnabled(cfg, env) && (env[TOOL_BRIDGE_ENV] === "0" || !localModel)) return "the switch is off";
+    const wholeCatalog = codexSendsWholeCatalog(bot, engine);
+    if (!agentsToolBridgeEnabled(cfg, env) && (env[TOOL_BRIDGE_ENV] === "0" || !(localModel || wholeCatalog))) return "the switch is off";
+    if (engine?.driverKind === "codex" && !wholeCatalog) return "Codex defers the agents tools on this model, or has not said whether it does";
     if (!localModel && claudeDefersAgentsTools(engine, env, host)) return "Claude Code defers the agents tools on this turn";
     // Security: selection gates match the name in the call, so any selection, even one that permits
     // everything or cannot be read, means no bridge.
@@ -376,7 +372,7 @@ export function applyAgentsBridge<Agents extends { env: Record<string, string> }
 }
 
 /** A tool call's row name: on a bridged turn an agents use_tool naming a catalog tool reads as that tool.
- * Elsewhere use_tool may be another server's (Grok's native one, or one on Codex, whose events omit the server). */
+ * Elsewhere use_tool may be another server's (Grok's native one). */
 export function bridgedToolTitle(threadId: string, title: string, input: unknown): string {
   return BRIDGED_THREADS.has(threadId) ? bridgedCallName(title, input) : title;
 }

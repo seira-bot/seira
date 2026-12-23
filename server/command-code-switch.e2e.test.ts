@@ -34,11 +34,11 @@ const messages = async (threadId: string) => (await api("GET", `/api/threads/${t
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), "seira-command-code-switch-"));
   prompts = join(home, "prompts");
-  for (const folder of ["tmp", ".commandcode", `prompts/${A}`, `prompts/${B}`]) mkdirSync(join(home, folder), { recursive: true });
+  for (const folder of ["tmp", ".commandcode", `prompts/${A}`, `prompts/${B}`, "prompts/no-account"]) mkdirSync(join(home, folder), { recursive: true });
   const command = join(home, "command-code.mjs");
   writeFileSync(command, `#!/usr/bin/env node
 import { appendFileSync, writeFileSync } from "node:fs";
-const key = process.env.COMMAND_CODE_API_KEY;
+const key = process.env.COMMAND_CODE_API_KEY ?? "no-account";
 const emit = process.stdin.emit;
 process.stdin.emit = function (name, ...rest) {
   if (name === "data" && String(rest[0]).includes("SWITCHNOW")) writeFileSync(${JSON.stringify(join(home, ".commandcode", "auth.json"))}, ${JSON.stringify(JSON.stringify({ apiKey: B, userName: "someone" }))});
@@ -52,6 +52,7 @@ await import(${JSON.stringify(pathToFileURL(join(ROOT, "server/testing/fake-acp-
     instances: {
       commandCode: { driver: "commandCodeAgent", config: { cli: command, fullAuto: true } },
       failing: { driver: "opencodeGo", config: { cli: join(ROOT, "server/testing/fake-acp-cli.ts") }, environment: { FAKE_ACP_MODELS: "fixture/failing", FAKE_ACP_RPC_FAILURE_FILE: join(home, "failure.json"), FAKE_ACP_RPC_FAILURE_METHOD: "initialize" } },
+      working: { driver: "opencodeGo", config: { cli: command }, environment: { FAKE_ACP_MODELS: "fixture/working" } },
     },
     automaticRecovery: { enabled: true, backup: { instanceId: "commandCode", model: "agent-default" } },
     defaultModelSelection: { instanceId: "commandCode", model: "agent-default" },
@@ -60,12 +61,12 @@ await import(${JSON.stringify(pathToFileURL(join(ROOT, "server/testing/fake-acp-
   login(A);
   await start();
 }, 30_000);
-async function start() {
+async function start(env: NodeJS.ProcessEnv = {}) {
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
   const log = openSync(join(home, "server.log"), "a", 0o600);
   try {
-    child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "server/index.ts")], { cwd: ROOT, env: verificationServerEnvironment({}, home, port), stdio: ["ignore", log, log] });
+    child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "server/index.ts")], { cwd: ROOT, env: { ...verificationServerEnvironment({}, home, port), ...env }, stdio: ["ignore", log, log] });
   } finally { closeSync(log); }
   await vi.waitFor(async () => {
     const health = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1000) });
@@ -216,4 +217,35 @@ it("carries no report to the second account after its chat is deleted for good, 
   expect((await run(own)).status).toBe("completed");
   expect(sent(B).some((line) => line.includes("Say what changed: own"))).toBe(true);
   expect(sent(B).filter((line) => SAID_ON_A.test(line))).toEqual([]);
+}, 120_000);
+
+it.each([
+  { when: "at a usage limit", recovery: false, env: {} },
+  { when: "for a failed start", recovery: true, env: { SEIRA_QUOTA_SWITCH: "0" } },
+])("carries no report to an AI whose backup $when is the second account, also after its chat is deleted for good", async ({ recovery, env }) => {
+  const { bot } = await cli("new-bot", "--name", "Ada");
+  const routineId = (await api("POST", "/api/routines", { name: "Weekly", prompt: "Say what changed.", botId: bot.id, enabled: false, continuity: true,
+    schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } })).routine.id as string;
+  const run = async () => {
+    const { run } = await api("POST", `/api/routines/${routineId}/run`);
+    const now = async () => (await api("GET", "/api/routines")).runs.find((item: any) => item.id === run.id);
+    await expect.poll(async () => (await now())?.status, { timeout: 40_000 }).toBe("completed");
+    return (await now()).threadId as string;
+  };
+  const reported = await run();
+  await api("DELETE", `/api/bots/${bot.id}/tasks/${reported}`);
+  await api("DELETE", `/api/bots/${bot.id}/tasks/${reported}/permanent`);
+  await waitForExit(child, { signal: "SIGTERM" });
+  const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ ...config, automaticRecovery: { ...config.automaticRecovery, enabled: recovery } }));
+  await start(env);
+
+  await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "working", model: "fixture/working" } });
+  const carried = () => sent("no-account").filter((line) => line.includes("<previous-run")).length;
+  await run();
+  expect(carried(), "the backup is on the account of the report").toBe(1);
+  login(B);
+  await run();
+  expect(sent("no-account")).toHaveLength(2);
+  expect(carried(), "the backup is on another account").toBe(1);
 }, 120_000);

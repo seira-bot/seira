@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { readAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
 import { usePanelLayout } from "@/lib/panel-layout";
+import { usePanelPhone } from "@/lib/panel-sidebar";
 import { ANCHOR_EFFECTS, currentStep, stepNumber, TOUR_STEPS, withTourFinished, type TourEffect, type TourStep } from "@/lib/guided-tour";
 import { t } from "@/lib/i18n";
 import { hintSeenPatch } from "@/lib/onboarding";
@@ -50,6 +51,10 @@ export function EstatesOnServer() {
   const admin = useOwnerOrAdmin() === true;
   const shown = advanced && admin && !pageIsThisComputer() && !state.config?.cloudHome && !window.ogb?.remoteClient?.active;
   return shown ? <> {t("onboarding.tour.estates-server")}</> : null;
+}
+
+export function PanelHold() {
+  return usePanelPhone() ? <> {t("onboarding.tour.panel-hold")}</> : null;
 }
 
 const nativeSteps = ["tour.computer", "tour.computer-browser", "tour.apps", "tour.apps-panel"];
@@ -209,7 +214,7 @@ export function GuidedTour() {
       secondary={closing ? undefined : { label: t("onboarding.tour.skip"), onClick: finish }}
       onDone={finish}
     >
-      {copy(step, sendKeyLabel(sendKey))}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}{step.id === "tour.estates" && <EstatesOnServer />}
+      {copy(step, sendKeyLabel(sendKey))}{step.id === "tour.composer" && <PanelHold />}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}{step.id === "tour.estates" && <EstatesOnServer />}
       {failed && <p role="alert" className="mt-2 text-danger">{t("onboarding.tour.error")}</p>}
     </Spotlight>
   );

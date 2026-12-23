@@ -8,7 +8,7 @@ import { approvalModeFor } from "../../shared/approval-mode";
 import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
 import { ADV_ACTIONS_PAD_1, ADV_ACTIONS_PAD_3, AdvancedRoomStack, AdvancedRoomText, AdvancedThreadText } from "./SidebarAdvancedRows"; import { advancedSectionAdd } from "./sidebar-advanced-add"; import { formatRowTime } from "./sidebar-row-time"; import { BotRowPreview } from "./SidebarBotRowPreview";
 import { openBotRow, openRoomRow } from "@/state/thread-navigation";
-import { usePanelLayout } from "@/lib/panel-layout"; import { usePanelSidebar } from "@/lib/panel-sidebar"; import { PanelActivityRow, PanelBotRow, PanelRoomRow } from "./PanelSidebarRows"; import { commitBotName } from "./sidebar-bot-rename";
+import { usePanelLayout } from "@/lib/panel-layout"; import { usePanelPhone, usePanelSidebar } from "@/lib/panel-sidebar"; import { PanelActivityRow, PanelBotRow, PanelRoomRow } from "./PanelSidebarRows"; import { commitBotName } from "./sidebar-bot-rename";
 
 import { BotAvatar } from "./Avatar";
 import { BotModelBadge, botTooltip } from "./BotModelBadge"; import { SidebarBotRole } from "./BotRole";
@@ -94,6 +94,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { useBotUnread } from "./unread-notice";
 import { attentionHasRunningWork, attentionJumpActions, attentionUnpinAction, crossBotAttentionThreads, crossBotPinnedThreads, runningRoutineRun, SidebarBotActivity, sidebarBotActivityTasks, sidebarBotStatus } from "./SidebarBotActivity";
 import { SidebarNoBots, SidebarSectionTiles, SidebarTileGrid } from "./SidebarTiles";
+import { PanelActionSheet } from "./panel/PanelActionSheet";
 import { BotContextMenu } from "./SidebarBotMenu";
 export { BotContextMenu };
 import { PanelRowStatus, rowMark } from "./SidebarBotMarkBadge";
@@ -243,9 +244,9 @@ function RoomContextMenu({
   menu,
   onClose,
   onMoveToSection,
-  onDelete,
+  onDelete, sheet,
 }: {
-  menu: { groupId: string; x: number; y: number } | null;
+  menu: { groupId: string; x: number; y: number } | null; sheet: boolean;
   onClose: () => void;
   onMoveToSection: (groupId: string) => void;
   onDelete: (groupId: string) => void;
@@ -266,7 +267,7 @@ function RoomContextMenu({
     setDescribing(false);
   }, [menu]);
   useEffect(() => {
-    if (!menu) return;
+    if (!menu || sheet) return;
     const onDown = (e: MouseEvent) => {
       if (!(e.target instanceof Element) || !e.target.closest("[data-room-menu]")) onClose();
     };
@@ -279,9 +280,9 @@ function RoomContextMenu({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", onClose);
     };
-  }, [menu, onClose]);
+  }, [menu, onClose, sheet]);
 
-  if (!motion.shown || !group || !shown) return null;
+  if (!motion.shown || !group || !shown || (sheet && !menu)) return null;
   const isBotChat = Boolean(group.dm);
   const saveRename = () => {
     const name = nextRename(group.name, draft);
@@ -297,16 +298,9 @@ function RoomContextMenu({
   };
   const top = Math.min(shown.y, window.innerHeight - 204);
   const left = Math.min(shown.x, window.innerWidth - 240);
-  return createPortal(
-    <div
-      data-room-menu
-      data-sidebar
-      role="menu"
-      aria-label={t("sidebar.bot.actions", { name: group.name })}
-      onKeyDown={navigateThreadMenu}
-      style={{ top, left }}
-      className={cn("fixed z-40 w-[228px] overflow-hidden", MENU_SHEET, motion.className)} {...motion.exitProps}
-    >
+  const label = t("sidebar.bot.actions", { name: group.name });
+  const items = (
+    <>
       {!remoteClient && describing ? (
         <div className="flex items-center gap-1 px-2 py-1">
           <input
@@ -450,7 +444,19 @@ function RoomContextMenu({
         <Trash2 size={16} />
         {isBotChat ? t("sidebar.room.deleteChat") : t("sidebar.room.deleteChannel")}
       </button>}
-    </div>,
+    </>
+  );
+  if (sheet) return <PanelActionSheet title={group.name} label={label} opener={() => document.querySelector<HTMLElement>(`[data-sidebar-group-row="${CSS.escape(group.id)}"]`)} onClose={onClose}>{items}</PanelActionSheet>;
+  return createPortal(
+    <div
+      data-room-menu
+      data-sidebar
+      role="menu"
+      aria-label={label}
+      onKeyDown={navigateThreadMenu}
+      style={{ top, left }}
+      className={cn("fixed z-40 w-[228px] overflow-hidden", MENU_SHEET, motion.className)} {...motion.exitProps}
+    >{items}</div>,
     document.body,
   );
 }
@@ -955,7 +961,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const deletingRoom = deletingRoomId ? state.groups.find((g) => g.id === deletingRoomId) : undefined;
   const [plusOpen, setPlusOpen] = useState(false);
   const plusMotion = useMenuMotion(plusOpen);
-  const advanced = useAdvancedMode(), panel = usePanelSidebar(true);
+  const advanced = useAdvancedMode(), panel = usePanelSidebar(true), panelPhone = usePanelPhone();
   const BotRow = panel ? PanelBotRow : BotListItem, RoomRow = panel ? PanelRoomRow : GroupListItem;
   const attentionPinned = useAttentionPinned();
   const inboxSupport = useInboxSupport();
@@ -1500,7 +1506,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       </GlassBar>
       </GlassScrollFrame>
 
-      <BotContextMenu
+      <BotContextMenu sheet={panelPhone}
           menu={menu}
           onClose={() => setMenu(null)}
           onArchive={requestArchive}
@@ -1562,7 +1568,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
           onClose={() => setSectionPicker(null)}
           onAssign={(section) => { if (sectionPicker) moveBotsToSection(dispatch, [sectionPicker.botId], section); }}
         />
-      <RoomContextMenu
+      <RoomContextMenu sheet={panelPhone}
           menu={roomMenu}
           onClose={() => setRoomMenu(null)}
           onMoveToSection={(groupId) => {
@@ -1641,7 +1647,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
           <div
             role="status"
             className={cn(
-              "fixed bottom-4 left-[calc(var(--rail-beside,0px)_+_1rem)] z-[60] max-w-[300px] rounded-xl border px-3.5 py-2.5 text-[13px] shadow-xl",
+              "fixed bottom-4 left-[calc(var(--rail-beside,0px)_+_1rem)] z-[60] max-w-[300px] rounded-xl border px-3.5 py-2.5 text-[13px] shadow-xl", panelPhone && "bottom-24",
               teamFeedback.error
                 ? "border-danger/30 bg-card text-danger"
                 : "border-hairline/50 bg-card text-ink",
@@ -1652,7 +1658,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
               {pendingBotUndo && (
                 <button
                   onClick={() => void undoBotArchive(pendingBotUndo)}
-                  className="rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-raised"
+                  className={cn("rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-raised", panelPhone && "min-h-11 min-w-11")}
                 >
                   {t("common.undo")}
                 </button>
