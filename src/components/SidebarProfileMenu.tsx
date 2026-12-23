@@ -471,6 +471,7 @@ export function profileMenuItems({
   switchPlace = null,
   accounts = [],
   view = [],
+  viewFirst = false,
   simple,
   onSettings,
   onShortcuts,
@@ -496,6 +497,8 @@ export function profileMenuItems({
   accounts?: SidebarMenuItem[];
   /** the quick switch between the views and Compare views…, right under the account */
   view?: SidebarMenuItem[];
+  /** places View first in the sheet (Panel on a phone) */
+  viewFirst?: boolean;
   simple?: { tools: SidebarMenuItem[] };
   onSettings: () => void;
   onShortcuts: () => void;
@@ -543,9 +546,11 @@ export function profileMenuItems({
         trailing: <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />, onSelect: signOutElsewhere.open }]
       : accounts.filter((item) => item.key === "accounts-sign-out"))];
   // Plan & billing follows Settings (Simple's own places sit between them); both modes end with Help, then Sign out.
-  const groups = simple
-    ? [move, present(raised), [account], view, present(phone, settings), simple.tools, present(plan, switchPlace), present(news, ideas, support), out]
-    : [move, present(raised), [account], view, present(phone, settings, plan), present(switchPlace, news, ideas, support), out];
+  const groups = viewFirst
+    ? [view, move, present(raised), [account], present(phone, settings, plan), present(switchPlace, news, ideas, support), out]
+    : simple
+      ? [move, present(raised), [account], view, present(phone, settings), simple.tools, present(plan, switchPlace), present(news, ideas, support), out]
+      : [move, present(raised), [account], view, present(phone, settings, plan), present(switchPlace, news, ideas, support), out];
   return groups.filter((group) => group.length > 0)
     .flatMap((group, at) => group.map((item, index) => (at > 0 && index === 0 ? { ...item, separatorBefore: true } : item)));
 }
@@ -567,8 +572,8 @@ export function useSimpleAccount(place: WorkspacePlace, owner: string | null, ar
 }
 
 /** `circle` is the phone's round avatar button at the top of the bot list. */
-export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = false, named = false, simple: account }: {
-  iconOnly?: boolean; rail?: boolean; circle?: boolean; named?: boolean; simple?: SimpleAccount;
+export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = false, named = false, viewFirst = false, simple: account }: {
+  iconOnly?: boolean; rail?: boolean; circle?: boolean; named?: boolean; viewFirst?: boolean; simple?: SimpleAccount;
 } = {}) {
   const { state, dispatch } = useStore();
   const simple = account !== undefined;
@@ -636,6 +641,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
     accounts: accountMenuItems(accounts),
     view: SIMPLE_ONLY ? [] : viewMenuItems(mode, { onSwitch: switchView, onCompare: () => dispatch({ type: "toggleAppSettings", open: true, section: "appearance", anchor: "view" }) }),
+    viewFirst,
     // Simple's own places to go, at every width: the phone's round avatar has them too.
     ...(account || (circle && !advancedMode) ? { simple: {
       tools: toolMenuItems({

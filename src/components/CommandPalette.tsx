@@ -32,6 +32,7 @@ import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 import { paletteOptionId, paletteRowLabel } from "@/lib/palette-a11y";
 import { openWhiteboard } from "@/lib/whiteboard-open";
 import { useThreadWhiteboards } from "@/state/whiteboard-boards";
+import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 
 const OPEN_EVENT = "seira:open-command-palette";
 
@@ -82,6 +83,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
 function PaletteDialog({ close }: { close: () => void }) {
   const { state, dispatch } = useStore();
   const showThreads = useShowThreads();
+  const phone = useMediaQuery(PHONE_LAYOUT, false);
   const advanced = useAdvancedMode(), mode = useInterfaceMode();
   const facts = usePaletteFacts();
   const [query, setQuery] = useState("");
@@ -564,6 +566,16 @@ function PaletteDialog({ close }: { close: () => void }) {
             className="h-full w-full bg-transparent text-[14px] text-ink placeholder:text-ink-tertiary focus:outline-none"
           />
           {scope && <span dir="auto" data-palette-scope="" className="max-w-[45%] shrink-0 truncate rounded-md bg-ink/[0.06] px-2 py-0.5 text-[12px] text-ink-secondary">{scope}</span>}
+          {!edit && phone && (
+            <button
+              type="button"
+              data-palette-cancel=""
+              onClick={close}
+              className="inline-flex shrink-0 items-center rounded-lg px-2 py-1.5 text-[14px] font-medium text-accent-text hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
+              {t("common.cancel")}
+            </button>
+          )}
         </div>
         {edit ? (
           <div data-palette-edit-actions="" className="flex shrink-0 justify-end gap-2 p-2">

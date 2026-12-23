@@ -1,4 +1,4 @@
-import { PanelLeftClose } from "lucide-react";
+import { PanelLeftClose, Search } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type FocusEvent as ReactFocusEvent } from "react";
 
 import { cn } from "@/lib/cn";
@@ -9,6 +9,7 @@ import { panelActivity, type PanelThread } from "@/lib/panel-threads";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { ThreadTarget } from "@/state/store";
 import { openThread } from "@/state/thread-navigation";
+import { openCommandPalette } from "../CommandPalette";
 import { threadUpdatedLabel, useRelativeNow } from "../SidebarThreadRow";
 import { focusPanelRow, ICON_BUTTON, panelRowName, RowGroup, RowListbox, STATUS_BADGE, STATUS_LABEL } from "../ThreadListPane";
 
@@ -99,9 +100,14 @@ export function PanelActivityPane({ recent }: { recent: readonly ThreadTarget[] 
       className="flex h-full w-[280px] shrink-0 flex-col border-r border-ink/[0.07] bg-panel">
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
         <h2 id={titleId} className="min-w-0 truncate text-[0.875rem] font-semibold text-ink">{t("panel.activityList.title")}</h2>
-        <button type="button" aria-label={t("panel.hide")} title={t("panel.hide")} onClick={() => setPanelThreadListHidden(true)} className={ICON_BUTTON}>
-          <PanelLeftClose size={14} aria-hidden="true" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button type="button" data-panel-header-search="" aria-label={t("sidebar.searchAria")} title={t("sidebar.searchAria")} onClick={openCommandPalette} className={cn(ICON_BUTTON, "hidden max-md:flex")}>
+            <Search size={14} aria-hidden="true" />
+          </button>
+          <button type="button" aria-label={t("panel.hide")} title={t("panel.hide")} onClick={() => setPanelThreadListHidden(true)} className={ICON_BUTTON}>
+            <PanelLeftClose size={14} aria-hidden="true" />
+          </button>
+        </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
         {lists.activity.length === 0 && <EmptySection name="needsYou" label={t("panel.activityList.needsYou")} text={t("panel.activityList.empty")} />}
