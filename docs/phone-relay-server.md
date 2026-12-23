@@ -181,7 +181,7 @@ line rather than making a new key. It is part of the data directory, so a
 backup restores it and a restored server keeps its phones. The list of relay
 phones is `phone-relay-phones.json`, also 0600; it holds session ids only.
 
-**A compromised relay** sees the host id, the SHA-256 of each admission value,
+**A compromised relay** sees the host id, each admission value a phone sends,
 IP addresses, timing and sizes. It can drop, delay or close sessions and write
 any close code. It cannot read or change a byte (Noise `NKpsk0` with AES-GCM
 and per-direction counters: a dropped, reordered or replayed record ends the

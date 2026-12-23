@@ -40,7 +40,7 @@ Everything a Node, Swift or Kotlin implementer needs. MUST and NEVER are binding
 | `hostId` | 16 random bytes, made by the control plane once per installation | D1 `installations.relay_host_id`; Electron credential document |
 | `cred` | A device token `seira_…` (`electron/desktop-companion-client.mjs:11`), or the pairing token `seira_pair_…` while a window is open | Phone keychain; desktop stores only `SHA256(cred)` hex (`companion/src/devices.ts:54`) |
 | `psk` | `HMAC-SHA256(key = SHA256(cred), msg = "seira-e2e psk v1" ‖ keyId)` (32 bytes) | Derived on both sides; the desktop computes it from the stored hash |
-| `adm` | `HMAC-SHA256(key = SHA256(cred), msg = "seira-relay admission v1" ‖ hostId)` (32 bytes) | The phone sends it to the relay; the relay only ever holds `SHA256(adm)` |
+| `adm` | `HMAC-SHA256(key = SHA256(cred), msg = "seira-relay admission v1" ‖ hostId)` (32 bytes) | The phone sends it to the relay at each connect; the host gives the relay `SHA256(adm)` only, and that is all the relay keeps |
 
 `SHA256(cred)` is the raw 32-byte digest of the token string's UTF-8 bytes. The desktop gets it by hex-decoding `tokenHash`. Knowing `adm`
 reveals nothing about `psk`: the two are separate HMAC outputs under different labels.

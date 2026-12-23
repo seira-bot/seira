@@ -1,5 +1,5 @@
 // The inviter's side of a link through Seira Relay: which links and invites may open a session, and what a stream of such
-// a session may ask. server/phone-relay.ts runs the sessions, beside those of phones.
+// a session may ask.
 //
 // Security invariants:
 // - A session belongs to the one link or invite whose key opened it. Its streams never reach the server's own router:
@@ -72,6 +72,9 @@ export function relayedPath(kind: LinkSecret, method: string | undefined, target
   const route = ROUTES.get(`${method} ${(target ?? "").split("?", 1)[0]}`);
   return route?.kind === kind ? route.path : null;
 }
+
+/** A file on its way in, which may take as long as its sender gives it. */
+export const isRelayedFile = (req: IncomingMessage): boolean => req.method === "PUT" && relayedPath("link", req.method, req.url) === GUEST_PATHS.file;
 
 const guestId = ({ kind, id }: RelayPeer): string => `${kind}:${id}`;
 function peerOf(guest: string): RelayPeer | null {

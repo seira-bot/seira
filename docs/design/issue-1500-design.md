@@ -76,7 +76,8 @@ weaker.
 | `adm` for a link | `HMAC-SHA256(SHA256(token), "seira-link admission v1" ‖ hostId)` |
 
 The inviter stores only `SHA256(code)` and `SHA256(token)` today, and both formulas start from those, so it keeps
-storing nothing more. The relay gets only `SHA256(adm)`.
+storing nothing more. The inviter gives the relay only `SHA256(adm)`, and
+that is all the relay keeps. The joiner sends `adm` itself at each connect, as a phone does.
 
 **Accepting.**
 
@@ -150,7 +151,8 @@ It **cannot**:
 - read or change a byte. AES-GCM with a counter per direction: a dropped, reordered or replayed record closes the
   session.
 - pose as the inviter. It has no private half of `k`, and the joiner pinned `k` from the invite.
-- pose as the joiner, or make a link. It holds `SHA256(adm)` only; `adm` and `psk` are separate HMAC outputs, and the
+- pose as the joiner, or make a link. It keeps `SHA256(adm)` and sees `adm` when the joiner
+  connects, but `adm` opens no handshake: `adm` and `psk` are separate HMAC outputs, and the
   invite code and token never reach it.
 - send a session to the wrong server and have it work. A different host fails the handshake against the pinned `k`.
 - move a link to another host id or relay. `h` and `r` come only from the invite or from inside a session.
@@ -181,7 +183,7 @@ sessions that reach it fail the handshake. That is denial of service, not access
 | `ADMIT` limits, the spool room, `GUEST_EXCHANGE_MAX` | Unchanged: the same exchange code serves each stream. |
 | The activity record | Unchanged rows. `linked-server.invite` and `linked-server.join` add `route: "relay"`. |
 | Dial only public `https://` addresses, never through a redirect | Relay node names: the relay host rule, then the public-address check at every connect. |
-| A wrong credential counts as a failed try of its sender | A relayed request has no address, so the count is kept per relay session and per invite instead: 5 failed handshakes or wrong tokens in 5 minutes lock that invite, or that link's relay route, for 5 minutes. |
+| A wrong credential counts as a failed try of its sender | A relayed request has no address, so the count is kept per relay session and per invite instead: 5 wrong tokens or codes in 5 minutes lock that invite, or that link's relay route, for 5 minutes. A failed handshake is not counted: neither the relay's `open` nor handshake message 1 says which link it was for, so counting it would let the relay lock out any link. It gives a guesser nothing, because a `psk` has 256 bits. |
 
 ## Replay, stale and misrouted hand-offs
 

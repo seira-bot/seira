@@ -10,7 +10,7 @@
 import type { LookupAddress } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import type { LookupFunction } from "node:net";
-import { Readable } from "node:stream";
+import { Readable, Transform, pipeline } from "node:stream";
 import { WebSocket as WsSocket } from "ws";
 
 import { credentialHash, keyId } from "../../companion/src/e2e/credentials.ts";
@@ -18,6 +18,7 @@ import { parseDescriptor, type E2EDescriptor } from "../../companion/src/e2e/des
 import { TRANSPORT_RELAY } from "../../companion/src/e2e/noise.ts";
 import { dial } from "../../companion/src/e2e/phone.ts";
 import type { E2ESession } from "../../companion/src/e2e/session.ts";
+import { FILE_IDLE_MS } from "../bot-link/dial.ts";
 import { linkAdmission, linkPsk, type LinkSecret } from "../bot-link/relay-keys.ts";
 import { loopbackAllowed, resolveDialable, type DestinationDeps } from "./linked-servers-egress.ts";
 
@@ -48,6 +49,8 @@ export interface RelayRouteOptions extends DestinationDeps {
   /** Tests only: where a node is, in place of `wss://<node>`, and a certificate authority to trust for it. */
   baseUrl?(node: string): string;
   ca?: string;
+  /** How long the body of an answer may stop coming before it is given up. */
+  bodyIdleMs?: number;
 }
 
 /** The checked answers and nothing else, however often the socket asks. */
@@ -66,7 +69,7 @@ function retryAfter(code: number, reason: string): number {
 
 export interface RelayRoute { fetch: typeof fetch; close(): void }
 
-export function createRelayRoute({ descriptor, kind, secret, baseUrl, ca, ...destination }: RelayRouteOptions): RelayRoute {
+export function createRelayRoute({ descriptor, kind, secret, baseUrl, ca, bodyIdleMs = FILE_IDLE_MS, ...destination }: RelayRouteOptions): RelayRoute {
   let current: E2ESession<never> | null = null, opening: Promise<E2ESession<never>> | null = null;
   let closed = false, notBefore = 0;
 
@@ -127,9 +130,10 @@ export function createRelayRoute({ descriptor, kind, secret, baseUrl, ca, ...des
       const settle = () => signal?.removeEventListener("abort", abort);
       signal?.addEventListener("abort", abort, { once: true });
       request.on("error", (error) => { reject(error); });
-      request.on("close", settle);
+      // Node ends a request that got 101 with only this event.
+      request.on("close", () => { settle(); reject(new Error("the other side gave no answer")); });
       request.on("response", (answer: IncomingMessage) => {
-        try { resolve(responseOf(answer, init.redirect)); } catch (error) { reject(error); request.destroy(); }
+        try { resolve(responseOf(answer, init.redirect, bodyIdleMs)); } catch (error) { reject(error); request.destroy(); }
       });
       if (body instanceof Blob) Readable.fromWeb(body.stream() as import("node:stream/web").ReadableStream).on("error", (error) => request.destroy(error)).pipe(request);
       else request.end(body);
@@ -142,14 +146,28 @@ export function createRelayRoute({ descriptor, kind, secret, baseUrl, ca, ...des
   };
 }
 
-function responseOf(answer: IncomingMessage, redirect: RequestInit["redirect"]): Response {
+/** The body of `answer`, which fails once nothing has come for `idleMs`. The time a slow reader takes does not count. */
+function untilIdle(answer: IncomingMessage, idleMs: number): Readable {
+  let timer: NodeJS.Timeout | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (body.readableLength > 0) arm(); else body.destroy(new Error("the answer stopped coming")); }, idleMs);
+    timer.unref();
+  };
+  const body = new Transform({ transform(chunk: Buffer, _encoding, done) { arm(); done(null, chunk); } });
+  arm();
+  pipeline(answer, body, () => clearTimeout(timer));
+  return body;
+}
+
+function responseOf(answer: IncomingMessage, redirect: RequestInit["redirect"], idleMs: number): Response {
   const status = answer.statusCode ?? 0;
   if (redirect === "error" && status >= 300 && status < 400) throw new TypeError("the other side answered with a redirect");
   const headers = new Headers();
   for (const [name, value] of Object.entries(answer.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
   const bodyless = status === 204 || status === 205 || status === 304;
   if (bodyless) answer.resume();
-  return new Response(bodyless ? null : Readable.toWeb(answer) as unknown as ReadableStream, { status, headers });
+  return new Response(bodyless ? null : Readable.toWeb(untilIdle(answer, idleMs)) as unknown as ReadableStream, { status, headers });
 }
 
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {

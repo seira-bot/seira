@@ -27,7 +27,8 @@ import { bearerToken, PROXY_HEADERS } from "./request-auth.ts";
 import { isPairingCredential, type SessionRegistry } from "./sessions.ts";
 import { describeTunnelAccount, FLEET_CREDENTIAL_ENV, fleetCredential, openTunnelCredentials } from "./tunnel.ts";
 import type { E2ESession } from "../companion/src/e2e/session.ts";
-import { isLinkPath, type LinkGuests } from "./host/linked-servers-relay.ts";
+import { FILE_MS } from "./bot-link/dial.ts";
+import { isLinkPath, isRelayedFile, type LinkGuests } from "./host/linked-servers-relay.ts";
 
 export const PHONE_RELAY_ENV = "SEIRA_PHONE_RELAY";
 /** `serve --tunnel` sets it. SEIRA_TUNNEL_SOCKET alone is no tunnel: Docker's Caddy reaches the server over that socket. */
@@ -48,7 +49,9 @@ const MAX_SESSIONS_PER_WINDOW = 2;
 /** Live sessions one linked server (or one invite) may hold, and all of them together: phones keep the rest of the 16. */
 export const MAX_SESSIONS_PER_GUEST = 2;
 export const MAX_GUEST_SESSIONS = 10;
-const STREAM_DEADLINES: E2EOriginDeadlines = { headersMs: 30_000, requestMs: 300_000 };
+/** Longer than the sender of a linked server's file keeps trying, so the sender decides. */
+const GUEST_FILE_MS = FILE_MS + 30_000;
+const STREAM_DEADLINES = { headersMs: 30_000, requestMs: 300_000 };
 const PAIRING_SESSION_ROUTES = new Set(["POST /api/pair", "GET /api/health"]);
 
 /** `tunnel`: this machine holds or needs a tunnel address, so it never asks for a relay token (`reason` says why). */
@@ -90,7 +93,7 @@ export interface PhoneRelayOptions {
   refusal: string | null;
   /** Tests: the control plane's relay-token answer, and shorter stream deadlines. */
   fetchGrant?: (devices: { e2e: number; legacy: number }) => Promise<unknown>;
-  streamDeadlines?: E2EOriginDeadlines;
+  streamDeadlines?: { headersMs: number; requestMs: number };
   log?: (line: string) => void;
 }
 
@@ -261,7 +264,9 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
     log: (line) => log(`phone relay: ${line}`),
   });
 
-  const origin = createE2EOrigin((req, res) => relayed(req, res), (_req, socket) => refuseUpgrade(socket), options.streamDeadlines ?? STREAM_DEADLINES);
+  const { headersMs, requestMs } = options.streamDeadlines ?? STREAM_DEADLINES;
+  const deadlines: E2EOriginDeadlines = { headersMs, requestMs: (req) => (e2eContextOf(req.socket)?.peer.kind === "guest" && isRelayedFile(req) ? GUEST_FILE_MS : requestMs) };
+  const origin = createE2EOrigin((req, res) => relayed(req, res), (_req, socket) => refuseUpgrade(socket), deadlines);
 
   /** One phone (or one pairing window) holds a few live sessions; a new one closes its oldest, so a phone that lost its
    * sessions without the relay noticing can still come back. */

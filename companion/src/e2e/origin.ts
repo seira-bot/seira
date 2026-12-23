@@ -46,7 +46,7 @@ export interface E2EOrigin {
  * requestTimeout are checked only by a server that listens, and this one never does. */
 export interface E2EOriginDeadlines {
   headersMs: number;
-  requestMs: number;
+  requestMs: number | ((req: IncomingMessage) => number);
 }
 
 /** Each stream must send complete request headers within `headersMs` of opening or of its last response, and a request's
@@ -60,7 +60,7 @@ function enforceDeadlines(server: ReturnType<typeof createServer>, deadlines: E2
     // Only an unfinished request: a handler that never reads a GET (an event stream, a download) leaves it unconsumed.
     const body = setTimeout(() => {
       if (!req.complete) req.socket.destroy();
-    }, deadlines.requestMs);
+    }, typeof deadlines.requestMs === "function" ? deadlines.requestMs(req) : deadlines.requestMs);
     body.unref?.();
     const done = () => clearTimeout(body);
     req.once("end", done);

@@ -31,7 +31,7 @@ const SECRET = /^[A-Za-z0-9_-]{43}$/u;
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/u);
 export const botIdSchema = z.string().regex(/^[\w-]{1,128}$/u);
 
-/** A relay route that breaks the rules of the wire spec is refused, in an invite and in the record. */
+/** A relay route that breaks the rules of the wire spec refuses the whole invite. */
 const relaySchema = z.unknown().transform((value, ctx): RelayDescriptor => {
   const route = relayDescriptor(value);
   if (route) return route;
@@ -48,8 +48,9 @@ const linkSchema = z.object({
   tokenHash: hex64.optional(),
   /** On the inviter: the link was made through Seira Relay, so its joiner may open sessions there. */
   relayed: z.boolean().optional(),
-  /** On the joiner: the relay route its invite named. Absent: the link goes over https. */
-  relay: relaySchema.optional(),
+  /** On the joiner: the relay route its invite named. Absent: the link goes over https. Kept as it was read, so a route
+   * that this version cannot use stops its own link only and is still there after a save. */
+  relay: z.unknown().optional(),
   createdAt: z.number(),
 }).refine((link) => (link.role === "inviter") === (link.tokenHash !== undefined));
 const inviteSchema = z.object({ hash: hex64, expiresAt: z.number(), usedAt: z.number().optional(),

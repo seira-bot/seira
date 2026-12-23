@@ -1,20 +1,19 @@
-// Links through Seira Relay: the inviter's real relay host (server/phone-relay.ts) beside phones, the fake relay, and the
-// joiner's real dialer. A stranger's session is opened with the reference phone and the link's own keys.
+// Links through Seira Relay: the inviter's real relay host beside phones, the fake relay, and the joiner's real dialer. A stranger's session is opened with the reference phone and the link's own keys.
 import { createHmac, createHash, generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 
 import { admission, admissionHash, b64u, credentialHash, ed25519RawPublicKey, keyId, mintRelayToken, psk } from "../../companion/src/e2e/credentials.ts";
-import { generateKeyPair, TRANSPORT_RELAY } from "../../companion/src/e2e/noise.ts";
+import { generateKeyPair, TRANSPORT_DIRECT, TRANSPORT_RELAY } from "../../companion/src/e2e/noise.ts";
 import { dial } from "../../companion/src/e2e/phone.ts";
-import { E2ERegistry, MAX_ADMISSIONS, type E2EGuest } from "../../companion/src/e2e/registry.ts";
-import type { E2ESession } from "../../companion/src/e2e/session.ts";
+import { E2ERegistry, MAX_ADMISSIONS, PAIRING_SESSION_MS, type E2EGuest } from "../../companion/src/e2e/registry.ts";
+import { E2ESession, type RecordTransport } from "../../companion/src/e2e/session.ts";
 import { startFakeRelay, type FakeRelay } from "../../companion/test/e2e/fake-relay.ts";
 import { http, json as jsonOf } from "../../companion/test/e2e/rig.ts";
 import type { AdminActionRow } from "../admin-activity.ts";
@@ -26,7 +25,7 @@ import { SessionRegistry } from "../sessions.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { makeTestTls, TEST_TLS_HOST } from "../testing/test-tls.ts";
 import { INVITE_TTL_MS, createLinkedServers, type LinkedServerView, type LinkedServersDeps } from "./linked-servers.ts";
-import { RELAY_LINKS_MAX, relayedPath, type LinkGuests } from "./linked-servers-relay.ts";
+import { RELAY_LINKS_MAX, createRelayGuests, relayedPath, type LinkGuests } from "./linked-servers-relay.ts";
 import { RELAY_ORIGIN, createRelayRoute, relayDescriptor, type RelayDescriptor } from "./linked-servers-relay-dial.ts";
 import { decodeInvite, encodeInvite, hashSecret, readLinks, writeLinks } from "./linked-servers-store.ts";
 
@@ -175,6 +174,58 @@ describe("what opens a relay session for a link", () => {
     expect(set).toHaveLength(MAX_ADMISSIONS);
     for (let n = 0; n < 27; n += 1) expect(set).toContain(admissionHash(admission(credentialHash(`phone ${n}`), hostId)));
     expect(set.filter((one) => one.startsWith("guest-"))).toEqual(["guest-0", "guest-1", "guest-2", "guest-3", "guest-4"]);
+  });
+});
+
+describe("a guest of the relay host", () => {
+  const NO_PHONES = { records: () => [], pairingWindows: () => [], confirm: () => {}, markE2E: () => {} };
+  const guest = (id: string, once: boolean): E2EGuest => ({ id, psk: randomBytes(32), admHash: `adm-${id}`, once });
+  function registryOf(guests: () => E2EGuest[]) {
+    const key = generateKeyPair(), registry = new E2ERegistry(NO_PHONES, guests);
+    registry.setKey(key);
+    registry.setRelay({ hostId: randomBytes(16), nodes: [NODE] });
+    return { registry, key };
+  }
+
+  it("has a key on the relay only, never on a direct route", () => {
+    const { registry } = registryOf(() => [guest("link:a", false)]);
+    expect(registry.candidates(TRANSPORT_RELAY).map((one) => one.id)).toEqual([{ kind: "guest", id: "link:a", admHash: "adm-link:a", once: false }]);
+    expect(registry.candidates(TRANSPORT_DIRECT)).toEqual([]);
+  });
+
+  it("with one use stays admitted for its session, which ends after 150 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const invite = guest("invite:a", true), link = guest("link:b", false);
+      let named = [invite, link];
+      const { registry, key } = registryOf(() => named);
+      const open = async (one: E2EGuest) => {
+        const near: { session?: E2ESession<never> } = {}, far: { session?: { receive(data: Uint8Array, binary: boolean): void; transportClosed(code: number): void } } = {};
+        const to = (end: typeof far): RecordTransport => ({ send: (data) => { const copy = Buffer.from(data); queueMicrotask(() => end.session?.receive(copy, true)); }, close: (code) => { queueMicrotask(() => end.session?.transportClosed(code)); }, bufferedAmount: 0, onceDrained: (listener) => listener() });
+        far.session = registry.accept(to(near), TRANSPORT_RELAY, "relay", () => Promise.reject(new Error("no streams")))!;
+        near.session = E2ESession.phone({ transport: to(far), transportByte: TRANSPORT_RELAY, remoteStatic: key.publicKey, psk: one.psk, app: "test/1" });
+        await near.session.ready;
+        return near.session;
+      };
+      const once = await open(invite), lasting = await open(link);
+      named = [link];
+      expect(registry.admissionSet()).toEqual(["adm-invite:a", "adm-link:b"]);
+      await vi.advanceTimersByTimeAsync(PAIRING_SESSION_MS - 1);
+      expect([once.state, lasting.state]).toEqual(["open", "open"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([once.state, lasting.state]).toEqual(["closed", "open"]);
+      expect(registry.admissionSet()).toEqual(["adm-link:b"]);
+      lasting.shutdown();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("passes on only the headers that a link's requests need", async () => {
+    let seen: IncomingMessage["headers"] = {};
+    const { guests } = createRelayGuests({ file: { v: 1, links: [], invites: [] }, now: Date.now, live: () => true, tooMany: "", accept: async () => {}, exchange: async ({ req }) => { seen = req.headers; } });
+    const kept = { authorization: "Bearer lsk_x", "content-type": "application/json", "content-length": "2", "transfer-encoding": "chunked", "x-seira-bot-link": "2" };
+    const headers: Record<string, string> = { ...kept, host: "127.0.0.1", cookie: "seira_session=x", origin: "https://a.example", "x-forwarded-for": "127.0.0.1", "x-seira-cli-owner": "x", "accept-encoding": "gzip" };
+    await guests.serve("link:0123456789abcdef", { method: "POST", url: "/api/linked-servers/sync", headers, resume: () => {} } as unknown as IncomingMessage, {} as ServerResponse);
+    expect(seen).toEqual(kept);
   });
 });
 
@@ -400,6 +451,22 @@ describe("a link through Seira Relay", () => {
     expect((await http(await phone(relay, head), "GET", "/api/health")).status).not.toBe(404);
   }, 40_000);
 
+  it("takes no link past the bound, also with an invite that was already open", async () => {
+    const relay = await fakeRelay(), before = await inviter(relay);
+    for (let n = 0; n < RELAY_LINKS_MAX; n += 1) await linked(relay, before, `p${n}`);
+    before.phoneRelay.stop();
+    before.close();
+    const code = randomBytes(32).toString("base64url"), saved = readLinks(before.dataDir), dataDir = tempDir("again");
+    cpSync(join(before.dataDir, "linked-servers"), join(dataDir, "linked-servers"), { recursive: true });
+    writeLinks(dataDir, { ...saved, invites: [{ hash: hashSecret(code), expiresAt: Date.now() + INVITE_TTL_MS, relay: true }] });
+    const head = await inviter(relay, { dataDir });
+    const e2e = JSON.parse(Buffer.from(new URL(head.phoneRelay.invite(head.sessions.openPairing().credential, "head", null)!).searchParams.get("e2e")!, "base64url").toString("utf8")) as RelayDescriptor;
+    await until(() => head.admitted("invite", code), "the invite's admission");
+    const session = await openAs(relay, head, e2e, "invite", code);
+    expect((await http(session, "POST", "/api/linked-servers/accept", { body: JSON.stringify({ code, place: { id: "x", name: "x" } }), headers: JSON_TYPE })).status).toBe(409);
+    expect(head.made.list()).toHaveLength(RELAY_LINKS_MAX);
+  }, 40_000);
+
   it("makes no relay invite where the relay does not run", () => {
     const alone = createLinkedServersWithoutRelay();
     expect(alone.invite(CLI, { relay: true })).toEqual({ error: "no_relay" });
@@ -414,14 +481,14 @@ function createLinkedServersWithoutRelay() {
 describe("the joiner's requests through the relay", () => {
   const SECRET = "lsk_test";
   /** A relay host whose one guest is answered by `serve`. */
-  async function host(relay: FakeRelay, serve: LinkGuests["serve"]) {
-    const dataDir = tempDir("host"), hostId = randomBytes(16), hash = credentialHash(SECRET);
+  async function host(relay: FakeRelay, serve: LinkGuests["serve"], secrets: Array<[LinkSecret, string]> = [["link", SECRET]], streamDeadlines?: { headersMs: number; requestMs: number }) {
+    const dataDir = tempDir("host"), hostId = randomBytes(16);
     const sessions = new SessionRegistry({ file: join(dataDir, "sessions.json") });
     let descriptor: () => unknown = () => null;
     const guests: LinkGuests = { serve, attach: (one) => { descriptor = () => one.descriptor(); },
-      named: (id, hid) => [{ id: "link:x", psk: linkPsk("link", hash, id), admHash: admissionHash(linkAdmission("link", hash, hid)), once: false }] };
+      named: (id, hid) => secrets.map(([kind, secret]) => ({ id: `${kind}:x`, psk: linkPsk(kind, credentialHash(secret), id), admHash: admissionHash(linkAdmission(kind, credentialHash(secret), hid)), once: false })) };
     const iat = Math.floor(Date.now() / 1000);
-    const phoneRelay = startPhoneRelay({ env: { SEIRA_PHONE_RELAY: "1", SEIRA_PHONE_RELAY_URL: relay.url }, dataDir, sessions, handle: () => {}, links: guests, serverName: () => "h", publicOrigin: () => null, version: "0.1.152", refusal: null, log: () => {},
+    const phoneRelay = startPhoneRelay({ env: { SEIRA_PHONE_RELAY: "1", SEIRA_PHONE_RELAY_URL: relay.url }, dataDir, sessions, handle: () => {}, links: guests, ...(streamDeadlines ? { streamDeadlines } : {}), serverName: () => "h", publicOrigin: () => null, version: "0.1.152", refusal: null, log: () => {},
       fetchGrant: async () => ({ token: mintRelayToken({ v: 1, kid: "k1", hid: b64u(hostId), iid: "test-install", iat, exp: iat + 43_200 }, signingKey), hostId: b64u(hostId), nodes: [NODE], expiresAt: (iat + 43_200) * 1000, refreshAfter: (iat + 3_600) * 1000 }) })!;
     cleanup.push(() => sessions.close(), () => phoneRelay.stop());
     await until(() => relay.admitted(b64u(hostId)).size > 0, "the host");
@@ -449,6 +516,22 @@ describe("the joiner's requests through the relay", () => {
     expect([...relay.hosts.values()][0]!.sessions.size).toBe(1);
   }, 30_000);
 
+  it("give a file on its way in longer than any other request body", async () => {
+    const relay = await fakeRelay(), cut: string[] = [];
+    const descriptor = await host(relay, async (_id, req) => { req.on("error", () => {}).once("close", () => { cut.push(`${req.method} ${req.url}`); }).resume(); }, undefined, { headersMs: 1_000, requestMs: 200 });
+    const { fetch: ask } = route(relay, descriptor);
+    const stalled = (method: string, path: string) => {
+      const body = Object.assign(new Blob(["half"]), { stream: () => new ReadableStream({ start: (to) => { to.enqueue(Buffer.from("h")); } }) });
+      ask(`${RELAY_ORIGIN}${path}`, { method, body, signal: AbortSignal.timeout(20_000) }).catch(() => {});
+    };
+    stalled("PUT", "/api/linked-servers/file?id=a");
+    stalled("POST", "/api/linked-servers/sync");
+    stalled("PUT", "/api/linked-servers/sync");
+    await until(() => cut.length === 2, "the stalled requests");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(cut.sort()).toEqual(["POST /api/linked-servers/sync", "PUT /api/linked-servers/sync"]);
+  });
+
   it("end when they are aborted, and refuse a redirect", async () => {
     const relay = await fakeRelay();
     const descriptor = await host(relay, async (_id, req, res) => {
@@ -461,6 +544,37 @@ describe("the joiner's requests through the relay", () => {
     const stop = new AbortController(), half = await ask(`${RELAY_ORIGIN}/half`, { signal: stop.signal });
     stop.abort();
     await expect(half.text()).rejects.toThrow();
+  });
+
+  it("fail when the other side switches protocols, at the join, at an exchange and at a removal", async () => {
+    const relay = await fakeRelay(), code = "C".repeat(43), token = `lsk_${"T".repeat(43)}`;
+    let joins = false, switched = 0;
+    const descriptor = await host(relay, async (_id, req, res) => {
+      req.resume();
+      if (req.url === "/api/linked-servers/accept" && joins) return void res.writeHead(200, JSON_TYPE).end(JSON.stringify({ token, place: { id: "far", name: "Far" } }));
+      switched += 1;
+      req.socket.write("HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: other\r\n\r\n");
+    }, [["invite", code], ["link", token]]);
+    const branch = links("branch", relay), text = encodeInvite({ name: "Far", code, e2e: descriptor });
+    await expect(branch.made.join(text, CLI)).rejects.toMatchObject({ status: 502 });
+    expect(switched).toBe(1);
+    joins = true;
+    await branch.made.join(text, CLI);
+    await until(() => switched >= 4, "the exchange tried again");
+    expect(branch.view()?.state).toBe("offline");
+    expect(await branch.made.remove(branch.view()!.id, CLI)).toBe(true);
+    expect(branch.rows.at(-1)?.action).toBe("linked-server.remove");
+  }, 15_000);
+
+  it("give up an answer whose body stops coming, and not one that a slow reader has yet to read", async () => {
+    const relay = await fakeRelay(), whole = randomBytes(1_000_000);
+    const descriptor = await host(relay, async (_id, req, res) => { if (req.url === "/whole") res.end(whole); else res.writeHead(200).write("half"); });
+    const made = createRelayRoute({ descriptor, kind: "link", secret: () => SECRET, allowLoopback: true, baseUrl: () => relay.url, bodyIdleMs: 150 });
+    cleanup.push(() => made.close());
+    await expect((await made.fetch(`${RELAY_ORIGIN}/half`)).text()).rejects.toThrow(/stopped coming/u);
+    const slow = await made.fetch(`${RELAY_ORIGIN}/whole`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(Buffer.from(await slow.arrayBuffer()).equals(whole)).toBe(true);
   });
 
   it("wait after a relay that is busy, as it asks, and dial no node in between", async () => {
@@ -518,11 +632,32 @@ describe("the joiner's requests through the relay", () => {
   });
 });
 
-it("reads a saved relay route only when it keeps the rules", () => {
-  const dir = tempDir("record"), route = { v: 1 as const, k: b64u(generateKeyPair().publicKey), h: b64u(randomBytes(16)), r: [NODE] };
-  const record = (r: string[]) => ({ v: 1 as const, invites: [], links: [{ id: "0123456789abcdef", role: "joiner" as const, place: { id: "far", name: "Far" }, exposed: [], cap: "ask" as const, relay: { ...route, r }, createdAt: 1 }] });
-  writeLinks(dir, record([NODE]));
-  expect(readLinks(dir).links[0]!.relay).toEqual(route);
-  writeLinks(dir, record(["elsewhere.example"]));
-  expect(readLinks(dir).links).toEqual([]);
+it("keeps a link whose saved relay route cannot be used, offline and undialed, beside the links that work", async () => {
+  const dir = tempDir("record"), relay = await fakeRelay(), asked: string[] = [];
+  const link = { place: { id: "far", name: "Far" }, exposed: [], cap: "ask" as const, createdAt: 1 };
+  const route = { v: 2, k: "later", h: "later", r: ["elsewhere.example"] };
+  const invite = { hash: hashSecret("code"), expiresAt: Date.now() + INVITE_TTL_MS };
+  writeLinks(dir, { v: 1, invites: [invite], links: [{ ...link, id: "0123456789abcdef", role: "joiner", relay: route }, { ...link, id: "fedcba9876543210", role: "inviter", tokenHash: hashSecret("lsk_x") }] });
+  mkdirSync(join(dir, "linked-servers", "0123456789abcdef"), { recursive: true });
+  const side = links("branch", relay, { dataDir: dir, fetch: (async (input: unknown) => { asked.push(String(input)); throw new Error("offline"); }) as typeof fetch });
+  side.made.instances().find((one) => one.id === "0123456789abcdef")!.link.turnOn({ self: { id: "branch", name: "Branch" }, origin: RELAY_ORIGIN, token: "lsk_y", peer: link.place });
+  side.made.start();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(side.made.list()).toMatchObject([{ id: "0123456789abcdef", state: "offline", route: "relay" }, { id: "fedcba9876543210" }]);
+  expect([asked, relay.closes, relay.hosts.size]).toEqual([[], [], 0]);
+  side.made.update("fedcba9876543210", { cap: "edits" }, CLI);
+  expect(readLinks(dir)).toMatchObject({ invites: [invite], links: [{ relay: route }, { cap: "edits" }] });
+  expect(await side.made.remove("0123456789abcdef", CLI)).toBe(true);
+  expect(readLinks(dir).links.map((one) => one.id)).toEqual(["fedcba9876543210"]);
 });
+
+it("finishes a removal when the other side never answers", async () => {
+  const dir = tempDir("silent"), relay = await fakeRelay(), id = "0123456789abcdef";
+  writeLinks(dir, { v: 1, invites: [], links: [{ id, role: "joiner", place: { id: "far", name: "Far" }, exposed: [], cap: "ask", createdAt: 1 }] });
+  const side = links("branch", relay, { dataDir: dir, timing: { tellMs: 100 }, fetch: (() => new Promise(() => {})) as typeof fetch });
+  side.made.instances()[0]!.link.turnOn({ self: { id: "branch", name: "Branch" }, origin: "https://far.example", token: "lsk_y", peer: { id: "far", name: "Far" } });
+  side.made.start();
+  expect(await side.made.remove(id, CLI)).toBe(true);
+  expect(existsSync(join(dir, "linked-servers", id))).toBe(false);
+  expect(side.rows.map((row) => row.action)).toEqual(["linked-server.remove"]);
+}, 5_000);

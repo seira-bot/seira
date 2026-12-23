@@ -1,6 +1,6 @@
 // What opens a relay session for a link between two servers, derived from the hash of the invite's code or of the link's
-// token. Security invariant: the labels differ from each other and from a phone's (companion/src/e2e/credentials.ts), so
-// no value made for one use opens a session of another.
+// token. Security invariant: the labels differ from each other and from a phone's, so no value made for one use
+// opens a session of another.
 import { hmacSha256 } from "../../companion/src/e2e/credentials.ts";
 
 export type LinkSecret = "invite" | "link";

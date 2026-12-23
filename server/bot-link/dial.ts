@@ -20,7 +20,7 @@ const MAX_RETRY_MS = 60_000;
 const POWER_HEADER = "x-seira-cloud-power";
 const BACKGROUND_HEADER = "x-seira-background";
 /** One file may take this long to cross; on a guest link its bytes may stop for no longer than FILE_IDLE_MS. */
-const FILE_MS = 10 * 60_000;
+export const FILE_MS = 10 * 60_000;
 export const FILE_IDLE_MS = 60_000;
 const FAR_REFUSED = "the other side did not take or give the file";
 const PROBE_MAX = 4_096;

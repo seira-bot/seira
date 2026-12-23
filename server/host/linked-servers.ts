@@ -28,8 +28,7 @@
 // - A right credential is always served. A wrong one counts as a failed try of its sender, as a wrong invite code does.
 // - A cancel for work the link does not know leaves no trace. Refusals write at most one activity row a minute.
 // - An invite may go through Seira Relay when the admin turns that on for it. The link then runs inside end-to-end
-//   encrypted sessions that only its own credential opens (linked-servers-relay.ts, linked-servers-relay-dial.ts), at most
-//   RELAY_LINKS_MAX of them here, with one such invite open at a time. No close code or failed handshake ends a link.
+//   encrypted sessions that only its own credential opens, at most RELAY_LINKS_MAX of them here, with one such invite open at a time. No close code or failed handshake ends a link.
 // - Another server is asked only at https or at this machine's loopback, never through a redirect. Its answers and
 //   its error texts never reach an error, a log line or an activity row here.
 // - Work a linked server started here goes to no bot of another server, and its turns run at no more than that link's
@@ -105,6 +104,8 @@ const JOIN_MS = 10_000;
 const RELAY_JOIN_MS = 30_000;
 /** At most 60 exchanges and 6 new sessions a minute: half of ADMIT.exchanges and ADMIT.sessions, so restarts fit too. */
 const JOINER_PACE = { gapMs: 1_000, freshMs: 10_000 };
+/** How long a removal waits for the other server to hear of it. */
+const TELL_MS = 6_000;
 const TIDY_MS = 60 * 60_000;
 const GUEST_BEARER = /\bbearer\s+lsk_/iu;
 const A2A_BEARER = /\bbearer\s+lsa_/iu;
@@ -179,7 +180,7 @@ export interface LinkedServersDeps extends InstanceDeps {
 
   log?(line: string): void;
   /** Shorter waits for tests: how long an exchange is held, a joiner's first retry, and when a peer counts as gone. */
-  timing?: { holdMs?: number; firstRetryMs?: number; seenMs?: number; pace?: { gapMs: number; freshMs: number } };
+  timing?: { holdMs?: number; firstRetryMs?: number; seenMs?: number; tellMs?: number; pace?: { gapMs: number; freshMs: number } };
   /** Smaller limits for tests: a link's files waiting here, its work frames, hellos and characters to clean in a window, its frames
    * waiting here, its joiner's exchanges and new sessions in a window, and the bytes this side reads from it and sends it in
    * a window. */
@@ -212,6 +213,13 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   const destination = { ...(deps.lookup ? { lookup: deps.lookup } : {}), ...(deps.allowLoopback !== undefined ? { allowLoopback: deps.allowLoopback } : {}) };
   const dial = deps.fetch ?? publicFetch(destination);
   const relayRoute = (descriptor: RelayDescriptor, kind: RelayPeer["kind"], secret: () => string | undefined): RelayRoute => createRelayRoute({ descriptor, kind, secret, ...destination, ...deps.relay });
+  /** Security invariant: a saved relay route that breaks the rules is never dialed, and its link never goes another way. */
+  const savedRoute = (saved: unknown, token: () => string | undefined): RelayRoute => {
+    const descriptor = relayDescriptor(saved);
+    if (descriptor) return relayRoute(descriptor, "link", token);
+    log("linked servers: a saved link has a relay route that cannot be used; it stays offline");
+    return { fetch: () => Promise.reject(new Error("no usable relay route")), close: () => {} };
+  };
   const timing = deps.timing ?? {};
   const file = readLinks(deps.dataDir, log);
   const instances = new Map<string, Instance>();
@@ -383,7 +391,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
     const cap = () => recordOf(id)?.cap ?? "ask";
     const link = guestLink(dataDir, policy, cap, linkLog, files);
     const endsOnBye: BotLink = { ...link, receive: (peer, read) => { const frames = read.map(farFrame), over = frames.some(isBye); if (over) stopWork(link, key, ENDED_THERE); link.receive(peer, frames); if (over && record.relayed) relay.dropped(); } };
-    const route = record.relay && relayRoute(record.relay, "link", () => link.dial()?.token);
+    const route = record.relay === undefined ? undefined : savedRoute(record.relay, () => link.dial()?.token);
     const takes = (frames: readonly unknown[], ack: number) => intakeOf(id, frames, link.backlog(key, ack) >= outboxMax);
     const entry: Instance = {
       id, key, link, cap, route,
@@ -423,7 +431,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
   function view(record: StoredLink): SeiraLinkView {
     const entry = instances.get(record.id);
     const base = { id: record.id, kind: "seira" as const, name: nameOf(record), role: record.role, exposed: [...record.exposed], cap: record.cap, createdAt: record.createdAt,
-      ...(record.relay || record.relayed ? { route: "relay" as const } : {}) };
+      ...(record.relay !== undefined || record.relayed ? { route: "relay" as const } : {}) };
     if (!live(entry) || entry.dialer?.state().needsPairing) return { ...base, state: "ended", bots: [] };
     const bots = entry.link.linked().filter((one) => one.peer === entry.key).map(({ id, bot }) => {
       const title = cleanName(bot.title ?? "", 200), description = cleanName(bot.description ?? "", 400);
@@ -600,7 +608,7 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       const entry = open(record);
       entry.link.turnOn({ self, origin, token: answer.token, peer: record.place });
       entry.dialer?.start();
-      deps.audit({ category: "linked-server", action: "linked-server.join", target: targetOf(record), ...(record.relay ? { after: { route: "relay" } } : {}), actor });
+      deps.audit({ category: "linked-server", action: "linked-server.join", target: targetOf(record), ...(route ? { after: { route: "relay" } } : {}), actor });
       return view(record);
     },
 
@@ -645,7 +653,9 @@ export function createLinkedServers(deps: LinkedServersDeps) {
       save();
       instances.delete(id);
       if (record.relayed) { relay.forget({ kind: "link", id }); relay.dropped(); }
-      await told.catch(() => false);
+      let waited: NodeJS.Timeout | undefined;
+      await Promise.race([told.catch(() => false), new Promise((resolve) => { waited = setTimeout(resolve, timing.tellMs ?? TELL_MS); })]);
+      clearTimeout(waited);
       if (entry) shut(entry);
       admission.forget(id);
       refusals.forget(id);
