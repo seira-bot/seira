@@ -194,6 +194,7 @@ describe("bots outside a box", () => {
     state.key = newKey(); write(record({ address: "http://studio.example.test" })); make(); state.boxed = "yes"; write(record()); blocked();
     // No key can be told from this one, so the next that can be read counts as it. The one after that is new.
     state.key = newKey(); writeFileSync(join(dataDir, OWNER_HANDOFF_KEY_FILE), `key: ${state.key}`); make(); state.boxed = "yes"; write(record()); blocked();
+    state.key = newKey(); write(record({ key: `${state.key}=` })); make(); state.boxed = "yes"; write(record()); blocked();
     state.boxed = "yes"; state.key = newKey(); write(record()); tick(1_000);
     expect(make().signed(signed())!.status).toBe(200);
   });

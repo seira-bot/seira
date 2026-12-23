@@ -462,15 +462,15 @@ old=/to/.seira-replaced
 rm -rf "$stage" "$old" /to/.omb-restore /to/.omb-replaced
 mkdir "$stage" || exit 1
 if ! cp -a /from/. "$stage"/ || ! same /from "$stage"; then rm -rf "$stage"; exit 1; fi
+if [ -d "$stage/.seira" ] && [ ! -L "$stage/.seira" ]; then
+  for name in owner-handoff-key.json owner-handoff.json; do
+    rm -f "$stage/.seira/$name" || exit 1
+    if [ -d /to/.seira ] && [ ! -L /to/.seira ] && { [ -e "/to/.seira/$name" ] || [ -L "/to/.seira/$name" ]; }; then cp -a "/to/.seira/$name" "$stage/.seira/$name" || exit 1; fi
+  done
+fi
 mkdir "$old" || exit 1
 find /to -mindepth 1 -maxdepth 1 ! -name .seira-restore ! -name .seira-replaced -exec mv {} "$old"/ \; || exit 1
 find "$stage" -mindepth 1 -maxdepth 1 -exec mv {} /to/ \; || exit 1
-if [ -d /to/.seira ] && [ ! -L /to/.seira ]; then
-  for name in owner-handoff-key.json owner-handoff.json; do
-    rm -f "/to/.seira/$name" || exit 1
-    if [ -d "$old/.seira" ] && [ ! -L "$old/.seira" ] && { [ -e "$old/.seira/$name" ] || [ -L "$old/.seira/$name" ]; }; then mv -T "$old/.seira/$name" "/to/.seira/$name" || exit 1; fi
-  done
-fi
 rmdir "$stage" && rm -rf "$old"'
 }
 space_report() {

@@ -172,6 +172,7 @@ printf '{"name":"${PACKAGE}","version":"%s"}\\n' "$spec" > "$prefix/lib/node_mod
     npm: () => read(join(root, "npm.log")).trim().split("\n").filter(Boolean),
     npmEnv: () => read(join(root, "npm.env")),
     blocked: () => read(join(state, "blocked")),
+    copyPath: (name: string) => join(backups, name),
     tarList: (name: string) => spawnSync("tar", ["-tzf", join(backups, name)], { encoding: "utf8" }).stdout.trim().split("\n").sort(),
     stickVersion: (version: string) => writeFileSync(join(root, `stuck-${version}`), ""),
     changeRecordAt: (version: string, text: string) => writeFileSync(join(root, `record-${version}`), text),
@@ -549,6 +550,13 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     const box = host(), key = join(box.data, "owner-handoff-key.json"), choice = join(box.data, "owner-handoff.json");
     writeFileSync(key, "old key");
     expect(box.run(["--now"]).status).toBe(0);
+    const copy = box.copies()[0]!;
+    expect(box.tarList(copy)).not.toContain("./owner-handoff-key.json");
+    // A copy from an earlier runner can hold them.
+    writeFileSync(choice, "on");
+    const added = spawnSync("bash", ["-c", 'gzip -d <"$1" >"$1.tar" && tar -C "$2" -rf "$1.tar" ./owner-handoff-key.json ./owner-handoff.json && gzip <"$1.tar" >"$1"', "_", box.copyPath(copy), box.data], { encoding: "utf8" });
+    expect(added.status, added.stderr).toBe(0);
+    expect(box.tarList(copy)).toContain("./owner-handoff-key.json");
     writeFileSync(key, "new key");
     writeFileSync(choice, "off");
     expect(box.run(["--rollback", "--yes"]).status).toBe(0);

@@ -33,9 +33,10 @@ const httpsAddress = z.string().max(300).refine((value) => {
     return url.protocol === "https:" && url.origin === value && !isLoopbackHost(url.host);
   } catch { return false; }
 });
+const keyText = z.string().regex(/^[A-Za-z0-9_-]{43,128}$/);
 const keySchema = z.strictObject({
   version: z.literal(1),
-  key: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
+  key: keyText,
   owner: z.strictObject({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/), email: z.string().max(254).regex(OWNER_EMAIL) }),
   address: httpsAddress,
 });
@@ -79,7 +80,7 @@ function parsed<T>(schema: z.ZodType<T>, text: string): T | null {
 
 /** The fingerprint of the key in a file that Seira may not accept, or null when no key can be told from it. */
 function anyKeyPrint(text: string | undefined): string | null {
-  const held = text === undefined ? null : parsed(z.looseObject({ key: z.string().min(1) }), text);
+  const held = text === undefined ? null : parsed(z.looseObject({ key: keyText }), text);
   return held && cloudSignedKeyFingerprint(held.key);
 }
 

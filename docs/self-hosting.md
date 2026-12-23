@@ -1338,7 +1338,9 @@ program on the server's machine can pair itself first, and so can a bot outside 
 
 A Seira backup and the copy that an update makes hold neither file, and a restore or a rollback leaves the ones on the
 server as they are. A disk snapshot, or a copy of the data folder that you made yourself, can bring an old key back: after
-you restore one, replace the key, end all sessions and check the owner in the file.
+you restore one, replace the key, end all sessions and check the owner in the file. The same goes for the update
+[by hand](deploy-vps.md#paths-a-and-c-npm-with-the-service-above-one-command-with-a-way-back). If you use the npm update service, install its runner again before you place a
+key: a runner from an earlier version still copies the key and puts it back.
 
 ### Loopback trust: owner or service
 
