@@ -6529,7 +6529,7 @@ bus.subscribe((event: RuntimeEvent) => {
       const facts = { ...turnStops.read(event.threadId, event.turnId)?.flags, stopReason: directRequestOwners.get(event.threadId)?.stopped ? "cancelled" : event.stopReason };
       const held = facts.limit ?? (signedOutStop(facts.stopReason, failureDetail) ? "signed-out" as const : undefined); // a limit or a sign-out: one incident a stretch, the person told by its own notice
       const fileIncident = async () => { if (broken && await takenOver !== "outage" && (!held || limitTakeover.firstIncident(broken.id, broken.modelSelection, held, facts.limitResetsAt))) reportIncident({ kind: "failed", bot: broken, threadId: event.threadId, detail: failureDetail, facts, notified: Boolean(held) }); };
-      const takenOver = failed && bot ? quotaSwitch.turnFailed(bot, event, internal) : null;
+      const takenOver = failed && bot ? quotaSwitch.turnFailed(bot, event, internal, turnStartedAt.get(event.threadId)) : null;
       if (bot && event.ok) { quotaSwitch.turnSucceeded(bot, event.threadId, turnStartedAt.get(event.threadId)); limitContinuations.turnWorked(event.threadId); }
       if (bot && event.ok && !stopped && completedTurnId && !routineRun && !coordinator.assignerOf(event.threadId)) askCards.ownQuestion(bot.id, event.threadId, completedTurnId);
       const lastReported = turnUsage.get(event.threadId);

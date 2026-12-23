@@ -52,7 +52,7 @@ describe("decrypting cookie rows", () => {
     expect(decryptCookies([row({ hostKey: ".a.test", name: "old", value: "no-prefix" }, 23)], keys, 24, FAKE_NOW_UNIX).failed).toBe(1);
   });
 
-  it("skips expired cookies without trying a key, caps expiry at 30 days, and keeps session cookies as -1", async () => {
+  it("skips expired cookies without trying a key, and ends every cookie within 30 days, also a session cookie", async () => {
     const keys = await keysFor();
     const result = decryptCookies([
       row({ hostKey: "a.test", name: "dead", value: "v" }, 23, { expiresUnix: FAKE_NOW_UNIX - 1 }),
@@ -62,7 +62,7 @@ describe("decrypting cookie rows", () => {
     ], keys, 23, FAKE_NOW_UNIX);
     expect(result.expired).toBe(1);
     expect(result.cookies.map((cookie) => [cookie.name, cookie.expires])).toEqual([
-      ["far", FAKE_NOW_UNIX + 30 * 86_400], ["near", FAKE_NOW_UNIX + 3_600], ["sess", -1],
+      ["far", FAKE_NOW_UNIX + 30 * 86_400], ["near", FAKE_NOW_UNIX + 3_600], ["sess", FAKE_NOW_UNIX + 30 * 86_400],
     ]);
   });
 

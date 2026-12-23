@@ -22,6 +22,8 @@ const STOPPED_MAX_AGE_MS = 8 * 24 * 60 * 60_000;
 /** With no reset time known, nothing tells when that limit ended. */
 const UNNAMED_MAX_AGE_MS = 24 * 60 * 60_000;
 const MAX_STOPPED = 100;
+/** Looks again at a held AI for a conversation that is due: another one's late refusal may have left that hold. */
+const HELD_LOOKS = 3;
 
 const stoppedSchema = z.array(z.object({
   botId: z.string(), threadId: z.string(), engine: z.string(), messageId: z.string(), rootId: z.string().optional(), at: z.number(), until: z.number().optional(),
@@ -99,14 +101,16 @@ export function createSavedResetUse(deps: SavedResetUseDeps) {
     return deps.resume(turn, { text: formatServerText(CHAT_NOTICE[key], params), words: { key, params } });
   };
 
-  const carryOnSoon = (turn: StoppedTurn): void => {
+  const carryOnSoon = (turn: StoppedTurn, looks = HELD_LOOKS): void => {
     if (due.has(turn.threadId)) return;
     due.add(turn.threadId);
     nextSlot = Math.max(nextSlot, now()) + STAGGER_MS;
     later(nextSlot - now(), () => {
       due.delete(turn.threadId);
-      // Refused again since: it waits for the next reset, with the others.
-      if (deps.clock.blockedUntil(turn.engine) === null) void carryOn(turn);
+      if (deps.clock.blockedUntil(turn.engine) === null) return void carryOn(turn);
+      const asked = [...stopped.values()].some((other) => asking.has(other.threadId) && onAccount(turn.engine)(other));
+      // Still refused: it waits for the next reset, with the others.
+      if (stopped.get(turn.threadId) === turn && (asked || looks > 0)) carryOnSoon(turn, looks - 1);
     });
   };
 
@@ -124,7 +128,12 @@ export function createSavedResetUse(deps: SavedResetUseDeps) {
   /** After a reset. `first` hears how many are left. True when `first` carries on, or will in a moment. */
   const settle = async (engine: string, use: Extract<ResetUse, { outcome: "reset" }>, first: StoppedTurn | undefined, actor: DecisionActor | null): Promise<boolean> => {
     if (use.shared) {
-      if (first && stopped.get(first.threadId) === first) carryOnSoon(first);
+      if (first && stopped.get(first.threadId) === first) {
+        deps.stopWaiting(first.botId, first.threadId);
+        carryOnSoon(first);
+      }
+      // The refusal arrived after the reset and holds the AI again, though the account has room.
+      if (deps.clock.blockedUntil(engine) !== null) void reopen(engine).catch(() => undefined);
       return first !== undefined;
     }
     if (use.credits) deps.saved.note(engine, use.credits);
@@ -144,7 +153,7 @@ export function createSavedResetUse(deps: SavedResetUseDeps) {
   };
 
   const automatic = async (turn: StoppedTurn, again: boolean): Promise<boolean> => {
-    const use = await deps.resets.use({ engine: turn.engine, by: "automatic", stoppedAt: turn.at });
+    const use = await deps.resets.use({ engine: turn.engine, by: "automatic", startedAt: turn.startedAt ?? turn.at });
     if (use.outcome !== "unsure" || !again) asking.delete(turn.threadId);
     if (use.outcome === "reset") {
       if (!await settle(turn.engine, use, turn, null)) deps.note(turn.threadId, "chat.notice.savedResetUsed", { engine: deps.engineName(turn.engine), left: use.left });

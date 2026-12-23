@@ -40,8 +40,9 @@ type Journal = z.output<typeof journalSchema>;
 export interface ResetRequest {
   engine: string;
   by: "person" | "automatic";
-  /** When the limit stopped the turn that asks: a reset used after that already answers it. */
-  stoppedAt?: number;
+  /** When the turn that asks began. A reset used after that already answers it, also when the refusal arrived only after
+   * the reset; the turn sent again begins later, so a limit it meets is a new one. */
+  startedAt?: number;
 }
 
 export type ResetUse =
@@ -165,7 +166,7 @@ export class CodexResetUse {
     }
     const uses = journal.uses.filter((use) => sameAccount(use.account, account));
     if (reading.limit !== "full") {
-      if (reading.limit === "open" && request.stoppedAt !== undefined && uses.some((use) => use.reset && use.at >= request.stoppedAt!)) {
+      if (reading.limit === "open" && request.startedAt !== undefined && uses.some((use) => use.reset && use.at >= request.startedAt!)) {
         return { outcome: "reset", left: credits ? savedResetsAt(credits, now).available : 0, shared: true, credits };
       }
       return { outcome: reading.limit === "open" ? "notAtLimit" : "otherLimit" };

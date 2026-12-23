@@ -39,7 +39,8 @@ function decryptValue(row: CookieRow, keys: DerivedKeys, version: number): strin
   return null;
 }
 
-/** Decrypts exactly the rows it is given. Expired cookies are skipped before any key is tried. */
+/** Decrypts exactly the rows it is given. Expired cookies are skipped before any key is tried. Every cookie ends within
+ * 30 days: the bot's browser saves and restores session cookies too, so one without an end would never go. */
 export function decryptCookies(rows: readonly CookieRow[], keys: DerivedKeys, version: number, nowUnix: number): DecryptResult {
   const result: DecryptResult = { cookies: [], expired: 0, failed: 0 };
   for (const row of rows) {
@@ -47,7 +48,7 @@ export function decryptCookies(rows: readonly CookieRow[], keys: DerivedKeys, ve
     const value = decryptValue(row, keys, version);
     if (value === null) { result.failed += 1; continue; }
     const sameSite = SAME_SITE[row.sameSite];
-    const expires = row.expiresUnix === null ? -1 : Math.min(row.expiresUnix, nowUnix + MAX_LIFETIME_SECONDS);
+    const expires = Math.min(row.expiresUnix ?? Infinity, nowUnix + MAX_LIFETIME_SECONDS);
     result.cookies.push({
       name: row.name,
       value,
