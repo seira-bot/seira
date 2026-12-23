@@ -316,6 +316,9 @@ Use the first command for a systemd user service and the second one for Docker C
 ordinary refusal, such as a value that is not valid, is only in the reply. The line can name files and addresses of your
 server, so read it before you share it.
 
+A refusal to start because the data folder is in use, or cannot be locked or written, has no code in the log yet. It is
+the last line before the server stops.
+
 | You see | It means | Do this |
 |---|---|---|
 | "That's a pairing code. Also enter the server's address, like http://192.168.1.20:8799." | A code went into the address field. | Type the server's address in the first field; the code moves to its own field. |
