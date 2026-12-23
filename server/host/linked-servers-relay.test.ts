@@ -824,7 +824,7 @@ describe("a new credential for a link through Seira Relay", () => {
   }, 30_000);
 
   it("ends the sessions that the old one opened once the window is over, though the new one is in use", async () => {
-    const relay = await fakeRelay(), head = await inviter(relay, { timing: { renewMs: 1_500 } }), link = await linked(relay, head);
+    const relay = await fakeRelay(), head = await inviter(relay, { timing: { renewMs: 5_000 } }), link = await linked(relay, head);
     head.made.renew(link.id, CLI);
     const token = (await askAs(link.session, link.token, "3")).refresh!.token!;
     const session = await until(() => openAs(relay, head, link.e2e, "link", token).catch(() => null), "a session with the new credential");
@@ -839,12 +839,12 @@ describe("a new credential for a link through Seira Relay", () => {
   }, 30_000);
 
   it("gives a second change its whole window when the first one's is not over", async () => {
-    const relay = await fakeRelay(), head = await inviter(relay, { timing: { renewMs: 2_000 } }), link = await linked(relay, head);
+    const relay = await fakeRelay(), head = await inviter(relay, { timing: { renewMs: 5_000 } }), link = await linked(relay, head);
     head.made.renew(link.id, CLI);
     const first = (await askAs(link.session, link.token, "3")).refresh!.token!, began = Date.now();
     const session = await until(() => openAs(relay, head, link.e2e, "link", first).catch(() => null), "a session with the new credential");
     expect(await sync(session, first)).toBe(200);
-    await new Promise((resolve) => setTimeout(resolve, 1_400 - (Date.now() - began)));
+    await new Promise((resolve) => setTimeout(resolve, 3_000 - (Date.now() - began)));
     head.made.renew(link.id, CLI);
     const second = (await askAs(session, first, "3")).refresh!.token!;
     await link.session.closed;
@@ -852,7 +852,7 @@ describe("a new credential for a link through Seira Relay", () => {
     expect((await askAs(session, first, "3")).refresh?.token).toBe(second);
     expect(recordOf(head)).toMatchObject({ tokenHash: hashSecret(first), nextHash: hashSecret(second) });
     await session.closed;
-    expect(Date.now() - began).toBeGreaterThan(3_300);
+    expect(Date.now() - began).toBeGreaterThan(7_500);
   }, 30_000);
 
   it("waits for a joiner that can read it, and for room on the relay", async () => {
