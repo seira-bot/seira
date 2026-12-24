@@ -724,6 +724,60 @@ describe("who can open a page at a Seira link", () => {
     expect((await f.pages.currentAccess([record()])).get(pageId!)).toBe("unknown");
   });
 
+  it("lets an answer go stale after a minute, also for a page past the newest it asks about", async () => {
+    const f = setup({ access: ["invited", "team", "link"] });
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site" });
+    const [pageId] = [...f.service.pages.keys()];
+    f.service.pages.get(pageId!)!.access = "invited";
+    await f.publish({ path: "site" });
+    let up = true;
+    const fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (!request.url.endsWith(PAGES_ACCESS_PATH)) return fetch(input, init);
+      return up ? Response.json({ pageId, access: "invited" }) : Response.json({ error: "unavailable" }, { status: 503 });
+    };
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const record = f.pages.store.get(pageId!)!;
+    expect((await f.pages.currentAccess([record])).get(pageId!)).toBe("invited");
+    // 50 newer links push it out of what is asked; a minute later its answer no longer counts.
+    up = false;
+    const newer = Array.from({ length: 50 }, (_, i) => ({ ...record, pageId: `newer${String(i).padStart(5, "0")}`, updatedAt: Date.now() + 1_000 + i }));
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
+    try {
+      expect((await f.pages.currentAccess([record, ...newer])).get(pageId!)).toBe("unknown");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("dates an answer from when it was asked, so a publish while it was on its way is not hidden by it", async () => {
+    const f = setup({ access: ["invited", "team", "link"] });
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site" });
+    const [pageId] = [...f.service.pages.keys()];
+    f.service.pages.get(pageId!)!.access = "invited";
+    await f.publish({ path: "site" });
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    let racing = true;
+    const fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (!request.url.endsWith(PAGES_ACCESS_PATH)) return fetch(input, init);
+      if (!racing) return Response.json({ error: "unavailable" }, { status: 503 });
+      racing = false;
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      await f.publish({ path: "site" });
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      return Response.json({ pageId, access: "invited" });
+    };
+    await f.pages.currentAccess([f.pages.store.get(pageId!)!]);
+    expect((await f.pages.currentAccess([f.pages.store.get(pageId!)!])).get(pageId!)).toBe("unknown");
+  });
+
   it("keeps a page private in the list when the answer to its update is lost", async () => {
     const f = setup({ access: ["invited", "team", "link"] });
     signIn();

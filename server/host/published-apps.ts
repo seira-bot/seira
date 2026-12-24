@@ -147,7 +147,7 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     const current = await deps.pageAccess?.(pages).catch(() => null);
     return pages.map((page) => ({
       app: { id: `page-${page.pageId}`, source: "page" as const, title: page.title || page.pageId, url: page.url, bot: { id: page.botId, name: names.get(page.botId) ?? "" },
-        publishedAt: page.updatedAt, access: page.audience ?? current?.get(page.pageId) ?? page.access ?? "link", ...(deps.pageOnline?.(page) === false ? { status: "not_live" as const } : {}),
+        publishedAt: page.updatedAt, access: page.audience ?? current?.get(page.pageId) ?? (current === null && page.access ? "unknown" : page.access) ?? "link", ...(deps.pageOnline?.(page) === false ? { status: "not_live" as const } : {}),
         ...shareOf(page) },
       threads: () => page.cards.map((card) => card.threadId).reverse(),
       needsThread: true,

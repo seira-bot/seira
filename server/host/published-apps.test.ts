@@ -120,6 +120,8 @@ describe("the list on a person's own server", () => {
     const pageAccess = async () => new Map([[PAGE_ADA, "link" as const], [PAGE_TEAM, "unknown" as const]]);
     const listed = (await apps({ pageAccess }).list(visibleFor(OWNER, false), OWNER)).filter((app) => app.source === "page");
     expect(listed.map((app) => app.access)).toEqual(["link", "unknown", "tailnet"]);
+    const failed = (await apps({ pageAccess: async () => { throw new Error("x"); } }).list(visibleFor(OWNER, false), OWNER)).filter((app) => app.source === "page");
+    expect(failed.map((app) => app.access)).toEqual(["unknown", "unknown", "tailnet"]);
   });
 
   it("has every bot's Netlify sites and published pages, newest first, each under the bot whose folder or page it is", async () => {

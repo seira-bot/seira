@@ -77,10 +77,11 @@ export function createPublishedPages(options: {
   const publisher = createPagePublisher({ client, store, ...(own ? { own } : {}), shared: options.shared, patch, liveRoots: options.liveRoots, paused: options.paused });
   // Live pages whose folders changed are published again; each at most once a minute (the publisher's own limit).
   const confirmed = new Map<string, { access: EstateAccess; at: number }>();
-  // An answer from before the page's last publish says nothing about what that publish set.
-  const answer = (record: PublishedPageRecord) => {
+  // An answer asked for before the page's last publish says nothing about what that publish set, and one past a minute may
+  // be out of date.
+  const answer = (record: PublishedPageRecord, now: number) => {
     const known = confirmed.get(record.pageId);
-    return known && known.at > record.updatedAt ? known : null;
+    return known && known.at > record.updatedAt && known.at >= now - ACCESS_FRESH_MS ? known : null;
   };
   const liveTimer = setInterval(() => { void publisher.refreshLive(); }, LIVE_EVERY_MS);
   liveTimer.unref?.();
@@ -101,18 +102,20 @@ export function createPublishedPages(options: {
      * was narrower than a link, so a label never claims more privacy than the service has confirmed. */
     currentAccess: async (records: readonly PublishedPageRecord[]): Promise<Map<string, EstateAccess | "unknown">> => {
       const out = new Map<string, EstateAccess | "unknown">();
+      const now = Date.now();
       const links = records.filter((record) => !record.audience && !own?.holds(record.pageId));
       const asked = [...links].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, ACCESS_ASKED)
-        .filter((record) => !answer(record) || answer(record)!.at < Date.now() - ACCESS_FRESH_MS);
+        .filter((record) => !answer(record, now));
       const signal = AbortSignal.timeout(ACCESS_WAIT_MS);
       const ask = async (record: PublishedPageRecord) => {
+        const sent = Date.now();
         const access = await client.currentAccess(record.pageId, signal).catch(() => null);
-        if (access) confirmed.set(record.pageId, { access, at: Date.now() });
+        if (access) confirmed.set(record.pageId, { access, at: sent });
         else confirmed.delete(record.pageId);
       };
       for (let i = 0; i < asked.length; i += ACCESS_AT_ONCE) await Promise.all(asked.slice(i, i + ACCESS_AT_ONCE).map(ask));
       for (const record of links) {
-        const access = answer(record)?.access;
+        const access = answer(record, now)?.access;
         out.set(record.pageId, access ?? (record.access ? "unknown" : "link"));
       }
       return out;
