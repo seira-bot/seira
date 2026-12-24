@@ -415,7 +415,7 @@ describe("a phone number that goes to a new person", () => {
   });
 
   it("does not give the number back for an old message, and puts it in the chat of its time", () => {
-    const { store } = anns(PHONE, true);
+    const { store, rows } = anns(PHONE, true);
     store.store(N, bobs("B"), "live");
     store.store(N, known(PHONE, "old", { at: NOW - 5_000 }), "history");
     store.store(N, mine(PHONE, "to-ann", { at: NOW + 1 }), "history");
@@ -423,6 +423,23 @@ describe("a phone number that goes to a new person", () => {
     store.store(N, theirs(PHONE, "C", { at: LATER }), "live");
     expect(store.messages(N, LID).map(({ id }) => id).sort()).toEqual(["A", "old", "to-ann"]);
     expect(store.messages(N, PHONE).map(({ id }) => id).sort()).toEqual(["B", "C", "to-bob"]);
+    expect(rows("wa_address")).toHaveLength(2);
+  });
+
+  it("knows each time that a person had the number", () => {
+    const { store } = anns(PHONE, true);
+    store.store(N, bobs("B", { at: NOW + 100 }), "live");
+    store.store(N, known(PHONE, "back", { at: NOW + 200 }), "live");
+    // This one shows that the person had the number back earlier, and the next one is from before the new person.
+    store.store(N, known(PHONE, "sooner", { at: NOW + 180 }), "history");
+    store.store(N, known(PHONE, "first", { at: NOW - 100 }), "history");
+    const own = { "to-ann-0": -200, "to-ann-1": 50, "to-bob": 150, "to-ann-2": 190, "to-ann-3": 300 };
+    for (const [id, at] of Object.entries(own)) store.store(N, mine(PHONE, id, { at: NOW + at }), "history");
+    expect(store.messages(N, BOB_LID).map(({ id }) => id).sort()).toEqual(["B", "to-bob"]);
+    expect(store.messages(N, LID).map(({ id }) => id).sort()).toEqual(["A", "back", "first", "sooner", "to-ann-0", "to-ann-1", "to-ann-2", "to-ann-3"]);
+    // An older message of the new person does not take the number again.
+    store.store(N, bobs("B2", { at: NOW + 120 }), "history");
+    expect(store.chat(N, PHONE)?.chat).toBe(LID);
   });
 
   it("gives the number back when WhatsApp names the chat of the old person by it again", () => {
@@ -448,6 +465,51 @@ describe("a phone number that goes to a new person", () => {
     // An old message goes to the person who had the number then.
     store.store(N, mine(PHONE, "to-ann", { at: NOW }), "history");
     expect(store.messages(N, apart).map(({ id }) => id).sort()).toEqual(["A", "to-ann"]);
+  });
+
+  const LONG = WA_NUMBER_MOVES_MS + 1;
+  it.each([
+    ["the number itself wrote after the silence", NOW - LONG, NOW - 1, NOW, false],
+    ["the message is much older than the chat", NOW, undefined, NOW - LONG, false],
+    ["the silence is short", NOW - WA_NUMBER_MOVES_MS, undefined, NOW, true],
+    ["the message is only a little older", NOW, undefined, NOW - WA_NUMBER_MOVES_MS, true],
+    ["the other person never wrote", undefined, NOW - LONG, NOW, true],
+  ])("measures the silence of the other person when %s", (_when, theirsAt, mineAt, at, joins) => {
+    const { store } = setup();
+    if (theirsAt !== undefined) store.store(N, theirs(PHONE, "A", { at: theirsAt }), "live");
+    if (mineAt !== undefined) store.store(N, mine(PHONE, "M", { at: mineAt }), "live");
+    const before = store.messages(N, PHONE).length;
+    store.store(N, theirs(BOB_LID, "B", { sender_alt: PHONE, at }), "history");
+    expect(store.messages(N, BOB_LID)).toHaveLength(joins ? before + 1 : 1);
+  });
+
+  it("sets a chat apart that a bot had, also when its messages are gone", () => {
+    const { store, rows } = setup();
+    store.store(N, mine(PHONE, "M", { at: NOW }), "live");
+    store.delivery.setOwner(N, PHONE, "bot", NOW - LONG);
+    store.store(N, bobs("B", { at: NOW }), "live");
+    expect(store.delivery.chat(N, PHONE).owner).toBeUndefined();
+    expect(rows("wa_chat")).toHaveLength(2);
+  });
+
+  it.each([["older", NOW - 5], ["newer", NOW + 5]])("gives a stored chat under the number only to the LID that its messages name, when the other chat is %s", (_which, at) => {
+    const { store, open, forget } = setup();
+    store.store(N, theirs(PHONE, "B", { at: NOW }), "live");
+    store.store(N, theirs(LID, "A", { at }), "live");
+    store.close();
+    forget(`UPDATE wa_message SET sender_alt = CASE id WHEN 'A' THEN '${PHONE}' ELSE '${BOB_LID}' END`);
+    const again = open();
+    expect(again.messages(N, LID).map(({ id }) => id)).toEqual(["A"]);
+    expect(again.messages(N, BOB_LID).map(({ id }) => id)).toEqual(["B"]);
+  });
+
+  it("does not count the addresses of the number itself as another person when the store opens", () => {
+    const { store, open, forget } = setup();
+    store.store(N, theirs(PHONE, "A"), "live");
+    store.store(N, mine(PHONE, "M", { sender_alt: SELF_LID }), "live");
+    store.close();
+    forget(`UPDATE wa_message SET sender_alt = '${LID}' WHERE id = 'A'`);
+    expect(open().messages(N, LID).map(({ id }) => id).sort()).toEqual(["A", "M"]);
   });
 
   it("sets a stored chat apart that already holds two people", () => {

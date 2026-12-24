@@ -10,8 +10,8 @@ import type { DatabaseSync } from "node:sqlite";
  * - Security: a phone number can go to a new person, who must not get the chat of the old one. An event that names a LID
  *   belongs to the chat of that LID. One that names only the phone number belongs to the person who has the number: the last
  *   one that came with it, or for an old message the one who had it then.
- * - A chat under a phone number whose LID was never told goes to the first LID that comes with the number, unless it was
- *   silent for so long that the number can have a new owner. Then it stays apart.
+ * - A chat under a phone number whose LID was never told goes to the first LID that comes with the number, unless the
+ *   other person was silent for so long that the number can have a new owner. Then it stays apart.
  * - When two stored chats prove to be one, no message, edit, delete, reaction or vote of either is lost.
  */
 
@@ -42,23 +42,34 @@ export interface ChatAddresses {
    * the phone number holds more than one person, so nobody gets it.
    */
   learn(numberId: string, chat: string, person: Person, at: number, mixed?: boolean): { chat: string; isNews: boolean; move?: { from: string; into: string } } | undefined;
-  /** What earlier messages say about chats whose addresses were not learned. */
+  /** What earlier messages say about chats whose addresses were not learned, in the order in which to learn it. */
   untold(): { numberId: string; chat: string; person: Person; at: number; mixed: boolean }[];
 }
 
 export function openChatAddresses(db: DatabaseSync): ChatAddresses {
-  // Who had a phone number, and since when.
+  // Who had a phone number, and since when. Somebody who gets a number back has a row for each time.
   db.exec(`CREATE TABLE IF NOT EXISTS wa_address (
     number_id TEXT NOT NULL,
     address TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     since INTEGER NOT NULL,
-    PRIMARY KEY (number_id, address, chat_jid)
+    PRIMARY KEY (number_id, address, chat_jid, since)
   )`);
   const holders = db.prepare("SELECT chat_jid AS chat, since FROM wa_address WHERE number_id = ? AND address = ? ORDER BY since DESC, rowid DESC");
-  const addresses = db.prepare("SELECT address FROM wa_address WHERE number_id = ? AND chat_jid = ? ORDER BY address");
-  const hold = db.prepare("INSERT OR REPLACE INTO wa_address (number_id, address, chat_jid, since) VALUES (?, ?, ?, ?)");
-  const storedChat = db.prepare("SELECT last_at FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
+  const addresses = db.prepare("SELECT DISTINCT address FROM wa_address WHERE number_id = ? AND chat_jid = ? ORDER BY address");
+  const hold = db.prepare("INSERT OR IGNORE INTO wa_address (number_id, address, chat_jid, since) VALUES (?, ?, ?, ?)");
+  const holdLonger = db.prepare("UPDATE wa_address SET since = ? WHERE number_id = ? AND address = ? AND chat_jid = ? AND since = ?");
+  const hasChat = db.prepare("SELECT 1 FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
+  // How far the nearest sign of the other person is from a time. A bot takes a chat only after that person wrote, and it
+  // still has the chat when the messages are gone. The messages of the number itself do not count. The delivery state adds
+  // `owner_at` after this function, so this waits for the first use.
+  let silence: ReturnType<typeof prepareSilence> | undefined;
+  const prepareSilence = () => db.prepare(
+    `SELECT MIN(ABS(at - ?3)) AS ms FROM (
+       SELECT at FROM wa_message WHERE number_id = ?1 AND chat_jid = ?2 AND from_me = 0
+       UNION ALL SELECT owner_at FROM wa_chat WHERE number_id = ?1 AND chat_jid = ?2 AND owner_at IS NOT NULL
+     )`,
+  );
   const untold = db.prepare(
     `SELECT m.number_id, m.chat_jid, m.sender, m.sender_alt, MIN(m.at) AS at FROM wa_chat c
      JOIN wa_message m ON m.number_id = c.number_id AND m.chat_jid = c.chat_jid
@@ -98,7 +109,7 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
       const [current, before] = holdersOf(numberId, phone);
       if (current?.chat === lid) {
         // An older message shows that the person had the number earlier.
-        if (before && at < current.since && at > before.since) hold.run(numberId, phone, lid, at);
+        if (before && at < current.since && at > before.since) holdLonger.run(at, numberId, phone, lid, current.since);
         return { chat: lid, isNews: false };
       }
       const had = holdersOf(numberId, phone).some((holder) => holder.chat === lid);
@@ -107,9 +118,9 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
       if (had && !isBack) return { chat: lid, isNews: false };
       hold.run(numberId, phone, lid, at);
       if (current) return { chat: lid, isNews: true };
-      const stored = storedChat.get(numberId, phone) as { last_at: number | null } | undefined;
-      if (!stored) return { chat: lid, isNews: true };
-      if (!mixed && at - (stored.last_at ?? 0) <= WA_NUMBER_MOVES_MS) return { chat: lid, isNews: true, move: { from: phone, into: lid } };
+      if (hasChat.get(numberId, phone) === undefined) return { chat: lid, isNews: true };
+      const { ms } = (silence ??= prepareSilence()).get(numberId, phone, at) as { ms: number | null };
+      if (!mixed && (ms ?? 0) <= WA_NUMBER_MOVES_MS) return { chat: lid, isNews: true, move: { from: phone, into: lid } };
       // An address that nobody has, so nothing goes from this chat to the new person or back.
       const apart = `${phone.slice(0, -PHONE_SERVER.length)}.before.${at}${PHONE_SERVER}`;
       hold.run(numberId, phone, apart, 0);
@@ -122,10 +133,12 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
         person: { sender: String(row.sender), sender_alt: String(row.sender_alt) },
         at: Number(row.at),
       }));
-      return told.map((one) => {
+      // The rows of a chat under a phone number say whose chat it is. They come first, so nobody else gets it.
+      const isUnderPhone = ({ chat }: { chat: string }): boolean => chat.endsWith(PHONE_SERVER);
+      return [...told.filter(isUnderPhone), ...told.filter((one) => !isUnderPhone(one))].map((one) => {
         const lid = pairOf(one.chat, one.person)?.lid;
         const isOther = (other: typeof one) => other.numberId === one.numberId && other.chat === one.chat && pairOf(other.chat, other.person)?.lid !== lid;
-        return { ...one, mixed: one.chat.endsWith(PHONE_SERVER) && told.some(isOther) };
+        return { ...one, mixed: isUnderPhone(one) && told.some(isOther) };
       });
     },
   };
