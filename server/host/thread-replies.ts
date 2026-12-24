@@ -7,14 +7,19 @@ import { isPassText } from "../room-reply.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import type { PersonView } from "./place-people.ts";
 
-export interface ThreadRepliesDeps {
-  store: Pick<Store, "activePath" | "bot" | "groupByThread" | "onChange">;
+export interface ReplyPeople {
   /** Who wrote a person's line, as `forPerson` names them. */
-  personOf(line: Message): string | null;
-  /** What the writer of a person's line is called. */
-  nameOf(threadId: string, line: Message): string;
+  ofLine(line: Pick<Message, "sender">): string | null;
   /** What this person may see now; null for someone who is no longer here. */
   view(person: string): PersonView | null;
+}
+
+export interface ThreadRepliesDeps {
+  store: Pick<Store, "activePath" | "bot" | "groupByThread" | "onChange">;
+  /** The people as they are now, read once for each reply. */
+  people(): ReplyPeople;
+  /** What the writer of a person's line is called. */
+  nameOf(threadId: string, line: Message): string;
   /** These words tag this person by name, which tells them already. */
   tagged(person: string, texts: readonly string[]): boolean;
   /** A question or approval of this bot in this conversation is this person's to answer. */
@@ -34,10 +39,11 @@ export function createThreadReplies(deps: ThreadRepliesDeps) {
       const bot = room.memberIds.includes(id) ? store.bot(id) : null;
       return bot && !bot.hidden ? [bot] : [];
     });
-    const sent = buildThreadReplyNotifications({
-      room, threadId, lines, reply, who: deps.nameOf(threadId, reply), byPerson: true, personOf: deps.personOf,
+    const people = deps.people();
+    const sent = buildThreadReplyNotifications<Message>({
+      room, threadId, lines, reply, who: deps.nameOf(threadId, reply), byPerson: true, personOf: people.ofLine,
       tell: (person) => {
-        const view = deps.view(person);
+        const view = people.view(person);
         if (!view?.thread(threadId) || deps.tagged(person, [reply.text ?? ""])) return null;
         return bots.find((bot) => view.bot(bot.id)) ?? null;
       },
@@ -45,19 +51,19 @@ export function createThreadReplies(deps: ThreadRepliesDeps) {
     for (const one of sent) deps.notify(one);
   }
 
-  function botReplied(threadId: string, reply: Message, bot: BotRecord): void {
+  function botReplied(threadId: string, reply: Message, bot: BotRecord, startedAt = Infinity): void {
     const room = store.groupByThread(threadId);
     if (!room || !reply.threadRootId || isPassText(reply.text) || bot.notifications === false) return;
     const lines = store.activePath(threadId);
     const texts = reply.turnId
       ? lines.filter((line) => line.role === "bot" && line.kind === "text" && line.turnId === reply.turnId && line.from?.botId === bot.id).map((line) => line.text ?? "")
       : [reply.text ?? ""];
-    const request = lines.findLastIndex((line) => line.threadRootId === reply.threadRootId && line.role === "user" && line.kind === "text");
-    const asks = lines.slice(request + 1).some((line) => line.from?.botId === bot.id && personWait(line) !== null);
-    const sent = buildThreadReplyNotifications({
-      room, threadId, lines, reply, who: bot.name, byPerson: false, personOf: deps.personOf,
+    const asks = lines.some((line) => line.from?.botId === bot.id && (line.at >= startedAt || (reply.turnId !== undefined && line.turnId === reply.turnId)) && personWait(line) !== null);
+    const people = deps.people();
+    const sent = buildThreadReplyNotifications<Message>({
+      room, threadId, lines, reply, who: bot.name, byPerson: false, personOf: people.ofLine,
       tell: (person) => {
-        const view = deps.view(person);
+        const view = people.view(person);
         if (!view?.thread(threadId) || !view.bot(bot.id) || deps.tagged(person, texts)) return null;
         return asks && deps.asked(person, bot.id, threadId) ? null : bot;
       },
@@ -72,10 +78,10 @@ export function createThreadReplies(deps: ThreadRepliesDeps) {
   });
 
   return {
-    /** A bot's turn in a room ended with its answer saved. */
-    turnEnded(threadId: string, turnId: string | undefined, bot: BotRecord): void {
+    /** A bot's turn in a room, which began at `startedAt`, ended with its answer saved. */
+    turnEnded(threadId: string, turnId: string | undefined, bot: BotRecord, startedAt?: number): void {
       const reply = turnId && store.activePath(threadId).findLast((line) => line.role === "bot" && line.kind === "text" && line.turnId === turnId && line.turnTerminal === true && line.from?.botId === bot.id);
-      if (reply) botReplied(threadId, reply, bot);
+      if (reply) botReplied(threadId, reply, bot, startedAt);
     },
     /** The answer of a bot that works in another place was posted in a room. */
     posted(threadId: string, messageId: string): void {

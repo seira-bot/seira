@@ -27,9 +27,9 @@ const guest: Session = { id: "guest", scopes: ["client"] };
 describe("who a person is off a team", () => {
   it("is one owner on their own computer, from the app or a phone they paired", () => {
     const place = people([phone, guest]);
-    expect([place.of(LOOPBACK), place.of(signedIn(phone)), place.ofLine(line()), place.ofLine(line(personKey(phone)))]).toEqual(Array(4).fill(PLACE_OWNER));
+    expect([place.of(LOOPBACK), place.of(signedIn(phone)), place.reading().ofLine(line()), place.reading().ofLine(line(personKey(phone)))]).toEqual(Array(4).fill(PLACE_OWNER));
     expect(place.of(signedIn(guest))).toBe(personKey(guest));
-    expect(place.ofLine(line(personKey(guest)))).toBe(personKey(guest));
+    expect(place.reading().ofLine(line(personKey(guest)))).toBe(personKey(guest));
     expect(place.of(SERVICE)).toBeNull();
   });
 
@@ -39,7 +39,7 @@ describe("who a person is off a team", () => {
     expect([ada, ben, phone].map((one) => two.of(signedIn(one)))).toEqual([personKey(ada), personKey(ben), personKey(phone)]);
     const one = people([ada], { admins: () => ["ada@example.com"], shared: () => true });
     expect(one.of(signedIn(ada))).toBe(PLACE_OWNER);
-    expect(one.ofLine(line(byMail("ada@example.com")))).toBe(PLACE_OWNER);
+    expect(one.reading().ofLine(line(byMail("ada@example.com")))).toBe(PLACE_OWNER);
     expect(one.of(signedIn(ben))).toBe(personKey(ben));
     expect(people().of(signedIn({ ...phone, token: true }))).toBe(personKey(phone));
     expect(people([], { shared: () => true }).of(signedIn(ada))).toBe(personKey(ada));
@@ -50,8 +50,8 @@ describe("who a person is off a team", () => {
     expect(cloud.of(signedIn(phone))).toBe(PLACE_OWNER);
     expect(cloud.of(signedIn(guest))).toBe(personKey(guest));
     expect(cloud.of(LOOPBACK)).toBeNull();
-    expect(cloud.ofLine(line())).toBeNull();
-    expect(cloud.ofLine(line("cloud-owner"))).toBe(PLACE_OWNER);
+    expect(cloud.reading().ofLine(line())).toBeNull();
+    expect(cloud.reading().ofLine(line("cloud-owner"))).toBe(PLACE_OWNER);
   });
 
   it("is each their own person in a hosted workspace", () => {
@@ -61,14 +61,29 @@ describe("who a person is off a team", () => {
   });
 });
 
+it("reads the sessions once for a reply, however many lines and people it asks about", () => {
+  const sessions = Array.from({ length: 20 }, (_, index): Session => ({ id: `s${index}`, scopes: ["client"] }));
+  let lists = 0, records = 0;
+  const place = people([], { sessions: {
+    list: () => { lists += 1; return sessions; },
+    record: (id: string) => { records += 1; return sessions.find((one) => one.id === id) ?? null; },
+  } as unknown as PlacePeopleDeps["sessions"] });
+  const now = place.reading();
+  for (let index = 0; index < 500; index += 1) now.ofLine(line(personKey(sessions[index % 20]!)));
+  for (const one of sessions) expect(now.view(personKey(one))).not.toBeNull();
+  expect([lists, records]).toEqual([1, 20]);
+  place.reading().view(personKey(sessions[0]!));
+  expect(lists).toBe(2);
+});
+
 describe("what they may see now", () => {
   it("is what a live session of theirs sees, and nothing once they have none", () => {
     const sessions = [guest];
     const place = people(sessions, { sees: () => false });
-    expect(place.view(personKey(guest))?.thread("room")).toBe(false);
-    expect(people(sessions).view(personKey(guest))?.thread("room")).toBe(true);
+    expect(place.reading().view(personKey(guest))?.thread("room")).toBe(false);
+    expect(people(sessions).reading().view(personKey(guest))?.thread("room")).toBe(true);
     sessions.length = 0;
-    expect(place.view(personKey(guest))).toBeNull();
-    expect(place.view(PLACE_OWNER)?.thread("room")).toBe(true);
+    expect(place.reading().view(personKey(guest))).toBeNull();
+    expect(place.reading().view(PLACE_OWNER)?.thread("room")).toBe(true);
   });
 });

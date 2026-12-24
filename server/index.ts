@@ -4958,7 +4958,7 @@ const providerLabel = (provider: string): string => {
 };
 
 // Rewritten by every dispatch, so a quiet turn never silences the next one.
-const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId), queuedFollowUp: hasQueuedPersonMessage }); const personWaits = createPersonWaits({ store, notify, threadsWithCards: threadsWithCardsSince }); const threadReplies = createThreadReplies({ store, notify, nameOf: (threadId, line) => (line.sender?.id && teamMessages.reader(line.sender.id)?.name) || speakerOf(userNameFor(threadId), line), personOf: (line) => (CLOUD_TEAM ? line.sender?.id ?? null : placePeople.ofLine(line)), view: (person) => (CLOUD_TEAM ? teamMessages.reader(person) : placePeople.view(person)), tagged: (person, texts) => teamMessages.reader(person)?.taggedIn(texts) === true, asked: (person, botId, threadId) => { if (!CLOUD_TEAM) return true; const asked = teamOwners.routing.askedPerson(botId, threadId); return asked === null ? teamMessages.reader(person)?.admin === true : asked === person; } });
+const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId), queuedFollowUp: hasQueuedPersonMessage }); const personWaits = createPersonWaits({ store, notify, threadsWithCards: threadsWithCardsSince }); const threadReplies = createThreadReplies({ store, notify, nameOf: (threadId, line) => (line.sender?.id && teamMessages.reader(line.sender.id)?.name) || speakerOf(userNameFor(threadId), line), people: () => (CLOUD_TEAM ? { ofLine: (line) => line.sender?.id ?? null, view: (person) => teamMessages.reader(person) } : placePeople.reading()), tagged: (person, texts) => teamMessages.reader(person)?.taggedIn(texts) === true, asked: (person, botId, threadId) => { if (!CLOUD_TEAM) return true; const asked = teamOwners.routing.askedPerson(botId, threadId); return asked === null ? teamMessages.reader(person)?.admin === true : asked === person; } });
 const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "turn-failed", "incident"]);
 
 function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean }) {
@@ -6661,7 +6661,7 @@ bus.subscribe((event: RuntimeEvent) => {
           });
         }
         liveTurnByThread.delete(event.threadId);
-        if (event.ok && !stopped && speakingBot) { const mention = buildMentionNotification(store, speakingBot, group, { threadId: event.threadId, turnId: completedTurnId, reply, profileName: CLOUD_TEAM ? undefined : cfg.profile?.name }); if (mention) notify(mention); else threadReplies.turnEnded(event.threadId, completedTurnId, speakingBot); }
+        if (event.ok && !stopped && speakingBot) { const mention = buildMentionNotification(store, speakingBot, group, { threadId: event.threadId, turnId: completedTurnId, reply, profileName: CLOUD_TEAM ? undefined : cfg.profile?.name }); if (mention) notify(mention); else threadReplies.turnEnded(event.threadId, completedTurnId, speakingBot, speaker.since); }
       }
       if (speaker) {
         releaseTurnResources(turnResourceOwners.get(event.threadId));

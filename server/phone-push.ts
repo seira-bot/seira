@@ -78,11 +78,21 @@ const storedDevice = z.object({
   environment: z.enum(["production", "sandbox"]),
   pairing: z.string().regex(PAIRING_TAG).optional(),
   kinds: kindsSchema,
+  laterKinds: z.array(z.string()).optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 }).refine((device) => validPushToken(device.platform, device.token));
 const storedFile = z.object({ version: z.literal(1), devices: z.array(storedDevice).max(MAX_PUSH_DEVICES) });
-type StoredDevice = z.infer<typeof storedDevice>;
+type StoredDevice = Omit<z.infer<typeof storedDevice>, "laterKinds">;
+
+/** v0.1.236 and older refuse a whole file whose `kinds` holds any other kind, and skip a field they do not know. */
+const FIRST_KINDS: ReadonlySet<PushKind> = new Set(["approval", "question", "sign-in", "done"]);
+
+const fromFile = ({ laterKinds, ...device }: z.infer<typeof storedDevice>): StoredDevice => ({ ...device, kinds: [...new Set([...device.kinds, ...(laterKinds ?? []).filter(isPushKind)])] });
+const toFile = (device: StoredDevice): z.infer<typeof storedDevice> => {
+  const laterKinds = device.kinds.filter((kind) => !FIRST_KINDS.has(kind));
+  return { ...device, kinds: device.kinds.filter((kind) => FIRST_KINDS.has(kind)), ...(laterKinds.length ? { laterKinds } : {}) };
+};
 
 export type { PhonePushAccess, RelayAnswer };
 
@@ -194,13 +204,13 @@ export class PhonePush {
       return;
     }
     const parsed = storedFile.safeParse(raw);
-    if (parsed.success) this.devices = parsed.data.devices;
+    if (parsed.success) this.devices = parsed.data.devices.map(fromFile);
     else this.log("[phone-push] the saved phone registrations could not be read; phones register again when they connect");
   }
 
   private persist(): void {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    writeFileAtomic(this.file, `${JSON.stringify({ version: 1, devices: this.devices }, null, 2)}\n`, { mode: 0o600 });
+    writeFileAtomic(this.file, `${JSON.stringify({ version: 1, devices: this.devices.map(toFile) }, null, 2)}\n`, { mode: 0o600 });
   }
 
   status(): PhonePushState {

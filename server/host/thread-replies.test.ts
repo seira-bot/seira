@@ -15,7 +15,7 @@ function world() {
   const room = { id: "room", name: "Launch", threadId: "room-thread", memberIds: ["scout", "atlas"] } as GroupRecord;
   const sent: Notification[] = [];
   const hidden = new Set<string>(), hiddenBots = new Set<string>(), gone = new Set<string>();
-  const asks = new Set<string>();
+  const asks = new Set<string>(), reads = { count: 0 };
   let listener: (change: StoreChange) => void = () => {};
   let made = 0;
   const replies = createThreadReplies({
@@ -23,9 +23,11 @@ function world() {
       activePath: () => lines, bot: (id: string) => bots.get(id) ?? null, groupByThread: (threadId: string) => (threadId === room.threadId ? room : null),
       onChange: (run: (change: StoreChange) => void) => { listener = run; return () => { listener = () => {}; }; },
     } as unknown as Parameters<typeof createThreadReplies>[0]["store"],
-    personOf: (line) => line.sender?.id ?? null,
     nameOf: (_threadId, line) => line.sender?.name ?? "User",
-    view: (person) => (gone.has(person) ? null : { thread: () => !hidden.has(person), bot: (id) => !hiddenBots.has(id) }),
+    people: () => {
+      reads.count += 1;
+      return { ofLine: (line) => line.sender?.id ?? null, view: (person) => (gone.has(person) ? null : { thread: () => !hidden.has(person), bot: (id) => !hiddenBots.has(id) }) };
+    },
     tagged: (person, texts) => texts.some((text) => text.toLowerCase().includes(`@${person}`)),
     asked: (person) => asks.has(person),
     notify: (one) => { sent.push(one); },
@@ -37,13 +39,18 @@ function world() {
     return full;
   };
   return {
-    lines, bots, room, sent, hidden, hiddenBots, gone, asks, replies, add,
+    lines, bots, room, sent, hidden, hiddenBots, gone, asks, reads, replies, add,
     said: (person: string, text: string, threadRootId?: string, extra: Partial<Message> = {}) =>
       add({ text, sender: { id: person, name: person[0]!.toUpperCase() + person.slice(1) }, ...(threadRootId ? { threadRootId } : {}), ...extra }),
-    answered: (bot: BotRecord, text: string, threadRootId?: string, extra: Partial<Message> = {}) => {
+    asking: (bot: BotRecord, extra: Partial<Message> = {}) => {
+      const card = add({ role: "bot", kind: "options", from: { botId: bot.id, name: bot.name, color: "blue" }, card: { requestId: `r${made}`, title: "Which one?", tool: "ask", options: [], questions: [] }, ...extra } as unknown as Partial<Message>);
+      expect(personWait(card)).not.toBeNull();
+      return card;
+    },
+    answered: (bot: BotRecord, text: string, threadRootId?: string, extra: Partial<Message> = {}, startedAt?: number) => {
       const turnId = `turn-${made + 1}`;
       const line = add({ role: "bot", text, turnId, turnTerminal: true, from: { botId: bot.id, name: bot.name, color: "blue" }, ...(threadRootId ? { threadRootId } : {}), ...extra });
-      replies.turnEnded(room.threadId, turnId, bot);
+      replies.turnEnded(room.threadId, turnId, bot, startedAt);
       return line;
     },
     toWhom: () => sent.map((one) => one.forPerson).sort(),
@@ -136,16 +143,61 @@ describe("when it stays quiet", () => {
     expect(w.toWhom()).toEqual([BEN, CLEO]);
   });
 
-  it("leaves out the person whom a question of the same turn waits for", () => {
-    const root = w.said(ADA, "Go.");
-    w.said(BEN, "@Scout go on.", root.id);
+  it("leaves out the person whom a question of the same turn waits for, also when someone writes before the turn ends", () => {
+    const root = w.said(ADA, "@Scout go.");
+    w.said(BEN, "Go on.", root.id);
+    w.asks.add(ADA);
+    const card = w.asking(scout);
+    w.said(BEN, "I am here too.", root.id);
     w.sent.length = 0;
-    w.asks.add(BEN);
-    w.add({ role: "bot", kind: "options", from: { botId: "scout", name: "Scout", color: "blue" }, card: { requestId: "r1", title: "Which one?", tool: "ask", options: [], questions: [] } } as unknown as Partial<Message>);
-    const card = w.lines.at(-1)!;
-    w.answered(scout, "I need one answer first.", root.id);
-    expect(personWait(card)).not.toBeNull();
+    w.answered(scout, "I need one answer first.", root.id, {}, card.at);
+    expect(w.toWhom()).toEqual([BEN]);
+  });
+
+  it("knows a question of the turn by the turn's id too", () => {
+    const root = w.said(ADA, "@Scout go.");
+    w.asks.add(ADA);
+    w.asking(scout, { turnId: "t1" });
+    w.answered(scout, "I need one answer first.", root.id, { turnId: "t1" });
+    w.replies.turnEnded("room-thread", "t1", scout);
+    expect(w.sent).toEqual([]);
+  });
+
+  it("is not silenced by an older open question, or by another bot's", () => {
+    w.asks.add(ADA);
+    w.asking(scout);
+    const root = w.said(ADA, "@Scout something else.");
+    const other = w.asking(atlas);
+    w.answered(scout, "Here it is.", root.id, {}, other.at);
     expect(w.toWhom()).toEqual([ADA]);
+  });
+
+  it("leaves out a person whom an earlier line of the same turn tags", () => {
+    const root = w.said(ADA, "@Scout go.");
+    w.said(BEN, "Go on.", root.id);
+    w.sent.length = 0;
+    w.add({ role: "bot", text: "@ada this is for you.", turnId: "t1", threadRootId: root.id, from: { botId: "scout", name: "Scout", color: "blue" } });
+    w.answered(scout, "That is all.", root.id, { turnId: "t1" });
+    w.replies.turnEnded("room-thread", "t1", scout);
+    expect(w.toWhom()).toEqual([BEN]);
+  });
+
+  it("never names a hidden bot for a person's reply", () => {
+    w.bots.set("scout", { ...scout, hidden: true } as BotRecord);
+    const root = w.said(ADA, "Go.");
+    w.said(BEN, "Going.", root.id);
+    expect(w.sent).toMatchObject([{ botId: "atlas" }]);
+    w.bots.set("atlas", { ...atlas, hidden: true } as BotRecord);
+    w.said(BEN, "Gone.", root.id);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("reads who is here once for a reply", () => {
+    const root = w.said(ADA, "Go.");
+    for (const person of [BEN, CLEO, BEN, CLEO]) w.said(person, "Yes.", root.id);
+    w.reads.count = 0;
+    w.said(BEN, "Now.", root.id);
+    expect(w.reads.count).toBe(1);
   });
 
   it("asks who may see the group chat as it is sent", () => {

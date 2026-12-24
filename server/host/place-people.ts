@@ -50,26 +50,40 @@ export function createPlacePeople(deps: PlacePeopleDeps) {
     });
   }
 
-  return {
-    of,
-    /** Who wrote a person's line; null when nobody here can be named for it. */
-    ofLine(line: Pick<Message, "sender">): string | null {
-      const id = line.sender?.id;
-      if (!line.sender) return managed ? null : PLACE_OWNER;
-      if (!id) return null;
+  /** The lines and people of one moment. The sessions are read at most once, however many lines are asked about. */
+  function reading() {
+    let sessions: SessionAuth[] | undefined;
+    const now = () => (sessions ??= live());
+    const known = new Map<string, string>();
+
+    function ofSender(id: string): string {
       if (deps.cloud) return deps.cloudOwner(id) ? PLACE_OWNER : id;
       if (deps.hosted) return id;
       const admins = deps.admins();
       if (admins.length === 1 && !admins[0]!.startsWith("@") && personKey({ id: "", email: admins[0]! }) === id) return PLACE_OWNER;
-      const device = live().find((auth) => personKey(auth.session) === id);
+      const device = now().find((auth) => personKey(auth.session) === id);
       return device ? ofSession(device) : id;
-    },
-    /** What a person may see now, through any session of theirs; null for someone with none. */
-    view(person: string): PersonView | null {
-      if (person === PLACE_OWNER) return SEES_ALL;
-      const views = live().filter((auth) => ofSession(auth) === person).map((auth) => deps.visible(auth));
-      if (!views.length) return null;
-      return { bot: (id) => views.some((view) => view.bot(id)), thread: (id) => views.some((view) => view.thread(id)) };
-    },
-  };
+    }
+
+    return {
+      /** Who wrote a person's line; null when nobody here can be named for it. */
+      ofLine(line: Pick<Message, "sender">): string | null {
+        if (!line.sender) return managed ? null : PLACE_OWNER;
+        const id = line.sender.id;
+        if (!id) return null;
+        const person = known.get(id) ?? ofSender(id);
+        known.set(id, person);
+        return person;
+      },
+      /** What a person may see now, through any session of theirs; null for someone with none. */
+      view(person: string): PersonView | null {
+        if (person === PLACE_OWNER) return SEES_ALL;
+        const views = now().filter((auth) => ofSession(auth) === person).map((auth) => deps.visible(auth));
+        if (!views.length) return null;
+        return { bot: (id) => views.some((view) => view.bot(id)), thread: (id) => views.some((view) => view.thread(id)) };
+      },
+    };
+  }
+
+  return { of, reading };
 }
