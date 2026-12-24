@@ -15428,6 +15428,8 @@
   "page.change.undoFailed": "It couldn't be undone. Try again.",
   "page.chip.title": "Your message is about “{title}”",
   "page.chip.remove": "Leave “{title}” out of this message",
+  "page.chip.cell": "Cell {range}",
+  "page.chip.cells": "Cells {range}",
   "page.chip.item": "1 item selected",
   "page.chip.items": "{count} items selected"
 }
