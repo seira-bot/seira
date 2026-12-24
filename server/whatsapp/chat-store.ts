@@ -560,9 +560,13 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     }
 
     let copies = authored(numberId, message);
+    let noticeWasDue = false;
     // The message itself came after its notice. It is a new row, so that it is due like any other message.
     if (message.change === undefined && message.kind !== "unsupported") {
-      for (const notice of copies.filter(isNotice)) deleteMessage.run(notice.seq as number);
+      for (const notice of copies.filter(isNotice)) {
+        if (notice.due === 1) noticeWasDue = true;
+        deleteMessage.run(notice.seq as number);
+      }
       copies = copies.filter((row) => !isNotice(row));
     }
     const existing = copies.find((row) => row.deleted === 1) ?? copies[0];
@@ -612,7 +616,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       0,
     );
     if (message.text) insertFts.run(Number(result.lastInsertRowid), message.text);
-    if (source === "live") delivery.messageAdded(numberId, message, Number(result.lastInsertRowid));
+    // Also a copy from the history, when no bot has got the notice yet.
+    if (source === "live" || noticeWasDue) delivery.messageAdded(numberId, message, Number(result.lastInsertRowid));
     log.run(now(), numberId, "stored", source);
     return { outcome: "stored", droppedMedia: dropped };
   }

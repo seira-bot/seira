@@ -64,7 +64,7 @@ const AWAITED: &str = "CREATE TABLE IF NOT EXISTS seira_awaited (
     sender TEXT NOT NULL,
     id TEXT NOT NULL,
     notice BLOB NOT NULL,
-    UNIQUE (device_id, sender, id)
+    UNIQUE (device_id, id, sender)
 ) STRICT";
 
 /// A kept message is overdue only after both: so many tries, and so many seconds. One that the server can
@@ -440,25 +440,36 @@ impl Sessions {
         Ok(places.into_iter().map(|awaited| awaited.place).collect())
     }
 
-    /// Nobody sends the message any more, so its notice becomes a kept message.
+    /// Nobody sends the message any more, so its notice becomes a kept message. It fails, and the notice still
+    /// waits, when too many are kept.
     pub async fn stop_awaiting(&self, device_id: i32, place: i64) -> Result<()> {
-        self.write(move |connection| {
-            connection.immediate_transaction(|connection| {
-                // The notice was sealed for a row of this table.
-                sql_query(
-                    "INSERT INTO seira_kept (device_id, message)
-                     SELECT device_id, notice FROM seira_awaited WHERE place = ? AND device_id = ?",
-                )
-                .bind::<BigInt, _>(place)
-                .bind::<Integer, _>(device_id)
-                .execute(connection)?;
-                sql_query("DELETE FROM seira_awaited WHERE place = ? AND device_id = ?")
+        let moved = self
+            .write(move |connection| {
+                connection.immediate_transaction(|connection| {
+                    // The notice was sealed for a row of this table.
+                    let moved = sql_query(
+                        "INSERT INTO seira_kept (device_id, message)
+                         SELECT device_id, notice FROM seira_awaited
+                         WHERE place = ?1 AND device_id = ?2
+                             AND (SELECT COUNT(*) FROM seira_kept WHERE device_id = ?2) < ?3",
+                    )
                     .bind::<BigInt, _>(place)
                     .bind::<Integer, _>(device_id)
-                    .execute(connection)
+                    .bind::<Integer, _>(KEPT_LIMIT)
+                    .execute(connection)?;
+                    if moved > 0 {
+                        sql_query("DELETE FROM seira_awaited WHERE place = ? AND device_id = ?")
+                            .bind::<BigInt, _>(place)
+                            .bind::<Integer, _>(device_id)
+                            .execute(connection)?;
+                    }
+                    Ok(moved)
+                })
             })
-        })
-        .await?;
+            .await?;
+        if moved == 0 {
+            return Err(StoreError::Validation("the notice still waits".into()));
+        }
         self.empty_log().await
     }
 
@@ -800,7 +811,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        sessions.stop_awaiting(one, awaited[0]).await.unwrap();
+        assert!(sessions.stop_awaiting(one, awaited[0]).await.is_err());
         assert_eq!(sessions.kept_messages(one, 0).await.unwrap(), first);
         let message = sessions.begin_message(two, second[0]).await.unwrap();
         assert_eq!(id(message).as_deref(), Some("n2"));
@@ -843,7 +854,20 @@ mod tests {
             assert_eq!(kept.is_ok(), fits);
             let awaited = sessions.await_message(device_id, &ann(), "U1", &notice("U1"));
             assert_eq!(awaited.is_ok(), fits);
+            // A notice that finds no room still waits, and moves when there is room.
+            let place = sessions.awaited(device_id, None).await.unwrap()[0];
+            let moved = sessions.stop_awaiting(device_id, place).await;
+            assert_eq!(moved.is_ok(), fits);
+            let awaited = sessions.awaited(device_id, None).await.unwrap();
+            assert_eq!(awaited.contains(&place), !fits);
         }
+        let kept = sessions.kept_messages(1, 0).await.unwrap();
+        assert_eq!(kept.len(), KEPT_LIMIT as usize);
+        sessions.release_message(1, kept[0]).await.unwrap();
+        let place = sessions.awaited(1, None).await.unwrap()[0];
+        sessions.stop_awaiting(1, place).await.unwrap();
+        let kept = sessions.kept_messages(1, 0).await.unwrap();
+        assert_eq!(kept.len(), KEPT_LIMIT as usize);
     }
 
     #[tokio::test]

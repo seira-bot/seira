@@ -3,7 +3,7 @@
 //! The client confirms a message to WhatsApp only after a hook here returns `Ok`, and a hook returns `Ok`
 //! only after the server stored the message.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
@@ -200,7 +200,8 @@ impl Feed {
             waits.values_mut().for_each(|end| *end = next);
             return;
         };
-        waits.retain(|place, _| places.contains(place));
+        let current: HashSet<_> = places.iter().collect();
+        waits.retain(|place, _| current.contains(place));
         for place in places {
             let end = waits.entry(place).or_insert(next);
             if *end > Instant::now() {
@@ -432,7 +433,8 @@ impl Feed {
             self.end_wait(&arrived.info).await;
             for id in normalize::not_found(arrived) {
                 for place in self.sessions.awaited(self.device_id, Some(&id)).await? {
-                    self.sessions.stop_awaiting(self.device_id, place).await?;
+                    // A notice that cannot be kept now comes when its time is over.
+                    let _ = self.sessions.stop_awaiting(self.device_id, place).await;
                 }
                 self.kept.notify_one();
             }
