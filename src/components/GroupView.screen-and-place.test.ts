@@ -92,9 +92,9 @@ describe("GroupView: computer/browser session visibility", () => {
 });
 
 describe("GroupView: the page pane", () => {
-  it("gives a room the slot a chat opens documents and whiteboards in, sized above its composer", () => {
+  it("gives a room the slot a chat opens documents and whiteboards in", () => {
     const markup = render([bot()], group());
-    expect(markup).toMatch(/<div data-page-pane-slot="true" class="contents" style="--page-pane-bottom:\d+px"><\/div>/);
+    expect(markup).toMatch(/<div data-page-pane-slot="true" class="contents"><\/div>/);
   });
 
   const page = (patch: Partial<Message>) => render([bot()], group({

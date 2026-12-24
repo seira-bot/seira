@@ -358,11 +358,13 @@ export function createWhiteboardHost(deps: WhiteboardHostDeps): WhiteboardHost {
         return sound;
       });
       const removedIds = [...gone];
+      const priorRev = new Map(stored.before.flatMap(({ id, prior }) => (prior ? [[id, prior.rev] as const] : [])));
+      const follow = finals.map((el) => ({ id: el.id, from: priorRev.get(el.id)!, to: el.rev }));
       if (finals.length === 0 && removedIds.length === 0) {
         store.markUndone(writeId);
         return { ok: true, restored: 0, skipped, seq: state.summary.seq };
       }
-      const { seq } = store.commit(stored.boardId, { upserts: finals, removed: removedIds, reviving: true, markUndone: writeId, now: at });
+      const { seq } = store.commit(stored.boardId, { upserts: finals, removed: removedIds, reviving: true, markUndone: writeId, follow, now: at });
       if (frameCarries(finals, removedIds)) frameChanged(state.summary, { elements: finals, removed: removedIds });
       else frameChanged(state.summary);
       return { ok: true, restored: finals.length + removedIds.length, skipped, seq };

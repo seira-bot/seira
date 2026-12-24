@@ -3,10 +3,13 @@ import { Bot, List, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
+import { closePage, describePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
 import { BotAvatar } from "@/components/Avatar";
 import { dismissWhiteboardNote, retryWhiteboard, showWhiteboardPage, useWhiteboard } from "@/state/whiteboards";
 import { useStore } from "@/state/store";
+import { PageBar } from "../page/PageBar";
+import { PageChangeBar } from "../page/PageChangeBar";
+import { usePageChanges } from "../page/use-page-changes";
 import { WhiteboardCanvas } from "./WhiteboardCanvas";
 import { WhiteboardEmpty } from "./WhiteboardEmpty";
 import { WhiteboardExportMenu } from "./WhiteboardExportMenu";
@@ -45,11 +48,17 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
     if (!ready) return;
     openPage(threadId, { whiteboard: { boardId, page: view.page, seq: view.seq, ...(selectedKey === "" ? {} : { selected: selectedKey.split("|") }) } });
   }, [ready, threadId, boardId, view.page, view.seq, selectedKey]);
+  const shownTitle = ready ? view.summary?.title : undefined;
+  const selection = selected.length ? t(selected.length === 1 ? "page.chip.item" : "page.chip.items", { count: selected.length }) : undefined;
+  useEffect(() => {
+    if (shownTitle !== undefined) describePage(threadId, { kind: "whiteboard", title: shownTitle, ...(selection ? { selection } : {}) });
+  }, [threadId, shownTitle, selection]);
   useEffect(() => () => closePage(threadId, boardId), [threadId, boardId]);
   useEffect(() => onPageOpened(() => {
     if (openPageFor(threadId)?.whiteboard?.boardId !== boardId) onClose();
   }), [threadId, boardId, onClose]);
 
+  const changes = usePageChanges(threadId, "whiteboard", boardId, ready ? view.seq : undefined);
   const bots = state.bots ?? [];
   const botName = (botId: string) => bots.find((bot) => bot.id === botId)?.name ?? t("whiteboard.someBot");
   const avatar = (botId: string, size: number) => {
@@ -68,7 +77,7 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
 
   return (
     <div role="region" aria-label={title} data-page-pane={boardId} data-whiteboard-pane
-      className="absolute inset-x-0 top-0 bottom-[var(--page-pane-bottom,0px)] z-[1] flex flex-col bg-panel pt-[var(--glass-top,0px)]"
+      className="absolute inset-0 flex flex-col bg-panel"
       onKeyDown={(event) => {
         if (event.defaultPrevented || (event.target instanceof HTMLElement && event.target.matches("input, textarea, select, [contenteditable=true]"))) return;
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
@@ -83,8 +92,7 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
           choose(next);
         }
       }}>
-      <div className="flex items-center gap-2 border-b border-hairline/40 px-4 py-2.5">
-        <div className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink" title={title}><bdi dir="auto">{title}</bdi></div>
+      <PageBar threadId={threadId} kind="whiteboard" id={boardId} title={title} onClose={onClose}>
         {pages.length > 1 && (
           <div role="group" aria-label={t("whiteboard.pages")} className="flex max-w-[40%] items-center gap-1 overflow-x-auto">
             {pages.map((one) => (
@@ -94,11 +102,10 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
           </div>
         )}
         {ready && <WhiteboardExportMenu boardId={boardId} page={view.page} title={title} elements={view.elements} selected={selected} {...(view.summary?.brand ? { brand: view.summary.brand } : {})} onFailed={() => setExportFailed(true)} />}
-        <button type="button" aria-pressed={outline} onClick={() => setOutline((on) => !on)} className="ui-button ui-button-sm aria-pressed:bg-raised">
-          <List size={16} aria-hidden />{t("whiteboard.outline")}
+        <button type="button" aria-pressed={outline} onClick={() => setOutline((on) => !on)} aria-label={t("whiteboard.outline")} title={t("whiteboard.outline")} className="ui-icon-button aria-pressed:bg-raised">
+          <List size={16} aria-hidden />
         </button>
-        <button type="button" aria-label={t("whiteboard.close")} title={t("whiteboard.close")} onClick={onClose} className="ui-icon-button"><X size={16} aria-hidden /></button>
-      </div>
+      </PageBar>
       <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
       {view.status === "loading" && <div className="flex flex-1 items-center justify-center text-[13px] text-ink-secondary">{t("whiteboard.loading")}</div>}
       {view.status === "failed" && (
@@ -137,6 +144,7 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
           )}
         </div>
       )}
+      {ready && <PageChangeBar changes={changes} canUndo={!readOnly} className="bottom-20" />}
     </div>
   );
 }

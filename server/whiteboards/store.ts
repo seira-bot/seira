@@ -109,6 +109,9 @@ export interface BoardCommit {
   reviving?: boolean;
   write?: { writeId: string; author: WhiteboardAuthor; before: PriorElement[]; revs: Record<string, number> };
   markUndone?: string;
+  /** Set by an undo: elements that are again as an earlier write left them, under a new rev. Earlier writes that left
+   * `from` follow to `to`, so they can be undone next. */
+  follow?: { id: string; from: number; to: number }[];
   now: number;
 }
 
@@ -177,6 +180,8 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
     putWrite: db.prepare("INSERT INTO writes (write_id, board_id, seq, author, before, revs, undone, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)"),
     getWrite: db.prepare("SELECT * FROM writes WHERE write_id = ?"),
     markUndone: db.prepare("UPDATE writes SET undone = 1 WHERE write_id = ?"),
+    openWrites: db.prepare("SELECT write_id, revs FROM writes WHERE board_id = ? AND undone = 0"),
+    setRevs: db.prepare("UPDATE writes SET revs = ? WHERE write_id = ?"),
     pruneWrites: db.prepare("DELETE FROM writes WHERE board_id = ? AND seq <= ?"),
     purgeElements: db.prepare("DELETE FROM elements WHERE board_id = ?"),
     purgeTombstones: db.prepare("DELETE FROM tombstones WHERE board_id = ?"),
@@ -364,6 +369,15 @@ export function openWhiteboardStore(dataDir: string, options: WhiteboardStoreOpt
         q.updateBoard.run(title, JSON.stringify(pages), brand ? JSON.stringify(brand) : null, seq, count, nextE, change.now, id);
         if (change.write) q.putWrite.run(change.write.writeId, id, seq, JSON.stringify(change.write.author), JSON.stringify(change.write.before), JSON.stringify(change.write.revs), change.now);
         if (change.markUndone) q.markUndone.run(change.markUndone);
+        if (change.follow?.length) {
+          for (const row of q.openWrites.all(id) as { write_id: string; revs: string }[]) {
+            const revs = JSON.parse(row.revs) as Record<string, number>;
+            const moved = change.follow.filter((one) => Object.hasOwn(revs, one.id) && revs[one.id] === one.from);
+            if (!moved.length) continue;
+            for (const one of moved) revs[one.id] = one.to;
+            q.setRevs.run(JSON.stringify(revs), row.write_id);
+          }
+        }
         const floor = seq - WHITEBOARD_LIMITS.keptChanges;
         if (floor > 0) {
           q.pruneTombstones.run(id, floor);

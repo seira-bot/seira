@@ -102,7 +102,7 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
         deps.undone?.({ writeId: writeId!, threadId: summary.threadId, restored: outcome.restored, skipped: outcome.skipped });
         return json(res, 200, { restored: outcome.restored, skipped: outcome.skipped, seq: outcome.seq });
       }
-      return json(res, outcome.code === "whiteboard_not_found" ? 404 : 409, { error: outcome.message, code: outcome.code });
+      return json(res, outcome.code === "whiteboard_not_found" ? 404 : 409, { error: outcome.message, code: outcome.undone ? "already_undone" : outcome.code });
     }
 
     if (!boardId) {

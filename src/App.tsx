@@ -117,6 +117,7 @@ import { SidebarAccountRow } from "@/components/SidebarFooter";
 import { SavedCopyKeeper } from "@/state/saved-copy-keeper";
 import { SavedServerView } from "@/components/SavedServerView";
 import { useSavedCopy } from "@/lib/saved-copy-page";
+import { useTourPane, type TourPane } from "@/lib/tour-pane";
 import { openThread } from "@/state/thread-navigation";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
@@ -243,6 +244,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { threadOwner } = threadHistory;
   const pane = narrowOwner ? threadHistory.pane : null;
   const sidePaneOwner = panelOwner ?? (pane === "chat" ? narrowOwner : undefined);
+  const { openChat, openOwners } = threadHistory;
+  useTourPane(useCallback((next: TourPane) => {
+    if (next === "list") { openOwners(); openDrawer(); } else { openChat(); hideDrawer(); }
+  }, [openOwners, openDrawer, openChat, hideDrawer]));
   const ownersOpen = pane === "owners" || (!pane && drawerOpen);
   usePanelStepFocus(pane, narrowOwner, (step) => {
     if (step === "chat") menuButtonRef.current?.focus();

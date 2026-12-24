@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WHATSAPP_ACTIVITY_LIMIT } from "../../shared/whatsapp-activity.ts";
 import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
 import type { Message } from "../store.ts";
+import { receivedFrames } from "../testing/fake-seira-wa-log.ts";
 import { chatId, type WhatsAppCaller } from "./agent-tools.ts";
 import { openChatStore } from "./chat-store.ts";
 import { WA_HISTORY_WAIT_MS, WA_QUIET_MS } from "./delivery-state.ts";
@@ -126,7 +127,7 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
       chats.close();
     }
   };
-  const received = () => (existsSync(join(dataDir, "received.jsonl")) ? readFileSync(join(dataDir, "received.jsonl"), "utf8").trim().split("\n").map((row) => JSON.parse(row) as { type: string; event?: string; outcome?: string }) : []);
+  const received = () => receivedFrames(join(dataDir, "received.jsonl"));
   const answered = (id: string) => eventually(() => received().filter((row) => row.type === "stored" && row.event === `e-${id}`).map((row) => row.outcome));
   const push = (...events: unknown[]) => writeFileSync(join(dataDir, "unconfirmed.json"), JSON.stringify(events));
   return { host, programs, received, cut, caller, answer, turns, busy, logged, clock, starts, dataDir, wa, app, end, look, answered, push };

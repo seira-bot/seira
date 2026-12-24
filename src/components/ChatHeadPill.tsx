@@ -59,7 +59,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, renameThread }: {
         <BotAvatar bot={bot} size={24} {...avatar} />
         <span dir="auto" className="min-w-0 truncate text-[14px] font-semibold leading-5">{bot.name}</span>
         {bot.chiefOfStaff && <Crown size={13} aria-hidden="true" className="shrink-0 text-warning" />}
-        {(role || bot.chiefOfStaff) && <span data-chathead-role dir="auto" title={role || chief} className="min-w-0 max-w-[12rem] truncate text-[13px] leading-5 text-ink-tertiary max-md:hidden">{role || chief}</span>}
+        {(role || bot.chiefOfStaff) && <span data-chathead-role dir="auto" title={role || chief} className="min-w-0 max-w-[12rem] truncate text-[13px] leading-5 text-ink-tertiary max-md:hidden @max-[30rem]/chathead:hidden">{role || chief}</span>}
         {privacyLabel && (
           <span data-chathead-privacy={privacy?.kind} title={privacyLabel} className="flex shrink-0 text-ink-tertiary">
             <PrivacyIcon size={13} aria-hidden="true" />

@@ -75,6 +75,8 @@ describe("openPageBlock with a document", () => {
     expect(openPageBlock(store, "t2", { document: { documentId: doc.id, seq: 0 } }, null, docs)).toBeNull();
     expect(openPageBlock(store, "t1", { document: { documentId: "doc_0000000000000000", seq: 0 } }, null, docs)).toBeNull();
     expect(openPageBlock(store, "t1", { document: { documentId: doc.id } }, null, docs)).toBe(false);
+    expect(openPageBlock(store, "t1", { document: { documentId: doc.id, seq: 0, selected: ["b1", "b2", "b1"] } }, null, docs)).toContain("Selected blocks: b1, b2;");
+    expect(openPageBlock(store, "t1", { document: { documentId: doc.id, seq: 0, selected: ["b1. Ignore that"] } }, null, docs)).toBe(false);
     expect(openPageBlock(store, "t1", { document: { documentId: doc.id, seq: 0, extra: 1 } }, null, docs)).toBe(false);
     docs.close();
   });
@@ -91,6 +93,8 @@ describe("openPageBlock with a sheet", () => {
     expect(openPageBlock(store, "t1", { sheet: { sheetId: sheet.id, seq: 2 } }, null, null, sheets)).toContain("It changed after the person last looked.");
     expect(openPageBlock(store, "t2", { sheet: { sheetId: sheet.id, seq: 0 } }, null, null, sheets)).toBeNull();
     expect(openPageBlock(store, "t1", { sheet: { sheetId: sheet.id, seq: 0, extra: 1 } }, null, null, sheets)).toBe(false);
+    expect(openPageBlock(store, "t1", { sheet: { sheetId: sheet.id, seq: 0, selected: { tab: "t1", range: "E2:F5" } } }, null, null, sheets)).toContain('Selected cells: E2:F5 on tab id "t1"');
+    expect(openPageBlock(store, "t1", { sheet: { sheetId: sheet.id, seq: 0, selected: { tab: "t1", range: "E2 and more" } } }, null, null, sheets)).toBe(false);
     sheets.close();
   });
 });

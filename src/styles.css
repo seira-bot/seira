@@ -2019,6 +2019,16 @@ body {
   padding-top: var(--glass-top, 0px);
   padding-bottom: calc(var(--glass-bottom, 0px) + var(--glass-bottom-reach, 0px));
 }
+/* Beside a page the chat's head is narrow: the bot's name stays readable, and the model shows as its maker's mark. */
+[data-page-split="beside"] [data-chathead-identity] [data-tour="model"] > span:not(:first-child) {
+  display: none;
+}
+/* A page over the chat (PageSplit) leaves the message box in use. What the page covers is out of sight and of reach. */
+[data-chat-covered] [data-glass-bar],
+[data-chat-covered] .glass-scroller,
+[data-chat-covered] [data-jump-latest] {
+  visibility: hidden;
+}
 /* The transcript and its composer share one centered column with a fixed cap. The transcript sits
    inside the scroller's px-5; the dock spans the pane and holds the composer's own px-5, so it adds
    that padding to the same cap and the composer's edges meet the transcript's. */
