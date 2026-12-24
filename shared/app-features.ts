@@ -155,7 +155,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "saved-server-view",
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
-    does: "Shows the bot list and your last chat (50 messages, text only) from this device at once, with a Syncing… chip, until the live data is there. Read only. Kept for five servers. Sign out and Remove from list delete it.",
+    does: "Shows the bot list and last chat (50 messages, text only) from this device, with a Syncing… chip, until live data is there. Read only, for five servers. Sign out deletes it. A workspace on this computer says Starting… first.",
   },
   {
     id: "hide-this-computer",

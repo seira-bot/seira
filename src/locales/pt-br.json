@@ -8846,6 +8846,7 @@
   "app.loading.connecting": "Conectando aos seus bots…",
   "app.loading.updating": "Atualizando o Cloud…",
   "app.loading.startServer": "Para iniciar, use",
+  "workspaceStarting.title": "Iniciando {name}…",
   "savedCopy.syncing": "Sincronizando…",
   "savedCopy.whenConnected": "Disponível quando conectado",
   "savedCopy.savedAt": "Salvo em {time}",

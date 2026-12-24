@@ -1139,6 +1139,11 @@ closed, the copy goes the next time you open that server. If you lost access to
 a bot or a room since your last visit, its name and your saved messages from it
 still show until the live list arrives. A browser keeps no copy.
 
+**Another workspace on this computer.** It starts a server of its own first, so
+the window says **Starting <workspace>…** until that server answers. You cannot
+type or click in the old workspace meanwhile. A message that you had not sent
+is still there when you switch back.
+
 **Let your server use this computer.** When the desktop pairs with a code for
 everything (the server's owner), it asks once: **Let <server> use this
 computer?** with **Allow** or **Not now**. Allow lets the server's bots see and

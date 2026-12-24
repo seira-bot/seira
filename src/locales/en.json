@@ -9481,6 +9481,7 @@
   "app.loading.connecting": "Connecting to your bots…",
   "app.loading.updating": "Updating My Cloud…",
   "app.loading.startServer": "Start it with",
+  "workspaceStarting.title": "Starting {name}…",
   "savedCopy.syncing": "Syncing…",
   "savedCopy.whenConnected": "Available when connected",
   "savedCopy.savedAt": "Saved {time}",
