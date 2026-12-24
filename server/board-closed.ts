@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BOARD_CLOSE_REASON_CHARS, BOARD_DONE_WINDOW_MS, type BoardCard } from "../shared/board.ts";
+import { BOARD_CLOSE_REASON_CHARS, BOARD_DONE_WINDOW_MS, BOARD_IDLE_DONE_MS, type BoardCard } from "../shared/board.ts";
 import { writeFileAtomic } from "./atomic.ts";
 
 export interface BoardClosure {
@@ -14,6 +14,9 @@ export interface BoardClosures {
   close(cardId: string, by: BoardClosure["by"], reason?: string): void;
 }
 
+/** An idle conversation goes to Done some days after its last message and stays there for the Done window. Its closure has
+ * to last as long, or the closed card comes back without the one who closed it. */
+const KEEP_MS = BOARD_DONE_WINDOW_MS + BOARD_IDLE_DONE_MS;
 const MAX_ENTRIES = 1000;
 const FILE = "board-closed.json";
 
@@ -44,7 +47,7 @@ function load(file: string): Map<string, BoardClosure> {
   return closures;
 }
 
-/** Which Needs you cards a person or a bot moved to Done, kept in the data folder for as long as the Done column shows them. */
+/** Which Needs you cards a person or a bot moved to Done, kept in the data folder for as long as the Done column can show them. */
 export function createBoardClosures(options: { dataDir: string; now?: () => number }): BoardClosures {
   const file = join(options.dataDir, FILE);
   const now = options.now ?? Date.now;
@@ -56,7 +59,7 @@ export function createBoardClosures(options: { dataDir: string; now?: () => numb
       const text = reason?.replace(/\s+/g, " ").trim().slice(0, BOARD_CLOSE_REASON_CHARS);
       closures.delete(cardId);
       closures.set(cardId, { at, by, ...(text ? { reason: text } : {}) });
-      for (const [id, closure] of closures) if (closure.at < at - BOARD_DONE_WINDOW_MS) closures.delete(id);
+      for (const [id, closure] of closures) if (closure.at < at - KEEP_MS) closures.delete(id);
       while (closures.size > MAX_ENTRIES) closures.delete(closures.keys().next().value as string);
       writeFileAtomic(file, JSON.stringify(Object.fromEntries(closures)) + "\n", { mode: 0o600 });
     },

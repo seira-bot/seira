@@ -17,7 +17,7 @@ export const PROPOSE_HELPERS_TOOL = {
             title: { type: "string", maxLength: 120, description: "One line that tells the person what the task is." },
             instructions: { type: "string", maxLength: 12_000, description: "Complete instructions: a helper does not see this chat." },
             job: { type: "string", enum: ["research", "review", "write"] },
-            access: { type: "string", enum: ["none", "read", "write"], description: "Files: research none (default) or read, review read (default) or none, write always write." },
+            access: { type: "string", enum: ["none", "read", "write"], description: "Files: research none (default) or read, review read (default) or none, write always write. A write task changes a copy that only later tasks see and that is removed at the end, never the person's own files: its result has to say what it changed." },
             writes: { type: "array", maxItems: 20, items: { type: "string" }, description: "For job write: the files and folders it may change, relative to this chat's folder; \".\" is all of it. End a new folder with \"/\". Two tasks can't share one." },
             after: { type: "array", maxItems: 5, items: { type: "string" }, description: "Ids of tasks that must be completed first; their results are given to it." },
             models: {

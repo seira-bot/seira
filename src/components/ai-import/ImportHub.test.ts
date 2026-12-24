@@ -14,6 +14,8 @@ import { ImportSettings } from "../ImportSettings";
 import { GrokMoveDialog } from "../lazy-screens";
 import { HERMES_EXPORT_SKILL } from "../../../shared/ai-import/hermes-export";
 import { emptyCounts, type ImportErrorCode, type ImportJobView, type LocalSourceView } from "../../../shared/ai-import/api";
+import { aiImportFailureCode } from "../../../shared/import-error-codes";
+import { ApiError } from "../../state/api";
 import { limitMessage } from "./copy";
 import { GuideView, HubView, ImportHubSection, resumableJob, type HubViewProps } from "./ImportHub";
 import { DropZone } from "./DropZone";
@@ -216,6 +218,7 @@ describe("a read that stopped", () => {
     for (const code of codes) {
       const shown = view(code);
       expect(shown, code).toContain("Nothing was imported");
+      expect(shown, code).toContain(`Nothing was imported (${aiImportFailureCode(code)})`);
       expect(shown, code).not.toMatch(/[\\/]|\.\.|[a-z]+-[a-z]+-[a-z]+|worker|archive|error code|\.json|\.zip/i);
     }
     expect(limitMessage("upload-too-large")).toBe("This is larger than 8 GB, the most Seira can read at once.");
@@ -308,6 +311,30 @@ describe("the hub, in use", () => {
     await click("[data-ai-import-undo]");
     expect(client.undo).toHaveBeenCalledWith("job-1");
     expect(host.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+  });
+
+  const choose = (file: File) => act(async () => {
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+  it("says why Seira refused the files, with the code", async () => {
+    const { client } = fakeClient({ create: vi.fn(async () => { throw new ApiError("secret-file", 422, { error: "secret-file", errorCode: "SEI-FILE-113" }); }) });
+    await act(async () => root.render(createElement(ImportHubSection, { client, local: false })));
+    await choose(new File(["x"], "ada-private.zip"));
+    await vi.waitFor(() => expect(host.querySelector('[data-ai-import-error="secret-file"]')).not.toBeNull());
+    expect(host.textContent).toContain("Nothing was imported (SEI-FILE-113)This file holds a password or key file, so Seira did not open it.");
+    expect(host.textContent).not.toContain("ada-private");
+  });
+
+  it("keeps the general words when the request failed for another reason", async () => {
+    const { client } = fakeClient({ create: vi.fn(async () => { throw new ApiError("not-found", 404, { error: "not-found" }); }) });
+    await act(async () => root.render(createElement(ImportHubSection, { client, local: false })));
+    await choose(new File(["x"], "a.zip"));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull());
+    expect(host.querySelector("[data-ai-import-error]")).toBeNull();
+    expect(host.textContent).not.toContain("SEI-");
   });
 
   it("shows the supported sources when the file is not one of them", async () => {

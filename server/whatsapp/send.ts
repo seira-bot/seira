@@ -45,8 +45,8 @@ export type SendEnd<R> =
   | { sent: false; limit: number }
   | { sent: false; error: WhatsAppRequestError | "gone"; uncertain: boolean };
 
-/** False when it is certain that the engine got no message, so the send counts for nothing. */
-export const mayHaveLeft = (end: SendEnd<unknown>): boolean => end.sent || ("error" in end && (end.uncertain || !(NEVER_LEFT as ReadonlySet<string>).has(end.error)));
+/** False when it is certain that the engine got no message. The daily limit counts, because people can have seen the bot type. */
+export const mayHaveLeft = (end: SendEnd<unknown>): boolean => end.sent || "limit" in end || ("error" in end && (end.uncertain || !(NEVER_LEFT as ReadonlySet<string>).has(end.error)));
 
 export interface WhatsAppSender {
   send<R>(input: SendInput<R>): Promise<SendEnd<R>>;
@@ -69,8 +69,12 @@ export function createWhatsAppSender({ driver, chats, sleep = (ms) => new Promis
     const { numberId, bot, text, self } = input;
     const before = input.allowed();
     if (before !== undefined) return { sent: false, refused: before };
+    // The person must not see a bot typing that may not write. The place itself is taken with the message.
+    const limit = input.dailyLimit();
+    const againAt = limit === undefined ? undefined : chats.outbox.limitReached(numberId, input.chatNow(), limit);
+    if (againAt !== undefined) return { sent: false, limit: againAt };
     // Nobody waits for the typing mark: a message goes out without it too.
-    if (!input.channel) void driver.request({ type: "typing", number: numberId, chat: input.chat, state: "composing" }).catch(() => {});
+    if (!input.channel) void driver.request({ type: "typing", number: numberId, chat: input.chatNow(), state: "composing" }).catch(() => {});
     await sleep(typingTime(text));
     const now = input.allowed();
     if (now !== undefined) return { sent: false, refused: now };

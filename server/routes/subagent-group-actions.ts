@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { SubagentGroupView } from "../../shared/subagent-group.ts";
+import { placePath } from "../app-settings/places.ts";
 import type { GroupApproval, GroupStop, ProposeResult, SubagentGroupsHost } from "../host/subagent-groups-host.ts";
 import { shownPhase } from "../host/subagent-group-line.ts";
 import { bearerToken, type RequestAuth } from "../request-auth.ts";
@@ -99,6 +100,9 @@ export function groupProposalRefusal(input: { on: boolean; owner: { group?: unkn
   return input.helper ? GROUP_REFUSAL.helper : null;
 }
 
+/** What the bot does when the person has not allowed a model: it shows them the setting, and never picks another model. */
+export const allowModelsHint = () => `The person chooses the models that helper tasks may use in ${placePath("helper-models")}. Call app_settings with action show_place and place helper-models to give them a button to it, say in one line which model it is about, and end your turn. Propose again only after they answer.`;
+
 export interface GroupProposalDeps {
   /** Throws once the turn that calls has ended. */
   requireActive(): void;
@@ -119,7 +123,10 @@ export function createGroupProposalRoutes(deps: GroupProposalDeps): RouteHandler
     const result = await deps.propose(await deps.readBody(), asking);
     if (result.ok) return json(res, 201, { id: result.group.id, tasks: result.group.tasks.map(({ plan: { id, title, selection } }) => ({ id, title, instanceId: selection.instanceId, model: selection.model })) });
     deps.requireActive();
-    if (result.reason === "problems") return json(res, 400, { error: result.problems.map(groupProblemText).join("\n") });
+    if (result.reason === "problems") {
+      const notAllowed = result.problems.some((problem) => problem.code === "no_model" && problem.refused.some(({ reason }) => reason === "not_approved"));
+      return json(res, 400, { error: [...result.problems.map(groupProblemText), ...(notAllowed ? [allowModelsHint()] : [])].join("\n") });
+    }
     if (result.reason === "waiting") return json(res, 409, { error: "The helper tasks you proposed already wait for the person's approval. End your turn. You can propose others once the person asks for a change." });
     return json(res, result.reason === "held" ? 409 : 403, { error: result.reason === "held" ? "Nothing can be proposed now, because this server is on hold. Tell the person." : deps.refusal() ?? "Helper tasks can't be proposed in this chat now. Do the work here." });
   };

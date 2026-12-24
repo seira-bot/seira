@@ -90,10 +90,31 @@ describe("events the Inbox does not list yet", () => {
     expect(ids(unlistedEvents([other], view([recent]), null))).toEqual([other.id]);
   });
 
-  it("shows an ask that no longer waits as read, once the Inbox is known", () => {
-    const asked = entry("question", { requestId: "answered" }), done = entry("done");
-    expect(unlistedEvents([asked, done], view([]), null).map((one) => one.read)).toEqual([true, false]);
-    expect(unlistedEvents([asked], null, null)[0]!.read).toBe(false);
+  const waits = (over: Partial<Extract<NeedsYouItem, { kind: "question" }>> = {}): NeedsYouItem => ({ kind: "question", id: "ask", at: AT, botId: "eli", threadId: "eli-main", text: "Which page?", ...over });
+  const readMarks = (entries: NotificationLogEntry[], inbox: InboxView | null, needs: NeedsYouItem[] | null) => unlistedEvents(entries, inbox, needs).map((one) => one.read);
+
+  it("shows an ask that no longer waits as read, once the Inbox and what needs the person are known", () => {
+    const asked = entry("question", { requestId: "answered" });
+    expect(readMarks([asked], view([]), [])).toEqual([true]);
+    expect(readMarks([asked], view([]), [waits({ threadId: "elsewhere" })])).toEqual([true]);
+    expect(readMarks([asked], view([]), null)).toEqual([false]);
+    expect(readMarks([asked], null, [])).toEqual([false]);
+  });
+
+  it("keeps a second open ask unread while its conversation waits on the person", () => {
+    const first = entry("question", { requestId: "first", at: AT - 60_000 }), second = entry("approval", { requestId: "second" });
+    const left = unlistedEvents([second, first], view([]), [waits()]);
+    expect(left).toEqual([first]);
+    expect(left[0]!.read).toBe(false);
+  });
+
+  it("shows an answered ask as read when only failed work is left in its conversation", () => {
+    const failed: NeedsYouItem = { kind: "failed-run", id: "run", at: AT, botId: "eli", routineId: "weekly", threadId: "eli-main", text: "Weekly report" };
+    expect(readMarks([entry("question", { requestId: "answered" })], view([]), [failed])).toEqual([true]);
+  });
+
+  it("keeps an event unread when it is no ask, or an ask stored without its request", () => {
+    expect(readMarks([entry("done", { requestId: "answered" }), entry("question")], view([]), [])).toEqual([false, false]);
   });
 
   it("claims one event for one line: the same words sent again, elsewhere or cut short by chance stay", () => {

@@ -187,6 +187,7 @@ pub fn post(
     let written = post.original_timestamp.unwrap_or(post.timestamp);
     let envelope = Envelope {
         chat: channel,
+        chat_alt: None,
         id: match &post.message_id {
             Some(id) => id.to_string(),
             None => post.server_id.to_string(),

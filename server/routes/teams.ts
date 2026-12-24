@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { pickSuggestion, TeamSuggestionError } from "../../shared/team-suggestion.ts";
 import { currentFormat } from "../../electron/legacy-names.mjs";
+import { packageFailureCode } from "../../shared/import-error-codes.ts";
+import { PackageFormatError } from "../../shared/package-format.ts";
 import { MAX_TEAM_BACKUP_BYTES } from "../../shared/team-backup.ts";
 import type { BotVisibility, WireBot, WireGroup } from "../../shared/wire.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
@@ -57,6 +59,9 @@ const SUGGESTION_PICK = z.object({
   department: z.string().max(300).optional(),
 }).strict();
 
+/** The error code of a package that could not be read; any other error has none. */
+const formatCode = (error: unknown) => (error instanceof PackageFormatError ? { errorCode: packageFailureCode(error.code) } : {});
+
 export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
   const routinesFor = (auth: RequestAuth): Routine[] => {
     const all = deps.routines()!.listRoutines();
@@ -108,7 +113,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
         return json(res, 200, await fetchLibraryTeam(m[1]));
       } catch (error) {
         const status = (error as { status?: number }).status === 404 ? 404 : 502;
-        return json(res, status, { error: error instanceof Error ? error.message : "The team could not be loaded" });
+        return json(res, status, { error: error instanceof Error ? error.message : "The team could not be loaded", ...formatCode(error) });
       }
     }
     if (method === "POST" && path === "/api/team-library/github") {
@@ -120,7 +125,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
         return json(res, 200, await fetchGithubTeam(body.url));
       } catch (error) {
         const status = (error as { status?: number }).status === 404 ? 404 : 400;
-        return json(res, status, { error: error instanceof Error ? error.message : "The GitHub team could not be loaded" });
+        return json(res, status, { error: error instanceof Error ? error.message : "The GitHub team could not be loaded", ...formatCode(error) });
       }
     }
     if (method === "GET" && path === "/api/org-library") {
@@ -130,7 +135,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
     if (m && method === "GET") {
       const outcome = orgLibrary?.preview(m[1]!);
       if (!outcome) return json(res, 404, { error: "This package is not in your organization's library.", code: "not_listed" });
-      return outcome.ok ? json(res, 200, outcome.value) : json(res, outcome.status, { error: outcome.error, code: outcome.code });
+      return outcome.ok ? json(res, 200, outcome.value) : json(res, outcome.status, { error: outcome.error, code: outcome.code, errorCode: outcome.errorCode });
     }
     if (method === "POST" && path === "/api/org-library/add") {
       const body = await readBody(req);
@@ -138,7 +143,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
       if (!packageId) return json(res, 400, { error: "Choose a package from your organization's library." });
       if (!orgLibrary) return json(res, 404, { error: "This package is not in your organization's library.", code: "not_listed" });
       const outcome = orgLibrary.add(packageId, { ...packageImportDeps(await defaultSelection()), ...teamCreator(auth) });
-      if (!outcome.ok) return json(res, outcome.status, { error: outcome.error, code: outcome.code });
+      if (!outcome.ok) return json(res, outcome.status, { error: outcome.error, code: outcome.code, errorCode: outcome.errorCode });
       if (outcome.value.alreadyAdded) return json(res, 200, outcome.value);
       const imported = outcome.value.result;
       return json(res, 201, {
@@ -168,7 +173,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
       if (!parsed.success) return json(res, 400, { error: "Choose a bot and a skill from your organization's library." });
       if (!orgLibrary) return json(res, 404, { error: "This package is not in your organization's library.", code: "not_listed" });
       const outcome = orgLibrary.addOfferedSkill(parsed.data.botId, parsed.data.installId, parsed.data.name);
-      return outcome.ok ? json(res, 201, { skill: outcome.value }) : json(res, outcome.status, { error: outcome.error, code: outcome.code });
+      return outcome.ok ? json(res, 201, { skill: outcome.value }) : json(res, outcome.status, { error: outcome.error, code: outcome.code, errorCode: outcome.errorCode });
     }
     if (method === "POST" && path === "/api/teams/import") {
       // Additive-only: a manifest is untrusted, so every member becomes a NEW bot and none can name an existing bot or room.
@@ -226,7 +231,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
         if (isBotPackage(body)) packageDocument = parsePackageDocument(body, { trust: "file" });
         else manifest = parseTeamManifest(body);
       } catch (error) {
-        return json(res, 400, { error: error instanceof Error ? error.message : "Invalid bot package" });
+        return json(res, 400, { error: error instanceof Error ? error.message : "Invalid bot package", ...formatCode(error) });
       }
       const deps = { ...packageImportDeps(await defaultSelection()), ...teamCreator(auth) };
       const options = {
@@ -243,7 +248,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
         if (result.alreadyAdded) return json(res, 200, result);
         imported = result;
       } catch (error) {
-        if (error instanceof PackageImportError) return json(res, error.status, { error: error.message, code: error.code });
+        if (error instanceof PackageImportError) return json(res, error.status, { error: error.message, code: error.code, errorCode: packageFailureCode(error.code) });
         throw error;
       }
       return json(res, 201, added(imported));
@@ -288,7 +293,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
         if (result.alreadyAdded) return json(res, 409, { error: "This team is already here." });
         imported = result;
       } catch (error) {
-        if (error instanceof PackageImportError) return json(res, error.status, { error: error.message, code: error.code });
+        if (error instanceof PackageImportError) return json(res, error.status, { error: error.message, code: error.code, errorCode: packageFailureCode(error.code) });
         throw error;
       }
       const intro = settleSuggestion(store, threadId, open, "created", language,

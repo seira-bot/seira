@@ -29,7 +29,29 @@ fn sent_text(json_string: &str) -> String {
 }
 
 #[test]
+fn refuses_a_wrong_list_of_numbers() {
+    for numbers in [
+        "",
+        r#","numbers":null"#,
+        r#","numbers":"n1""#,
+        r#","numbers":["1@lid"]"#,
+    ] {
+        refuses(&format!(r#"{{"type":"numbers"{numbers}}}"#));
+    }
+}
+
+#[test]
 fn reads_every_command() {
+    let Command::Numbers(command) = parse(r#"{"type":"numbers","numbers":["n1","n-2"]}"#) else {
+        panic!("not numbers");
+    };
+    let numbers: Vec<_> = command
+        .numbers
+        .iter()
+        .map(|number| number.as_str())
+        .collect();
+    assert_eq!(numbers, ["n1", "n-2"]);
+
     let Command::LinkQr(command) = parse(r#"{"type":"link_qr","id":"r1","number":"n1"}"#) else {
         panic!("not link_qr");
     };

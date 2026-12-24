@@ -27,7 +27,9 @@ class FakeStdin extends EventEmitter {
     this.owner = owner;
   }
   write(line: string, callback?: (error?: Error | null) => void) {
-    this.owner.written.push(line);
+    const frame = JSON.parse(line) as { type: string; numbers: string[] };
+    if (frame.type === "numbers") this.owner.lists.push(frame.numbers);
+    else this.owner.written.push(line);
     const error = this.failNextWrite;
     this.failNextWrite = undefined;
     if (callback) queueMicrotask(() => callback(error ?? null));
@@ -44,7 +46,9 @@ class FakeChild extends EventEmitter {
   /** When set, `kill` throws it, as a kill that fails does. */
   killError: Error | undefined;
   stdout = new EventEmitter();
+  /** Every frame except the lists of numbers. */
   written: string[] = [];
+  lists: string[][] = [];
   signals: (string | number | undefined)[] = [];
   stdinEnded = false;
   stdin = new FakeStdin(this);
@@ -110,6 +114,44 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("the numbers that the child may connect", () => {
+  it("go to the child first, and again after each change", () => {
+    const { driver, children, child: first } = start();
+    expect(first.lists).toEqual([[]]);
+    driver.register("n1");
+    driver.register("n2", "linking");
+    driver.register("n2");
+    driver.unregister("n1");
+    driver.unregister("n1");
+    expect(first.lists.slice(1)).toEqual([["n1"], ["n1", "n2"], ["n2"]]);
+
+    first.end();
+    driver.register("n3");
+    vi.advanceTimersByTime(1000);
+    const second = children[1]!;
+    expect(second.lists).toEqual([]);
+    second.say({ type: "hello", version: 1 });
+    expect(second.lists).toEqual([["n2", "n3"]]);
+    expect(first.lists).toHaveLength(4);
+  });
+
+  it("do not wait for room in the pipe, so a removed number ends", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    child.stdin.writableLength = 5 << 20;
+    driver.unregister("n1");
+    expect(child.lists.at(-1)).toEqual([]);
+  });
+
+  it("are without an id that no frame can name", () => {
+    const { driver, child, problems } = start();
+    driver.register("not a number id");
+    driver.register("n1");
+    expect(child.lists.at(-1)).toEqual(["n1"]);
+    expect(problems).toEqual([]);
+  });
 });
 
 describe("restart with backoff (AC-21)", () => {

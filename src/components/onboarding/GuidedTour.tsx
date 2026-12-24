@@ -3,6 +3,7 @@ import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { readAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
 import { usePanelLayout } from "@/lib/panel-layout";
 import { usePanelPhone } from "@/lib/panel-sidebar";
+import { helperTasksEnabled } from "@/lib/feature-flags";
 import { ANCHOR_EFFECTS, currentStep, stepNumber, TOUR_STEPS, withTourFinished, type TourEffect, type TourStep } from "@/lib/guided-tour";
 import { t } from "@/lib/i18n";
 import { hintSeenPatch } from "@/lib/onboarding";
@@ -64,6 +65,12 @@ export function BoardOnPhone() {
   const phone = useMediaQuery(PHONE_LAYOUT);
   const member = useSharedDesktopMember();
   return phone && !member ? <> {t("onboarding.tour.board-phone")}</> : null;
+}
+
+export function HelperModelsHint() {
+  const { state } = useStore();
+  const advanced = useAdvancedMode();
+  return advanced && helperTasksEnabled(state.config) ? <> {t("onboarding.tour.model-helpers")}</> : null;
 }
 
 const nativeSteps = ["tour.computer", "tour.computer-browser", "tour.apps", "tour.apps-panel"];
@@ -224,7 +231,7 @@ export function GuidedTour() {
       secondary={closing ? undefined : { label: t("onboarding.tour.skip"), onClick: finish }}
       onDone={finish}
     >
-      {copy(step, sendKeyLabel(sendKey))}{step.id === "tour.composer" && <> {t(phone ? "onboarding.tour.format-phone" : "onboarding.tour.format")} {t("onboarding.tour.make")}<PanelHold /></>}{closing && ` ${t("onboarding.tour.track")}`}{closing && <BoardOnPhone />}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}{step.id === "tour.automations-page" && ` ${t("onboarding.tour.automations-board")}`}{step.id === "tour.estates" && <EstatesOnServer />}
+      {copy(step, sendKeyLabel(sendKey))}{step.id === "tour.composer" && <> {t(phone ? "onboarding.tour.format-phone" : "onboarding.tour.format")} {t("onboarding.tour.make")}<PanelHold /></>}{closing && ` ${t("onboarding.tour.track")}`}{closing && helperTasksEnabled(state.config) && ` ${t("onboarding.tour.helpers")}`}{closing && <BoardOnPhone />}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}{step.id === "tour.automations-page" && ` ${t("onboarding.tour.automations-board")}`}{step.id === "tour.estates" && <EstatesOnServer />}{step.id === "tour.model" && <HelperModelsHint />}
       {failed && <p role="alert" className="mt-2 text-danger">{t("onboarding.tour.error")}</p>}
     </Spotlight>
   );

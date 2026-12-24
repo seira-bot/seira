@@ -7,11 +7,13 @@ import { aiImportApi, uploadAll, type AiImportClient, type DroppedFile } from "@
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
+import { ApiError } from "@/state/api";
 import { useStore } from "@/state/store";
 import type { ApplyImportJob, ImportDestination, ImportErrorCode, ImportJobView, InstructionsAs, LocalSourceView, PasteSource } from "../../../shared/ai-import/api";
 import type { ImportSourceKind } from "../../../shared/ai-import/bundle";
 import { HERMES_EXPORT_SKILL } from "../../../shared/ai-import/hermes-export";
 import { parsePaste, pastePrompt } from "../../../shared/ai-import/paste";
+import { isAiImportFailure } from "../../../shared/import-error-codes";
 import { GrokBotMark } from "../GrokBotMark";
 import { ClaudeMark, HermesMark, PresetProviderMark } from "../ProviderIcons";
 import { Select } from "../Select";
@@ -164,6 +166,12 @@ type Screen =
 
 const POLL_MS = 3_000;
 
+/** Why Seira refused the files, when its reply says so; null when the request failed for another reason. */
+function stoppedFor(cause: unknown): ImportErrorCode | null {
+  const reason = cause instanceof ApiError ? (cause.body as { error?: unknown } | null | undefined)?.error : undefined;
+  return isAiImportFailure(reason) ? reason : null;
+}
+
 export function ImportHubSection({ client = aiImportApi, local }: { client?: AiImportClient; local: boolean }) {
   const { state } = useStore();
   const bots = useMemo<BotChoice[]>(() => (state.bots ?? []).map((bot) => ({ id: bot.id, name: bot.name })), [state.bots]);
@@ -204,8 +212,8 @@ export function ImportHubSection({ client = aiImportApi, local }: { client?: AiI
     return () => clearInterval(timer);
   }, [client, jobId, live, current, remember]);
 
-  const guard = async (work: () => Promise<void>, fail: () => void) => {
-    try { await work(); } catch { if (alive.current) fail(); }
+  const guard = async (work: () => Promise<void>, fail: (code: ImportErrorCode | null) => void) => {
+    try { await work(); } catch (cause) { if (alive.current) fail(stoppedFor(cause)); }
   };
 
   const sendFiles = (files: DroppedFile[]) => void guard(async () => {
@@ -217,12 +225,12 @@ export function ImportHubSection({ client = aiImportApi, local }: { client?: AiI
     } finally {
       if (alive.current) setSending(null);
     }
-  }, () => setSendFailed(true));
+  }, (code) => (code ? setScreen({ name: "error", code }) : setSendFailed(true)));
 
   const destinations = (job: ImportJobView): ApplyImportJob["destinations"] =>
     Object.fromEntries(job.agents.map((agent) => [agent.ref, chosenDestination(agent, choices)]));
 
-  const run = (work: () => Promise<ImportJobView>, fail: () => void = () => setScreen({ name: "error", code: null })) => void guard(async () => {
+  const run = (work: () => Promise<ImportJobView>, fail: (code: ImportErrorCode | null) => void = (code) => setScreen({ name: "error", code })) => void guard(async () => {
     setBusy(true);
     try { remember(await work()); } finally { if (alive.current) setBusy(false); }
   }, fail);

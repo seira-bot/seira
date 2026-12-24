@@ -152,6 +152,7 @@ fn message(chat: &ClientJid, stored: &wa::WebMessageInfo, account: &Account) -> 
     let content = stored.message.as_option();
     let envelope = Envelope {
         chat,
+        chat_alt: None,
         id: key.id.clone()?,
         sender,
         sender_alt: account.other(sender),

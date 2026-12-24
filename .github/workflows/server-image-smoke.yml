@@ -116,8 +116,9 @@ jobs:
           # A bot's Cloud computer on its own server runs both clients as the server's user.
           docker exec seira ssh -V || { echo "the image has no ssh client"; exit 1; }
           docker exec seira docker --version || { echo "the image has no Docker client"; exit 1; }
-          # The server downloads the WhatsApp program when a person installs it.
-          helper=$(docker exec -u root seira find / -xdev -iname 'seira[-_]wa*')
+          # The server downloads the WhatsApp program when a person installs it. This looks in a container without the
+          # server, because the server's browser deletes temporary folders while `find` reads them.
+          helper=$(docker run --rm -u root --entrypoint find seira-server:ci / -xdev -iname 'seira[-_]wa*')
           [ -z "$helper" ] || { echo "the image contains the WhatsApp program: $helper"; exit 1; }
           docker logs seira | tail -5
           docker rm -f seira >/dev/null

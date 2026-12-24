@@ -47,6 +47,7 @@ const KINDS: ReadonlyArray<{ only: string; ctx: Partial<SettingsContext> }> = [
   { only: "a Team Cloud's or a self-hosted server's Settings, for admins, in a browser or in the desktop app through Connect to a server; never the desktop app's own computer", ctx: { team: true } },
   { only: "a company's managed Seira", ctx: { organization: true } },
   { only: "a place with the skills library on", ctx: { skills: true } },
+  { only: "a place with helper tasks on", ctx: { helperTasks: true } },
   { only: "a server that manages installations", ctx: { installations: true } },
 ];
 

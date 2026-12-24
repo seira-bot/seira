@@ -81,9 +81,10 @@ lines.on("line", (line) => {
   if (!parsed.ok) process.exit(1);
   const command = parsed.value;
   if (logPath) {
-    appendFileSync(logPath, `${JSON.stringify({ type: command.type, id: command.id, event: command.event, outcome: command.outcome })}\n`);
+    appendFileSync(logPath, `${JSON.stringify({ type: command.type, numbers: command.numbers, id: command.id, event: command.event, outcome: command.outcome })}\n`);
   }
   if (command.type === "shutdown") process.exit(0);
+  if (command.type === "numbers") return;
   if (command.type === "stored") {
     if (unconfirmedPath && command.outcome !== "failed") writeFileSync(unconfirmedPath, JSON.stringify(readUnconfirmed().filter((frame) => frame.eid !== command.event)));
     return;

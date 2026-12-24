@@ -77,7 +77,7 @@ export interface WhatsAppDriver {
    * that was linked before shows `reconnecting` until the engine reports it.
    */
   register(numberId: string, initial?: "linking" | "reconnecting"): void;
-  /** Forgets a number: its requests end with `removed`, its events are dropped, and it is not reconnected. */
+  /** Forgets a number: its requests end with `removed`, its events are dropped, and the engine ends its connection. */
   unregister(numberId: string): void;
   status(numberId: string): WhatsAppNumberStatus | undefined;
   statuses(): ReadonlyMap<string, WhatsAppNumberStatus>;

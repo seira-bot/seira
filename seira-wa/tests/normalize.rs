@@ -192,6 +192,22 @@ fn a_message_of_the_number_keeps_its_chat() {
     assert_eq!(message["sender"], ME);
     assert_eq!(message["from_me"], true);
     assert_eq!(message["text"], "on my way");
+    assert_eq!(message.get("chat_alt"), None);
+}
+
+#[test]
+fn a_message_of_the_account_names_the_other_address_of_who_gets_it() {
+    let ann_lid = "20000000002@lid";
+    let told = |chat, sender| {
+        let mut info = info(chat, sender);
+        info.source.recipient_alt = Some(jid("10000000002:4@s.whatsapp.net"));
+        info
+    };
+    let alt = |info| json!(chat_message(info, words("hi")))["chat_alt"].clone();
+    assert_eq!(alt(told(ann_lid, ME)), ANN);
+    // It would say something wrong about these.
+    assert_eq!(alt(told(ann_lid, ann_lid)), Value::Null);
+    assert_eq!(alt(told(TEAM, ME)), Value::Null);
 }
 
 #[test]

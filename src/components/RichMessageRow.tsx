@@ -7,6 +7,7 @@ import { BugOfferLine } from "./BugOffer";
 import { BurstCard } from "./BurstCard";
 import { GoalRunRow } from "./GoalRunCard";
 import { HelperKeySuggestion } from "./HelperKeySuggestion";
+import { HelperTasksCard } from "./HelperTasksCard";
 import { MessageBoundary } from "./MessageBoundary";
 import { TaskSuggestionsCard } from "./TaskSuggestionsCard";
 import { FromTodoLabel } from "./todo/FromTodoLabel";
@@ -22,7 +23,7 @@ import { WidgetMessage } from "./widget/WidgetMessage";
 export function richRowKind(message: Message): Message["kind"] {
   // Seira's follow-up is text the model reads, drawn under its intro's card row (OptionsCardRow).
   if (message.helperFollowup) return "options";
-  if (message.setupSuggestion || message.taskSuggestions || message.todoBatch || message.settingsCard || message.uiPlace || message.themeCard || message.whiteboardCard || message.documentCard || message.sheetCard || (message.kind === "goal.run" && message.goalRun) || (message.kind === "burst" && message.burst)) return "widget";
+  if (message.setupSuggestion || message.taskSuggestions || message.todoBatch || message.settingsCard || message.uiPlace || message.themeCard || message.whiteboardCard || message.documentCard || message.sheetCard || message.subagentGroup || (message.kind === "goal.run" && message.goalRun) || (message.kind === "burst" && message.burst)) return "widget";
   if (message.kind === "widget" && !message.widget) return "text";
   if (message.kind === "app" && !message.app) return "text";
   return message.kind;
@@ -46,6 +47,8 @@ export function RichMessageRow({ botId, botName, threadId, message, room }: { bo
         ? <DocumentCard threadId={threadId} message={message} />
         : message.sheetCard
         ? <SheetCard threadId={threadId} message={message} />
+        : message.subagentGroup
+        ? <HelperTasksCard threadId={threadId} message={message} />
         : message.setupSuggestion
         ? <HelperKeySuggestion threadId={threadId} message={message} />
         : message.taskSuggestions

@@ -25,6 +25,8 @@ import { applyUpdates, handleWithdrawn, type ReleaseContext } from "./org-librar
 import type { RoutineManager } from "./routines.ts";
 import type { SkillListing, SkillPackageStamp } from "./skills.ts";
 import { sectionKey, type InstalledPackageMetadata, type Store, type StoreChange } from "./store.ts";
+import type { ErrorCode } from "../shared/error-codes.ts";
+import { packageFailureCode } from "../shared/import-error-codes.ts";
 import {
   PACKAGE_MAX_BYTES,
   PACKAGE_VERSION,
@@ -292,9 +294,9 @@ export interface OfferedSkill {
 
 export type OrgLibraryOutcome<T> =
   | { ok: true; status: number; value: T }
-  | { ok: false; status: number; code: string; error: string };
+  | { ok: false; status: number; code: string; error: string; errorCode?: ErrorCode };
 
-const refusal = (status: number, code: string, error: string) => ({ ok: false as const, status, code, error });
+const refusal = (status: number, code: string, error: string, errorCode?: ErrorCode) => ({ ok: false as const, status, code, error, ...(errorCode ? { errorCode } : {}) });
 
 const NOT_LISTED = "This package is not in your organization's library.";
 const NOT_READY = "This package hasn't finished downloading yet. Try again in a minute.";
@@ -745,19 +747,19 @@ export class OrgLibrary {
 
   private releaseDocument(entry: OrgLibraryEntry): OrgLibraryOutcome<PackageDocument> {
     if (!entry.release) return refusal(404, "no_release", "This package has no release to add right now.");
-    if (entry.release.formatVersion > PACKAGE_VERSION) return refusal(409, "newer_app_required", NEWER_APP);
+    if (entry.release.formatVersion > PACKAGE_VERSION) return refusal(409, "newer_app_required", NEWER_APP, packageFailureCode("newer_version"));
     const bytes = this.readBlob(entry.release.sha256);
     if (!bytes) return refusal(503, "blob_unavailable", NOT_READY);
     let document: PackageDocument;
     try {
       document = parsePackageDocument(JSON.parse(bytes.toString("utf8")), { trust: "org" });
     } catch (error) {
-      if (error instanceof PackageFormatError && error.code === "newer_version") return refusal(409, "newer_app_required", NEWER_APP);
-      return refusal(422, "invalid_package", `This package could not be read: ${error instanceof Error ? error.message : "it is not a valid package"}`);
+      if (error instanceof PackageFormatError && error.code === "newer_version") return refusal(409, "newer_app_required", NEWER_APP, packageFailureCode("newer_version"));
+      return refusal(422, "invalid_package", `This package could not be read: ${error instanceof Error ? error.message : "it is not a valid package"}`, packageFailureCode(error instanceof PackageFormatError ? error.code : "invalid"));
     }
     const [publisherSlug, packageSlug] = entry.ref.split("/");
     if (document.package.id !== packageSlug || document.package.publisher?.organization !== publisherSlug) {
-      return refusal(422, "invalid_package", "This package is not the one your organization listed.");
+      return refusal(422, "invalid_package", "This package is not the one your organization listed.", packageFailureCode("invalid_package"));
     }
     return { ok: true, status: 200, value: document };
   }
@@ -871,7 +873,10 @@ export class OrgLibrary {
       try {
         this.save();
       } catch {}
-      if (error instanceof PackageImportError) return error.status === 409 ? refusal(409, error.code, error.message) : fail(refusal(422, error.code, error.message), "invalid_package");
+      if (error instanceof PackageImportError) {
+        const refused = refusal(error.status === 409 ? 409 : 422, error.code, error.message, packageFailureCode(error.code));
+        return error.status === 409 ? refused : fail(refused, "invalid_package");
+      }
       console.error(`[org-library] could not add ${entry.ref}: ${error instanceof Error ? error.message : String(error)}`);
       return fail(refusal(500, "import_failed", ADD_FAILED), "import_failed");
     }

@@ -212,6 +212,16 @@ describe("the Board page", () => {
     expect(cardEl.getAttribute("tabindex")).not.toBe("-1");
   });
 
+  it("says that an idle conversation has nothing running, and offers no Stop", async () => {
+    server.cards = [card("thread:idle", { idle: true, updatedAt: Date.now() - 2 * 3_600_000 }), card("thread:busy")];
+    await mount(); await settle();
+    expect($("[data-board-card='thread:idle']")!.textContent).toContain("Nothing running · last message 2");
+    await click($("[data-board-card='thread:idle']"));
+    expect(buttonNamed("Stop")).toBeNull();
+    await click($("[data-board-card='thread:busy']"));
+    expect(buttonNamed("Stop")).not.toBeNull();
+  });
+
   it("stops a working conversation, and a routine run, and says so", async () => {
     await mount(); await settle();
     await click($("[data-board-card='thread:w1']"));

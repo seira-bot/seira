@@ -25,8 +25,8 @@ export interface AppFeature {
 
 export const APP_FEATURE_DOES_MAX = 240;
 
-/** Agent tools that no person sees or asks about by name, and propose_helpers, which no app shows a card for yet. */
-export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_read", "suggest_replies", "suggest_tasks", "react_to_task", "propose_helpers"]);
+/** Agent tools that no person sees or asks about by name. */
+export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_read", "suggest_replies", "suggest_tasks", "react_to_task"]);
 
 export const APP_FEATURES: readonly AppFeature[] = [
   {
@@ -81,7 +81,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "track-thread",
     name: "Track this",
     place: "The ••• menu of a thread, the chat's own ••• menu, and in Simple mode the Details tab of the bot's panel. For a group chat, its ••• menu",
-    does: "Marks a thread as work, with a line in the chat. Don't track on the newest such line, or in the menu, takes the mark away; Rename gives the work a name. When a bot closed the thread, the line says Done, with Open result.",
+    does: "Marks a thread as work, with a line in the chat; a bot's thread gets a card on the Board. Don't track, there or in the menu, takes the mark away; Rename names the work. When a bot closed the thread, the line says Done, with Open result.",
   },
   {
     id: "panel-thread-keys",
@@ -532,6 +532,19 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["runReviews"],
   },
   {
+    id: "helper-tasks",
+    name: "Helper tasks",
+    place: "A card in a bot's own chat, after the bot proposes helper tasks",
+    does: "A bot splits a job into 1 to 5 tasks, each on a model the person allowed in helper-models. The card shows the plan. Only the person approves it, stops a task or stops all. The results come as one message. Not in groups or automations.",
+    tools: ["propose_helpers"],
+  },
+  {
+    id: "helper-models",
+    name: "Models for helper tasks",
+    place: "Settings → You and your bots → Models for helper tasks (Advanced or Panel)",
+    does: "The AI providers and models that helper tasks may use, chosen by each person for the tasks they approve. Nothing is allowed at first. Their spending counts for who approved. Taking a model back ends tasks that run on it.",
+  },
+  {
     id: "machine-budget",
     name: "Heavy work and team size on this computer",
     place: "a bot's own work; Settings → You and your bots → Limits (Advanced or Panel); the new bot dialog; the team suggestion card",
@@ -832,7 +845,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-link",
     name: "Link a WhatsApp number",
     place: "Apps → All apps, the WhatsApp card, then Link a number (shown only while the WhatsApp preview is on)",
-    does: "The phone scans a QR code or takes an 8-character code. A second step asks for the name, who handles the number (One bot, A department or Several bots) and Which chats. Cancel, or a code that runs out, leaves no number behind.",
+    does: "The phone scans a QR code or takes an 8-character code. A second step asks for the name, who handles the number and Which chats. Cancel, or a code that runs out, leaves no number behind. A card then counts the older messages that come in.",
   },
   {
     id: "whatsapp-numbers",

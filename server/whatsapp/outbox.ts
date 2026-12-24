@@ -40,6 +40,8 @@ const TABLES = `
 export interface Outbox {
   /** Stores a message that a bot is about to send. With `dailyLimit` the message starts a chat and takes a place of the day. */
   prepare(message: OutboxMessage): Prepared;
+  /** When the number can start a chat again, or undefined when it can start this one now. It takes no place. */
+  limitReached(numberId: string, chat: string, dailyLimit: number): number | undefined;
   /**
    * The end of a send. `failed`: WhatsApp did not take it, and the place in the limit stays taken. `never_left`: the
    * engine did not get it, so the place is free again. True when the message is in the chat after all.
@@ -76,10 +78,13 @@ export type OutboxDeps = {
   removed(numberId: string): boolean;
 };
 
-export function openOutbox({ db, now, keepPrivate, inTransaction, store, remove, removed }: OutboxDeps): Outbox & OutboxWrites {
+/** The other parts of the store name these columns, so this comes first. */
+export function createOutboxTables(db: DatabaseSync): void {
   if (!(db.prepare("PRAGMA table_info(wa_message)").all() as { name: string }[]).some(({ name }) => name === "by")) db.exec(`ALTER TABLE wa_message ADD COLUMN "by" TEXT`);
   db.exec(TABLES);
+}
 
+export function openOutbox({ db, now, keepPrivate, inTransaction, store, remove, removed }: OutboxDeps): Outbox & OutboxWrites {
   const putSent = db.prepare("INSERT INTO wa_sent (number_id, id, chat_jid, bot, at) VALUES (?, ?, ?, ?, ?)");
   const getSent = db.prepare("SELECT chat_jid, bot, came_back FROM wa_sent WHERE number_id = ? AND id = ?");
   const setBack = db.prepare("UPDATE wa_sent SET came_back = 1 WHERE number_id = ? AND id = ?");
@@ -102,15 +107,22 @@ export function openOutbox({ db, now, keepPrivate, inTransaction, store, remove,
     if (startedBy.get(numberId, id) && !hasMessage.get(numberId, chat)) dropChat.run(numberId, chat);
   }
 
+  function limitReached(numberId: string, chat: string, dailyLimit: number): number | undefined {
+    const at = now();
+    const { count, known } = starts.get(chat, numberId, startOfDay(at)) as { count: number; known: number | null };
+    return known !== 1 && count >= dailyLimit ? startOfNextDay(at) : undefined;
+  }
+
   return {
+    limitReached,
     prepare({ numberId, chat, id, bot, text, self, expiresInMs, dailyLimit }) {
       return inTransaction((): Prepared => {
         if (removed(numberId)) return { ok: false, reason: "gone" };
         const at = now();
         prune.run(at - KEEP_IDS_MS);
         if (dailyLimit !== undefined) {
-          const { count, known } = starts.get(chat, numberId, startOfDay(at)) as { count: number; known: number | null };
-          if (known !== 1 && count >= dailyLimit) return { ok: false, reason: "limit", againAt: startOfNextDay(at) };
+          const againAt = limitReached(numberId, chat, dailyLimit);
+          if (againAt !== undefined) return { ok: false, reason: "limit", againAt };
           putStart.run(numberId, chat, at, id);
         }
         putSent.run(numberId, id, chat, bot, at);

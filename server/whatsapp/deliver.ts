@@ -91,10 +91,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
   const tries = new Map<string, number>();
   /** Lines that are in a conversation although their turn did not start yet. */
   const written = new Map<string, Message>();
-  /** Chats that were left to the person after their last turn started. */
-  const left = new Set<string>();
-  /** The last turn of each chat while it runs, and if its bot answered there. */
-  const answers = new Map<string, { ok: boolean }>();
+  /** The turns that run, by their conversation. `ok`: the bot answered in the chat. `left`: a later message was left to the person. */
+  const turns = new Map<string, { ok: boolean; left: boolean }>();
   let stopped = false;
   let running = false;
   let asked = false;
@@ -107,6 +105,13 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       run();
     }, deps.retryMs ?? WA_DELIVERY_RETRY_MS);
     timer.unref?.();
+  }
+
+  /** The running turn of a chat, by any address of the chat. */
+  function turnIn(numberId: string, chat: string): { ok: boolean; left: boolean } | undefined {
+    const bot = delivery.chat(numberId, chat).owner?.bot;
+    const thread = bot === undefined ? undefined : delivery.thread(numberId, chat, bot);
+    return thread === undefined ? undefined : turns.get(thread);
   }
 
   function threadFor(numberId: string, chat: string, bot: string): string | undefined {
@@ -125,11 +130,12 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     const last = due.at(-1);
     if (last === undefined) return;
     const key = `${numberId} ${chat}`;
-    const finish = (waiting: boolean): void => {
-      delivery.settle(numberId, chat, last.seq);
-      if (waiting) {
-        delivery.setWaiting(numberId, chat, true);
-        left.add(key);
+    const finish = (waiting: boolean, place: string | undefined = chat): void => {
+      delivery.settle(due);
+      if (waiting && place !== undefined) {
+        delivery.setWaiting(numberId, place, true);
+        const turn = turnIn(numberId, place);
+        if (turn) turn.left = true;
       }
       tries.delete(key);
     };
@@ -173,37 +179,40 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       const before = rows.findLastIndex((row) => row.sendId !== undefined && ids.has(row.sendId));
       if (before >= 0) {
         // The server stopped after the line was written. If the bot did not answer, the person has to look. What came
-        // after that line was in no turn yet.
-        delivery.settle(numberId, chat, Number(rows[before]!.sendId!.slice(LINE_ID.length)));
+        // after that line was in no turn yet, and neither was a message of a chat that joined this one.
+        // The message that the line names always goes, so this comes to an end also without a mark.
+        delivery.settle(due.filter(({ seq, shown }) => shown || `${LINE_ID}${seq}` === rows[before]!.sendId));
         const answeredBefore = rows.slice(before + 1).some((row) => row.role === "bot" && row.kind === "text");
         if (!answeredBefore) deps.cutByRestart?.(threadId);
         // A turn that ran leaves the mark as it is: only an answer in the chat ends it.
         if (!answeredBefore) delivery.setWaiting(numberId, chat, true);
         return run();
       }
+      delivery.markShown(due);
       line = deps.store.appendMessage(threadId, { role: "user", kind: "text", text: deps.words().newMessage, via: "api", sendId: `${LINE_ID}${last.seq}` });
       written.set(threadId, line);
     }
     const group = stored.kind !== "direct";
     const prompt = whatsappPrompt(delivery.context(numberId, chat, group ? chosen.seq : last.seq, WA_CONTEXT_MESSAGES), group);
-    const turn = { ok: false };
+    const turn = { ok: false, left: false };
+    /** The chat of this conversation. Its address can change while the turn runs, and `chat` can name another person then. */
+    const here = (): string | undefined => delivery.chatOfThread(bot, threadId)?.chat;
     const ended = (ok: boolean): void => {
       if (stopped) return;
-      if (answers.get(key) === turn) answers.delete(key);
+      turns.delete(threadId);
+      const mine = here();
       // A bot that gave the chat to another one has no more to say about it.
-      if (delivery.chat(numberId, chat).owner?.bot === bot) {
-        delivery.setOwner(numberId, chat, bot, now());
-        // The chat can have another address by now, and it counts as left by either one.
-        if (ok && turn.ok && !left.has(key) && !left.has(`${numberId} ${chats.chatOf(numberId, chat)}`)) delivery.setWaiting(numberId, chat, false);
+      if (mine !== undefined && delivery.chat(numberId, mine).owner?.bot === bot) {
+        delivery.setOwner(numberId, mine, bot, now());
+        if (ok && turn.ok && !turn.left) delivery.setWaiting(numberId, mine, false);
       }
       run();
     };
     // The bot has the chat before its turn starts: its tools work only in a chat that is its own.
     delivery.setOwner(numberId, chat, bot, now());
-    answers.set(key, turn);
+    turns.set(threadId, turn);
     // Until the turn ends well the chat counts as waiting, so a turn that a stop cuts is not forgotten.
     delivery.setWaiting(numberId, chat, true);
-    left.delete(key);
     try {
       await deps.startTurn(bot, prompt, {
         threadId,
@@ -216,9 +225,12 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     } catch (error) {
       if (stopped) return;
       const code = codeOf(error);
-      delivery.setWaiting(numberId, chat, state.waiting);
-      delivery.setOwner(numberId, chat, state.owner?.bot, state.owner?.activeAt ?? 0);
-      answers.delete(key);
+      turns.delete(threadId);
+      const mine = here();
+      if (mine !== undefined) {
+        delivery.setWaiting(numberId, mine, state.waiting);
+        delivery.setOwner(numberId, mine, state.owner?.bot, state.owner?.activeAt ?? 0);
+      }
       if (LATER.has(code)) return later();
       const failed = (tries.get(key) ?? 0) + 1;
       if (!REFUSED.has(code) && failed < MAX_TRIES) {
@@ -227,7 +239,7 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       }
       log(REFUSED.has(code) ? "a bot may not take a chat now" : "a turn could not start");
       written.delete(threadId);
-      return finish(true);
+      return finish(true, mine);
     }
     written.delete(threadId);
     if (stopped) return;
@@ -273,8 +285,7 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
   return {
     run,
     answered(numberId, chat, ok) {
-      const key = `${numberId} ${chat}`;
-      const turn = answers.get(key);
+      const turn = turnIn(numberId, chat);
       if (turn) turn.ok = ok;
       // A person asked for it in the conversation, or in another one: no turn of this module ends here.
       else delivery.setWaiting(numberId, chat, !ok);

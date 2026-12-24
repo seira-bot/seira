@@ -22,10 +22,11 @@ export interface GroupLineDeps {
 }
 
 export function createGroupLine({ store, language }: GroupLineDeps) {
-  function shown(group: SubagentGroup): { text: string } & Required<SubagentGroupField> {
+  type Shown = { text: string } & Required<Pick<SubagentGroupField, "subagentGroup">>;
+  function shown(group: SubagentGroup, reportId?: string): Shown {
     const at = (status: string) => group.tasks.filter((task) => task.status === status).length;
     const phase = shownPhase(group), tasks = { total: group.tasks.length, queued: at("queued"), running: at("running"), completed: at("completed") };
-    return { text: serverLine(language(group.chat.threadId), LINE[phase], { done: tasks.completed, total: tasks.total }), subagentGroup: { id: group.id, phase, tasks } };
+    return { text: serverLine(language(group.chat.threadId), LINE[phase], { done: tasks.completed, total: tasks.total }), subagentGroup: { id: group.id, phase, tasks, ...(reportId ? { reportId } : {}) } };
   }
   return {
     add(group: SubagentGroup): void {
@@ -36,9 +37,9 @@ export function createGroupLine({ store, language }: GroupLineDeps) {
     redraw(group: SubagentGroup): boolean {
       const { id, chat: { botId, threadId } } = group;
       if (!store.taskByThread(botId, threadId) && !store.trashedTaskByThread(botId, threadId)) return false;
-      const message = store.storedMessages(threadId).findLast((one) => one.subagentGroup?.id === id);
+      const messages = store.storedMessages(threadId), message = messages.findLast((one) => one.subagentGroup?.id === id);
       if (!message) return false;
-      const now = shown(group);
+      const now = shown(group, messages.findLast((one) => one.subagentGroupReport === id)?.id);
       if (!isDeepStrictEqual(message.subagentGroup, now.subagentGroup)) store.patchMessage(threadId, message.id, now);
       return true;
     },

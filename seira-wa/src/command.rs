@@ -22,6 +22,7 @@ pub const MAX_TEXT_UTF16_UNITS: usize = 65_536;
 pub const MAX_HISTORY_REQUEST: u8 = 50;
 
 pub enum Command {
+    Numbers(Numbers),
     LinkQr(LinkQr),
     LinkCode(LinkCode),
     Send(Send),
@@ -46,6 +47,7 @@ impl Command {
     pub fn parse(frame: &str) -> Result<Self, FrameError> {
         let Tag { kind } = fields(frame)?;
         Ok(match kind {
+            Kind::Numbers => Self::Numbers(fields(frame)?),
             Kind::LinkQr => Self::LinkQr(fields(frame)?),
             Kind::LinkCode => Self::LinkCode(fields(frame)?),
             Kind::Send => {
@@ -87,6 +89,7 @@ struct Tag {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
+    Numbers,
     LinkQr,
     LinkCode,
     Send,
@@ -97,6 +100,15 @@ enum Kind {
     Logout,
     Shutdown,
     Stored,
+}
+
+/// Every number that the server has.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Numbers {
+    #[serde(rename = "type")]
+    _type: IgnoredAny,
+    pub numbers: Vec<OpaqueId>,
 }
 
 #[derive(serde::Deserialize)]

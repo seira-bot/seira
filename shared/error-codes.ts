@@ -307,10 +307,11 @@ export const ERROR_CODE_BY_CHECK = {
 
 export type DoctorCheckKey = keyof typeof ERROR_CODE_BY_CHECK;
 
-/** Failures with no `serverError.*` key. Engine and provider failures end a turn, and the failed-turn row shows the code
+/** Failures with no `serverError.*` key: engine, provider, MCP and import failures. Engine and provider failures end a turn, and the failed-turn row shows the code
  * after its sentence; an MCP failure is one failed step, and its line ends with the code. Keyed by
  * `engine.<EngineFailureKind>` (server/drivers/engine-errors.ts), `provider.<ProviderErrorCode>` (server/contracts.ts) and
- * `mcp.<McpFailureKind>` (server/mcp-failure.ts), with the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
+ * `mcp.<McpFailureKind>` (server/mcp-failure.ts); an import that stopped shows its code after the reason, keyed as
+ * shared/import-error-codes.ts lists. Each has the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
 export const ERROR_CODE_BY_FAILURE = {
   "engine.credits": { code: "SEI-ENG-208", text: "The AI provider's account is out of credits. Add credits with the provider, then run it again." },
   "engine.usage_limit": { code: "SEI-ENG-303", text: "This AI account has reached its usage limit. Wait for it to reset, or switch this bot to another AI." },
@@ -334,7 +335,29 @@ export const ERROR_CODE_BY_FAILURE = {
   "mcp.not-found": { code: "SEI-TOOL-209", text: "The MCP server wasn't found at its address. Check the address in Apps → MCP servers." },
   "mcp.timeout": { code: "SEI-TOOL-301", text: "The MCP server didn't answer in time. Try again in a moment, and if it keeps happening, test it in Apps → MCP servers." },
   "mcp.cant-connect": { code: "SEI-TOOL-302", text: "Seira couldn't connect to the MCP server. Test it in Apps → MCP servers to see why." },
-} as const satisfies Record<`${"engine" | "provider" | "mcp"}.${string}`, { code: ErrorCode; text: string }>;
+  "package.not_a_package": { code: "SEI-BOT-145", text: "The file, folder or link is not a bot or team package that Seira can read. Choose the file that was exported from Seira, or a folder with a bot.md or team.md." },
+  "package.unsupported_version": { code: "SEI-BOT-146", text: "This Seira does not read the package's format version. Update the app and try again, or ask for the package to be exported again." },
+  "package.newer_version": { code: "SEI-BOT-147", text: "The package was made by a newer Seira. Update the app, then import it again." },
+  "package.invalid": { code: "SEI-BOT-148", text: "A part of the package is missing or not allowed, and the message says which one. Export the package again, or correct that part." },
+  "package.too_large": { code: "SEI-BOT-149", text: "The package, or a file in it, is larger than an import may be. Remove what the bot does not need and export it again." },
+  "package.no_bots": { code: "SEI-BOT-150", text: "The package has no bots or bot presets to add here." },
+  "package.invalid_package": { code: "SEI-BOT-151", text: "The organization's package cannot be added: it does not match what the library lists, or this installation does not take organization packages. The message says which." },
+  "package.too_many_bots": { code: "SEI-BOT-152", text: "The package has more bots than this workspace has room for. Delete bots you no longer need, or import fewer." },
+  "grok.notExport": { code: "SEI-BOT-153", text: "The text or file is not what a Grok Bot writes for the move. Copy its whole reply, or choose the file it made." },
+  "grok.cutOff": { code: "SEI-BOT-154", text: "The Grok Bot's reply is cut off. Ask it to send the rest as another message in the same shape, then paste both." },
+  "grok.tooLarge": { code: "SEI-BOT-155", text: "The Grok Bot's export is larger than 4 MB. Ask the Bot to split it into several messages." },
+  "grok.credentials": { code: "SEI-BOT-156", text: "The Grok Bot's export has passwords or keys in it, so nothing was read. Ask the Bot to write it again without them." },
+  "grok.newerVersion": { code: "SEI-BOT-157", text: "The Grok Bot's export was written for a newer Seira. Update the app, then try again." },
+  "grok.unusable": { code: "SEI-BOT-158", text: "The Grok Bot's export could not be turned into a bot. Ask the Bot to write it again." },
+  "import.unknown-source": { code: "SEI-FILE-108", text: "Seira does not recognise the file as an export from another AI app that it can bring in." },
+  "import.upload-too-large": { code: "SEI-FILE-109", text: "The export from another AI app is larger than the most that Seira can read at once." },
+  "import.too-much-data": { code: "SEI-FILE-110", text: "The export from another AI app holds more data, once unpacked, than Seira reads." },
+  "import.too-many-files": { code: "SEI-FILE-111", text: "The export from another AI app holds more files than Seira reads." },
+  "import.unsafe-archive": { code: "SEI-FILE-112", text: "The export from another AI app has parts that are not safe to open, so Seira did not open it." },
+  "import.secret-file": { code: "SEI-FILE-113", text: "The export from another AI app holds a password or key file, so Seira did not open it. Make the export again and leave that file out." },
+  "import.bad-export": { code: "SEI-FILE-114", text: "The export file has a mistake in it, so Seira did not open it. Make the export again with the latest steps." },
+  "import.worker-failed": { code: "SEI-FILE-501", text: "Reading what came from another AI app, or adding it to Seira, stopped on a problem. Try again, or use another file." },
+} as const satisfies Record<`${"engine" | "provider" | "mcp" | "package" | "grok" | "import"}.${string}`, { code: ErrorCode; text: string }>;
 
 export type ErrorFailureKey = keyof typeof ERROR_CODE_BY_FAILURE;
 

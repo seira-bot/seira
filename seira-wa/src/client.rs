@@ -1,16 +1,15 @@
 //! The [`Backend`] on the pinned WhatsApp client.
 //!
-//! Between [`Backend::start`] and [`Backend::stop`] every linked number stays connected, and the server gets
-//! what arrives. The client of a link does not decrypt or keep a message: it leaves each one with WhatsApp
+//! Between [`Backend::start`] and [`Backend::stop`] every linked number that the server has stays connected, and
+//! the server gets what arrives. The client of a link does not decrypt or keep a message: it leaves each one with WhatsApp
 //! for the client that follows.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, Semaphore, mpsc};
-use tokio::task::JoinSet;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
 use whatsapp_rust::bot::{Bot, BotHandle};
@@ -32,11 +31,12 @@ use whatsapp_rust::{
 
 use crate::backend::{Backend, BackendError, Code, Events as ServerEvents};
 use crate::command::{
-    Download, HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState,
+    Download, HistoryRequest, MessageId, OpaqueId, Revoke, Send as SendMessage, Typing, TypingState,
 };
+use crate::connections::{Connections, Turn};
 use crate::device::DeviceData;
 use crate::feed::{Feed, Hooks};
-use crate::live::{Current, Live};
+use crate::live::Current;
 use crate::media;
 use crate::outgoing;
 use crate::session::Sessions;
@@ -59,6 +59,9 @@ const DOWNLOAD: Duration = Duration::from_secs(100);
 const RELEASE: Duration = Duration::from_secs(20);
 /// How long the clients may take to stop with the process. The server ends the process after 5 seconds.
 const STOP: Duration = Duration::from_secs(4);
+
+/// How many events of one client may wait here. After that the session ends, see [`Forward`].
+const QUEUE: usize = 4096;
 
 /// The events that link a number or end its session. No other event leaves the client of a link.
 const KINDS: &[EventKind] = &[
@@ -95,60 +98,37 @@ pub struct Network {
     pub options: ClientOptions,
 }
 
-/// Links numbers, keeps their keys and keeps them connected. The caller runs one link or logout at a time
-/// for each number.
+/// Links numbers, keeps their keys and keeps them connected.
 pub struct ClientBackend {
     sessions: Arc<Sessions>,
     network: Arc<Network>,
-    /// The numbers that were linked when the store was opened. [`Backend::start`] takes them.
-    linked: std::sync::Mutex<Vec<(String, DeviceData)>>,
-    live: Mutex<Connected>,
+    connections: Arc<Connections>,
     uploads: Semaphore,
-}
-
-#[derive(Default)]
-struct Connected {
-    /// Present between `start` and `stop`.
-    events: Option<Arc<dyn ServerEvents>>,
-    numbers: HashMap<String, Live>,
 }
 
 impl ClientBackend {
     /// Opens the session store in `folder`.
     pub async fn open(folder: &Path, network: Network) -> Result<Self, BackendError> {
-        let sessions = Sessions::open(folder).await?;
+        let sessions = Arc::new(Sessions::open(folder).await?);
+        let network = Arc::new(network);
         Ok(Self {
-            linked: sessions.linked().await?.into(),
-            sessions: Arc::new(sessions),
-            network: Arc::new(network),
-            live: Mutex::default(),
+            connections: Arc::new(Connections::new(
+                Arc::clone(&sessions),
+                Arc::clone(&network),
+            )),
+            sessions,
+            network,
             uploads: Semaphore::new(outgoing::MAX_UPLOADS),
         })
     }
 
-    /// Keeps a linked number connected from now on, if the backend runs.
-    async fn connect(&self, number: &str, device: DeviceData) {
-        let mut live = self.live.lock().await;
-        let Some(events) = &live.events else {
-            return;
-        };
-        let feed = Feed::new(
-            number.to_owned(),
-            device.device_id(),
-            Arc::clone(&self.sessions),
-            Arc::clone(events),
-        );
-        let kept = Live::start(Arc::clone(&self.network), device, Arc::new(feed));
-        live.numbers.insert(number.to_owned(), kept);
-    }
-
     /// The client of a number, when it is signed in.
     async fn client(&self, number: &str) -> Result<(Arc<Client>, Arc<Feed>), BackendError> {
-        let (mut current, feed) = {
-            let live = self.live.lock().await;
-            let kept = live.numbers.get(number).ok_or(BackendError::NotLinked)?;
-            (kept.client(), Arc::clone(&kept.feed))
-        };
+        let kept = self
+            .connections
+            .read(number, |kept| (kept.client(), Arc::clone(&kept.feed)));
+        let kept = timeout(SIGN_IN, kept).await.ok().flatten();
+        let (mut current, feed) = kept.ok_or(BackendError::NotLinked)?;
         let ready = async {
             let started = |current: &Current| !matches!(current, Current::Starting);
             let current = current.wait_for(started).await.ok()?.clone();
@@ -170,6 +150,12 @@ impl ClientBackend {
         })
     }
 
+    /// Waits until nothing else uses the device of the number.
+    async fn turn(&self, cancel: &CancellationToken, number: &str) -> Result<Turn, BackendError> {
+        let turn = cancel.run_until_cancelled(self.connections.turn(number));
+        turn.await.ok_or(BackendError::Cancelled)
+    }
+
     async fn link(
         &self,
         cancel: CancellationToken,
@@ -177,6 +163,7 @@ impl ClientBackend {
         phone: Option<&str>,
         on_code: impl FnMut(Code) + Send,
     ) -> Result<(), BackendError> {
+        let _turn = self.turn(&cancel, number).await?;
         if self.sessions.find(number).await?.is_some() {
             return Err(BackendError::Rejected);
         }
@@ -199,7 +186,7 @@ impl ClientBackend {
         };
         if linked.is_ok() {
             session.close().await;
-            self.connect(number, device).await;
+            self.connections.connect(number, device).await;
         } else {
             // The phone may already show the device, so this also signs it out.
             let end = session.sign_out().await;
@@ -246,27 +233,19 @@ async fn unless<T>(
 
 impl Backend for ClientBackend {
     async fn start(&self, events: Arc<dyn ServerEvents>) {
-        self.live.lock().await.events = Some(events);
-        let linked = {
-            let mut linked = self.linked.lock().unwrap_or_else(PoisonError::into_inner);
-            std::mem::take(&mut *linked)
-        };
-        for (number, device) in linked {
-            self.connect(&number, device).await;
-        }
+        self.connections.start(events).await;
+    }
+
+    async fn serve_only(&self, numbers: Vec<OpaqueId>) {
+        let numbers: HashSet<_> = numbers
+            .iter()
+            .map(|number| number.as_str().to_owned())
+            .collect();
+        self.connections.serve_only(numbers).await;
     }
 
     async fn stop(&self) {
-        let Connected { numbers, .. } = std::mem::take(&mut *self.live.lock().await);
-        let mut ends = JoinSet::new();
-        for kept in numbers.into_values() {
-            ends.spawn(async move {
-                if let Some(session) = kept.end().await {
-                    let _ = session.bot.shutdown().await;
-                }
-            });
-        }
-        let _ = timeout(STOP, async { while ends.join_next().await.is_some() {} }).await;
+        self.connections.stop(STOP).await;
     }
 
     async fn link_qr(
@@ -289,10 +268,10 @@ impl Backend for ClientBackend {
     }
 
     async fn logout(&self, cancel: CancellationToken, number: &str) -> Result<(), BackendError> {
+        let _turn = self.turn(&cancel, number).await?;
         let device = self.sessions.find(number).await?;
         let device = device.ok_or(BackendError::NotLinked)?;
-        let kept = self.live.lock().await.numbers.remove(number);
-        let open = match kept {
+        let open = match self.connections.take(number).await {
             Some(kept) => kept.end().await,
             None => None,
         };
@@ -304,7 +283,7 @@ impl Backend for ClientBackend {
                 if let Some(session) = open {
                     session.close().await;
                 }
-                self.connect(number, device).await;
+                self.connections.connect(number, device).await;
                 return Err(error.into());
             }
         };
@@ -319,7 +298,7 @@ impl Backend for ClientBackend {
             None => match Session::start(&self.network, &device, None, None).await {
                 Ok(session) => session,
                 Err(error) => {
-                    self.connect(number, device).await;
+                    self.connections.connect(number, device).await;
                     return Err(error);
                 }
             },
@@ -333,7 +312,7 @@ impl Backend for ClientBackend {
         // person can try again.
         let end = session.sign_out().await;
         if !end.confirmed && connected != Ok(SignIn::DeviceGone) {
-            self.connect(number, device).await;
+            self.connections.connect(number, device).await;
             return Err(connected.err().unwrap_or(BackendError::Failed));
         }
         delete(&self.sessions, &device, end.released).await
@@ -552,7 +531,7 @@ pub(crate) fn device_gone(end: &LoggedOut) -> bool {
     }
 }
 
-type Events = mpsc::UnboundedReceiver<Arc<Event>>;
+type Events = mpsc::Receiver<Arc<Event>>;
 
 /// `None` at the deadline, and a failure when the client is gone.
 async fn next(events: &mut Events, deadline: Instant) -> Option<Result<Arc<Event>, BackendError>> {
@@ -560,10 +539,32 @@ async fn next(events: &mut Events, deadline: Instant) -> Option<Result<Arc<Event
     Some(event.ok_or(BackendError::Failed))
 }
 
+/// Gives the events of a client to the one that follows it.
+///
+/// The client confirms a receipt, a call or a change of a group to WhatsApp right after its event. So when the
+/// queue is full, this ends the session before it returns: WhatsApp then gets no confirmation and sends the same
+/// again on the next connection. The end of the queue, after the events that wait in it, tells the reader. It
+/// never blocks, because it runs on the threads of the client.
 struct Forward {
-    events: mpsc::UnboundedSender<Arc<Event>>,
+    /// `None` once an event did not fit.
+    events: Mutex<Option<mpsc::Sender<Arc<Event>>>>,
+    client: Arc<OnceLock<Weak<Client>>>,
     /// Present on the client of a number that stays connected.
     feed: Option<Arc<Feed>>,
+}
+
+impl Forward {
+    /// Returns false when the event has no place.
+    fn queue(&self, event: Arc<Event>) -> bool {
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        let queued = events
+            .as_ref()
+            .is_some_and(|events| events.try_send(event).is_ok());
+        if !queued {
+            *events = None;
+        }
+        queued
+    }
 }
 
 impl EventHandler for Forward {
@@ -576,7 +577,15 @@ impl EventHandler for Forward {
         if self.feed.as_ref().is_some_and(|feed| feed.keep(&event)) {
             return;
         }
-        let _ = self.events.send(event);
+        if self.queue(Arc::clone(&event)) {
+            return;
+        }
+        if let Some(feed) = &self.feed {
+            feed.hold(event);
+        }
+        if let Some(client) = self.client.get().and_then(Weak::upgrade) {
+            client.signal_shutdown_sync();
+        }
     }
 
     fn interest(&self) -> EventInterest {
@@ -605,7 +614,8 @@ impl Session {
         phone: Option<&str>,
         feed: Option<&Arc<Feed>>,
     ) -> Result<Self, BackendError> {
-        let (sender, events) = mpsc::unbounded_channel();
+        let (sender, events) = mpsc::channel(QUEUE);
+        let client = Arc::new(OnceLock::new());
         let mut options = network.options.clone();
         // A device that shows as online stops the notifications on the phone.
         options.presence_policy = PresencePolicy::Manual;
@@ -618,7 +628,8 @@ impl Session {
             // The name in the list of linked devices on the phone.
             .with_device_props(DevicePropsOverride::new().with_os("Seira"))
             .with_event_handler(Forward {
-                events: sender,
+                events: Mutex::new(Some(sender)),
+                client: Arc::clone(&client),
                 feed: feed.cloned(),
             });
         if let Some(feed) = feed {
@@ -633,6 +644,7 @@ impl Session {
             });
         }
         let bot = builder.build().await.map_err(|_| BackendError::Failed)?;
+        let _ = client.set(Arc::downgrade(&bot.client()));
         let messages = match feed {
             Some(feed) => {
                 feed.serve(&bot.client());
@@ -695,19 +707,39 @@ fn leave_messages(stanza: &OwnedNodeRef) -> Interception {
 
 #[cfg(test)]
 mod tests {
-    use whatsapp_rust::types::events::{BatchOrigin, InboundMessage, MessageBatch};
+    use whatsapp_rust::types::events::{BatchOrigin, Connected, InboundMessage, MessageBatch};
     use whatsapp_rust::types::message::MessageInfo;
     use whatsapp_rust::waproto::whatsapp::Message;
 
     use super::*;
 
-    #[tokio::test]
-    async fn a_message_that_the_server_has_does_not_wait_in_the_queue() {
-        let (sender, mut events) = mpsc::unbounded_channel();
+    fn forward(places: usize) -> (Forward, Events) {
+        let (sender, events) = mpsc::channel(places);
         let forward = Forward {
-            events: sender,
+            events: Mutex::new(Some(sender)),
+            client: Arc::default(),
             feed: None,
         };
+        (forward, events)
+    }
+
+    #[tokio::test]
+    async fn a_full_queue_ends_after_the_events_in_it() {
+        let (forward, mut events) = forward(2);
+        let event = Arc::new(Event::Connected(Connected::builder().build()));
+        forward.handle_event(Arc::clone(&event));
+        forward.handle_event(Arc::clone(&event));
+        forward.handle_event(Arc::clone(&event));
+        assert!(events.recv().await.is_some());
+        // There is room again, but an event after the lost one would hide the loss.
+        forward.handle_event(event);
+        assert!(events.recv().await.is_some());
+        assert!(events.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_message_that_the_server_has_does_not_wait_in_the_queue() {
+        let (forward, mut events) = forward(2);
         for committed in [true, false] {
             let message = InboundMessage::builder()
                 .message(Arc::new(Message::default()))

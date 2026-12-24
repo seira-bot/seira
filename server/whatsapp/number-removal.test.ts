@@ -347,7 +347,10 @@ describe("removal of a number (AC-43)", () => {
     driver.start();
     await removals.settled();
     expect(removals.pending()).toEqual([]);
-    expect(readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { type: string }).type)).toEqual(["logout"]);
+    expect(readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as object)).toEqual([
+      { type: "numbers", numbers: ["n2"] },
+      expect.objectContaining({ type: "logout" }),
+    ]);
     expect([...seen]).toEqual(["n2"]);
     expect([...driver.statuses().keys()]).toEqual(["n2"]);
   }, 20_000);

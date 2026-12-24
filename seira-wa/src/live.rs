@@ -32,7 +32,7 @@ const REFRESH: Duration = Duration::from_secs(60);
 const POSTS: u32 = 50;
 /// How many groups one question to WhatsApp names.
 const GROUPS: usize = 50;
-/// How many reports may wait for the server. More than that are dropped.
+/// How many reports may wait for the server. After that the events wait in the queue of the session.
 const REPORTS: usize = 1024;
 
 /// The client that serves a number now.
@@ -117,6 +117,7 @@ impl Keeper {
                 }
                 self.client.send_replace(Current::Refused);
                 let released = session.close().await;
+                self.feed.keep_late();
                 match end {
                     End::Gone => {
                         // The number can be linked again only after its keys are gone.
@@ -138,14 +139,28 @@ impl Keeper {
         }
     }
 
-    /// Gives the events of a session to the server until the session ends.
+    /// Gives the events of a session to the server until the session ends, and then the ones that still wait.
     async fn follow(&self, session: &mut Session) -> End {
+        let (reports, waiting) = mpsc::channel(REPORTS);
+        // It ends with this call.
+        let mut reporter = JoinSet::new();
+        reporter.spawn(report(session.client(), Arc::clone(&self.feed), waiting));
+        let end = self.watch(session, reports).await;
+        if !matches!(end, End::Stopped) {
+            // WhatsApp has the confirmation of these. No new session brings more until the server has read them.
+            let reported = async { while reporter.join_next().await.is_some() {} };
+            self.stop.run_until_cancelled(reported).await;
+        }
+        end
+    }
+
+    async fn watch(&self, session: &mut Session, reports: mpsc::Sender<Arc<ClientEvent>>) -> End {
         let feed = &self.feed;
         let client = session.client();
-        let (reports, waiting) = mpsc::channel(REPORTS);
-        // These end with this call.
+        // An event that has no place in `reports` yet. The next ones wait for it.
+        let mut held = None;
+        // It ends with this call.
         let mut tasks = JoinSet::new();
-        tasks.spawn(report(Arc::clone(&client), Arc::clone(feed), waiting));
         tasks.spawn({
             let (client, feed) = (Arc::clone(&client), Arc::clone(feed));
             async move { feed.deliver_kept(&client).await }
@@ -160,11 +175,24 @@ impl Keeper {
             let event = tokio::select! {
                 biased;
                 () = self.stop.cancelled() => return End::Stopped,
-                event = session.events.recv() => match event {
+                room = reports.reserve(), if held.is_some() => {
+                    match (room, held.take()) {
+                        (Ok(room), Some(event)) => room.send(event),
+                        _ => return End::Refused(Duration::ZERO),
+                    }
+                    continue;
+                }
+                event = session.events.recv(), if held.is_none() => match event {
                     Some(event) => event,
-                    None => return End::Refused(Duration::ZERO),
+                    None => {
+                        // The queue was full, and that ended the session.
+                        if connected == Some(true) {
+                            feed.status(State::Disconnected);
+                        }
+                        return End::Refused(Duration::ZERO);
+                    }
                 },
-                _ = &mut session.bot => return End::Refused(Duration::ZERO),
+                _ = &mut session.bot, if held.is_none() => return End::Refused(Duration::ZERO),
                 () = feed.unconfirmed.notified(), if retry_at.is_none() => {
                     if retried.is_some_and(|last| last.elapsed() > 2 * LONGEST_RETRY) {
                         retry = RETRY;
@@ -217,8 +245,7 @@ impl Keeper {
                     }
                 }
                 None => {
-                    // A server that reads nothing for so long gets the posts again after a new connection.
-                    let _ = reports.try_send(event);
+                    held = Some(event);
                     continue;
                 }
             }
@@ -248,6 +275,7 @@ async fn report(
     feed: Arc<Feed>,
     mut reports: mpsc::Receiver<Arc<ClientEvent>>,
 ) {
+    feed.report_late(&client).await;
     while let Some(event) = reports.recv().await {
         match &*event {
             // One notice of WhatsApp can hold more than one change.

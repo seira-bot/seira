@@ -47,6 +47,19 @@ pub struct WhatsApp {
     state: Mutex<State>,
 }
 
+/// A stanza that the client did not confirm, with its id.
+struct Waiting {
+    id: Option<String>,
+    node: Node,
+}
+
+impl From<Node> for Waiting {
+    fn from(node: Node) -> Self {
+        let id = attribute(&node, "id");
+        Self { id, node }
+    }
+}
+
 struct State {
     refs: Vec<String>,
     paired: bool,
@@ -57,7 +70,7 @@ struct State {
     /// Never ends the offline messages, so a sign-in does not complete.
     stalled: bool,
     /// Sent at each sign-in, before the end of the offline messages.
-    waiting: Vec<Node>,
+    waiting: Vec<Waiting>,
     /// The keys of the device that last asked to be linked.
     registration: Option<Arc<Registration>>,
     people: Vec<Arc<Person>>,
@@ -116,7 +129,7 @@ impl WhatsApp {
     }
 
     pub fn leave_waiting(&self, node: Node) {
-        self.state().waiting.push(node);
+        self.state().waiting.push(node.into());
     }
 
     /// Somebody whom the client can write to.
@@ -142,7 +155,7 @@ impl WhatsApp {
     pub fn deliver(&self, node: Node) {
         let current = {
             let mut state = self.state();
-            state.waiting.push(node.clone());
+            state.waiting.push(node.clone().into());
             state.current.clone()
         };
         if let Some(current) = current {
@@ -164,6 +177,28 @@ impl WhatsApp {
         message: &wa::Message,
     ) {
         let stanza = self.stanza(from, lid, id, message).await;
+        self.deliver(stanza.build());
+    }
+
+    /// Sends what the phone of the account wrote to the person `to`, whose phone number the envelope can name.
+    pub async fn write_own(
+        &self,
+        phone: &Person,
+        to: &str,
+        number: Option<&str>,
+        id: &str,
+        message: &wa::Message,
+    ) {
+        let mut sent = wa::message::DeviceSentMessage::default();
+        sent.destination_jid = Some(to.into());
+        sent.message = Some(message.clone()).into();
+        let mut wrapped = wa::Message::default();
+        wrapped.device_sent_message = Some(sent).into();
+        let mut stanza = self.stanza(phone, None, id, &wrapped).await;
+        stanza = stanza.attr("recipient", to);
+        if let Some(number) = number {
+            stanza = stanza.attr("peer_recipient_pn", number);
+        }
         self.deliver(stanza.build());
     }
 
@@ -224,7 +259,7 @@ impl WhatsApp {
 
     /// If the client has confirmed the stanza with this id.
     pub fn is_confirmed(&self, id: &str) -> bool {
-        let waits = |node: &Node| attribute(node, "id").as_deref() == Some(id);
+        let waits = |waiting: &Waiting| waiting.id.as_deref() == Some(id);
         !self.state().waiting.iter().any(waits)
     }
 
@@ -243,6 +278,12 @@ impl WhatsApp {
 
     pub fn received(&self) -> Vec<Node> {
         self.state().received.clone()
+    }
+
+    /// If the last connection of the client is still open.
+    pub fn is_connected(&self) -> bool {
+        let current = self.state().current.clone();
+        current.is_some_and(|connection| !connection.events.is_closed())
     }
 
     pub fn connections(&self) -> usize {
@@ -460,8 +501,8 @@ impl Connection {
                     .attr("lid", "100000000000001:1@lid")
                     .build(),
             )?;
-            for node in &state.waiting {
-                self.reply(node.clone())?;
+            for waiting in &state.waiting {
+                self.reply(waiting.node.clone())?;
             }
             if state.stalled {
                 return Ok(());
@@ -483,7 +524,7 @@ impl Connection {
         state.received.push(node.to_owned());
         if matches!(node.tag.as_ref(), "receipt" | "ack") {
             let id = node.attrs().optional_string("id");
-            let waits = |waiting: &Node| attribute(waiting, "id").as_deref() != id.as_deref();
+            let waits = |waiting: &Waiting| waiting.id.as_deref() != id.as_deref();
             state.waiting.retain(waits);
             return Ok(());
         }

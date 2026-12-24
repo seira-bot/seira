@@ -272,6 +272,90 @@ You see: This bot already always-allows {max} tools. Remove one under Access in 
 
 Language key: `serverError.bot.alwaysAllowFull`
 
+### SEI-BOT-145
+
+You see: The file, folder or link is not a bot or team package that Seira can read. Choose the file that was exported from Seira, or a folder with a bot.md or team.md.
+
+Failure: `package.not_a_package`
+
+### SEI-BOT-146
+
+You see: This Seira does not read the package's format version. Update the app and try again, or ask for the package to be exported again.
+
+Failure: `package.unsupported_version`
+
+### SEI-BOT-147
+
+You see: The package was made by a newer Seira. Update the app, then import it again.
+
+Failure: `package.newer_version`
+
+### SEI-BOT-148
+
+You see: A part of the package is missing or not allowed, and the message says which one. Export the package again, or correct that part.
+
+Failure: `package.invalid`
+
+### SEI-BOT-149
+
+You see: The package, or a file in it, is larger than an import may be. Remove what the bot does not need and export it again.
+
+Failure: `package.too_large`
+
+### SEI-BOT-150
+
+You see: The package has no bots or bot presets to add here.
+
+Failure: `package.no_bots`
+
+### SEI-BOT-151
+
+You see: The organization's package cannot be added: it does not match what the library lists, or this installation does not take organization packages. The message says which.
+
+Failure: `package.invalid_package`
+
+### SEI-BOT-152
+
+You see: The package has more bots than this workspace has room for. Delete bots you no longer need, or import fewer.
+
+Failure: `package.too_many_bots`
+
+### SEI-BOT-153
+
+You see: The text or file is not what a Grok Bot writes for the move. Copy its whole reply, or choose the file it made.
+
+Failure: `grok.notExport`
+
+### SEI-BOT-154
+
+You see: The Grok Bot's reply is cut off. Ask it to send the rest as another message in the same shape, then paste both.
+
+Failure: `grok.cutOff`
+
+### SEI-BOT-155
+
+You see: The Grok Bot's export is larger than 4 MB. Ask the Bot to split it into several messages.
+
+Failure: `grok.tooLarge`
+
+### SEI-BOT-156
+
+You see: The Grok Bot's export has passwords or keys in it, so nothing was read. Ask the Bot to write it again without them.
+
+Failure: `grok.credentials`
+
+### SEI-BOT-157
+
+You see: The Grok Bot's export was written for a newer Seira. Update the app, then try again.
+
+Failure: `grok.newerVersion`
+
+### SEI-BOT-158
+
+You see: The Grok Bot's export could not be turned into a bot. Ask the Bot to write it again.
+
+Failure: `grok.unusable`
+
 ## 4xx: Host
 
 The admin, on the machine: disk, folders, memory, permissions or a program on the host.

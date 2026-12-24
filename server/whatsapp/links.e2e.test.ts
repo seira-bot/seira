@@ -34,7 +34,7 @@ function setup(args: string[], dataDir = mkdtempSync(join(tmpdir(), "seira-wa-li
   cleanup.push(() => host.stop());
   host.start();
   const read = (id: string) => host.links()!.read(ME, id);
-  const received = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((row) => (JSON.parse(row) as { type: string }).type) : []);
+  const received = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((row) => (JSON.parse(row) as { type: string }).type).filter((type) => type !== "numbers") : []);
   const file = (name: string) => { try { return JSON.parse(readFileSync(join(dataDir, "wa", name), "utf8")) as { numbers: { id: string }[] | string[] }; } catch { return { numbers: [] }; } };
   return { host, dataDir, logged, read, received, linked: () => writeFileSync(phone, ""), numbers: () => file("numbers.json").numbers, removals: () => file("removals.json").numbers };
 }

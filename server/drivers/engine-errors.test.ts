@@ -326,7 +326,7 @@ describe("engine failure codes", () => {
   it("gives every kind and provider code its own ENG code, in the class of who can fix it", () => {
     const codes = [...kinds.map(engineFailureCode), ...providerCodes.map(providerErrorCode)];
     expect(new Set(codes).size).toBe(codes.length);
-    expect(codes.length).toBe(Object.keys(ERROR_CODE_BY_FAILURE).filter((key) => !key.startsWith("mcp.")).length);
+    expect(codes.length).toBe(Object.keys(ERROR_CODE_BY_FAILURE).filter((key) => /^(?:engine|provider)\./.test(key)).length);
     for (const code of codes) expect(errorCodeParts(code)?.area, code).toBe("ENG");
     const classOf = (code: string) => errorCodeParts(code)?.class;
     for (const kind of ["credits", "tool_schema", "tool_count", "model_no_route"] as const) expect(classOf(engineFailureCode(kind)), kind).toBe(2);

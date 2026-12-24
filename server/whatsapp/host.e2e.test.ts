@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
@@ -651,6 +651,55 @@ describe("what a bot does with its tools", () => {
   });
 });
 
+describe("a line of an earlier version", () => {
+  it("has no mark, and does not hold up the server", async () => {
+    const app = seira();
+    const first = setup({ emit: [event("A1")], app, startTurn: () => new Promise(() => {}) });
+    first.host.start();
+    await eventually(() => app.lines.get("t1")?.length).toBe(1);
+    await first.host.stop();
+    const raw = new DatabaseSync(join(first.wa, "chats.db"));
+    raw.exec("UPDATE wa_message SET shown = NULL");
+    raw.close();
+    let rounds = 0;
+    const read = app.store.messagesFor;
+    // Without an end the rounds leave no time for a timer, so this ends them.
+    app.store.messagesFor = (thread) => {
+      if (++rounds > 50) void second.host.stop();
+      return read(thread);
+    };
+    const second = setup({ dir: first.dataDir, app });
+    second.host.start();
+    await eventually(() => second.look((chats) => chats.delivery.dueChats().length)).toBe(0);
+    expect(rounds).toBe(1);
+    expect(second.turns).toHaveLength(0);
+  });
+});
+
+describe("two chats of one person", () => {
+  it("become one between the line and the restart, and the bot still gets the message that the line was not for", async () => {
+    const app = seira(), lid = "2555010001@lid";
+    const first = setup({ emit: [event("A1")], app, startTurn: () => new Promise(() => {}) });
+    first.host.start();
+    await eventually(() => app.lines.get("t1")?.length).toBe(1);
+    await first.host.stop();
+    first.look((chats) => chats.store("n1", { ...text("L1", { chat: lid, sender: lid }), kind: "text" }, "live"));
+    // It came before the message that the line was for.
+    const raw = new DatabaseSync(join(first.wa, "chats.db"));
+    raw.exec("UPDATE wa_message SET seq = 0 WHERE id = 'L1'");
+    raw.close();
+    first.look((chats) => chats.store("n1", { ...text("L2", { chat: lid, sender: lid, sender_alt: ANN }), kind: "text" }, "live"));
+    expect(first.look((chats) => chats.delivery.due("n1", ANN).map(({ message }) => message.id))).toEqual(["L1", "A1", "L2"]);
+    const second = setup({ dir: first.dataDir, app });
+    second.host.start();
+    await eventually(() => second.turns.length).toBe(1);
+    await settled();
+    expect(second.turns).toHaveLength(1);
+    expect(second.turns[0]!.prompt).toContain("words of L1");
+    expect(second.look((chats) => chats.delivery.dueChats())).toEqual([]);
+  });
+});
+
 describe("new chats", () => {
   const history = (last: boolean, more: Record<string, unknown> = {}) => ({ type: "history", number: "n1", eid: `h-${last}`, messages: [text("OLD", { chat: "old@lid", sender: "old@lid" })], last, progress: last ? 1 : 0.5, ...more });
   const scoped: Partial<WaNumber> = { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "new" }] };
@@ -672,6 +721,22 @@ describe("new chats", () => {
     await eventually(() => turns.length).toBe(1);
     expect(turns[0]!.prompt).toContain("words of A1");
     expect(look((chats) => chats.delivery.chat("n1", "old@lid"))).toMatchObject({ isNew: false, waiting: true });
+  });
+
+  it("shows how far the old chats are, and leaves out the answer to a request for older messages", async () => {
+    const { host, answered, look } = setup({ number: scoped, emit: [{ ...history(false), eid: "e-first", progress: undefined }] });
+    expect(host.imports()).toBeUndefined();
+    host.start();
+    await answered("first").toEqual(["stored"]);
+    expect(host.imports()?.list()).toEqual([{ number: "n1", state: "running", messages: 1, chats: 1 }]);
+    await host.stop();
+    expect(host.imports()).toBeUndefined();
+    expect(look((chats) => chats.imports.list())).toMatchObject([{ state: "running", messages: 1 }]);
+
+    const asked = setup({ number: scoped, emit: [{ ...history(true, { id: "r1" }), eid: "e-asked" }] });
+    asked.host.start();
+    await asked.answered("asked").toEqual(["stored"]);
+    expect(asked.host.imports()?.list()).toEqual([]);
   });
 
   it("does not take the answer to a request for older messages as the end of the import, and stops waiting after a day", async () => {

@@ -35,7 +35,7 @@ export interface TaskRun {
 
 export type TaskRunResult =
   | { ok: true; text: string }
-  | { ok: false; outcome: "provider_error" | "stalled" | "denied" | "refused"; text: string };
+  | { ok: false; outcome: "provider_error" | "stalled" | "denied" | "refused" | "model_not_allowed"; text: string };
 
 export interface GroupResult {
   /** The same for every attempt: the receiver drops one it already has. */

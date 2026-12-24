@@ -309,9 +309,11 @@ function NumberList({ numbers, onOpen, onLink }: { numbers: readonly WhatsAppNum
  * The WhatsApp page: the linked numbers, and one number with who handles it. It shows what it is given
  * and changes nothing itself. While `suspended` (the Link a number dialog is open on top) it ignores the keyboard.
  */
-export function WhatsAppNumbersPage({ open, controls, suspended = false, onLink, onClose }: {
+export function WhatsAppNumbersPage({ open, controls, notice, suspended = false, onLink, onClose }: {
   open: boolean;
   controls: WhatsAppNumbersControls;
+  /** What stands above the list of numbers. */
+  notice?: ReactNode;
   suspended?: boolean;
   onLink: () => void;
   onClose: () => void;
@@ -420,7 +422,10 @@ export function WhatsAppNumbersPage({ open, controls, suspended = false, onLink,
             }}
           />
         ) : (
-          <NumberList numbers={numbers} onOpen={setSelected} onLink={onLink} />
+          <>
+            {notice}
+            <NumberList numbers={numbers} onOpen={setSelected} onLink={onLink} />
+          </>
         )}
 
         {removed && (

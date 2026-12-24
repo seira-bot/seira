@@ -100,7 +100,8 @@ describe("files found on this computer", () => {
     ]);
     expect(found.bots.map((bot) => bot.name).sort()).toEqual(["Drew", "Eve"]);
     expect(found.bots.find((bot) => bot.name === "Drew")).toMatchObject({ title: "Newest", memories: ["a"] });
-    expect(found.refused).toEqual([{ file: "grok-bot-export-bad.json", error: expect.stringContaining("passwords or keys") }]);
+    expect(found.refused).toEqual([{ file: "grok-bot-export-bad.json", error: expect.stringMatching(/passwords or keys.*\(SEI-BOT-156\)$/) }]);
+    expect(found.refused[0]!.error).not.toContain("grok-bot-export-bad");
   });
 });
 

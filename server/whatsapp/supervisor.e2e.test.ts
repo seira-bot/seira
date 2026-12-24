@@ -33,9 +33,10 @@ function run(...args: string[]) {
   const events: WhatsAppDriverEvent[] = [];
   driver.onStatus((id, status) => states.push([id, status]));
   driver.onEvent((event) => events.push(event));
+  /** Every frame except the lists of numbers. */
   const received = () => {
     try {
-      return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+      return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>).filter((frame) => frame.type !== "numbers");
     } catch {
       return [];
     }

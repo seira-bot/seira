@@ -1,9 +1,10 @@
 // A team suggestion for a conversation the caller cannot see answers 404 and never reaches the store.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RequestAuth } from "../request-auth.ts";
 import type { Store } from "../store.ts";
+import { NEWER_PACKAGE_MESSAGE } from "../../shared/package-format.ts";
 import { createTeamRoutes, type TeamRouteDeps } from "./teams.ts";
 import type { RouteContext } from "./table.ts";
 
@@ -32,22 +33,24 @@ function fixture() {
     threadShown: () => (id: string) => id !== "t-hidden",
   } as unknown as TeamRouteDeps;
   const handler = createTeamRoutes(deps);
-  const call = async (path: string, auth: RequestAuth, threadId: string) => {
+  const send = async (method: string, path: string, auth: RequestAuth, body: unknown) => {
     let answer: { status: number; body: unknown } | undefined;
     const ctx = {
       req: {} as IncomingMessage,
       res: {} as ServerResponse,
       url: new URL(`http://localhost${path}`),
       path,
-      method: "POST",
+      method,
       auth,
-      json: (_res: ServerResponse, status: number, body: unknown) => { answer = { status, body }; },
-      readBody: async () => ({ threadId, keep: [] }),
+      json: (_res: ServerResponse, status: number, reply: unknown) => { answer = { status, body: reply }; },
+      readBody: async () => body,
     } as unknown as RouteContext;
     await handler(ctx);
     return answer;
   };
-  return { call, touched };
+  const call = (path: string, auth: RequestAuth, threadId: string) => send("POST", path, auth, { threadId, keep: [] });
+  const load = (method: string, path: string, body: unknown = {}) => send(method, path, admin, body);
+  return { call, load, touched };
 }
 
 describe("team suggestion visibility", () => {
@@ -68,5 +71,35 @@ describe("team suggestion visibility", () => {
     const answer = await call("/api/teams/suggestion/msg-1", member, "t-hidden");
     expect(answer?.status).toBe(403);
     expect(touched).toEqual([]);
+  });
+});
+
+const CATALOG = {
+  format: "seira.catalog", version: 1,
+  teams: [{ slug: "newer", name: "Newer", summary: "A team", category: "Work", manifest: "teams/newer/newer.seirateam.json", readme: "teams/newer/README.md", members: 1, skills: [] }],
+};
+
+describe("a template that this Seira cannot read", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("answers with the reason and its code, from the team library and from a GitHub link", async () => {
+    const raw = "https://raw.githubusercontent.com/";
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      expect(url.startsWith(raw)).toBe(true);
+      return new Response(JSON.stringify(url.endsWith("catalog.json") ? CATALOG : { format: "seira.package", version: 99 }));
+    }));
+    const { load } = fixture();
+    const body = { error: NEWER_PACKAGE_MESSAGE, errorCode: "SEI-BOT-147" };
+    expect(await load("GET", "/api/team-library/teams/newer")).toEqual({ status: 502, body });
+    expect(await load("POST", "/api/team-library/github", { url: "https://github.com/ada/teams/blob/main/newer.json" })).toEqual({ status: 400, body });
+  });
+
+  it("gives no code when the template could not be downloaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
+    const { load } = fixture();
+    const answer = await load("GET", "/api/team-library/teams/newer");
+    expect(answer?.status).toBe(404);
+    expect(answer?.body).not.toHaveProperty("errorCode");
   });
 });

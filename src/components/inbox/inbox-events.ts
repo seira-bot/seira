@@ -47,20 +47,22 @@ export function unlistedEvents(entries: readonly NotificationLogEntry[], view: I
     const entry = eventOfFix(item, entries);
     if (entry) listed.add(entry.id);
   }
-  // With the Inbox known, an ask it no longer lists waits on nobody, so it is not unread news.
+  const waiting = new Set(needs?.flatMap((item) => (item.kind === "question" ? [item.threadId] : [])));
+  const answered = (entry: NotificationLogEntry) => Boolean(view && needs && entry.requestId) && ASKS.has(entry.kind) && !waiting.has(entry.threadId);
   return entries.filter((entry) => !listed.has(entry.id))
-    .map((entry) => (view && !entry.read && entry.requestId && ASKS.has(entry.kind) ? { ...entry, read: true } : entry));
+    .map((entry) => (!entry.read && answered(entry) ? { ...entry, read: true } : entry));
 }
 
 const NO_EVENTS: NotificationLogEntry[] = [];
 
-/** Every event as For your info lists it beside the Inbox's own lines; none unless the person asked for every event. */
-export function useInboxEvents(view: InboxView | null): { shown: boolean; events: NotificationLogEntry[] } {
+/** Every event as For your info lists it beside the Inbox's own lines; none unless the person asked for every event.
+ * `unread`: the server still has an unread event, one that is not listed or shows as read included. */
+export function useInboxEvents(view: InboxView | null): { shown: boolean; events: NotificationLogEntry[]; unread: boolean } {
   const { state } = useStore();
   const needs = useNeedsYou();
   const shown = useInboxEveryEvent();
   const events = useMemo(() => (shown ? unlistedEvents(state.notifications, view, needs) : NO_EVENTS), [shown, state.notifications, view, needs]);
-  return { shown, events };
+  return { shown, events, unread: shown && state.notifications.some((entry) => !entry.read) };
 }
 
 export type InfoItem = InboxListItem | { kind: "event"; entry: NotificationLogEntry };

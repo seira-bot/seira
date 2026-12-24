@@ -62,10 +62,9 @@ export function cannotPost(chat: Pick<ChatFacts, "kind" | "weAdmin" | "adminsOnl
 }
 
 /**
- * A person in Keep private can be there by the address that this chat does not show. The messages that could join the
- * two addresses are not kept, so Seira cannot rule it out before the first message.
+ * A person in Keep private can be there by the address that Seira does not know yet: by the LID of a person who is known
+ * by the phone number, or the other way. Nobody can rule it out before a message names both, so the answer is yes then.
  */
-export function mayBePrivatePerson(number: WaNumber, address: string): boolean {
-  const server = address.slice(address.lastIndexOf("@"));
-  return number.privateChats.some((chat) => (chat.endsWith("@s.whatsapp.net") || chat.endsWith("@lid")) && !chat.endsWith(server));
+export function mayBePrivatePerson(number: WaNumber, addresses: readonly string[]): boolean {
+  return ["@s.whatsapp.net", "@lid"].some((server) => !addresses.some((address) => address.endsWith(server)) && number.privateChats.some((chat) => chat.endsWith(server)));
 }

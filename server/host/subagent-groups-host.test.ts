@@ -195,6 +195,21 @@ describe("the notification of a result", () => {
   });
 });
 
+it("says with the results that the person's own files did not change, only when a task changed the copy", async () => {
+  const { host, store } = boot(), at = chat(store);
+  const results = () => store.messagesFor(at.threadId).filter((message) => message.subagentGroupReport).map(({ text }) => text!.includes("Your own files are as they were"));
+  await approved(host, at, task("w", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
+  live.get("w")!.end({ ok: true, text: "Changed." });
+  await wait();
+  await approved(host, at, task("a"));
+  live.get("a")!.end({ ok: true, text: "Found it." });
+  await wait();
+  await approved(host, at, task("f", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
+  live.get("f")!.end({ ok: false, outcome: "provider_error", text: "It broke." });
+  await wait();
+  expect(results()).toEqual([true, false, false]);
+});
+
 describe("what the person allows", () => {
   const both = async () => { const world = boot(), at = chat(world.store); return { ...world, at, id: await approved(world.host, at, task("a"), task("b", { selection: { instanceId: "claude", model: "haiku" } }), task("c", { after: ["a"] })) }; };
   const ended = (...ids: string[]) => ids.map((id) => live.get(id)!.run.signal.aborted);
@@ -365,6 +380,25 @@ describe("a proposal", () => {
     live.get("b")!.end({ ok: true, text: "Done." });
     await wait();
     expect(shown(store, at.threadId)).toEqual([{ role: "bot", text: "The helper tasks are over: 2 of 2 are done.", phase: "done", tasks: { total: 2, queued: 0, running: 0, completed: 2 } }]);
+  });
+
+  it("names the message with the results in its line, also when the server ended before it was noted", async () => {
+    const { host, store, at, group } = await shownPlan();
+    const line = (from: Store) => from.messagesFor(at.threadId).find((message) => message.subagentGroup)!.subagentGroup!;
+    await host.approve(group.id, group.digest, asked(ADA));
+    live.get("a")!.end({ ok: true, text: "Found it." });
+    await wait();
+    expect(line(store)).not.toHaveProperty("reportId");
+    sql("CREATE TRIGGER cut BEFORE UPDATE ON subagent_groups WHEN NEW.phase = 'delivered' BEGIN SELECT RAISE(ABORT, 'cut'); END");
+    live.get("b")!.end({ ok: true, text: "Done." });
+    await wait();
+    crash();
+    sql("DROP TRIGGER cut");
+    const next = boot({ engines: async () => [engine] });
+    await wait();
+    const reports = next.store.messagesFor(at.threadId).filter((message) => message.subagentGroupReport === group.id);
+    expect(reports.map(({ text }) => text)).toEqual([expect.stringContaining("The helpers have finished: 2 of 2 tasks are done.")]);
+    expect(line(next.store).reportId).toBe(reports[0]!.id);
   });
 
   it("waits over a restart, runs once for two approvals, and not at all for another digest", async () => {

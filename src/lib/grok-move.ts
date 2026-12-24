@@ -1,7 +1,9 @@
 import { t } from "@/lib/i18n";
+import { withCode } from "@/lib/server-error";
 import { addTemplate } from "@/lib/template-add";
 import { api, type Action, type Bot } from "@/state/store";
 import type { LocaleKey } from "@/locales";
+import { grokFailureCode } from "../../shared/import-error-codes";
 import { takeImportName } from "../../shared/import-name";
 import { GrokImportError, grokMovePlan, mergeGrokBots, parseGrokExport, type GrokBot, type GrokMovePlan } from "../../shared/grok-import";
 
@@ -68,7 +70,7 @@ export async function grokConnector(method: "GET" | "POST" | "DELETE", after = 0
 /** A refusal or an unreadable reply, in the person's words. */
 export function grokErrorText(cause: unknown): string {
   if (!(cause instanceof GrokImportError)) return cause instanceof Error ? cause.message : String(cause);
-  return t(`grokMove.error.${cause.code}` as LocaleKey, { keys: cause.keys.join(", ") });
+  return withCode(t(`grokMove.error.${cause.code}` as LocaleKey, { keys: cause.keys.join(", ") }), grokFailureCode(cause.code));
 }
 
 export interface FoundExports {

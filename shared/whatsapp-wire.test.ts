@@ -32,6 +32,8 @@ describe("WhatsApp wire commands", () => {
       { type: "logout", id: "r7", number: "n1" },
       { type: "shutdown" },
       { type: "stored", number: "n1", event: "e1", outcome: "stored" },
+      { type: "numbers", numbers: [] },
+      { type: "numbers", numbers: ["n1", "n2"] },
     ];
     for (const frame of frames) expect(parseWaCommand(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(true);
   });
@@ -56,6 +58,11 @@ describe("WhatsApp wire commands", () => {
       { type: "download", id: "r8", number: "n1", ref: "ab12" },
       { type: "stored", number: "n1", event: "e1", outcome: "maybe" },
       { type: "shutdown", id: "r1" },
+      // A list that says nothing must not read as a list without numbers.
+      { type: "numbers" },
+      { type: "numbers", numbers: null },
+      { type: "numbers", numbers: "n1" },
+      { type: "numbers", numbers: ["n1", "bad id"] },
     ];
     for (const frame of bad) expect(parseWaCommand(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(false);
   });
@@ -91,6 +98,7 @@ describe("WhatsApp wire events", () => {
       { type: "status", number: "n1", state: "paused", until: 1_700_000_000_000 },
       { type: "msg", number: "n1", eid: "e1", source: "live", message },
       { type: "msg", number: "n1", eid: "e5", source: "live", message: { ...message, sender_alt: "2555010001@lid" } },
+      { type: "msg", number: "n1", eid: "e6", source: "live", message: { ...message, from_me: true, chat_alt: "2555010001@lid" } },
       { type: "receipt", number: "n1", chat, ids: ["MSG1"], status: "read", at: 1_700_000_000_000 },
       { type: "history", number: "n1", eid: "e2", id: "r6", messages: [message], last: true, progress: 0.5 },
       { type: "group", number: "n1", chat: "1555010002-1@g.us", kind: "group", title: "Team", members: [{ member: chat, role: "admin" }] },

@@ -29,6 +29,14 @@ The line **Tracking this as work.** in a thread or a group means that you marked
 
 To mark a thread as work yourself, open its **•••** menu and choose **Track this**. The **•••** menu of the open chat or group has it too. In Simple mode, it is also in the **Details** tab of the bot's panel. The mark does not change what the bot does.
 
+A tracked thread of a bot has a card on the **Board**:
+
+- **Working** while the bot works, waits for another bot, or rests for less than three days after the last message.
+- **Needs you** while it waits for you. A thread that waits for you is there even when it is not tracked.
+- **Done** when the bot closed it, or after three days without a message, unless the bot still waits for a page, a file or a program. A new message brings the card back to **Working**. A card leaves **Done** after seven days.
+
+Other threads have no card. The tracked threads of a group have no card yet.
+
 The line has two buttons:
 
 - **Don't track** takes the mark away. The thread and its messages stay, and Seira does not mark the thread again by itself. The **•••** menu has it too.
@@ -99,6 +107,33 @@ The new Chief can coordinate and configure its own team. It does not inherit the
 ## Delegation
 
 Delegation asks another bot to handle a bounded subtask. The delegated task keeps its own activity and returns a result to the originating conversation. Give each delegate a narrow outcome and avoid assigning two bots ownership of the same files.
+
+### Helper tasks
+
+A bot can also split one job into 1 to 5 helper tasks that run beside its chat, each on a model you allowed. First [choose the models](#choose-the-models-for-helper-tasks), then ask for it, for example: "Have two helpers review this change, one on each model." The bot shows the plan as a card in the chat. Nothing runs until you approve it.
+
+- The card shows each task with its AI provider and model, the files it may read or change, and the tasks it waits for. Open **Instructions** to read all that the helper gets. When the bot's first choice of model could not be used, the card says why. A helper may also search the web, if its AI provider can.
+- A task that changes files works on a copy of the chat's folder. The tasks that wait for it can read the changed copy, but your own files stay as they are and the copy is removed at the end. Only the results in the chat remain, so ask for the changes in the result, or have the bot itself make them afterwards.
+- Select **Approve and run** to start, or **Don't run** to withdraw the plan. If you want something else, tell the bot: its new plan takes the place of the one that waits.
+- An approval covers only the plan on the card. If the plan or the account of an AI provider changed since then, nothing starts and the card says so.
+- While the tasks run, the card shows the state of each one. You can stop one task or all of them, and go on using the chat.
+- At the end, **Open results** goes to the one message with all results. When a task fails, the results of the others stay, and the card says why a later task did not start.
+
+Only the person whose chat it is can approve, and only that person or an admin can stop the tasks. A bot proposes helper tasks only in its own chat with a person, not in a group, an automation or a chat that holds work from outside. The phone apps for Android and iOS show the plan as a line of text for now: approve it in Seira on a computer or in a browser.
+
+On a server you host yourself, start it with `SEIRA_SUBAGENT_GROUPS=0` to turn helper tasks off for everyone.
+
+### Choose the models for helper tasks
+
+In Advanced or Panel, open **Settings → You and your bots → Models for helper tasks**. Nothing is allowed until you choose, so helper tasks cannot run before that. Open an AI provider, then choose **All models** or some of its models, and select **Save**.
+
+- The choice is yours alone. It applies to the helper tasks that you approve, and what they spend counts for you.
+- **All models** also covers the models that the provider adds later.
+- When you take a model back and save, the helper tasks that run on it end.
+- A provider that was removed from Seira stays in the list until you choose **Take out** and save.
+- Not every provider can run helper tasks. One that cannot is refused when a bot proposes the tasks, also when you allowed it.
+
+## Pick the right way to work
 
 | Need | Use |
 |---|---|

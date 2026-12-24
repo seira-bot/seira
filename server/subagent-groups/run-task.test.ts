@@ -191,6 +191,7 @@ describe("running a task that changes files", () => {
     expect(spaces.holds).toHaveBeenCalledWith("group", opened, {});
     expect(one.turns).toHaveLength(1);
     expect(one.turns[0]).toMatchObject({ ...opened, approvalMode: "full", sessionReset: true, system: expect.stringContaining('["api"]') });
+    expect(one.turns[0]!.system).toContain("put every change that they should have in your last message, as a diff");
     expect(one.turns[0]).not.toHaveProperty("guestConfined");
   });
 
@@ -380,7 +381,7 @@ describe("what is checked at every start", () => {
   ])("refuses %s, and sends nothing to any provider", async (_name, more, engines, authority, words) => {
     const one = played(answers("No."));
     const result = await runnerFor(one.adapter, {}, engines, { ...allowed, ...authority }).run(taskRun(task(more)));
-    expect(result).toMatchObject({ ok: false, outcome: "refused", text: expect.stringContaining(words) });
+    expect(result).toMatchObject({ ok: false, outcome: words === "no longer approved" ? "model_not_allowed" : "refused", text: expect.stringContaining(words) });
     expect(one.turns).toEqual([]);
     expect(left()).toEqual([]);
   });

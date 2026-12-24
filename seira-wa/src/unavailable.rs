@@ -3,7 +3,9 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use crate::backend::{Backend, BackendError, Code, Events};
-use crate::command::{Download, HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing};
+use crate::command::{
+    Download, HistoryRequest, MessageId, OpaqueId, Revoke, Send as SendMessage, Typing,
+};
 
 /// The backend of a build without a WhatsApp client: every call fails with
 /// [`BackendError::Unavailable`].
@@ -12,6 +14,8 @@ pub struct UnavailableBackend;
 
 impl Backend for UnavailableBackend {
     async fn start(&self, _events: Arc<dyn Events>) {}
+
+    async fn serve_only(&self, _numbers: Vec<OpaqueId>) {}
 
     async fn stop(&self) {}
 
