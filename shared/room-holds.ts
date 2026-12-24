@@ -3,8 +3,8 @@
  * room model rather than copied.
  */
 import { isMentionBoundary, isMentionNameContinuation } from "./mention-boundary.ts";
-import { ROOM_TAGS, resolveMentions } from "./room-mentions.ts";
-import type { RoomHold } from "./wire.ts";
+import { ROOM_TAGS, resolveMentions, resolveRoomMentions, withoutGroupTags } from "./room-mentions.ts";
+import type { RoomHold, RoomMentionGroup } from "./wire.ts";
 
 const STOP_WINDOW = 2;
 const STOP_WORDS = new Set(["stop", "halt", "pause"]);
@@ -84,11 +84,12 @@ function isBareResume(text: string): boolean {
   return words.length > 0 && RESUME_WORDS.has(words[0]!) && words.slice(1).every((word) => RESUME_TAIL.has(word));
 }
 
-/** A stop word far from every mention changes nothing: re-dispatching a bot the person just stopped is the one mistake to avoid. */
-export function classifyHoldDirective(text: string, mentioned: readonly string[]): HoldDirective {
-  const everyone = addressesEveryone(text);
+/** A stop word far from every mention changes nothing: re-dispatching a bot the person just stopped is the one mistake to avoid.
+ * `groupTags`: the line without its department and named group tags, and the members those tags reach. */
+export function classifyHoldDirective(text: string, mentioned: readonly string[], groupTags: { line: string; members: readonly string[] } = { line: text, members: [] }): HoldDirective {
+  const everyone = addressesEveryone(groupTags.line);
   const stop = stopWordPlacement(text);
-  if (stop === "adjacent") return { hold: [...mentioned], holdAll: everyone, release: [], releaseAll: false };
+  if (stop === "adjacent") return { hold: [...new Set([...mentioned, ...groupTags.members])], holdAll: everyone, release: [], releaseAll: false };
   return {
     hold: [],
     holdAll: false,
@@ -133,14 +134,19 @@ export function applyHoldDirective(
   return { holds: next, held, released };
 }
 
-/** The holds a person's room line leaves: who it stops and who it brings back. `members` are the room's active bots. */
+/** The holds a person's room line leaves: who it stops and who it brings back. `members` are the room's active bots. A
+ * department or named group tag next to a stop word stops its bots; without one it brings nobody back, since the tag
+ * skips a stopped bot. */
 export function holdChangeForLine(
   text: string,
-  members: readonly { id: string; name: string }[],
+  members: readonly { id: string; name: string; section?: string }[],
   holds: Record<string, RoomHold> | undefined,
   picked: readonly string[] | undefined,
   at: number,
+  groups: readonly RoomMentionGroup[] = [],
 ): HoldChange {
-  const mentioned = resolveMentions(text, members, picked).bots.map((bot) => bot.id);
-  return applyHoldDirective(holds, classifyHoldDirective(text, mentioned), members.map((bot) => bot.id), at);
+  const line = withoutGroupTags(text, members, groups);
+  const mentioned = resolveMentions(line, members, picked).bots.map((bot) => bot.id);
+  const tagged = resolveRoomMentions(text, members, picked, groups).departmentMembers.map((bot) => bot.id);
+  return applyHoldDirective(holds, classifyHoldDirective(text, mentioned, { line, members: tagged }), members.map((bot) => bot.id), at);
 }

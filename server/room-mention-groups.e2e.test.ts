@@ -37,6 +37,11 @@ it("wakes only the bots of a tagged group, and drops a bot that leaves the room"
     expect((await cli("wait", "--channel", room.id, "--timeout", "45")).status).toBe("settled");
     expect(spoke()).toEqual(["Pepper", "Quill", "Scout"]);
 
+    expect((await call("POST", `/api/groups/${room.id}/messages`, { text: "stop @Reviewers" })).status).toBe(202);
+    const held = async () => Object.keys((await call("GET", "/api/bots?messages=1")).body.groups.find((one: any) => one.id === room.id).holds ?? {}).sort();
+    expect(await held()).toEqual([ids.Quill, ids.Pepper].sort());
+    expect(spoke()).toEqual(["Pepper", "Quill", "Scout"]);
+
     const left = await call("PATCH", `/api/groups/${room.id}`, { memberIds: [ids.Atlas, ids.Quill, ids.Scout] });
     expect(left.body.group.mentionGroups[0].memberIds).toEqual([ids.Quill]);
     expect((await call("DELETE", `/api/bots/${ids.Scout}`)).status).toBe(200);

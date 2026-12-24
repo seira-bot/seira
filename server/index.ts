@@ -83,7 +83,7 @@ import { routeDirectTurn } from "./turn-route.ts"; import { QuickModelFallback }
 import { groupTurnCwd } from "./room-cwd.ts";
 import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinutes, parseConversationTurnTimeout, roomTurnTimeoutMessage } from "./room-turn-timeout.ts";
 import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
-import { heldMemberLine, rememberHeldMessage } from "./room-holds.ts"; import { applyHoldDirective, holdChangeForLine, stopWordPlacement } from "../shared/room-holds.ts"; import { capGroupTag, groupTagSkippedTool, newGroupTagRun, type GroupTagRun } from "./group-tag-cap.ts"; import { groupSkipNotice, groupTagSkips } from "./room-group-skips.ts";
+import { heldMemberLine, rememberHeldMessage } from "./room-holds.ts"; import { applyHoldDirective, holdChangeForLine, stopWordPlacement } from "../shared/room-holds.ts"; import { capGroupTag, groupTagSkippedTool, newGroupTagRun, type GroupTagRun } from "./group-tag-cap.ts"; import { groupSkipNotice, groupTagSkips } from "./room-group-skips.ts"; import { withoutGroupTags } from "../shared/room-mentions.ts";
 import { loggedCode, withLogCode } from "./log-code.ts"; import { refusalBody, refusalText, USER_ERROR, userError, userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { publicErrorMessage, publicErrorBody, PUBLIC_ERROR_MARK, PublicError, unstatused } from "./public-error.ts";
 import { requestFailure } from "./request-failure.ts";
@@ -3903,7 +3903,7 @@ const questionRouting = createQuestionRouting({ store, handedInUnproven, active:
   typedRun: (threadId) => runOwners.typedRunning(threadId), steer: async (threadId, text) => canSteerThread(threadId) && (await steerThread(threadId, text)) !== "refused", mayReach: outsideLineage.mayReach });
 const handoffFiles = createHandoffFiles({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, botName: (id) => store.bot(id)?.name, node: (id) => coordinator.node(id), children: (id) => coordinator.children(id), discard: deleteAttachment, threadsReferencing, changes: (listener) => store.onChange(listener), log: (line) => console.error(line),
   worksInOwnFolder: (botId, threadId) => turnsRunInOwnFolder(botId, threadId, store.taskByThread(botId, threadId)?.cwd, store.bot(botId)?.cwd, Boolean(store.groupByThread(threadId))), vmHome: (botId) => localVmMode(cfg) === "per-bot" ? perBotLocalVmTarget(botId).workspaceDir : null, withheld: (child, parent) => Boolean(roomHandoffProblem(child, parent)) || keptPrivate({ child: teamHost.privateTo(child.threadId), parent: teamHost.privateTo(parent.threadId) }) });
-const botLink = createBotLinkHost({ roomLine: (threadId, key, params) => serverLine(threadLanguage(threadId), key, params), roomWindow: (threadId, reader, scope) => roomTranscript.window(threadId, userNameFor(threadId), undefined, reader, scope), roomOpener: (botId, threadId) => handoffOpener({ botId, threadId }, threadId), roomChanged: (groupId) => { const room = store.group(groupId); if (room) broadcast({ kind: "group", group: publicGroupState(room) }); }, roomFollow: followRoomMentions<GroupTurnOperation>({ members: (groupId) => (store.group(groupId)?.memberIds ?? []).map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot)), mentioned: (text, members) => roomResponders(text, members, { kind: "mentions" }), begin: beginGroupTurnOperation, finish: finishGroupTurnOperation, queue: groupQueues, wait: waitForChatRoomMember, run: (groupId, threadId, botId, hop, spoken, operation) => runGroupMemberTurn(groupId, threadId, botId, hop, spoken, undefined, undefined, () => operation.cancelled, undefined, undefined, undefined, undefined, operation) }), dataDir: DATA_DIR, environmentId: ENVIRONMENT_ID, store, coordinator: () => coordinator, kick: () => handoffTicks.kick(), level: (bot) => approvalModeForTurn(bot, true, bot.threadId), refusal: botMoveRefusal, language: (threadId) => threadLanguage(threadId), personName: personNameIn, sessions, power: () => cloudPower, files: handoffFiles, storeFile: (path, name, root) => saveBotAttachment({ path, name, roots: [root], byContent: true }), log: (line) => console.error(line), serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label, publicOrigin: () => [savedCustomDomain(), FALLBACK_PUBLIC_URL].find((one) => one?.startsWith("https://")) ?? null, audit: (row) => appendAdminAction(DATA_DIR, row), actor: adminActorFor, local: (auth) => auth.kind === "loopback" && auth.trust !== "service" && !CLOUD_HOME && !HOSTED_WORKSPACE, owner: (auth) => !sharedMembership() && !HOSTED_WORKSPACE && (ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth))) }); ROUTES.push(botLink.routes); const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoordinator({
+const botLink = createBotLinkHost({ roomLine: (threadId, key, params) => serverLine(threadLanguage(threadId), key, params), roomWindow: (threadId, reader, scope) => roomTranscript.window(threadId, userNameFor(threadId), undefined, reader, scope), roomOpener: (botId, threadId) => handoffOpener({ botId, threadId }, threadId), roomChanged: (groupId) => { const room = store.group(groupId); if (room) broadcast({ kind: "group", group: publicGroupState(room) }); }, roomFollow: followRoomMentions<GroupTurnOperation>({ members: (groupId) => (store.group(groupId)?.memberIds ?? []).map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot)), mentioned: (text, members, groupId) => roomResponders(text, members, { kind: "mentions" }, [], store.group(groupId)?.mentionGroups), begin: beginGroupTurnOperation, finish: finishGroupTurnOperation, queue: groupQueues, wait: waitForChatRoomMember, run: (groupId, threadId, botId, hop, spoken, operation) => runGroupMemberTurn(groupId, threadId, botId, hop, spoken, undefined, undefined, () => operation.cancelled, undefined, undefined, undefined, undefined, operation) }), dataDir: DATA_DIR, environmentId: ENVIRONMENT_ID, store, coordinator: () => coordinator, kick: () => handoffTicks.kick(), level: (bot) => approvalModeForTurn(bot, true, bot.threadId), refusal: botMoveRefusal, language: (threadId) => threadLanguage(threadId), personName: personNameIn, sessions, power: () => cloudPower, files: handoffFiles, storeFile: (path, name, root) => saveBotAttachment({ path, name, roots: [root], byContent: true }), log: (line) => console.error(line), serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label, publicOrigin: () => [savedCustomDomain(), FALLBACK_PUBLIC_URL].find((one) => one?.startsWith("https://")) ?? null, audit: (row) => appendAdminAction(DATA_DIR, row), actor: adminActorFor, local: (auth) => auth.kind === "loopback" && auth.trust !== "service" && !CLOUD_HOME && !HOSTED_WORKSPACE, owner: (auth) => !sharedMembership() && !HOSTED_WORKSPACE && (ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth))) }); ROUTES.push(botLink.routes); const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoordinator({
   dataDir: DATA_DIR,
   now: Date.now, wrote: handoffTicks.kick, handoffLimit: { refusal: (botId, open, origin) => botHolds.handoff(botId) ?? starterCaps.handoffs.refusal(botId, open) ?? usageCapGate.handoff(botId, origin) },
   log: line => console.error("coordinator:", line),
@@ -4128,7 +4128,7 @@ function publicGroupState(record: GroupRecord): WireGroup {
     ...group,
     tasks: record.dm ? undefined : tasks,
     // Always present (null when cleared), so a client's shallow merge clears a stale value.
-    description: record.description ?? null, avatarUrl: record.avatarUrl ?? null,
+    description: record.description ?? null, mentionGroups: record.mentionGroups ?? [], avatarUrl: record.avatarUrl ?? null,
     turnTimeoutMinutes: record.turnTimeoutMinutes ?? null,
     usage: usage ?? null,
     memberContext: roomMemberContexts.forThread(group.threadId) ?? null,
@@ -4315,7 +4315,7 @@ function applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: rea
   const members = group.memberIds
     .map((id) => store.bot(id))
     .filter((bot): bot is BotRecord => Boolean(bot) && !bot!.hidden);
-  const change = holdChangeForLine(text, members, group.holds, mentions, Date.now());
+  const change = holdChangeForLine(text, members, group.holds, mentions, Date.now(), group.mentionGroups);
   if (!change.held.length && !change.released.length) return;
   store.patchGroup(groupId, { holds: change.holds });
   for (const botId of change.held) void interruptHeldMember(groupId, botId);
@@ -10251,8 +10251,8 @@ async function runClaimedGroupMemberTurn(
       .filter((b): b is NonNullable<typeof b> => Boolean(b) && b!.id !== bot.id && !walledOff(bot, b!));
     const missed = unreachedMentionLines(
       replyText, members,
-      reachablePeers(store.bots, bot).filter((peer) => !group.memberIds.includes(peer.id)), threadLanguage(threadId),
-    ); for (const line of placesElsewhere.missed(replyText, store.bots)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: false } });
+      reachablePeers(store.bots, bot).filter((peer) => !group.memberIds.includes(peer.id)), threadLanguage(threadId), store.group(group.id)?.mentionGroups,
+    ), ownNames = withoutGroupTags(replyText, members, store.group(group.id)?.mentionGroups); for (const line of placesElsewhere.missed(ownNames, store.bots)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: false } });
     for (const line of missed) {
       store.appendMessage(threadId, {
         role: "bot",
@@ -10264,7 +10264,7 @@ async function runClaimedGroupMemberTurn(
       });
     }
     // A bot that spoke earlier answers a mention by its own name (not @everyone) again, unless it took a turn since this reply.
-    const spokeBeforeReply = new Set(spoken), answeredSince = turnsSince(spoken), named = new Set(mentionedBots(replyText, members).map((member) => member.id));
+    const spokeBeforeReply = new Set(spoken), answeredSince = turnsSince(spoken), named = new Set(mentionedBots(ownNames, members).map((member) => member.id));
     const answered = (member: BotRecord) => spokeBeforeReply.has(member.id) ? answeredSince(member.id) > 0 || !named.has(member.id) : spoken.has(member.id);
     const { wake, skipped } = capGroupTag(operation ? operation.groupTags ??= newGroupTagRun() : newGroupTagRun(),
       roomResponders(replyText, members, { kind: "mentions" }, [], store.group(group.id)?.mentionGroups).filter((member) => !answered(member)),
@@ -10565,7 +10565,7 @@ function startGroupTurn(
   const archived = members.filter((member) => member.hidden);
   const groupSkips = group.dm ? [] : groupTagSkips(text, members, isHeld, (member) => botHolds.held(member.id), group.mentionGroups);
   const skippedByGroupTag = (member: { id: string }) => groupSkips.some(({ id }) => id === member.id);
-  const mentionedArchived = mentionedBots(text, archived.filter((member) => !skippedByGroupTag(member)).map(({ name }) => ({ name })))[0]; for (const line of placesElsewhere.missed(text, store.bots)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: false } });
+  const ownNames = group.dm ? text : withoutGroupTags(text, members, group.mentionGroups), mentionedArchived = mentionedBots(ownNames, archived.filter((member) => !skippedByGroupTag(member)).map(({ name }) => ({ name })))[0]; for (const line of placesElsewhere.missed(ownNames, store.bots)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: false } });
   if (mentionedArchived) {
     store.appendMessage(threadId, {
       role: "bot",

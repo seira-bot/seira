@@ -16,6 +16,6 @@ export function groupTagWakes<T extends { id: string; name: string; section?: st
   const { wholeRoom, departmentMembers } = resolveRoomMentions(text, active, picked, groups);
   const tagged = wholeRoom ? active : active.filter((member) => departmentMembers.includes(member));
   if (!tagged.length) return [];
-  const heldAfter = holdChangeForLine(text, active, holds, picked, 0).holds;
+  const heldAfter = holdChangeForLine(text, active, holds, picked, 0, groups).holds;
   return tagged.filter((member) => !heldAfter[member.id] && !paused.includes(member.id));
 }

@@ -48,8 +48,9 @@ function GroupEditor({ group, members, original, onSave, onDelete, onClose }: {
   });
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
-    event.preventDefault();
     event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
+    event.preventDefault();
     onClose();
   };
   return (

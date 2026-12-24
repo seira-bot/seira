@@ -250,6 +250,25 @@ describe("@ groups", () => {
     expect(patches().map((action) => action.patch.mentionGroups)).toEqual([[{ name: "Editors", memberIds: ["lead"] }, other], [other]]);
   });
 
+  it("saves a group under its own name in another case, or under a name that a bot took since", async () => {
+    await open(room({ mentionGroups: [{ name: "Reviewers", memberIds: ["lead"] }, { name: "Matcher", memberIds: ["lead"] }] }));
+    const rows = () => document.querySelectorAll('[data-panel-row="room-group"]');
+    click(rows()[0]!);
+    type(name(), "reviewers");
+    click(save());
+    click(rows()[1]!);
+    pick("Paperwork");
+    click(save());
+    expect(patches().map((action) => action.patch.mentionGroups.map((one: { name: string }) => one.name))).toEqual([["reviewers", "Matcher"], ["Reviewers", "Matcher"]]);
+  });
+
+  it("keeps the editor open when Escape only cancels an input method's word", async () => {
+    await open(room());
+    click($('[data-panel-row="new-room-group"]'));
+    flushSync(() => name().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true })));
+    expect($("[data-room-group-editor]")).not.toBeNull();
+  });
+
   it("closes the editor on Escape without saving, then the page", async () => {
     await open(room({ mentionGroups: [{ name: "Reviewers", memberIds: ["lead"] }] }));
     click($('[data-panel-row="room-group"]'));

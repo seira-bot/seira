@@ -102,9 +102,11 @@ export function mentionGroupNameProblem(name: string, { departments, members, ot
  * name keeps meaning what it means today. The same goes for a group, also one named like a department. */
 export function roomDepartments<T extends { id?: string; name: string; section?: string; hidden?: boolean }>(members: readonly T[], groups: readonly RoomMentionGroup[] = []): RoomDepartment<T>[] {
   const available = members.filter((member) => !member.hidden);
-  return groupTagsOf(available, available.map(({ name }) => name), groups);
+  return groupTagsOf(available, available.map(({ name }) => name), groups).filter((tag) => tag.members.length > 0);
 }
 
+/** Also a named group with no member here: its tag reaches nobody, and never turns into a shorter tag that its name
+ * starts with ("@All reviewers" as "@All"). */
 function groupTagsOf<T extends { id?: string; name: string; section?: string }>(members: readonly T[], activeNames: readonly string[], groups: readonly RoomMentionGroup[]): RoomDepartment<T>[] {
   const departments = departmentsOf(members, activeNames);
   const taken = new Set([...activeNames, ...departments.map(({ name }) => name)].map((name) => name.trim().toLowerCase()));
@@ -112,7 +114,6 @@ function groupTagsOf<T extends { id?: string; name: string; section?: string }>(
     const key = name.trim().toLowerCase();
     if (!key || NOT_DEPARTMENT_TAGS.has(key) || taken.has(key)) return [];
     const inGroup = members.filter((member) => member.id !== undefined && memberIds.includes(member.id));
-    if (!inGroup.length) return [];
     taken.add(key);
     return [{ name, members: inGroup, custom: true }];
   });
@@ -158,23 +159,30 @@ export function resolveRoomMentions<T extends { id?: string; name: string; secti
   groups: readonly RoomMentionGroup[] = [],
 ): ResolvedMentions<T> & { departmentMembers: T[]; wholeRoom: boolean } {
   const available = members.filter((member) => !member.hidden);
-  const departments = roomDepartments(available, groups);
   const memberNames = available.map(({ name }) => name);
+  const departments = groupTagsOf(available, memberNames, groups);
   if (tagsWholeRoom(text, [...memberNames, ...departments.map(({ name }) => name)])) return { bots: available, ambiguous: [], departmentMembers: [], wholeRoom: true };
-  let named = text;
-  const departmentMembers: T[] = [];
-  for (const { at, department } of departmentTags(text, departments, memberNames)) {
-    named = `${named.slice(0, at)}${" ".repeat(department.name.length + 1)}${named.slice(at + 1 + department.name.length)}`;
-    for (const member of department.members) if (!departmentMembers.includes(member)) departmentMembers.push(member);
-  }
-  return { ...resolveMentions(named, available, picked), departmentMembers, wholeRoom: false };
+  const tags = departmentTags(text, departments, memberNames);
+  const departmentMembers = [...new Set(tags.flatMap(({ department }) => department.members))];
+  return { ...resolveMentions(blankTags(text, tags), available, picked), departmentMembers, wholeRoom: false };
+}
+
+const blankTags = (text: string, tags: readonly { at: number; department: { name: string } }[]) => tags.reduce(
+  (line, { at, department: { name } }) => `${line.slice(0, at)}${" ".repeat(name.length + 1)}${line.slice(at + 1 + name.length)}`, text);
+
+/** The line with its department and named group tags blanked out, for a reader that looks for bots' names or a whole-room
+ * tag: "@Atlas helpers" is not the bot Atlas, and "@All reviewers" is not "@All". */
+export function withoutGroupTags<T extends { id?: string; name: string; section?: string; hidden?: boolean }>(text: string, members: readonly T[], groups: readonly RoomMentionGroup[] = []): string {
+  const available = members.filter((member) => !member.hidden);
+  const memberNames = available.map(({ name }) => name);
+  return blankTags(text, departmentTags(text, groupTagsOf(available, memberNames, groups), memberNames));
 }
 
 /** Every member the line's group tags are meant for, archived ones too: the whole room, or each department and
  * named group it tags, also one whose members here are all archived. resolveRoomMentions says which of them it reaches. */
 export function groupTagMembers<T extends { id?: string; name: string; section?: string; hidden?: boolean }>(text: string, members: readonly T[], groups: readonly RoomMentionGroup[] = []): T[] {
   const activeNames = members.filter((member) => !member.hidden).map(({ name }) => name);
-  if (tagsWholeRoom(text, [...activeNames, ...roomDepartments(members, groups).map(({ name }) => name)])) return [...members];
+  if (tagsWholeRoom(withoutGroupTags(text, members, groups), activeNames)) return [...members];
   return [...new Set(departmentTags(text, groupTagsOf(members, activeNames, groups), activeNames).flatMap(({ department }) => department.members))];
 }
 

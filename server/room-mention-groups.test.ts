@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { mentionGroupsPatch } from "./room-mention-groups.ts";
-import { pruneRoomHolds } from "./store.ts";
+import { followRoomMentions, type RoomFollowPorts } from "./host/bot-link-rooms.ts";
+import { pruneRoomHolds, roomResponders, type BotRecord } from "./store.ts";
 
 const members = [{ id: "ann", name: "Ann" }, { id: "bee", name: "Bee" }];
 const patch = (mentionGroups: unknown, room: Parameters<typeof mentionGroupsPatch>[1] = {}) => mentionGroupsPatch({ mentionGroups }, room, members, ["Operations"]);
@@ -42,4 +43,19 @@ it("takes a bot that left the room out of its groups", () => {
   const room = { memberIds: ["ann"], mentionGroups: [{ name: "Night", memberIds: ["ann", "bee"] }, { name: "Day", memberIds: ["bee"] }] };
   pruneRoomHolds(room);
   expect(room.mentionGroups).toEqual([{ name: "Night", memberIds: ["ann"] }, { name: "Day", memberIds: [] }]);
+});
+
+it("lets a far member's answer reach a group of that room", async () => {
+  const bots = ["Far", "Ann", "Bee"].map((name) => ({ id: name.toLowerCase(), name }) as BotRecord);
+  const ran: string[] = [];
+  const queue = new Map<string, Promise<void>>();
+  const ports: RoomFollowPorts<{ cancelled: boolean }> = {
+    members: () => bots,
+    mentioned: (text, members, groupId) => roomResponders(text, members, { kind: "mentions" }, [], groupId === "desk" ? [{ name: "Night", memberIds: ["bee"] }] : []),
+    begin: () => ({ cancelled: false }), finish: () => {}, queue, wait: async () => "run",
+    run: async (_groupId, _threadId, botId) => { ran.push(botId); return true; },
+  };
+  followRoomMentions(ports)("desk", "thread", bots[0]!, "@Night please check", 0);
+  await queue.get("thread");
+  expect(ran).toEqual(["bee"]);
 });

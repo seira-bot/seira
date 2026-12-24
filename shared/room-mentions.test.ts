@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cleanMentionGroupName, groupTagMembers, MENTION_GROUP_NAME_MAX, MENTION_PICKS_MAX, mentionGroupNameProblem, parseMentionPicks, resolveMentions, resolveRoomMentions, roomDepartments, roomTagAt, tagsWholeRoom } from "./room-mentions.ts";
+import { cleanMentionGroupName, groupTagMembers, MENTION_GROUP_NAME_MAX, MENTION_PICKS_MAX, mentionGroupNameProblem, parseMentionPicks, resolveMentions, resolveRoomMentions, roomDepartments, roomTagAt, tagsWholeRoom, withoutGroupTags } from "./room-mentions.ts";
 
 const analyst = { id: "quill-analyst", name: "Quill", title: "Analyst" };
 const chief = { id: "quill-chief", name: "quill", chiefOfStaff: true };
@@ -171,6 +171,20 @@ describe("named group tags", () => {
     const hands = [{ name: "All Hands", memberIds: ["pepper"] }];
     expect(resolveRoomMentions("@All Hands hi", crew, [], hands)).toMatchObject({ wholeRoom: false, departmentMembers: [pepper] });
     expect(ids(groupTagMembers("@All Hands hi", crew, hands))).toEqual(["pepper"]);
+  });
+
+  it("reaches nobody by the tag of a group with no active bot, instead of a shorter tag its name starts with", () => {
+    const gone = [{ name: "All reviewers", memberIds: ["old"] }, { name: "Atlas helpers", memberIds: [] }];
+    for (const text of ["@All reviewers go", "@Atlas helpers go"]) {
+      expect(resolveRoomMentions(text, crew, [], gone), text).toMatchObject({ bots: [], departmentMembers: [], wholeRoom: false });
+    }
+    expect(ids(groupTagMembers("@All reviewers go", crew, gone))).toEqual(["old"]);
+  });
+
+  it("blanks group and department tags for a reader of names, and leaves the rest of the line", () => {
+    const groups = [{ name: "All reviewers", memberIds: ["pepper"] }, { name: "Atlas helpers", memberIds: ["pepper"] }];
+    expect(withoutGroupTags("@All reviewers and @Atlas helpers, @Writing @Atlas @all", crew, groups).replace(/ +/g, " ")).toBe(" and , @Atlas @all");
+    expect(withoutGroupTags("@Atlas helpers", crew)).toBe("@Atlas helpers");
   });
 
   it("says which archived members a tagged group was meant for", () => {
