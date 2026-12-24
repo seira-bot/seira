@@ -20,7 +20,7 @@ import { createGroupNotice, type GroupNoticeDeps } from "./subagent-group-notice
 
 export interface SubagentGroupsHostDeps {
   groups: GroupStore;
-  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "appendMessage" | "patchMessage">;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "trashedTaskByThread" | "activePath" | "storedMessages" | "appendMessage" | "patchMessage">;
   /** Called with each change of the chats and bots. */
   onChange(listener: (change: StoreChange) => void): unknown;
   registry: {
@@ -58,7 +58,8 @@ export interface SubagentGroupsHostDeps {
   log?: (line: string) => void;
 }
 
-export type ProposeResult = { ok: true; group: SubagentGroup } | { ok: false; reason: "held" | "not_here" } | { ok: false; reason: "problems"; problems: GroupProblem[] };
+/** "waiting": the bot proposed already since the person last wrote. */
+export type ProposeResult = { ok: true; group: SubagentGroup } | { ok: false; reason: "held" | "not_here" | "waiting" } | { ok: false; reason: "problems"; problems: GroupProblem[] };
 
 export type GroupApproval = ApproveResult
   | { ok: false; reason: "not_yours" }
@@ -69,7 +70,7 @@ export type GroupApproval = ApproveResult
 export type GroupStop = { ok: true } | { ok: false; reason: "unknown" | "unreadable" | "not_yours" | "over" };
 
 export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get" | "working" | "approversIn" | "open" | "cut" | "endAll"> {
-  /** Checks a proposal, stores its plan and shows it in the chat. Starts nothing. `asking` says whether the turn that
+  /** Checks a proposal, stores its plan and shows it in the chat, in place of an earlier one that still waits there. Starts nothing. `asking` says whether the turn that
    * proposes still may, once the providers answered. */
   propose(chat: SubagentGroup["chat"], proposal: unknown, asking?: () => boolean): Promise<ProposeResult>;
   /** What each person allows. A model that is taken back ends the tasks that use it. */
@@ -103,7 +104,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   const log = deps.log ?? ((line: string) => console.error("subagent groups:", line));
   const { bind } = createProviderBinder(deps.groups.providers, deps.registry, log);
   const notice = createGroupNotice(deps.notice);
-  const line = createGroupLine({ store, groups: deps.groups, language: deps.language });
+  const line = createGroupLine({ store, language: deps.language });
   let started = false;
   // Chats are deleted while the server still boots: what a group does about that waits for the start.
   const held = () => !started || deps.held();
@@ -209,6 +210,14 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     }
     for (const person of grants.people()) if (!deps.known(person)) grants.forget(person);
   }
+  const read = (ids: string[]) => ids.flatMap((id) => { const group = scheduler.get(id); return group && group !== "unreadable" ? [group] : []; });
+  const proposalsIn = (threadId: string) => read(deps.groups.stoppableIds()).filter((group) => group.phase === "proposed" && group.chat.threadId === threadId);
+  /** A crash or a restored workspace can leave a line that says what the group no longer is, or a proposal without one. */
+  function mendLines(): void {
+    for (const group of read(deps.groups.lineIds())) {
+      try { if (!line.redraw(group) && group.phase === "proposed") scheduler.cancel(group.id); } catch (error) { log(`the line of group ${group.id} was not checked: ${String(error)}`); }
+    }
+  }
   const notChecked = (what: string, error: unknown) => log(`${what} was not checked: ${String(error)}`);
   function review(): void {
     if (!started) return;
@@ -270,9 +279,15 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
         const again = planGroup(proposal, now.engines, authority);
         if (isDeepStrictEqual(again, plan)) {
           if (problems.length) return { ok: false, reason: "problems", problems };
+          const waiting = proposalsIn(chat.threadId);
+          // One proposal for each message of a person: a bot that goes on proposing does not fill the chat.
+          const asked = store.activePath(chat.threadId).findLast((message) => message.role === "user" && !message.automated)?.at ?? 0;
+          if (waiting.some(({ createdAt }) => createdAt >= asked)) return { ok: false, reason: "waiting" };
           const group = scheduler.propose(chat, tasks);
           // One that nobody can see must not wait for an approval.
-          try { return { ok: true, group: line.add(group) }; } catch (error) { scheduler.cancel(group.id); throw error; }
+          try { line.add(group); } catch (error) { scheduler.cancel(group.id); throw error; }
+          for (const { id } of waiting) try { scheduler.cancel(id); } catch (error) { log(`group ${id} was not withdrawn: ${String(error)}`); }
+          return { ok: true, group };
         }
         plan = again;
       }
@@ -329,6 +344,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     start() {
       started = true;
       if (!scheduler.working()) removeTaskLogs();
+      if (!held()) mendLines();
       ticks.start({ tick() { review(); scheduler.tick(); }, pace: scheduler.pace });
     },
     stop: ticks.stop,

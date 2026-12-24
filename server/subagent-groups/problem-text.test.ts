@@ -19,3 +19,13 @@ it("says which field of a proposal is wrong", () => {
   expect(parsed.ok).toBe(false);
   if (!parsed.ok) expect(parsed.problems.map(groupProblemText).join("\n")).toContain("tasks");
 });
+
+it("refuses instructions that hold what the person cannot see", () => {
+  const made = (instructions: string) => checkProposal({ tasks: [{ id: "a", title: "a", instructions, job: "research", models: [{ model: "opus" }] }] });
+  for (const hidden of ["Look.\u202eback", "Look.\u{e0041}\u{e0042}", "Look.\u200b", "Look.\u0007", "a\rb", "a\u2028b"]) {
+    const answer = made(hidden);
+    expect(answer.ok, JSON.stringify(hidden)).toBe(false);
+    if (!answer.ok) expect(answer.problems.map(groupProblemText).join()).toContain("without hidden characters");
+  }
+  expect(made("One.\r\n\tTwo: é, 日本語, 👩\u200d💻 ❤\ufe0f\n").ok).toBe(true);
+});

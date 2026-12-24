@@ -9,7 +9,7 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 const ID = "8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11", auth = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
 const plan = { id: "a", title: "Look", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", provider: BINDING, skipped: [{ choice: { model: "x" }, reason: "signed_out" }] } as const;
-const group = { version: 1, id: ID, chat: { botId: "b", threadId: "t" }, phase: "proposed", limits: { group: 3, taskMs: 1, groupMs: 2 }, digest: "d", createdAt: 5, messageId: "m", tasks: [{ plan, status: "queued", starts: 0 }] } as unknown as SubagentGroup;
+const group = { version: 1, id: ID, chat: { botId: "b", threadId: "t" }, phase: "proposed", limits: { group: 3, taskMs: 1, groupMs: 2 }, digest: "d", createdAt: 5, tasks: [{ plan, status: "queued", starts: 0 }] } as unknown as SubagentGroup;
 
 async function ask(route: RouteHandler, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any } | typeof PASS> {
   let answer!: { status: number; body: unknown };
@@ -97,6 +97,7 @@ it("stores nothing for a turn that ended or may not propose, also while the prov
   expect(await ask(route, "POST", INTERNAL)).toEqual({ status: 403, body: { error: "No." } });
   expect(seen).toEqual([true, false, false]);
   expect(await ask(proposal({ propose: async () => ({ ok: false, reason: "held" }) }), "POST", INTERNAL)).toMatchObject({ status: 409 });
+  expect(await ask(proposal({ propose: async () => ({ ok: false, reason: "waiting" }) }), "POST", INTERNAL)).toMatchObject({ status: 409, body: { error: expect.stringContaining("already wait") } });
 });
 
 it("lets only a bot's own chat with a person propose, once it is turned on", () => {

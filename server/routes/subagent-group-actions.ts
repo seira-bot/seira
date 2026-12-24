@@ -41,7 +41,7 @@ export interface SubagentGroupActionDeps {
   groups: Pick<SubagentGroupsHost, "get" | "may" | "approve" | "stopGroup">;
   /** The chat of a group, also of one that cannot be read. */
   threadOf(id: string): string | undefined;
-  /** Whether this person may see the chat this group belongs to. */
+  /** Whether this person may see the chat this group belongs to. False once the chat is gone. */
   sees(auth: RequestAuth, threadId: string): boolean;
 }
 
@@ -86,7 +86,7 @@ export function createSubagentGroupActionRoutes({ groups, threadOf, sees }: Suba
 export const GROUP_REFUSAL = {
   off: "Groups of helper tasks are not turned on here. Do the work in this chat.",
   room: "A group of helper tasks is proposed in a bot's own chat, not a room. Do the work here.",
-  outside: "This work came in from outside, so it can't propose helper tasks. Finish it here.",
+  outside: "This chat holds work from outside, or runs without a person, so it can't propose helper tasks. Do the work here.",
   helper: "Only a person's own request can lead to a group of helper tasks, and this turn works on a teammate's hand-off or on a thread you opened yourself. Do the work here. Do not retry.",
 } as const;
 
@@ -120,6 +120,7 @@ export function createGroupProposalRoutes(deps: GroupProposalDeps): RouteHandler
     if (result.ok) return json(res, 201, { id: result.group.id, tasks: result.group.tasks.map(({ plan: { id, title, selection } }) => ({ id, title, instanceId: selection.instanceId, model: selection.model })) });
     deps.requireActive();
     if (result.reason === "problems") return json(res, 400, { error: result.problems.map(groupProblemText).join("\n") });
+    if (result.reason === "waiting") return json(res, 409, { error: "The helper tasks you proposed already wait for the person's approval. End your turn. You can propose others once the person asks for a change." });
     return json(res, result.reason === "held" ? 409 : 403, { error: result.reason === "held" ? "Nothing can be proposed now, because this server is on hold. Tell the person." : deps.refusal() ?? "Helper tasks can't be proposed in this chat now. Do the work here." });
   };
 }

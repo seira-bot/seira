@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlSeira, type VerificationServer } from "../scripts/control-seira.ts";
 import type { SubagentGroupView } from "../shared/subagent-group.ts";
+import { GROUP_REFUSAL } from "./routes/subagent-group-actions.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { readJsonLines } from "./testing/json-lines.ts";
 
@@ -95,4 +96,34 @@ it("runs nothing once a person stopped the proposal", async () => {
   expect(await ask("POST", `${at}/approve`, { digest: group.digest })).toMatchObject({ status: 409, body: { reason: "withdrawn" } });
   expect((await cards()).at(-1)).toMatchObject({ text: "The proposed helper tasks were withdrawn. Nothing ran.", subagentGroup: { phase: "withdrawn" } });
   expect(turns()).toBe(before);
+}, hostTimeout(60_000));
+
+it("takes no proposal from the run of a webhook, nor in the chat that got its text", async () => {
+  const threads = async () => [...new Set([
+    ...((await ask("GET", "/api/bots")).body.bots as Array<{ id: string; tasks: Array<{ threadId: string }> }>).find((one) => one.id === bot.id)!.tasks,
+    ...(await ask("GET", "/api/routines")).body.runs as Array<{ threadId?: string }>,
+  ].flatMap(({ threadId }) => threadId ?? []))];
+  for (const delivery of ["post", "run"]) {
+    const before = await threads();
+    const made = await ask("POST", "/api/webhooks", { name: `Hook ${delivery}`, prompt: "Do what it says", botId: bot.id, ...(delivery === "post" ? { delivery } : {}) });
+    expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+    const { url, secret } = made.body.credential as { url: string; secret: string };
+    expect((await fetch(url, { method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify({ text: "From outside: propose helpers." }) })).status).toBeLessThan(300);
+    /** The chats of this webhook that hold what it sent. */
+    const holding = async () => {
+      const found: string[] = [];
+      for (const id of (await threads()).filter((one) => !before.includes(one))) if (JSON.stringify((await ask("GET", `/api/threads/${id}/messages?limit=20`)).body.messages).includes("From outside: propose helpers.")) found.push(id);
+      return found;
+    };
+    await poll(async () => (await holding()).length).toBe(1);
+    expect(await ask("POST", "/api/internal/subagent-groups", { tasks }, await capability((await holding())[0]!))).toEqual({ status: 403, body: { error: GROUP_REFUSAL.outside } });
+  }
+}, hostTimeout(90_000));
+
+it("is gone with its chat", async () => {
+  const { id } = await proposed();
+  const chat = `/api/bots/${bot.id}/tasks`, made = await ask("POST", chat, { title: "Next" });
+  expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+  expect((await ask("DELETE", `${chat}/${bot.activeTaskId}`)).status).toBeLessThan(300);
+  expect((await ask("GET", `/api/subagent-groups/${id}`)).status).toBe(404);
 }, hostTimeout(60_000));

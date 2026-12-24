@@ -2,7 +2,7 @@ type GroupApi = (path: string, init: { method: string; body: string }) => Promis
 
 export const PROPOSE_HELPERS_TOOL = {
   name: "propose_helpers",
-  description: "Propose a group of 1 to 5 helper tasks for this chat, each on a model you name. The person sees the plan and approves or stops it; you can't start it, so end your turn after calling this. The results come back here as one message. If it is refused, each problem is named: correct the proposal and call again, but ask the person before you name a model or provider they did not ask for.",
+  description: "Propose a group of 1 to 5 helper tasks for this chat, each on a model you name. The person sees the plan and approves or stops it; you can't start it, so end your turn after calling this. The results come back here as one message. If it is refused, each problem is named: correct the proposal and call again, but ask the person before you name a model or provider they did not ask for. If the person wants changes, propose again: the new plan takes the place of the one that waits.",
   inputSchema: {
     type: "object",
     additionalProperties: false,

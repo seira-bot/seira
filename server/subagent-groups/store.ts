@@ -58,8 +58,6 @@ export interface SubagentGroup {
   approvedBy?: string;
   deadlineAt?: number;
   finishedAt?: number;
-  /** Its line in the chat, once that is written. */
-  messageId?: string;
   /** In the proposal's order. */
   tasks: GroupTask[];
 }
@@ -90,7 +88,6 @@ const groupSchema = z.object({
   approvedBy: z.string().min(1).optional(),
   deadlineAt: at.optional(),
   finishedAt: at.optional(),
-  messageId: z.string().min(1).optional(),
   tasks: z.array(z.object({
     plan: z.custom<PlannedTask>((plan) => planSchema.safeParse(plan).success),
     status: z.enum(TASK_STATUSES),
@@ -130,6 +127,8 @@ export interface GroupStore {
   openIds(): string[];
   /** Groups that run or wait for the person's approval. */
   stoppableIds(): string[];
+  /** Groups whose line in the chat a crash may have left behind: the ones above, and those withdrawn. */
+  lineIds(): string[];
   /** The chat's thread, for a group that cannot be read too. */
   threadOf(id: string): string | undefined;
   /** Throws for a group that could not be read back. */
@@ -146,6 +145,7 @@ export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T
     get: db.prepare("SELECT phase, json FROM subagent_groups WHERE id = ?"),
     open: db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('running', 'done') ORDER BY created_at, rowid"),
     stoppable: db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('proposed', 'running') ORDER BY created_at, rowid"),
+    lines: db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('proposed', 'running', 'withdrawn') ORDER BY created_at, rowid"),
     thread: db.prepare("SELECT thread_id FROM subagent_groups WHERE id = ?"),
     insert: db.prepare("INSERT INTO subagent_groups (id, thread_id, phase, created_at, json) VALUES (?, ?, ?, ?, ?)"),
     update: db.prepare("UPDATE subagent_groups SET phase = ?, json = ? WHERE id = ?"),
@@ -168,6 +168,7 @@ export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T
     get,
     openIds: () => rows.open.all().map((row) => String(row.id)),
     stoppableIds: () => rows.stoppable.all().map((row) => String(row.id)),
+    lineIds: () => rows.lines.all().map((row) => String(row.id)),
     threadOf: (id) => (rows.thread.get(id) as { thread_id: string } | undefined)?.thread_id,
     insert(group) {
       groupSchema.parse(group);

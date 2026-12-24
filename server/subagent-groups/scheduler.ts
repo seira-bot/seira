@@ -339,7 +339,13 @@ export function createGroupScheduler({ store: stored, runner, changed = () => {}
       while (startNext(stuck));
       for (const group of open()) if (group.phase === "done" && !delivering.has(group.id)) void deliver(group);
       if (now() - prunedAt >= PRUNE_EVERY_MS) {
-        store.prune(now() - PRUNE_AFTER_MS);
+        const old = now() - PRUNE_AFTER_MS;
+        // Withdrawn first, so that its line in the chat does not ask for an approval any more.
+        for (const id of store.stoppableIds()) {
+          const group = store.get(id);
+          if (group && group !== "unreadable" && group.phase === "proposed" && group.createdAt < old) scheduler.cancel(id);
+        }
+        store.prune(old);
         prunedAt = now();
         untidy = true;
       }

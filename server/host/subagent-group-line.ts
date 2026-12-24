@@ -1,8 +1,10 @@
 // The line that shows a group of helper tasks in its chat, from the proposal to the end of its last task.
+import { isDeepStrictEqual } from "node:util";
+
 import type { SubagentGroupField, SubagentGroupPhase } from "../../shared/subagent-group.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import type { Store } from "../store.ts";
-import type { GroupStore, SubagentGroup } from "../subagent-groups/store.ts";
+import type { SubagentGroup } from "../subagent-groups/store.ts";
 
 const LINE: Record<SubagentGroupPhase, ServerLineKey> = {
   proposed: "server.subagentGroup.proposed",
@@ -15,30 +17,30 @@ const LINE: Record<SubagentGroupPhase, ServerLineKey> = {
 export const shownPhase = ({ phase }: Pick<SubagentGroup, "phase">): SubagentGroupPhase => (phase === "delivered" ? "done" : phase);
 
 export interface GroupLineDeps {
-  store: Pick<Store, "bot" | "taskByThread" | "appendMessage" | "patchMessage">;
-  groups: Pick<GroupStore, "change">;
+  store: Pick<Store, "bot" | "taskByThread" | "trashedTaskByThread" | "storedMessages" | "appendMessage" | "patchMessage">;
   language(threadId: string): string | undefined;
 }
 
-export function createGroupLine({ store, groups, language }: GroupLineDeps) {
+export function createGroupLine({ store, language }: GroupLineDeps) {
   function shown(group: SubagentGroup): { text: string } & Required<SubagentGroupField> {
     const at = (status: string) => group.tasks.filter((task) => task.status === status).length;
     const phase = shownPhase(group), tasks = { total: group.tasks.length, queued: at("queued"), running: at("running"), completed: at("completed") };
     return { text: serverLine(language(group.chat.threadId), LINE[phase], { done: tasks.completed, total: tasks.total }), subagentGroup: { id: group.id, phase, tasks } };
   }
   return {
-    /** Writes the line, and keeps its id with the group for the changes that follow. */
-    add(group: SubagentGroup): SubagentGroup {
+    add(group: SubagentGroup): void {
       const bot = store.bot(group.chat.botId);
-      const { id: messageId } = store.appendMessage(group.chat.threadId, { role: "bot", kind: "text", ...shown(group), ...(bot ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {}) });
-      const kept = groups.change(group.id, (current) => { current.messageId = messageId; return true; });
-      if (!kept) throw new Error(`group ${group.id} is gone`);
-      return kept;
+      store.appendMessage(group.chat.threadId, { role: "bot", kind: "text", ...shown(group), ...(bot ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {}) });
     },
-    /** Does nothing in a chat that is gone or in the Trash. */
-    redraw(group: SubagentGroup): void {
-      const { messageId, chat: { botId, threadId } } = group;
-      if (messageId !== undefined && store.taskByThread(botId, threadId)) store.patchMessage(threadId, messageId, shown(group));
+    /** Returns false for a group without a line. A chat in the Trash can come back, so its line changes too. */
+    redraw(group: SubagentGroup): boolean {
+      const { id, chat: { botId, threadId } } = group;
+      if (!store.taskByThread(botId, threadId) && !store.trashedTaskByThread(botId, threadId)) return false;
+      const message = store.storedMessages(threadId).findLast((one) => one.subagentGroup?.id === id);
+      if (!message) return false;
+      const now = shown(group);
+      if (!isDeepStrictEqual(message.subagentGroup, now.subagentGroup)) store.patchMessage(threadId, message.id, now);
+      return true;
     },
   };
 }
