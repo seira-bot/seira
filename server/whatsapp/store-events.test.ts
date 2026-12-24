@@ -49,14 +49,16 @@ function setup(answers: WhatsAppAckResult[] = [], options: { fallback?: WhatsApp
   } as unknown as WhatsAppDriver;
   const progress: { numberId: string; progress: number; last: boolean }[] = [];
   const imported: { numberId: string; last: boolean }[] = [];
+  const requested: { request: string; stored: boolean }[] = [];
   const detach = attachChatStore(driver, store, {
+    onRequested: (_numberId, request, stored) => requested.push({ request, stored }),
     onImported: (numberId, last) => imported.push({ numberId, last }),
     log: (line) => lines.push(line),
     onHistoryProgress: (numberId, value, last) => progress.push({ numberId, progress: value, last }),
     yieldToLoop: async () => {},
   });
   const emit = (event: WhatsAppDriverEvent) => listener?.(event);
-  return { store, answered, lines, progress, imported, emit, detach, listening: () => listener !== undefined };
+  return { store, answered, lines, progress, imported, requested, emit, detach, listening: () => listener !== undefined };
 }
 
 const message = { chat: person, id: "M1", sender: person, from_me: false, at: 1_700_000_000_000, kind: "text" as const, text: "hi" };
@@ -304,6 +306,21 @@ describe("a history batch is stored before the engine hears `stored` (AC-32)", (
     emit(historyEvent(["H2"], { tokenName: "th2", progress: 0.9, last: true }));
     await settle(answered, 2);
     expect(progress).toEqual([{ numberId: "n1", progress: 0.5, last: false }]);
+  });
+
+  it("ends a request with the last batch of its answer, or with one that was not stored", async () => {
+    const { store, answered, requested, emit } = setup();
+    emit({ ...historyEvent(["H1"]), id: "r1" });
+    await settle(answered, 1);
+    expect(requested).toEqual([]);
+    emit({ ...historyEvent(["H2"], { tokenName: "th2", last: true }), id: "r1" });
+    emit(historyEvent(["H3"], { tokenName: "th3", last: true }));
+    await settle(answered, 3);
+    expect(requested).toEqual([{ request: "r1", stored: true }]);
+    vi.spyOn(store, "storeMany").mockImplementationOnce(() => { throw new Error("fixture failure"); });
+    emit({ ...historyEvent(["H4"], { tokenName: "th4" }), id: "r2" });
+    await settle(answered, 4);
+    expect(requested.at(-1)).toEqual({ request: "r2", stored: false });
   });
 
   it("stores a live message between two history batches without waiting", async () => {

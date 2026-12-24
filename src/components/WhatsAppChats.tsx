@@ -398,9 +398,13 @@ function MessageList({ messages, group, now, more, onMore, older, onUnsend }: {
     before.current = { first, height };
   }, [messages, first]);
   const olderState = older?.state;
-  useEffect(() => {
+  const olderBefore = useRef(olderState);
+  useLayoutEffect(() => {
+    // The row at the top can be higher now, and that is no older message.
+    if (listRef.current) before.current.height = listRef.current.scrollHeight;
     // The button that had the focus is gone.
-    if (olderState === "none" && document.activeElement === document.body) listRef.current?.focus({ preventScroll: true });
+    if (olderBefore.current === "loading" && (olderState === undefined || olderState === "none") && document.activeElement === document.body) listRef.current?.focus({ preventScroll: true });
+    olderBefore.current = olderState;
   }, [olderState]);
   return (
     <ul

@@ -194,12 +194,33 @@ describe("older messages of a chat (AC-45)", () => {
     expect(page().messages).toHaveLength(2);
   });
 
-  it("can be asked for again after the phone did not answer or refused", async () => {
-    const { ask, page } = await opened(["silent", "failed", [older("O1", NOW - 30_000)]]);
-    expect(await ask()).toBe("no_answer");
+  it("can be asked for again after the phone did not answer", async () => {
+    const { ask, page } = await opened(["silent", [older("O1", NOW - 30_000)]]);
     expect(await ask()).toBe("no_answer");
     expect(await ask()).toBe("loaded");
     expect(page().messages).toHaveLength(3);
+  });
+
+  it("are not waited for when the request is refused", async () => {
+    const { ask } = await opened(["failed", [older("O1", NOW - 30_000)]], { olderTimeoutMs: 60_000 });
+    expect(await ask()).toBe("no_answer");
+    expect(await ask()).toBe("loaded");
+  });
+
+  it("leave a new chat new when the phone sends only what is stored, and not when it sends an older message", async () => {
+    const A1 = text("A1", { at: NOW - 5_000 });
+    const app = setup({ number: { holders: [] }, emit: [event("A1", { at: NOW - 5_000 }), event("A1", { at: NOW - 4_000, change: "edit", text: "changed" }), event("A2")].map((frame, i) => ({ ...frame, eid: `e-${i}` })), args: [`--history=${JSON.stringify([[A1], [older("O1", NOW - 30_000)]])}`] });
+    app.clock.now -= 3 * WA_HISTORY_WAIT_MS;
+    app.look((chats) => chats.delivery.numberSeen("n1"));
+    app.clock.now = NOW;
+    app.host.start();
+    await app.answered("2").toEqual(["stored"]);
+    const id = app.host.inbox()!.list("n1", "all", 50)!.chats[0]!.id, isNew = () => app.look((chats) => chats.delivery.chat("n1", ANN).isNew);
+    expect(isNew()).toBe(true);
+    expect(await app.host.older()!.ask("n1", id)).toBe("none");
+    expect(isNew()).toBe(true);
+    expect(await app.host.older()!.ask("n1", id)).toBe("loaded");
+    expect(isNew()).toBe(false);
   });
 
   it("are asked for once when two windows ask together, and a stop ends the wait", async () => {
@@ -501,8 +522,9 @@ it("sends and unsends nothing before WhatsApp told whose phone the number has", 
   await eventually(() => s.host.numbers()!.list()[0]!.status.state).toBe("connected");
   expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });
   expect(await s.host.unsend("n1", ANN, "SENT")).toBe("failed");
+  expect(await s.host.older()!.ask("n1", s.host.inbox()!.list("n1", "all", 50)!.chats[0]!.id)).toBe("no_answer");
   await settled();
-  expect(s.received().filter(({ type }) => ["send", "revoke", "typing"].includes(type))).toEqual([]);
+  expect(s.received().filter(({ type }) => ["send", "revoke", "typing", "history_request"].includes(type))).toEqual([]);
 });
 
 describe("takeover", () => {

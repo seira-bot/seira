@@ -421,6 +421,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
      ON CONFLICT (number_id, chat_jid) DO UPDATE SET last_at = MAX(COALESCE(last_at, 0), excluded.last_at)`,
   );
   const findById = db.prepare("SELECT * FROM wa_message WHERE number_id = ? AND chat_jid = ? AND id = ?");
+  const firstAt = db.prepare("SELECT MIN(at) AS at FROM wa_message WHERE number_id = ? AND chat_jid = ?");
   const insertMessage = db.prepare(
     `INSERT INTO wa_message (number_id, chat_jid, id, sender, sender_alt, from_me, at, kind, text, quoted, mentions,
        media_mime, media_size, media_name, media_sha256, media_ref, source, expires_at, edited, deleted)
@@ -563,6 +564,12 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     return (findById.all(numberId, message.chat, message.id) as Row[]).filter((row) => hasAuthor(row, message));
   }
 
+  /** The chat was there before the messages that the store has. A copy of one of them, or a call, does not show that. */
+  function isBeforeChat(numberId: string, message: WaMessage): boolean {
+    const first = (firstAt.get(numberId, message.chat) as { at: number | null }).at;
+    return first === null || (message.at < first && message.kind !== "call" && authored(numberId, message).length === 0);
+  }
+
   /** Replaces the reaction counts of a post. Returns true when they changed. */
   function storeReactions(numberId: string, post: WaMessage, counts: ReactionCount[]): boolean {
     const row = authored(numberId, post)[0];
@@ -647,7 +654,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     // A chat in Keep private keeps its row and `last_at`. Nothing else of it is written.
     upsertChat.run(numberId, chat, known ? (known.kind as ChatKind) : kindOfJid(chat), message.at);
     if (!known) delivery.chatAdded(numberId, chat, source === "live");
-    else if (source === "history") delivery.chatIsOld(numberId, chat);
+    else if (source === "history" && isBeforeChat(numberId, message)) delivery.chatIsOld(numberId, chat);
     const since = openSince(numberId, chat);
     if (keepPrivate(numberId, chat) || message.at < since) return discarded(numberId, "private", dropped);
 

@@ -58,6 +58,8 @@ export interface InboxRows {
    * private, for a channel, and for a chat that was set apart, because nobody knows its person.
    */
   oldest(numberId: string, chat: string): { seq: number; id: string; at: number; fromMe: boolean } | undefined;
+  /** The `seq` of the last message that the phone sent as history. 0 when there is none. */
+  lastFromHistory(numberId: string, chat: string): number;
   /** The `seq` of the newest unread message, also when it is older than the newest messages. 0 when all are read. */
   newestUnread(numberId: string, chat: string): number;
   /** The person saw the messages of a chat up to `seq`. */
@@ -101,6 +103,7 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
      WHERE m.number_id = ? AND m.chat_jid = ? AND ${kept} AND m.kind <> 'call' AND c.kind IN ('direct', 'group', 'announcement')
      ORDER BY (m.source = 'live' AND (m.deleted = 1 OR m.edited = 1)), m.at, m.seq LIMIT 1`,
   );
+  const lastFromHistory = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE number_id = ? AND chat_jid = ? AND source = 'history'");
   const newestUnread = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE unseen = 1 AND number_id = ? AND chat_jid = ?");
   const mark = db.prepare("UPDATE wa_message SET unseen = 1 WHERE seq = ?");
   const see = db.prepare("UPDATE wa_message SET unseen = NULL WHERE unseen = 1 AND number_id = ? AND chat_jid = ? AND seq <= ?");
@@ -144,6 +147,7 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
       const row = oldest.get(numberId, chat, now()) as Row | undefined;
       return row && { seq: Number(row.seq), id: String(row.id), at: Number(row.at), fromMe: row.from_me === 1 };
     },
+    lastFromHistory: (numberId, chat) => Number((lastFromHistory.get(numberId, addresses.chatOf(numberId, chat)) as Row).seq ?? 0),
     newestUnread: (numberId, chat) => Number((newestUnread.get(numberId, addresses.chatOf(numberId, chat)) as Row).seq ?? 0),
     see(numberId, chat, seq) {
       see.run(numberId, addresses.chatOf(numberId, chat), seq);

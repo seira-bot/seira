@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
+import { isSetApart, WA_NUMBER_MOVES_MS } from "./chat-address.ts";
 import { openChatStore } from "./chat-store.ts";
 import { WA_QUIET_MS } from "./delivery-state.ts";
 import { createWhatsAppInbox } from "./inbox.ts";
@@ -235,6 +236,22 @@ describe("the message from which the phone is asked for older ones", () => {
     number.privateChats = [ANN];
     expect(oldest()).toBeUndefined();
     expect(open()).not.toHaveProperty("older");
+  });
+
+  it("is not one that is past its time, and not one of a chat whose person nobody knows", () => {
+    const { store, say, clock } = setup();
+    say(ANN, { id: "A1", at: NOW - 60, expires_at: NOW + 10 });
+    say(ANN, { id: "A2", at: NOW - 50 });
+    expect(store.inbox.oldest("n1", ANN)?.id).toBe("A1");
+    clock.now += 20;
+    expect(store.inbox.oldest("n1", ANN)?.id).toBe("A2");
+    clock.now += WA_NUMBER_MOVES_MS + 1;
+    say(CLEO_LID, { id: "C1", at: clock.now, sender: CLEO_LID, sender_alt: ANN });
+    const apart = store.inbox.chats("n1").map(({ chat }) => chat).filter(isSetApart);
+    expect(apart).toHaveLength(1);
+    expect(store.inbox.messages("n1", apart[0]!, 50)).not.toEqual([]);
+    expect(store.inbox.oldest("n1", apart[0]!)).toBeUndefined();
+    expect(store.inbox.oldest("n1", ANN)?.id).toBe("C1");
   });
 
   it("is there for a group and not for a channel", () => {

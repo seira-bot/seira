@@ -303,7 +303,8 @@ const receipt = z.strictObject({
 });
 
 /**
- * A batch of older messages. `id` repeats the `history_request` it answers, when there is one. The
+ * A batch of older messages. `id` repeats the `history_request` it answers, when there is one. The answer to a request
+ * that the child no longer knows has an `id` that no request has. The
  * server answers with `stored`. `last` is true on the final batch of one import or request.
  */
 const history = z.strictObject({

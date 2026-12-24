@@ -17,7 +17,7 @@ export const WA_OLDER_TIMEOUT_MS = 30_000;
 export interface OlderMessagesDeps {
   request: WhatsAppDriver["request"];
   inbox: Pick<WhatsAppInbox, "chatOf">;
-  rows: Pick<InboxRows, "oldest">;
+  rows: Pick<InboxRows, "oldest" | "lastFromHistory">;
   timeoutMs?: number;
 }
 
@@ -36,6 +36,7 @@ export function createOlderMessages({ request, inbox, rows, timeoutMs = WA_OLDER
   let stopped = false;
 
   async function run(numberId: string, chat: string, before: NonNullable<ReturnType<InboxRows["oldest"]>>): Promise<WhatsAppOlderResult> {
+    const had = rows.lastFromHistory(numberId, chat);
     let key: string | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -48,8 +49,7 @@ export function createOlderMessages({ request, inbox, rows, timeoutMs = WA_OLDER
         }).then((result) => { if (!result.ok) done(false); }, () => done(false));
       });
       if (!stored || stopped) return "no_answer";
-      const now = rows.oldest(numberId, chat);
-      return now !== undefined && now.seq !== before.seq ? "loaded" : "none";
+      return rows.lastFromHistory(numberId, chat) > had ? "loaded" : "none";
     } finally {
       clearTimeout(timer);
       if (key !== undefined) waiting.delete(key);
