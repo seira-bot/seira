@@ -16,8 +16,8 @@ const event = (id: string, over: Partial<NotificationLogEntry> = {}): Notificati
   ({ id, at: AT, read: false, kind: "done", botId: "eli", botName: "Eli", threadId: "work", title: "Eli finished", body: "Ready.", ...over });
 const ids = (threads: ReturnType<typeof unreadThreads>) => threads.map((thread) => thread.task.threadId);
 const beside = (rows: InboxView | null, events: NotificationLogEntry[] = [], one = task("work")) => {
-  const { threads, events: shown } = threadsBesideEvents(unreadThreads({ bots: [bot([one])], groups: [] }, rows, []), rows, events);
-  return { threads: ids(threads), events: shown.map((entry) => [entry.id, entry.read]) };
+  const { threads, covered, events: shown } = threadsBesideEvents(unreadThreads({ bots: [bot([one])], groups: [] }, rows, []), rows, events);
+  return { threads: ids(threads), covered: ids(covered), events: shown.map((entry) => [entry.id, entry.read]) };
 };
 
 describe("threads with an unread reply", () => {
@@ -45,33 +45,59 @@ describe("threads with an unread reply", () => {
 });
 
 describe("one row for one reply", () => {
-  it("leaves the reply to a line about it, read or done included, and lists a later one", () => {
-    expect(beside(view([line("work")])).threads).toEqual([]);
-    expect(beside(view([line("work", { unread: false, at: AT - MINUTE })])).threads).toEqual([]);
-    expect(beside(view([line("work", { unread: false, tab: "done", at: AT - MINUTE })])).threads).toEqual([]);
-    expect(beside(view([line("work", { unread: false, at: AT - 60 * MINUTE })])).threads).toEqual(["work"]);
-    expect(beside(view([line("elsewhere")])).threads).toEqual(["work"]);
+  it("leaves the reply to a listed line that stands for it, read or not", () => {
+    for (const unread of [true, false]) for (const how of ["nothing", "more"] as const) {
+      const rows = view([line("work", { unread, beside: how })]);
+      expect(beside(rows)).toMatchObject({ threads: [], covered: ["work"] });
+    }
   });
 
-  it("does not list the conversation that holds the Inbox beside its lines", () => {
-    const own = line("elsewhere");
-    expect(beside(view([own], "work")).threads).toEqual([]);
-    expect(beside(view([{ ...own, unread: false, at: AT - 60 * MINUTE }], "work")).threads).toEqual(["work"]);
+  it("lists a reply that no listed line stands for", () => {
+    expect(beside(view([line("work", { unread: true, beside: "reply" })])).threads).toEqual(["work"]);
+    expect(beside(view([line("work", { unread: false, tab: "done", beside: "reply" })])).threads).toEqual(["work"]);
+    expect(beside(view([line("work", { unread: true, tab: "done", beside: "nothing" })])).threads, "a settled line that was never read").toEqual(["work"]);
+    expect(beside(view([line("elsewhere", { beside: "nothing" })])).threads).toEqual(["work"]);
+    expect(beside(view([line("work")])).threads, "a server that does not say").toEqual(["work"]);
+  });
+
+  it("lists the conversation that holds the Inbox for its bot's own reply only", () => {
+    const own = line("elsewhere", { beside: "nothing" });
+    const inbox = (unreadReply: boolean | undefined, rows: InboxRow[]) => beside({ ...view(rows, "work"), unreadReply });
+    expect(inbox(true, [own])).toMatchObject({ threads: ["work"], covered: [] });
+    expect(inbox(false, [own])).toMatchObject({ threads: [], covered: ["work"] });
+    expect(inbox(false, [{ ...own, tab: "done" }]), "nothing of it is listed").toMatchObject({ threads: [], covered: [] });
+    expect(inbox(undefined, [own]).threads).toEqual(["work"]);
   });
 
   it("leaves the reply to its event, which shows unread as long as the thread is", () => {
-    expect(beside(view([]), [event("told")])).toEqual({ threads: [], events: [["told", false]] });
-    expect(beside(view([]), [event("told", { read: true }), event("before", { read: true, at: AT - 5 * MINUTE })])).toEqual({ threads: [], events: [["told", false], ["before", true]] });
+    expect(beside(view([]), [event("told")])).toEqual({ threads: [], covered: ["work"], events: [["told", false]] });
+    expect(beside(view([]), [event("told", { read: true }), event("before", { read: true, at: AT - 5 * MINUTE })])).toEqual({ threads: [], covered: ["work"], events: [["told", false], ["before", true]] });
   });
 
   it("lists the thread beside an older event, an answered ask or another thread's event", () => {
     const others = [event("old", { read: true, at: AT - 60 * MINUTE }), event("ask", { read: true, kind: "question" }), event("other", { threadId: "elsewhere" })];
-    expect(beside(view([]), others)).toEqual({ threads: ["work"], events: [["old", true], ["ask", true], ["other", false]] });
+    expect(beside(view([]), others)).toEqual({ threads: ["work"], covered: [], events: [["old", true], ["ask", true], ["other", false]] });
   });
 });
 
 describe("readThreads", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("joins a run that is still going, and can run again after it", async () => {
+    let answer!: (value: unknown) => void;
+    const fetchMock = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const threads = unreadThreads({ bots: [bot([task("one")])], groups: [] }, null, null);
+    const first = readThreads(threads, vi.fn()), second = readThreads(threads, vi.fn());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    answer({ ok: true, json: async () => ({}) });
+    await Promise.all([first, second]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const again = readThreads(threads, vi.fn());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    answer({ ok: true, json: async () => ({}) });
+    await again;
+  });
 
   it("reads each thread through its bot or its room, and goes on after a failure", async () => {
     const calls: unknown[] = [];

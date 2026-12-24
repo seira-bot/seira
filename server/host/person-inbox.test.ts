@@ -389,6 +389,37 @@ describe("the inbox as its panel lists it", () => {
   });
 });
 
+describe("what is unread beside the inbox's lines", () => {
+  const report = { kind: "done", botId: "reporter", botName: "Reporter", threadId: "rep-main", title: "Reporter finished", body: "Weekly numbers." } as Notification;
+
+  it("tells a line's conversation apart from a reply after the person wrote there, and says nothing of one they may not open", () => {
+    const f = fixture();
+    f.store.appendMessage("rep-main", { role: "bot", kind: "text", text: "Weekly numbers." });
+    f.team.route(report, { routine: true });
+    const rows = () => f.team.inbox.view(key(BEN.email))!.rows;
+    expect(rows()[0]).toMatchObject({ kind: "result", tab: "info", beside: "nothing" });
+    f.said("rep-main", "Which week?", CLEO);
+    f.store.appendMessage("rep-main", { role: "bot", kind: "text", text: "Week 51." });
+    expect(rows()[0]).toMatchObject({ tab: "info", beside: "reply" });
+    f.team.pass("scout", "cleo-private", "Ben", "The launch moved to Friday.");
+    expect(rows()[0]!.origin).toBeUndefined();
+    expect(rows()[0]).not.toHaveProperty("beside");
+  });
+
+  it("tells the bot's own reply in the inbox from the lines around it", () => {
+    const f = fixture();
+    f.team.pass("scout", "cleo-private", "Ben", "The launch moved to Friday.");
+    const inbox = f.inboxOf(BEN).threadId, view = () => f.team.inbox.view(key(BEN.email))!;
+    expect(view().unreadReply).toBe(false);
+    f.said(inbox, "What is new?", BEN);
+    f.store.appendMessage(inbox, { role: "bot", kind: "text", text: "Two things." });
+    f.team.pass("scout", "cleo-private", "Ben", "And the page is live.");
+    expect(view().unreadReply).toBe(true);
+    f.said(inbox, "Thanks.", BEN);
+    expect(view().unreadReply).toBe(false);
+  });
+});
+
 describe("the inbox itself", () => {
   it("becomes the chat the person's brief was in, and moves when they crown another Chief", () => {
     const f = fixture();

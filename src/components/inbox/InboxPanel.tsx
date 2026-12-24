@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { t } from "@/lib/i18n";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
-import { closeInbox, doneAllInboxNews, markAllInboxRead, readInboxLine, readInboxRow, useInboxMarkingAll, useInboxPanel, useInboxSummarizing, useInboxView, widenInbox } from "@/state/inbox";
+import { closeInbox, doneAllInboxNews, markAllInboxRead, readInboxLine, readInboxRow, refreshInbox, useInboxMarkingAll, useInboxPanel, useInboxSummarizing, useInboxView, widenInbox } from "@/state/inbox";
 import { openThread, useStore } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { attentionOwnerName, type AttentionThread } from "../SidebarBotActivity";
@@ -39,7 +39,15 @@ export function InboxPanel() {
   const showThreads = useShowThreads();
   const { shown: everyEvent, events: loggedEvents, unread: unreadEvents } = useInboxEvents(view);
   const unread = useMemo(() => unreadThreads(state, view, needs), [state.bots, state.groups, view, needs]);
-  const { threads: allThreads, events: allEvents } = useMemo(() => threadsBesideEvents(unread, view, loggedEvents), [unread, view, loggedEvents]);
+  const { threads: allThreads, covered: coveredThreads, events: allEvents } = useMemo(() => threadsBesideEvents(unread, view, loggedEvents), [unread, view, loggedEvents]);
+  const unreadShown = [...allThreads, ...coveredThreads];
+  const replies = unread.map(({ task }) => `${task.threadId}:${task.updatedAt ?? 0}`).sort().join("|");
+  const read = useRef(replies);
+  useEffect(() => {
+    if (read.current === replies) return;
+    read.current = replies;
+    if (replies) void refreshInbox();
+  }, [replies]);
   const panel = useInboxPanel();
   const markingAll = useInboxMarkingAll();
   const summarizing = useInboxSummarizing();
@@ -116,7 +124,7 @@ export function InboxPanel() {
   const unreadRows = view?.rows.some((row) => row.unread) ?? false;
   const markAllRead = () => {
     if (unreadRows) markAllInboxRead();
-    void readThreads(unread, dispatch);
+    void readThreads(unreadShown, dispatch);
     if (!unreadEvents) return;
     dispatch({ type: "notificationsMarkAllRead" });
     void postNotificationRead("/api/notifications/read-all", dispatch);
@@ -137,7 +145,7 @@ export function InboxPanel() {
           <span className="min-w-0 truncate font-medium text-ink">{t("inbox.panel.title")}</span>
           {count > 0 && <span data-inbox-tab-count className="shrink-0 tabular-nums text-ink-tertiary">{count}</span>}
         </div>
-        {(unreadRows || unreadEvents || unread.length > 0) && (
+        {(unreadRows || unreadEvents || unreadShown.length > 0) && (
           <button type="button" data-inbox-mark-all onClick={markAllRead} disabled={markingAll}
             aria-label={t("inbox.markAllRead")} title={t("inbox.markAllRead")} className={cn(roundButtonCls, "disabled:opacity-50")}>
             <CheckCheck size={16} aria-hidden="true" />
