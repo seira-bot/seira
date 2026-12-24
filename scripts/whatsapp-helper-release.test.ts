@@ -7,16 +7,21 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { WHATSAPP_TARGETS, whatsappReleaseSchema } from "../server/whatsapp/release.ts";
 import { buildEnv, namesLoader } from "./build-whatsapp-helper.mjs";
-import { assetProblem, buildsIn, crateVersion, fileFor, LICENSES, MANIFEST, nextManifest, pin, publish, TARGETS, urlFor } from "./whatsapp-helper-release.mjs";
+import { assetProblem, buildsIn, crateVersion, fileFor, LICENSES, MANIFEST, nextManifest, pin, publish, sbomFor, TARGETS, urlFor } from "./whatsapp-helper-release.mjs";
 
 const COMMIT = "a".repeat(40);
 const empty = { format: 1, version: null, builds: {}, previous: {} };
 const hash = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 
+const sbomOf = (target: string, version: string) => JSON.stringify({ bomFormat: "CycloneDX", metadata: { component: { version, properties: [{ name: "seira:target", value: target }] } }, components: [{}] });
+
 let folder: string;
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "seira-wa-release-"));
-  for (const target of WHATSAPP_TARGETS) writeFileSync(join(folder, fileFor(target)), `program ${target}`);
+  for (const target of WHATSAPP_TARGETS) {
+    writeFileSync(join(folder, fileFor(target)), `program ${target}`);
+    writeFileSync(join(folder, sbomFor(target)), sbomOf(target, "0.1.0"));
+  }
   writeFileSync(join(folder, LICENSES), "licences");
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
@@ -64,6 +69,7 @@ describe("the release of the WhatsApp program", () => {
     expect(hub.calls.map((args) => args[1])).toEqual(["create", "upload", "edit"]);
     for (const args of hub.calls.filter((each) => each[1] !== "upload")) expect(args).toContain("--latest=false");
     expect(hub.calls[0]).toEqual(expect.arrayContaining(["--draft", "--target", COMMIT]));
+    expect(hub.calls[1]!.slice(hub.calls[1]!.indexOf("--clobber") + 1).map((file) => basename(file)).sort()).toEqual([...WHATSAPP_TARGETS.flatMap((target) => [fileFor(target), sbomFor(target)]), LICENSES, MANIFEST].sort());
     const manifest = whatsappReleaseSchema.parse(JSON.parse(readFileSync(join(folder, MANIFEST), "utf8")));
     expect(Object.keys(manifest.builds)).toEqual([...WHATSAPP_TARGETS]);
     expect(manifest.builds["win32-x64"]).toEqual({ url: urlFor("0.1.0", "win32-x64"), sha256: hash("program win32-x64"), bytes: 17 });
@@ -81,8 +87,20 @@ describe("the release of the WhatsApp program", () => {
     expect(hub.calls).toEqual([]);
   });
 
+  it("publishes nothing when an SBOM is missing, damaged, or about another build", async () => {
+    const hub = github();
+    const file = join(folder, sbomFor("win32-x64"));
+    for (const text of ["", "null", "{}", sbomOf("win32-arm64", "0.1.0"), sbomOf("win32-x64", "0.1.1")]) {
+      writeFileSync(file, text);
+      await expect(publishWith(hub), text).rejects.toThrow(/seira-wa-win32-x64\.cdx\.json is not/);
+    }
+    rmSync(file);
+    await expect(publishWith(hub)).rejects.toThrow(/exactly/);
+    expect(hub.calls).toEqual([]);
+  });
+
   it("keeps the draft when GitHub does not hold exactly the files that were built", async () => {
-    for (const options of [{ corrupt: fileFor("darwin-arm64") }, { lose: fileFor("darwin-arm64") }]) {
+    for (const options of [{ corrupt: fileFor("darwin-arm64") }, { lose: fileFor("darwin-arm64") }, { corrupt: sbomFor("darwin-arm64") }, { lose: sbomFor("darwin-arm64") }]) {
       const hub = github(options);
       await expect(publishWith(hub)).rejects.toThrow(/draft/);
       expect(published(hub)).toBe(false);

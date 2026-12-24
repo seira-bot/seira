@@ -2289,6 +2289,17 @@ describe("WhatsApp helper workflows", () => {
     expect(run.indexOf(compare)).toBeLessThan(run.indexOf("tar -xzf"));
   });
 
+  it("check the licences of every target and keep its SBOM with the build", () => {
+    const steps = stepsOf(build);
+    const list = steps.findIndex((step) => step.run?.includes("whatsapp-helper-sbom.mjs"));
+    expect(steps[list]).toEqual({ name: "List the parts of the program and check their licences", env: { TARGET: "${{ matrix.target }}" }, run: 'node scripts/whatsapp-helper-sbom.mjs "$TARGET" whatsapp-build' });
+    expect(steps.findIndex((step) => step.name === "Install Rust")).toBeLessThan(list);
+    const upload = steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@"));
+    expect(upload).toBeGreaterThan(list);
+    expect(steps[upload]!.with).toMatchObject({ name: "seira-wa-${{ matrix.target }}", path: "whatsapp-build/", "if-no-files-found": "error" });
+    expect((release.on.pull_request as { paths: string[] }).paths).toEqual(expect.arrayContaining(["scripts/whatsapp-helper-sbom.mjs", "seira-wa/deny.toml"]));
+  });
+
   it("publish only from a manual start, after every build was installed", () => {
     const evaluate = (change: Record<string, unknown>, github = {}) => {
       const needs = { build: { result: "success" }, install: { result: "success" }, gate: { result: "success", outputs: { pass: "true" } }, approval: { result: "skipped", outputs: {} }, ...change };

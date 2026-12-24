@@ -238,8 +238,10 @@ installs a build on each target with the installer of Seira, starts it, and
 removes it. [Releasing](releasing.md#the-whatsapp-program) has the steps.
 
 - A pull request runs the builds only when it changes the version, a dependency,
-  the pinned Rust, or a build script. It runs the install of the published builds
-  when it changes the pins or the installer.
+  the pinned Rust, `seira-wa/deny.toml`, or a build script. It runs the install of
+  the published builds when it changes the pins or the installer.
+- Each build job writes the SBOM of its target and fails when `seira-wa/deny.toml`
+  does not accept the licence of a package. No tool is installed for it.
 - The jobs that run pull request code hold no secret and no cache, and their token
   can only read.
 - The `publish` job runs only from a manual start on `main`, after the release
