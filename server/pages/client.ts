@@ -1,6 +1,7 @@
-import { readEstateAccess, type EstateAccess, type OwnEstateAudience } from "../../shared/estate-access.ts";
+import { ESTATE_ACCESS, readEstateAccess, type EstateAccess, type OwnEstateAudience } from "../../shared/estate-access.ts";
 import type { PageFile } from "./bundle.ts";
-import { pagesAuthHeaders, type PagesAccess } from "./access.ts";
+import { PAGES_ACCESS_PATH, pagesAuthHeaders, type PagesAccess } from "./access.ts";
+import { ESTATE_ACCESS_PATH } from "./estate-service.ts";
 
 export interface PageUsage { pages: number; limit: number }
 export type PagesFailure = {
@@ -187,6 +188,26 @@ export function createPagesClient(options: { access: () => PagesAccess | null; c
       if (readEstateAccess(body.access) !== minted.access) return fail("unavailable", ACCESS_UNCONFIRMED, { uncertain: page });
       const usage = usageOf(body.usage);
       return { ok: true, pageId: minted.pageId, url: minted.pageUrl, usage: usage ?? { pages: 0, limit: minted.limits.pages }, badge: body.badge === true, access: minted.access };
+    },
+    /** Who can open a Seira link now, as the service says; null when it can't be asked or gave no clear answer. The owner
+     * can change it on the service's own page, so what the last publish confirmed may be out of date. */
+    async currentAccess(pageId: string, signal: AbortSignal): Promise<EstateAccess | null> {
+      const ask = async (url: string, token: string, signal: AbortSignal): Promise<EstateAccess | null> => {
+        try {
+          const response = await http(url, { method: "POST", redirect: "error", signal, body: JSON.stringify({ pageId, action: "get" }),
+            headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${token}` } });
+          const body = await readJson(response);
+          if (!response.ok || body.pageId !== pageId) return null;
+          return ESTATE_ACCESS.find((access) => access === body.access) ?? null;
+        } catch {
+          return null;
+        }
+      };
+      const access = options.access();
+      if (access) return access.kind === "desktop" ? ask(`${new URL(access.url).origin}${PAGES_ACCESS_PATH}`, access.token, signal) : null;
+      const link = options.connection?.();
+      if (!link) return null;
+      return link.withCredential((token, lent) => ask(`${new URL(link.url).origin}${ESTATE_ACCESS_PATH}`, token, AbortSignal.any([signal, lent])));
     },
     async unpublish(pageId: string, call: PagesCall = {}): Promise<Unpublished | PagesFailure> {
       const minted = await mint("delete", call, pageId);

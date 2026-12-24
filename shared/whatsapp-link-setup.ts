@@ -88,6 +88,7 @@ export function numberFromSetup(setup: WhatsAppLinkSetup, phone: string, id: str
     phone,
     status: { state: "connected" },
     holders: holdersFromSetup(setup, bots, departments, `${id}-h1`),
+    rules: [],
     groups: "mentioned",
     privateCount: 0,
     dailyLimit: WHATSAPP_DEFAULT_DAILY_LIMIT,

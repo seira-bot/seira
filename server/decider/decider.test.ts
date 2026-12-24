@@ -571,7 +571,7 @@ describe("OpenRouter as the provider", () => {
     vi.stubEnv("SEIRA_CLOUD_DECIDER_TOKEN", token);
     const fetchImpl = yes();
     const unpicked: AppConfig = { decider: { ...OR.decider, provider: undefined } };
-    expect(describeDecider(unpicked)).toEqual({ provider: "jev", configured: true, included: true, enabled: true, jobs: { roomRouting: true } });
+    expect(describeDecider(unpicked)).toEqual({ provider: "jev", configured: true, included: true, besidePlan: "openrouter", enabled: true, jobs: { roomRouting: true } });
     await decider(unpicked, fetchImpl).testKey();
     expect(String(fetchImpl.mock.calls[0]![0])).toBe(`${relay}/v1/systemone`);
     // A job the relay does not take falls through to OpenRouter, with the person's own OpenRouter key only.

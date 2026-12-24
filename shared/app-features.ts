@@ -867,6 +867,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Adds, changes or removes a bot or a department: the role (Answers chats, Can send, Can read), which chats, and for a department Whoever is free or Take turns. In groups and the daily limit for new chats are here too.",
   },
   {
+    id: "whatsapp-rules",
+    name: "Who answers first on WhatsApp, and the connection",
+    place: "In Advanced: Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Who handles it tab (shown only while the WhatsApp preview is on)",
+    does: "Who answers first is a list of rules by chat or by a name in the message, to add, change, move or remove. The last rule also gets the rest. Connection shows Linked as, Last seen and Storage.",
+  },
+  {
     id: "whatsapp-keep-private",
     name: "Keep a WhatsApp chat private",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",

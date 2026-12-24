@@ -7,6 +7,8 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { cloudSignedHeaders } from "../cloud-signed-headers.ts";
 
 export const PAGES_TOKEN_PATH = "/api/cloud/pages/token";
+/** Where a desktop sign-in reads who can open one of its pages now. */
+export const PAGES_ACCESS_PATH = "/api/cloud/pages/access";
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export type PagesAccess =

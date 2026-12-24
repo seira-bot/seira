@@ -1,27 +1,24 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Lock, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useWhatsAppChatChoices, type WhatsAppNames } from "@/lib/whatsapp-chats";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import type { WhatsAppHolderProblem, WhatsAppNumbersControls } from "@/lib/whatsapp-numbers";
 import { Select } from "./Select";
+import { WhatsAppConnectionSection } from "./WhatsAppConnection";
 import { PickSwitch, SCOPE_TEXT } from "./WhatsAppLinkWho";
+import { ChatChoices, hintClass, iconButton, labelClass, pill, primaryPill, Row } from "./WhatsAppParts";
+import { WhatsAppRuleSheet, WhatsAppRulesSection } from "./WhatsAppRules";
 import { WHATSAPP_SETUP_SCOPES, type WhatsAppSetupBot, type WhatsAppSetupDepartment } from "../../shared/whatsapp-link-setup";
 import { WHATSAPP_MAX_CHOSEN, WHATSAPP_MAX_DAILY_LIMIT, type WhatsAppHolderChange, type WhatsAppNumberChange } from "../../shared/whatsapp-number-settings";
-import type { WhatsAppChatScope, WhatsAppGroupsMode, WhatsAppHolder, WhatsAppHolderRole, WhatsAppNumberView, WhatsAppPick } from "../../shared/whatsapp-numbers";
+import type { WhatsAppChatScope, WhatsAppGroupsMode, WhatsAppHolder, WhatsAppHolderRole, WhatsAppNumberView, WhatsAppPick, WhatsAppRule } from "../../shared/whatsapp-numbers";
 
 /** Who can handle a number. */
 export interface WhatsAppPeople {
   bots: readonly WhatsAppSetupBot[];
   departments: readonly WhatsAppSetupDepartment[];
 }
-
-const pill = "inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50";
-const primaryPill = "inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full bg-ink px-3 text-[13px] font-medium leading-5 text-app transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50";
-const iconButton = "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-raised-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
-const labelClass = "text-[13px] font-medium leading-5 text-ink";
-const hintClass = "text-[12px] leading-4 text-ink-tertiary";
 
 const GROUPS: readonly WhatsAppGroupsMode[] = ["mentioned", "never", "always"];
 const ROLES: readonly WhatsAppHolderRole[] = ["answers", "send", "read"];
@@ -53,53 +50,6 @@ function holderLine(holder: WhatsAppHolder): string {
 
 const keyOf = ({ kind, id }: Pick<WhatsAppHolder, "kind" | "id">): string => `${kind}:${id}`;
 
-/** The chats of the number with a box each. A chosen chat that is not in the list yet stays chosen. */
-function ChatChoices({ numberId, names, chosen, onChange }: { numberId: string; names: WhatsAppNames; chosen: ReadonlySet<string>; onChange: (chosen: ReadonlySet<string>) => void }) {
-  const { chats, more, failed, showMore } = useWhatsAppChatChoices(numberId, names);
-  const full = chosen.size >= WHATSAPP_MAX_CHOSEN;
-  return (
-    <fieldset className="flex flex-col gap-1.5">
-      <legend className={cn(labelClass, "mb-1.5")}>{t("apps.whatsapp.numbers.scope.chosen", { count: chosen.size })}</legend>
-      {chats === null && !failed && (
-        <p role="status" className="inline-flex items-center gap-2 text-[13px] leading-5 text-ink-secondary">
-          <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
-          {t("apps.whatsapp.link.waiting")}
-        </p>
-      )}
-      {failed && <p role="alert" className="text-[12px] leading-4 text-danger">{t("apps.whatsapp.holder.chatsFailed")}</p>}
-      {chats?.length === 0 && <p className={hintClass}>{t("apps.whatsapp.chats.empty")}</p>}
-      {chats && chats.length > 0 && (
-        <ul className="flex flex-col rounded-xl border border-hairline/40 p-1">
-          {chats.map((chat) => {
-            const checked = chosen.has(chat.id);
-            return (
-              <li key={chat.id}>
-                <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] leading-5 text-ink hover:bg-raised/60">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={full && !checked}
-                    onChange={() => {
-                      const next = new Set(chosen);
-                      if (!next.delete(chat.id)) next.add(chat.id);
-                      onChange(next);
-                    }}
-                    className="size-4 shrink-0 accent-[var(--color-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  />
-                  <span dir="auto" className="min-w-0 truncate">{chat.name}</span>
-                  {chat.private && <Lock size={12} role="img" aria-label={t("apps.whatsapp.chats.private")} className="shrink-0 text-ink-tertiary" />}
-                </label>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {more && <button type="button" onClick={showMore} className={cn(pill, "self-start")}>{t("apps.whatsapp.chats.more")}</button>}
-      {chosen.size === 0 && <p className={hintClass}>{t("apps.whatsapp.holder.chooseOne")}</p>}
-    </fieldset>
-  );
-}
-
 /** Adds a bot or a department to a number, or changes one that is there. */
 function HolderSheet({ number, holder, people, onSave, onBack }: {
   number: WhatsAppNumberView;
@@ -117,6 +67,7 @@ function HolderSheet({ number, holder, people, onSave, onBack }: {
   const [scope, setScope] = useState<WhatsAppChatScope>(holder?.scope ?? "all");
   const [pick, setPick] = useState<WhatsAppPick>(holder?.pick ?? "free");
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(holder?.chosen));
+  const [refused, setRefused] = useState(0);
   const [problem, setProblem] = useState<WhatsAppHolderProblem | null>(null);
   const [busy, setBusy] = useState(false);
   const backRef = useRef<HTMLButtonElement>(null);
@@ -138,6 +89,7 @@ function HolderSheet({ number, holder, people, onSave, onBack }: {
     const result = await onSave(change);
     if (!mounted.current) return;
     setBusy(false);
+    if (result === "no_chat") setRefused((times) => times + 1);
     if (result === null) onBack();
     else setProblem(result);
   };
@@ -219,7 +171,7 @@ function HolderSheet({ number, holder, people, onSave, onBack }: {
               {WHATSAPP_SETUP_SCOPES.map((value) => <option key={value} value={value}>{t(SCOPE_TEXT[value])}</option>)}
             </Select>
           </div>
-          {scope === "chosen" && <ChatChoices numberId={number.id} names={{ bots: people.bots, number: number.name }} chosen={chosen} onChange={setChosen} />}
+          {scope === "chosen" && <ChatChoices numberId={number.id} names={{ bots: people.bots, number: number.name }} chosen={chosen} saved={holder?.chosen} refused={refused} max={WHATSAPP_MAX_CHOSEN} onChange={setChosen} />}
         </>
       )}
 
@@ -231,18 +183,6 @@ function HolderSheet({ number, holder, people, onSave, onBack }: {
         {holder && <button type="button" disabled={busy} onClick={() => void save({ action: "remove", kind: holder.kind, id: holder.id })} className={cn(pill, "ms-auto")}>{t("apps.whatsapp.holder.remove")}</button>}
       </div>
     </form>
-  );
-}
-
-function Row({ label, hint, hintId, children }: { label: ReactNode; hint?: string; hintId?: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-2.5">
-      <div className="min-w-0 text-[13px] leading-5 text-ink">
-        {label}
-        {hint && <p id={hintId} className={hintClass}>{hint}</p>}
-      </div>
-      <div className="flex min-w-0 shrink-0 items-center gap-2 text-end text-[13px] leading-5 text-ink-secondary tabular-nums">{children}</div>
-    </div>
   );
 }
 
@@ -285,18 +225,22 @@ function DailyLimit({ value, disabled, onSave }: { value: number; disabled: bool
   );
 }
 
-/** The Who handles it tab of one number: its bots and departments with a sheet for each one, and the settings of the number. */
+/** The Who handles it tab of one number: its bots and departments with a sheet for each one, the settings of the number, and in Advanced its rules and connection. */
 export function WhatsAppHoldersTab({ number, people, controls }: {
   number: WhatsAppNumberView;
   people: WhatsAppPeople;
-  controls: Pick<WhatsAppNumbersControls, "change" | "setHolder">;
+  controls: Pick<WhatsAppNumbersControls, "change" | "setHolder" | "setRule">;
 }) {
   /** The key of the holder with an open sheet, `new` for a new one, or null. */
   const [sheet, setSheet] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const returnTo = useRef<string | null>(null);
+  /** Where the focus goes when a sheet closes: the row that opened it, or the button when the row is gone. */
+  const returnTo = useRef<{ row: string; button: string } | null>(null);
+  const advanced = useAdvancedMode();
+  /** The rule with an open sheet as it was then, `new` for a new one, or null. */
+  const [ruleSheet, setRuleSheet] = useState<WhatsAppRule | "new" | null>(null);
   const open = sheet === null || sheet === "new" ? undefined : number.holders.find((holder) => keyOf(holder) === sheet);
   const shown = sheet !== null && (sheet === "new" || open !== undefined);
   // The one of the open sheet can be removed here or in another window.
@@ -304,14 +248,14 @@ export function WhatsAppHoldersTab({ number, people, controls }: {
     if (sheet !== null && !shown) setSheet(null);
   }, [sheet, shown]);
   useEffect(() => {
-    if (shown || returnTo.current === null) return;
-    const row = rootRef.current?.querySelector<HTMLElement>(`[data-whatsapp-holder-row="${CSS.escape(returnTo.current)}"]`);
+    if (shown || ruleSheet !== null || returnTo.current === null) return;
+    const { row, button } = returnTo.current;
     returnTo.current = null;
-    (row ?? rootRef.current?.querySelector<HTMLElement>("[data-whatsapp-holder-row=new]"))?.focus();
-  }, [shown]);
+    (rootRef.current?.querySelector<HTMLElement>(row) ?? rootRef.current?.querySelector<HTMLElement>(button))?.focus();
+  }, [shown, ruleSheet]);
 
   const openSheet = (key: string) => {
-    returnTo.current = key;
+    returnTo.current = { row: `[data-whatsapp-holder-row="${CSS.escape(key)}"]`, button: "[data-whatsapp-holder-row=new]" };
     setSheet(key);
   };
   const change = async (what: WhatsAppNumberChange) => {
@@ -333,6 +277,9 @@ export function WhatsAppHoldersTab({ number, people, controls }: {
         onBack={() => setSheet(null)}
       />
     );
+  }
+  if (ruleSheet !== null) {
+    return <WhatsAppRuleSheet number={number} {...(ruleSheet === "new" ? {} : { rule: ruleSheet })} people={people} onSave={(what) => controls.setRule(number.id, what)} onBack={() => setRuleSheet(null)} />;
   }
   return (
     <div ref={rootRef} className="flex flex-col gap-4">
@@ -381,6 +328,20 @@ export function WhatsAppHoldersTab({ number, people, controls }: {
         </Row>
       </div>
       {failed && <p role="alert" className="text-[13px] leading-5 text-danger">{t("apps.whatsapp.link.saveFailed")}</p>}
+      {advanced && (
+        <>
+          <WhatsAppRulesSection
+            number={number}
+            onChange={(what) => controls.setRule(number.id, what)}
+            onOpen={(rule, index) => {
+              // A changed rule has a new id, and its place stays.
+              returnTo.current = { row: `[data-whatsapp-rule-row="${index}"]`, button: "[data-whatsapp-rule-row=new]" };
+              setRuleSheet(rule);
+            }}
+          />
+          <WhatsAppConnectionSection number={number} />
+        </>
+      )}
     </div>
   );
 }

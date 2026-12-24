@@ -43,9 +43,9 @@ beforeEach(async () => {
   requests = [];
   answers = {};
   records = [
-    { id: a, name: "Shop", phone: "+15550100101", status: { state: "connected" }, holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
-    { id: b, phone: "+15550100102", status: { state: "reconnecting" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
-    { id: c, status: { state: "signed_out" }, holders: [{ id: "gone", kind: "bot", role: "read", scope: "all" }], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
+    { id: a, name: "Shop", phone: "+15550100101", status: { state: "connected" }, holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
+    { id: b, phone: "+15550100102", status: { state: "reconnecting" }, holders: [], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
+    { id: c, status: { state: "signed_out" }, holders: [{ id: "gone", kind: "bot", role: "read", scope: "all" }], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
   ];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
     const method = (init.method ?? "GET") as "GET" | "POST" | "PATCH" | "DELETE";
@@ -295,6 +295,46 @@ describe("who handles a number", () => {
     expect(controls.numbers![0]!.groups).toBe("never");
   });
 
+  it.each([["answers", 200], ["fails", 500]])("ends a change only when the list is from after it, also when a poll took the place of its own read, which %s late", async (_how, status) => {
+    await render(true);
+    const reads: (() => void)[] = [];
+    answers.POST = async () => { records = records.map((record) => ({ ...record, dailyLimit: 5 })); return ok(); };
+    answers.GET = () => new Promise((done) => { const now = records; const first = reads.length === 0; reads.push(() => done(first ? { status, body: { numbers: now } } : ok({ numbers: now }))); });
+    const done = vi.fn();
+    // The read of the change begins, and then the poll.
+    await act(async () => { void controls.setRule(b, { action: "move", rule: "r1", before: null }).then(done); });
+    await pass(WHATSAPP_NUMBERS_POLL_MS);
+    expect(reads).toHaveLength(2);
+    await act(async () => reads[0]!());
+    expect(done).not.toHaveBeenCalled();
+    expect(controls.numbers![0]!.dailyLimit).toBe(30);
+    await act(async () => reads[1]!());
+    expect(done).toHaveBeenCalledWith(null);
+    expect(controls.numbers![0]!.dailyLimit).toBe(5);
+    delete answers.GET;
+  });
+
+  it("reads again when the list after a change fails, and says so until it has a new one", async () => {
+    await render(true);
+    const move = () => act(async () => { expect(await controls.setRule(b, { action: "move", rule: "r1", before: null })).toBeNull(); });
+    let fails = 1;
+    answers.GET = async () => ((fails -= 1) >= 0 ? { status: 500, body: {} } : ok({ numbers: records }));
+    records = records.map((record) => ({ ...record, dailyLimit: 5 }));
+    await move();
+    expect(controls).toMatchObject({ problem: null, numbers: [{ dailyLimit: 5 }, {}, {}] });
+    fails = 2;
+    await move();
+    expect(controls.problem).toMatchObject({ kind: "list" });
+    expect(ids()).toEqual([a, b, c]);
+    await pass(WHATSAPP_NUMBERS_POLL_MS);
+    expect(controls.problem).toBeNull();
+    // A change that was not saved has its own words.
+    answers.POST = async () => ({ status: 500, body: {} });
+    fails = 2;
+    await act(async () => { expect(await controls.setRule(b, { action: "remove", rule: "r1" })).toBe("failed"); });
+    expect(controls.problem).toBeNull();
+  });
+
   it("sends a holder and says why it was not saved", async () => {
     await render(true);
     const add = { action: "add", kind: "bot", id: "b1", role: "read", scope: "all" } as const, remove = { action: "remove", kind: "bot", id: "b1" } as const;
@@ -312,6 +352,24 @@ describe("who handles a number", () => {
     answers.POST = async () => ({ status: 409, body: { error: "No.", code: "not_running" } });
     expect(await save(add)).toBe("failed");
     // Another window removed it first, so what the person wants is so.
+    answers.POST = async () => ({ status: 409, body: { error: "No.", code: "gone" } });
+    expect(await save(remove)).toBeNull();
+  });
+
+  it("sends a rule and says why it was not saved", async () => {
+    await render(true);
+    const move = { action: "move", rule: "r1", before: null } as const, remove = { action: "remove", rule: "r1" } as const;
+    const save = async (what: typeof move | typeof remove) => {
+      let problem: unknown;
+      await act(async () => { problem = await controls.setRule(b, what); });
+      return problem;
+    };
+    expect(await save(move)).toBeNull();
+    expect(sent("POST")).toEqual([{ method: "POST", path: `${NUMBERS}/${b}/rules`, body: move }]);
+    for (const [code, problem] of [["no_holder", "no_holder"], ["taken", "taken"], ["gone", "gone"], ["no_chat", "no_chat"], ["full", "full"], ["not_running", "failed"]]) {
+      answers.POST = async () => ({ status: 409, body: { error: "No.", code } });
+      expect(await save(move)).toBe(problem);
+    }
     answers.POST = async () => ({ status: 409, body: { error: "No.", code: "gone" } });
     expect(await save(remove)).toBeNull();
   });

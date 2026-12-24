@@ -29,7 +29,7 @@ let requests: { method: string; path: string }[];
 let answer: { status: number; body: unknown };
 
 const number = (id: string, name: string | undefined, holders: Holder[]): WhatsAppNumberRecord =>
-  ({ id, ...(name === undefined ? {} : { name }), phone: "+15550100101", status: { state: "connected" }, holders, groups: "mentioned", privateCount: 0, dailyLimit: 30 });
+  ({ id, ...(name === undefined ? {} : { name }), phone: "+15550100101", status: { state: "connected" }, holders, rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 });
 const bot = (id: string, role: Holder["role"]): Holder => ({ id, kind: "bot", role, scope: "all" });
 const department = (members: string[]): Holder => ({ id: "Customer service", kind: "department", role: "answers", scope: "all", pick: "free", members });
 const serve = (...numbers: WhatsAppNumberRecord[]) => { answer = { status: 200, body: { numbers } }; };
