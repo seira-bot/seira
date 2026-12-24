@@ -15,6 +15,7 @@ import { createWhatsAppNumbers, type WhatsAppNumbers } from "./numbers.ts";
 import { type NumbersConfigStore, openNumbersConfig } from "./numbers-config.ts";
 import { createOwnPhones } from "./own-phones.ts";
 import { attachChatStore } from "./store-events.ts";
+import { WHATSAPP_ACTIVITY_LIMIT, type WhatsAppActivityLine } from "../../shared/whatsapp-activity.ts";
 import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
 import { createWhatsAppSupervisor, type WhatsAppSupervisorOptions } from "./supervisor.ts";
 import { keepWhatsAppUpdated } from "./update.ts";
@@ -61,6 +62,8 @@ export interface WhatsAppHost {
   handles(bot: string): boolean;
   /** Deletes a message that a bot sent, for everyone. */
   unsend(numberId: string, chat: string, message: string): Promise<UnsendResult>;
+  /** What bots did with a number, the newest first. */
+  activity(numberId: string): WhatsAppActivityLine[] | "no_number" | "not_running";
   /** The linked numbers. Undefined while WhatsApp does not run. */
   numbers(): WhatsAppNumbers | undefined;
   /** Links new numbers. Undefined while WhatsApp does not run. A stop ends every open link. */
@@ -202,6 +205,14 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     endQuiet(numberId, chat) {
       if (!current) return "not_running";
       return current.chats.delivery.endQuiet(numberId, chat) ? "ended" : "no_chat";
+    },
+    activity(numberId) {
+      if (!current) return "not_running";
+      if (!current.numbers.list().some(({ id }) => id === numberId)) return "no_number";
+      return current.chats.outbox.activity(numberId, WHATSAPP_ACTIVITY_LIMIT).map(({ at, event, detail }) => {
+        const [bot = "", to = ""] = detail.split(" ");
+        return event === "handoff" ? { at, event, bot, to } : { at, event, bot };
+      });
     },
     async tool(name, caller, args) {
       if (!current) return { ok: false, error: "WhatsApp isn't running now." };

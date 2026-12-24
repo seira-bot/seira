@@ -861,6 +861,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["whatsappKeepsAssignments"],
   },
   {
+    id: "whatsapp-activity",
+    name: "WhatsApp activity",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Activity tab (shown only while the WhatsApp preview is on)",
+    does: "Lists what bots did with one number, the newest first: a message sent, a message unsent, or a chat handed to another bot, each with its time. It shows no words and no names of chats.",
+  },
+  {
     id: "whatsapp-chats",
     name: "WhatsApp chats",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",
