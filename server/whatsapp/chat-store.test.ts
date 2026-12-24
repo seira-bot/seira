@@ -107,6 +107,15 @@ describe("file modes (AC-46)", () => {
     expect(statSync(join(dir, "media")).mode & 0o777).toBe(0o700);
   });
 
+  it.skipIf(!posix)("repairs the files that SQLite keeps beside the database, which a stop can leave there", () => {
+    const { dir, store } = open();
+    store.store(number, msg({}), "live");
+    const beside = [`${store.file}-wal`, `${store.file}-shm`];
+    for (const file of beside) chmodSync(file, 0o666);
+    stores.push(openChatStore({ dir }));
+    for (const file of beside) expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
   it.skipIf(!posix)("keeps wa/ and wa/media/ owner-only when the data folder setting allows group access", () => {
     vi.stubEnv("SEIRA_DATA_DIR_GROUP_ACCESS", "1");
     const dir = join(tempDir(), "wa");

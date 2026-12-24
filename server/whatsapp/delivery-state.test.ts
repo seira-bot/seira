@@ -123,6 +123,7 @@ describe("messages that no bot has got", () => {
 
 describe("the quiet period", () => {
   it("runs 30 minutes from the last message of the person's own phone, and only starts for words", () => {
+    expect(WA_QUIET_MS).toBe(30 * 60_000);
     const { chats } = setup();
     chats.store("n1", msg("A"), "live");
     const quiet = () => chats.delivery.chat("n1", ANN).quietUntil;

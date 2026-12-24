@@ -1877,3 +1877,56 @@ async fn a_message_that_cannot_be_kept_still_goes_to_the_server_once() {
     helper.answer(&message, "stored");
     helper.shutdown().await;
 }
+
+/// Prints the memory of this process before and after `SEIRA_WA_NUMBERS` numbers connect. The WhatsApp server of the
+/// tests runs in the same process, so the difference is a little more than what the helper needs.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a measurement that a person runs with scripts/bench-whatsapp.ts"]
+async fn memory_of_connected_numbers() {
+    let count: usize = std::env::var("SEIRA_WA_NUMBERS").unwrap().parse().unwrap();
+    let numbers: Vec<String> = (1..=count).map(|index| format!("n{index}")).collect();
+    let rig = Rig {
+        server: WhatsApp::start(&["ref"]),
+        uploads: Arc::default(),
+        folder: TempDir::new().unwrap(),
+    };
+    let backend = rig.open().await;
+    for number in &numbers {
+        let scan = |code: seira_wa::backend::Code| rig.server.scan(code.value());
+        let linked = backend
+            .link_qr(CancellationToken::new(), number, scan)
+            .await;
+        assert_eq!(linked, Ok(()));
+    }
+    drop(backend);
+
+    let mut helper = Helper::without_numbers(&rig).await;
+    sleep(Duration::from_secs(1)).await;
+    let before = resident_kb();
+    let connections = rig.server.connections();
+    helper.has(&numbers.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut waiting: HashSet<&str> = numbers.iter().map(String::as_str).collect();
+    while !waiting.is_empty() {
+        let event = helper.event("status").await;
+        if event["state"] == "connected" {
+            waiting.remove(event["number"].as_str().unwrap());
+        }
+    }
+    assert_eq!(rig.server.connections(), connections + count);
+    sleep(Duration::from_secs(3)).await;
+    let after = resident_kb();
+    println!(
+        "{}",
+        json!({ "numbers": count, "beforeKb": before, "afterKb": after })
+    );
+    helper.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+fn resident_kb() -> u64 {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|line| line.starts_with("VmRSS:"));
+    let size = line.unwrap().split_whitespace().nth(1).unwrap();
+    size.parse().unwrap()
+}

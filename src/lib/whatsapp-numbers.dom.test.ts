@@ -159,7 +159,8 @@ describe("rename", () => {
 });
 
 describe("remove (AC-27)", () => {
-  it("takes the number off the page at once, and tells the server only after the Undo time", async () => {
+  it("takes the number off the page at once, and tells the server only after the Undo time of 10 seconds", async () => {
+    expect(UNDO_MS).toBe(10_000);
     await render(true);
     await act(async () => controls.remove(a));
     expect(ids()).toEqual([b, c]);
