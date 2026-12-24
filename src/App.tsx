@@ -122,7 +122,7 @@ import { openThread } from "@/state/thread-navigation";
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
   useTeamChats(state.config);
-  const needsYou = needsYouVersion(state.bots, state.groups, state.notifications);
+  const needsYou = needsYouVersion(state.bots, state.groups, state.notifications, state.instances);
   useTeamPeopleLoader(state.config, needsYou);
   useInboxLoader(`${inboxVersion(state.bots) ?? ""}|${needsYou}`);
   useEffect(() => { refreshPublishedApps(); }, []);

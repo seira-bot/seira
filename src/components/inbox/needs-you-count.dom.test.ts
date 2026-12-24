@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +23,7 @@ import type { InboxRow, InboxView } from "../../../shared/inbox";
 import type { NeedsYouItem } from "../../../shared/today";
 import { closeInbox, currentInboxPanel, setInboxSupport, setInboxView, settleInboxRow } from "@/state/inbox";
 import { setNeedsYou } from "@/state/needs-you";
+import { publishLiveFrame, publishMissedFrames } from "@/lib/live-events";
 import { SidebarInboxRow } from "../SidebarInboxRow";
 import { WindowFrameBar } from "../WindowFrameBar";
 import { NeedsYouBadge } from "./needs-you-count";
@@ -42,8 +45,8 @@ const ask: NeedsYouItem = { kind: "question", id: "ask", at: AT, botId: "noa", t
 
 let root: Root, host: HTMLElement;
 const setUnreadCount = vi.fn();
-const mount = (changed = "1") => act(async () => {
-  root.render(createElement(Fragment, null, createElement(NeedsYouBadge, { changed }), createElement(WindowFrameBar), createElement(SidebarInboxRow, { icons: false, large: false, running: false })));
+const mount = (changed = "1", large = false) => act(async () => {
+  root.render(createElement(Fragment, null, createElement(NeedsYouBadge, { changed }), createElement(WindowFrameBar), createElement(SidebarInboxRow, { icons: false, large, running: false })));
 });
 const frame = () => host.querySelector<HTMLButtonElement>("[data-frame-inbox]");
 const frameCount = () => host.querySelector("[data-frame-inbox-count]")?.textContent ?? "";
@@ -81,6 +84,13 @@ describe("the number of things that need the person", () => {
     expect(frame()!.getAttribute("aria-label")).toBe("Inbox");
   });
 
+  it("is a number, not only a dot, on the row of the Simple sidebar too", async () => {
+    setInboxView(view(approval, news("n1")));
+    setNeedsYou([ask, failedRun("f1")]);
+    await mount("1", true);
+    expect([rowCount(), frameCount()]).toEqual(["2", "2"]);
+  });
+
   it("goes to the desktop app's badge in place of the title, and clears it at zero", async () => {
     Object.assign(window, { ogb: { setUnreadCount } });
     await mount();
@@ -91,6 +101,27 @@ describe("the number of things that need the person", () => {
     expect(document.title).toBe("Seira");
     await act(async () => { setInboxView(view()); setNeedsYou([]); });
     expect(setUnreadCount).toHaveBeenLastCalledWith(0);
+  });
+
+  it.each(["todos", "routine.run", "missed frames"])("goes down after %s, with no change to a bot or the Inbox", async (kind) => {
+    setInboxView(view());
+    server.needs = [failedRun("f1")];
+    await mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(document.title).toBe("(1) Seira");
+    server.needs = [];
+    await act(async () => {
+      if (kind === "missed frames") publishMissedFrames();
+      else publishLiveFrame({ kind } as Parameters<typeof publishLiveFrame>[0]);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect([rowCount(), document.title]).toEqual(["", "Seira"]);
+  });
+
+  it("is mounted once in the app, and follows the sign-ins of the AIs", () => {
+    const app = readFileSync(join(process.cwd(), "src", "App.tsx"), "utf8");
+    expect(app.match(/<NeedsYouBadge changed=\{needsYou\} \/>/g)).toHaveLength(1);
+    expect(app).toMatch(/needsYou = needsYouVersion\([^)]*state\.instances\)/);
   });
 
   it("opens and closes the Inbox from the window's bar", async () => {
