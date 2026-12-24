@@ -15,8 +15,9 @@ export interface AgentsConversation {
   /** Only bots or automation drive it (`botDrivenConversation`): no turn in it is a person's own message to pick a computer for. */
   botDriven?: boolean;
   /** `x`: a research credential is held (a treg key or a plan's); `research`: research works for it too; `appHosting`:
-   * the plan's included app hosting reaches this server. */
-  host: { skillAuthoring: boolean; sharedComputers: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; x: boolean; research: boolean; imageGeneration: boolean; meetings?: boolean; appHosting?: boolean; localVm: boolean };
+   * the plan's included app hosting reaches this server;
+   * `subagentGroups`: bots may propose groups of helper tasks here. */
+  host: { skillAuthoring: boolean; sharedComputers: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; x: boolean; research: boolean; imageGeneration: boolean; meetings?: boolean; appHosting?: boolean; localVm: boolean; subagentGroups?: boolean };
 }
 
 /** What one turn may do. Its bearer carries this to the harness, which checks it on every call. */
@@ -52,6 +53,7 @@ export function agentsServerEnv(conversation: AgentsConversation, turn: AgentsTu
     SEIRA_APP_HOSTING: flag(host.appHosting === true),
     SEIRA_COMPUTER_SELECTION: flag(!conversation.room && bot.computer !== "off" && !conversation.botDriven),
     SEIRA_LOCAL_VM: flag(host.localVm),
+    SEIRA_SUBAGENT_GROUPS: flag(host.subagentGroups === true && !conversation.room && !conversation.botDriven),
     [TOOLS_OFF_ENV]: (bot.toolsOff ?? []).join(","),
   };
 }

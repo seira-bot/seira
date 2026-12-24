@@ -25,7 +25,7 @@ import type { QuestionRequestCardData } from "./ask-question.ts";
 import type { AutomationLine, RoutineRunCardData } from "./routine-run.ts";
 import type { WidgetPayload } from "./widget.ts";
 import type { AppFromRef, AppPayload, AppPointedRef } from "./app.ts";
-import type { GroupGoalRunCardData } from "./group-goal-run.ts"; import type { BurstCardData } from "./burst.ts";
+import type { GroupGoalRunCardData } from "./group-goal-run.ts"; import type { BurstCardData } from "./burst.ts"; import type { SubagentGroupField } from "./subagent-group.ts";
 import type { RuntimeEvent } from "./runtime-events.ts";
 import type { NotificationLogEntry } from "./notification.ts";
 import type { Routine, RoutineRun } from "./routines.ts"; import type { WorkflowFrame } from "./workflows.ts";
@@ -422,7 +422,7 @@ export type CardAnswerer = (
 export const EXCERPT_SUMMARY_HEADER = "Historical excerpts in chronological order; newer corrections override older requests. These excerpts may omit earlier details.";
 
 /** One transcript line, serialized as stored. */
-export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, TeamSuggestionFields, WaitLineField, BugReportField, SuggestedRepliesField, TaskSuggestionsField, TodoBatchField, UiPlaceField, ThemeCardField, ThreadLineFields, WhiteboardMessageFields, DocumentMessageFields, SheetMessageFields {
+export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, TeamSuggestionFields, WaitLineField, BugReportField, SuggestedRepliesField, TaskSuggestionsField, SubagentGroupField, TodoBatchField, UiPlaceField, ThemeCardField, ThreadLineFields, WhiteboardMessageFields, DocumentMessageFields, SheetMessageFields {
   roomRequest?: { id: string; phase: "request" | "result" };
   id: string;
   role: "bot" | "user";

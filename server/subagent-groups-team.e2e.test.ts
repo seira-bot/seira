@@ -194,6 +194,18 @@ it("the groups of someone whose access to the bot is lowered to viewing end", as
   await share({ everyone: "chat", people: {} });
 }, hostTimeout(60_000));
 
+it("a group is there only for who sees its chat, and only its approver or an Owner stops it by itself", async () => {
+  const own = await team.as(ada, "POST", "/api/bots", { name: "Diary", visibility: "admins" });
+  expect(own.status, JSON.stringify(own.body)).toBe(201);
+  const hidden = group(ADA, own.body.bot.threadId, own.body.bot.id), his = group(TOM);
+  const act = (token: string, id: string, path = "") => team.as(token, path ? "POST" : "GET", `/api/subagent-groups/${id}${path}`, path ? {} : undefined);
+  expect([(await act(ada, hidden)).status, (await act(tom, hidden)).status, (await act(tom, hidden, "/stop")).status]).toEqual([200, 404, 404]);
+  expect([(await act(priya, his)).status, (await act(priya, his, "/stop")).status]).toEqual([200, 403]);
+  expect(outcome(his)).toBe("running");
+  expect((await act(tom, his, "/stop")).status).toBe(200);
+  expect(outcome(his)).toBe("stopped");
+}, hostTimeout(60_000));
+
 it("the roster check asks about an approver who has no session, and ends the groups of one who is not listed", async () => {
   const uma = (await team.pair({ email: "uma@acme.test", role: "member" })).token!;
   expect((await team.as(uma, "POST", "/api/auth/logout")).status).toBeLessThan(300);

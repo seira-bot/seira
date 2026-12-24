@@ -16,6 +16,13 @@ export interface WhatsAppSetupDepartment {
   members: readonly string[];
 }
 
+/** What the server saves for a number that was just linked. Without a holder, nobody handles the number yet. */
+export interface WhatsAppNumberSetup {
+  /** Missing when the person gave no name. */
+  name?: string;
+  holder: { kind: "bot"; id: string; scope: WhatsAppChatScope } | { kind: "department"; id: string; scope: WhatsAppChatScope; pick: WhatsAppPick } | null;
+}
+
 /** What the person picks on the step after a number is linked. */
 export interface WhatsAppLinkSetup {
   name: string;
@@ -59,6 +66,18 @@ export function holdersFromSetup(setup: WhatsAppLinkSetup, bots: readonly WhatsA
     return department ? [{ id: holderId, name: department.name, kind: "department", role: "answers", scope: setup.scope, pick: setup.pick }] : [];
   }
   return [];
+}
+
+/** The request that saves the step. */
+export function numberSetupOf(setup: WhatsAppLinkSetup): WhatsAppNumberSetup {
+  const name = renamedNumber("", setup.name);
+  const { scope, pick } = setup;
+  const holder = setup.choice === "bot" && setup.botId !== null
+    ? { kind: "bot" as const, id: setup.botId, scope }
+    : setup.choice === "department" && setup.departmentId !== null
+      ? { kind: "department" as const, id: setup.departmentId, scope, pick }
+      : null;
+  return { ...(name === "" ? {} : { name }), holder };
 }
 
 /** The number as the number page shows it right after linking. */

@@ -389,6 +389,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/internal/shared-computers
 /api/internal/skills
 /api/internal/skills/stage
+/api/internal/subagent-groups
 /api/internal/suggested-replies
 /api/internal/task-suggestions
 /api/internal/team-library
@@ -544,6 +545,9 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/storage/history
 /api/storage/history/clear
 /api/storage/tmp/clear
+/api/subagent-groups/:id
+/api/subagent-groups/:id/approve
+/api/subagent-groups/:id/stop
 /api/subagent-groups/models
 /api/sync
 /api/sync/changes
@@ -660,7 +664,10 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/webhooks/:id/test
 /api/whatsapp/install
 /api/whatsapp/install/file
+/api/whatsapp/links
+/api/whatsapp/links/:id
 /api/whatsapp/numbers/:id/chats/:id/answer-now
+/api/whatsapp/numbers/:id/setup
 /api/window-prefs
 /api/workflow-runs/:id
 /api/workflow-runs/:id/steps/:id/run-again

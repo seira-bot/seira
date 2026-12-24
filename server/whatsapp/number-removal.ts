@@ -24,6 +24,14 @@ export type NumberRemovalsOptions = {
 
 export interface NumberRemovals {
   /**
+   * Writes down the id of a number before it is linked. Until `keep`, the next start removes it like any other number
+   * here, so a link that this server did not see to its end leaves no linked device behind. It throws when it could not
+   * be written down: then do not start the link.
+   */
+  reserve(numberId: string): void;
+  /** The number is linked and has its record. It throws when that could not be written down: then remove the number. */
+  keep(numberId: string): void;
+  /**
    * Removes a number for good. When it returns, the removal is on disk, the driver has forgotten the number, and its
    * records, chats and files are deleted. What fails is tried again. The linked device is signed out after that, as soon as
    * the engine can do it. A removed id is never used again: a new link of the same phone needs a new id.
@@ -52,13 +60,16 @@ export function openNumberRemovals(options: NumberRemovalsOptions): NumberRemova
   const log = options.log ?? ((line: string) => console.warn(`whatsapp removal: ${line}`));
 
   const unfinished = new Set(readRemovals(file));
+  /** Numbers that are being linked now. */
+  const reserved = new Set<string>();
   const timers = new Set<NodeJS.Timeout>();
   const idle: (() => void)[] = [];
   let closed = false;
 
-  function save(ids: Iterable<string>): void {
+  /** Writes down every number but `without`. */
+  function save(without?: string): void {
     ensurePrivateDir(options.dir, { groupAccess: false });
-    writeFileDurably(file, `${JSON.stringify({ numbers: [...ids] })}\n`, { mode: 0o600 });
+    writeFileDurably(file, `${JSON.stringify({ numbers: [...unfinished, ...reserved].filter((id) => id !== without) })}\n`, { mode: 0o600 });
   }
 
   function attempt(step: () => void, failure: string): boolean {
@@ -115,7 +126,7 @@ export function openNumberRemovals(options: NumberRemovalsOptions): NumberRemova
     for (let retryMs = FIRST_RETRY_MS; ; retryMs = Math.min(MAX_RETRY_MS, retryMs * 2)) {
       signedOut ||= await signOut(numberId);
       if (closed) return;
-      if (erased && signedOut && attempt(() => save([...unfinished].filter((id) => id !== numberId)), "a finished removal could not be written down yet")) {
+      if (erased && signedOut && attempt(() => save(numberId), "a finished removal could not be written down yet")) {
         unfinished.delete(numberId);
         if (unfinished.size === 0) for (const done of idle.splice(0)) done();
         return;
@@ -145,11 +156,34 @@ export function openNumberRemovals(options: NumberRemovalsOptions): NumberRemova
   }
 
   return {
+    reserve(numberId) {
+      if (closed) throw new Error("The removals are closed.");
+      reserved.add(numberId);
+      try {
+        save();
+      } catch (error) {
+        reserved.delete(numberId);
+        throw error;
+      }
+    },
+    keep(numberId) {
+      if (closed) throw new Error("The removals are closed.");
+      save(numberId);
+      reserved.delete(numberId);
+    },
     remove(numberId) {
       if (closed) throw new Error("The removals are closed.");
       if (unfinished.has(numberId)) return;
-      save([...unfinished, numberId]);
       unfinished.add(numberId);
+      // A reserved number is on disk already.
+      if (!reserved.delete(numberId)) {
+        try {
+          save();
+        } catch (error) {
+          unfinished.delete(numberId);
+          throw error;
+        }
+      }
       driver.unregister(numberId);
       begin(numberId);
     },

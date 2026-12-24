@@ -438,6 +438,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   const removedNumbers = new Set<string>();
   /** False from a removal until the file was rewritten after it. */
   let rewritten = true;
+  /** True after this store rewrote the file. */
+  let rewrittenOnce = false;
 
   /** Runs `work` in one transaction. A failure rolls everything back and throws to the caller. */
   function inTransaction<T>(work: () => T): T {
@@ -748,17 +750,21 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     removeNumber(numberId) {
       // Before the deletion, so a running import writes nothing more also when the deletion fails.
       removedNumbers.add(numberId);
+      // After a start the file can still hold text that an earlier process deleted and did not rewrite.
+      let held = !rewrittenOnce;
       const droppedMedia = inTransaction(() => {
         const hashes = (numberMediaHashes.all(numberId) as { sha256: string }[]).map((row) => row.sha256);
         eraseNumberSearch.run(numberId);
         for (const { name } of numberTables.all() as { name: string }[]) {
-          db.prepare(`DELETE FROM "${name.replaceAll('"', '""')}" WHERE number_id = ?`).run(numberId);
+          const { changes } = db.prepare(`DELETE FROM "${name.replaceAll('"', '""')}" WHERE number_id = ?`).run(numberId);
+          if (name !== "wa_number" && Number(changes) > 0) held = true;
         }
         // FTS5 keeps the words of a deleted row in its index until the parts of the index are merged.
         db.exec("INSERT INTO wa_message_fts (wa_message_fts) VALUES ('optimize')");
         return hashes.filter((sha256) => !mediaInUse.get(sha256));
       });
-      rewritten = false;
+      // A link that never ended well has no row but the one of the number itself, and a rewrite blocks the server.
+      if (held) rewritten = false;
       return { droppedMedia };
     },
     clearRemovedText() {
@@ -766,6 +772,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         // SQLite leaves old copies of rows in the unused part of pages that it split. Only a rewrite of the file drops them.
         db.exec("VACUUM");
         rewritten = true;
+        rewrittenOnce = true;
       }
       // SQLite reports a checkpoint that a reader blocks in its answer, not as an error.
       const { busy } = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number };

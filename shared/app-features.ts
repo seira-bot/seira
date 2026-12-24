@@ -25,8 +25,8 @@ export interface AppFeature {
 
 export const APP_FEATURE_DOES_MAX = 240;
 
-/** Agent tools that no person sees or asks about by name. */
-export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_read", "suggest_replies", "suggest_tasks", "react_to_task"]);
+/** Agent tools that no person sees or asks about by name, and propose_helpers, which no app shows a card for yet. */
+export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_read", "suggest_replies", "suggest_tasks", "react_to_task", "propose_helpers"]);
 
 export const APP_FEATURES: readonly AppFeature[] = [
   {
@@ -76,6 +76,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Panel view, the thread list next to the sidebar: a thread's ••• button or right-click, its pin and archive buttons, and Sort and Select under Search threads. On a phone: tap ••• or touch and hold a thread, a bot or a group chat, and its actions open as a sheet from the bottom",
     does: "Rename, pin, mark read or unread, snooze, archive, move to a folder (bots) or delete a thread; sort or select several. Delete asks first and offers Archive instead. Archive and snooze offer Undo (Ctrl/Cmd + Z).",
     releaseNotes: ["panelPhoneActions", "panelThreadActions", "threadUnreadSnooze"],
+  },
+  {
+    id: "track-thread",
+    name: "Track this",
+    place: "The ••• menu of a thread, the chat's own ••• menu, and in Simple mode the Details tab of the bot's panel. For a group chat, its ••• menu",
+    does: "Marks a thread as work, with a line in the chat. Don't track on the newest such line, or in the menu, takes the mark away; Rename gives the work a name. When a bot closed the thread, the line says Done, with Open result.",
   },
   {
     id: "panel-thread-keys",
@@ -826,7 +832,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-link",
     name: "Link a WhatsApp number",
     place: "Apps → All apps, the WhatsApp card, then Link a number (shown only while the WhatsApp preview is on)",
-    does: "After the phone links the number, a second step asks for its name, who handles it (One bot, A department or Several bots) and Which chats. It notes that WhatsApp may block numbers that send bulk messages.",
+    does: "The phone scans a QR code or takes an 8-character code. A second step asks for the name, who handles the number (One bot, A department or Several bots) and Which chats. Cancel, or a code that runs out, leaves no number behind.",
   },
   {
     id: "whatsapp-numbers",

@@ -14,7 +14,7 @@ import { CORE_TOOLS, OWN_SWITCH_TOOLS, serverTurnedOff, TOOL_GROUP_MEMBERS, tool
 /** Every host switch on: a Chief's Seira on a server with a cloud computer, images, hosting and research. */
 const FULLEST = {
   SEIRA_BOT_ID: "bot-full", SEIRA_SKILL_AUTHORING_ENABLED: "1", SEIRA_SHARED_COMPUTERS_ENABLED: "1", SEIRA_VOICE_NOTES: "1", SEIRA_CHIEF_OF_STAFF: "1",
-  SEIRA_COMPUTER_SELECTION: "1", SEIRA_X_RESEARCH: "1", SEIRA_RESEARCH: "1", SEIRA_TEAM_PEOPLE: "1", SEIRA_IMAGE_GENERATION: "1", SEIRA_APP_HOSTING: "1",
+  SEIRA_COMPUTER_SELECTION: "1", SEIRA_X_RESEARCH: "1", SEIRA_RESEARCH: "1", SEIRA_TEAM_PEOPLE: "1", SEIRA_IMAGE_GENERATION: "1", SEIRA_APP_HOSTING: "1", SEIRA_SUBAGENT_GROUPS: "1",
   SEIRA_MEETINGS: "1", SEIRA_SEIRA: "1",
 };
 const listed = (env: Record<string, string>) => availableTools(catalogProfileFromEnv(env));

@@ -95,6 +95,8 @@ import { formatDateTime } from "@/lib/clock-time";
 import { COMPACT_BUBBLE } from "@/lib/compact-chip";
 import { groupTranscript, isStatusActivity, liveWorkSteps, turnDurations, workedLabel } from "@/lib/activity-runs";
 import { StatusActivityRow } from "@/components/StatusActivityRow";
+import { TrackingContext } from "@/components/TrackingLine";
+import { useTrackingView } from "@/state/thread-tracking";
 import { CancelledTurnRow } from "./CancelledTurnRow";
 import { ActivityRun } from "./ActivityRun";
 import { ActivityStepLine } from "./ActivityStepLine";
@@ -745,6 +747,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const localVoice = !state.config?.macAppStore && localSystemVoiceActive();
   const locale = activeLocale();
   const busy = Boolean(bot.busy);
+  const tracking = useTrackingView(bot, bot.threadId, messages, busy, bots, dispatch);
   const stoppedAt = useStoppedAt(bot.threadId);
   const openedAt = useThreadOpenedAt(bot.threadId);
   const headerAnimated = busy || (mascotMotion?.kind ?? "none") !== "none";
@@ -1018,7 +1021,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
           ) : null}
           {windowedMessages.length === 0 && !bot.busy && !inForkPanel && <EmptyChat bot={bot} />}
-          <ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}><NeedsYouDock value={docked}>
+          <ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}><TrackingContext value={tracking}><NeedsYouDock value={docked}>
             <MessagesList
               messages={windowedMessages}
               transcript={messages}
@@ -1039,7 +1042,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               onRegenerate={regenerate}
               onReply={selectReply}
             />
-          </NeedsYouDock></PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
+          </NeedsYouDock></TrackingContext></PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
           {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
           {advanced && !bot.busy && laterCount === 0 && showRunCard && showRun(recordedRun) && (
             <VerifyCard

@@ -1,7 +1,25 @@
 export type WhatsAppLinkMethod = "qr" | "code";
 
-/** Seconds a QR code stays valid before the dialog shows a new one. */
-export const WHATSAPP_QR_LIFETIME_S = 20;
+/** Why a link ended without a number: the last code ran out, or WhatsApp or this computer ended it. */
+export type WhatsAppLinkEnd = "expired" | "failed";
+
+/**
+ * One link of a number, as the person who started it sees it. `code` is a secret that links a device to their account:
+ * the server gives it to that person only, and it is gone as soon as it runs out or the link ends.
+ * - `waiting`: there is no code now. It is on its way, or the phone took it and WhatsApp is finishing.
+ * - `linked`: `number` is the id of the new number. `phone` is missing until WhatsApp tells it.
+ */
+export type WhatsAppLinkView =
+  | { phase: "waiting" }
+  | { phase: "code"; method: WhatsAppLinkMethod; code: string; expiresInMs: number }
+  | { phase: "linked"; number: string; phone?: string }
+  | { phase: "ended"; reason: WhatsAppLinkEnd };
+
+/** What starts a link. `phone` is `+` and digits. */
+export type WhatsAppLinkRequest = { method: "qr" } | { method: "code"; phone: string };
+
+/** The answer to a start. `id` names this link in the later requests of the same person. */
+export type WhatsAppLinkStarted = WhatsAppLinkView & { id: string };
 
 const MIN_PHONE_DIGITS = 8;
 const MAX_PHONE_DIGITS = 15;
@@ -26,8 +44,5 @@ export function formatLinkCode(raw: string): string | null {
 /** What a screen reader says for a code: each character alone, so "K7QD-2PXM" is not read as a word. */
 export const spokenLinkCode = (code: string): string => code.replace("-", ", ").replace(/[A-Z0-9]/g, "$& ").trim();
 
-/** Seconds left in the QR lifetime, never below 1 while the code is shown. */
-export function qrSecondsLeft(shownAtMs: number, nowMs: number): number {
-  const left = WHATSAPP_QR_LIFETIME_S - Math.floor((nowMs - shownAtMs) / 1000);
-  return Math.min(WHATSAPP_QR_LIFETIME_S, Math.max(1, left));
-}
+/** Whole seconds until a code runs out, never below 1 while the code is shown. */
+export const linkSecondsLeft = (expiresAtMs: number, nowMs: number): number => Math.max(1, Math.ceil((expiresAtMs - nowMs) / 1000));

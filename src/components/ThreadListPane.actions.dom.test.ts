@@ -112,7 +112,7 @@ describe("Panel pane 2 thread actions, for a bot", () => {
     await draw();
     const menu = openMenu("n-beta");
     expect(menu.getAttribute("role")).toBe("menu");
-    expect([...menu.querySelectorAll<HTMLElement>("[data-panel-action]")].map((item) => item.dataset.panelAction)).toEqual(["rename", "pin", "read", "snooze", "archive", "delete"]);
+    expect([...menu.querySelectorAll<HTMLElement>("[data-panel-action]")].map((item) => item.dataset.panelAction)).toEqual(["rename", "pin", "read", "track", "snooze", "archive", "delete"]);
     expect(menu.querySelectorAll('[role="menuitemradio"][data-panel-folder]')).toHaveLength(2);
     expect(document.activeElement).toBe(menu.querySelector("[data-panel-action=rename]"));
     key(menu, { key: "Escape" });
@@ -122,6 +122,19 @@ describe("Panel pane 2 thread actions, for a bot", () => {
     key(document.querySelector("[data-panel-thread-menu]")!, { key: "Escape" });
     key(row("n-open"), { key: "F10", shiftKey: true });
     expect(document.querySelector('[data-panel-thread-menu="n-open"]')).not.toBeNull();
+  });
+
+  it("tracks a thread as work from its row menu, and offers Don't track for one that is tracked", async () => {
+    await draw();
+    openMenu("n-beta");
+    expect(menuItem("track")?.textContent).toBe("Track this");
+    click(menuItem("track"));
+    expect(requests.map((request) => request.url)).toContain("/api/threads/n-beta/track");
+    await draw({ ...nova, tasks: nova.tasks!.map((task) => ({ ...task, tracked: true as const })) });
+    openMenu("n-beta");
+    expect(menuItem("track")?.textContent).toBe("Don't track");
+    click(menuItem("track"));
+    expect(requests.map((request) => request.url)).toContain("/api/threads/n-beta/untrack");
   });
 
   it("renames in a dialog: a blank name keeps it open with an error, Enter saves", async () => {
@@ -220,7 +233,7 @@ describe("Panel pane 2 thread actions, for a bot", () => {
   it("marks a read bot thread unread from the row menu", async () => {
     await draw();
     const menu = openMenu("n-open");
-    expect([...menu.querySelectorAll<HTMLElement>("[data-panel-action]")].map((item) => item.dataset.panelAction)).toEqual(["rename", "pin", "unread", "snooze", "archive", "delete"]);
+    expect([...menu.querySelectorAll<HTMLElement>("[data-panel-action]")].map((item) => item.dataset.panelAction)).toEqual(["rename", "pin", "unread", "track", "snooze", "archive", "delete"]);
     click(menuItem("unread"));
     expect(requests).toContainEqual({ url: "/api/bots/nova/read", body: JSON.stringify({ threadId: "n-open", unread: true }) });
   });
@@ -284,11 +297,11 @@ describe("Panel pane 2 thread actions, for a room", () => {
   it("renames, pins, marks read, snoozes and deletes through the room's own actions", async () => {
     await draw(launch);
     const menu = openMenu("r-plan");
-    expect([...menu.querySelectorAll<HTMLElement>("[data-panel-action]")].map((item) => item.dataset.panelAction)).toEqual(["rename", "pin", "read", "snooze", "archive", "delete"]);
+    expect([...menu.querySelectorAll<HTMLElement>("[data-panel-action]")].map((item) => item.dataset.panelAction)).toEqual(["rename", "pin", "read", "track", "snooze", "archive", "delete"]);
     click(menuItem("read"));
     expect(requests).toContainEqual({ url: "/api/groups/room-1/read", body: JSON.stringify({ threadId: "r-plan" }) });
     const oldMenu = openMenu("r-old");
-    expect([...oldMenu.querySelectorAll<HTMLElement>("[data-panel-action]")].map((item) => item.dataset.panelAction)).toEqual(["rename", "pin", "unread", "snooze", "archive", "delete"]);
+    expect([...oldMenu.querySelectorAll<HTMLElement>("[data-panel-action]")].map((item) => item.dataset.panelAction)).toEqual(["rename", "pin", "unread", "track", "snooze", "archive", "delete"]);
     click(menuItem("unread"));
     expect(requests).toContainEqual({ url: "/api/groups/room-1/read", body: JSON.stringify({ threadId: "r-old", unread: true }) });
     openMenu("r-old");

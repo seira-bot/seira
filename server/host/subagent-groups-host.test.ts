@@ -56,7 +56,7 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}, start = true) {
   let off = () => {};
   const host = createSubagentGroupsHost({
     groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null, onReplaced: () => {} },
-    engines: async () => [], standing: () => EVERYTHING, known: () => true, keysOf: () => "several", proposer: () => ADA, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), language: () => "en", log: () => {},
+    engines: async () => [], standing: () => EVERYTHING, known: () => true, keysOf: () => "several", proposer: () => ADA, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), mayStop: (auth) => auth.kind === "session", language: () => "en", log: () => {},
     workspaces: createGroupWorkspaces({ storeDir: FILES, workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
     spending: { start: () => ({ ok: true, count: () => {} }) }, notice: { route: (notification) => notification, announce: (notification) => { announced.push(notification); } },
     run: (run) => new Promise((end) => { live.set(run.task.id, { run, end }); }), ...over,
@@ -340,6 +340,191 @@ describe("a proposal", () => {
     const answer = await host.propose(at, proposal);
     expect(answer).toMatchObject({ ok: true, group: { phase: "proposed", tasks: [{ plan: { selection: { instanceId: "claude", model: "opus" } } }] } });
     expect(await host.propose(at, { tasks: [{ ...proposal.tasks[0], selection: { instanceId: "x", model: "y" } }] })).toMatchObject({ reason: "problems" });
+  });
+
+  /** The line of the bot that shows the group, as the chat has it now. */
+  const shown = (store: Store, threadId: string) => store.messagesFor(threadId).filter((message) => message.subagentGroup).map(({ role, text, subagentGroup }) => ({ role, text, phase: subagentGroup!.phase, tasks: subagentGroup!.tasks }));
+  async function shownPlan(over: Partial<SubagentGroupsHostDeps> = {}) {
+    const booted = boot({ engines: async () => [engine], ...over }), at = chat(booted.store);
+    booted.host.grants.set(ADA, [{ instanceId: "claude" }]);
+    const answer = await booted.host.propose(at, { tasks: [proposal.tasks[0], { ...proposal.tasks[0], id: "b", title: "Then", after: ["a"] }] });
+    if (!answer.ok) throw new Error(answer.reason);
+    return { ...booted, at, group: answer.group };
+  }
+
+  it("has one line in the chat, which says the same after each change up to the end", async () => {
+    const { host, store, at, group } = await shownPlan();
+    expect(shown(store, at.threadId)).toEqual([{ role: "bot", text: "Helper tasks proposed: 2. Nothing runs until you approve them.", phase: "proposed", tasks: { total: 2, queued: 2, running: 0, completed: 0 } }]);
+    expect(store.messagesFor(at.threadId).find((message) => message.subagentGroup?.id === group.id)?.from?.botId).toBe(at.botId);
+    expect(await host.approve(group.id, group.digest, asked(ADA))).toMatchObject({ ok: true });
+    await wait();
+    expect(shown(store, at.threadId)).toEqual([{ role: "bot", text: "Helper tasks are running: 0 of 2 are done.", phase: "running", tasks: { total: 2, queued: 1, running: 1, completed: 0 } }]);
+    live.get("a")!.end({ ok: true, text: "Found it." });
+    await wait();
+    expect(shown(store, at.threadId)[0]!.tasks).toEqual({ total: 2, queued: 0, running: 1, completed: 1 });
+    live.get("b")!.end({ ok: true, text: "Done." });
+    await wait();
+    expect(shown(store, at.threadId)).toEqual([{ role: "bot", text: "The helper tasks are over: 2 of 2 are done.", phase: "done", tasks: { total: 2, queued: 0, running: 0, completed: 2 } }]);
+  });
+
+  it("waits over a restart, runs once for two approvals, and not at all for another digest", async () => {
+    const first = await shownPlan(), { group, at } = first;
+    crash();
+    const { host, store } = boot({ engines: async () => [engine] });
+    expect(shown(store, at.threadId)).toMatchObject([{ phase: "proposed" }]);
+    expect(await host.approve(group.id, "another", asked(ADA))).toEqual({ ok: false, reason: "plan_changed" });
+    await wait();
+    expect([phase(host, group.id), live.size]).toEqual(["proposed", 0]);
+    const answers = await Promise.all([host.approve(group.id, group.digest, asked(ADA)), host.approve(group.id, group.digest, asked(ADA))]);
+    expect(answers).toEqual([{ ok: true, duplicate: false }, { ok: true, duplicate: true }]);
+    await wait();
+    expect((host.get(group.id) as SubagentGroup).tasks.map((one) => one.starts)).toEqual([1, 0]);
+    expect(shown(store, at.threadId)).toMatchObject([{ phase: "running" }]);
+  });
+
+  it("runs nothing once a person stopped it, and says so in its line", async () => {
+    const { host, store, at, group } = await shownPlan();
+    expect(host.stopGroup(group.id, asked(ADA), "a"), "a proposal is withdrawn only whole").toEqual({ ok: false, reason: "over" });
+    expect(phase(host, group.id)).toBe("proposed");
+    expect(host.stopGroup(group.id, asked(ADA))).toEqual({ ok: true });
+    expect(shown(store, at.threadId)).toMatchObject([{ phase: "withdrawn", text: "The proposed helper tasks were withdrawn. Nothing ran." }]);
+    expect(await host.approve(group.id, group.digest, asked(ADA))).toEqual({ ok: false, reason: "withdrawn" });
+    await wait();
+    expect(live.size).toBe(0);
+    expect(host.stopGroup(group.id, asked(ADA))).toEqual({ ok: false, reason: "over" });
+    expect(host.stopGroup("nowhere", asked(ADA))).toEqual({ ok: false, reason: "unknown" });
+  });
+
+  it("is stopped by task or whole, and only by whoever may", async () => {
+    const { host, store, at, group } = await shownPlan({ mayStop: (auth) => auth.kind === "session" && auth.session.id === ADA });
+    await host.approve(group.id, group.digest, asked(ADA));
+    await wait();
+    expect(host.stopGroup(group.id, asked(BO))).toEqual({ ok: false, reason: "not_yours" });
+    expect(host.may(host.get(group.id) as SubagentGroup, asked(BO))).toEqual({ approve: false, stop: false });
+    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: true });
+    expect(live.get("a")!.run.signal.aborted).toBe(false);
+    expect(host.stopGroup(group.id, asked(ADA), "b")).toEqual({ ok: true });
+    expect(live.get("a")!.run.signal.aborted).toBe(false);
+    expect(host.stopGroup(group.id, asked(ADA), "b"), "it is stopped already").toEqual({ ok: false, reason: "over" });
+    expect(host.stopGroup(group.id, asked(ADA))).toEqual({ ok: true });
+    expect(live.get("a")!.run.signal.aborted).toBe(true);
+    expect(shown(store, at.threadId)).toMatchObject([{ phase: "done", tasks: { completed: 0 } }]);
+  });
+
+  it("is withdrawn when its line cannot be written, and is not stored for a turn that was stopped meanwhile", async () => {
+    const { host, store, runtime } = boot({ engines: async () => [engine] }), at = chat(store);
+    host.grants.set(ADA, [{ instanceId: "claude" }]);
+    vi.spyOn(store, "appendMessage").mockImplementationOnce(() => { throw new Error("disk full"); });
+    await expect(host.propose(at, proposal)).rejects.toThrow("disk full");
+    expect(runtime.groups.stoppableIds()).toEqual([]);
+    expect(await host.propose(at, proposal, () => false)).toEqual({ ok: false, reason: "not_here" });
+    expect(runtime.groups.stoppableIds()).toEqual([]);
+    expect(shown(store, at.threadId)).toEqual([]);
+  });
+
+  it("takes the place of the one that waits once the person wrote again, and not before", async () => {
+    const { host, store, at, group } = await shownPlan(), other = await shownPlan();
+    expect(await host.propose(at, proposal)).toEqual({ ok: false, reason: "waiting" });
+    vi.setSystemTime(Date.now() + 1_000);
+    store.appendMessage(at.threadId, { role: "user", kind: "text", text: "Go on.", automated: true });
+    store.appendMessage(at.threadId, { role: "user", kind: "text", text: "From a teammate.", peerAsk: { botId: "b", name: "Bo" } });
+    expect(await host.propose(at, proposal), "no person wrote these lines").toEqual({ ok: false, reason: "waiting" });
+    store.appendMessage(at.threadId, { role: "user", kind: "text", text: "Only one task." });
+    const next = await host.propose(at, proposal);
+    expect(next).toMatchObject({ ok: true });
+    expect(shown(store, at.threadId)).toMatchObject([{ phase: "withdrawn" }, { phase: "proposed", tasks: { total: 1 } }]);
+    expect(await host.approve(group.id, group.digest, asked(ADA))).toEqual({ ok: false, reason: "withdrawn" });
+    expect(phase(other.host, other.group.id), "in another chat").toBe("proposed");
+  });
+
+  it("may be made again in the same turn after a person stopped it", async () => {
+    const { host, at, group } = await shownPlan();
+    host.stopGroup(group.id, asked(ADA));
+    expect(await host.propose(at, proposal)).toMatchObject({ ok: true });
+  });
+
+  it("says that it was withdrawn in a chat that comes back from the Trash", async () => {
+    const { store, at, group, host } = await shownPlan();
+    store.trashTasks(at.botId, [at.threadId]);
+    await wait();
+    expect(phase(host, group.id)).toBe("withdrawn");
+    expect(store.storedMessages(at.threadId).find((message) => message.subagentGroup)?.subagentGroup).toMatchObject({ phase: "withdrawn" });
+  });
+
+  it("has a true line again after a restart that a crash left with an old one, and none waits without a line", async () => {
+    const { store, at, group } = await shownPlan(), lone = propose(at, [task("p")]);
+    sql(`UPDATE subagent_groups SET phase = 'withdrawn', json = json_set(json, '$.phase', 'withdrawn') WHERE id = '${group.id}'`);
+    expect(shown(store, at.threadId)).toMatchObject([{ phase: "proposed" }]);
+    crash();
+    const next = boot();
+    expect(shown(next.store, at.threadId)).toMatchObject([{ phase: "withdrawn", text: "The proposed helper tasks were withdrawn. Nothing ran." }]);
+    expect(phase(next.host, lone.id)).toBe("withdrawn");
+  });
+
+  it("has a true line after a restart when the disk was full while it ended", async () => {
+    const { host, store, at, group } = await shownPlan();
+    await host.approve(group.id, group.digest, asked(ADA));
+    await wait();
+    vi.spyOn(store, "patchMessage").mockImplementation(() => { throw new Error("disk full"); });
+    host.stopGroup(group.id, asked(ADA));
+    live.get("a")!.end({ ok: false, outcome: "provider_error", text: "stopped" });
+    await wait();
+    expect([phase(host, group.id), shown(store, at.threadId)[0]!.phase]).toEqual(["delivered", "running"]);
+    crash();
+    expect(shown(boot().store, at.threadId)).toMatchObject([{ phase: "done" }]);
+  });
+
+  it("waits alone after a restart when a crash left an earlier one", async () => {
+    const { store, host, at, group } = await shownPlan();
+    vi.setSystemTime(Date.now() + 1_000);
+    store.appendMessage(at.threadId, { role: "user", kind: "text", text: "Only one task." });
+    const next = await host.propose(at, proposal);
+    if (!next.ok) throw new Error(next.reason);
+    sql(`UPDATE subagent_groups SET phase = 'proposed', json = json_set(json, '$.phase', 'proposed') WHERE id = '${group.id}'`);
+    crash();
+    const again = boot();
+    expect([phase(again.host, group.id), phase(again.host, next.group.id)]).toEqual(["withdrawn", "proposed"]);
+    expect(shown(again.store, at.threadId).map((one) => one.phase)).toEqual(["withdrawn", "proposed"]);
+  });
+
+  it("still waits after a restart when a crash left a newer one without a line", async () => {
+    const { at, group } = await shownPlan();
+    vi.setSystemTime(Date.now() + 1_000);
+    const lone = propose(at, [task("p")]);
+    crash();
+    const again = boot();
+    expect([phase(again.host, group.id), phase(again.host, lone.id)]).toEqual(["proposed", "withdrawn"]);
+    expect(shown(again.store, at.threadId)).toMatchObject([{ phase: "proposed" }]);
+  });
+
+  it("is withdrawn in its line before it is removed after 30 days", async () => {
+    const { at, group } = await shownPlan();
+    crash();
+    vi.setSystemTime(Date.now() + 31 * 24 * 60 * 60_000);
+    const { host, store } = boot();
+    await wait();
+    expect(host.get(group.id)).toBeUndefined();
+    expect(shown(store, at.threadId)).toMatchObject([{ phase: "withdrawn" }]);
+  });
+
+  it("cannot be approved while the bot is paused, nor stopped once it is over", async () => {
+    let paused = false;
+    const { host, group } = await shownPlan({ paused: () => paused });
+    expect(host.may(group, asked(ADA))).toEqual({ approve: true, stop: true });
+    paused = true;
+    expect(host.may(group, asked(ADA))).toEqual({ approve: false, stop: true });
+    host.stopGroup(group.id, asked(ADA));
+    paused = false;
+    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: false });
+  });
+
+  it("goes on when its line cannot be changed", async () => {
+    const { host, store, at, group } = await shownPlan();
+    vi.spyOn(store, "patchMessage").mockImplementation(() => { throw new Error("disk full"); });
+    expect(await host.approve(group.id, group.digest, asked(ADA))).toEqual({ ok: true, duplicate: false });
+    await wait();
+    expect(live.has("a")).toBe(true);
+    expect(shown(store, at.threadId)).toMatchObject([{ phase: "proposed" }]);
   });
 
   it("is checked with what is allowed after the providers answered", async () => {

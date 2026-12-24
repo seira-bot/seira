@@ -155,6 +155,7 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   skills_list: "activity.tool.team.skillsList",
   start_thread: "activity.tool.team.startThread",
   burst: "activity.tool.team.burst",
+  propose_helpers: "activity.tool.team.proposeHelpers",
   tool_result_read: "activity.tool.team.toolResultRead",
   unpublish_page: "activity.tool.team.unpublishPage",
   update_html: "activity.tool.team.updateHtml",

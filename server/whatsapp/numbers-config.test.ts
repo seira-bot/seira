@@ -42,7 +42,16 @@ describe("parseNumbersConfig", () => {
     });
   });
 
+  it("keeps the name of a number, and reads a file from before numbers had one", () => {
+    const config = sample();
+    const named = { numbers: [{ ...config.numbers[0]!, name: "Corner shop" }] };
+    expect(parseNumbersConfig(JSON.stringify(named))).toEqual({ ok: true, config: named });
+    const parsed = parseNumbersConfig(JSON.stringify(config));
+    expect(parsed.ok && parsed.config.numbers[0]).not.toHaveProperty("name");
+  });
+
   it.each([
+    ["wrong name", { numbers: [{ id: "n", name: " ", holders: [] }] }, "wrong name"],
     ["not json", "{", "valid JSON"],
     ["no list", "{}", "numbers list"],
     ["rule with an unknown holder", { numbers: [{ id: "n", holders: [], rules: [{ holder: "x", from: ["a"] }] }] }, "holder that the number does not have"],
