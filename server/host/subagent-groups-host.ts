@@ -215,10 +215,16 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   /** A crash or a restored workspace can leave a line that says what the group no longer is, a proposal without one, or
    * an earlier proposal next to the one that takes its place. */
   function mendLines(): void {
-    const groups = read(deps.groups.ids());
-    const waits = new Map(groups.flatMap(({ id, phase, chat }) => (phase === "proposed" ? [[chat.threadId, id] as const] : [])));
-    for (const group of groups) {
-      try { if ((!line.redraw(group) || waits.get(group.chat.threadId) !== group.id) && group.phase === "proposed") scheduler.cancel(group.id); } catch (error) { log(`the line of group ${group.id} was not checked: ${String(error)}`); }
+    const waits = new Set<string>();
+    // The newest first: it is the one that stays.
+    for (const group of read(deps.groups.ids()).reverse()) {
+      const { id, phase, chat: { threadId } } = group;
+      try {
+        const seen = line.redraw(group);
+        if (phase !== "proposed") continue;
+        if (seen && !waits.has(threadId)) waits.add(threadId);
+        else scheduler.cancel(id);
+      } catch (error) { log(`the line of group ${id} was not checked: ${String(error)}`); }
     }
   }
   const notChecked = (what: string, error: unknown) => log(`${what} was not checked: ${String(error)}`);
