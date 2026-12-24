@@ -49,6 +49,7 @@ export const ONLY_PREDICATES: Readonly<Record<string, (facts: PaletteFacts) => b
   "where the message box offers /learn": (facts) => facts.learn,
   "a bot with a voice or Live call set up": (facts) => facts.chat?.kind === "bot",
   "while a bot works in the open chat": (facts) => facts.working,
+  "a chat with one bot": (facts) => facts.chat?.kind === "bot",
   "a chat with one bot, while it works": (facts) => facts.working && facts.chat?.kind === "bot",
   "where workflows are available": (facts) => facts.workflows,
 };

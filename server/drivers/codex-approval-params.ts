@@ -15,8 +15,8 @@ export interface CodexApprovalParams {
  *
  * `boxed`: the process runs in the bot box, whose seccomp filter refuses the mounts Codex's own Linux sandbox needs, so
  * every command would fail in it (codex-cli 0.179.0). The box then stands in for that sandbox. Security: only for a
- * process that does run in the box. With no sandbox `on-request` runs every command without asking, so Ask and Approve
- * for me use `untrusted`, which asks the person before a command runs, except one that an allow rule in Codex's own rules
+ * process that does run in the box. With no sandbox `on-request` runs every command without asking, so Ask and Ask when
+ * it matters use `untrusted`, which asks the person before a command runs, except one that an allow rule in Codex's own rules
  * covers. Codex's automatic reviewer never sees an `untrusted` ask. */
 export function namedApprovalParams(mode: Exclude<ApprovalMode, "custom">, folders?: TurnFolders, boxed = false): CodexApprovalParams {
   if (boxed && mode !== "full") {

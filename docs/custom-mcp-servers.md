@@ -378,7 +378,7 @@ on a bot's turn, like the Test button gives it; command servers keep eight.
 
 Known limits:
 
-- **Codex with a ChatGPT plan, on Approve for me, asks about every call.**
+- **Codex with a ChatGPT plan, on Ask when it matters, asks about every call.**
   Codex lets a server's read-only tools run without asking, but here every
   tool runs through the one tool that runs them all, which cannot carry each
   tool's own read-only hint. Each Whop call shows a card, naming the tool.

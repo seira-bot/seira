@@ -1,6 +1,6 @@
 # Exact command allowlist
 
-Open **Command allowlist** from the composer's approval menu (after Full access)
+Open **Command allowlist** from the composer's setup panel (the button right of +)
 or a bot's Permissions settings. Save a complete command and working folder,
 or choose **Always allow this command** on an eligible native approval card.
 Rules belong to that bot and provider instance across threads using the same
@@ -33,10 +33,10 @@ node --experimental-strip-types scripts/verify-command-allowlist-ui.ts /tmp/seir
 The script uses the real app, accessible control names and the fixture's HTTP
 API. Start from a fresh launch with no saved rules. It proves:
 
-- The composer's approval menu opens **Command allowlist**, whose working
+- The composer's setup panel opens **Command allowlist**, whose working
   folder defaults to the server's current thread context.
 - The dialog initially focuses Close, wraps Shift+Tab/Tab, closes from the
-  Close button and from Escape, and returns focus to the approval button.
+  Close button and from Escape, and returns focus to the setup button.
 - Adding `git status --short` saves the exact command, current provider and
   working folder. Closing and reopening still shows the saved rule.
 - Removing that rule clears it from the real API and displays the empty state.

@@ -261,7 +261,7 @@ it("keeps an image the answering bot can't see in the box, and Escape closes its
   await act(async () => { preview.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(panel()).not.toBeNull();
-  await act(async () => { panel()!.querySelector<HTMLButtonElement>("[data-corner-remove]")!.click(); });
+  await act(async () => { panel()!.querySelector<HTMLButtonElement>('[aria-label="Remove file"]')!.click(); });
   await type("");
 });
 

@@ -46,13 +46,13 @@ it("starts a thread a Chief opens with a teammate at the Chief's level, and a Ch
     // Both teammates were set to Ask, below the Full access default.
     for (const teammate of [ada, bea]) await api("PATCH", `/api/bots/${teammate.id}`, { approvalMode: "ask" });
 
-    // The person put this Chief conversation on Approve for me.
+    // The person put this Chief conversation on Ask when it matters.
     await api("PATCH", `/api/bots/${chief.id}/tasks/${chief.activeTaskId}`, { approvalMode: "auto", acknowledgeLocalAuto: true });
     const adaTurn = await bringIn(chief, chief.activeTaskId, ada, "check-auto");
     expect(adaTurn.permissionMode).toBe("auto");
     expect(persistedTask(ada.id, adaTurn.threadId)).toMatchObject({ approvalMode: "auto", autoApprove: false });
     expect((await messages(adaTurn.threadId)).some(message => message.kind === "activity"
-      && message.tool?.name === "Approve for me — handed on by Clive, a Chief of Staff on Approve for me")).toBe(true);
+      && message.tool?.name === "Ask when it matters — handed on by Clive, a Chief of Staff on Ask when it matters")).toBe(true);
     expect((await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === ada.id).approvalMode ?? "ask").toBe("ask");
 
     const askThread = (await api("POST", `/api/bots/${chief.id}/tasks`, { title: "Plain Ask work", approvalMode: "ask" }, 201)).task;

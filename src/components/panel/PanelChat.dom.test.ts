@@ -166,7 +166,7 @@ describe("Panel's own chat", () => {
     for (const row of userRows()) expect(row.className).toContain("items-end");
     if (mode === "advanced") {
       expect(chat().querySelector("[data-turn-card]")).not.toBeNull();
-      expect(chat().querySelector("[data-composer-context]")).not.toBeNull();
+      expect(chat().querySelector("[data-composer-setup]")).not.toBeNull();
     }
   });
 });

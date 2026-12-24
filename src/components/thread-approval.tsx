@@ -9,7 +9,10 @@ import { CommandAllowlistDialog } from "./CommandAllowlistDialog";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { LocalComputerAutoWarning } from "./LocalComputerAutoWarning";
 
-export type ApprovalChoice = ComponentProps<typeof ApprovalModeSelector>;
+export type ApprovalChoice = ComponentProps<typeof ApprovalModeSelector> & {
+  /** The level opens a confirm dialog first, so a panel or sheet over the chat closes to show it. */
+  confirmsFirst?: (mode: ApprovalMode) => boolean;
+};
 
 /** One conversation's approval level as every control offers it (the composer and the bot panel), with the dialogs a
  * choice can open: the warning before Auto on this computer, and the command allowlist. A remote client gets none. */
@@ -22,10 +25,11 @@ export function useThreadApproval(bot: Bot | undefined): { choice: ApprovalChoic
   const [allowlist, setAllowlist] = useState<{ botId: string; botName: string; threadId: string } | null>(null);
   const engine = bot ? instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId) : undefined;
   const trusted = Boolean(!remoteClient && window.ogb?.approvals && capabilities.host.packaged);
+  const confirmsFirst = (mode: ApprovalMode) => mode === "auto" && bot?.computer === "local";
   const onSelect = (mode: ApprovalMode) => {
     if (!bot || mode === approvalModeFor(bot)) return;
     if (mode === "custom" && !trusted) return;
-    if (mode === "auto" && bot.computer === "local") {
+    if (confirmsFirst(mode)) {
       setWarning({ botId: bot.id, threadId: bot.threadId });
       return;
     }
@@ -37,6 +41,7 @@ export function useThreadApproval(bot: Bot | undefined): { choice: ApprovalChoic
     providerName: engine.displayName,
     driverKind: engine.driverKind,
     onSelect,
+    confirmsFirst,
     busy: Boolean(bot.busy),
     trustedModesAvailable: trusted,
     onManageCommandAllowlist: ownerOrAdmin === true ? () => setAllowlist({ botId: bot.id, botName: bot.name, threadId: bot.threadId }) : undefined,

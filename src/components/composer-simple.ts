@@ -1,5 +1,6 @@
 import type { Bot, Group } from "@/state/store";
 import { effectiveDefaultResponder, groupComposerHint } from "@/lib/group-routing";
+import { MODE_COPY, type ComposerMode } from "@/lib/composer-modes";
 import { t } from "@/lib/i18n";
 import { BOT_BUTTON, botButtonStyle, botButtonTone, type BotButton } from "@/lib/bot-button";
 
@@ -31,7 +32,7 @@ export function slotColors(color: Bot["color"] | undefined, room: boolean): { fi
   return { fill: tone.fill, ink: tone.ink, button: { className: BOT_BUTTON, style: botButtonStyle(own) } };
 }
 
-export function composerPlaceholder({ simple, locked, approval, attaching, listening, replying, busy, group, members, jevOn, goal, botName, setupHint }: {
+export function composerPlaceholder({ simple, locked, approval, attaching, listening, replying, busy, group, members, jevOn, mode, botName, setupHint }: {
   simple: boolean;
   locked: boolean;
   approval: boolean;
@@ -42,7 +43,7 @@ export function composerPlaceholder({ simple, locked, approval, attaching, liste
   group?: Group;
   members: Bot[];
   jevOn: boolean;
-  goal: boolean;
+  mode?: ComposerMode;
   botName: string;
   setupHint: string | null | undefined;
 }): string {
@@ -51,9 +52,10 @@ export function composerPlaceholder({ simple, locked, approval, attaching, liste
   if (attaching) return t("composer.placeholder.attaching");
   if (listening) return t("composer.placeholder.listening");
   if (replying) return t("composer.placeholder.reply");
+  const name = group ? group.name : botName;
+  if (mode) return t(MODE_COPY[mode].placeholder, { name });
   if (busy) return t("composer.placeholder.working", { name: group ? group.name : botName });
   if (simple) {
-    if (goal) return group ? t("composer.placeholder.goal", { name: group.name }) : t("composer.placeholder.goalSolo", { name: botName });
     if (!group && setupHint) return setupHint;
     if (group && !group.dm && effectiveDefaultResponder(group, members).kind === "mentions") {
       return t("composer.placeholder.group", { name: group.name, hint: t("composer.hint.mentions") });
@@ -61,9 +63,7 @@ export function composerPlaceholder({ simple, locked, approval, attaching, liste
     return t("composer.placeholder.bot", { name: group ? group.name : botName });
   }
   if (group) {
-    return goal
-      ? t("composer.placeholder.goal", { name: group.name })
-      : t("composer.placeholder.group", { name: group.name, hint: groupComposerHint(group, members, { jevOn }) });
+    return t("composer.placeholder.group", { name: group.name, hint: groupComposerHint(group, members, { jevOn }) });
   }
-  return setupHint ?? t(goal ? "composer.placeholder.goalSolo" : "composer.placeholder.bot", { name: botName });
+  return setupHint ?? t("composer.placeholder.bot", { name: botName });
 }
