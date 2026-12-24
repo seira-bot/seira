@@ -212,10 +212,13 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   }
   const read = (ids: string[]) => ids.flatMap((id) => { const group = scheduler.get(id); return group && group !== "unreadable" ? [group] : []; });
   const proposalsIn = (threadId: string) => read(deps.groups.stoppableIds()).filter((group) => group.phase === "proposed" && group.chat.threadId === threadId);
-  /** A crash or a restored workspace can leave a line that says what the group no longer is, or a proposal without one. */
+  /** A crash or a restored workspace can leave a line that says what the group no longer is, a proposal without one, or
+   * an earlier proposal next to the one that takes its place. */
   function mendLines(): void {
-    for (const group of read(deps.groups.lineIds())) {
-      try { if (!line.redraw(group) && group.phase === "proposed") scheduler.cancel(group.id); } catch (error) { log(`the line of group ${group.id} was not checked: ${String(error)}`); }
+    const groups = read(deps.groups.ids());
+    const waits = new Map(groups.flatMap(({ id, phase, chat }) => (phase === "proposed" ? [[chat.threadId, id] as const] : [])));
+    for (const group of groups) {
+      try { if ((!line.redraw(group) || waits.get(group.chat.threadId) !== group.id) && group.phase === "proposed") scheduler.cancel(group.id); } catch (error) { log(`the line of group ${group.id} was not checked: ${String(error)}`); }
     }
   }
   const notChecked = (what: string, error: unknown) => log(`${what} was not checked: ${String(error)}`);
@@ -281,7 +284,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
           if (problems.length) return { ok: false, reason: "problems", problems };
           const waiting = proposalsIn(chat.threadId);
           // One proposal for each message of a person: a bot that goes on proposing does not fill the chat.
-          const asked = store.activePath(chat.threadId).findLast((message) => message.role === "user" && !message.automated)?.at ?? 0;
+          const asked = store.activePath(chat.threadId).findLast((message) => message.role === "user" && !message.automated && !message.peerAsk)?.at ?? 0;
           if (waiting.some(({ createdAt }) => createdAt >= asked)) return { ok: false, reason: "waiting" };
           const group = scheduler.propose(chat, tasks);
           // One that nobody can see must not wait for an approval.

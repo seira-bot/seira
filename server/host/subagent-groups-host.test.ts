@@ -427,7 +427,8 @@ describe("a proposal", () => {
     expect(await host.propose(at, proposal)).toEqual({ ok: false, reason: "waiting" });
     vi.setSystemTime(Date.now() + 1_000);
     store.appendMessage(at.threadId, { role: "user", kind: "text", text: "Go on.", automated: true });
-    expect(await host.propose(at, proposal), "Seira wrote that line").toEqual({ ok: false, reason: "waiting" });
+    store.appendMessage(at.threadId, { role: "user", kind: "text", text: "From a teammate.", peerAsk: { botId: "b", name: "Bo" } });
+    expect(await host.propose(at, proposal), "no person wrote these lines").toEqual({ ok: false, reason: "waiting" });
     store.appendMessage(at.threadId, { role: "user", kind: "text", text: "Only one task." });
     const next = await host.propose(at, proposal);
     expect(next).toMatchObject({ ok: true });
@@ -458,6 +459,32 @@ describe("a proposal", () => {
     const next = boot();
     expect(shown(next.store, at.threadId)).toMatchObject([{ phase: "withdrawn", text: "The proposed helper tasks were withdrawn. Nothing ran." }]);
     expect(phase(next.host, lone.id)).toBe("withdrawn");
+  });
+
+  it("has a true line after a restart when the disk was full while it ended", async () => {
+    const { host, store, at, group } = await shownPlan();
+    await host.approve(group.id, group.digest, asked(ADA));
+    await wait();
+    vi.spyOn(store, "patchMessage").mockImplementation(() => { throw new Error("disk full"); });
+    host.stopGroup(group.id, asked(ADA));
+    live.get("a")!.end({ ok: false, outcome: "provider_error", text: "stopped" });
+    await wait();
+    expect([phase(host, group.id), shown(store, at.threadId)[0]!.phase]).toEqual(["delivered", "running"]);
+    crash();
+    expect(shown(boot().store, at.threadId)).toMatchObject([{ phase: "done" }]);
+  });
+
+  it("waits alone after a restart when a crash left an earlier one", async () => {
+    const { store, host, at, group } = await shownPlan();
+    vi.setSystemTime(Date.now() + 1_000);
+    store.appendMessage(at.threadId, { role: "user", kind: "text", text: "Only one task." });
+    const next = await host.propose(at, proposal);
+    if (!next.ok) throw new Error(next.reason);
+    sql(`UPDATE subagent_groups SET phase = 'proposed', json = json_set(json, '$.phase', 'proposed') WHERE id = '${group.id}'`);
+    crash();
+    const again = boot();
+    expect([phase(again.host, group.id), phase(again.host, next.group.id)]).toEqual(["withdrawn", "proposed"]);
+    expect(shown(again.store, at.threadId).map((one) => one.phase)).toEqual(["withdrawn", "proposed"]);
   });
 
   it("is withdrawn in its line before it is removed after 30 days", async () => {

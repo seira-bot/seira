@@ -120,6 +120,16 @@ it("takes no proposal from the run of a webhook, nor in the chat that got its te
   }
 }, hostTimeout(90_000));
 
+it("takes no proposal in the chat of a routine's run, also after the run", async () => {
+  const made = await ask("POST", "/api/routines", { name: "Check", prompt: "Check it.", botId: bot.id, resultsThreadId: null, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  const started = await ask("POST", `/api/routines/${made.body.routine.id}/run`);
+  expect(started.status, JSON.stringify(started.body)).toBe(201);
+  const run = async () => ((await ask("GET", "/api/routines")).body.runs as Array<{ id: string; threadId?: string; status: string }>).find((one) => one.id === started.body.run.id);
+  await expect.poll(async () => (await run())?.status, { timeout: hostTimeout(60_000), interval: 200 }).not.toMatch(/queued|running/);
+  expect(await ask("POST", "/api/internal/subagent-groups", { tasks }, await capability((await run())!.threadId))).toEqual({ status: 403, body: { error: GROUP_REFUSAL.outside } });
+}, hostTimeout(90_000));
+
 it("is gone with its chat", async () => {
   const { id } = await proposed();
   const chat = `/api/bots/${bot.id}/tasks`, made = await ask("POST", chat, { title: "Next" });
