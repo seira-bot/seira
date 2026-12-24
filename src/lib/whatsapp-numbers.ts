@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
+import type { WhatsAppHolderChange, WhatsAppNumberChange } from "../../shared/whatsapp-number-settings";
 import { numberViews, renamedNumber, WHATSAPP_REMOVE_UNDO_S, type WhatsAppNumberRecord, type WhatsAppNumberView } from "../../shared/whatsapp-numbers";
 
 const NUMBERS = "/api/whatsapp/numbers";
@@ -10,6 +11,10 @@ const TIMEOUT_MS = 15_000;
 
 /** Why there is no list, or what the person asked for and did not get. */
 export type WhatsAppNumbersProblem = { kind: "list" } | { kind: "rename" | "remove"; name: string };
+
+/** Why a bot or a department could not be saved. */
+export type WhatsAppHolderProblem = "no_holder" | "taken" | "gone" | "no_chat" | "failed";
+const HOLDER_PROBLEMS: ReadonlySet<unknown> = new Set(["no_holder", "taken", "gone", "no_chat"] satisfies WhatsAppHolderProblem[]);
 
 export interface WhatsAppNumbersControls {
   /** Null until the list was read for the first time. */
@@ -22,6 +27,10 @@ export interface WhatsAppNumbersControls {
   rename: (id: string, typed: string) => void;
   remove: (id: string) => void;
   undoRemove: () => void;
+  /** Changes a setting of a number. False when it could not be saved. */
+  change: (id: string, change: WhatsAppNumberChange) => Promise<boolean>;
+  /** Adds, changes or removes a bot or a department. Null when it was saved. */
+  setHolder: (id: string, change: WhatsAppHolderChange) => Promise<WhatsAppHolderProblem | null>;
 }
 
 interface Removals {
@@ -43,7 +52,7 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
-function change(next: Partial<Removals>): void {
+function changeRemovals(next: Partial<Removals>): void {
   removals = { ...removals, ...next };
   for (const listener of listeners) listener();
 }
@@ -56,7 +65,7 @@ async function send(id: string, name: string): Promise<void> {
   } catch (error) {
     // Another window removed it first.
     if (error instanceof ApiError && error.body?.code === "no_number") return;
-    change({ hidden: without(id), failed: name });
+    changeRemovals({ hidden: without(id), failed: name });
   }
 }
 
@@ -65,19 +74,19 @@ function commit(): void {
   clearTimeout(undoTimer);
   const { held } = removals;
   if (!held) return;
-  change({ held: null });
+  changeRemovals({ held: null });
   void send(held.id, held.name);
 }
 
 function hold(id: string, name: string): void {
   commit();
-  change({ held: { id, name }, hidden: new Set(removals.hidden).add(id), failed: null });
+  changeRemovals({ held: { id, name }, hidden: new Set(removals.hidden).add(id), failed: null });
   undoTimer = setTimeout(commit, WHATSAPP_REMOVE_UNDO_S * 1000);
 }
 
 function undo(): void {
   clearTimeout(undoTimer);
-  if (removals.held) change({ held: null, hidden: without(removals.held.id) });
+  if (removals.held) changeRemovals({ held: null, hidden: without(removals.held.id) });
 }
 
 const refused = (error: unknown): boolean => error instanceof ApiError && error.status >= 400 && error.status < 500;
@@ -127,7 +136,7 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
       over = true;
       clearTimeout(timer);
       setProblem(null);
-      if (removals.failed !== null) change({ failed: null });
+      if (removals.failed !== null) changeRemovals({ failed: null });
     };
   }, [open, read]);
 
@@ -167,6 +176,31 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
     hold(id, number.name);
   }, [numbers]);
 
+  // Each one reads the list again before it ends, so the page shows what the server has.
+  const change = useCallback(async (id: string, what: WhatsAppNumberChange) => {
+    let saved = true;
+    try {
+      await api(`${NUMBERS}/${id}`, { method: "PATCH", body: JSON.stringify(what), timeoutMs: TIMEOUT_MS });
+    } catch {
+      saved = false;
+    }
+    await read(true);
+    return saved;
+  }, [read]);
+
+  const setHolder = useCallback(async (id: string, what: WhatsAppHolderChange): Promise<WhatsAppHolderProblem | null> => {
+    let problem: WhatsAppHolderProblem | null = null;
+    try {
+      await api(`${NUMBERS}/${id}/holders`, { method: "POST", body: JSON.stringify(what), timeoutMs: TIMEOUT_MS });
+    } catch (error) {
+      const code: unknown = error instanceof ApiError ? error.body?.code : undefined;
+      // Another window removed it first.
+      if (what.action !== "remove" || code !== "gone") problem = HOLDER_PROBLEMS.has(code) ? (code as WhatsAppHolderProblem) : "failed";
+    }
+    await read(true);
+    return problem;
+  }, [read]);
+
   const shown = failed === null ? problem : { kind: "remove" as const, name: failed };
-  return { numbers, removed: held, problem: shown?.kind === "list" && records !== null ? null : shown, botName, rename, remove, undoRemove: undo };
+  return { numbers, removed: held, problem: shown?.kind === "list" && records !== null ? null : shown, botName, rename, remove, undoRemove: undo, change, setHolder };
 }

@@ -8,15 +8,14 @@ import type { WhatsAppChatsControls } from "@/lib/whatsapp-chats";
 import type { WhatsAppNumbersControls, WhatsAppNumbersProblem } from "@/lib/whatsapp-numbers";
 import { WhatsAppActivityTab } from "./WhatsAppActivityTab";
 import { WhatsAppChatsTab } from "./WhatsAppChats";
+import { Initial, WhatsAppHoldersTab, type WhatsAppPeople } from "./WhatsAppHolders";
 import {
   whatsappStatusLine,
-  type WhatsAppGroupsMode,
-  type WhatsAppHolder,
   type WhatsAppNumberView,
   type WhatsAppStatusTone,
 } from "../../shared/whatsapp-numbers";
 
-const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [href]";
+const FOCUSABLE = "button:not([disabled]), input:not([disabled]), select:not([disabled]), [href]";
 
 const pill = "inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 const primaryPill = "inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full bg-ink px-3 text-[13px] font-medium leading-5 text-app transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
@@ -38,38 +37,6 @@ function StatusLine({ number }: { number: WhatsAppNumberView }) {
       <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[line.tone])} />
       <span>{t(`apps.whatsapp.numbers.status.${line.key}` as const, line.params)}</span>
     </span>
-  );
-}
-
-function Initial({ name, department }: { name: string; department?: boolean }) {
-  return (
-    <span aria-hidden="true" className={cn("flex size-9 shrink-0 items-center justify-center bg-raised text-[14px] font-semibold text-ink-secondary", department ? "rounded-lg" : "rounded-full")}>
-      {[...name.trim()][0]?.toUpperCase() ?? ""}
-    </span>
-  );
-}
-
-const GROUPS_KEY: Record<WhatsAppGroupsMode, "apps.whatsapp.numbers.groups.mentioned" | "apps.whatsapp.numbers.groups.never" | "apps.whatsapp.numbers.groups.always"> = {
-  mentioned: "apps.whatsapp.numbers.groups.mentioned",
-  never: "apps.whatsapp.numbers.groups.never",
-  always: "apps.whatsapp.numbers.groups.always",
-};
-
-function holderLine(holder: WhatsAppHolder): string {
-  const parts = [
-    t(`apps.whatsapp.numbers.role.${holder.role}` as const),
-    holder.scope === "chosen" ? t("apps.whatsapp.numbers.scope.chosen", { count: holder.chosenCount ?? 0 }) : t(`apps.whatsapp.numbers.scope.${holder.scope}` as const),
-  ];
-  if (holder.pick) parts.push(t(holder.pick === "free" ? "apps.whatsapp.numbers.pick.free" : "apps.whatsapp.numbers.pick.turns"));
-  return parts.join(" · ");
-}
-
-function Row({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-2.5 text-[13px] leading-5">
-      <dt className="text-ink">{label}</dt>
-      <dd className="min-w-0 truncate text-end text-ink-secondary tabular-nums">{value}</dd>
-    </div>
   );
 }
 
@@ -98,9 +65,10 @@ const TAB_LABEL = {
   activity: "apps.whatsapp.numbers.tab.activity",
 } as const satisfies Record<DetailTab, string>;
 
-function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBack }: {
+function NumberDetail({ number, people, controls, onRename, onRemove, onLinkAgain, onBack }: {
   number: WhatsAppNumberView;
-  controls: WhatsAppChatsControls & Pick<WhatsAppNumbersControls, "botName">;
+  people: WhatsAppPeople;
+  controls: WhatsAppChatsControls & Pick<WhatsAppNumbersControls, "botName" | "change" | "setHolder">;
   onRename: (typed: string) => void;
   onRemove: () => void;
   onLinkAgain: () => void;
@@ -265,32 +233,7 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
         ) : tab === "activity" ? (
           <WhatsAppActivityTab numberId={number.id} botName={controls.botName} />
         ) : (
-          <>
-            <section aria-labelledby="whatsapp-holders-title" className="flex flex-col gap-1">
-              <h4 id="whatsapp-holders-title" className="text-[13px] font-semibold leading-5 text-ink">{t("apps.whatsapp.numbers.holders")}</h4>
-              {number.holders.length === 0 ? (
-                <p className="py-2 text-[13px] leading-5 text-ink-secondary">{t("apps.whatsapp.numbers.noHolders")}</p>
-              ) : (
-                <ul className="flex flex-col">
-                  {number.holders.map((holder) => (
-                    <li key={holder.id} className="flex items-center gap-3 py-2">
-                      <Initial name={holder.name} department={holder.kind === "department"} />
-                      <div className="min-w-0">
-                        <p className="truncate text-[14px] font-medium leading-5 text-ink">{holder.name}</p>
-                        <p className="truncate text-[12px] leading-4 text-ink-tertiary">{holderLine(holder)}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
-            <dl className="flex flex-col divide-y divide-hairline/40 border-t border-hairline/40">
-              <Row label={t("apps.whatsapp.numbers.groups")} value={t(GROUPS_KEY[number.groups])} />
-              <Row label={t("apps.whatsapp.numbers.private")} value={number.privateCount === 0 ? t("apps.whatsapp.numbers.private.none") : t("apps.whatsapp.numbers.private.count", { count: number.privateCount })} />
-              <Row label={t("apps.whatsapp.numbers.dailyLimit")} value={number.dailyLimit} />
-            </dl>
-          </>
+          <WhatsAppHoldersTab number={number} people={people} controls={controls} />
         )}
       </div>
     </div>
@@ -344,10 +287,12 @@ const PROBLEM_TEXT = {
  * The WhatsApp page: the linked numbers, and one number with who handles it. It shows what it is given
  * and changes nothing itself. While `suspended` (the Link a number dialog is open on top) it ignores the keyboard.
  */
-export function WhatsAppNumbersPage({ open, first, controls, notice, suspended = false, onLink, onClose }: {
+export function WhatsAppNumbersPage({ open, first, people, controls, notice, suspended = false, onLink, onClose }: {
   open: boolean;
   /** The id of the number that the page opens on. Without it, the page opens on the list. */
   first?: string;
+  /** Who can handle a number. */
+  people: WhatsAppPeople;
   controls: WhatsAppPageControls;
   /** What stands above the list of numbers. */
   notice?: ReactNode;
@@ -455,6 +400,7 @@ export function WhatsAppNumbersPage({ open, first, controls, notice, suspended =
           <NumberDetail
             key={number.id}
             number={number}
+            people={people}
             controls={controls}
             onRename={(typed) => controls.rename(number.id, typed)}
             onRemove={() => {

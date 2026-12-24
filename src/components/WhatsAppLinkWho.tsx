@@ -14,7 +14,7 @@ const CHOICE_TEXT = {
   several: { title: "apps.whatsapp.link.who.several", hint: "apps.whatsapp.link.who.several.hint", icon: Users },
 } as const;
 
-const SCOPE_TEXT: Record<WhatsAppChatScope, "apps.whatsapp.numbers.scope.all" | "apps.whatsapp.numbers.scope.new" | "apps.whatsapp.link.scope.chosen"> = {
+export const SCOPE_TEXT: Record<WhatsAppChatScope, "apps.whatsapp.numbers.scope.all" | "apps.whatsapp.numbers.scope.new" | "apps.whatsapp.link.scope.chosen"> = {
   all: "apps.whatsapp.numbers.scope.all",
   new: "apps.whatsapp.numbers.scope.new",
   chosen: "apps.whatsapp.link.scope.chosen",
@@ -24,7 +24,7 @@ const PICKS: readonly WhatsAppPick[] = ["free", "turns"];
 
 const labelClass = "text-[13px] font-medium leading-5 text-ink";
 
-function PickSwitch({ value, onChange }: { value: WhatsAppPick; onChange: (value: WhatsAppPick) => void }) {
+export function PickSwitch({ value, onChange }: { value: WhatsAppPick; onChange: (value: WhatsAppPick) => void }) {
   return (
     <div role="group" aria-label={t("apps.whatsapp.link.who.pick")} className="grid grid-cols-2 gap-1 rounded-full bg-inset p-1">
       {PICKS.map((pick) => (

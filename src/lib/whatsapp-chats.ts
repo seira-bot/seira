@@ -22,6 +22,8 @@ export const WHATSAPP_CHATS_POLL_MS = 2_000;
 const REST_PER_READ = 20;
 const LONGEST_REST_MS = 15_000;
 const TIMEOUT_MS = 15_000;
+/** Seira rewrites the file with the chats, and that takes long when it is large. */
+const PRIVATE_TIMEOUT_MS = 120_000;
 
 /** What the person can do in a chat. */
 export interface WhatsAppChatActions {
@@ -59,6 +61,8 @@ export interface WhatsAppChatsControls {
   look: (place: WhatsAppChatsPlace | null) => void;
   /** Asks for more of what is on the screen: chats, or earlier messages. */
   showMore: () => void;
+  /** Turns Keep private of a chat on or off. False when it could not be changed. */
+  keepPrivate: (chatId: string, on: boolean) => Promise<boolean>;
   /** Without it a chat can only be read. */
   actions?: WhatsAppChatActions;
 }
@@ -153,6 +157,7 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
   const [chat, setChat] = useState<ReadChat | null>(null);
   const [failed, setFailed] = useState(false);
   const [limit, setLimit] = useState({ chats: WHATSAPP_PAGE, messages: WHATSAPP_PAGE });
+  const [version, setVersion] = useState(0);
   const current = useRef<WhatsAppChatsPlace | null>(null);
 
   const look = useCallback((next: WhatsAppChatsPlace | null) => {
@@ -210,7 +215,29 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
       stop.abort();
       clearTimeout(timer);
     };
-  }, [numberId, filter, chatId, wanted]);
+  }, [numberId, filter, chatId, wanted, version]);
+
+  const keepPrivate = useCallback(async (id: string, on: boolean) => {
+    const number = current.current?.numberId;
+    if (number === undefined) return false;
+    try {
+      await api(`/api/whatsapp/numbers/${number}/chats/${id}/private`, { method: "POST", body: JSON.stringify({ on }), timeoutMs: PRIVATE_TIMEOUT_MS });
+    } catch {
+      return false;
+    }
+    // Nothing of the chat stays on the screen until the next read.
+    if (on) {
+      const hidden = (record: WhatsAppChatRecord): WhatsAppChatRecord => {
+        if (record.id !== id) return record;
+        const { last: _last, bot: _bot, quietUntil: _quietUntil, ...rest } = record;
+        return { ...rest, unread: 0, waiting: false, private: true };
+      };
+      setList((now) => now && { ...now, page: { ...now.page, chats: now.page.chats.map(hidden) } });
+      setChat((now) => (now?.page && now.id === id ? { ...now, page: { ...now.page, chat: hidden(now.page.chat), messages: [], more: false } } : now));
+    }
+    setVersion((now) => now + 1);
+    return true;
+  }, []);
 
   const showMore = useCallback(() => {
     const part = current.current?.chatId == null ? "chats" : "messages";
@@ -236,5 +263,33 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
     moreMessages: read?.page?.more === true && limit.messages < WHATSAPP_PAGE_MAX,
     look,
     showMore,
+    keepPrivate,
   };
+}
+
+export interface WhatsAppChatChoices {
+  /** Null until the list was read. */
+  chats: readonly WhatsAppChatView[] | null;
+  more: boolean;
+  failed: boolean;
+  showMore: () => void;
+}
+
+/** The chats of one number to choose from. Read once: a list that moves is hard to choose from. */
+export function useWhatsAppChatChoices(numberId: string, { bots, number }: WhatsAppNames): WhatsAppChatChoices {
+  const [page, setPage] = useState<WhatsAppChatPage | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [limit, setLimit] = useState(WHATSAPP_PAGE);
+  useEffect(() => {
+    const stop = new AbortController();
+    setFailed(false);
+    api<WhatsAppChatPage>(`/api/whatsapp/numbers/${numberId}/chats?filter=all&limit=${limit}`, { signal: stop.signal, timeoutMs: TIMEOUT_MS }).then(
+      (answer) => { if (!stop.signal.aborted) setPage(answer); },
+      () => { if (!stop.signal.aborted) setFailed(true); },
+    );
+    return () => stop.abort();
+  }, [numberId, limit]);
+  const chats = useMemo(() => page && page.chats.map((record) => whatsappChatView(record, numberId, { bots, number })), [page, numberId, bots, number]);
+  const showMore = useCallback(() => setLimit((now) => Math.min(now * 2, WHATSAPP_PAGE_MAX)), []);
+  return { chats, more: page?.more === true && limit < WHATSAPP_PAGE_MAX, failed, showMore };
 }

@@ -42,6 +42,8 @@ export interface WhatsAppInbox {
   read(numberId: string, id: string, limit: number): WhatsAppMessagePage | undefined;
   /** The person saw the messages up to `seen` of a page. False when there is no such chat. */
   see(numberId: string, id: string, seen: number): boolean;
+  /** The address of a chat of the list. Undefined when there is no such chat. */
+  chatOf(numberId: string, id: string): string | undefined;
 }
 
 type Listed = InboxRow & { private: boolean };
@@ -177,6 +179,10 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
       if (!row) return false;
       inbox.see(numberId, row.chat, seen);
       return true;
+    },
+    chatOf(numberId, id) {
+      const number = numberOf(numberId);
+      return number && find(number, id)?.chat;
     },
   };
 }

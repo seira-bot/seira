@@ -12,6 +12,16 @@ settings of a bot, the **WhatsApp Agents** row is the feature of this guide. A
 row that says **WhatsApp number** shows a number that you linked in Apps and that
 the bot handles. It opens the page of that number.
 
+On that page, the **Who handles it** tab adds, changes or removes the bots and
+departments of the number. Each one has a role, the chats that it takes, and for
+a department the way that Seira picks a bot. The tab also says when bots answer in
+groups and how many new chats a bot may start in a day.
+
+To keep a chat private, open it in the **Chats** tab and choose **Keep private**.
+Seira deletes the messages and files that it saved from the chat, and no bot can
+open it. What a bot already wrote in its own conversation stays there. When you
+turn it off, Seira saves only the messages that come from then on.
+
 ## Who can use the preview
 
 You need access to WhatsApp Agents in your WhatsApp account. You must create
