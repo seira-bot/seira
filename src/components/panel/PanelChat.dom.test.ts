@@ -18,6 +18,8 @@ const { default: App } = await import("@/App");
 const { setInterfaceMode } = await import("@/lib/interface-mode");
 const { setPanelThreadListHidden, } = await import("@/lib/panel-thread-list");
 const { BotEditorStore, reducer } = await import("@/state/store");
+// The app loads these panes when they open. On a busy computer the first load takes longer than `waitFor` waits.
+await Promise.all([import("@/components/InspectorPanel"), import("@/components/BotSettingsDialog")]);
 
 const tool = (id: string, at: number, name: string): Message => ({ id, role: "bot", kind: "activity", at, text: "", tool: { name, ok: true, input: "{}" } }) as unknown as Message;
 
