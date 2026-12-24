@@ -414,4 +414,26 @@ describe("whiteboard pane", () => {
     element("a").firstElementChild!.dispatchEvent(drag);
     expect(drag.defaultPrevented).toBe(true);
   });
+
+  it("takes a change back and puts it again from the bar at the top", async () => {
+    await mount([sticky("a", 0)]);
+    const bar = (label: "page.undo" | "page.redo") => host.querySelector<HTMLButtonElement>(`button[aria-label="${en[label]}"]`)!;
+    expect(bar("page.undo").disabled).toBe(true);
+    await key(canvas(), "Tab");
+    await key(canvas(), "ArrowRight");
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
+    const moved = element("a").style.left;
+    expect(moved).not.toBe("0px");
+    await act(async () => bar("page.undo").click());
+    await settle();
+    expect(element("a").style.left).toBe("0px");
+    await act(async () => bar("page.redo").click());
+    await settle();
+    expect(element("a").style.left).toBe(moved);
+  });
+
+  it("has no undo and no redo at the top for a person who can only look", async () => {
+    await mount([sticky("a", 0)], { canWrite: false });
+    expect(host.querySelector(`button[aria-label="${en["page.undo"]}"]`)).toBeNull();
+  });
 });

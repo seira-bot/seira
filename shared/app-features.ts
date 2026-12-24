@@ -232,7 +232,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "page-beside-chat",
     name: "Page beside the chat",
     place: "opens with a document, sheet or whiteboard; its name at the top of the page opens a menu",
-    does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, and for documents and sheets Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
+    does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
   },
   {
     id: "page-changes",
