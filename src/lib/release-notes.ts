@@ -1,4 +1,4 @@
-import { Flag, BookOpen, Table2, Search, Keyboard, Fingerprint, LifeBuoy, Landmark, LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Trash2, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
+import { Flag, Plus, BookOpen, Table2, Search, Keyboard, Fingerprint, LifeBuoy, Landmark, LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Trash2, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
 import type { LocaleKey } from "@/locales";
 import { RELEASES_URL } from "@/lib/app-links";
 
@@ -11,6 +11,20 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.238", items: [
+    { id: "pageBesideChat", icon: FileText, kind: "new" },
+    { id: "pageChanges", icon: CircleCheck, kind: "new" },
+    { id: "composerStop", icon: Send, kind: "improved" },
+    { id: "plusMenu", icon: Plus, kind: "improved" },
+    { id: "sheetTools", icon: Table2, kind: "improved" },
+    { id: "whiteboardTools", icon: Pencil, kind: "improved" },
+    { id: "formatSelected", icon: Type, kind: "improved" },
+    { id: "threadReply", icon: Bell, kind: "new" },
+    { id: "typeOffline", icon: History, kind: "new" },
+    { id: "askedAbove", icon: Eye, kind: "new" },
+    { id: "boardWaits", icon: SquareKanban, kind: "improved" },
+    { id: "tourPhone", icon: MapPin, kind: "fixed" },
+  ] },
   { version: "0.1.237", items: [
     { id: "helperTasks", icon: Workflow, kind: "new" },
     { id: "manyThreads", icon: Server, kind: "fixed" },
