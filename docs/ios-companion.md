@@ -377,7 +377,8 @@ Allowed in the first release:
   planned ones within 24 hours, and `comingUpMore` counts the rest. An older
   computer sends none of the three. With `GET /api/board?goals=1`, `cards` also
   holds one `goal` card for the hand-offs of one goal, with `children` (how many
-  are done, of how many). Each part names that card in `parentCardId`: show it
+  are done, of how many; one that was done more than seven days ago is not
+  counted). Each part names that card in `parentCardId`: show it
   under the goal, not as a card of its own. A goal has no action of its own, so
   send `cardId` of a part to move it. Without `goals=1`, and from an older
   computer, each hand-off is a card and no card has a parent. The number on

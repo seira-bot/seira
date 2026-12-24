@@ -21,6 +21,8 @@ export interface HandoffRow {
   /** The turn that its chain of hand-offs started from; its own id when it is that turn. */
   rootId: string;
   parentId?: string;
+  /** On a root: the message that its turn answers. Its `text` can hold instructions around it. */
+  asked?: string;
   /** On a root: the goal run that this turn is a step of. */
   goalRunId?: string;
   threadId: string;
@@ -73,8 +75,8 @@ export interface BoardSources {
   handoffs(from: number): readonly HandoffRow[];
   /** One row by its id, also when it ended before the Board's window. Only a view with goals asks for it. */
   handoff?: (id: string) => HandoffRow | undefined;
-  /** What a goal run is for and which bot leads it. Only a view with goals asks for it. */
-  goalRun?: (threadId: string, runId: string) => { goal: string; coordinatorBotId: string } | undefined;
+  /** What a goal run is for, which bot leads it and how it stands. Only a view with goals asks for it. */
+  goalRun?: (threadId: string, runId: string) => { goal: string; coordinatorBotId: string; status: string } | undefined;
   threads: ReadonlyArray<{ botId: string; task: ThreadRow }>;
   runs(from: number): readonly RunRow[];
   closed?: (cardId: string) => BoardClosure | undefined;

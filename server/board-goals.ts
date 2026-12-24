@@ -49,19 +49,21 @@ export function withGoalCards(cards: readonly BoardCard[], rows: readonly Handof
     // The conversation counts while it asks or its bot works. At rest it leaves the column to the hand-offs, so that a goal
     // whose hand-offs are all done is done.
     const counted = conversation && (conversation.column === "needs-you" || (conversation.column === "working" && !conversation.idle)) ? [...goal.parts, conversation] : goal.parts;
-    const column = URGENCY.find((one) => counted.some((part) => part.column === one))!;
+    const run = root?.goalRunId ? sources.goalRun?.(root.threadId, root.goalRunId) : undefined;
+    // A goal run works between two hand-offs too, and the Board has no card for a group chat that would say so.
+    const working = run?.status === "working";
+    const column = URGENCY.find((one) => (working && one === "working") || counted.some((part) => part.column === one))!;
     const there = counted.filter((part) => part.column === column);
     const asking = there.filter((part) => part.question);
-    const lead = newest(asking.length > 0 ? asking : there);
-    const said = lead.question ?? lead.error;
-    const run = root?.goalRunId ? sources.goalRun?.(root.threadId, root.goalRunId) : undefined;
+    const lead = there.length > 0 ? newest(asking.length > 0 ? asking : there) : undefined;
+    const said = lead?.question ?? lead?.error;
     const first = goal.parts.reduce((best, part) => (part.createdAt < best.createdAt ? part : best));
     const botId = run?.coordinatorBotId ?? root?.botId;
     return {
-      id: goal.id, kind: "goal", column, state: lead.state,
-      title: (root && plainTitle(run?.goal ?? root.text)) || first.title,
+      id: goal.id, kind: "goal", column, state: lead?.state ?? "running",
+      title: (root && plainTitle(run?.goal ?? (root.goalRunId ? "" : root.asked ?? ""))) || first.title,
       botId: botId && viewer.bot(botId) ? botId : "",
-      ...(lead.group ? { group: lead.group } : {}),
+      ...(lead?.group ? { group: lead.group } : {}),
       ...(root ? { threadId: root.threadId, ...(root.groupId ? { groupId: root.groupId } : {}) } : {}),
       ...(said ? { statusLine: plain(said, BOARD_STATUS_CHARS) } : {}),
       children: { done: goal.parts.filter((part) => part.column === "done").length, total: goal.parts.length },

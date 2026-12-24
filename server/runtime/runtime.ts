@@ -42,6 +42,7 @@ export interface BeginRequest {
   assignee: Assignee;
   /** The person's message or the routine's instructions (at most 12 000 characters). */
   brief: string;
+  asked?: string;
   level: Level;
   /** Default "resume"; external runtimes use "poll". */
   reply?: Reply;
@@ -159,6 +160,7 @@ export class Runtime {
       mode: "work", reply: req.reply ?? "resume", brief: clip(req.brief, BRIEF_MAX), status: "running",
       level: req.level, levelSource: "own", executions: 1, restarts: 0, createdAt: now, startedAt: now, lastActivityAt: now,
       result: "", rework: false, budgets: { since: now, requests: 0, executions: 1, wakes: 0, total: 1 }, version: 1,
+      ...(req.asked ? { asked: req.asked } : {}),
       ...(req.goalRunId ? { goalRunId: req.goalRunId } : {}),
       ...(req.requestThread ? { requestThread: { ...req.requestThread } } : {}),
     };

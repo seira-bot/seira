@@ -9,7 +9,7 @@ type Thread = BoardSources["threads"][number]["task"];
 
 const everyone: BoardViewer = { thread: () => true, bot: () => true, audience: () => true, routine: () => true };
 const root = (id: string, over: Partial<Handoff> = {}): Handoff => ({
-  id, rootId: id, threadId: `t-${id}`, botId: "lead", text: `Start ${id}`, createdAt: NOW - 90 * MIN, status: "source", result: "", mode: "work", ...over,
+  id, rootId: id, threadId: `t-${id}`, botId: "lead", text: `Instructions around ${id}`, asked: `Start ${id}`, createdAt: NOW - 90 * MIN, status: "source", result: "", mode: "work", ...over,
 });
 /** A hand-off of `rootId`, from the root itself unless `parentId` names another hand-off. */
 const part = (id: string, rootId: string, over: Partial<Handoff> = {}): Handoff => ({
@@ -38,10 +38,37 @@ describe("goal cards", () => {
     const { cards } = view([
       root("one", turn), part("a", "one", { status: "completed" }), part("b", "one", { parentId: "a" }),
       root("two", { ...turn, botId: "mate" }), part("c", "two"),
-    ], { goalRun: (threadId, runId) => { asked.push(`${threadId} ${runId}`); return { goal: "Ship the **launch**", coordinatorBotId: "chief" }; } });
+    ], { goalRun: (threadId, runId) => { asked.push(`${threadId} ${runId}`); return { goal: "Ship the **launch**", coordinatorBotId: "chief", status: "completed" }; } });
     expect(alone(cards)).toEqual(["goal:run-1"]);
     expect(goal(cards, "run-1")).toMatchObject({ title: "Ship the launch", botId: "chief", groupId: "room", threadId: "t-room", children: { done: 1, total: 3 } });
     expect(asked).toEqual(["t-room run-1"]);
+  });
+
+  it("never takes the instructions around the person's words for a title", () => {
+    const title = (over: Partial<Handoff>, more: Partial<BoardSources> = {}) => view([root("r", over), part("a", "r")], more).cards.find((card) => card.kind === "goal")?.title;
+    expect(title({ asked: "Compare the prices\nin a table" })).toBe("Compare the prices");
+    expect(title({ asked: undefined }), "a message without text").toBe("Do a");
+    expect(title({ goalRunId: "run-1" }, { goalRun: () => undefined }), "a goal run whose card is gone").toBe("Do a");
+  });
+
+  it("keeps a goal run in Working between two hand-offs, but below a question", () => {
+    const at = (status: string, over: Partial<Handoff>) => goal(view([root("r", { goalRunId: "run-1" }), part("a", "r", over)], { goalRun: () => ({ goal: "Ship", coordinatorBotId: "lead", status }) }).cards, "run-1");
+    expect(at("working", { status: "completed" })).toMatchObject({ column: "working", state: "running", children: { done: 1, total: 1 } });
+    expect(at("working", { status: "waiting", question: "Which plan?" })).toMatchObject({ column: "needs-you", state: "needs-input" });
+    expect(at("completed", { status: "completed" })?.column).toBe("done");
+  });
+
+  it("takes its state and its time from the newest part, the conversation included", () => {
+    const rows = [root("r"), part("old", "r", { startedAt: NOW - 40 * MIN }), part("new", "r", { status: "waiting", startedAt: NOW - 30 * MIN }), part("q", "r", { status: "queued" })];
+    expect(goal(view(rows).cards, "r")).toMatchObject({ state: "waiting-teammate", updatedAt: NOW - 30 * MIN });
+    expect(goal(view(rows, { threads: [chat("t-r", { activity: "working", updatedAt: NOW - MIN })] }).cards, "r")).toMatchObject({ state: "running", updatedAt: NOW - MIN });
+  });
+
+  it("leaves out the name of a lead that the viewer may not see, in a conversation that they may (security)", () => {
+    const hides = (hidden: string): BoardViewer => ({ ...everyone, bot: (id) => id !== hidden });
+    const run = { goalRun: () => ({ goal: "Ship", coordinatorBotId: "chief", status: "completed" }) };
+    expect(goal(view([root("r"), part("a", "r")], {}, hides("lead")).cards, "r")).toMatchObject({ title: "Start r", threadId: "t-r", botId: "" });
+    expect(goal(view([root("r", { goalRunId: "run-1" }), part("a", "r")], run, hides("chief")).cards, "run-1")?.botId).toBe("");
   });
 
   it("finds the goal of work whose first turn ended before the window", () => {
@@ -77,7 +104,7 @@ describe("goal cards", () => {
   });
 
   it("gives nothing of a first turn that the viewer may not see (security)", () => {
-    const rows = [root("r", { text: "The secret plan", goalRunId: "run-1", groupId: "g-secret" }), part("b", "r", { createdAt: NOW - 5 * MIN }), part("a", "r")];
+    const rows = [root("r", { text: "The secret plan", asked: "The secret plan", goalRunId: "run-1", groupId: "g-secret" }), part("b", "r", { createdAt: NOW - 5 * MIN }), part("a", "r")];
     const { cards } = view(rows, { goalRun: () => { throw new Error("asked for the words of a hidden goal"); } }, { thread: (id) => id !== "t-r", bot: (id) => id !== "lead", audience: () => true, routine: () => true });
     const card = goal(cards, "run-1")!;
     expect(card).toMatchObject({ title: "Do a", botId: "", children: { done: 0, total: 2 } });

@@ -96,6 +96,8 @@ export interface Assignment {
   reply: Reply;
   /** The request, harness-stored (at most 12 000 characters). */
   brief: string;
+  /** On a root: the start of the message that its turn answers, as the conversation shows it. */
+  asked?: string;
   /** The requester's own completion criterion, if it gave one. */
   doneWhen?: string;
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in

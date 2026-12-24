@@ -62,6 +62,25 @@ it("marks real hand-offs, deadlines and goals, and leaves a consult and plain qu
   await expect.poll(() => marks(goal), { timeout: 15_000 }).toEqual(["tracked"]);
 }, 120_000);
 
+it("keeps the person's own words of a queued reply, for the title of its goal", async () => {
+  const bot = await newBot("Asker");
+  const plan = (more: object) => writeFileSync(join(fixture.info.dataDir, "room-plan.json"), JSON.stringify({ [bot.id]: { reply: "Asked", ...more } }));
+  const threadId = await newThread(bot.id);
+  const send = (text: string, more: object = {}) => api("POST", `/api/bots/${bot.id}/messages`, { text, threadId, ...more });
+  const rows = async () => (await api("GET", `/api/threads/${threadId}/messages?limit=50`)).messages as any[];
+  plan({});
+  await send("Hello");
+  await expect.poll(async () => (await rows()).some((row) => row.role === "bot" && row.text === "Asked"), { timeout: 30_000 }).toBe(true);
+  const said = (await rows()).find((row) => row.text === "Asked").id;
+  plan({ delayMs: 3_000 });
+  await send("Get last year's prices");
+  expect((await send("Now compare them with this year", { replyToId: said, followUp: "queue" })).queued).toBe(true);
+  const root = () => readHandoffs(fixture.info.dataDir).find((node: any) => !node.parentId && node.threadId === threadId && node.text.includes("compare them with this year")) as any;
+  await expect.poll(() => Boolean(root()), { timeout: 60_000 }).toBe(true);
+  expect(root().text, "the turn also gets the quoted message").not.toBe("Now compare them with this year");
+  expect(root().asked).toBe("Now compare them with this year");
+}, 120_000);
+
 it("leaves a routine's goal in a room alone, with a deadline in its words", async () => {
   const bot = await newBot("Runner");
   const { group } = await api("POST", "/api/groups", { name: "Reviews", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } } });

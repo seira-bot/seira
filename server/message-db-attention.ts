@@ -39,13 +39,13 @@ export function workingGoalRuns(db: DatabaseSync): Array<{ threadId: string; mes
   return rows.map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
 }
 
-export interface GoalRunRow { goal: string; coordinatorBotId: string }
+export interface GoalRunRow { goal: string; coordinatorBotId: string; status: string }
 
-/** What a goal run of this conversation is for and which bot leads it, from its card. */
+/** What a goal run of this conversation is for and which bot leads it and how it stands, from its card. */
 export function goalRun(db: DatabaseSync, threadId: string, runId: string): GoalRunRow | undefined {
   return db
     .prepare(
-      "SELECT json_extract(json, '$.goalRun.goal') AS goal, json_extract(json, '$.goalRun.coordinatorBotId') AS coordinatorBotId " +
+      "SELECT json_extract(json, '$.goalRun.goal') AS goal, json_extract(json, '$.goalRun.coordinatorBotId') AS coordinatorBotId, json_extract(json, '$.goalRun.status') AS status " +
       "FROM messages INDEXED BY messages_goal_run WHERE kind = 'goal.run' AND thread_id = ? AND json_extract(json, '$.goalRun.runId') = ? LIMIT 1",
     )
     .get(threadId, runId) as unknown as GoalRunRow | undefined;

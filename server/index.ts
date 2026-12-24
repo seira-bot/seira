@@ -7538,7 +7538,7 @@ async function beginTurn(
   beginInternalCapabilityGeneration(threadId, dispatchClaimId);
   if (!opts?.coordination && !opts?.compactOnly && (!opts?.cardContinuation || opts.goalRunId)) {
     const opener = handoffOpener({ botId: bot.id, threadId }, threadId);
-    coordinator.beginTurn({ id: dispatchClaimId, address: { botId: bot.id, threadId }, brief: whatsappThread(threadId) ? userMessage.text ?? "" : resolvedImages.text,
+    coordinator.beginTurn({ id: dispatchClaimId, address: { botId: bot.id, threadId }, brief: whatsappThread(threadId) ? userMessage.text ?? "" : resolvedImages.text, asked: userMessage.text,
       level: approvalModeForTurn(bot, commsDepth > 0, threadId), ...(opener ? { opener } : {}), origin: requestOrigin,
       ...(opts?.goalRunId ? { goalRunId: opts.goalRunId } : {}) });
   }
@@ -9673,7 +9673,7 @@ async function runClaimedGroupMemberTurn(
     const opener = handoffOpener({ botId: bot.id, threadId }, threadId);
     coordinator.beginTurn({
       id: internalGeneration, address: { groupId: readyGroup.id, threadId, botId: bot.id },
-      brief: roomTurnBrief(threadId, bot, hop > 0 && !orchestration ? hop : 0, latestUser),
+      brief: roomTurnBrief(threadId, bot, hop > 0 && !orchestration ? hop : 0, latestUser), asked: latestUser?.text,
       level: preparedApprovalMode, ...(opener ? { opener } : {}), origin: requestWorkOrigin({ line: latestUser }), requestThread: requestThreadOf(latestUser, turnScope.threadRootId),
       ...(orchestration?.goalRunId ? { goalRunId: orchestration.goalRunId } : {}),
     });
@@ -12832,7 +12832,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const latestUser = [...store.activePath(threadId)].reverse().find((message) => message.role === "user" && message.kind === "text" && message.text);
         const opener = handoffOpener({ botId: minted.id, threadId }, threadId);
         coordinator.beginTurn({
-          id: generation, address: { botId: minted.id, threadId, ...(owner?.group ? { groupId: owner.group.id } : {}) }, brief: latestUser?.text ?? "",
+          id: generation, address: { botId: minted.id, threadId, ...(owner?.group ? { groupId: owner.group.id } : {}) }, brief: latestUser?.text ?? "", asked: latestUser?.text,
           level: owner?.group ? delegatedLevel.roomTurn(minted, threadId, undefined) : approvalModeForTurn(store.projectBotForTask(minted.id, threadId) ?? minted, false, threadId),
           ...(opener ? { opener } : {}), origin: requestWorkOrigin({ line: latestUser }),
         });
@@ -13680,7 +13680,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (EXTERNAL) {
           const opener = handoffOpener(internalCapability, address.threadId);
           const running = store.projectBotForTask(internalSender.id, address.threadId) ?? internalSender;
-          coordinator.beginTurn({ id: generation, address, brief: call.message, level: approvalModeForTurn(running, true, address.threadId), ...(opener ? { opener } : {}) });
+          coordinator.beginTurn({ id: generation, address, brief: call.message, asked: call.message, level: approvalModeForTurn(running, true, address.threadId), ...(opener ? { opener } : {}) });
         }
         const mode: NonNullable<HandoffOptions["mode"]> = call.consult ? "consult" : call.reply === "none" ? "notify" : "work";
         const reply: NonNullable<HandoffOptions["reply"]> = call.reply === "none" ? "none" : EXTERNAL ? "poll" : "resume";
