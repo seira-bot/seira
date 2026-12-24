@@ -24,7 +24,7 @@ const waitingMessage = ({ server, link }: EstateTargetStatus) => (server || link
   ? "The place an admin chose for new Estates doesn't work right now, so nothing was published. An admin can choose again in Settings → Overview → Estates."
   : SELF_HOSTED_MESSAGE);
 
-/** Seira links are not shared from Estates yet: the account's page that chooses who can open one is not offered.
+/** Seira links are shared from Estates: Share opens the account's page that chooses who can open one.
  * While this is false, no Estate has a share link. */
 export const SHARES_SEIRA_LINKS = true;
 /** The page of the person's Seira account where they choose who can open a Seira link. */
