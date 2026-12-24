@@ -58,8 +58,8 @@ const viewerOf = (deps: BoardRouteDeps, visible: VisibleSet, auth: RequestAuth):
   ...(deps.todoReadable ? { todo: (todoId: string) => deps.todoReadable!(auth, todoId) } : {}),
 });
 
-const viewOf = (deps: BoardRouteDeps, visible: VisibleSet, auth: RequestAuth) =>
-  boardView({ ...deps.sources(), closed: (cardId) => deps.closures.get(cardId) }, viewerOf(deps, visible, auth), deps.now?.() ?? Date.now());
+const viewOf = (deps: BoardRouteDeps, visible: VisibleSet, auth: RequestAuth, sources = deps.sources()) =>
+  boardView({ ...sources, closed: (cardId) => deps.closures.get(cardId) }, viewerOf(deps, visible, auth), deps.now?.() ?? Date.now());
 
 /** The conversations and todos that wait on the person on this viewer's Board; none for someone without a Board. */
 export const waitingCardsFor = (deps: BoardRouteDeps, auth: RequestAuth): BoardCard[] =>
@@ -125,6 +125,7 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
       return json(res, 200, { ok: true });
     }
     if (method !== "GET") return json(res, 405, { error: "method not allowed" });
-    return json(res, 200, withStatusLines(view(deps.visibleFor(auth), auth), deps.sources().progress));
+    const sources = deps.sources();
+    return json(res, 200, withStatusLines(viewOf(deps, deps.visibleFor(auth), auth, sources), sources.progress));
   };
 }
