@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { AI_IMPORT_FILE_NAME_HEADER, AI_IMPORT_PATH, type ApplyImportJob, type CreateImportJob } from "../../shared/ai-import/api.ts";
 import { AI_IMPORT_LIMITS } from "../../shared/ai-import/limits.ts";
+import { aiImportFailureCode, isAiImportFailure } from "../../shared/import-error-codes.ts";
 import { ImportJobError, type AiImportJobs } from "../ai-import/job.ts";
 import { ImportUploadError } from "../ai-import/upload.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
@@ -39,6 +40,8 @@ const applySchema = z.object({ destinations: z.record(z.string().min(1).max(200)
 const sameMachine = (deps: AiImportRouteDeps, auth: RequestAuth) => deps.local && auth.kind === "loopback" && auth.trust !== "service";
 const jsonType = (type: string | undefined) => String(type ?? "").toLowerCase().startsWith("application/json");
 
+const failure = (error: ImportJobError["code"]) => ({ error, ...(isAiImportFailure(error) ? { errorCode: aiImportFailureCode(error) } : {}) });
+
 /** Every route needs the owner or an admin. Reading this computer's folders also needs the person at this computer. */
 export function createAiImportRoutes(deps: AiImportRouteDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
@@ -57,7 +60,7 @@ export function createAiImportRoutes(deps: AiImportRouteDeps): RouteHandler {
         raw = await readBody(req, JSON_BODY_BYTES);
       } catch (error) {
         const status = (error as { status?: number }).status;
-        json(res, status === 413 ? 413 : 400, { error: status === 413 ? "too-much-data" : "invalid" });
+        json(res, status === 413 ? 413 : 400, failure(status === 413 ? "too-much-data" : "invalid"));
         return null;
       }
       const parsed = schema.safeParse(raw);
@@ -81,7 +84,7 @@ export function createAiImportRoutes(deps: AiImportRouteDeps): RouteHandler {
           decoded = name;
         }
         const length = Number(req.headers["content-length"] ?? "0");
-        if (Number.isFinite(length) && length > AI_IMPORT_LIMITS.uploadBytes) return json(res, 413, { error: "upload-too-large" });
+        if (Number.isFinite(length) && length > AI_IMPORT_LIMITS.uploadBytes) return json(res, 413, failure("upload-too-large"));
         const saved = await deps.jobs.uploads.save(req, decoded);
         return json(res, 200, { uploadId: saved.id });
       }
@@ -113,8 +116,8 @@ export function createAiImportRoutes(deps: AiImportRouteDeps): RouteHandler {
       }
       return json(res, 200, action === "cancel" ? await deps.jobs.cancel(id) : deps.jobs.undo(id));
     } catch (error) {
-      if (error instanceof ImportJobError) return json(res, error.status, { error: error.code });
-      if (error instanceof ImportUploadError) return json(res, error.code === "upload-too-large" ? 413 : 422, { error: error.code });
+      if (error instanceof ImportJobError) return json(res, error.status, failure(error.code));
+      if (error instanceof ImportUploadError) return json(res, error.code === "upload-too-large" ? 413 : 422, failure(error.code));
       throw error;
     }
   };

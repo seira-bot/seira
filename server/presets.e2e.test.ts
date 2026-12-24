@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer } from "../scripts/control-seira.ts";
-import { canonicalJson, parsePackageDocument } from "../shared/package-format.ts";
+import { canonicalJson, NEWER_PACKAGE_MESSAGE, parsePackageDocument } from "../shared/package-format.ts";
 import { createLibraryPackageExport } from "./package-export.ts";
 import { NO_PRESETS_MESSAGE } from "./package-import.ts";
 import { ORG_PRESET_REMOVE_MESSAGE, PRESET_UNAVAILABLE_MESSAGE, presetFromDefaults } from "./presets.ts";
@@ -81,7 +81,8 @@ it("imports a library file of presets and creates bots from file and organizatio
     expect((await call("POST", "/api/bots", { name: "Nobody", preset: 5 })).status).toBe(400);
     const skillsOnly = JSON.parse(readFileSync(join(FIXTURES, "library-only.v2.json"), "utf8"));
     delete skillsOnly.package.presets;
-    expect(await call("POST", "/api/teams/import", skillsOnly)).toEqual({ status: 400, body: { error: NO_PRESETS_MESSAGE, code: "no_bots" } });
+    expect(await call("POST", "/api/teams/import", skillsOnly)).toEqual({ status: 400, body: { error: NO_PRESETS_MESSAGE, code: "no_bots", errorCode: "SEI-BOT-150" } });
+    expect(await call("POST", "/api/teams/import", { ...skillsOnly, version: 99 })).toEqual({ status: 400, body: { error: NEWER_PACKAGE_MESSAGE, errorCode: "SEI-BOT-147" } });
     expect((await ok("GET", "/api/bots")).bots.length).toBe(before);
 
     expect(await call("DELETE", "/api/bot-presets/org-preset-1")).toEqual({ status: 409, body: { error: ORG_PRESET_REMOVE_MESSAGE } });
