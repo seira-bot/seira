@@ -74,7 +74,7 @@ const PROBLEM_TEXT = {
 
 function Waiting() {
   return (
-    <span role="status" className="inline-flex items-center justify-center gap-2 text-[13px] leading-5 text-ink-secondary">
+    <span className="inline-flex items-center justify-center gap-2 text-[13px] leading-5 text-ink-secondary">
       <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
       {t("apps.whatsapp.link.waiting")}
     </span>
@@ -89,7 +89,7 @@ function QrBox({ link }: { link: WhatsAppLinkControls }) {
   if (!qr) {
     return (
       <div className="flex h-[218px] w-full flex-col items-center justify-center gap-3 rounded-xl bg-raised p-4 text-center">
-        {problem ? <Problem problem={problem} /> : <Waiting />}
+        {problem ? <Problem problem={problem} /> : <span role="status"><Waiting /></span>}
         {problem && problem !== "not_available_here" && <button type="button" onClick={newQr} className={primaryPill}>{t("apps.whatsapp.link.newCode")}</button>}
       </div>
     );
@@ -161,6 +161,11 @@ export function WhatsAppLinkDialog({ open, link, onClose, onDone }: { open: bool
     if (open && stage === "who") dialogRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
   }, [open, stage]);
 
+  // "New code" goes away when it is pressed, and the focus with it.
+  useEffect(() => {
+    if (open && !link.problem && document.activeElement === document.body) dialogRef.current?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
+  }, [open, link.problem]);
+
   if (!open) return null;
   const { method, code, phone, phoneInvalid } = link;
 
@@ -216,7 +221,8 @@ export function WhatsAppLinkDialog({ open, link, onClose, onDone }: { open: bool
                 {t(phoneInvalid ? "apps.whatsapp.link.phoneError" : "apps.whatsapp.link.phoneHint")}
               </p>
             </form>
-            {link.waiting && <div className="flex"><Waiting /></div>}
+            {/* Always there, so a screen reader hears each change: first the wait, then the code. */}
+            <div role="status" className={link.waiting ? "flex" : "sr-only"}>{link.waiting ? <Waiting /> : code && `${t("apps.whatsapp.link.yourCode")}: ${spokenLinkCode(code)}`}</div>
             {link.problem && <Problem problem={link.problem} />}
             {code && (
               <div className="flex flex-col gap-1.5">

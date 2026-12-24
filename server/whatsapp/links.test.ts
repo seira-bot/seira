@@ -409,8 +409,8 @@ describe("a link that does not end well", () => {
 });
 
 describe("the name and the first holder", () => {
-  const numbered = (holders: unknown[] = []) => {
-    const context = setup();
+  const numbered = (over: Partial<WhatsAppLinksDeps> = {}, holders: unknown[] = []) => {
+    const context = setup(over);
     writeFileSync(join(context.wa, "numbers.json"), JSON.stringify({ numbers: [{ id: "n1", holders }, { id: "n2", holders: [] }] }));
     return { ...context, record: () => context.numbers.number("n1") };
   };
@@ -441,6 +441,31 @@ describe("the name and the first holder", () => {
     expect(links.setUp("n1", { holder: { kind: "bot", id: "gone", scope: "all" } })).toBe("no_holder");
     for (const id of ["gone", "Empty"]) expect(links.setUp("n1", { holder: { kind: "department", id, scope: "all", pick: "free" } })).toBe("no_holder");
     expect(record()!.holders).toEqual([]);
+  });
+
+  it.each([
+    ["a bot with chosen chats", { kind: "bot", id: "b1", scope: "chosen" }],
+    ["a department with chosen chats", { kind: "department", id: "Care", scope: "chosen", pick: "turns" }],
+  ] as const)("takes %s twice", (_name, holder) => {
+    const { links, record } = numbered();
+    expect(links.setUp("n1", { holder })).toBe("saved");
+    const saved = record();
+    expect(links.setUp("n1", { holder })).toBe("saved");
+    expect(record()).toEqual(saved);
+  });
+
+  it("takes a department twice also when its bots changed or left meanwhile, and keeps the bots that were saved", () => {
+    const bots = new Set(["b1", "b2"]);
+    const { links, record } = numbered({ departments: () => new Map([["Care", bots]]) });
+    const holder = { kind: "department", id: "Care", scope: "all", pick: "free" } as const;
+    expect(links.setUp("n1", { holder })).toBe("saved");
+    for (const gone of ["b2", "b1"]) {
+      bots.delete(gone);
+      expect(links.setUp("n1", { holder })).toBe("saved");
+    }
+    expect(record()!.holders[0]!.members).toEqual(["b1", "b2"]);
+    expect(links.setUp("n1", { holder: { ...holder, pick: "turns" } })).toBe("already_set");
+    expect(links.setUp("n1", { holder: { ...holder, scope: "new" } })).toBe("already_set");
   });
 
   it("takes the same answer twice, and does not replace a holder", () => {

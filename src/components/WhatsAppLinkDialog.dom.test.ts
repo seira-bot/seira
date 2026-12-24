@@ -189,6 +189,22 @@ describe("the Link a number dialog", () => {
     expect(buttons()).toContain("Get code");
   });
 
+  it("keeps the focus in the dialog when New code goes away", async () => {
+    await show(baseLink({ qr: null, problem: "expired" }));
+    [...body().querySelectorAll("button")].find((button) => button.textContent === "New code")?.focus();
+    expect(document.activeElement?.textContent).toBe("New code");
+    await show(baseLink({ qr: null, waiting: true }));
+    expect(document.activeElement?.textContent).toBe("Scan a QR code");
+  });
+
+  it("announces the pairing code in the place that said that it was on its way", async () => {
+    await show(baseLink({ method: "code", qr: null, waiting: true }));
+    const status = body().querySelector("[role=status]");
+    await show(baseLink({ method: "code", qr: null, code: "K7QD-2PXM" }));
+    expect(body().querySelector("[role=status]")).toBe(status);
+    expect(status?.textContent).toBe("Your code: K 7 Q D , 2 P X M");
+  });
+
   it("offers no new code where WhatsApp cannot work", async () => {
     await show(baseLink({ qr: null, problem: "not_available_here" }));
     expect(body().querySelector("[role=alert]")?.textContent).toBe("WhatsApp works only on a Seira that one person uses.");

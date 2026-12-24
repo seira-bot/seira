@@ -206,8 +206,16 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
       const config = numbers.read();
       const number = config.numbers.find((one) => one.id === numberId);
       if (!number) return "no_number";
-      const holders: WaHolder[] = [];
-      if (holder?.kind === "bot") {
+      const [first, ...others] = number.holders;
+      let holders: WaHolder[] = [];
+      if (first) {
+        // The same holder again is a repeat of a request whose answer was lost. What is stored stays: it can hold chats
+        // and bots that this request does not name.
+        const same = others.length === 0 && holder?.id === first.id && holder.kind === first.kind && first.role === "answers"
+          && holder.scope === first.scope && (holder.kind === "bot" || holder.pick === first.pick);
+        if (!same) return "already_set";
+        holders = number.holders;
+      } else if (holder?.kind === "bot") {
         if (!deps.runningTurns().has(holder.id)) return "no_holder";
         holders.push({ id: holder.id, kind: "bot", role: "answers", scope: holder.scope });
       } else if (holder) {
@@ -216,8 +224,6 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
         if (members.length === 0) return "no_holder";
         holders.push({ id: holder.id, kind: "department", role: "answers", scope: holder.scope, pick: holder.pick, members });
       }
-      // The same holder again is a repeat of a request whose answer was lost.
-      if (number.holders.length > 0 && JSON.stringify(number.holders) !== JSON.stringify(holders)) return "already_set";
       numbers.write({ numbers: config.numbers.map((one) => (one === number ? { ...one, ...(name === undefined ? {} : { name }), holders } : one)) });
       return "saved";
     },
