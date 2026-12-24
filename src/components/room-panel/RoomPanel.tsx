@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { Folder, MessagesSquare, Users, X } from "lucide-react";
+import { AtSign, Folder, MessagesSquare, Users, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -18,14 +18,16 @@ import { RoomWorkingFolder, roomWorkingFolder } from "../RoomWorkingFolder";
 import { Card, NavRow, PageHeader, roundButtonCls } from "../bot-panel/rows";
 import { sidePanelCls } from "../bot-panel/side-panel";
 import { AdvancedRoomMain } from "./AdvancedRoomMain";
+import { GroupsPage } from "./GroupsPage";
 import { InstructionsRow } from "./InstructionsRow";
 import { ResponderPage } from "./ResponderPage";
 
-type RoomPage = "responder" | "folder";
+type RoomPage = "responder" | "folder" | "groups";
 
 const PAGES: Record<RoomPage, { title: LocaleKey; intro: LocaleKey }> = {
   responder: { title: "room.panel.whoResponds", intro: "room.panel.responder.intro" },
   folder: { title: "room.folder.title", intro: "room.folder.detail" },
+  groups: { title: "room.groups.title", intro: "room.groups.intro" },
 };
 
 function RoomHero({ group, members }: { group: Group; members: Bot[] }) {
@@ -149,6 +151,15 @@ export function RoomPanel({ group, advanced = false }: { group: Group; advanced?
                   value={responderShortLabel(group, members)}
                   onClick={() => openPage("responder")}
                 />
+                {!group.dm && (
+                  <NavRow
+                    data-panel-page="groups"
+                    icon={AtSign}
+                    title={t("room.groups.title")}
+                    value={String(group.mentionGroups?.length || "")}
+                    onClick={() => openPage("groups")}
+                  />
+                )}
                 <NavRow
                   data-panel-page="folder"
                   icon={Folder}
@@ -173,7 +184,7 @@ export function RoomPanel({ group, advanced = false }: { group: Group; advanced?
               <span id="room-panel-title" className="sr-only">{group.name}</span>
               <PageHeader back={group.name} title={t(PAGES[page].title)} intro={t(PAGES[page].intro)} onBack={back} />
               <div className="mt-4 flex flex-col gap-3">
-                {page === "responder" ? <ResponderPage group={group} members={members} /> : <RoomWorkingFolder group={group} heading={false} />}
+                {page === "responder" ? <ResponderPage group={group} members={members} /> : page === "groups" ? <GroupsPage group={group} members={members} /> : <RoomWorkingFolder group={group} heading={false} />}
               </div>
             </div>
           )}

@@ -57,11 +57,11 @@ export function openTaskWorking(group: Pick<Group, "threadId" | "working" | "tas
 export function roomRouteForComposer<T extends { id: string; name: string; section?: string; hidden?: boolean }>(
   text: string,
   members: T[],
-  group: Pick<Group, "defaultResponder">,
+  group: Pick<Group, "defaultResponder" | "mentionGroups">,
   picked: readonly string[] = [],
 ): { responders: T[]; ambiguous: boolean } {
   const available = members.filter((member) => !member.hidden);
-  const mentioned = resolveRoomMentions(text, available, picked);
+  const mentioned = resolveRoomMentions(text, available, picked, group.mentionGroups);
   if (mentioned.wholeRoom) return { responders: available, ambiguous: false };
   if (mentioned.ambiguous.length) return { responders: [], ambiguous: true };
   const tagged = [...new Set([...mentioned.bots, ...mentioned.departmentMembers])];
@@ -75,7 +75,7 @@ export function roomRouteForComposer<T extends { id: string; name: string; secti
 export function roomRespondersForComposer<T extends { id: string; name: string; section?: string; hidden?: boolean }>(
   text: string,
   members: T[],
-  group: Pick<Group, "defaultResponder">,
+  group: Pick<Group, "defaultResponder" | "mentionGroups">,
   picked: readonly string[] = [],
 ): T[] {
   return roomRouteForComposer(text, members, group, picked).responders;
@@ -86,7 +86,7 @@ export function botTakesImages(instances: readonly InstanceInfo[], bot: Pick<Bot
 }
 
 /** True when every bot that would answer this line can see images. */
-export function roomTakesImages(text: string, members: Bot[], group: Pick<Group, "defaultResponder">, instances: readonly InstanceInfo[], picked: readonly string[]): boolean {
+export function roomTakesImages(text: string, members: Bot[], group: Pick<Group, "defaultResponder" | "mentionGroups">, instances: readonly InstanceInfo[], picked: readonly string[]): boolean {
   const route = roomRouteForComposer(text, members, group, picked);
   return route.ambiguous || (route.responders.length > 0 && route.responders.every((bot) => botTakesImages(instances, bot)));
 }
@@ -96,14 +96,14 @@ export function goalCoordinatorForComposer<
 >(
   text: string,
   members: T[],
-  group: Pick<Group, "defaultResponder">,
+  group: Pick<Group, "defaultResponder" | "mentionGroups">,
   picked: readonly string[] = [],
 ): T | null {
   const available = members.filter((member) => !member.hidden);
   const explicitlyMentioned = roomRespondersForComposer(
     text,
     available,
-    { defaultResponder: { kind: "mentions" } },
+    { defaultResponder: { kind: "mentions" }, mentionGroups: group.mentionGroups },
     picked,
   )[0];
   if (explicitlyMentioned) return explicitlyMentioned;
