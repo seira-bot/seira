@@ -9,7 +9,7 @@ import { InlineMenu } from "../document/InlineMenu";
 import { PageBar } from "../page/PageBar";
 import { PageChangeBar } from "../page/PageChangeBar";
 import { usePageChanges } from "../page/use-page-changes";
-import { SheetBody } from "./SheetBody";
+import { SheetBody, type SheetHandle } from "./SheetBody";
 import { useSheetEditor } from "./use-sheet-editor";
 
 /** A sheet open beside the chat: its title, its cells to read or edit, and downloads as .xlsx or .csv. */
@@ -42,7 +42,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
     if (openPageFor(threadId)?.sheet?.sheetId !== sheetId) onClose();
   }), [threadId, sheetId, onClose]);
 
-  const body = useRef<HTMLDivElement>(null);
+  const cells = useRef<SheetHandle>(null);
   const changes = usePageChanges(threadId, "sheet", sheetId, sheet?.seq);
   const title = sheet?.title ?? t("sheet.title");
   const rename = (next: string, base: number) => void editor.send([], { title: next, base });
@@ -55,7 +55,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
   };
 
   return (
-    <div ref={body} role="region" aria-label={title} data-page-pane={sheetId} data-sheet-pane
+    <div role="region" aria-label={title} data-page-pane={sheetId} data-sheet-pane
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="sheet" id={sheetId} title={title} maxTitle={SHEET_LIMITS.title} onClose={onClose}
         {...(sheet ? { saving: editor.saving, failed: editor.note !== null, seq: sheet.seq } : {})} {...(canWrite && sheet ? { onRename: rename } : {})}>
@@ -82,8 +82,8 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
         </div>
       )}
       {view.status === "gone" && <div role="status" className="flex flex-1 items-center justify-center px-6 text-center text-[13px] text-ink-secondary">{t("sheet.gone")}</div>}
-      {sheet && <SheetBody sheet={sheet} editor={editor} canWrite={canWrite} since={changes.since} onSelection={pick} />}
-      {sheet && <PageChangeBar changes={changes} body={body} canUndo={canWrite} className="bottom-14" />}
+      {sheet && <SheetBody ref={cells} sheet={sheet} editor={editor} canWrite={canWrite} since={changes.since} onSelection={pick} />}
+      {sheet && <PageChangeBar changes={changes} onStep={(by) => cells.current?.stepChange(by)} canUndo={canWrite} className="bottom-14" />}
     </div>
   );
 }
