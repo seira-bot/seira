@@ -23,6 +23,8 @@ export interface WhatsAppHolder {
   chosenCount?: number;
   /** Set for a department only. */
   pick?: WhatsAppPick;
+  /** Set for a department only: the ids of its bots that were given the number. A bot that joined later does not handle it. */
+  members?: readonly string[];
 }
 
 /** One linked number as the server gives it. The names of the holders are not in it: a bot or a department can get another one. */
@@ -109,6 +111,31 @@ export function numberViews(records: readonly WhatsAppNumberRecord[], bots: read
       name: holder.kind === "department" ? holder.id : bots.find((bot) => bot.id === holder.id)?.name ?? goneName,
     })),
   }));
+}
+
+/** What one bot may do with one number. */
+export interface WhatsAppNumberOfBot {
+  id: string;
+  name: string;
+  role: WhatsAppHolderRole;
+  /** The department that gives the bot the number. Missing when the bot has it itself. */
+  department?: string;
+}
+
+/**
+ * The numbers that a bot handles. A bot's own role on a number wins over the one of its department, and a department
+ * counts only while both the number and the department have the bot.
+ */
+export function numbersOfBot(numbers: readonly WhatsAppNumberView[], bot: { id: string; section?: string; movedTo?: unknown }): WhatsAppNumberOfBot[] {
+  // A bot that lives on another server takes no chat of this one.
+  if (bot.movedTo) return [];
+  const section = bot.section?.trim();
+  return numbers.flatMap(({ id, name, holders }) => {
+    const own = holders.find((holder) => holder.kind === "bot" && holder.id === bot.id);
+    if (own) return [{ id, name, role: own.role }];
+    const department = holders.find((holder) => holder.kind === "department" && holder.id === section && holder.members?.includes(bot.id) === true);
+    return department ? [{ id, name, role: department.role, department: department.name }] : [];
+  });
 }
 
 export function renamedNumber(current: string, typed: string): string {

@@ -20,6 +20,7 @@ import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnSelected, type Work
 import { Switch } from "../SettingsPrimitives";
 import { PhoneAppsCard } from "./PhoneAppsCard";
 import { WhatsAppAgentRow } from "./WhatsAppAgentRow";
+import { WhatsAppNumberRows } from "./WhatsAppNumberRows";
 import { BotFolderAccess } from "../bot-panel/BotFolderAccess";
 import { ProposalStatus } from "./ProposalStatus";
 import { ToolGroupsCard } from "./ToolGroupsCard";
@@ -763,6 +764,7 @@ export function AccessSection({
       {shows("folder") && <WorkingFolder bot={bot} />}
       {shows("folder") && <BotFolderAccess bot={bot} variant="card" />}
 
+      {!draft && shows("apps") && <WhatsAppNumberRows bot={bot} card />}
       {!draft && shows("apps") && <WhatsAppAgentRow botId={bot.id} card />}
 
       {shows("apps") && <div className="rounded-xl bg-card p-4">

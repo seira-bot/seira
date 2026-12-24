@@ -344,8 +344,10 @@ const PROBLEM_TEXT = {
  * The WhatsApp page: the linked numbers, and one number with who handles it. It shows what it is given
  * and changes nothing itself. While `suspended` (the Link a number dialog is open on top) it ignores the keyboard.
  */
-export function WhatsAppNumbersPage({ open, controls, notice, suspended = false, onLink, onClose }: {
+export function WhatsAppNumbersPage({ open, first, controls, notice, suspended = false, onLink, onClose }: {
   open: boolean;
+  /** The id of the number that the page opens on. Without it, the page opens on the list. */
+  first?: string;
   controls: WhatsAppPageControls;
   /** What stands above the list of numbers. */
   notice?: ReactNode;
@@ -372,10 +374,6 @@ export function WhatsAppNumbersPage({ open, controls, notice, suspended = false,
   }, [gone]);
 
   useEffect(() => {
-    if (!open) setSelected(null);
-  }, [open]);
-
-  useEffect(() => {
     const wanted = returnFocus.current;
     if (selected !== null || !wanted) return;
     returnFocus.current = null;
@@ -392,6 +390,11 @@ export function WhatsAppNumbersPage({ open, controls, notice, suspended = false,
       if (opener?.isConnected) opener.focus();
     };
   }, [open]);
+
+  // After the effect above, which must see the opener before the number takes the focus.
+  useEffect(() => {
+    setSelected(open ? first ?? null : null);
+  }, [open, first]);
 
   useEffect(() => {
     if (!open || suspended) return undefined;

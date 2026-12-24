@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { writeFileAtomic } from "../../server/atomic.ts";
 import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
 import { freePortBlock } from "../../server/testing/ports.ts";
 import type { Scenario, Step } from "../types.ts";
@@ -109,8 +110,10 @@ export class LocalVmWorld extends BaseWorld {
     writeFileSync(this.planPath, JSON.stringify(plan));
   }
 
+  /** The running server reads this file on a timer, and a half-written read
+   * makes it exit, so each state lands whole. */
   private vmState(state: Record<string, unknown>): void {
-    writeFileSync(this.stateFile, JSON.stringify(state));
+    writeFileAtomic(this.stateFile, JSON.stringify(state));
   }
 
   /** The fake engine dumps once per process; reads must tolerate a torn

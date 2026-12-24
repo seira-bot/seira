@@ -7,7 +7,7 @@ import { t } from "@/lib/i18n";
 import { useStore, type Bot } from "@/state/store";
 import { BotAvatar } from "../Avatar";
 import { ByBotCard, TODO_DRAG_TYPE } from "./ByBotCard";
-import { canDragTodo, inLineOrder, isOpenTodo, isTodoCard, todoGroupOf } from "./board-model";
+import { canDragTodo, doneTodayIn, inLineOrder, isOpenTodo, isTodoCard, todoGroupOf } from "./board-model";
 import { moveTodoCard } from "./todo-actions";
 import { todoLine } from "./todo-line";
 
@@ -16,12 +16,6 @@ const OPEN = "open";
 
 const LANE_LABEL = "text-[12px] font-medium text-ink-tertiary";
 const startsLabel = (bot: Bot) => (bot.startsTodos === "manual" ? t("board.byBot.startsManual") : t("board.byBot.startsAuto"));
-
-function startOfToday(): number {
-  const day = new Date();
-  day.setHours(0, 0, 0, 0);
-  return day.getTime();
-}
 
 export function ByBotView({ cards, allCards, bots, filter, picker, todos, openId, narrow, form, onOpen }: {
   cards: readonly BoardCard[];
@@ -44,7 +38,7 @@ export function ByBotView({ cards, allCards, bots, filter, picker, todos, openId
 
   const openCards = useMemo(() => cards.filter(isOpenTodo), [cards]);
   const rows = filter ? bots.filter((bot) => bot.id === filter) : bots;
-  const doneToday = useMemo(() => cards.filter((card) => card.column === "done" && card.updatedAt >= startOfToday()), [cards]);
+  const doneToday = useMemo(() => doneTodayIn(cards), [cards]);
   const dragged = dragId ? allCards.find((card) => card.id === dragId) : undefined;
 
   const lanes = (bot: Bot) => {

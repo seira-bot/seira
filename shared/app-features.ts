@@ -745,7 +745,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
-    does: "Bot work in To do, Working, Needs you and Done, by column or bot. Coming up lists routines running now or in the next 24 hours. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop, finish or follow up.",
+    does: "Bot work in To do, Working, Needs you and Done, by column or bot, with a thread's latest words. Coming up: routines now or in the next 24 h. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
     releaseNotes: ["boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
@@ -859,6 +859,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
     does: "Lists the linked numbers with their live status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename… and Remove number, with Undo for 10 seconds. A signed out number has Link again.",
     releaseNotes: ["whatsappKeepsAssignments"],
+  },
+  {
+    id: "whatsapp-bot-number",
+    name: "WhatsApp number of a bot",
+    place: "Bot settings → the row with the name of the number (shown only while the WhatsApp preview is on). In Advanced, open Bot settings → Access.",
+    does: "Each linked number that the bot handles has a row that says WhatsApp number and the bot's role: Answers chats, Can send or Can read. It also names the department that gives the number. The row opens the page of that number.",
   },
   {
     id: "whatsapp-activity",

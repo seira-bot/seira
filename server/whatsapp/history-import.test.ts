@@ -41,6 +41,14 @@ describe("importing history (AC-32, AC-44)", () => {
     expect(rows.every((row) => row.source === "history")).toBe(true);
   });
 
+  it("writes at most 500 messages in one transaction", async () => {
+    const store = open();
+    const written: number[] = [];
+    const total = () => store.messages("n1", person).length;
+    await importHistory(store, "n1", make(1_200), { yieldToLoop: async () => void written.push(total()) });
+    expect([...written, total()]).toEqual([500, 1_000, 1_200]);
+  });
+
   it("yields to the event loop once between two batches", async () => {
     const store = open();
     let yields = 0;

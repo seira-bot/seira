@@ -28,6 +28,7 @@ import { useChoosesVisibility, visibilityLabel } from "../bot-settings/Visibilit
 import { useBotApps } from "../bot-settings/useBotApps";
 import { useSlackManagementUrl } from "../bot-settings/useSlackManagement";
 import { WhatsAppAgentRow } from "../bot-settings/WhatsAppAgentRow";
+import { WhatsAppNumberRows } from "../bot-settings/WhatsAppNumberRows";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { useThreadApproval } from "../thread-approval";
 import { AdvancedSettingsRow } from "./AdvancedSettingsRow";
@@ -281,6 +282,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
             className="min-w-0 flex-1 bg-transparent text-right text-[13px] text-ink-secondary outline-none placeholder:text-ink-tertiary focus:text-ink"
           />
         </label>
+        <WhatsAppNumberRows bot={bot} />
         <WhatsAppAgentRow botId={bot.id} />
         {slackUrl && (
           <a data-panel-row="slack" href={slackUrl} target="_blank" rel="noopener noreferrer" className={cn(rowCls, "hover:bg-ink/[0.03]")}>

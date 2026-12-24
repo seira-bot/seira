@@ -33,7 +33,7 @@ it("lists each number with its live status, its phone and who handles it, and no
   ]);
   statuses.set("n1", { state: "connected" });
   expect(numbers.list()).toEqual([
-    { id: "n1", name: "Shop", phone: "+15550100505", status: { state: "connected" }, holders: [{ id: "b1", kind: "bot", role: "answers", scope: "chosen", chosenCount: 2 }, { id: "Care", kind: "department", role: "read", scope: "all", pick: "turns" }], groups: "mentioned", privateCount: 1, dailyLimit: 30 },
+    { id: "n1", name: "Shop", phone: "+15550100505", status: { state: "connected" }, holders: [{ id: "b1", kind: "bot", role: "answers", scope: "chosen", chosenCount: 2 }, { id: "Care", kind: "department", role: "read", scope: "all", pick: "turns", members: ["b2"] }], groups: "mentioned", privateCount: 1, dailyLimit: 30 },
     { id: "n2", status: { state: "signed_out" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
   ]);
   statuses.set("n1", { state: "reconnecting" });

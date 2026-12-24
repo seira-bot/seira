@@ -45,11 +45,8 @@ function run(...args: string[]) {
 }
 
 describe("seira-wa test double", () => {
-  it("shows Signed out after WhatsApp signs a number out, and Link again keeps the number (AC-22)", async () => {
+  it("shows Signed out after WhatsApp signs a number out, and Link again keeps the number", async () => {
     const { driver, states, events } = run("--numbers=n1", "--emit=" + JSON.stringify([{ type: "status", number: "n1", state: "logged_out" }]));
-    // The holders, the rules and the chat owners of a number live with the number, not in the driver.
-    const kept = { holders: ["bot-a"], rules: { inGroups: "mention" }, owners: { [chat]: "bot-a" } };
-    const snapshot = JSON.stringify(kept);
     driver.register("n1");
     driver.start();
 
@@ -62,7 +59,6 @@ describe("seira-wa test double", () => {
     expect(driver.status("n1")).toEqual({ state: "connected" });
     expect(states.some(([, status]) => status === undefined)).toBe(false);
     expect([...driver.statuses().keys()]).toEqual(["n1"]);
-    expect(JSON.stringify(kept)).toBe(snapshot);
   });
 
   it("sends a message and returns its id", async () => {

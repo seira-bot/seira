@@ -5,7 +5,7 @@ import type { BoardCard } from "../../../shared/board";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
-import { stateLine } from "./BoardCardButton";
+import { StatusLine, cardEdge, stateLine } from "./BoardCardButton";
 import { TodoBotMenu } from "./TodoBotMenu";
 import { canDragTodo, closerName } from "./board-model";
 import type { TodoLine } from "./todo-line";
@@ -51,11 +51,12 @@ export function ByBotCard({ card, bots, line, selected, dragging, number, drop, 
       {dot}
       {drop && <span aria-hidden="true" className={cn("pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-accent", drop === "before" ? "-top-[5px]" : "-bottom-[5px]")} />}
       <div draggable={movable} onDragStart={movable ? onDragStart : undefined} onDragEnd={onDragEnd}
-        className={cn("relative min-w-0 flex-1 rounded-xl bg-card shadow-[inset_0_0_0_0.5px_var(--color-edge)] transition-colors duration-150 hover:bg-raised-hover motion-reduce:transition-none", selected && "bg-raised", dragging && "opacity-40")}>
+        className={cn("relative min-w-0 flex-1 rounded-xl bg-card transition-colors duration-150 hover:bg-raised-hover motion-reduce:transition-none", cardEdge(card), selected && "bg-raised", dragging && "opacity-40")}>
         <button type="button" data-board-card={card.id} aria-current={selected || undefined} onClick={onOpen} onKeyDown={onKeyDown}
           aria-keyshortcuts={movable && onStep ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
           className={cn("flex w-full flex-col gap-1 rounded-xl p-2.5 text-start focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", movable && "pe-9")}>
           <span dir="auto" className="line-clamp-2 text-[13px] font-medium text-ink">{card.title || t("task.untitledConversation")}</span>
+          <StatusLine card={card} />
           <span dir="auto" className={cn("text-[12px]", line?.tone === "danger" ? "font-medium text-danger" : alert ? "font-medium text-accent-text" : "text-ink-tertiary")}>
             {line ? line.text : stateLine(card, owner, closer)}
           </span>
