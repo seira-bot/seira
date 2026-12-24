@@ -52,7 +52,7 @@ export type ChatKind = "direct" | "group" | "community" | "announcement" | "news
 export type MessageSource = "live" | "history";
 
 /**
- * - `stored`: the message is in a durable transaction.
+ * - `stored`: the message is in a durable transaction. It can have replaced the notice of a message that was unreadable.
  * - `duplicate`: the same message was already stored. Nothing changed.
  * - `discarded`: dropped on purpose and no body kept (Keep private, status update, community, or a reaction or a vote that is
  *   older than the stored one or belongs to a message that is gone).
@@ -337,6 +337,11 @@ function hasAuthor(row: Row, message: WaMessage): boolean {
   return sameSide || isSamePerson(row as Person, message);
 }
 
+/** The engine could not read the message, so the row says only that there is one. An edit can have given it a text. */
+function isNotice(row: Row): boolean {
+  return row.kind === "unsupported" && row.text === null && row.deleted !== 1;
+}
+
 function toMessage(row: Row): StoredMessage {
   return {
     numberId: String(row.number_id),
@@ -567,7 +572,16 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       return { outcome: changed ? "stored" : "duplicate", droppedMedia: dropped };
     }
 
-    const copies = authored(numberId, message);
+    let copies = authored(numberId, message);
+    let noticeWasDue = false;
+    // The message itself came after its notice. It is a new row, so that it is due like any other message.
+    if (message.change === undefined && message.kind !== "unsupported") {
+      for (const notice of copies.filter(isNotice)) {
+        if (notice.due === 1) noticeWasDue = true;
+        deleteMessage.run(notice.seq as number);
+      }
+      copies = copies.filter((row) => !isNotice(row));
+    }
     const existing = copies.find((row) => row.deleted === 1) ?? copies[0];
     if (message.change === "edit") {
       if (existing) {
@@ -618,8 +632,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     );
     if (message.text) insertFts.run(Number(result.lastInsertRowid), message.text);
     if (sentBy !== undefined) setBy.run(sentBy, Number(result.lastInsertRowid));
-    // What a bot sent starts no quiet period.
-    else if (source === "live") delivery.messageAdded(numberId, message, Number(result.lastInsertRowid));
+    // What a bot sent starts no quiet period. A copy from the history counts too when no bot has got the notice yet.
+    else if (source === "live" || noticeWasDue) delivery.messageAdded(numberId, message, Number(result.lastInsertRowid));
     log.run(now(), numberId, "stored", source);
     return { outcome: "stored", droppedMedia: dropped };
   }

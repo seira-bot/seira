@@ -3,16 +3,18 @@
 //! The client confirms a message to WhatsApp only after a hook here returns `Ok`, and a hook returns `Ok`
 //! only after the server stored the message.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
+use tokio::select;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, LazyHistorySync};
+use whatsapp_rust::types::message::MessageInfo;
 use whatsapp_rust::wacore::history_sync::MAX_DECOMPRESSED;
 use whatsapp_rust::wacore::store::error::StoreError;
 use whatsapp_rust::{
@@ -25,12 +27,18 @@ use crate::backend::Events;
 use crate::command::{Jid, OpaqueId};
 use crate::event::{Event, Message, Newsletter, PollVote, Source, State};
 use crate::kept::{self, Kept};
-use crate::normalize::{self, Account, Arrived, History, SealedVote};
+use crate::live::now;
+use crate::normalize::{self, Account, Arrived, Expected, History, SealedVote};
 use crate::session::Sessions;
 
 /// The client writes the secret of a poll a moment after the poll arrived. A batch waits for that once, not
 /// for each vote, because every chat of the number waits with it.
 const SECRET_WAIT: Duration = Duration::from_secs(1);
+
+/// How long the phone and the sender have to send a message that the client could not read, before the chat
+/// shows a notice in its place. The client reports neither its last request to the sender nor a phone that
+/// does not answer. The message still replaces the notice when it comes later.
+const MESSAGE_WAIT: Duration = Duration::from_secs(2 * 60);
 
 pub struct Feed {
     pub number: String,
@@ -123,7 +131,20 @@ impl Feed {
     /// returns, so no end of the process can lose it. Returns false for every other event, and when the
     /// store fails.
     pub fn keep(&self, event: &ClientEvent) -> bool {
-        let Some(messages) = kept::unrepeated(event) else {
+        if let ClientEvent::UndecryptableMessage(notice) = event
+            && normalize::expected(notice, now()) == Some(Expected::Message)
+        {
+            let info = &notice.info;
+            let awaited = kept::notice_of(info).is_some_and(|notice| {
+                let sender = &info.source.sender;
+                self.sessions
+                    .await_message(self.device_id, sender, &info.id, &notice)
+                    .is_ok()
+            });
+            self.kept.notify_one();
+            return awaited;
+        }
+        let Some(messages) = kept::unrepeated(event, now()) else {
             return false;
         };
         let keep = |message: &Vec<u8>| self.sessions.keep_message(self.device_id, message);
@@ -139,11 +160,17 @@ impl Feed {
     }
 
     /// Gives the server each kept message once, in their order, and all of them once more after each
-    /// [`Feed::deliver_again`].
+    /// [`Feed::deliver_again`]. A notice comes after [`MESSAGE_WAIT`], unless its message came.
     pub async fn deliver_kept(&self, client: &Client) {
         let mut last = 0;
+        let mut waits = HashMap::new();
         loop {
-            self.kept.notified().await;
+            let end = waits.values().min().copied();
+            select! {
+                () = self.kept.notified() => {}
+                () = sleep_until(end.unwrap_or_else(Instant::now)), if end.is_some() => {}
+            }
+            self.end_waits(&mut waits).await;
             if self.again.swap(false, Ordering::Relaxed) {
                 last = 0;
             }
@@ -165,23 +192,64 @@ impl Feed {
         }
     }
 
+    /// Keeps the notices whose time is over. `waits` has the end of each other one by its place. It starts
+    /// again with the process, so the clock of the computer has no part in it.
+    async fn end_waits(&self, waits: &mut HashMap<i64, Instant>) {
+        let next = Instant::now() + MESSAGE_WAIT;
+        let Ok(places) = self.sessions.awaited(self.device_id, None).await else {
+            waits.values_mut().for_each(|end| *end = next);
+            return;
+        };
+        let current: HashSet<_> = places.iter().collect();
+        waits.retain(|place, _| current.contains(place));
+        for place in places {
+            let end = waits.entry(place).or_insert(next);
+            if *end > Instant::now() {
+                continue;
+            }
+            let ended = self.sessions.stop_awaiting(self.device_id, place).await;
+            if ended.is_ok() {
+                waits.remove(&place);
+            } else {
+                *end = next;
+            }
+        }
+    }
+
     async fn store_kept(&self, client: &Client, place: i64, secrets: Instant) -> HookResult {
         let account = self.account(client).ok_or(Unconfirmed::Stopped)?;
-        let Some(bytes) = self.sessions.begin_message(self.device_id, place).await? else {
+        let Some(attempt) = self.sessions.begin_message(self.device_id, place).await? else {
             return Ok(());
         };
-        match Kept::read(&bytes) {
-            Some(Kept::Message(arrived)) => {
-                self.store(client, &arrived, &account, secrets).await?;
-            }
-            Some(Kept::Notice(info)) => {
-                if let Some(message) = normalize::unreadable(&info) {
-                    self.message(client, message).await?;
+        let stored = match attempt.kept {
+            Kept::Message(arrived) => {
+                self.end_wait(&arrived.info).await;
+                let stored = self.store(client, &arrived, &account, secrets).await;
+                match normalize::message(&arrived, &account) {
+                    // The server may take the notice of a message that it can never store.
+                    Some(Arrived::Message(Message { change: None, .. }))
+                        if stored.is_err() && attempt.overdue && !self.has_ended() =>
+                    {
+                        self.notice(client, &arrived.info).await
+                    }
+                    _ => stored,
                 }
             }
-            None => {}
+            Kept::Notice(info) => self.notice(client, &info).await,
+        };
+        match stored {
+            Ok(()) => Ok(self.sessions.release_message(self.device_id, place).await?),
+            // It goes to the server again after each connection, but it causes none.
+            Err(_) if attempt.overdue => Ok(()),
+            failed => failed,
         }
-        Ok(self.sessions.release_message(self.device_id, place).await?)
+    }
+
+    async fn notice(&self, client: &Client, info: &MessageInfo) -> HookResult {
+        if let Some(message) = normalize::unreadable(info) {
+            self.message(client, message).await?;
+        }
+        Ok(())
     }
 
     /// Gives the server what the client reports without waiting for an answer. WhatsApp has already the
@@ -196,12 +264,15 @@ impl Feed {
                 // These come without the hook: channel posts, and what [`Feed::keep`] could not write down.
                 let secrets = Instant::now() + SECRET_WAIT;
                 for arrived in batch.iter() {
-                    let _ = self.store(client, arrived, &account, secrets).await;
+                    if self.store(client, arrived, &account, secrets).await.is_ok() {
+                        self.end_wait(&arrived.info).await;
+                    }
                 }
             }
             ClientEvent::UndecryptableMessage(notice) => {
-                if let Some(message) = normalize::unavailable_notice(notice) {
-                    let _ = self.message(client, message).await;
+                // The store failed, so a notice that would wait can only come now.
+                if normalize::expected(notice, now()).is_some() {
+                    let _ = self.notice(client, &notice.info).await;
                 }
             }
             ClientEvent::Receipt(receipt) => {
@@ -234,6 +305,17 @@ impl Feed {
             newsletter,
         };
         self.deliver(eid, &event).await
+    }
+
+    /// Deletes the notice of a message that is safe now. The server drops one that comes all the same.
+    async fn end_wait(&self, info: &MessageInfo) {
+        let source = &info.source;
+        let other = source.sender_alt.as_ref().unwrap_or(&source.sender);
+        let senders = [&source.sender, other];
+        let _ = self
+            .sessions
+            .arrived(self.device_id, senders, &info.id)
+            .await;
     }
 
     /// The secrets of the polls that came before `arrived` are written at the time `secrets`.
@@ -348,6 +430,14 @@ impl Feed {
         let secrets = Instant::now() + SECRET_WAIT;
         for arrived in batch {
             self.store(client, arrived, &account, secrets).await?;
+            self.end_wait(&arrived.info).await;
+            for id in normalize::not_found(arrived) {
+                for place in self.sessions.awaited(self.device_id, Some(&id)).await? {
+                    // A notice that cannot be kept now comes when its time is over.
+                    let _ = self.sessions.stop_awaiting(self.device_id, place).await;
+                }
+                self.kept.notify_one();
+            }
         }
         Ok(())
     }

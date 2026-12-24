@@ -68,6 +68,50 @@ describe("messages that no bot has got", () => {
     expect(chats.delivery.context("n1", ANN, last, 30)).toEqual([]);
   });
 
+  it("come after the notice of a message that was unreadable, and take its place", () => {
+    const { chats } = setup();
+    const notice = msg("A", { kind: "unsupported", text: undefined, at: NOW - 3_000 });
+    chats.store("n1", notice, "live");
+    chats.store("n1", msg("B"), "live");
+    const last = chats.delivery.due("n1", ANN)[1]!.seq;
+    chats.delivery.settle("n1", ANN, last);
+    expect(chats.store("n1", msg("A", { at: NOW - 3_000 }), "live").outcome).toBe("stored");
+    const due = chats.delivery.due("n1", ANN);
+    expect(due.map(({ message }) => message.text)).toEqual(["A"]);
+    // A bot remembers the last message that it got by this number.
+    expect(due[0]!.seq).toBeGreaterThan(last);
+    expect(chats.messages("n1", ANN).map(({ id, kind }) => [id, kind])).toEqual([["A", "text"], ["B", "text"]]);
+    chats.delivery.settle("n1", ANN, due[0]!.seq);
+    expect(chats.store("n1", notice, "live").outcome).toBe("duplicate");
+    expect(ids(chats)).toEqual([]);
+  });
+
+  it("take the place of a due notice also when they come with the history", () => {
+    const { chats } = setup();
+    const notice = msg("A", { kind: "unsupported", text: undefined });
+    chats.store("n1", notice, "live");
+    expect(chats.store("n1", msg("A"), "history").outcome).toBe("stored");
+    expect(chats.delivery.due("n1", ANN).map(({ message }) => message.text)).toEqual(["A"]);
+    // A bot had the notice of this one already, so the old message starts nothing.
+    chats.store("n1", { ...notice, id: "B" }, "live");
+    chats.delivery.settle("n1", ANN, chats.delivery.due("n1", ANN)[1]!.seq);
+    expect(chats.store("n1", msg("B"), "history").outcome).toBe("stored");
+    expect(ids(chats)).toEqual([]);
+  });
+
+  it("do not come back after they were deleted, and a photo without a text is no notice", () => {
+    const { chats } = setup();
+    chats.store("n1", msg("A", { kind: "unsupported", text: undefined }), "live");
+    chats.store("n1", msg("A", { kind: "unsupported", text: undefined, change: "delete" }), "live");
+    expect(chats.store("n1", msg("A"), "live").outcome).toBe("duplicate");
+    const photo = msg("P", { kind: "image", text: undefined });
+    chats.store("n1", photo, "live");
+    chats.delivery.settle("n1", ANN, chats.delivery.due("n1", ANN).at(-1)!.seq);
+    expect(chats.store("n1", photo, "live").outcome).toBe("duplicate");
+    expect(ids(chats)).toEqual([]);
+    expect(chats.messages("n1", ANN).map(({ id, text }) => [id, text])).toEqual([["A", null], ["P", null]]);
+  });
+
   it("have a context that ends with them and is limited", () => {
     const { chats } = setup();
     for (let at = 0; at < 5; at += 1) chats.store("n1", msg(`M${at}`, { at: NOW - 100 + at }), "live");

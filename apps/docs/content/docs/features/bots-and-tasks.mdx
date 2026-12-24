@@ -25,11 +25,22 @@ In Panel, the second pane lists the threads of the chosen bot or group chat in s
 
 ### Threads that are tracked as work
 
-The line **Tracking this as work.** in a thread or a group means that Seira noticed work to follow there: the bot handed work to another bot, you gave a deadline, or you started a goal. If you use a decision model with your own key, it can also notice work from smaller signs, such as a request with several steps for a file or a list. The line changes nothing in the chat. Routine runs, simple questions and small talk are never tracked.
+The line **Tracking this as work.** in a thread or a group means that you marked it as work, or that Seira noticed work to follow there: the bot handed work to another bot, you gave a deadline, or you started a goal. If you use a decision model with your own key, it can also notice work from smaller signs, such as a request with several steps for a file or a list. Seira never marks routine runs, simple questions and small talk by itself.
+
+To mark a thread as work yourself, open its **•••** menu and choose **Track this**. The **•••** menu of the open chat or group has it too. In Simple mode, it is also in the **Details** tab of the bot's panel. The mark does not change what the bot does.
+
+The line has two buttons:
+
+- **Don't track** takes the mark away. The thread and its messages stay, and Seira does not mark the thread again by itself. The **•••** menu has it too.
+- **Rename** gives the thread a new name. Press Enter to save it, or Esc to keep the old one.
+
+Only the newest of these lines has buttons. When a bot closes a tracked thread, the line shows **Done** with the name of the thread, and **Open result** goes to the bot's last answer. In a group, a bot cannot close a thread, so the line does not show **Done** there.
+
+If you can read a thread but not change it, you see the lines without the buttons. When somebody else tracks the thread or stops it, your chat shows it at once.
 
 ### Manage threads in Panel
 
-In Panel view, the thread list next to the sidebar manages the threads of the bot or group you picked. Hover a thread for its pin and archive buttons, or open its **•••** button, right-click it, or press Shift+F10 for the rest: **Rename thread**, **Pin**, **Mark as read** or **Mark as unread**, **Snooze until tomorrow** (bots and group chats), **Archive**, **Move to folder** (bots with folders; group chats do not have folders) and **Delete**. F2 renames and Delete deletes the thread that has focus.
+In Panel view, the thread list next to the sidebar manages the threads of the bot or group you picked. Hover a thread for its pin and archive buttons, or open its **•••** button, right-click it, or press Shift+F10 for the rest: **Rename thread**, **Pin**, **Mark as read** or **Mark as unread**, **Track this**, **Snooze until tomorrow** (bots and group chats), **Archive**, **Move to folder** (bots with folders; group chats do not have folders) and **Delete**. F2 renames and Delete deletes the thread that has focus.
 
 On a phone, each thread, bot and group chat shows its **•••** button all the time. Tap it, or touch and hold the row for half a second, and the same actions open as a sheet from the bottom. **Cancel**, Back or a tap above the sheet closes it. When you archive or snooze a thread, you stay in the list, and **Undo** shows at the bottom.
 

@@ -78,6 +78,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["panelPhoneActions", "panelThreadActions", "threadUnreadSnooze"],
   },
   {
+    id: "track-thread",
+    name: "Track this",
+    place: "The ••• menu of a thread, the chat's own ••• menu, and in Simple mode the Details tab of the bot's panel. For a group chat, its ••• menu",
+    does: "Marks a thread as work, with a line in the chat. Don't track on the newest such line, or in the menu, takes the mark away; Rename gives the work a name. When a bot closed the thread, the line says Done, with Open result.",
+  },
+  {
     id: "panel-thread-keys",
     name: "Thread list keys in Panel",
     place: "Panel view, the thread list next to the sidebar. The switch is in Keyboard Shortcuts (Ctrl or Cmd + /), under Single-key shortcuts",
@@ -211,7 +217,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document (Advanced mode: the document button next to the + button); New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A document of one chat in blocks (headings, text, lists, to-dos, code, tables) that the person and the bot edit together beside the chat. Downloads as .docx or Markdown. Bot changes show as cards; a person's newer edit is never overwritten.",
     tools: ["document"],
-    releaseNotes: ["documents"],
+    releaseNotes: ["documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
@@ -219,6 +225,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Sheet (Advanced mode: the sheet button next to the + button); New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
     does: "A spreadsheet of one chat: tabs of cells with formulas (SUM, IF, VLOOKUP and more) and column formats, edited by the person and the bot together beside the chat. Downloads as .xlsx or .csv. A person's newer edit is never overwritten.",
     tools: ["sheet"],
+    releaseNotes: ["sheets"],
   },
   {
     id: "waits",
@@ -543,7 +550,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "routing",
     name: "Routing and extraction",
     place: "Settings → AI → Routing and extraction (Advanced or Panel)",
-    does: "Small, fast models that pick which bot answers in an Auto room and read values out of emails. One provider is picked: Cloudflare Workers AI, TypeSafe Jev, OpenRouter, a custom endpoint, or the Cloud plan's.",
+    does: "Small, fast models that pick which bot answers in an Auto room, read values out of emails and notice chats that hold work. One provider is picked: Cloudflare Workers AI, TypeSafe Jev, OpenRouter, a custom endpoint, or the Cloud plan's.",
+    releaseNotes: ["workNoticed"],
   },
   {
     id: "profile",
@@ -571,7 +579,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Paired devices",
     place: "Settings → Phone & devices → Paired",
     does: "The phones and computers paired with this server. Rename gives a device its own name, so two of the same model are easy to tell apart. Revoke ends its access.",
-    releaseNotes: ["renameDevices"],
+    releaseNotes: ["pairPlainHttp", "renameDevices"],
   },
   {
     id: "computers",
@@ -642,7 +650,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Files in the sidebar",
     does: "A bot attaches a finished file to the chat so the person can preview and download it. Its name opens text, Markdown, HTML and PDF files.",
     tools: ["attach_file"],
-    releaseNotes: ["textPreview", "htmlPreviewErrors"],
+    releaseNotes: ["pdfPreview", "textPreview", "htmlPreviewErrors"],
+  },
+  {
+    id: "team-files",
+    name: "Team files",
+    place: "Team files in the sidebar, on a Team Cloud only",
+    does: "One folder, up to 5 GB, for the whole team and its bots, such as records and templates. Every bot can read it. A bot changes files there only when an admin turns on Can edit team files for it.",
+    releaseNotes: ["teamFilesCap"],
   },
   {
     id: "secrets",
@@ -743,7 +758,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Backups",
     place: "Settings → Import & export → Take things out → Export full backup",
     does: "A full backup of chats, bots and settings, saved as a .seirabackup file. Older backup files still open. On a server with an https address, the export can make a move code instead, and a new server pulls the backup with it.",
-    releaseNotes: ["backupPasskeys", "moveInServer", "backupName", "backupParts", "backupCheck", "backupSizes", "restoreChecklist"],
+    releaseNotes: ["backupCompressed", "backupPasskeys", "moveInServer", "backupName", "backupParts", "backupCheck", "backupSizes", "restoreChecklist"],
   },
   {
     id: "whats-new",

@@ -351,7 +351,7 @@ export function ThreadListPane({ owner, onBack, onOpen }: { owner: Bot | Group; 
         maxDeletable={isRoom ? Math.max(0, tasks.length - 1) : undefined} freshConversation={!isRoom}
         onMarkRead={(threadIds) => { for (const threadId of threadIds) ops.markRead(threadId); }} onArchive={archiveMany}
         onDelete={(threadIds) => deleteThreadsInBulk(isRoom ? { groupId: owner.id } : { botId: owner.id }, threadIds, dispatch)} />}
-      {menu && <PanelThreadMenu sheet={phone} row={menu.row} at={{ x: menu.x, y: menu.y }} ops={ops} folders={isRoom ? undefined : owner.projects} folderId={ownTask(menu.row.threadId)?.projectId}
+      {menu && <PanelThreadMenu sheet={phone} row={menu.row} owner={owner} bots={bots} dispatch={dispatch} at={{ x: menu.x, y: menu.y }} ops={ops} folders={isRoom ? undefined : owner.projects} folderId={ownTask(menu.row.threadId)?.projectId}
         onClose={closeMenu} onRename={() => setRenaming(menu.row)} onArchive={() => archive(menu.row)} onSnooze={ops.snooze ? () => snooze(menu.row) : undefined} onDelete={() => setDeleting(menu.row)} />}
       {renaming && <PanelRenameDialog title={renaming.title} onSave={(title) => ops.rename(renaming.threadId, title)} onClose={() => setRenaming(null)} />}
       {deleting && <PanelDeleteDialog title={deleting.title} canArchive={deleting.section !== "archived"} onClose={() => setDeleting(null)}
