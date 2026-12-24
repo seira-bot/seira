@@ -45,6 +45,9 @@ describe("inline formats of a person's message", () => {
     "$x_1$ and $5 to $6",
     "title\n===\nmore\n---\nend",
     "1. one\n2. two\n1986. A year",
+    "^_^ and ^_^, -_- hi -_-",
+    "(*) required, (*) optional",
+    "[a](https://example.com \"the title\") [b](obsidian:note)",
     "| a | b |\n|---|---|\n| 1 | 2 |",
     "see [#A thread](seira://thread/0b0e6a52-0000-4000-8000-000000000000) now **",
   ])("keeps %j as typed", (text) => {
@@ -55,6 +58,16 @@ describe("inline formats of a person's message", () => {
   it("loses no character around a format", () => {
     expect(drawn("  a **b**  \n\n   c_d `e`\n")).toBe("  a <strong>b</strong>  \n\n   c_d <code>e</code>\n");
   });
+});
+
+it("keeps a name with marks whole", () => {
+  const text = "ask @Q *x* Z and **@Q *x* Z** *now*";
+  const names = [[4, 12], [19, 27]] as const;
+  expect(inline(personInline(text, names))).toBe("ask @Q *x* Z and <strong>@Q *x* Z</strong> <emphasis>now</emphasis>");
+});
+
+it("reads a text that starts with a byte order mark", () => {
+  expect(drawn("\uFEFF**bold** x")).toBe("\uFEFF<strong>bold</strong> x");
 });
 
 const item = (text: string, ...children: PersonListItem[]): PersonListItem => ({ text, children });
@@ -85,6 +98,12 @@ describe("blocks of a person's message", () => {
     if (!text.includes("\n- a")) expect(personBlocks(text)).toEqual([{ kind: "text", text }]);
   });
 
+  it("drops the blank lines around a block, and only those", () => {
+    expect(personBlocks("a\n\n\nb\n \n\n- x\n\n\t\nc\n")).toEqual([
+      { kind: "text", text: "a\n\n\nb" }, { kind: "list", items: [item("x")] }, { kind: "text", text: "c\n" },
+    ]);
+  });
+
   it("keeps deep nesting shallow", () => {
     const depth = (items: readonly PersonListItem[]): number => items.length ? 1 + Math.max(...items.map((one) => depth(one.children))) : 0;
     const staircase = personBlocks(Array.from({ length: 200 }, (_, i) => `${"  ".repeat(i)}- x`).join("\n"))[0];
@@ -94,8 +113,7 @@ describe("blocks of a person's message", () => {
   });
 
   it("does not parse a text with thousands of marks", () => {
-    const text = "*a_ ".repeat(1_001);
-    expect(personInline(text)).toEqual([{ kind: "text", text }]);
+    for (const text of ["*a_ ".repeat(1_001), "a~~ ".repeat(1_001)]) expect(personInline(text)).toEqual([{ kind: "text", text }]);
     expect(personInline("**a** ".repeat(500)).filter((part) => part.kind === "strong")).toHaveLength(500);
   });
 

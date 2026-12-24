@@ -1,12 +1,14 @@
 import { Fragment, useMemo, type ReactNode } from "react";
 
 import { parseFenceInfo } from "@/lib/code-block";
-import type { EveryoneTags, MentionPeer } from "@/lib/mentions";
+import { mentionRanges, type EveryoneTags, type MentionPeer } from "@/lib/mentions";
 import { personBlocks, personInline, type PersonBlock, type PersonInline, type PersonListItem } from "@/lib/person-markdown";
+import { threadRefRanges } from "@/lib/thread-refs";
 import { chatUrlTransform, MarkdownLink, Spoiler } from "./ChatMarkdown";
 import { CodeBlock } from "./CodeBlock";
 import { InlineCode } from "./InlineCode";
-import { ThreadRefText } from "./ThreadRefs";
+import { MentionGroupChips } from "./MentionText";
+import { ThreadRefText, useThreadRefs } from "./ThreadRefs";
 
 interface Tags {
   peers?: readonly MentionPeer[];
@@ -14,7 +16,12 @@ interface Tags {
 }
 
 function Inline({ text, ...tags }: Tags & { text: string }) {
-  const parts = useMemo(() => personInline(text), [text]);
+  const { threads, currentBotId } = useThreadRefs();
+  const { peers, everyone } = tags;
+  const parts = useMemo(() => personInline(text, [
+    ...threadRefRanges(text, threads, currentBotId),
+    ...(peers ? mentionRanges(text, peers, everyone).map(({ start, end }): [number, number] => [start, end]) : []),
+  ]), [text, threads, currentBotId, peers, everyone]);
   const draw = (part: PersonInline, key: number): ReactNode => {
     switch (part.kind) {
       case "text": return <ThreadRefText key={key} text={part.text} {...tags} />;
@@ -54,7 +61,12 @@ export function PersonMarkdown({ text, ...tags }: Tags & { text: string }) {
     </Fragment>
   ));
   const only = blocks.length === 1 && blocks[0]!.kind === "text" ? blocks[0]!.text : null;
-  return only !== null ? inline(only) : <div className="whitespace-normal [&>*+*]:mt-2">{draw(blocks)}</div>;
+  return (
+    <>
+      {only !== null ? inline(only) : <div className="whitespace-normal [&>*+*]:mt-2">{draw(blocks)}</div>}
+      {tags.peers && tags.everyone === "room" && <MentionGroupChips text={text} peers={tags.peers} />}
+    </>
+  );
 }
 
 function fenceInfo(info: string): { lang: string; initialWrap: boolean } {

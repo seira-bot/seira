@@ -41,9 +41,11 @@ export function personBlocks(text: string, depth = 0): PersonBlock[] {
   const blocks: PersonBlock[] = [];
   let plain: string[] = [];
   const flush = (last: boolean) => {
-    let run = plain.join("\n");
-    if (blocks.length) run = run.replace(/^(?:[ \t]*\n)+/, "");
-    if (!last) run = run.replace(/(?:\n[ \t]*)+$/, "");
+    let start = 0;
+    let end = plain.length;
+    if (blocks.length) while (start < end && !plain[start]!.trim()) start += 1;
+    if (!last) while (end > start && !plain[end - 1]!.trim()) end -= 1;
+    const run = plain.slice(start, end).join("\n");
     if (run.trim() || (last && !blocks.length)) blocks.push({ kind: "text", text: run });
     plain = [];
   };
@@ -142,12 +144,13 @@ interface Node {
   type: string;
   value?: string;
   url?: string;
+  title?: string | null;
   children?: Node[];
   position?: { start: { offset?: number }; end: { offset?: number } };
 }
 
 const MARKS = /[*_~`[]/;
-const parsed = (source: string) => source.length <= MAX_FORMATTED_CHARS && MARKS.test(source) && source.split(/[*_]/, MAX_MARKS + 2).length <= MAX_MARKS + 1;
+const parsed = (source: string) => source.length <= MAX_FORMATTED_CHARS && MARKS.test(source) && source.split(/[*_~]/, MAX_MARKS + 2).length <= MAX_MARKS + 1;
 const WORD = /[A-Za-z0-9_$]/;
 
 /** Marks inside a word, a sum, a path or a file pattern (2*3*4, src/*.ts, __init__.py) are what the person means to show. */
@@ -155,16 +158,20 @@ function standsAlone(source: string, start: number, end: number): boolean {
   const before = source[start - 1] ?? "";
   const after = source[end] ?? "";
   if (WORD.test(before) || /[\\/.]/.test(before) || WORD.test(after) || /[\\/]/.test(after)) return false;
-  return !(/[.:]/.test(after) && WORD.test(source[end + 1] ?? ""));
+  if (/[.:]/.test(after) && WORD.test(source[end + 1] ?? "")) return false;
+  // "^_^ and ^_^" and "(*) one, (*) two" repeat one sign: its marks stand between the same two characters.
+  return !(before && after && before !== source[start] && before === source[end - 2] && after === source[start + 1]);
 }
 
 /** `list[0](item)`, an unfinished link and a path are not links: the server opens no file for a link that a person wrote. */
 function linkTarget(source: string, start: number, url: string): boolean {
-  return /^(?:https?|mailto|obsidian):/i.test(url) && !/[A-Za-z0-9_$!)\]]/.test(source[start - 1] ?? "");
+  return /^(?:https?:|mailto:|obsidian:\/\/)/i.test(url) && !/[A-Za-z0-9_$!)\]]/.test(source[start - 1] ?? "");
 }
 
-export function personInline(source: string): PersonInline[] {
+/** `names`: where the message names a bot, a person or a thread. A mark that belongs to a name is a part of the name. */
+export function personInline(source: string, names: readonly (readonly [start: number, end: number])[] = []): PersonInline[] {
   if (!parsed(source)) return source ? [{ kind: "text", text: source }] : [];
+  const cutsName = (at: number) => names.some(([start, end]) => at > start && at < end);
   const inside = (nodes: readonly Node[], from: number, to: number): PersonInline[] => {
     const out: PersonInline[] = [];
     const typed = (start: number, end: number) => {
@@ -189,6 +196,11 @@ export function personInline(source: string): PersonInline[] {
       const children = node.children ?? [];
       const contents = () => inside(children, children[0]?.position?.start.offset ?? end, children.at(-1)?.position?.end.offset ?? end);
       const asTyped = () => inside(children, start, end);
+      if (node.type !== "paragraph" && (cutsName(start) || cutsName(end))) {
+        if (children.length) add(asTyped());
+        else typed(start, end);
+        continue;
+      }
       switch (node.type) {
         case "paragraph":
           add(asTyped());
@@ -204,7 +216,7 @@ export function personInline(source: string): PersonInline[] {
           out.push({ kind: "spoiler", children: contents() });
           break;
         case "link":
-          if (children.length && linkTarget(source, start, node.url ?? "")) out.push({ kind: "link", url: node.url!, children: contents() });
+          if (children.length && !node.title && linkTarget(source, start, node.url ?? "")) out.push({ kind: "link", url: node.url!, children: contents() });
           else typed(start, end);
           break;
         default:
@@ -214,5 +226,5 @@ export function personInline(source: string): PersonInline[] {
     typed(at, to);
     return out;
   };
-  return inside((fromMarkdown(source, PARSE) as Node).children ?? [], 0, source.length);
+  return inside((fromMarkdown(source.replace(/^\uFEFF/, "\u200B"), PARSE) as Node).children ?? [], 0, source.length);
 }

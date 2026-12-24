@@ -19,6 +19,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
 }));
 
 const { PersonMarkdown } = await import("./PersonMarkdown");
+const { ThreadRefsContext } = await import("./ThreadRefs");
 const { ChatView } = await import("./ChatView");
 const { GroupView } = await import("./GroupView");
 
@@ -83,6 +84,21 @@ describe("PersonMarkdown", () => {
     const out = html("@Ada **ask @Kai** `@Ada`", { peers: [{ name: "Ada" }, { name: "Kai" }] });
     expect(out.match(/mention-highlight/g)).toHaveLength(2);
     expect(out).toMatch(/<strong[^>]*>ask <span class="mention-highlight">@Kai<\/span><\/strong>/);
+  });
+
+  it("shows whom a room message reaches once, at its end", () => {
+    const peers = [{ id: "a", name: "Ada" }, { id: "k", name: "Kai" }];
+    for (const text of ["@room please **read** this and @room reply", "@room\n- one\n- @room two"]) {
+      const out = html(text, { peers, everyone: "room" });
+      expect(out.match(/inline-flex align-middle/g)).toHaveLength(1);
+      expect(out.indexOf("inline-flex align-middle")).toBeGreaterThan(out.lastIndexOf(text.includes("reply") ? "reply" : "two"));
+    }
+  });
+
+  it("links a thread whose title has marks", () => {
+    const threads = [{ botId: "b", botName: "Ada", threadId: "0b0e6a52-0000-4000-8000-000000000000", title: "The *big* plan" }];
+    const out = renderToStaticMarkup(createElement(ThreadRefsContext.Provider, { value: { threads } }, createElement(PersonMarkdown, { text: "see #The *big* plan **now**" })));
+    expect(out).toMatch(/<button[^>]*data-thread-link[^>]*>#The \*big\* plan<\/button> <strong/);
   });
 
   it("separates blocks for search and quoting", async () => {
