@@ -11,6 +11,9 @@
 //   --unconfirmed=<path>    keeps the `--emit` events in this file until they are stored, and sends them again at the next start
 //   --exit-after=<ms>       exits with code 1 this long after `hello`
 //   --link=fail             answers link commands with an error
+//   --link-codes=<json>     the codes of one link, one after another: [["code", <seconds that it lives>], ...]
+//   --link-when=<path>      the phone links the number when this file exists. Without a file, the link ends with an error
+//                           after its last code ran out
 //   --send=silent           never answers `send`
 //   --download=<error>      answers `download` with this error, or never with `silent`
 //   --log=<path>            appends one JSON line per received frame: its type and ids, never its content
@@ -28,6 +31,8 @@ for (const arg of process.argv.slice(2)) {
 const logPath = options.get("log");
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 let sent = 0;
+/** The links that wait for the phone, by number: a function that ends each one. */
+const linking = new Map();
 
 if (!options.has("no-hello")) send({ type: "hello", version: 1 });
 for (const number of String(options.get("numbers") ?? "").split(",").filter(Boolean)) {
@@ -41,6 +46,29 @@ if (unconfirmedPath && !existsSync(unconfirmedPath)) writeFileSync(unconfirmedPa
 const first = unconfirmedPath ? readUnconfirmed() : JSON.parse(options.get("emit") ?? "[]");
 for (const frame of first) send(frame);
 if (options.has("exit-after")) setTimeout(() => process.exit(1), Number(options.get("exit-after")));
+
+/** Issues each code when the one before it ran out, and looks for the file that stands for the phone. */
+function waitForPhone({ type, id, number }, linked, fail) {
+  const codes = JSON.parse(options.get("link-codes"));
+  const end = (how) => {
+    clearTimeout(next);
+    clearInterval(look);
+    linking.delete(number);
+    how();
+  };
+  let next;
+  const issue = () => {
+    const code = codes.shift();
+    if (!code) return end(() => fail("failed"));
+    send({ type: type === "link_qr" ? "qr" : "pair_code", id, number, code: code[0], expires_in: code[1] });
+    next = setTimeout(issue, code[1] * 1000);
+  };
+  const look = setInterval(() => {
+    if (options.has("link-when") && existsSync(options.get("link-when"))) end(linked);
+  }, 20);
+  linking.set(number, () => end(() => fail("failed")));
+  issue();
+}
 
 const lines = createInterface({ input: process.stdin });
 lines.on("line", (line) => {
@@ -59,18 +87,22 @@ lines.on("line", (line) => {
   const { id, number } = command;
   const done = (extra = {}) => send({ type: "result", id, number, ok: true, ...extra });
   const fail = (error) => send({ type: "result", id, number, ok: false, error });
+  const linked = () => {
+    if (options.has("account")) send({ type: "account", number, addresses: String(options.get("account")).split(",") });
+    send({ type: "status", number, state: "connected" });
+    done();
+  };
 
   switch (command.type) {
     case "link_qr":
     case "link_code":
+      if (linking.has(number)) return fail("rejected");
       send({ type: "status", number, state: "pairing" });
       if (options.get("link") === "fail") return fail("rejected");
+      if (options.has("link-codes")) return waitForPhone(command, linked, fail);
       if (command.type === "link_qr") send({ type: "qr", id, number, code: "fake-qr-code", expires_in: 60 });
       else send({ type: "pair_code", id, number, code: "ABCD-1234", expires_in: 60 });
-      setTimeout(() => {
-        send({ type: "status", number, state: "connected" });
-        done();
-      }, 10);
+      setTimeout(linked, 10);
       return;
     case "send":
       if (options.get("send") === "silent") return;
@@ -88,6 +120,7 @@ lines.on("line", (line) => {
       return done();
     }
     case "logout":
+      linking.get(number)?.();
       send({ type: "status", number, state: "logged_out" });
       return done();
     default:

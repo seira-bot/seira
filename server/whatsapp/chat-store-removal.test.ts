@@ -193,11 +193,29 @@ describe("removal of a number from the store (AC-43)", () => {
       store.clearRemovedText();
       expect(textOf(store)).not.toContain("ebrafish");
       expect(rewrites()).toBe(1);
+      fill(store, "n2");
       store.removeNumber("n2");
+      store.clearRemovedText();
+      expect(rewrites()).toBe(2);
+      // A link that was cancelled left nothing but the number itself.
+      store.delivery.numberSeen("n3");
+      store.removeNumber("n3");
       store.clearRemovedText();
       expect(rewrites()).toBe(2);
     } finally {
       reader.close();
+      exec.mockRestore();
+    }
+  });
+
+  it("rewrites the file at the first removal after a start, because an earlier process could leave text there", () => {
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    try {
+      const store = open();
+      store.removeNumber("n3");
+      store.clearRemovedText();
+      expect(exec.mock.calls.filter(([sql]) => sql === "VACUUM")).toHaveLength(1);
+    } finally {
       exec.mockRestore();
     }
   });

@@ -16,7 +16,7 @@ import type { KeepPrivate } from "./chat-store.ts";
  * The records that say who handles a WhatsApp number: `wa/numbers.json`, owned by the server.
  *
  * Rules that this file keeps:
- * - The file holds ids, roles and chat ids only. It holds no message text and no contact name.
+ * - The file holds ids, roles, chat ids and the name that the person gave a number. It holds no message text and no contact name.
  * - A file that does not parse is an error. The loader never replaces it with an empty one, so a bad edit cannot erase the holders.
  * - A rule names a holder of the same number. Rules run in the order of the file.
  * - Mode 600 on the file and mode 700 on its folder.
@@ -45,6 +45,8 @@ export type WaRule = {
 
 export type WaNumber = {
   id: string;
+  /** The name that the person gave the number. Missing until they give one. */
+  name?: string;
   holders: WaHolder[];
   rules: WaRule[];
   groups: WhatsAppGroupsMode;
@@ -122,6 +124,7 @@ function parseNumber(raw: unknown, index: number): WaNumber | string {
   const where = `number ${index + 1}`;
   if (!isRecord(raw)) return `${where} is not an object`;
   if (typeof raw.id !== "string" || raw.id === "") return `${where} has no id`;
+  if (raw.name !== undefined && (typeof raw.name !== "string" || raw.name.trim() === "")) return `${where} has a wrong name`;
   if (!Array.isArray(raw.holders)) return `${where} has no holders list`;
   const holders: WaHolder[] = [];
   for (const [i, item] of raw.holders.entries()) {
@@ -144,7 +147,7 @@ function parseNumber(raw: unknown, index: number): WaNumber | string {
   if (!privateChats) return `${where} has wrong privateChats`;
   const dailyLimit = raw.dailyLimit ?? WHATSAPP_DEFAULT_DAILY_LIMIT;
   if (typeof dailyLimit !== "number" || !Number.isInteger(dailyLimit) || dailyLimit < 0) return `${where} has a wrong dailyLimit`;
-  return { id: raw.id, holders, rules, groups, privateChats, dailyLimit };
+  return { id: raw.id, ...(raw.name === undefined ? {} : { name: raw.name }), holders, rules, groups, privateChats, dailyLimit };
 }
 
 /** Reads the JSON text of the file. It never throws: the error says which record is wrong. */

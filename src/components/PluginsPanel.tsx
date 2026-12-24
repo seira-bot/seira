@@ -733,7 +733,7 @@ export function PluginsPanel() {
                 <McpServersPanel hostedCards={{ shown: (id) => !inCategoryView && shownHosted.has(id), featured: sectioned ? featuredSlot : null, onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
                 <div data-native-card="x" className={showX && !inCategoryView ? "contents" : "hidden"}><XCard refreshKey={cardsRefresh} onConnection={setXConnected} /></div>
                 <div data-native-card="email" className={showEmail && !inCategoryView ? "contents" : "hidden"}><EmailCard refreshKey={cardsRefresh} onConnection={setEmailConnected} /></div>
-                {showWhatsApp && <div data-native-card="whatsapp" className="contents"><WhatsAppAppsCard onShown={setWhatsappShown} /></div>}
+                {showWhatsApp && <div data-native-card="whatsapp" className="contents"><WhatsAppAppsCard onShown={setWhatsappShown} bots={state.bots} sections={state.sections ?? []} /></div>}
                 {allShown.map((card) => renderTile(card))}
               </AppsSection>
             </div>

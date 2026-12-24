@@ -157,7 +157,7 @@ describe("the WhatsApp card on the install routes", () => {
   const posts = () => requests.filter((request) => request.method === "POST");
   const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const click = (label: string) => act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent === label)!.click(); });
-  const open = () => act(async () => { root.render(createElement(WhatsAppAppsCard, { onShown })); });
+  const open = () => act(async () => { root.render(createElement(WhatsAppAppsCard, { onShown, bots: [], sections: [] })); });
   const choose = (file: File) => act(async () => {
     const input = $<HTMLInputElement>("input[type=file]")!;
     Object.defineProperty(input, "files", { value: [file], configurable: true });

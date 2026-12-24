@@ -5,6 +5,8 @@ import { createWhatsAppDelivery, type WhatsAppDelivery, type WhatsAppDeliveryDep
 import type { WhatsAppDriver } from "./driver.ts";
 import { startExpiryPurge } from "./expiry.ts";
 import type { WhatsAppInstaller } from "./install.ts";
+import { createWhatsAppLinks, type WhatsAppLinks } from "./links.ts";
+import { openNumberRemovals } from "./number-removal.ts";
 import { openNumbersConfig } from "./numbers-config.ts";
 import { attachChatStore } from "./store-events.ts";
 import { createWhatsAppSupervisor, type WhatsAppSupervisorOptions } from "./supervisor.ts";
@@ -42,6 +44,8 @@ export interface WhatsAppHost {
   running(): boolean;
   /** Let bots answer now: ends the quiet period of a chat. */
   endQuiet(numberId: string, chat: string): "ended" | "no_chat" | "not_running";
+  /** Links new numbers. Undefined while WhatsApp does not run. A stop ends every open link. */
+  links(): WhatsAppLinks | undefined;
 }
 
 /** The program starts as soon as an install put it there, and again when an uninstall that stopped it failed. */
@@ -54,7 +58,7 @@ export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | 
   };
 }
 
-type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; detach: (() => void)[] };
+type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; links: WhatsAppLinks; detach: (() => void)[] };
 
 export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   const log = deps.log ?? ((line: string) => console.warn(`whatsapp: ${line}`));
@@ -67,11 +71,14 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   function open(): Running {
     const numbers = openNumbersConfig(dir);
     // A file that does not parse stops the start here, before anything runs without the Keep private list.
-    const known = numbers.read().numbers;
+    numbers.read();
     const chats = (deps.openStore ?? openChatStore)({ dir, keepPrivate: numbers.keepPrivate, ...(deps.now ? { now: deps.now } : {}) });
     const detach: (() => void)[] = [];
     try {
       const driver = (deps.supervise ?? createWhatsAppSupervisor)({ executable: () => deps.installer.verifiedExecutable(), dataDir: dir, onProblem: log });
+      // First of all: it deletes the numbers whose removal or link did not end before the last stop.
+      const removals = openNumberRemovals({ dir, store: chats, numbers, driver, log });
+      detach.push(() => removals.close());
       const addresses = new Map<string, readonly string[]>();
       const delivery = createWhatsAppDelivery(
         { chats, number: numbers.number, ownAddresses: (id) => addresses.get(id) },
@@ -91,13 +98,20 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       }));
       detach.push(startExpiryPurge(chats));
       detach.push(keepWhatsAppUpdated({ driver, installer: deps.installer, onProblem: log }));
-      for (const { id } of known) {
+      const links = createWhatsAppLinks({
+        driver, numbers, removals, delivery: chats.delivery, ownAddresses: (id) => addresses.get(id),
+        runningTurns: deps.runningTurns, departments: deps.departments, log,
+      });
+      detach.push(() => links.stop());
+      const leaving = new Set(removals.pending());
+      for (const { id } of numbers.read().numbers) {
+        if (leaving.has(id)) continue;
         chats.delivery.numberSeen(id);
         driver.register(id);
       }
       driver.start();
       delivery.run();
-      return { driver, chats, delivery, detach };
+      return { driver, chats, delivery, links, detach };
     } catch (error) {
       for (const run of detach) run();
       chats.close();
@@ -139,6 +153,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       return stop();
     },
     running: () => current !== undefined,
+    links: () => current?.links,
     endQuiet(numberId, chat) {
       if (!current) return "not_running";
       return current.chats.delivery.endQuiet(numberId, chat) ? "ended" : "no_chat";

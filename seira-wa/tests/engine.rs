@@ -233,13 +233,46 @@ async fn a_number_has_one_link_or_logout_at_a_time() {
 
     rig.send(link_qr("r6", "n1"));
     assert_eq!(rig.next().await, failed("r6", "n1", "rejected"));
-    rig.send(logout("r6"));
-    assert_eq!(rig.next().await, failed("r6", "n1", "rejected"));
     assert_eq!(rig.backend.calls().len(), 1);
 
     rig.send(link_qr("r7", "n2"));
     assert_eq!(rig.next().await["number"], "n2");
     assert_eq!(rig.next().await["id"], "r7");
+    rig.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_number_has_one_logout_at_a_time() {
+    let mut rig = Rig::start(FakeBackend::logging_out(HANGS, Ok(()))).await;
+    rig.send(logout("r5"));
+    rig.send(logout("r6"));
+    assert_eq!(rig.next().await, failed("r6", "n1", "rejected"));
+    assert_eq!(rig.backend.calls().len(), 1);
+    rig.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_logout_cancels_the_link_that_still_runs() {
+    let codes = [("2@code", HANGS / 10, Then::Expires)];
+    let mut rig = Rig::start(FakeBackend::linking(&codes)).await;
+    rig.send(link_qr("r5", "n1"));
+    assert_eq!(rig.next().await, status("pairing"));
+    assert_eq!(rig.next().await["type"], "qr");
+
+    rig.send(logout("r6"));
+    assert_eq!(rig.next().await, failed("r5", "n1", "failed"));
+    assert_eq!(rig.next().await, done("r6"));
+    assert_eq!(rig.backend.cancelled(), 1);
+    let number = || "n1".to_owned();
+    let calls = [
+        Call::LinkQr { number: number() },
+        Call::Logout { number: number() },
+    ];
+    assert_eq!(rig.backend.calls(), calls);
+
+    // The number is free for another command.
+    rig.send(logout("r7"));
+    assert_eq!(rig.next().await, done("r7"));
     rig.shutdown().await;
 }
 

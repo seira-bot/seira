@@ -272,6 +272,36 @@ describe("removal of a number (AC-43)", () => {
     expect(read).toHaveBeenCalledOnce();
   });
 
+  it("removes a reserved number at the next start, unless it was kept", async () => {
+    const context = seed();
+    const first = open(context, engine(OK).driver);
+    for (const id of ["n1", "n2"]) first.removals.reserve(id);
+    expect(onDisk(context.dir)).toEqual({ numbers: ["n1", "n2"] });
+    expect(first.removals.pending()).toEqual([]);
+    first.removals.keep("n2");
+    expect(onDisk(context.dir)).toEqual({ numbers: ["n1"] });
+    first.removals.close();
+    const { driver, calls } = engine(OK);
+    open(context, driver);
+    expect(context.numbers.read().numbers.map((number) => number.id)).toEqual(["n2"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual(["unregister n1", "logout n1"]);
+  });
+
+  it("keeps a reserved number on disk while another removal finishes, and removes it when asked", async () => {
+    const context = seed();
+    const { removals } = open(context, engine(OK).driver);
+    removals.reserve("n2");
+    removals.remove("n1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(removals.pending()).toEqual([]);
+    expect(onDisk(context.dir)).toEqual({ numbers: ["n2"] });
+    removals.remove("n2");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onDisk(context.dir)).toEqual({ numbers: [] });
+    expect(context.numbers.read().numbers).toEqual([]);
+  });
+
   it("writes nothing more after it was closed, also when the answer to a logout is still on its way", async () => {
     const context = seed();
     let answer: (result: WhatsAppRequestResult) => void = () => {};
@@ -284,7 +314,8 @@ describe("removal of a number (AC-43)", () => {
     answer(OK);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(onDisk(context.dir)).toEqual({ numbers: ["n1"] });
-    expect(() => removals.remove("n2")).toThrow();
+    for (const change of ["remove", "reserve", "keep"] as const) expect(() => removals[change]("n2"), change).toThrow();
+    expect(onDisk(context.dir)).toEqual({ numbers: ["n1"] });
     expect(context.numbers.number("n2")).toBeDefined();
   });
 
