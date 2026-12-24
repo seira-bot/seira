@@ -1,7 +1,7 @@
 // A hand-off that waits for an earlier one, end to end on the scripted engine (docs/runtime-contract.md §2): it starts by
 // itself once the earlier one is done, and when the earlier one fails only the person starts or closes it, on the Board or
 // on its card.
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlSeira } from "../scripts/control-seira.ts";
@@ -19,6 +19,8 @@ it("starts waiting work when the earlier work is done, and asks the person when 
     for (const key of ["BAD", "W1", "W2", "W3", "ASK"]) leads[key] = (await cli("new-bot", "--name", `Lead ${key}`)).bot;
     const numbers = (await cli("new-bot", "--name", "Numbers")).bot;
     const writer = (await cli("new-bot", "--name", "Writer")).bot;
+    // At Full access a bot settles its own question. That is the default level, but not for a server that runs as root.
+    for (const bot of [...Object.values(leads), numbers, writer]) await api(`/api/bots/${bot.id}`, { approvalMode: "ask" }, "PATCH");
     const planPath = join(session.info.dataDir, "room-plan.json");
     const gate = (name: string) => join(session.info.dataDir, name);
     const handOut = (key: string) => [
@@ -99,12 +101,6 @@ it("starts waiting work when the earlier work is done, and asks the person when 
     await ask("PAST", leads.ASK);
     await expect.poll(() => keys(leads.ASK.id), { timeout: 20_000 }).toContain("PAST");
     expect(await card("ASK-NUMBERS")).toMatchObject({ column: "needs-you", question: "Which list?" });
-  } catch (error) {
-    // The server's own words on a failure that shows only on another machine.
-    const unplanned = (readJsonLines(join(session.info.dataDir, "room-plan.json.evidence.jsonl")) as any[]).filter((turn) => turn.unplanned);
-    for (const turn of unplanned) console.error(JSON.stringify({ prompt: turn.prompt, messages: await api(`/api/threads/${turn.threadId}/messages`) }));
-    console.error(readFileSync(session.info.logPath, "utf8").slice(-6_000));
-    throw error;
   } finally {
     await session.close();
   }
