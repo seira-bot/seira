@@ -112,7 +112,8 @@ Delegation asks another bot to handle a bounded subtask. The delegated task keep
 
 A bot can also split one job into 1 to 5 helper tasks that run beside its chat, each on a model you allowed. First [choose the models](#choose-the-models-for-helper-tasks), then ask for it, for example: "Have two helpers review this change, one on each model." The bot shows the plan as a card in the chat. Nothing runs until you approve it.
 
-- The card shows each task with its AI provider and model, the files it may read or change, and the tasks it waits for. Open **Instructions** to read all that the helper gets. When the bot's first choice of model could not be used, the card says why.
+- The card shows each task with its AI provider and model, the files it may read or change, and the tasks it waits for. Open **Instructions** to read all that the helper gets. When the bot's first choice of model could not be used, the card says why. A helper may also search the web, if its AI provider can.
+- A task that changes files works on a copy of the chat's folder. The tasks that wait for it can read the changed copy, but your own files stay as they are and the copy is removed at the end. Only the results in the chat remain, so ask for the changes in the result, or have the bot itself make them afterwards.
 - Select **Approve and run** to start, or **Don't run** to withdraw the plan. If you want something else, tell the bot: its new plan takes the place of the one that waits.
 - An approval covers only the plan on the card. If the plan or the account of an AI provider changed since then, nothing starts and the card says so.
 - While the tasks run, the card shows the state of each one. You can stop one task or all of them, and go on using the chat.

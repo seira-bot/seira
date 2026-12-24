@@ -61,7 +61,11 @@ it("shows the whole plan: the model, the files, what a task waits for and why a 
   expect(host.querySelector('[role="status"]')!.textContent).toBe("2 tasks are proposed. Nothing runs until you approve them.");
   expect(words()).toContain("Up to 3 at once. Each task stops after 60 minutes, and all of them after 240 minutes.");
   expect(row("a").textContent).toContain("Claude · Opus");
-  expect(row("a").textContent).toContain("Changes files: src/, a.md · Full access");
+  expect(row("a").textContent).toContain("Reads a copy of this chat's folder and changes these files in it: src/, a.md");
+  expect([...row("a").querySelectorAll("p > bdi")].map((one) => one.textContent)).toEqual(["Task a", "src/", "a.md"]);
+  expect(row("a").textContent).toContain("Full access");
+  expect(words()).toContain("Your own files stay as they are.");
+  expect(words()).toContain("A helper may also search the web");
   expect(row("a").textContent).toContain("Not Claude · Opus: its provider is signed out");
   expect(row("b").textContent).toContain("gone · m1 · High effort");
   expect(row("b").textContent).toContain("Reads files of this chat");
@@ -157,10 +161,46 @@ it("shows the running tasks after a reload, follows the line, and never goes bac
   expect(words()).toContain("Working: 1 of 2 done");
 });
 
-it("leads to the setting when the person has not allowed a model", async () => {
-  f.answer = async () => plan({ tasks: [task("a", { skipped: [{ model: "gpt", reason: "not_approved" }] })] });
-  await show(line("proposed", { tasks: { total: 1, queued: 1, running: 0, completed: 0 } }));
-  expect(words()).toContain("Not gpt: you haven't allowed it for helper tasks");
+it("says when a task may change any file, and says nothing of a copy when no task changes files", async () => {
+  f.answer = async () => plan({ tasks: [task("a", { access: "write", writes: ["."] })] });
+  await show(line("proposed"));
+  expect(row("a").textContent).toContain("may change any file in it");
+  f.answer = async () => plan({ phase: "running" });
+  await show(line("running"));
+  expect(words()).not.toContain("Your own files stay as they are.");
+});
+
+it("offers no approval once the line says that the tasks are over, whatever an older answer says", async () => {
+  f.answer = async () => plan();
+  await show(line("proposed"));
+  f.answer = () => new Promise(() => {});
+  await show(line("done", { tasks: { total: 2, queued: 0, running: 0, completed: 2 } }));
+  expect(words()).toContain("Finished: 2 of 2 done");
+  expect(host.querySelectorAll("button:not([aria-expanded])")).toHaveLength(0);
+});
+
+it("offers nothing to press in a chat that was forked from the one where the tasks run", async () => {
+  f.answer = async () => plan({ threadId: "first" });
+  await show(line("proposed"));
+  expect(words()).toContain("These helper tasks belong to the chat that this one was made from.");
+  expect(host.querySelectorAll("button:not([aria-expanded])")).toHaveLength(0);
+});
+
+it("says that a plan can't be read, without a retry that can't help", async () => {
+  f.answer = async () => { throw refused("unreadable"); };
+  await show(line("running"));
+  expect(words()).toContain("This version of Seira can't read these helper tasks.");
+  expect(button("Try again")).toBeUndefined();
+});
+
+it("leads to the setting only when a model is no longer allowed", async () => {
+  const over = { tasks: { total: 1, queued: 0, running: 0, completed: 0 } };
+  const failed = (outcome: string) => async () => plan({ phase: "done", may: { approve: false, stop: false }, tasks: [task("a", { status: "failed", outcome, text: "Not started." })] });
+  f.answer = failed("refused");
+  await show(line("running", over));
+  expect(button("Choose models")).toBeUndefined();
+  f.answer = failed("model_not_allowed");
+  await show(line("done", over));
   await click("Choose models");
   expect(f.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "bots", anchor: "helper-models" });
 });

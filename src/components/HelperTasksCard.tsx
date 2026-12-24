@@ -1,5 +1,5 @@
 import { Ban, Check, ChevronDown, Circle, Loader2, Square, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { engineDisplayName } from "@/lib/engine-name";
@@ -67,7 +67,7 @@ function troubleOf(failure: unknown, stopping: boolean): Trouble {
 /** The group as the server last described it. An answer that was asked for before the newest one shown is dropped. */
 function useGroup({ id, phase, tasks }: Line) {
   const [view, setView] = useState<SubagentGroupView | null>(null);
-  const [failed, setFailed] = useState<"failed" | "gone" | null>(null);
+  const [failed, setFailed] = useState<"failed" | "gone" | "unreadable" | null>(null);
   const [attempt, setAttempt] = useState(0);
   const asked = useRef(0), shown = useRef(0);
   const ask = async (request: () => Promise<SubagentGroupView>) => {
@@ -79,7 +79,11 @@ function useGroup({ id, phase, tasks }: Line) {
   const moved = `${phase}:${tasks.queued}:${tasks.running}:${tasks.completed}`;
   useEffect(() => {
     let live = true;
-    load().catch((failure: unknown) => { if (live) setFailed(failure instanceof ApiError && failure.status === 404 ? "gone" : "failed"); });
+    load().catch((failure: unknown) => {
+      if (!live) return;
+      const answer = failure instanceof ApiError ? failure : null;
+      setFailed(answer?.status === 404 ? "gone" : answer?.body?.reason === "unreadable" ? "unreadable" : "failed");
+    });
     return () => { live = false; };
   }, [id, moved, attempt]);
   return { view, failed, load, retry: () => { setFailed(null); setAttempt((one) => one + 1); },
@@ -101,10 +105,13 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
   const total = line.tasks.total;
   const done = view && view.phase === phase ? view.tasks.filter(({ status }) => status === "completed").length : line.tasks.completed;
   const proposed = phase === "proposed";
-  const mayApprove = proposed && view?.may.approve === true && !trouble?.final;
-  const mayStop = (proposed || phase === "running") && view?.may.stop === true;
+  // A forked chat keeps the line of the chat that it came from, where the group runs and its results go.
+  const elsewhere = threadId !== undefined && view !== null && view.threadId !== threadId;
+  const mayApprove = !elsewhere && proposed && view?.may.approve === true && !trouble?.final;
+  const mayStop = !elsewhere && (proposed || phase === "running") && view?.may.stop === true;
   const settings = settingsPlaceTarget("helper-models");
-  const modelsMatter = view?.tasks.some(({ skipped, outcome }) => outcome === "refused" || (proposed && skipped.some(({ reason }) => reason === "not_approved")));
+  const modelsMatter = !elsewhere && view?.tasks.some(({ outcome }) => outcome === "model_not_allowed");
+  const onCopy = phase !== "withdrawn" && view?.tasks.some(({ access }) => access === "write");
 
   async function press(action: "approve" | "stop", body: object): Promise<void> {
     // A second click can come before the buttons are drawn as disabled.
@@ -144,6 +151,9 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
             {t("helperTasks.limits", { parallel: view.limits.group, taskMinutes: minutes(view.limits.taskMs), groupMinutes: minutes(view.limits.groupMs) })}
           </p>
         )}
+        {proposed && view && <p className="text-[12px] leading-4 text-ink-tertiary">{t("helperTasks.web")}</p>}
+        {onCopy && <p className="text-[12px] leading-4 text-ink-secondary">{t("helperTasks.copy")}</p>}
+        {elsewhere && <p className="text-[12px] leading-4 text-ink-secondary">{t("helperTasks.elsewhere")}</p>}
       </div>
       {view ? (
         <ul className="flex flex-col gap-3">
@@ -152,7 +162,7 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
               onStop={phase === "running" && mayStop && !ended(task.status) ? () => { void press("stop", { taskId: task.id }); } : undefined} busy={busy} />
           ))}
         </ul>
-      ) : failed === "gone" ? <p className="text-ink-secondary">{t("helperTasks.gone")}</p>
+      ) : failed === "gone" || failed === "unreadable" ? <p className="text-ink-secondary">{t(failed === "gone" ? "helperTasks.gone" : "helperTasks.error.unreadable")}</p>
         : failed ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-ink-secondary">
             <span>{t("helperTasks.loadFailed")}</span>
@@ -163,7 +173,7 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {mayApprove && <button type="button" disabled={busy} className={cn(BUTTON, "ui-button-primary")} onClick={() => { void press("approve", { digest: view.digest }); }}>{t("helperTasks.approve")}</button>}
         {mayStop && <button type="button" disabled={busy} className={BUTTON} onClick={() => { void press("stop", {}); }}>{t(proposed ? "helperTasks.withdraw" : "helperTasks.stopAll")}</button>}
-        {phase === "done" && line.reportId && threadId && (
+        {!elsewhere && phase === "done" && line.reportId && threadId && (
           <button type="button" className={BUTTON} onClick={() => dispatch({ type: "focusMessage", threadId, messageId: line.reportId! })}>{t("helperTasks.report")}</button>
         )}
         {modelsMatter && settings && <button type="button" className={BUTTON} onClick={() => dispatch(settingsOpenAction(settings))}>{t("helperTasks.chooseModels")}</button>}
@@ -185,10 +195,17 @@ function choiceText({ provider, model }: { provider?: string; model: string }, i
   return provider === undefined ? model : `${instance ? engineDisplayName(instance) : provider} · ${modelLabel(instance, model)}`;
 }
 
-function accessText({ access, writes, approvalMode }: SubagentGroupTaskView): string {
-  if (access !== "write") return t(access === "read" ? "helperTasks.access.read" : "helperTasks.access.none");
-  const files = writes.includes(".") ? t("helperTasks.access.writeAll") : t("helperTasks.access.write", { paths: writes.join(", ") });
-  return `${files} · ${t(`approvalMode.${approvalMode}.label` as LocaleKey)}`;
+function Access({ task: { access, writes, approvalMode } }: { task: SubagentGroupTaskView }) {
+  const row = "break-words text-[12px] leading-4 text-ink-secondary";
+  if (access !== "write") return <p className={row}>{t(access === "read" ? "helperTasks.access.read" : "helperTasks.access.none")}</p>;
+  return (
+    <>
+      {writes.includes(".") ? <p className={row}>{t("helperTasks.access.writeAll")}</p> : (
+        <p className={row}>{t("helperTasks.access.write")} {writes.map((path, index) => <Fragment key={path}>{index > 0 && ", "}<bdi>{path}</bdi></Fragment>)}</p>
+      )}
+      <p className={row}>{t(`approvalMode.${approvalMode}.label` as LocaleKey)}</p>
+    </>
+  );
 }
 
 function whyText({ status, outcome, skippedFor, text }: SubagentGroupTaskView, title: (id: string) => string): string | null {
@@ -217,7 +234,7 @@ function TaskRow({ task, all, proposed, instances, changed, busy, onStop }: {
           {!proposed && <span className="text-[12px] leading-4 text-ink-tertiary">{t(label)}</span>}
         </p>
         <p dir="auto" className="break-words text-[12px] leading-4 text-ink-secondary">{modelText(task, instances)}</p>
-        <p dir="auto" className="break-words text-[12px] leading-4 text-ink-secondary">{accessText(task)}</p>
+        <Access task={task} />
         {!ended(task.status) && task.after.length > 0 && <p dir="auto" className="break-words text-[12px] leading-4 text-ink-secondary">{t("helperTasks.after", { tasks: task.after.map(title).join(", ") })}</p>}
         {proposed && task.skipped.map(({ reason, ...choice }, index) => (
           <p key={index} dir="auto" className="break-words text-[12px] leading-4 text-ink-tertiary">

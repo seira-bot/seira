@@ -119,12 +119,19 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     return serverLine(language, "server.subagentGroup.failed", { reason: text ?? "" });
   }
 
-  function resultText({ tasks }: GroupResult, language: string | undefined): string {
+  /** Whether a completed task changed the group's copy of the files, which goes away with the group. */
+  function changedCopy(groupId: string): boolean {
+    const group = deps.groups.get(groupId);
+    return !!group && group !== "unreadable" && group.tasks.some(({ plan, status }) => plan.access === "write" && status === "completed");
+  }
+
+  function resultText({ groupId, tasks }: GroupResult, language: string | undefined): string {
     const titles = new Map(tasks.map(({ id, title }) => [id, title]));
     const done = tasks.filter(({ status }) => status === "completed").length;
     return [
       serverLine(language, "server.subagentGroup.result", { done, total: tasks.length }),
       ...tasks.map((task) => task.status === "completed" ? `**${task.title}**\n\n${task.text ?? ""}` : `**${task.title}**: ${reasonOf(task, titles, language)}`),
+      ...(changedCopy(groupId) ? [serverLine(language, "server.subagentGroup.copy")] : []),
     ].join("\n\n");
   }
 

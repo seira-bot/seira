@@ -195,6 +195,18 @@ describe("the notification of a result", () => {
   });
 });
 
+it("says with the results that the person's own files did not change, only when a task changed the copy", async () => {
+  const { host, store } = boot(), at = chat(store);
+  const results = () => store.messagesFor(at.threadId).filter((message) => message.subagentGroupReport).map(({ text }) => text!.includes("Your own files are as they were"));
+  await approved(host, at, task("w", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
+  live.get("w")!.end({ ok: true, text: "Changed." });
+  await wait();
+  await approved(host, at, task("a"));
+  live.get("a")!.end({ ok: true, text: "Found it." });
+  await wait();
+  expect(results()).toEqual([true, false]);
+});
+
 describe("what the person allows", () => {
   const both = async () => { const world = boot(), at = chat(world.store); return { ...world, at, id: await approved(world.host, at, task("a"), task("b", { selection: { instanceId: "claude", model: "haiku" } }), task("c", { after: ["a"] })) }; };
   const ended = (...ids: string[]) => ids.map((id) => live.get(id)!.run.signal.aborted);

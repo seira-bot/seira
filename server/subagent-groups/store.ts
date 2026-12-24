@@ -15,7 +15,7 @@ import { groupProblems, MAX_GROUP_TASKS, taskSchema } from "./proposal.ts";
 export type GroupTaskStatus = Extract<Status, "queued" | "running" | "completed" | "failed" | "cancelled"> | "skipped";
 
 const TASK_STATUSES = ["queued", "running", "completed", "failed", "cancelled", "skipped"] as const satisfies readonly GroupTaskStatus[];
-const TASK_OUTCOMES = ["done", "provider_error", "stalled", "denied", "refused", "interrupted", "expired", "stopped"] as const satisfies readonly Outcome[];
+const TASK_OUTCOMES = ["done", "provider_error", "stalled", "denied", "refused", "model_not_allowed", "interrupted", "expired", "stopped"] as const satisfies readonly (Outcome | "model_not_allowed")[];
 
 export interface GroupTask {
   plan: PlannedTask;

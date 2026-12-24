@@ -4372,7 +4372,8 @@
       "server.document.started": "7bd67a143c125f779935f5000d1b2801471f0ca6bb875a378073550f8ad8ce67",
       "server.document.updated": "7e0724630a40886fc19da58adff72a6ab183c3f612a414c65799608be1045a2c",
       "server.sheet.started": "8aa67777f78c64cc50419e49a286d9649294e084a35614daf5fbf475ef1c77b1",
-      "server.sheet.updated": "2060d156e41dcf5c661a208cbc57081a0141cd381e61117554c5f203f6867880"
+      "server.sheet.updated": "2060d156e41dcf5c661a208cbc57081a0141cd381e61117554c5f203f6867880",
+      "server.subagentGroup.copy": "7149d53c9e29fb007aafa9ea40b476f6722536ad1739d7c52f5d6da6a9c337b3"
     },
     "es": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
@@ -30443,8 +30444,8 @@
       "helperTasks.status.skipped": "ba35f0c47d862763dafa955d6716942f79b8bfe1d01d5968520db6f9ba665f6f",
       "helperTasks.access.none": "c219d96549ebd65478356e66274d5a5e879244a49ddd07d0793793f54fee6824",
       "helperTasks.access.read": "009795275a4d38e63067fbfc57d67b1b1460ce40549e1d40391d9076088ddc56",
-      "helperTasks.access.write": "dd88f0f1d2c9cd9413c65f402be0f99ceddb394a1cbd477e5d148cc6365fb4b5",
-      "helperTasks.access.writeAll": "807094135e47c33c11608c170008325b197a9747e385851c1191bfae70916593",
+      "helperTasks.access.write": "8f216b2a2e71995f4b906c60c6687e3e3f1df8b3a01f3d5e28c74792d7bf5806",
+      "helperTasks.access.writeAll": "6f0ee514d3ff68885cbbb3bee2ae37199e884a1bcad1e5594054ae2ee040a223",
       "helperTasks.after": "3f79ddf55bd2655d87e85df5a77233448a9445dba062142db43f30daa16c7eeb",
       "helperTasks.notUsed": "ac8816114d109f9800733e938b7d1ca84205353ef9e0a5967833d63bc529f9ae",
       "helperTasks.instructions": "934652dce41d62d3c9ff34b2c5e44e3addaedc67d6137328a9fe75a63c51dbac",
@@ -41927,7 +41928,11 @@
       "publishedApps.drafts.document": "d6bd8c0aeee80fedb2dbf05c973100c3db04be90c072a88572533f2684131a36",
       "publishedApps.drafts.sheet": "54bf0ebbfb3e0e37f0176d95b0419f19c437e15cd2730ae68ab20e47dd553369",
       "publishedApps.drafts.filter.documents": "c04fb2fd36599bbce4503bad28823b625076cf1396fdc51516230645128455c9",
-      "publishedApps.drafts.filter.sheets": "7d5db9c1320c2114a025310c09b6ebc99f9ca9d42d2b602278d3ca169bca9867"
+      "publishedApps.drafts.filter.sheets": "7d5db9c1320c2114a025310c09b6ebc99f9ca9d42d2b602278d3ca169bca9867",
+      "helperTasks.web": "4077a371635909a9a49295c63685324f5f5d19e368edd2023a4ca562b1d24b4d",
+      "helperTasks.copy": "f819853119a38a1c2c74edba4ee5f8cb1843dae2ef1e013873b9bc8ca5b9aa5d",
+      "helperTasks.elsewhere": "1314a6ed552dd1fde25d44c3a40ee80f324085245ba04b4e80db6b85bc2a433b",
+      "server.subagentGroup.copy": "7149d53c9e29fb007aafa9ea40b476f6722536ad1739d7c52f5d6da6a9c337b3"
     },
     "zh": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",
