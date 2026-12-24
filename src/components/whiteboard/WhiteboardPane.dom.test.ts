@@ -197,7 +197,7 @@ describe("whiteboard pane", () => {
 
   it("lists the elements of the page as text in reading order in the Outline view (AC-40)", async () => {
     await mount([sticky("c", 600), sticky("a", 0), sticky("b", 300, { text: "", hint: "Maybe this" })]);
-    const toggle = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes(en["whiteboard.outline"]))!;
+    const toggle = [...host.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === en["whiteboard.outline"])!;
     await act(async () => toggle.click());
     const items = [...host.querySelectorAll<HTMLElement>("[data-wb-outline-item]")];
     expect(items.map((item) => item.dataset.wbOutlineItem)).toEqual(["a", "b", "c"]);
@@ -213,7 +213,7 @@ describe("whiteboard pane", () => {
     await mount([sticky("a", 0), sticky("b", 300)]);
     await key(canvas(), "Tab");
     expect(host.querySelector('[data-wb-selected="a"]')).not.toBeNull();
-    expect(host.querySelector('[role="status"]')?.textContent).toContain(en["whiteboard.kind.sticky"]);
+    expect(host.querySelector('[role="status"].sr-only')?.textContent).toContain(en["whiteboard.kind.sticky"]);
 
     await key(canvas(), "ArrowRight");
     expect(writes().at(-1)).toEqual([{ op: "update", id: "a", set: { x: 8, y: 0 }, ifRev: 1 }]);

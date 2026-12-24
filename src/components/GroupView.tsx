@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formattedReplyWidth, isFormattedReply, splitReplyBlocks } from "@/lib/formatted-reply";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -81,9 +81,7 @@ import { useLiveToolIds } from "@/hooks/use-live-tool-ids";
 import { roomNeedsSetup } from "@/lib/room-setup";
 import { RoomSetup } from "./RoomSetup";
 import { useComposerDockPad } from "@/lib/composer-dock";
-import { WhiteboardPaneHost } from "./whiteboard/WhiteboardPaneHost";
-import { DocumentPaneHost } from "./document/DocumentPaneHost";
-import { SheetPaneHost } from "./sheet/SheetPaneHost";
+import { PageSplit } from "./page/PageSplit";
 import { GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
 import { awaitedMemberId, showWorkingDots } from "@/lib/turn-tail";
 import { turnNowPhrases } from "@/lib/live-activity"; import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, StreamingReplyContext, streamedReply, useLiveTranscript } from "@/state/live-reply";
@@ -527,7 +525,6 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
-  const [pagePane, setPagePane] = useState<HTMLDivElement | null>(null);
   const canWrite = useCanWriteIn(group.threadId);
   const [folderOpen, setFolderOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
@@ -650,6 +647,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       {state.roomThreadRoot?.threadId === group.threadId && (
         <RoomThreadPanel key={state.roomThreadRoot.rootId} group={group} members={members} rootId={state.roomThreadRoot.rootId} focusRequest={state.roomThreadRoot.focusRequest} dispatch={dispatch} />
       )}
+      <PageSplit threadId={group.threadId} canWrite={canWrite !== false} messageBox={composerDock.box}>
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
       {/* z-[25]: above the room set-up card (z-20), below the GroupCallOverlay (z-30). */}
       <GlassBar edge="top" fade={!advancedMode && !remoteClient} className="z-[25]">
@@ -809,10 +807,6 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
         <TurnRuler {...ruler} threadId={group.threadId} busy={threadWorking} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advancedMode} showSpeakers={!group.dm} />
       )}
       <TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
-      <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} />
-      <WhiteboardPaneHost threadId={group.threadId} pane={pagePane} canWrite={canWrite !== false} />
-      <DocumentPaneHost threadId={group.threadId} pane={pagePane} canWrite={canWrite !== false} />
-      <SheetPaneHost threadId={group.threadId} pane={pagePane} canWrite={canWrite !== false} />
 
       {showJumpToLatest && (
         <JumpToLatestButton onClick={jumpToLatest} style={{ bottom: composerDock.height }} />
@@ -836,6 +830,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       />
       </div>
       </GlassScrollFrame>
+      </PageSplit>
     </main>
   );
 }
