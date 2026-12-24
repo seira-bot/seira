@@ -10,6 +10,7 @@ The code stays the same in every language and in every release, so you can searc
 In a terminal, `seira explain SEI-AUTH-111` prints the same explanation, with no server running.
 When a turn fails because of its engine or AI provider, the chat shows a code such as `SEI-ENG-305` after the sentence.
 When a step fails because its MCP server does, the step's line ends with a code such as `SEI-TOOL-302`.
+When a bot package or an export from another AI app can't be imported, the reason ends with a code such as `SEI-BOT-147`.
 
 `SEI-<AREA>-<NNN>`: `AREA` is the part of Seira that refused, and the first digit of `NNN` says who can fix it.
 
@@ -606,6 +607,62 @@ Input or refusal. You see: You can view \{bot\}, not chat with it.
 
 Input or refusal. You see: This bot already always-allows \{max\} tools. Remove one under Access in its settings, then try again.
 
+### SEI-BOT-145
+
+Input or refusal. You see: The file, folder or link is not a bot or team package that Seira can read. Choose the file that was exported from Seira, or a folder with a bot.md or team.md.
+
+### SEI-BOT-146
+
+Input or refusal. You see: This Seira does not read the package's format version. Update the app and try again, or ask for the package to be exported again.
+
+### SEI-BOT-147
+
+Input or refusal. You see: The package was made by a newer Seira. Update the app, then import it again.
+
+### SEI-BOT-148
+
+Input or refusal. You see: A part of the package is missing or not allowed, and the message says which one. Export the package again, or correct that part.
+
+### SEI-BOT-149
+
+Input or refusal. You see: The package, or a file in it, is larger than an import may be. Remove what the bot does not need and export it again.
+
+### SEI-BOT-150
+
+Input or refusal. You see: The package has no bots or bot presets to add here.
+
+### SEI-BOT-151
+
+Input or refusal. You see: The organization's package cannot be added: it does not match what the library lists, or this installation does not take organization packages. The message says which.
+
+### SEI-BOT-152
+
+Input or refusal. You see: The package has more bots than this workspace has room for. Delete bots you no longer need, or import fewer.
+
+### SEI-BOT-153
+
+Input or refusal. You see: The text or file is not what a Grok Bot writes for the move. Copy its whole reply, or choose the file it made.
+
+### SEI-BOT-154
+
+Input or refusal. You see: The Grok Bot's reply is cut off. Ask it to send the rest as another message in the same shape, then paste both.
+
+### SEI-BOT-155
+
+Input or refusal. You see: The Grok Bot's export is larger than 4 MB. Ask the Bot to split it into several messages.
+
+### SEI-BOT-156
+
+Input or refusal. You see: The Grok Bot's export has passwords or keys in it, so nothing was read. Ask the Bot to write it again without them.
+
+### SEI-BOT-157
+
+Input or refusal. You see: The Grok Bot's export was written for a newer Seira. Update the app, then try again.
+
+### SEI-BOT-158
+
+Input or refusal. You see: The Grok Bot's export could not be turned into a bot. Ask the Bot to write it again.
+
 ### SEI-BOT-401
 
 Host. You see: Saved departments and shared instructions could not be read; the existing file was left unchanged
@@ -852,6 +909,34 @@ Input or refusal. You see: This file is already in a message, so it stays.
 
 Input or refusal. You see: This file is \{size\}, over the \{limit\} limit for opening files from chat. The file itself is still saved as \{name\}.
 
+### SEI-FILE-108
+
+Input or refusal. You see: Seira does not recognise the file as an export from another AI app that it can bring in.
+
+### SEI-FILE-109
+
+Input or refusal. You see: The export from another AI app is larger than the most that Seira can read at once.
+
+### SEI-FILE-110
+
+Input or refusal. You see: The export from another AI app holds more data, once unpacked, than Seira reads.
+
+### SEI-FILE-111
+
+Input or refusal. You see: The export from another AI app holds more files than Seira reads.
+
+### SEI-FILE-112
+
+Input or refusal. You see: The export from another AI app has parts that are not safe to open, so Seira did not open it.
+
+### SEI-FILE-113
+
+Input or refusal. You see: The export from another AI app holds a password or key file, so Seira did not open it. Make the export again and leave that file out.
+
+### SEI-FILE-114
+
+Input or refusal. You see: The export file has a mistake in it, so Seira did not open it. Make the export again with the latest steps.
+
 ### SEI-FILE-401
 
 Host. You see: This app's page is not stored on this computer.
@@ -913,6 +998,10 @@ Check: `secret-modes` of `seira doctor --data`
 Host. The doctor finds: config.json cannot be read or understood.
 
 Check: `settings-file` of `seira doctor --data`
+
+### SEI-FILE-501
+
+Fault in Seira. You see: Reading what came from another AI app, or adding it to Seira, stopped on a problem. Try again, or use another file.
 
 ## SEC: Secrets, credentials and mailboxes
 

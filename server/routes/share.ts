@@ -3,6 +3,8 @@ import type { ServerResponse } from "node:http";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
+import type { ErrorCode } from "../../shared/error-codes.ts";
+import { packageFailureCode } from "../../shared/import-error-codes.ts";
 import { PackageFormatError } from "../../shared/package-format.ts";
 import type { TemplateCard } from "../../shared/share-card.ts";
 import { readShareFolder, SHARE_FOLDER_MAX_BYTES, type ShareFolder, type ShareFolderFiles } from "../../shared/share-folder.ts";
@@ -59,11 +61,11 @@ const NO_LIBRARY = "A team's own templates are on a Team Cloud.";
 
 /** Words for an untrusted folder's refusal: the format's own fixed sentence, else the text policy of every HTTP reply
  * (`publicErrorBody`): an error that is withheld gives the generic text, and its detail goes to the server log. */
-export function refusal(error: unknown): { status: number; error: string; errorRef?: string } | null {
+export function refusal(error: unknown): { status: number; error: string; errorCode?: ErrorCode; errorRef?: string } | null {
   if (error instanceof ShareError || error instanceof GithubTemplateError || error instanceof PackageImportError) {
-    return { status: error.status, ...publicErrorBody(error, "share request") };
+    return { status: error.status, ...publicErrorBody(error, "share request"), ...(error instanceof PackageImportError ? { errorCode: packageFailureCode(error.code) } : {}) };
   }
-  if (error instanceof PackageFormatError) return { status: error.code === "too_large" ? 413 : 400, error: error.message };
+  if (error instanceof PackageFormatError) return { status: error.code === "too_large" ? 413 : 400, error: error.message, errorCode: packageFailureCode(error.code) };
   return null;
 }
 

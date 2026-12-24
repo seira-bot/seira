@@ -6,6 +6,7 @@ import { GENERIC_PUBLIC_ERROR, inheritingPublicDecision, withheld } from "../pub
 import { ShareError } from "../share.ts";
 import { GithubTemplateError } from "../share-github.ts";
 import { TeamExportError } from "../package-export.ts";
+import { PackageImportError } from "../package-import.ts";
 import { refusal } from "./share.ts";
 
 describe("the words of a share refusal", () => {
@@ -15,7 +16,8 @@ describe("the words of a share refusal", () => {
   });
 
   it("keeps the format's own sentence and its status", () => {
-    expect(refusal(new PackageFormatError("too_large", "This package is too large."))).toEqual({ status: 413, error: "This package is too large." });
+    expect(refusal(new PackageFormatError("too_large", "This package is too large."))).toEqual({ status: 413, error: "This package is too large.", errorCode: "SEI-BOT-149" });
+    expect(refusal(new PackageImportError("no_bots", "This package has no bots."))).toEqual({ status: 400, error: "This package has no bots.", errorCode: "SEI-BOT-150" });
   });
 
   it("gives the generic text, with the status, for a refusal that was withheld", () => {

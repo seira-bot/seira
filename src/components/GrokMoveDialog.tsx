@@ -8,7 +8,7 @@ import { t } from "@/lib/i18n";
 import { localSetupImport } from "@/lib/setup-import";
 import { api, useStore } from "@/state/store";
 import { GrokMoveStart } from "./GrokMoveStart";
-import { GROK_EXPORT_MAX_CHARS, parseGrokExport, type GrokBot } from "../../shared/grok-import";
+import { GROK_EXPORT_MAX_CHARS, GrokImportError, parseGrokExport, type GrokBot } from "../../shared/grok-import";
 
 const PRIMARY = "ui-button ui-button-primary min-h-9 px-4 text-[14px]";
 const SECONDARY = "ui-button min-h-9 px-4 text-[14px]";
@@ -144,7 +144,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
   const readFile = useRef<(file: File | undefined) => void>(() => {});
   readFile.current = (file) => {
     if (!file) return;
-    if (file.size > GROK_EXPORT_MAX_CHARS) return setError(t("grokMove.error.tooLarge"));
+    if (file.size > GROK_EXPORT_MAX_CHARS) return setError(grokErrorText(new GrokImportError("tooLarge")));
     void file.text().then((text) => show(() => parseGrokExport(text)));
   };
   // The chat box behind this dialog attaches any file dropped on the window, and one Send would hand a private export to its

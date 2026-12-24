@@ -50,6 +50,48 @@ You see: This file is {size}, over the {limit} limit for opening files from chat
 
 Language key: `serverError.file.tooLarge`
 
+### SEI-FILE-108
+
+You see: Seira does not recognise the file as an export from another AI app that it can bring in.
+
+Failure: `import.unknown-source`
+
+### SEI-FILE-109
+
+You see: The export from another AI app is larger than the most that Seira can read at once.
+
+Failure: `import.upload-too-large`
+
+### SEI-FILE-110
+
+You see: The export from another AI app holds more data, once unpacked, than Seira reads.
+
+Failure: `import.too-much-data`
+
+### SEI-FILE-111
+
+You see: The export from another AI app holds more files than Seira reads.
+
+Failure: `import.too-many-files`
+
+### SEI-FILE-112
+
+You see: The export from another AI app has parts that are not safe to open, so Seira did not open it.
+
+Failure: `import.unsafe-archive`
+
+### SEI-FILE-113
+
+You see: The export from another AI app holds a password or key file, so Seira did not open it. Make the export again and leave that file out.
+
+Failure: `import.secret-file`
+
+### SEI-FILE-114
+
+You see: The export file has a mistake in it, so Seira did not open it. Make the export again with the latest steps.
+
+Failure: `import.bad-export`
+
 ## 4xx: Host
 
 The admin, on the machine: disk, folders, memory, permissions or a program on the host.
@@ -119,3 +161,13 @@ Check: `secret-modes` of `seira doctor --data`
 The doctor finds: config.json cannot be read or understood.
 
 Check: `settings-file` of `seira doctor --data`
+
+## 5xx: Fault in Seira
+
+Report it: open an issue with the code and what you did.
+
+### SEI-FILE-501
+
+You see: Reading what came from another AI app, or adding it to Seira, stopped on a problem. Try again, or use another file.
+
+Failure: `import.worker-failed`

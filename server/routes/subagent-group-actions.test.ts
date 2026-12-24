@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 
+import { settingsPlaceById } from "../app-settings/places.ts";
 import type { ProposeResult } from "../host/subagent-groups-host.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SubagentGroup } from "../subagent-groups/store.ts";
@@ -86,6 +87,14 @@ it("names each problem and its task, and every model that was refused", async ()
     'Task "a": it has no model to run on. codex / gpt: its provider is signed out; opus: more than one provider matches, so name the provider\'s instanceId (claude, work).',
     'Task "b": it waits for "z", which is not in the group.',
   ].join("\n") } });
+});
+
+it("sends the bot to the setting when the person has not allowed a model, and only then", async () => {
+  const answer = async (reason: "not_approved" | "signed_out") => await ask(proposal({ propose: async () => ({ ok: false, reason: "problems", problems: [{ code: "no_model", taskId: "a", refused: [{ choice: { model: "opus" }, reason }] }] }) }), "POST", INTERNAL) as { body: { error: string } };
+  expect((await answer("not_approved")).body.error).toContain("Settings → You and your bots → Models for helper tasks");
+  expect((await answer("not_approved")).body.error).toContain("action show_place and place helper-models");
+  expect(settingsPlaceById("helper-models")).toBeDefined();
+  expect((await answer("signed_out")).body.error).not.toContain("helper-models");
 });
 
 it("stores nothing for a turn that ended or may not propose, also while the providers answered", async () => {

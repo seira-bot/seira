@@ -336,6 +336,7 @@
   "server.subagentGroup.withdrawn": "Die vorgeschlagenen Helfer-Aufgaben wurden zurückgezogen. Nichts wurde ausgeführt.",
   "server.subagentGroup.running": "Helfer-Aufgaben laufen: {done} von {total} sind erledigt.",
   "server.subagentGroup.over": "Die Helfer-Aufgaben sind beendet: {done} von {total} sind erledigt.",
+  "server.subagentGroup.copy": "Die Änderungen wurden in einer Kopie des Ordners dieses Chats gemacht. Deine eigenen Dateien sind unverändert, und die Kopie wird nicht aufbewahrt.",
   "server.teammates.goal.completed": "Ziel erreicht: {detail}",
   "server.teammates.goal.needsInput": "Ziel braucht deine Eingabe: {detail}",
   "server.teammates.goal.blocked": "Ziel blockiert: {detail}",

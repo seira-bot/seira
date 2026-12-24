@@ -58,7 +58,7 @@ const systemFor = (task: PlannedTask) => [
   "You do one task of a larger job. The person approved it, and other helpers do the other tasks.",
   "Do only this task. Nobody can answer a question or approve an action while you work, and you cannot give work to others.",
   task.access === "write"
-    ? `You work in a copy of the person's folder. You may change only these paths in it, as JSON: ${JSON.stringify(task.writes)}. If you change anything else, all your changes are lost.`
+    ? `You work in a copy of the person's folder. You may change only these paths in it, as JSON: ${JSON.stringify(task.writes)}. If you change anything else, all your changes are lost. Tasks that wait for yours can read the changed copy, but the person never gets it and it is removed at the end: put every change that they should have in your last message, as a diff.`
     : "You cannot change files or run commands.",
   "Your last message is the whole result: put everything in it that the task asks for, and say what you could not find out or check.",
 ].join("\n");
@@ -152,7 +152,7 @@ export function createTaskRunner({ registry, current, bind, folder, workspaces, 
     const now = await current(chat, approvedBy, task, cwd);
     if (!now) return refused("Not started: its chat is gone, its bot is paused, or the person who approved it may no longer use the chat.");
     const problem = startProblem(task, now.engines, now.authority) ?? providerProblem(task, now.bound?.binding);
-    if (problem) return refused(`Not started: ${NOT_STARTED[problem.reason]}.${problem.detail ? ` ${problem.detail}` : ""}`);
+    if (problem) return { ...refused(`Not started: ${NOT_STARTED[problem.reason]}.${problem.detail ? ` ${problem.detail}` : ""}`), ...(problem.reason === "not_approved" ? { outcome: "model_not_allowed" } : {}) };
     // Security invariant: nothing is awaited from here to the turn, which goes to the very instance that was checked.
     const instance = registry.get(task.selection.instanceId), adapter = instance?.adapter;
     if (!adapter || instance !== now.bound?.instance) return refused(`Not started: ${NOT_STARTED.unknown_provider}.`);

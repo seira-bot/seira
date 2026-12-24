@@ -12,7 +12,9 @@ export interface SubagentGroupCounts { total: number; queued: number; running: n
 /** On the bot's line that shows a group. The server writes the line again at each change of the group, which every open
  * chat gets as a changed message. The line's `text` says the same for a client that draws no card. */
 export interface SubagentGroupField {
-  subagentGroup?: { id: string; phase: SubagentGroupPhase; tasks: SubagentGroupCounts };
+  subagentGroup?: { id: string; phase: SubagentGroupPhase; tasks: SubagentGroupCounts; /** The message with the results, once it is in the chat. */ reportId?: string };
+  /** On the message with the results: the id of its group. */
+  subagentGroupReport?: string;
 }
 
 export interface SubagentGroupTaskView {

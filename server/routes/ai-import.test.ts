@@ -199,14 +199,14 @@ describe("jobs", () => {
     const unknown = await upload(base, {}, "other.json");
     const refused = await fetch(`${base}/jobs`, asJson({ from: "upload", uploadIds: [unknown] }));
     expect(refused.status).toBe(422);
-    expect(await refused.json()).toEqual({ error: "unknown-source" });
+    expect(await refused.json()).toEqual({ error: "unknown-source", errorCode: "SEI-FILE-108" });
 
     const missing = await fetch(`${base}/jobs`, asJson({ from: "upload", uploadIds: ["00000000-0000-4000-8000-000000000000"] }));
     expect(missing.status).toBe(404);
 
     const big = await fetch(`${base}/jobs`, asJson({ from: "paste", ai: "other", aboutYou: ["a".repeat(60_000), "b".repeat(60_000)], howToReply: [], destination: { kind: "new" } }));
     expect(big.status).toBe(413);
-    expect(await big.json()).toEqual({ error: "too-much-data" });
+    expect(await big.json()).toEqual({ error: "too-much-data", errorCode: "SEI-FILE-110" });
   });
 
   it("sends no-store on every answer", async () => {

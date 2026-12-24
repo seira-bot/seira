@@ -26,7 +26,7 @@ const ask = async (method: string, path: string, body?: unknown, token?: string)
   return { status: response.status, body: await response.json().catch(() => null) };
 };
 const poll = <T>(read: () => T | Promise<T>) => expect.poll(read, { timeout: hostTimeout(15_000), interval: 100 });
-const lines = async () => (await ask("GET", `/api/threads/${bot.activeTaskId}/messages?limit=200`)).body.messages as Array<{ role: string; kind: string; text?: string; subagentGroup?: { id: string; phase: string } }>;
+const lines = async () => (await ask("GET", `/api/threads/${bot.activeTaskId}/messages?limit=200`)).body.messages as Array<{ id: string; role: string; kind: string; text?: string; subagentGroup?: { id: string; phase: string; reportId?: string }; subagentGroupReport?: string }>;
 const cards = async () => (await lines()).filter((line) => line.subagentGroup);
 /** The turns of helpers that the server booked: one row each. */
 const turns = () => {
@@ -43,7 +43,7 @@ async function proposed(): Promise<SubagentGroupView> {
 }
 
 beforeAll(async () => {
-  fixture = await launchVerificationServer({ ...process.env, SEIRA_SUBAGENT_GROUPS: "1", SEIRA_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY, FAKE_CLAUDE_VERSION: "2.1.400", FAKE_CLAUDE_AUTH_EMAIL: "ada@example.test" }, undefined, undefined, undefined, undefined, { scripted: true });
+  fixture = await launchVerificationServer({ ...process.env, SEIRA_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY, FAKE_CLAUDE_VERSION: "2.1.400", FAKE_CLAUDE_AUTH_EMAIL: "ada@example.test" }, undefined, undefined, undefined, undefined, { scripted: true });
   bot = (await runControlSeira(["new-bot", "--name", "Scout", "--url", fixture.info.url]) as { bot: typeof bot }).bot;
   const script = [
     { key: "PROPOSE", repeat: true, match: ["GROUP-JOB"], steps: [{ tool: "propose_helpers", arguments: { tasks } }], reply: "Approve them to start." },
@@ -63,6 +63,7 @@ it("is refused with the reason while the person allowed no model, and shows noth
   const refused = await ask("POST", "/api/internal/subagent-groups", { tasks }, token);
   expect(refused.status, JSON.stringify(refused.body)).toBe(400);
   expect(refused.body.error).toContain('Task "read": it has no model to run on. claude / claude-sonnet-5: the person has not allowed it for groups of helper tasks.');
+  expect(refused.body.error).toContain("show_place and place helper-models");
   expect(await cards()).toEqual([]);
 }, hostTimeout(60_000));
 
@@ -90,6 +91,9 @@ it("runs once a person approved the plan that they saw, and returns its result",
   expect(approvals.map(({ status }) => status), JSON.stringify(approvals)).toEqual([200, 200]);
   await poll(async () => (await cards()).at(-1)!.subagentGroup).toMatchObject({ id: group.id, phase: "done", tasks: { total: 2, completed: 2 } });
   await poll(async () => (await lines()).filter((line) => line.text?.startsWith("The helpers have finished: 2 of 2")).length).toBe(1);
+  const report = (await lines()).find((line) => line.subagentGroupReport === group.id)!;
+  expect(report.text).toMatch(/^The helpers have finished: 2 of 2/);
+  await poll(async () => (await cards()).at(-1)!.subagentGroup!.reportId).toBe(report.id);
   await poll(turns).toBe(2);
   expect((await view(group.id)).tasks).toMatchObject([{ status: "completed", text: expect.any(String) }, { status: "completed", text: expect.any(String) }]);
 }, hostTimeout(120_000));

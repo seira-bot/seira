@@ -1839,7 +1839,7 @@ function agentsIntegration(
 }
 
 
-/** Off until the app shows a proposal as a card (shared/subagent-group.ts). */ const SUBAGENT_GROUPS = process.env.SEIRA_SUBAGENT_GROUPS === "1"; const hooksEnabled = () => process.env.SEIRA_HOOKS !== "0";
+const SUBAGENT_GROUPS = process.env.SEIRA_SUBAGENT_GROUPS !== "0"; const hooksEnabled = () => process.env.SEIRA_HOOKS !== "0";
 function hooksIntegration(botId: string, threadId: string, generation: string): { url: string; token: string } {
   const token = mintInternalCapability({
     botId,

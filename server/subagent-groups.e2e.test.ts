@@ -15,7 +15,7 @@ let fixture: VerificationServer;
 let first: { id: string; activeTaskId: string };
 const { running, outcome, firstLook, allowed } = runningGroups(() => fixture.info.dataDir);
 beforeAll(async () => {
-  fixture = await launchVerificationServer({ ...process.env, SEIRA_TEST_INTERNAL_CAPABILITY_KEY: "groups-off-fixture-capability" });
+  fixture = await launchVerificationServer({ ...process.env, SEIRA_SUBAGENT_GROUPS: "0", SEIRA_TEST_INTERNAL_CAPABILITY_KEY: "groups-off-fixture-capability" });
   first = await newBot("First");
   await firstLook({ botId: first.id, threadId: first.activeTaskId }, LOCAL_APPROVER);
 }, 120_000);
