@@ -29,6 +29,7 @@ let annoyance: AnnoyanceView | null = null;
 let check: AnnoyanceCheckState = {};
 let quote: AnnoyanceQuote | null = null;
 let started: AnnoyanceCheckState = {};
+let startFails: Error | null = null;
 let cause: { text: string; at: number } | null = null;
 const posts: Array<{ path: string; body: unknown }> = [];
 const dispatch = vi.fn();
@@ -39,7 +40,7 @@ function reply(path: string, init?: { method?: string; body?: string }): unknown
   if (init?.method === "POST") posts.push({ path, body: JSON.parse(init.body ?? "null") });
   if (path === "/api/usage/review") return review;
   if (path === "/api/usage/annoyance/quote") return { quote };
-  if (path === "/api/usage/annoyance/check") { if (init?.method === "POST") check = started; if (init?.method === "DELETE") check = { run: { ...check.run!, running: false, ended: "stopped" } }; return check; }
+  if (path === "/api/usage/annoyance/check") { if (init?.method === "POST") { check = started; if (startFails) throw startFails; } if (init?.method === "DELETE") check = { run: { ...check.run!, running: false, ended: "stopped" } }; return check; }
   if (path.startsWith("/api/usage/annoyance")) {
     if (!annoyance) throw new Error("Only the owner can see this");
     return annoyance;
@@ -135,7 +136,7 @@ beforeEach(() => {
   review = { on: false, writer: null };
   cause = null;
   annoyance = null;
-  check = {}; quote = null; started = {};
+  check = {}; quote = null; started = {}; startFails = null;
   storeState.bots = [];
   host = document.createElement("div");
   document.body.append(host);
@@ -202,6 +203,26 @@ describe("Spending in Settings", () => {
       expect(block().textContent).toContain("Checking: 0 of 40");
       await click("Stop");
       expect(block().textContent).toContain("The check was stopped.");
+    });
+
+    it("says nothing was sent only when the start was refused, and shows a check that did start", async () => {
+      quote = { id: "q1", messages: 40, left: 0, provider: "openrouter", host: "proxy.example.com", costUsd: null };
+      await open();
+      await click("Check…");
+      expect(dialog()!.textContent).toContain("Send your messages to OpenRouter (proxy.example.com)?");
+      startFails = Object.assign(new Error("refused"), { status: 409 });
+      await click("Send and check", dialog()!);
+      expect(block().textContent).toContain("nothing was sent");
+      await click("Check…");
+      startFails = new Error("connection lost");
+      await click("Send and check", dialog()!);
+      expect(block().textContent).toContain("couldn't confirm that the check started");
+      expect(block().textContent).not.toContain("nothing was sent");
+      await click("Check…");
+      started = { run: { running: true, total: 40, done: 3, failed: 0 } };
+      await click("Send and check", dialog()!);
+      expect(block().textContent).toContain("Checking: 3 of 40");
+      expect(block().textContent).not.toContain("couldn't confirm");
     });
 
     it("says when the price is not known, and names the person's own endpoint", async () => {

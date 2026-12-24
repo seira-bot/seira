@@ -88,13 +88,18 @@ const INLINE_CODE = /`[^`\n]*`/gu;
 const LINK = /(?:https?:\/\/|\bwww\.)[^\s<>)\]]+/giu;
 const QUOTED_LINE = /^[^\S\n]*>.*$/gmu;
 
-function normalize(text: string): string {
+/** The text without code, links and quoted lines, which are often someone else's words. */
+export function ownProse(text: string): string {
   return text
     .replace(/\r\n?/gu, "\n")
     .replace(CODE_FENCE, "\n")
     .replace(INLINE_CODE, " ")
     .replace(LINK, " ")
-    .replace(QUOTED_LINE, "")
+    .replace(QUOTED_LINE, "");
+}
+
+function normalize(text: string): string {
+  return ownProse(text)
     .toLowerCase()
     .replace(/[\u2018\u2019]/gu, "'")
     .replace(/(\p{L})\1{2,}/gu, "$1")

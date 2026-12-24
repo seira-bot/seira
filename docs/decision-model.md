@@ -289,8 +289,8 @@ bot's own `decide` call sends the text and questions the bot writes. Inbox
 triage sends what is listed below, and a bot's own `extract` call sends its
 text or image to the reading provider. Noticing tracked work sends what is
 listed under "Noticing tracked work". A check of annoyed messages sends the
-words the owner typed in each message, up to 1,500 characters, with recognized
-secrets masked, and nothing else of the chat. With Workers AI the provider is
+words the owner typed in each message, up to 1,500 characters, without code,
+links and quoted lines and with recognized secrets masked, and nothing else of the chat. With Workers AI the provider is
 Cloudflare, or the server `workersAiBaseUrl` points to, which also receives the
 token. With OpenRouter that is OpenRouter and the host it routes the model to,
 under OpenRouter's privacy settings and your account's data policy, or the

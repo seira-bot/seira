@@ -6,13 +6,15 @@ import { ANNOYANCE_QUESTIONS } from "./annoyance.ts";
 import { GEMINI_DECIDER_URL } from "./gemini.ts";
 import { deciderApi, deciderModel } from "./index.ts";
 import { JEV_DEFAULT_BASE_URL, jevRequestBody } from "./jev.ts";
-import { chatRequestBody, openrouterEndpoint } from "./openrouter.ts";
+import { chatRequestBody, OPENROUTER_DEFAULT_BASE_URL, openrouterEndpoint } from "./openrouter.ts";
 import { WORKERS_AI_DEFAULT_BASE_URL } from "./workers-ai.ts";
 
 export interface TokenPrice {
   /** US dollars for one token. */
   input: number;
   output: number;
+  /** US dollars for one request, on top of its tokens. */
+  request?: number;
 }
 
 const PER_MILLION = 1_000_000;
@@ -44,10 +46,20 @@ async function openrouterPrice(cfg: AppConfig, fetchImpl: typeof fetch): Promise
     const found = isRecord(body) && Array.isArray(body.data) ? body.data.find((entry) => isRecord(entry) && entry.id === deciderModel(cfg)) as unknown : null;
     const pricing = isRecord(found) && isRecord(found.pricing) ? found.pricing : null;
     const input = dollars(pricing?.prompt), output = dollars(pricing?.completion);
-    return input === null || output === null ? null : { input, output };
+    const request = pricing?.request === undefined ? 0 : dollars(pricing.request);
+    return input === null || output === null || request === null ? null : { input, output, ...(request ? { request } : {}) };
   } catch {
     return null;
   }
+}
+
+const DEFAULT_API: Partial<Record<HelperAccount["provider"], string>> = {
+  jev: JEV_DEFAULT_BASE_URL, workersai: WORKERS_AI_DEFAULT_BASE_URL, gemini: GEMINI_DECIDER_URL, openrouter: OPENROUTER_DEFAULT_BASE_URL,
+};
+
+/** The host the messages go to when it is not the provider's own. */
+export function otherHost(account: HelperAccount): string | undefined {
+  return account.api.replace(/\/+$/, "") === DEFAULT_API[account.provider] ? undefined : new URL(account.api).host;
 }
 
 export async function annoyancePrice(cfg: AppConfig, account: HelperAccount, fetchImpl: typeof fetch = fetch): Promise<TokenPrice | null> {
@@ -58,8 +70,8 @@ export async function annoyancePrice(cfg: AppConfig, account: HelperAccount, fet
 
 export function annoyanceCost(states: readonly unknown[], price: TokenPrice, chat: boolean): number {
   return states.reduce<number>((total, state) => {
-    if (!chat) return total + Math.ceil(JSON.stringify(jevRequestBody(state, ANNOYANCE_QUESTIONS)).length / CHARS_PER_TOKEN) * price.input;
     const body = chatRequestBody(state, ANNOYANCE_QUESTIONS, "");
-    return total + Math.ceil(JSON.stringify(body).length / CHARS_PER_TOKEN) * price.input + body.max_tokens * price.output;
+    const sent = JSON.stringify(chat ? body : jevRequestBody(state, ANNOYANCE_QUESTIONS));
+    return total + Math.ceil(sent.length / CHARS_PER_TOKEN) * price.input + body.max_tokens * price.output + (price.request ?? 0);
   }, 0);
 }

@@ -30,7 +30,7 @@ export type AnnoyanceProvider = "jev" | "workersai" | "openrouter" | "custom" | 
 /** Why nothing can be judged: helper models are off, or no key of the person's own can take the messages. */
 export type AnnoyanceCheckMissing = "off" | "key";
 
-export type AnnoyanceCheckStop = "stopped" | "changed" | "rejected" | "limited" | "failing";
+export type AnnoyanceCheckStop = "stopped" | "changed" | "rejected" | "limited" | "failing" | "unsaved";
 
 export interface AnnoyanceCheckRun {
   running: boolean;
@@ -56,7 +56,7 @@ export interface AnnoyanceQuote {
   left: number;
   provider: AnnoyanceProvider;
   model?: string;
-  /** The host of the person's own endpoint. */
+  /** The host, when it is not the provider's own. */
   host?: string;
   /** Null when the price is not known. */
   costUsd: number | null;

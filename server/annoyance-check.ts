@@ -3,12 +3,12 @@
 import { randomUUID } from "node:crypto";
 import type { AnnoyanceCheckRun, AnnoyanceCheckState, AnnoyanceCheckStop, AnnoyanceQuote } from "../shared/usage-annoyance.ts";
 import { countedMessages, ownTypedWords } from "./annoyance-record.ts";
-import { keepVerdict, readVerdicts, verdictHasher, type SentMessage } from "./annoyance-verdicts.ts";
+import { keepVerdict, readVerdicts, readyVerdicts, verdictHasher, type SentMessage } from "./annoyance-verdicts.ts";
 import type { AppConfig } from "./config.ts";
 import type { HelperAccount } from "./decider/accounts.ts";
-import { annoyanceCost, annoyancePrice, type TokenPrice } from "./decider/annoyance-price.ts";
+import { annoyanceCost, annoyancePrice, otherHost, type TokenPrice } from "./decider/annoyance-price.ts";
 import { annoyanceAccount, annoyanceState, ANNOYANCE_QUESTIONS, ANNOYANCE_TIMEOUT_MS } from "./decider/annoyance.ts";
-import { deciderApi, deciderModel, type Decider } from "./decider/index.ts";
+import { customDeciderApi, deciderApi, deciderModel, type Decider } from "./decider/index.ts";
 import type { DeciderFailure } from "./decider/types.ts";
 import type { Message } from "./store.ts";
 
@@ -28,7 +28,8 @@ export interface AnnoyanceCheckDeps {
   now?(): number;
 }
 
-interface Item { state: { message: string }; hash: string; of: Required<SentMessage>[] }
+/** No text: the words are read again right before they are sent. */
+interface Item { hash: string; of: Required<SentMessage>[] }
 interface Held { id: string; until: number; account: string; items: Item[]; messages: number }
 
 export type QuoteResult = { ok: true; quote: AnnoyanceQuote | null } | { ok: false; missing: "off" | "key" };
@@ -37,12 +38,13 @@ export type StartResult = "started" | "running" | "expired" | "changed";
 const modelOf = (cfg: AppConfig, account: HelperAccount): string | undefined =>
   account.provider === "openrouter" ? deciderModel(cfg) : account.provider === "custom" ? cfg.decider?.customModel?.trim() || undefined : undefined;
 
-/** Where the messages would go: any change to it after the quote needs a new quote. */
+/** Where the messages would go and whose key pays: any change to it after the quote needs a new quote. It holds the key, so it
+ * stays in memory. */
 function destination(cfg: AppConfig): string | null {
   const found = annoyanceAccount(cfg);
   if (!("account" in found)) return null;
-  const { provider, api, accountId } = found.account;
-  return JSON.stringify([provider, api, accountId ?? "", modelOf(cfg, found.account) ?? "", provider === "openrouter" ? deciderApi(cfg) : ""]);
+  const { provider, api, accountId, token } = found.account;
+  return JSON.stringify([provider, api, token, accountId ?? "", modelOf(cfg, found.account) ?? "", provider === "openrouter" ? deciderApi(cfg) : provider === "custom" ? customDeciderApi(cfg) : ""]);
 }
 
 function endedBy(reason: DeciderFailure): AnnoyanceCheckStop | null {
@@ -60,24 +62,27 @@ export function createAnnoyanceCheck(deps: AnnoyanceCheckDeps) {
   let stop: AbortController | null = null;
   let running: Promise<void> = Promise.resolve();
 
+  /** What each of the owner's sends in a chat says now; a deleted message is not there. */
+  function sentIn(threadId: string): Map<string, string> {
+    const sent = new Map<string, string>();
+    for (const message of deps.messages(threadId)) {
+      if (message.role === "user" && message.kind === "text" && message.sendId && message.text && !sent.has(message.sendId)) sent.set(message.sendId, message.text);
+    }
+    return sent;
+  }
+
   /** The words of each counted message that has no verdict yet, newest first, the same words once. */
-  async function pending(range: { from: Date; to: Date }): Promise<{ items: Item[]; messages: number; left: number }> {
+  async function pending(range: { from: Date; to: Date }): Promise<{ items: Item[]; states: { message: string }[]; messages: number; left: number }> {
     const verdicts = readVerdicts(deps.dataDir);
     const open = (await countedMessages(deps.dataDir, range)).map(({ row }) => row).filter((row) => row.send && !verdicts.of(row)).reverse();
     const threads = new Map<string, Map<string, string>>();
     const wordsOf = (threadId: string, send: string): string => {
       let sent = threads.get(threadId);
-      if (!sent) {
-        sent = new Map();
-        for (const message of deps.messages(threadId)) {
-          if (message.role === "user" && message.kind === "text" && message.sendId && message.text && !sent.has(message.sendId)) sent.set(message.sendId, message.text);
-        }
-        threads.set(threadId, sent);
-      }
+      if (!sent) threads.set(threadId, sent = sentIn(threadId));
       return ownTypedWords(sent.get(send) ?? "");
     };
     const hash = open.length ? verdictHasher(deps.dataDir) : null;
-    const items = new Map<string, Item>();
+    const items = new Map<string, Item>(), states: { message: string }[] = [];
     let messages = 0, left = 0;
     for (const { threadId, send } of open) {
       const state = annoyanceState(wordsOf(threadId, send!));
@@ -89,23 +94,47 @@ export function createAnnoyanceCheck(deps: AnnoyanceCheckDeps) {
       messages += 1;
       const item = items.get(id);
       if (item) item.of.push(of);
-      else items.set(id, { state, hash: id, of: [of] });
+      else { items.set(id, { hash: id, of: [of] }); states.push(state); }
     }
-    return { items: [...items.values()], messages, left };
+    return { items: [...items.values()], states, messages, left };
   }
 
   async function work(quote: Held, state: AnnoyanceCheckRun, signal: AbortController): Promise<void> {
     let next = 0, failures = 0;
+    let hash: (words: string) => string;
+    try {
+      hash = verdictHasher(deps.dataDir);
+      await readyVerdicts(deps.dataDir);
+    } catch {
+      state.ended ??= "unsaved";
+      state.running = false;
+      return;
+    }
+    const unchanged = (item: Item) => {
+      let state: { message: string } | null = null;
+      const of = item.of.filter(({ threadId, send }) => {
+        const now = annoyanceState(ownTypedWords(sentIn(threadId).get(send) ?? ""));
+        if (!now || hash(now.message) !== item.hash) return false;
+        state = now;
+        return true;
+      });
+      return state ? { state: state as { message: string }, of } : null;
+    };
     const end = (why: AnnoyanceCheckStop) => { state.ended ??= why; signal.abort(); };
     const worker = async () => {
       while (next < quote.items.length && !signal.signal.aborted) {
         const item = quote.items[next++]!;
+        const found = unchanged(item);
+        if (!found) { state.failed += item.of.length; state.done += item.of.length; continue; }
         // No await between this check and `ask`, which reads the settings at once.
         if (destination(deps.config()) !== quote.account) return end("changed");
-        const result = await deps.decider.ask("annoyance", item.state, ANNOYANCE_QUESTIONS, { timeoutMs: ANNOYANCE_TIMEOUT_MS, signal: signal.signal });
+        const result = await deps.decider.ask("annoyance", found.state, ANNOYANCE_QUESTIONS, { timeoutMs: ANNOYANCE_TIMEOUT_MS, signal: signal.signal });
         if (result.ok) {
           failures = 0;
-          await keepVerdict(deps.dataDir, item.of, item.hash, { level: result.answers.level.level, aim: result.answers.aim.choice });
+          try {
+            await keepVerdict(deps.dataDir, found.of, item.hash, { level: result.answers.level.level, aim: result.answers.aim.choice });
+          } catch { return end("unsaved"); }
+          state.failed += item.of.length - found.of.length;
         } else {
           if (result.reason === "cancelled") return;
           const ended = endedBy(result.reason);
@@ -136,16 +165,16 @@ export function createAnnoyanceCheck(deps: AnnoyanceCheckDeps) {
       const cfg = deps.config();
       const found = annoyanceAccount(cfg), account = destination(cfg);
       if ("missing" in found) return { ok: false, missing: found.missing };
-      const { items, messages, left } = await pending(range);
+      const { items, states, messages, left } = await pending(range);
       if (!items.length) { held = null; return { ok: true, quote: null }; }
-      const model = modelOf(cfg, found.account);
+      const model = modelOf(cfg, found.account), host = otherHost(found.account);
       const rate = await price(cfg, found.account);
       const id = randomUUID();
       held = { id, until: now() + QUOTE_TTL_MS, account: account!, items, messages };
       return { ok: true, quote: {
         id, messages, left, provider: found.account.provider, ...(model ? { model } : {}),
-        ...(found.account.provider === "custom" ? { host: new URL(found.account.api).host } : {}),
-        costUsd: rate ? annoyanceCost(items.map((item) => item.state), rate, found.account.provider === "openrouter" && deciderApi(cfg) === "chat") : null,
+        ...(host ? { host } : {}),
+        costUsd: rate ? annoyanceCost(states, rate, found.account.provider === "openrouter" && deciderApi(cfg) === "chat") : null,
       } };
     },
     /** Starts the check of one quote, once. */

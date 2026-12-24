@@ -12,7 +12,10 @@ const POLL_MS = 1_500;
 const PROVIDER: Record<Exclude<AnnoyanceProvider, "custom">, string> = {
   jev: "TypeSafe Jev", workersai: "Cloudflare Workers AI", openrouter: "OpenRouter", gemini: "Google Gemini",
 };
-const providerOf = (quote: AnnoyanceQuote) => quote.provider === "custom" ? quote.host ?? t("decider.provider.custom") : PROVIDER[quote.provider];
+const providerOf = (quote: AnnoyanceQuote) => quote.provider === "custom" ? quote.host ?? t("decider.provider.custom")
+  : quote.host ? `${PROVIDER[quote.provider]} (${quote.host})` : PROVIDER[quote.provider];
+/** A refusal means the check did not start; any other failure can hide a check that did. */
+const refused = (error: unknown): boolean => (error as { status?: unknown } | null)?.status === 409;
 
 function lineFor(state: AnnoyanceCheckState, view: AnnoyanceView): string {
   const { run, missing } = state;
@@ -34,9 +37,10 @@ export function AnnoyanceCheckRow({ range, view, onChecked }: { range: { from: s
   const alive = useRef(true);
   const checked = useRef(onChecked);
   checked.current = onChecked;
-  const load = useCallback(() => fetchAnnoyanceCheck().then((next) => { if (alive.current) setState(next); }).catch(() => {}), []);
+  const load = useCallback(() => fetchAnnoyanceCheck().then((next) => { if (alive.current) setState(next); return next; }).catch(() => null), []);
   useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; }; }, [load]);
-  useEffect(() => { setNote(""); setQuote(null); }, [range]);
+  const shown = useRef(range);
+  useEffect(() => { shown.current = range; setNote(""); setQuote(null); }, [range]);
 
   const running = state?.run?.running === true;
   const wasRunning = useRef(false);
@@ -49,27 +53,27 @@ export function AnnoyanceCheckRow({ range, view, onChecked }: { range: { from: s
   }, [running, load]);
 
   if (!state) return null;
-  const press = async (work: () => Promise<void>, trouble: string) => {
+  const press = async (work: () => Promise<void>, trouble: (error: unknown) => string) => {
     setBusy(true);
     setNote("");
-    try { await work(); } catch {
-      if (alive.current) setNote(trouble);
-      await load();
+    try { await work(); } catch (error) {
+      const now = await load();
+      if (alive.current && !now?.run?.running) setNote(trouble(error));
     } finally { if (alive.current) setBusy(false); }
   };
   const ask = () => press(async () => {
     const next = await quoteAnnoyanceCheck(range);
-    if (!alive.current) return;
+    if (!alive.current || shown.current !== range) return;
     if (next) setQuote(next);
     else { setNote(t("usage.annoyed.check.nothing")); checked.current(); }
-  }, t("usage.annoyed.check.quoteFailed"));
+  }, () => t("usage.annoyed.check.quoteFailed"));
   const start = (id: string) => press(async () => {
     const next = await startAnnoyanceCheck(id);
     if (!alive.current) return;
     setState(next);
     if (!next.run?.running) checked.current();
-  }, t("usage.annoyed.check.startFailed")).finally(() => { if (alive.current) setQuote(null); });
-  const stop = () => press(async () => { const next = await stopAnnoyanceCheck(); if (alive.current) setState(next); }, "");
+  }, (error) => t(refused(error) ? "usage.annoyed.check.startRefused" : "usage.annoyed.check.startFailed")).finally(() => { if (alive.current) setQuote(null); });
+  const stop = () => press(async () => { const next = await stopAnnoyanceCheck(); if (alive.current) setState(next); }, () => "");
   const settings = settingsPlaceTarget("routing");
   const provider = quote ? providerOf(quote) : "";
   return (

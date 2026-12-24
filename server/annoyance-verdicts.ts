@@ -72,6 +72,11 @@ export function verdictHasher(dataDir: string): (words: string) => string {
   return (words) => createHmac("sha256", held).update(words).digest("hex");
 }
 
+/** Throws when a verdict could not be kept, before any message is sent for one. */
+export async function readyVerdicts(dataDir: string): Promise<void> {
+  await appendFile(join(dataDir, DIR, FILE), "", { mode: 0o600 });
+}
+
 export async function keepVerdict(dataDir: string, messages: readonly Required<SentMessage>[], hash: string, verdict: AnnoyanceVerdict): Promise<void> {
   const rows = messages.map(({ threadId, send }): VerdictRow => ({ v: ANNOYANCE_QUESTIONS_VERSION, threadId, send, hash, level: verdict.level, aim: verdict.aim }));
   await appendFile(join(dataDir, DIR, FILE), rows.map((row) => JSON.stringify(row) + "\n").join(""), { mode: 0o600 });

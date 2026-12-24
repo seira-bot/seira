@@ -2056,14 +2056,15 @@ each kind, never the text. Other admins and members are not counted and can't re
 (`GET /api/usage/annoyance`). A server without one single owner, such as one with
 two admins, records nothing. Recording can't be turned off. To delete what was
 recorded, delete that folder; also do so before the server gets another owner,
-who would see the numbers.
+who would see the numbers and could send your messages for the check below.
 
 **Check…** under these numbers settles the estimates with the
 [decision model](decision-model.md), when the owner has a key of their own for
 one. It never runs by itself. It first shows how many messages it would send, to which provider, and
 the estimated cost, and sends nothing before the owner confirms. Then the
-provider gets each message's typed words alone (at most 1,500 characters, with
-recognized secrets masked) and answers how annoyed it sounds and whether the
+provider gets each message's typed words alone (at most 1,500 characters,
+without code, links, quoted lines and what the app attaches, and with
+recognized secrets masked; a short paste stays in the message) and answers how annoyed it sounds and whether the
 bot is the reason. One check takes the newest 500 messages at most. A message
 that was deleted, or typed before this check existed, stays an estimate.
 `verdicts.jsonl` in the same folder keeps the ids, the answer and a keyed hash

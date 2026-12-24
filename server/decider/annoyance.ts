@@ -1,6 +1,7 @@
 // The two questions that settle whether the owner's message is annoyed with the bot. Fixed instructions; the message reaches
-// the model only as cleaned data in `state`, with secrets masked, and nothing else about the chat goes with it.
+// the model only as cleaned data in `state`, without code, links and quoted lines and with secrets masked, and nothing else about the chat goes with it.
 import { redactSecretsInText } from "../../shared/redact.ts";
+import { ownProse } from "../annoyance-signals.ts";
 import type { AppConfig } from "../config.ts";
 import { clean } from "../records-block.ts";
 import { deciderAccount } from "./index.ts";
@@ -40,7 +41,7 @@ export type AnnoyanceAim = AnswerFor<ChoiceQuestion<"bot" | "other" | "nothing">
 
 /** What is sent about one message; null when nothing is left to judge. */
 export function annoyanceState(words: string): { message: string } | null {
-  const message = clean(redactSecretsInText(words), MESSAGE_MAX);
+  const message = clean(ownProse(redactSecretsInText(words)), MESSAGE_MAX);
   return message ? { message } : null;
 }
 
