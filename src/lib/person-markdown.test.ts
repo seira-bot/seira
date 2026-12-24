@@ -113,7 +113,7 @@ describe("blocks of a person's message", () => {
   });
 
   it("does not parse a text with thousands of marks", () => {
-    for (const text of ["*a_ ".repeat(1_001), "a~~ ".repeat(1_001)]) expect(personInline(text)).toEqual([{ kind: "text", text }]);
+    for (const text of ["*a_ ".repeat(1_001), "a~~ ".repeat(1_001), "[a] ".repeat(2_001)]) expect(personInline(text)).toEqual([{ kind: "text", text }]);
     expect(personInline("**a** ".repeat(500)).filter((part) => part.kind === "strong")).toHaveLength(500);
   });
 

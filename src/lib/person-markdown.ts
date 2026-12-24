@@ -150,7 +150,7 @@ interface Node {
 }
 
 const MARKS = /[*_~`[]/;
-const parsed = (source: string) => source.length <= MAX_FORMATTED_CHARS && MARKS.test(source) && source.split(/[*_~]/, MAX_MARKS + 2).length <= MAX_MARKS + 1;
+const parsed = (source: string) => source.length <= MAX_FORMATTED_CHARS && MARKS.test(source) && source.split(/[*_~[]/, MAX_MARKS + 2).length <= MAX_MARKS + 1;
 const WORD = /[A-Za-z0-9_$]/;
 
 /** Marks inside a word, a sum, a path or a file pattern (2*3*4, src/*.ts, __init__.py) are what the person means to show. */
@@ -171,7 +171,8 @@ function linkTarget(source: string, start: number, url: string): boolean {
 /** `names`: where the message names a bot, a person or a thread. A mark that belongs to a name is a part of the name. */
 export function personInline(source: string, names: readonly (readonly [start: number, end: number])[] = []): PersonInline[] {
   if (!parsed(source)) return source ? [{ kind: "text", text: source }] : [];
-  const cutsName = (at: number) => names.some(([start, end]) => at > start && at < end);
+  const insideName = new Uint8Array(source.length + 1);
+  for (const [start, end] of names) insideName.fill(1, start + 1, end);
   const inside = (nodes: readonly Node[], from: number, to: number): PersonInline[] => {
     const out: PersonInline[] = [];
     const typed = (start: number, end: number) => {
@@ -196,7 +197,7 @@ export function personInline(source: string, names: readonly (readonly [start: n
       const children = node.children ?? [];
       const contents = () => inside(children, children[0]?.position?.start.offset ?? end, children.at(-1)?.position?.end.offset ?? end);
       const asTyped = () => inside(children, start, end);
-      if (node.type !== "paragraph" && (cutsName(start) || cutsName(end))) {
+      if (node.type !== "paragraph" && (insideName[start] || insideName[end])) {
         if (children.length) add(asTyped());
         else typed(start, end);
         continue;
