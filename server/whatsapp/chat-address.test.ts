@@ -448,7 +448,27 @@ describe("a phone number that goes to a new person", () => {
     [bobs("bob-100", { at: day(100) }), "live"],
     [bobs("bob-sooner", { at: day(99.96) }), "history"],
   ];
+  const MANY_DAYS: Arrival[] = [
+    ...[0, 90, 90.04].map((at): Arrival => [known(LID, `ann-${at}`, { at: day(at) }), "history"]),
+    [bobs("bob-100", { at: day(100) }), "live"],
+    [known(LID, "ann-stale", { at: day(150) }), "live"],
+  ];
+  // The first person wrote before and after the second one, on the day on which the number moved.
+  const SAME_DAY: Arrival[] = [
+    [known(LID, "ann-before", { at: day(99.96) }), "live"],
+    [known(LID, "ann-after", { at: day(100.04) }), "live"],
+    [bobs("bob-100", { at: day(100) }), "live"],
+  ];
+  // The first sighting of the new person is under the LID, and a later one is under the number.
+  const NEW_BY_LID: Arrival[] = [
+    [bobs("bob-50", { at: day(50) }), "history"],
+    [known(LID, "ann-60", { at: day(60) }), "live"],
+    [known(PHONE, "ann-100", { at: day(100) }), "live"],
+  ];
   it.each([
+    ["from a person who was seen under the LID for many days", MANY_DAYS, { [-300]: LID, 81: LID, 95.01: LID, 96: BOB_LID, 160: BOB_LID, 400: BOB_LID }],
+    ["on a day on which both wrote", SAME_DAY, { 50: LID, 99.97: LID, 100.05: BOB_LID, 400: BOB_LID }],
+    ["to a person who is first seen under the LID", NEW_BY_LID, { 0: BOB_LID, 54: BOB_LID, 56: LID, 70: LID, 400: LID }],
     ["from a person whose chat has the LID", BY_LID, { [-300]: LID, 49.9: LID, 49.99: BOB_LID, 400: BOB_LID }],
     ["to another person", ONCE, { [-300]: LID, 45: LID, 55: BOB_LID, 140: BOB_LID, 160: BOB_LID, 400: BOB_LID }],
     ["to another person and back", [...ONCE, BACK], { [-300]: LID, 45: LID, 55: BOB_LID, 140: BOB_LID, 160: LID, 400: LID }],
@@ -486,6 +506,28 @@ describe("a phone number that goes to a new person", () => {
     expect(again.messages(N, "2555010003@lid").map(({ id }) => id)).toEqual(["third"]);
     again.store(N, bobs("told", { at: day(302) }), "live");
     expect(again.messages(N, BOB_LID).map(({ id }) => id).sort()).toEqual(["bob", "next", "told"]);
+  });
+
+  it("does not give a chat that is set apart to a known person whose event still names the number", () => {
+    const { store } = setup();
+    store.store(N, theirs(PHONE, "bob", { at: day(300) }), "live");
+    store.store(N, known(PHONE, "ann", { at: day(0) }), "history");
+    store.store(N, known(LID, "ann-stale", { at: day(301) }), "live");
+    expect(store.messages(N, LID).map(({ id }) => id).sort()).toEqual(["ann", "ann-stale"]);
+    expect(store.messages(N, PHONE).map(({ id }) => id)).toEqual(["bob"]);
+  });
+
+  it("finds the addresses of a chat with an index, so a large store opens fast", () => {
+    const { store, rows } = setup();
+    store.store(N, known(PHONE, "A"), "live");
+    expect(rows("wa_address")).toHaveLength(1);
+    const raw = new DatabaseSync(store.file);
+    try {
+      const plan = raw.prepare("EXPLAIN QUERY PLAN SELECT DISTINCT address FROM wa_address WHERE number_id = ? AND chat_jid = ? ORDER BY address").all(N, LID);
+      expect(plan.map(({ detail }) => detail)).toEqual([expect.stringContaining("wa_address_chat (number_id=? AND chat_jid=?)")]);
+    } finally {
+      raw.close();
+    }
   });
 
   it("gives the number back when WhatsApp names the chat of the old person by it again", () => {

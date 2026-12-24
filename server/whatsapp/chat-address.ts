@@ -49,40 +49,43 @@ export interface ChatAddresses {
 }
 
 const DAY_MS = 24 * 60 * 60_000;
-/**
- * The row for sightings in which WhatsApp named the chat by the LID. The phone number in such an event can be an old one
- * that the client remembers, so only the earliest one counts, and only when nothing better is as early.
- */
-const BY_LID = -1;
-
 export function openChatAddresses(db: DatabaseSync): ChatAddresses {
   // Who was seen with a phone number: the first and the last time of each day, or no time for a chat of several people.
+  // `by_lid` says that WhatsApp named the chat by the LID.
   db.exec(`CREATE TABLE IF NOT EXISTS wa_address (
     number_id TEXT NOT NULL,
     address TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
+    by_lid INTEGER NOT NULL,
     day INTEGER NOT NULL,
     first_at INTEGER,
     last_at INTEGER,
-    PRIMARY KEY (number_id, address, chat_jid, day)
+    PRIMARY KEY (number_id, address, chat_jid, by_lid, day)
   )`);
-  const distance = "MAX(first_at - ?3, ?3 - last_at, 0)";
+  db.exec("CREATE INDEX IF NOT EXISTS wa_address_chat ON wa_address (number_id, chat_jid, address)");
+  // When WhatsApp names the chat by the LID, the phone number in the event can be an old one that the client remembers. Such
+  // a sighting counts while nobody else was seen with the number, and when it is the first one of its person.
   const nearest = db.prepare(
-    `SELECT chat_jid AS chat FROM wa_address a WHERE number_id = ?1 AND address = ?2 AND first_at IS NOT NULL
-       AND (day <> ${BY_LID} OR NOT EXISTS (SELECT 1 FROM wa_address b WHERE b.number_id = a.number_id AND b.address = a.address
-         AND b.chat_jid = a.chat_jid AND b.day <> ${BY_LID} AND b.first_at <= a.first_at))
-     ORDER BY ${distance}, first_at, chat_jid LIMIT 1`,
+    `WITH first AS MATERIALIZED (
+       SELECT chat_jid, MIN(first_at) AS at FROM wa_address WHERE number_id = ?1 AND address = ?2 AND first_at IS NOT NULL GROUP BY chat_jid
+     ), person AS MATERIALIZED (
+       SELECT chat_jid, at AS own, IFNULL((SELECT MIN(at) FROM first o WHERE o.chat_jid <> f.chat_jid), ${Number.MAX_SAFE_INTEGER}) AS other FROM first f
+     ), sighting AS (
+       SELECT chat_jid, first_at, CASE WHEN by_lid = 0 OR last_at < other THEN last_at ELSE first_at END AS last_at
+       FROM wa_address JOIN person USING (chat_jid)
+       WHERE number_id = ?1 AND address = ?2 AND (by_lid = 0 OR first_at < other OR first_at = own)
+     )
+     SELECT chat_jid AS chat FROM sighting ORDER BY MAX(first_at - ?3, ?3 - last_at, 0), first_at, chat_jid LIMIT 1`,
   );
   const nearChatApart = db.prepare(
     `SELECT chat_jid AS chat FROM wa_address WHERE number_id = ?1 AND address = ?2 AND first_at IS NOT NULL
-       AND chat_jid NOT LIKE '%@lid' AND ${distance} <= ${WA_NUMBER_MOVES_MS} LIMIT 1`,
+       AND chat_jid NOT LIKE '%@lid' AND MAX(first_at - ?3, ?3 - last_at) <= ${WA_NUMBER_MOVES_MS} LIMIT 1`,
   );
   const holders = db.prepare("SELECT DISTINCT chat_jid AS chat FROM wa_address WHERE number_id = ? AND address = ?");
   const addresses = db.prepare("SELECT DISTINCT address FROM wa_address WHERE number_id = ? AND chat_jid = ? ORDER BY address");
   const see = db.prepare(
-    `INSERT INTO wa_address (number_id, address, chat_jid, day, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT DO UPDATE SET first_at = MIN(first_at, excluded.first_at),
-       last_at = CASE day WHEN ${BY_LID} THEN MIN(last_at, excluded.last_at) ELSE MAX(last_at, excluded.last_at) END`,
+    `INSERT INTO wa_address (number_id, address, chat_jid, by_lid, day, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET first_at = MIN(first_at, excluded.first_at), last_at = MAX(last_at, excluded.last_at)`,
   );
   const forget = db.prepare("DELETE FROM wa_address WHERE number_id = ? AND chat_jid = ?");
   const hasChat = db.prepare("SELECT 1 FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
@@ -133,10 +136,11 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
       if (!pair) return undefined;
       const { phone, lid } = pair;
       const isNews = !holdersOf(numberId, phone).includes(lid);
-      see.run(numberId, phone, lid, chat === phone ? Math.floor(at / DAY_MS) : BY_LID, at, at);
+      see.run(numberId, phone, lid, chat === lid ? 1 : 0, Math.floor(at / DAY_MS), at, at);
       if (hasChat.get(numberId, phone) === undefined) {
         const near = nearChatApart.get(numberId, phone, at) as { chat: string } | undefined;
-        if (!near) return { chat: lid, isNews };
+        // An old number under a LID that is already known does not show whose chat it is.
+        if (!near || (chat === lid && !isNews)) return { chat: lid, isNews };
         forget.run(numberId, near.chat);
         return { chat: lid, isNews: true, move: { from: near.chat, into: lid } };
       }
@@ -145,8 +149,8 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
       if (isNear && !mixed) return { chat: lid, isNews: true, move: { from: phone, into: lid } };
       // An address that nobody has, so nothing goes from this chat to another person or back.
       const apart = `${phone.slice(0, -PHONE_SERVER.length)}.apart.${at}${PHONE_SERVER}`;
-      if (mixed) see.run(numberId, phone, apart, 0, null, null);
-      else for (const { day, first, last } of days) see.run(numberId, phone, apart, day, first, last);
+      if (mixed) see.run(numberId, phone, apart, 0, 0, null, null);
+      else for (const { day, first, last } of days) see.run(numberId, phone, apart, 0, day, first, last);
       return { chat: lid, isNews: true, move: { from: phone, into: apart } };
     },
     untold() {
