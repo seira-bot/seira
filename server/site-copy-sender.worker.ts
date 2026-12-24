@@ -6,6 +6,7 @@ import { createSiteCopySender, siteCopySendError, type SiteCopySealInput } from 
 type SiteCopyAsk =
   | { id: string; ask: "profiles" }
   | { id: string; ask: "sites"; profileId: string }
+  | { id: string; ask: "check"; listing: string; sites: string[] }
   | { id: string; ask: "seal"; input: SiteCopySealInput };
 interface ParentPort {
   on(event: "message", listener: (event: { data: SiteCopyAsk }) => void): void;
@@ -17,6 +18,7 @@ const sender = createSiteCopySender();
 
 function answer(asked: SiteCopyAsk): Promise<unknown> {
   if (asked.ask === "profiles") return sender.profiles();
+  if (asked.ask === "check") return sender.check(asked.listing, asked.sites);
   return asked.ask === "sites" ? sender.sites(asked.profileId) : sender.seal(asked.input);
 }
 

@@ -11,8 +11,9 @@ import { isLoopbackHost } from "./server-address.mjs";
 
 const ROUTE = "/api/browser-sites/copy";
 const ANSWER_MAX_BYTES = 1024 * 1024;
+const GONE_TIMEOUT_MS = 5_000;
 const NAME = /^[\w.-]{1,128}$/;
-const CERTIFICATE = /ERR_CERT|ERR_SSL|CERT_|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|certificate/i;
+const CERTIFICATE = /ERR_CERT|CERT_|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|certificate/i;
 /** Switches that make Chromium accept a certificate it would refuse. */
 const LENIENT_SWITCHES = ["ignore-certificate-errors", "ignore-certificate-errors-spki-list"];
 
@@ -66,7 +67,8 @@ async function readAnswer(response) {
 /** The process that reads this computer's browsers. It ends with `end`, or by itself when it stops answering. */
 function startWorker(fork, entry, timeoutMs) {
   const waiting = new Map();
-  let ended = false;
+  let ended = false, markGone;
+  const gone = new Promise((resolve) => { markGone = resolve; });
   // Its output goes nowhere, so nothing it prints reaches the app's log.
   const child = fork(entry, [], { stdio: "ignore", serviceName: "Seira site copy" });
   const settleAll = () => { for (const settle of waiting.values()) settle(problem("failed")); };
@@ -74,7 +76,9 @@ function startWorker(fork, entry, timeoutMs) {
   child.on("message", (message) => {
     if (record(message)) waiting.get(message.id)?.(message);
   });
-  child.once("exit", () => { ended = true; settleAll(); });
+  child.once("exit", () => { ended = true; settleAll(); markGone(true); });
+  // Electron ignores a kill before the process has spawned.
+  child.once("spawn", () => { if (ended && waiting.size === 0) kill(); });
   return {
     ask(what) {
       if (ended) return Promise.resolve(problem("closed"));
@@ -96,6 +100,12 @@ function startWorker(fork, entry, timeoutMs) {
       if (ended) return;
       ended = true;
       if (waiting.size === 0) kill();
+    },
+    /** True once the process is gone, false when it is still there after GONE_TIMEOUT_MS. */
+    async gone() {
+      let timer;
+      const late = new Promise((resolve) => { timer = setTimeout(resolve, GONE_TIMEOUT_MS, false); });
+      try { return await Promise.race([gone, late]); } finally { clearTimeout(timer); }
     },
   };
 }
@@ -128,7 +138,7 @@ export function createSiteCopy({ servers, fetch: fetchImpl, fork, entry, lenient
   /**
    * One copy to one saved server: `profiles()`, `sites(profileId)`, then `send({ target, listing, sites })` once. Every
    * call answers `{ ok: true, ... }` or `{ ok: false, problem }`. `unconfirmed` means that the sign-ins were sent and
-   * no clear answer came back. Call `close()` when the person leaves.
+   * no clear answer came back, so they may be there. Call `close()` when the person leaves.
    */
   function open(serverId) {
     if (store || (platform !== "linux" && platform !== "darwin")) return problem("platform");
@@ -144,6 +154,9 @@ export function createSiteCopy({ servers, fetch: fetchImpl, fork, entry, lenient
       const target = readTarget(wanted);
       const sites = Array.isArray(chosen) ? [...new Set(chosen)] : [];
       if (!target || typeof listing !== "string" || sites.length === 0 || !sites.every((site) => typeof site === "string")) return problem("shape");
+      // Before the first request, so the server never hears the name of a site that will not be copied.
+      const checked = await worker.ask({ ask: "check", listing, sites });
+      if (!checked.ok) return checked;
       let ticket;
       try { ticket = await post(origin, `${ROUTE}/ticket`, { ...target, sites }); }
       catch (error) { return failure(error, "unreachable"); }
@@ -154,12 +167,15 @@ export function createSiteCopy({ servers, fetch: fetchImpl, fork, entry, lenient
       const sealed = await worker.ask({ ask: "seal", input: { listing, publicKey, binding: { ticket: id, session, target, origin, sites } } });
       worker.end();
       if (!sealed.ok) return sealed;
+      if (!await worker.gone()) return problem("failed");
       if (closed) return problem("closed");
       const { encapsulatedKey, ciphertext, skipped } = sealed.value;
       let answer;
       try { answer = await post(origin, ROUTE, { ...target, ticket: id, encapsulatedKey, ciphertext }); }
       catch (error) { return failure(error, "unconfirmed"); }
-      if (answer.status !== 200) return problem("refused", { status: answer.status });
+      // A server or a proxy that fails can do so after the browser took the cookies, and "already used" can answer a request
+      // that the network sent twice.
+      if (answer.status !== 200) return problem(answer.status >= 500 || answer.status === 409 ? "unconfirmed" : "refused", { status: answer.status });
       const { imported, skipped: skippedThere } = answer.body ?? {};
       if (![imported?.sites, imported?.cookies, skippedThere].every((value) => Number.isSafeInteger(value) && value >= 0)) return problem("unconfirmed");
       return { ok: true, sites: imported.sites, cookies: imported.cookies, skipped: skipped + skippedThere };
@@ -171,7 +187,7 @@ export function createSiteCopy({ servers, fetch: fetchImpl, fork, entry, lenient
       profiles: () => worker.ask({ ask: "profiles" }),
       sites: (profileId) => worker.ask({ ask: "sites", profileId }),
       async send(input) {
-        if (sent) return problem("closed");
+        if (sent || closed) return problem("closed");
         sent = true;
         try { return await send(input); } finally { worker.end(); }
       },

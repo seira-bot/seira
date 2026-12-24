@@ -1,11 +1,13 @@
 import { fork as forkNode } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import { createServer, request } from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createSiteCopyTransfers, openSiteCopy } from "../server/browser/site-copy-transfer.ts";
 import { makeFakeHome, writeFakeBrowser } from "../server/browser/chrome-import/testing/fake-profile.ts";
 import { json, readBody } from "../server/harness/http.ts";
 import { createSiteCopyRoutes } from "../server/routes/site-copy.ts";
@@ -125,31 +127,65 @@ describe.runIf(process.platform === "linux")("copying sign-ins from this compute
     const listed = await copy.sites("chrome:Default");
     const asked = vi.spyOn(children[0], "postMessage");
     expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites: ["shop.example.com"] })).toEqual({ ok: false, problem: "certificate" });
-    expect(asked).not.toHaveBeenCalled();
+    expect(asked.mock.calls.map(([{ ask }]) => ask)).toEqual(["check"]);
     expect(remote.asked).toEqual([]);
     await gone(children[0]);
   });
 
   it.each([
-    ["a site that the list did not have", ["shop.example.com", "elsewhere.org"], { problem: "browser" }],
-    ["a sensitive site", ["google.com"], { problem: "refused", status: 400 }],
-    ["no site", [], { problem: "shape" }],
-  ])("sends nothing for %s", async (_name, sites, expected) => {
-    const remote = await remoteServer();
-    const { siteCopy } = computer({ origin: remote.origin, fetch: fetchWith(remote.ca) });
+    ["a site that the list did not have", ["shop.example.com", "elsewhere.org"], "badSite"],
+    ["a sensitive site", ["google.com"], "sensitive"],
+    ["no site", [], "shape"],
+  ])("tells the server nothing for %s", async (_name, sites, problem) => {
+    const remote = await remoteServer(), fetch = fetchWith(remote.ca);
+    const { siteCopy } = computer({ origin: remote.origin, fetch });
     const copy = siteCopy.open("vps");
     const listed = await copy.sites("chrome:Default");
-    expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites })).toMatchObject({ ok: false, ...expected });
-    expect(remote.asked.filter(({ path: at }) => at === "/api/browser-sites/copy")).toEqual([]);
-    expect(remote.written).toEqual([]);
+    expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites })).toEqual({ ok: false, problem });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("refuses a sensitive site itself when the server lets it through", async () => {
-    const remote = await remoteServer({ answer: (at, _req, res) => at.endsWith("/ticket") && (json(res, 200, { ticket: "t", publicKey: "k", session: "s" }), true) });
-    const { siteCopy } = computer({ origin: remote.origin, fetch: fetchWith(remote.ca) });
-    const copy = siteCopy.open("vps");
+  it.each([[{ bot: "pepper", profile: "work" }], [{ bot: "../pepper" }], [{ team: "pepper" }], [null]])("refuses the target %j", async (target) => {
+    const fetch = vi.fn();
+    const copy = computer({ origin: "https://seira.example.com", fetch }).siteCopy.open("vps");
+    expect(await copy.send({ target, listing: "l", sites: ["shop.example.com"] })).toEqual({ ok: false, problem: "shape" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("binds the seal to its own record, not to what the server echoes", async () => {
+    const transfers = createSiteCopyTransfers();
+    let ticket, opened;
+    const remote = await remoteServer({ answer: (at, req, res) => {
+      void readBody(req, 4_000_000).then(async (body) => {
+        if (at.endsWith("/ticket")) {
+          ticket = await transfers.issue({ session: "s-owner", target: { bot: "pepper" }, origin: remote.origin, sites: ["shop.example.com"], browserSession: "b" });
+          return json(res, 200, { ...ticket, session: "s-owner", origin: "https://elsewhere.org", target: { bot: "other" }, bot: "other", sites: ["elsewhere.org"] });
+        }
+        opened = await openSiteCopy(transfers.take(ticket.ticket, "s-owner"), body.encapsulatedKey, body.ciphertext);
+        json(res, 200, { imported: { sites: 1, cookies: 1 }, skipped: 0 });
+      });
+      return true;
+    } });
+    const copy = computer({ origin: remote.origin, fetch: fetchWith(remote.ca) }).siteCopy.open("vps");
     const listed = await copy.sites("chrome:Default");
-    expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites: ["google.com"] })).toEqual({ ok: false, problem: "sensitive" });
+    expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites: ["shop.example.com"] })).toMatchObject({ ok: true });
+    expect(opened.cookies.map(({ value }) => value)).toEqual([VALUE]);
+  });
+
+  it.each([[503, "unconfirmed"], [504, "unconfirmed"], [409, "unconfirmed"], [400, "refused"], [413, "refused"]])("reads a %i after the send as %s, without the server's words", async (status, problem) => {
+    const remote = await remoteServer({ answer: (at, _req, res) => at === "/api/browser-sites/copy" && (json(res, status, { error: "words of the server" }), true) });
+    const copy = computer({ origin: remote.origin, fetch: fetchWith(remote.ca) }).siteCopy.open("vps");
+    const listed = await copy.sites("chrome:Default");
+    expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites: ["shop.example.com"] })).toEqual({ ok: false, problem, status });
+  });
+
+  it("gives up on a server that never answers, or answers too much", async () => {
+    for (const [answer, problem] of [[() => true, "unreachable"], [(_at, _req, res) => (res.end(JSON.stringify({ ticket: "x".repeat(2_000_000) })), true), "badAnswer"]]) {
+      const remote = await remoteServer({ answer });
+      const copy = computer({ origin: remote.origin, fetch: fetchWith(remote.ca), sendTimeoutMs: 1_000 }).siteCopy.open("vps");
+      const listed = await copy.sites("chrome:Default");
+      expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites: ["shop.example.com"] })).toEqual({ ok: false, problem });
+    }
   });
 
   it("sends nothing after the person leaves", async () => {
@@ -158,10 +194,38 @@ describe.runIf(process.platform === "linux")("copying sign-ins from this compute
     const copy = siteCopy.open("vps");
     const listed = await copy.sites("chrome:Default");
     const ask = children[0].postMessage;
-    children[0].postMessage = (message) => { ask(message); copy.close(); };
+    children[0].postMessage = (message) => { ask(message); if (message.ask === "seal") copy.close(); };
     expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites: ["shop.example.com"] })).toEqual({ ok: false, problem: "closed" });
     expect(fetch).toHaveBeenCalledTimes(1);
     await gone(children[0]);
+
+    const left = siteCopy.open("vps");
+    left.close();
+    expect(await left.send({ target: { bot: "pepper" }, listing: "l", sites: ["shop.example.com"] })).toEqual({ ok: false, problem: "closed" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a reader that had not started yet when the person left", async () => {
+    const child = Object.assign(new EventEmitter(), { postMessage: vi.fn(), kill: vi.fn() });
+    createSiteCopy({ servers: () => [{ id: "vps", origin: "https://seira.example.com" }], fetch: vi.fn(), fork: () => child, entry: WORKER, lenient: () => false, platform: "linux", store: false }).open("vps").close();
+    child.kill.mockClear();
+    child.emit("spawn");
+    expect(child.kill).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing while the reader is still there", async () => {
+    const child = Object.assign(new EventEmitter(), { kill: vi.fn(), postMessage: ({ id, ask }) => queueMicrotask(() => child.emit("message", { id, ok: true, value: ask === "seal" ? { encapsulatedKey: "k", ciphertext: "c", skipped: 0 } : undefined })) });
+    const answers = [{ ticket: "t", publicKey: "k", session: "s" }, { imported: { sites: 1, cookies: 1 }, skipped: 0 }];
+    const fetch = vi.fn(async () => Response.json(answers.shift()));
+    const copy = createSiteCopy({ servers: () => [{ id: "vps", origin: "https://seira.example.com" }], fetch, fork: () => child, entry: WORKER, lenient: () => false, platform: "linux", store: false }).open("vps");
+    const sending = copy.send({ target: { bot: "pepper" }, listing: "l", sites: ["shop.example.com"] });
+    await vi.waitFor(() => expect(child.kill).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done, 50));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    child.emit("exit");
+    expect(await sending).toEqual({ ok: true, sites: 1, cookies: 1, skipped: 0 });
+    expect(await copy.send({ target: { bot: "pepper" }, listing: "l", sites: ["shop.example.com"] })).toEqual({ ok: false, problem: "closed" });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("says that it does not know when the connection stops after the sign-ins were sent", async () => {

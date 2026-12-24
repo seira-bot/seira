@@ -68,6 +68,15 @@ describe("the sender of a site copy", () => {
     expect(await problemOf(copy([sid()], undefined, { publicKey: Buffer.alloc(65, 4).toString("base64url") }))).toBe("badKey");
   });
 
+  it("checks a choice against its own listing and the rules", async () => {
+    const sender = computer([sid(), sid({ hostKey: ".google.com" })]);
+    const { listing } = await sender.sites("chrome:Default");
+    expect(await problemOf(sender.check(listing, ["shop.example.com"]))).toBe("none");
+    expect(await problemOf(sender.check(listing, ["google.com"]))).toBe("sensitive");
+    expect(await problemOf(sender.check(listing, ["shop.example.com", "elsewhere.org"]))).toBe("badSite");
+    expect(await problemOf(sender.check("another", ["shop.example.com"]))).toBe("badSite");
+  });
+
   it("uses a listing once", async () => {
     const sender = computer([sid()]);
     const { listing } = await sender.sites("chrome:Default");

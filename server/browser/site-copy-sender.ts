@@ -50,6 +50,8 @@ export class SiteCopySendError extends Error {
 export interface SiteCopySender {
   profiles(): Promise<ChromeProfileSummary[]>;
   sites(profileId: string): Promise<SiteCopyListing>;
+  /** Throws unless every site is on this listing and may be copied. It reads no cookie and does not use up the listing. */
+  check(listing: string, sites: readonly string[]): Promise<void>;
   seal(input: SiteCopySealInput): Promise<SealedSiteCopy>;
 }
 
@@ -101,19 +103,25 @@ async function sealCookies(cookies: readonly ImportCookie[], { binding, publicKe
 export function createSiteCopySender(deps: ChromeImportDeps = {}): SiteCopySender {
   const now = deps.now ?? Date.now;
   const service = createChromeImportService(deps);
+  const listed = new Map<string, ReadonlySet<string>>();
   return {
     profiles: () => service.profiles(),
 
     async sites(profileId) {
       const { ticket, sites } = await service.sites(profileId, CALLER);
-      return {
-        listing: ticket,
-        sites: sites.flatMap(({ site, cookies, suggested }) => {
-          const refused = neverCopied(site);
-          if (!refused && sitesRefusal([site])) return [];
-          return [{ site, cookies, refused, suggested: suggested && !refused }];
-        }),
-      };
+      const choices = sites.flatMap(({ site, cookies, suggested }) => {
+        const refused = neverCopied(site);
+        if (!refused && sitesRefusal([site])) return [];
+        return [{ site, cookies, refused, suggested: suggested && !refused }];
+      });
+      listed.set(ticket, new Set(choices.map(({ site }) => site)));
+      return { listing: ticket, sites: choices };
+    },
+
+    async check(listing, sites) {
+      const refusal = sitesRefusal(sites);
+      if (refusal) throw new SiteCopySendError(refusal);
+      if (!sites.every((site) => listed.get(listing)?.has(site))) throw new SiteCopySendError("badSite");
     },
 
     async seal(input) {
