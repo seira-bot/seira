@@ -67,6 +67,12 @@ describe("the line that a goal is done", () => {
       expect(end(says(35))).toEqual([]);
       expect(end(says(30))).toEqual([]);
       expect(end(says(35, { kind: "widget", text: undefined }))).toEqual([]);
+      expect(end(says(35, { text: "", attachments: [{ kind: "image", path: "/plan.png", mime: "image/png" }] }))).toEqual([]);
+    });
+    it("comes when only an earlier turn, which ended after the last part, had words", () => {
+      const later = rows.map((one) => (one.id === "r" ? { ...one, startedAt: 36 } : one));
+      expect(world(later, {}, {}, [says(35)]).end()).toHaveLength(1);
+      expect(world(later, {}, {}, [says(35), says(38)]).end()).toEqual([]);
     });
     it("comes when the turn left nothing to read, whatever the server took as its result", () => {
       expect(end()).toHaveLength(1);

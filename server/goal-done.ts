@@ -70,10 +70,11 @@ export function createGoalDone(deps: GoalDoneDeps) {
     const { threadId, groupId, botId } = root;
     const messages = store.messagesFor(threadId);
     // A turn without words still has a result: the server fills it in. So only what the conversation shows counts, and the
-    // end that the lead bot wrote on the goal's own card.
-    const answered = messages.some((row) => row.role === "bot" && row.at >= lastDone && ANSWER_KINDS.has(row.kind) && (row.kind !== "text" || row.text?.trim())
-      && (row.from ? row.from.botId === lead : !groupId));
-    if ([...roots.values()].some((one) => one.botId === lead && one.status === "completed" && endedAt(one) >= lastDone && (answered || one.result.includes(GROUP_GOAL_CONTROL_OPEN)))) return;
+    // end that the lead bot wrote on the goal's own card. Words from before its last turn do not answer for that turn.
+    const answeredSince = (at: number): boolean => messages.some((row) => row.role === "bot" && row.at >= at && ANSWER_KINDS.has(row.kind)
+      && (row.kind !== "text" || row.text?.trim() || row.attachments?.length) && (row.from ? row.from.botId === lead : !groupId));
+    if ([...roots.values()].some((one) => one.botId === lead && one.status === "completed" && endedAt(one) >= lastDone
+      && (answeredSince(Math.max(lastDone, one.startedAt ?? 0)) || one.result.includes(GROUP_GOAL_CONTROL_OPEN)))) return;
 
     const goalId = root.goalRunId ?? rootId;
     if (groupId ? !store.groupTaskByThread(groupId, threadId) : !store.taskByThread(botId, threadId)) return;
