@@ -347,7 +347,7 @@ export function createDecider(deps: DeciderDeps): Decider {
         margin: first?.margin ?? null,
         latencyMs,
         ...(outcome.ok && outcome.inputTokens !== undefined ? { inputTokens: outcome.inputTokens } : {}),
-        stateHash: stateHash(request.state),
+        ...(seam === "annoyance" ? {} : { stateHash: stateHash(request.state) }),
       });
     }
     if (!outcome.ok) return { ok: false, provider, reason: outcome.reason, ...(outcome.status ? { status: outcome.status } : {}), latencyMs };

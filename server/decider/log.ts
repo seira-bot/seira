@@ -23,7 +23,8 @@ export interface DeciderLogRow {
   margin: number | null;
   latencyMs: number;
   inputTokens?: number;
-  stateHash: string;
+  /** Absent for `annoyance`: its state is one short message, which a plain hash would let someone guess. */
+  stateHash?: string;
 }
 
 const writeQueues = new Map<string, Promise<void>>();

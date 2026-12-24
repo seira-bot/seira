@@ -169,6 +169,15 @@ one-line hint and answers like lead mode.
 Browser clicks, tool selection and where work runs are listed as "Coming
 soon" and have no switch yet.
 
+**Annoyed messages, only on request.** When the owner presses **Check…** under
+**Settings → Spending**, **Details**, **Annoyed messages**, and confirms the
+number of messages, the provider and the estimated cost, the decision model
+reads each of the owner's own messages in the period and answers two
+questions: how annoyed it sounds (four levels), and whether that is about the
+bot, something else or nothing. Only a message that sounds annoyed with the
+bot then counts. This needs a key of your own: Cloud's included decisions do
+not take it.
+
 ## It fails open
 
 The decision model never blocks or delays a turn beyond its short budget.
@@ -200,7 +209,9 @@ field with the model id that was asked; a custom endpoint's rows say
 `"custom"` and carry its model ID the same way. With Workers AI, `provider` is
 `"workersai"` and a successful row has `model`, the model that answered. A row
 never holds the message text, the bots' descriptions or the key; a
-16-character hash of the state is enough to spot repeats. Failed calls record
+16-character hash of the state is enough to spot repeats. The rows of a check of
+annoyed messages (`annoyance`) leave the hash out, because a short message could be
+guessed from it. Failed calls record
 the reason (`timeout`, `overloaded`, …) and the HTTP status. Month files are
 kept for the approvals log's retention window (180 days by default).
 The log stays on this machine: workspace backups leave it out.
@@ -277,7 +288,9 @@ people, recent room lines and the new message) and the bots' descriptions. A
 bot's own `decide` call sends the text and questions the bot writes. Inbox
 triage sends what is listed below, and a bot's own `extract` call sends its
 text or image to the reading provider. Noticing tracked work sends what is
-listed under "Noticing tracked work". With Workers AI the provider is
+listed under "Noticing tracked work". A check of annoyed messages sends the
+words the owner typed in each message, up to 1,500 characters, without code,
+links and quoted lines and with recognized secrets masked, and nothing else of the chat. With Workers AI the provider is
 Cloudflare, or the server `workersAiBaseUrl` points to, which also receives the
 token. With OpenRouter that is OpenRouter and the host it routes the model to,
 under OpenRouter's privacy settings and your account's data policy, or the

@@ -21,7 +21,7 @@ export function useGroupTagConfirm(group: Group | undefined): {
       if (!group) return false;
       const { bots, config } = store.state();
       const members = group.memberIds.flatMap((id) => bots.find((bot) => bot.id === id) ?? []);
-      const wakes = groupTagWakes(text, members, { holds: group.holds, paused: config?.heldBots, picked }).length;
+      const wakes = groupTagWakes(text, members, { holds: group.holds, paused: config?.heldBots, picked, groups: group.mentionGroups }).length;
       if (wakes <= GROUP_TAG_WAKE_CAP) return false;
       setCount(wakes);
       return true;
