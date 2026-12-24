@@ -1511,7 +1511,7 @@ function navigateMainWindow(url, keepingRecovery = false) {
   return localServer.load(url, at => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.loadURL(at).then(() => true, () => false) : Promise.resolve(false)));
 }
 
-let rememberedHome = null; const workspaceStarting = createWorkspaceStarting({ send: place => { if (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents })) mainWindow.webContents.send("environments:starting", place); } });
+const workspaceStarting = createWorkspaceStarting({ send: place => { if (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents })) mainWindow.webContents.send("environments:starting", place); } }); let rememberedHome = null;
 
 function acquireDataDirLeaseFor(dir) {
   return dir === desktopDataDir()
