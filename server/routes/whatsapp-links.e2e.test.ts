@@ -1,5 +1,6 @@
 // A number that is linked on a real server with a stand-in WhatsApp program: who gets the codes, what a cancel and a
-// restart leave behind, and that no code or phone number reaches the disk, the log or the other open windows.
+// restart leave behind, and that no code reaches the disk, the log or the other
+// open windows. The phone number is only in the private database of the chats.
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,14 +48,14 @@ async function launch(codes: [string, number][]) {
     server, call, pair, until, linked: () => writeFileSync(phone, ""), numbers: () => wa("numbers.json"), removals: () => wa("removals.json"),
     commands: () => readFileSync(received, "utf8").trim().split("\n").map((row) => (JSON.parse(row) as { type: string }).type).filter((type) => type !== "numbers"),
     /** Every byte that the server wrote, its log included. */
-    written: () => [server.logPath, ...readdirSync(dataDir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name))]
+    written: (skip = /$^/) => [server.logPath, ...readdirSync(dataDir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).filter((file) => !skip.test(file))]
       .map((file) => { try { return readFileSync(file, "latin1"); } catch { return ""; } }).join("\n"),
   };
 }
 
 // The stand-in is a shell script.
 it.skipIf(process.platform === "win32")("links a number for the person who asked, and gives nobody else its code", async () => {
-  const { server, call, pair, until, linked, numbers, written } = await launch([["K7QD-2PXM", 120]]);
+  const { server, call, pair, until, linked, numbers, removals, commands, written } = await launch([["K7QD-2PXM", 120]]);
   const [other, member] = [await pair(["admin", "client"]), await pair(["client"])];
   const stop = new AbortController();
   cleanup.push(() => stop.abort());
@@ -88,9 +89,23 @@ it.skipIf(process.platform === "win32")("links a number for the person who asked
   expect(numbers()).toMatchObject([{ id: number, name: "Corner shop", holders: [{ id: bot.id, kind: "bot", role: "answers", scope: "new" }] }]);
 
   expect(events.length).toBeGreaterThan(0);
+  const phoneNumber = PHONE.slice(1);
+  expect((await call("GET", "/api/whatsapp/numbers", undefined, member)).status).toBe(403);
+  expect((await call("DELETE", `/api/whatsapp/numbers/${number}`, {}, member)).status).toBe(403);
+  expect((await call("GET", "/api/whatsapp/numbers")).body).toMatchObject({ numbers: [{ id: number, name: "Corner shop", phone: PHONE, status: { state: "connected" } }] });
+  expect((await call("PATCH", `/api/whatsapp/numbers/${number}`, { name: "Night desk" })).status).toBe(200);
+  expect(numbers()).toMatchObject([{ id: number, name: "Night desk" }]);
+
   const everything = written() + events;
   expect(everything).toContain("whatsapp.link");
-  for (const secret of ["K7QD", "15550100505"]) expect(everything.includes(secret), secret).toBe(false);
+  expect(everything.includes("K7QD")).toBe(false);
+  expect((written(/[\\/]wa[\\/]chats\.db/) + events).includes(phoneNumber)).toBe(false);
+
+  expect((await call("DELETE", `/api/whatsapp/numbers/${number}`, {})).status).toBe(200);
+  expect((await call("GET", "/api/whatsapp/numbers")).body).toEqual({ numbers: [] });
+  await expect.poll(removals, { timeout: hostTimeout(10_000) }).toEqual([]);
+  expect(commands().at(-1)).toBe("logout");
+  expect(written().includes(phoneNumber)).toBe(false);
 }, hostTimeout(90_000));
 
 it.skipIf(process.platform === "win32")("a cancelled link and a restart in the middle of one leave no number and no linked phone", async () => {

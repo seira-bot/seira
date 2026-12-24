@@ -4,8 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import { WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "@/lib/whatsapp-chats-fixture";
-import { useWhatsAppNumbersFixture, WHATSAPP_NUMBERS_FIXTURE, type WhatsAppNumbersControls } from "@/lib/whatsapp-numbers-fixture";
+import { useWhatsAppChatsFixture, WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "@/lib/whatsapp-chats-fixture";
+import { WHATSAPP_NUMBERS_FIXTURE } from "@/lib/whatsapp-numbers-fixture";
+import { APP_FEATURES } from "../../shared/app-features";
+import type { WhatsAppPageControls } from "./WhatsAppNumbersPage";
 
 const { WhatsAppNumbersPage } = await import("./WhatsAppNumbersPage");
 
@@ -23,13 +25,13 @@ async function openNumber(index: number) {
   await click([...body().querySelectorAll("li button")][index]);
 }
 
-const controls = (over: Partial<WhatsAppNumbersControls> = {}): WhatsAppNumbersControls => ({
+const controls = (over: Partial<WhatsAppPageControls> = {}): WhatsAppPageControls => ({
   numbers: WHATSAPP_NUMBERS_FIXTURE,
   removed: null,
+  problem: null,
   chats: WHATSAPP_CHATS_FIXTURE,
   messages: whatsappMessagesFixture,
   rename: () => {},
-  add: () => {},
   letBotsAnswer: () => {},
   handTo: () => {},
   unsend: () => {},
@@ -38,15 +40,15 @@ const controls = (over: Partial<WhatsAppNumbersControls> = {}): WhatsAppNumbersC
   ...over,
 });
 
-async function show(c: WhatsAppNumbersControls, handlers: { onLink?: () => void; onClose?: () => void; suspended?: boolean; open?: boolean } = {}) {
+async function show(c: WhatsAppPageControls, handlers: { onLink?: (again?: { id: string; name: string }) => void; onClose?: () => void; suspended?: boolean; open?: boolean } = {}) {
   await act(async () => {
     root.render(createElement(WhatsAppNumbersPage, { open: handlers.open ?? true, controls: c, suspended: handlers.suspended ?? false, onLink: handlers.onLink ?? (() => {}), onClose: handlers.onClose ?? (() => {}) }));
   });
 }
-/** The page with the fake state of the preview, so a click shows its result. */
+/** The page with the fake chats of the preview, so a click shows its result. */
 async function showLive() {
   function Live() {
-    return createElement(WhatsAppNumbersPage, { open: true, controls: useWhatsAppNumbersFixture(), onLink: () => {}, onClose: () => {} });
+    return createElement(WhatsAppNumbersPage, { open: true, controls: { ...controls(), ...useWhatsAppChatsFixture() }, onLink: () => {}, onClose: () => {} });
   }
   await act(async () => {
     root.render(createElement(Live));
@@ -117,11 +119,21 @@ describe("the WhatsApp numbers page", () => {
     expect(body().querySelector("[data-whatsapp-numbers=list]")).not.toBeNull();
   });
 
-  it("offers Rename…, Link again and Remove number in the menu", async () => {
+  it("AC-28: offers Rename… and Remove number in the menu, and Link again only for a signed out number", async () => {
+    const menu = async (index: number) => {
+      await openNumber(index);
+      await click(buttonWith("Number options"));
+      const items = [...body().querySelectorAll("[role=menuitem]")].map((node) => node.textContent!);
+      await click(buttonWith("Back to numbers"));
+      return items;
+    };
     await show(controls());
-    await click([...body().querySelectorAll("li button")][0]);
-    await click(buttonWith("Number options"));
-    expect([...body().querySelectorAll("[role=menuitem]")].map((node) => node.textContent)).toEqual(["Rename…", "Link again", "Remove number"]);
+    expect(await menu(0)).toEqual(["Rename…", "Remove number"]);
+    const signedOut = await menu(3);
+    expect(signedOut).toEqual(["Rename…", "Link again", "Remove number"]);
+    // What bots tell people about this page.
+    const feature = APP_FEATURES.find(({ id }) => id === "whatsapp-numbers")!;
+    for (const word of [...signedOut, "Undo", "who handles it", "In groups", "Keep private"]) expect(feature.does).toContain(word);
   });
 
   it("renames with the typed name", async () => {
@@ -155,10 +167,61 @@ describe("the WhatsApp numbers page", () => {
   it("Link again opens the link dialog", async () => {
     const onLink = vi.fn();
     await show(controls(), { onLink });
-    await click([...body().querySelectorAll("li button")][3]);
-    await click(buttonWith("Number options"));
+    await openNumber(3);
+    expect(text()).toContain("This number is signed out, so bots get no new messages.");
     await click(buttonWith("Link again"));
-    expect(onLink).toHaveBeenCalledTimes(1);
+    await click(buttonWith("Number options"));
+    await click([...body().querySelectorAll("[role=menuitem]")].find((node) => node.textContent === "Link again"));
+    const { id, name } = WHATSAPP_NUMBERS_FIXTURE[3]!;
+    expect(onLink.mock.calls).toEqual([[{ id, name }], [{ id, name }]]);
+  });
+
+  it("AC-24: shows each status on the list and on the open number", async () => {
+    const statuses = [
+      [{ state: "connected" }, "Connected"],
+      [{ state: "linking" }, "Linking"],
+      [{ state: "reconnecting" }, "Reconnecting"],
+      [{ state: "updating" }, "Updating"],
+      [{ state: "signed_out" }, "Signed out"],
+      [{ state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 }, "Phone offline for 11 days"],
+    ] as const;
+    for (const [status, words] of statuses) {
+      await show(controls({ numbers: [{ ...WHATSAPP_NUMBERS_FIXTURE[0]!, status }] }));
+      expect(text(), words).toContain(words);
+      await openNumber(0);
+      expect(body().querySelector("[data-whatsapp-number]")!.textContent, words).toContain(words);
+      expect(text().includes("bots get no new messages"), words).toBe(status.state === "signed_out");
+      await click(buttonWith("Back to numbers"));
+    }
+  });
+
+  it("waits for the first list, and says why there is none", async () => {
+    await show(controls({ numbers: null }));
+    expect(body().querySelector("[role=status]")).not.toBeNull();
+    expect(text()).not.toContain("No numbers linked yet.");
+    await show(controls({ numbers: null, problem: { kind: "list" } }));
+    expect(body().querySelector("[role=status]")).toBeNull();
+    expect(body().querySelector("[role=alert]")?.textContent).toBe("Couldn't show the numbers yet. Trying again…");
+  });
+
+  it("says when a number could not be renamed or removed", async () => {
+    await show(controls({ problem: { kind: "rename", name: "Sales" } }));
+    expect(body().querySelector("[role=alert]")?.textContent).toBe("Couldn't rename Sales. Try again.");
+    await show(controls({ problem: { kind: "remove", name: "Sales" } }));
+    expect(body().querySelector("[role=alert]")?.textContent).toBe("Couldn't remove Sales. Try again.");
+  });
+
+  it("shows the phone number once when it is the name too", async () => {
+    await show(controls({ numbers: [{ ...WHATSAPP_NUMBERS_FIXTURE[0]!, name: "+15550100101", phone: "+15550100101" }] }));
+    expect(text().split("+15550100101")).toHaveLength(2);
+  });
+
+  it("goes back to the list when another window removed the open number", async () => {
+    await show(controls());
+    await openNumber(0);
+    await show(controls({ numbers: WHATSAPP_NUMBERS_FIXTURE.slice(1) }));
+    expect(body().querySelector("[data-whatsapp-number]")).toBeNull();
+    expect(document.activeElement).toBe(body().querySelector("[data-whatsapp-list]"));
   });
 
   it("removes the number and goes back to the list", async () => {

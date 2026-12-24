@@ -1,4 +1,6 @@
-import type { WhatsAppChatHandler, WhatsAppChatView, WhatsAppMessageView } from "../../shared/whatsapp-chats";
+import { useCallback, useState } from "react";
+
+import { handedTo, unsentMessage, withoutQuiet, type WhatsAppChatHandler, type WhatsAppChatView, type WhatsAppMessageView } from "../../shared/whatsapp-chats";
 
 const MINUTE = 60_000;
 const NOW = Date.now();
@@ -54,4 +56,31 @@ const MESSAGES: Readonly<Record<string, readonly WhatsAppMessageView[]>> = {
 
 export function whatsappMessagesFixture(chatId: string): readonly WhatsAppMessageView[] {
   return MESSAGES[chatId] ?? [];
+}
+
+export interface WhatsAppChatsControls {
+  /** The chats of every number. The page shows the ones of the number that is open. */
+  chats: readonly WhatsAppChatView[];
+  /** The messages of one chat, oldest first. */
+  messages: (chatId: string) => readonly WhatsAppMessageView[];
+  /** Ends the quiet period of a chat: bots may answer it now. */
+  letBotsAnswer: (chatId: string) => void;
+  /** Gives a chat to another bot or department of the same number. */
+  handTo: (chatId: string, handler: WhatsAppChatHandler) => void;
+  /** Unsends one bot message for everyone. */
+  unsend: (messageId: string) => void;
+}
+
+/** Fake chats for the preview: an action changes them only. They belong to made-up numbers, so a real number shows none. */
+export function useWhatsAppChatsFixture(): WhatsAppChatsControls {
+  const [chats, setChats] = useState<readonly WhatsAppChatView[]>(WHATSAPP_CHATS_FIXTURE);
+  const [unsent, setUnsent] = useState<ReadonlySet<string>>(new Set());
+  const letBotsAnswer = useCallback((chatId: string) => setChats((list) => withoutQuiet(list, chatId)), []);
+  const handTo = useCallback((chatId: string, handler: WhatsAppChatHandler) => setChats((list) => handedTo(list, chatId, handler)), []);
+  const unsend = useCallback((messageId: string) => setUnsent((ids) => new Set(ids).add(messageId)), []);
+  const messages = useCallback(
+    (chatId: string) => whatsappMessagesFixture(chatId).map((message) => (unsent.has(message.id) ? unsentMessage(message) : message)),
+    [unsent],
+  );
+  return { chats, messages, letBotsAnswer, handTo, unsend };
 }

@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { renamedNumber, restoreNumber, whatsappStatusLine, withoutNumber, type WhatsAppNumberView } from "./whatsapp-numbers";
+import { numberViews, renamedNumber, whatsappPhoneOf, whatsappStatusLine, type WhatsAppNumberRecord } from "./whatsapp-numbers";
 
 const clock = (epochMs: number) => `at ${epochMs}`;
-const make = (id: string): WhatsAppNumberView => ({ id, name: id, phone: "+1 555 0100", status: { state: "connected" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 });
 
 describe("whatsappStatusLine", () => {
   it("says Connected when nothing is wrong", () => {
@@ -25,19 +24,25 @@ describe("whatsappStatusLine", () => {
   });
 });
 
-describe("removing and restoring a number", () => {
-  it("takes the number out and puts it back at its place", () => {
-    const list = [make("a"), make("b"), make("c")];
-    const without = withoutNumber(list, "b");
-    expect(without.map((number) => number.id)).toEqual(["a", "c"]);
-    expect(restoreNumber(without, make("b"), 1).map((number) => number.id)).toEqual(["a", "b", "c"]);
+describe("whatsappPhoneOf", () => {
+  it("takes the phone number, also from the address of one device, and never the other address", () => {
+    expect(whatsappPhoneOf(["123456789012345@lid", "15550100505:7@s.whatsapp.net"])).toBe("+15550100505");
+    expect(whatsappPhoneOf(["123456789012345@lid"])).toBeUndefined();
+    expect(whatsappPhoneOf([])).toBeUndefined();
+  });
+});
+
+describe("numberViews", () => {
+  const record: WhatsAppNumberRecord = { id: "n1", status: { state: "connected" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 };
+
+  it("names a number by its name, then its phone number, then the fixed name", () => {
+    const names = [{ ...record, name: "Shop", phone: "+15550100505" }, { ...record, phone: "+15550100505" }, record];
+    expect(numberViews(names, [], "WhatsApp", "Gone").map(({ name, phone }) => [name, phone])).toEqual([["Shop", "+15550100505"], ["+15550100505", "+15550100505"], ["WhatsApp", ""]]);
   });
 
-  it("keeps the list when the number is already back or the place is out of range", () => {
-    const list = [make("a"), make("b")];
-    expect(restoreNumber(list, make("b"), 0).map((number) => number.id)).toEqual(["a", "b"]);
-    expect(restoreNumber([make("a")], make("z"), 9).map((number) => number.id)).toEqual(["a", "z"]);
-    expect(restoreNumber([make("a")], make("z"), -4).map((number) => number.id)).toEqual(["z", "a"]);
+  it("names each holder, also one that is not there any more", () => {
+    const holders = [{ id: "b1", kind: "bot", role: "answers", scope: "all" }, { id: "b2", kind: "bot", role: "read", scope: "all" }, { id: "Care", kind: "department", role: "send", scope: "new" }] as const;
+    expect(numberViews([{ ...record, holders }], [{ id: "b1", name: "Kiri" }], "WhatsApp", "Gone")[0]!.holders.map(({ name }) => name)).toEqual(["Kiri", "Gone", "Care"]);
   });
 });
 

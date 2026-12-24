@@ -12,7 +12,8 @@ import type { ChatAddresses } from "./chat-address.ts";
  *   between the two loses no message.
  * - A message that was deleted, that expired, or that belongs to a chat in Keep private is not due and is in no context.
  * - The quiet period starts in the transaction that stores what the person wrote from their own phone.
- * - It holds ids and times only. No column has message text, a name or a phone number besides the address of the chat.
+ * - It holds ids, times and addresses only: that of each chat, and those of the number itself. No column has message text or a name.
+ * - Nothing is added for a number that was removed, also when a turn of it still starts or ends.
  */
 
 /** Bots stay quiet in a chat for this long after the person wrote there from their own phone. */
@@ -74,6 +75,10 @@ export interface DeliveryState {
   knowsOldChats(numberId: string): boolean;
   /** The phone sent all its old chats. */
   historyDone(numberId: string): void;
+  /** The addresses of the number itself, or undefined before WhatsApp told them for the first time. */
+  ownAddresses(numberId: string): string[] | undefined;
+  /** Call it after `numberSeen`. */
+  setOwnAddresses(numberId: string, addresses: readonly string[]): void;
 }
 
 /** The part that the chat store calls inside its own transactions. */
@@ -109,6 +114,7 @@ const TABLES = `
     history_done INTEGER NOT NULL DEFAULT 0
   );
 `;
+const NUMBER_COLUMNS = { own_addresses: "TEXT" };
 
 type Row = Record<string, string | number | null>;
 
@@ -134,12 +140,13 @@ function toWire(row: Row): WaMessage {
 export type DeliveryStateOptions = {
   keepPrivate: (numberId: string, chat: string) => boolean;
   now: () => number;
+  removed: (numberId: string) => boolean;
   addresses: Pick<ChatAddresses, "chatOf" | "addressesOf">;
 };
 
 /** Every method takes any known address of a chat: two chats can become one while a turn runs. */
 export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOptions): DeliveryState & DeliveryWrites {
-  const { keepPrivate, now } = options;
+  const { keepPrivate, now, removed } = options;
   const { chatOf, addressesOf } = options.addresses;
   const add = (table: string, column: string, type: string): void => {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
@@ -149,6 +156,7 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
   add("wa_message", "shown", "INTEGER");
   for (const [column, type] of Object.entries(CHAT_COLUMNS)) add("wa_chat", column, type);
   db.exec(TABLES);
+  for (const [column, type] of Object.entries(NUMBER_COLUMNS)) add("wa_number", column, type);
 
   const live = "number_id = ? AND chat_jid = ? AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?)";
   const dueRows = db.prepare(`SELECT * FROM wa_message WHERE ${live} AND due = 1 ORDER BY seq`);
@@ -173,6 +181,8 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
   const number = db.prepare("SELECT first_seen, history_done FROM wa_number WHERE number_id = ?");
   const addNumber = db.prepare("INSERT OR IGNORE INTO wa_number (number_id, first_seen) VALUES (?, ?)");
   const setHistoryDone = db.prepare("UPDATE wa_number SET history_done = 1 WHERE number_id = ?");
+  const ownAddresses = db.prepare("SELECT own_addresses FROM wa_number WHERE number_id = ?");
+  const setOwnAddresses = db.prepare("UPDATE wa_number SET own_addresses = ? WHERE number_id = ?");
   const setNew = db.prepare("UPDATE wa_chat SET is_new = ? WHERE number_id = ? AND chat_jid = ?");
   const setDue = db.prepare("UPDATE wa_message SET due = 1 WHERE seq = ?");
 
@@ -251,19 +261,24 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
       return true;
     },
     setThread(numberId, chat, bot, id) {
-      setThread.run(numberId, chatOf(numberId, chat), bot, id);
+      if (!removed(numberId)) setThread.run(numberId, chatOf(numberId, chat), bot, id);
     },
     lastPicked: (numberId) => new Map((picks.all(numberId) as { holder: string; bot: string }[]).map((row) => [row.holder, row.bot])),
     setLastPicked(numberId, holder, bot) {
-      setPick.run(numberId, holder, bot);
+      if (!removed(numberId)) setPick.run(numberId, holder, bot);
     },
     numberSeen(numberId) {
-      addNumber.run(numberId, now());
+      if (!removed(numberId)) addNumber.run(numberId, now());
     },
     knowsOldChats,
     historyDone(numberId) {
+      if (removed(numberId)) return;
       addNumber.run(numberId, now());
       setHistoryDone.run(numberId);
+    },
+    ownAddresses: (numberId) => strings((ownAddresses.get(numberId) as Row | undefined)?.own_addresses),
+    setOwnAddresses(numberId, addresses) {
+      setOwnAddresses.run(JSON.stringify(addresses), numberId);
     },
   };
 }

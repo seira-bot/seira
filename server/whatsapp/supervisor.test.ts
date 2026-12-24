@@ -513,6 +513,38 @@ describe("numbers", () => {
     expect(seen.at(-1)).toEqual(["n1", { state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 }]);
   });
 
+  it("shows a number as signed out after its logout, and after a link that ended without a phone", async () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    const answer = async (command: Parameters<WhatsAppDriver["request"]>[0], result: object) => {
+      const done = driver.request(command);
+      child.say({ type: "result", id: child.frames().at(-1)!.id, number: command.number, ...result });
+      await done;
+    };
+    await answer({ type: "logout", number: "n1" }, { ok: false, error: "failed" });
+    expect(driver.status("n1")).toEqual({ state: "connected" });
+    await answer({ type: "logout", number: "n1" }, { ok: true });
+    expect(driver.status("n1")).toEqual({ state: "signed_out" });
+
+    const link = driver.request({ type: "link_qr", number: "n1" });
+    child.say({ type: "status", number: "n1", state: "pairing" });
+    expect(driver.status("n1")).toEqual({ state: "linking" });
+    child.say({ type: "result", id: child.frames().at(-1)!.id, number: "n1", ok: false, error: "failed" });
+    await link;
+    expect(driver.status("n1")).toEqual({ state: "signed_out" });
+  });
+
+  it("does not show a number that is being linked as signed out", async () => {
+    const { driver, child } = start();
+    driver.register("new", "linking");
+    void driver.request({ type: "link_qr", number: "new" });
+    child.say({ type: "status", number: "new", state: "logged_out" });
+    expect(driver.status("new")).toEqual({ state: "linking" });
+    child.say({ type: "result", id: child.frames().at(-1)!.id, number: "new", ok: true });
+    child.say({ type: "status", number: "new", state: "logged_out" });
+    expect(driver.status("new")).toEqual({ state: "signed_out" });
+  });
+
   it("drops the events of a number that was removed and ends its requests", async () => {
     const { driver, child } = start();
     connect(driver, child);

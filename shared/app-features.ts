@@ -851,7 +851,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-numbers",
     name: "WhatsApp numbers",
     place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
-    does: "Lists the linked numbers with their status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename…, Link again and Remove number, which shows Undo for 10 seconds.",
+    does: "Lists the linked numbers with their live status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename… and Remove number, with Undo for 10 seconds. A signed out number has Link again.",
     releaseNotes: ["whatsappKeepsAssignments"],
   },
   {

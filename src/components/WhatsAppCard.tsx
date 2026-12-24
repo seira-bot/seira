@@ -5,10 +5,11 @@ import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { useWhatsAppChatsFixture } from "@/lib/whatsapp-chats-fixture";
 import { useWhatsAppImports } from "@/lib/whatsapp-imports";
 import { useWhatsAppInstall } from "@/lib/whatsapp-install";
 import { useWhatsAppLink, whatsappSetupBots, whatsappSetupDepartments } from "@/lib/whatsapp-link";
-import { useWhatsAppNumbersFixture } from "@/lib/whatsapp-numbers-fixture";
+import { useWhatsAppNumbers } from "@/lib/whatsapp-numbers";
 import { WhatsAppImportCards } from "./WhatsAppImportCards";
 import { WhatsAppLinkDialog } from "./WhatsAppLinkDialog";
 import { WhatsAppNumbersPage } from "./WhatsAppNumbersPage";
@@ -167,25 +168,32 @@ export function WhatsAppAppsCard({ onShown, bots, sections }: {
   const shown = state !== null;
   useEffect(() => onShown?.(shown), [onShown, shown]);
   const [linking, setLinking] = useState(false);
+  /** The number that the dialog links again. */
+  const [again, setAgain] = useState<{ id: string; name: string }>();
+  const openLink = (number?: { id: string; name: string }) => {
+    setAgain(number);
+    setLinking(true);
+  };
   const setupBots = useMemo(() => whatsappSetupBots(bots), [bots]);
   const departments = useMemo(() => whatsappSetupDepartments(bots, sections), [bots, sections]);
-  const link = useWhatsAppLink(linking, setupBots, departments);
+  const link = useWhatsAppLink(linking, setupBots, departments, again?.id);
   const [numbersOpen, setNumbersOpen] = useState(false);
-  const numbers = useWhatsAppNumbersFixture();
+  const numbers = useWhatsAppNumbers(numbersOpen, bots);
+  const chats = useWhatsAppChatsFixture();
   const { imports, close: closeImport, refresh: refreshImports } = useWhatsAppImports(state?.phase === "installed");
   if (!state) return null;
   const importCards = <WhatsAppImportCards imports={imports} onClose={closeImport} />;
   return (
     <>
-      <WhatsAppCard state={state} advanced={advanced} onInstall={install} onInstallFromFile={installFromFile} onLink={() => setLinking(true)} onOpenNumbers={() => setNumbersOpen(true)} />
+      <WhatsAppCard state={state} advanced={advanced} onInstall={install} onInstallFromFile={installFromFile} onLink={() => openLink()} onOpenNumbers={() => setNumbersOpen(true)} />
       {imports.length > 0 && !numbersOpen && <div className="min-w-0 px-2 @xl:col-span-2">{importCards}</div>}
-      <WhatsAppNumbersPage open={numbersOpen} controls={numbers} notice={importCards} suspended={linking} onLink={() => setLinking(true)} onClose={() => setNumbersOpen(false)} />
+      <WhatsAppNumbersPage open={numbersOpen} controls={{ ...numbers, ...chats }} notice={importCards} suspended={linking} onLink={openLink} onClose={() => setNumbersOpen(false)} />
       <WhatsAppLinkDialog
         open={linking}
         link={link}
         onClose={() => setLinking(false)}
-        onDone={(number) => {
-          numbers.add(number);
+        again={again?.name}
+        onDone={() => {
           refreshImports();
           setLinking(false);
           setNumbersOpen(true);

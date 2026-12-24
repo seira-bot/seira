@@ -158,6 +158,8 @@ describe("the WhatsApp card on the install routes", () => {
   /** The imports that the test server knows, and how it answers when a card is closed. */
   let imports: WhatsAppImport[];
   let closeStatus: number;
+  /** The linked numbers that the test server knows. */
+  let numbers: object[];
   const reads = () => requests.filter((request) => request.method === "GET" && request.path === "/api/whatsapp/install").length;
   const importReads = () => requests.filter((request) => request.path === "/api/whatsapp/imports").length;
   const card = () => $("[data-whatsapp-import]");
@@ -178,6 +180,7 @@ describe("the WhatsApp card on the install routes", () => {
     admin.value = true;
     requests = [];
     imports = [];
+    numbers = [];
     closeStatus = 200;
     onShown.mockReset();
     post = async () => { throw new Error("this test starts no install"); };
@@ -186,6 +189,7 @@ describe("the WhatsApp card on the install routes", () => {
       requests.push({ method, path, init });
       if (path.endsWith("/import")) return new Response(JSON.stringify({ ok: true }), { status: closeStatus, headers: { "content-type": "application/json" } });
       if (path === "/api/whatsapp/imports") return new Response(JSON.stringify({ imports }), { status: 200, headers: { "content-type": "application/json" } });
+      if (path === "/api/whatsapp/numbers") return new Response(JSON.stringify({ numbers }), { status: 200, headers: { "content-type": "application/json" } });
       const answer = method === "POST" ? await post() : view;
       if (answer instanceof Error) throw answer;
       const { status, body } = "status" in answer ? answer : { status: 200, body: answer };
@@ -224,6 +228,20 @@ describe("the WhatsApp card on the install routes", () => {
     const ended = reads();
     await pass(60_000);
     expect(reads()).toBe(ended);
+  });
+
+  it("opens the page with the numbers of the server, and links a signed out one again", async () => {
+    view = { phase: "installed" };
+    await open();
+    numbers = [{ id: "n1", name: "Shop", phone: "+15550100101", status: { state: "signed_out" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 }];
+    await click("Numbers");
+    expect(requests.at(-1)).toMatchObject({ method: "GET", path: "/api/whatsapp/numbers" });
+    const press = (find: string) => act(async () => { [...document.body.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent!.includes(find))!.click(); });
+    await press("Shop");
+    post = async () => ({ status: 201, body: { id: "L1", phase: "waiting" } });
+    await press("Link again");
+    expect(document.body.textContent).toContain("Link Shop again");
+    expect(JSON.parse(String(posts().at(-1)!.init.body))).toEqual({ method: "qr", number: "n1" });
   });
 
   it("shows progress at once, before the start has an answer, and reads nothing in that time", async () => {

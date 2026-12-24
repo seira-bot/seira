@@ -6,21 +6,24 @@ import type { AdminActionRow } from "../admin-activity.ts";
 import { json, readBody } from "../harness/http.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import type { WhatsAppLinks } from "../whatsapp/links.ts";
+import type { WhatsAppNumbers } from "../whatsapp/numbers.ts";
 import { dispatchRoutes } from "./table.ts";
 import { createWhatsAppLinkRoutes } from "./whatsapp-links.ts";
 
 const ADMIN: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const MEMBER = { kind: "session", via: "cookie", scopes: ["client"], session: { id: "m", scopes: ["client"] } } as never as RequestAuth;
 const LINKS = "/api/whatsapp/links";
-const SETUP = "/api/whatsapp/numbers/n1/setup";
+const NUMBERS = "/api/whatsapp/numbers";
+const SETUP = `${NUMBERS}/n1/setup`;
 const CODE = "K7QD-2PXM";
+const PHONE = "+15550100505";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const run of cleanup.splice(0)) await run(); });
 
-type Options = { enabled?: boolean; available?: boolean; owner?: boolean; auth?: RequestAuth; running?: boolean; links?: Partial<WhatsAppLinks> };
+type Options = { enabled?: boolean; available?: boolean; owner?: boolean; auth?: RequestAuth; running?: boolean; links?: Partial<WhatsAppLinks>; numbers?: Partial<WhatsAppNumbers> };
 
-async function setup({ enabled = true, available = true, owner = true, auth = ADMIN, running = true, links: over = {} }: Options = {}) {
+async function setup({ enabled = true, available = true, owner = true, auth = ADMIN, running = true, links: over = {}, numbers: overNumbers = {} }: Options = {}) {
   const links = {
     start: vi.fn((_person: string, _request: unknown, onLinked?: () => void) => {
       onLinked?.();
@@ -32,10 +35,16 @@ async function setup({ enabled = true, available = true, owner = true, auth = AD
     stop: vi.fn(),
     ...over,
   };
+  const numbers = {
+    list: vi.fn(() => []),
+    rename: vi.fn(() => "saved" as const),
+    remove: vi.fn(() => "removed" as const),
+    ...overNumbers,
+  };
   const rows: Omit<AdminActionRow, "at" | "actor">[] = [];
   const routes = [createWhatsAppLinkRoutes({
     enabled: () => enabled, available: () => available, owner: () => owner, person: () => "ada",
-    host: { links: () => (running ? (links as unknown as WhatsAppLinks) : undefined) }, record: (_auth, row) => void rows.push(row),
+    host: { links: () => (running ? (links as unknown as WhatsAppLinks) : undefined), numbers: () => (running ? numbers : undefined) }, record: (_auth, row) => void rows.push(row),
   })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -52,8 +61,8 @@ async function setup({ enabled = true, available = true, owner = true, auth = AD
     const text = await response.text();
     return { status: response.status, body: JSON.parse(text) as Record<string, unknown>, text, cache: response.headers.get("cache-control") };
   };
-  const touched = () => [links.start, links.read, links.cancel, links.setUp].flatMap((fn): unknown[] => vi.mocked<(...args: never[]) => unknown>(fn).mock.calls);
-  return { call, links, rows, touched };
+  const touched = () => [links.start, links.read, links.cancel, links.setUp, numbers.list, numbers.rename, numbers.remove].flatMap((fn): unknown[] => vi.mocked<(...args: never[]) => unknown>(fn).mock.calls);
+  return { call, links, numbers, rows, touched };
 }
 
 /** Every request of these routes, each one valid. */
@@ -62,6 +71,9 @@ const REQUESTS = [
   ["GET", `${LINKS}/L1`, undefined],
   ["DELETE", `${LINKS}/L1`, {}],
   ["PUT", SETUP, { holder: null }],
+  ["GET", NUMBERS, undefined],
+  ["PATCH", `${NUMBERS}/n1`, { name: "Shop" }],
+  ["DELETE", `${NUMBERS}/n1`, {}],
 ] as const;
 
 describe("who may link a number", () => {
@@ -128,7 +140,7 @@ it("refuses a wrong method, type and body, and does not repeat the phone number"
   const wrong = await call("POST", LINKS, { method: "code", phone: "555 010 0505" });
   expect(wrong).toMatchObject({ status: 400, body: { code: "bad_phone" } });
   expect(wrong.text).not.toContain("0505");
-  for (const body of [{}, { method: "sms" }, { method: "code" }, { method: "qr", number: "n1" }]) expect((await call("POST", LINKS, body)).status, JSON.stringify(body)).toBe(400);
+  for (const body of [{}, { method: "sms" }, { method: "code" }, { method: "qr", number: "a/b" }, { method: "qr", phone: PHONE }]) expect((await call("POST", LINKS, body)).status, JSON.stringify(body)).toBe(400);
   for (const body of [{}, { name: "", holder: null }, { name: "x".repeat(61), holder: null }, { holder: { kind: "bot", id: "b1", scope: "all", role: "read" } }, { holder: { kind: "bot", id: "b1", scope: "some" } }]) expect((await call("PUT", SETUP, body)).status, JSON.stringify(body)).toBe(400);
   expect((await call("POST", LINKS, { method: "code", phone: "1".repeat(5_000) })).status).toBe(413);
   expect(await call("GET", `${LINKS}/a/b`)).toMatchObject({ body: { passed: true } });
@@ -144,4 +156,51 @@ it("says when WhatsApp does not run, when too many links are open and when a lin
     const { call } = await setup({ links: { start: () => result } });
     expect(await call("POST", LINKS, { method: "qr" })).toMatchObject({ status, body: { code: result } });
   }
+});
+
+describe("the linked numbers", () => {
+  const record = { id: "n1", phone: PHONE, status: { state: "signed_out" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 } as const;
+
+  it("gives the list, renames one number and removes one", async () => {
+    const { call, numbers, rows } = await setup({ numbers: { list: () => [record] } });
+    expect(await call("GET", NUMBERS)).toMatchObject({ status: 200, body: { numbers: [record] } });
+    expect(await call("PATCH", `${NUMBERS}/n1`, { name: "  Corner shop " })).toMatchObject({ status: 200, body: { ok: true } });
+    expect(numbers.rename).toHaveBeenCalledWith("n1", "Corner shop");
+    expect(rows).toEqual([]);
+    expect(await call("DELETE", `${NUMBERS}/n1`)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(numbers.remove).toHaveBeenCalledWith("n1");
+    // The row names no number, no phone and no person of a chat.
+    expect(rows).toEqual([{ category: "engine", action: "whatsapp.remove", target: { kind: "app", name: "WhatsApp" } }]);
+  });
+
+  it("says why it changed nothing, and writes no Activity row", async () => {
+    const none = await setup({ numbers: { rename: () => "no_number", remove: () => "no_number" } });
+    expect(await none.call("PATCH", `${NUMBERS}/n1`, { name: "Shop" })).toMatchObject({ status: 404, body: { code: "no_number" } });
+    expect(await none.call("DELETE", `${NUMBERS}/n1`)).toMatchObject({ status: 404, body: { code: "no_number" } });
+    const broken = await setup({ numbers: { remove: () => "failed" } });
+    expect(await broken.call("DELETE", `${NUMBERS}/n1`)).toMatchObject({ status: 500, body: { code: "failed" } });
+    const stopped = await setup({ running: false });
+    for (const [method, path, body] of REQUESTS.slice(4)) expect(await stopped.call(method, path, body)).toMatchObject({ status: 409, body: { code: "not_running" } });
+    expect([...none.rows, ...broken.rows, ...stopped.rows]).toEqual([]);
+  });
+
+  it("refuses a wrong method, type and name", async () => {
+    const { call, touched } = await setup();
+    expect((await call("POST", NUMBERS)).status).toBe(405);
+    expect((await call("GET", `${NUMBERS}/n1`)).status).toBe(405);
+    expect((await call("PATCH", `${NUMBERS}/n1`, { name: "Shop" }, "text/plain")).status).toBe(415);
+    for (const body of [{}, { name: " " }, { name: "x".repeat(61) }, { name: "Shop", holders: [] }]) expect((await call("PATCH", `${NUMBERS}/n1`, body)).status, JSON.stringify(body)).toBe(400);
+    expect(await call("DELETE", `${NUMBERS}/a.b`)).toMatchObject({ body: { passed: true } });
+    expect(touched()).toEqual([]);
+  });
+
+  it("links a number again, or says why it cannot", async () => {
+    const { call, links } = await setup();
+    expect((await call("POST", LINKS, { method: "code", phone: PHONE, number: "n1" })).status).toBe(201);
+    expect(vi.mocked(links.start).mock.calls[0]!.slice(0, 2)).toEqual(["ada", { method: "code", phone: PHONE, number: "n1" }]);
+    for (const [result, status] of [["no_number", 404], ["not_signed_out", 409]] as const) {
+      const refused = await setup({ links: { start: () => result } });
+      expect(await refused.call("POST", LINKS, { method: "qr", number: "n1" })).toMatchObject({ status, body: { code: result } });
+    }
+  });
 });

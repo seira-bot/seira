@@ -159,12 +159,40 @@ describe("what it knows of a chat", () => {
     expect(delivery.lastPicked("n2").size).toBe(0);
   });
 
+  it("keeps the addresses of each number itself over a restart, and forgets them with the number", () => {
+    const { chats, open } = setup();
+    chats.delivery.numberSeen("n1");
+    expect(chats.delivery.ownAddresses("n1")).toBeUndefined();
+    chats.delivery.setOwnAddresses("n1", [SELF]);
+    chats.close();
+    const again = open();
+    expect([again.delivery.ownAddresses("n1"), again.delivery.ownAddresses("n2")]).toEqual([[SELF], undefined]);
+    again.removeNumber("n1");
+    expect(again.delivery.ownAddresses("n1")).toBeUndefined();
+  });
+
+  it("adds nothing for a removed number, also when a turn of it ends late", () => {
+    const { chats, dir } = setup();
+    chats.store("n1", msg("A"), "live");
+    chats.removeNumber("n1");
+    const { delivery } = chats;
+    delivery.numberSeen("n1");
+    delivery.setOwnAddresses("n1", [SELF]);
+    delivery.setThread("n1", ANN, "b1", "t1");
+    delivery.setLastPicked("n1", "sales", "b1");
+    delivery.historyDone("n1");
+    chats.close();
+    const raw = new DatabaseSync(join(dir, "chats.db"), { readOnly: true });
+    for (const table of ["wa_thread", "wa_pick", "wa_number", "wa_chat"]) expect(raw.prepare(`SELECT * FROM ${table}`).all(), table).toEqual([]);
+    raw.close();
+  });
+
   it("opens a store that an earlier version made, where no stored message is due", () => {
     const { chats, open, dir } = setup();
     chats.store("n1", msg("A"), "live");
     chats.close();
     const raw = new DatabaseSync(join(dir, "chats.db"));
-    raw.exec("DROP INDEX wa_message_due; ALTER TABLE wa_message DROP COLUMN due; DROP TABLE wa_thread; DROP TABLE wa_pick; DROP TABLE wa_number");
+    raw.exec("DROP INDEX wa_message_due; ALTER TABLE wa_message DROP COLUMN due; DROP TABLE wa_thread; DROP TABLE wa_pick; DROP TABLE wa_number; CREATE TABLE wa_number (number_id TEXT NOT NULL PRIMARY KEY, first_seen INTEGER NOT NULL, history_done INTEGER NOT NULL DEFAULT 0)");
     for (const column of ["is_new", "owner_bot", "owner_at", "quiet_until", "waiting"]) raw.exec(`ALTER TABLE wa_chat DROP COLUMN ${column}`);
     raw.close();
     const again = open();
@@ -172,6 +200,9 @@ describe("what it knows of a chat", () => {
     expect(again.delivery.dueChats()).toEqual([]);
     again.store("n1", msg("B"), "live");
     expect(ids(again)).toEqual(["B"]);
+    again.delivery.numberSeen("n1");
+    again.delivery.setOwnAddresses("n1", [SELF]);
+    expect(again.delivery.ownAddresses("n1")).toEqual([SELF]);
   });
 
   it("names a number in every table, so that the removal of a number finds all its rows", () => {

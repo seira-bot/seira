@@ -1105,6 +1105,13 @@ async fn a_new_link_connects_and_a_logout_ends_it() {
     helper.send(json!({ "type": "link_qr", "id": "r1", "number": "n1" }));
     let qr = helper.event("qr").await;
     rig.server.scan(qr["code"].as_str().unwrap());
+    // The server knows whose phone it is before it hears that the number is linked, and before anything arrives.
+    let first = helper
+        .wait(|event| {
+            ["account", "result", "msg", "history"].contains(&event["type"].as_str().unwrap())
+        })
+        .await;
+    assert_eq!(first["type"], "account", "{first}");
     let linked = helper.event("result").await;
     assert_eq!(linked["ok"], true, "{linked}");
     let ann = rig.server.person(ANN).await;
@@ -1155,6 +1162,17 @@ async fn only_the_numbers_of_the_server_are_connected() {
     assert_eq!(message["message"]["id"], "A2");
     helper.answer(&message, "stored");
     rig.confirmed("A2").await;
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_number_without_keys_is_signed_out() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::without_numbers(&rig).await;
+    helper.has(&["n1", "n2"]);
+    let status = helper.wait(|event| event["state"] == "logged_out").await;
+    assert_eq!(status["number"], "n2");
+    helper.status("connected").await;
     helper.shutdown().await;
 }
 

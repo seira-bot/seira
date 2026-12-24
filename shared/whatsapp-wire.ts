@@ -120,7 +120,8 @@ export const WA_RESULT_ERRORS = ["not_linked", "not_found", "invalid", "rejected
  * child connects only these numbers, each one as soon as it is linked, and it ends the connection of every other one.
  * Before the first list it connects none. No message is lost: WhatsApp keeps what comes for a number without a
  * connection. The child keeps the keys of a number that is not in the list, and only `logout` deletes them. A number that
- * is being linked is in the list before its `link_qr` or `link_code`.
+ * is being linked is in the list before its `link_qr` or `link_code`. A number in the list that is not linked gets the
+ * status `logged_out`.
  */
 const numbers = z.strictObject({ type: z.literal("numbers"), numbers: z.array(opaqueId) });
 
