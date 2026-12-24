@@ -147,4 +147,36 @@ describe("Undo of a bot's change from its card", () => {
     expect(store.writeOf(cards[50]!)).toBeNull();
     expect(store.undoWrite(cards[50]!, ada)).toEqual({ ok: false, code: "sheet_not_found" });
   });
+
+  it("joins writes of values, and forgets a cell that ends as it began", () => {
+    const before = shown();
+    const card = bot([set("A2", ["Coffee", "5"])])!;
+    expect(bot([set("A2", ["Tea", "6"]), set("D1", ["Note"]), { op: "style", tab: "t1", range: "D1", style: { fill: "green" } }], card)).toBe(card);
+    expect(bot([set("D1", [""], ["Kept"])], card, "Shop")).toBe(card);
+    expect(store.undoWrite(card, ada)).toMatchObject({ ok: true, restored: 4, skipped: 0 });
+    expect(shown()).toEqual({ ...before, tabs: before.tabs.map((tab, index) => (index ? tab : { ...tab, columns: expect.any(Number) as number })) });
+  });
+
+  it("limits the row changes that one card takes back, so that keeping it can't hold up the server", () => {
+    const row = (n: number): SheetOp[] => [{ op: "insert_rows", tab: "t1", at: 2, count: 1 }, set("A2", [`Row ${n}`])];
+    const before = shown();
+    let card = bot(row(0))!, joined = 1;
+    for (; joined < 300; joined++) {
+      if (bot(row(joined), card) === null) break;
+    }
+    expect(joined).toBe(100);
+    // Its row stays; what one card holds still comes back once that row is gone.
+    write(scout, [{ op: "delete_rows", tab: "t1", at: 2, count: 1 }]);
+    expect(store.undoWrite(card, ada)).toMatchObject({ ok: false });
+
+    write(scout, [{ op: "delete_rows", tab: "t1", at: 2, count: 100 }]);
+    expect(shown()).toEqual(before);
+    for (let at = 0; at < 3; at++) {
+      write(ada, [{ op: "set", tab: "t2", at: `A${at * 1000 + 2}`, values: Array.from({ length: 1000 }, (_, n) => Array.from({ length: 20 }, (_, c) => `${n} ${c}`)) }]);
+    }
+    card = bot(row(1))!;
+    expect(card).toMatch(/^shw_/);
+    expect(bot(row(2), card)).toBeNull();
+    expect(bot(Array.from({ length: 10 }, (_, n) => row(n)).flat())).toBeNull();
+  });
 });

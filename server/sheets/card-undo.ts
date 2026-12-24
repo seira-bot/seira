@@ -27,19 +27,34 @@ const filled = (tabs: readonly SheetTab[]) => tabs.reduce((sum, tab) => sum + fi
 const broken = (tabs: readonly SheetTab[]) => tabs.reduce((sum, tab) => sum + Object.values(tab.cells).filter((cell) => cell.v.includes("#REF!")).length, 0);
 /** The change a cell's value was written in. */
 const wroteAt = (cell: SheetCell) => cell.from ?? cell.seq;
-const mapOf = (tab: SheetTab | undefined, field: (typeof FIELDS)[number]): Record<string, unknown> =>
-  field === "cells" ? Object.fromEntries(Object.entries(tab?.cells ?? {}).map(([at, cell]) => [at, cell.v])) : (tab?.[field] ?? {});
+const valueAt = (tab: SheetTab | undefined, field: (typeof FIELDS)[number], at: string): unknown => (field === "cells" ? tab?.cells[at]?.v : tab?.[field]?.[at]);
+/** Every address or column in `a` or `b` whose value differs. */
+function differences(a: SheetTab, b: SheetTab, field: (typeof FIELDS)[number], found: (at: string, was: unknown, now: unknown) => void): void {
+  const check = (at: string) => {
+    const was = valueAt(a, field, at), now = valueAt(b, field, at);
+    if (was !== now && key(was) !== key(now)) found(at, was, now);
+  };
+  for (const at in a[field] ?? {}) check(at);
+  for (const at in b[field] ?? {}) if (a[field]?.[at] === undefined) check(at);
+}
 
-/** Undo makes its own checks, so nothing here is refused as changed by someone else. */
-function apply(tabs: readonly SheetTab[], ops: readonly SheetOp[], author: SheetAuthor, seq: number) {
+// Security: a change to rows, columns or tabs is taken back by going through every cell once per step, on the server's one
+// thread. These limit steps times cells, for a card of its own and for one that more writes join.
+const OWN_COST = 400_000, JOINED_COST = 40_000, LEAST_CELLS = 400;
+const cost = (inverse: readonly SheetOp[], tabs: readonly SheetTab[]) =>
+  inverse.length && inverse.length * Math.max(LEAST_CELLS, tabs.reduce((sum, tab) => sum + Object.keys(tab.cells).length, 0));
+
+/** Undo makes its own checks, so nothing here is refused as changed by someone else. With `inPlace`, `tabs` change. */
+function apply(tabs: readonly SheetTab[], ops: readonly SheetOp[], author: SheetAuthor, seq: number, inPlace = false) {
   return applySheetOps(tabs, ops, {
-    author, seq, base: Number.MAX_SAFE_INTEGER, current: Number.MAX_SAFE_INTEGER, newTabId: () => "", hadTab: () => true, cellsPerWrite: Infinity, stylesPerWrite: Infinity,
+    author, seq, inPlace, base: Number.MAX_SAFE_INTEGER, current: Number.MAX_SAFE_INTEGER, newTabId: () => "", hadTab: () => true, cellsPerWrite: Infinity, stylesPerWrite: Infinity,
   });
 }
 
-/** Null when the change to tabs, rows or columns can't be taken back in one step. */
+/** Null when the change to tabs, rows or columns can't be taken back in one step, or would hold up the server. */
 export function cardChange(before: readonly SheetTab[], after: readonly SheetTab[], inverse: readonly SheetOp[], title?: [string, string]): CardChange | null {
-  const reached = apply(after, inverse, ANYONE, 0);
+  if (cost(inverse, after) > OWN_COST) return null;
+  const reached = inverse.length ? apply(after, inverse, ANYONE, 0) : { ok: true as const, tabs: after };
   if (!reached.ok) return null;
   const tabs: CardChange["tabs"] = {};
   for (const was of before) {
@@ -47,8 +62,8 @@ export function cardChange(before: readonly SheetTab[], after: readonly SheetTab
     if (!now) return null;
     const change: TabChange = { cells: {}, styles: {}, formats: {}, widths: {}, from: {} };
     for (const field of FIELDS) {
-      const from = mapOf(was, field), to = mapOf(now, field), pairs = change[field] as Pairs<unknown>;
-      for (const at of new Set([...Object.keys(from), ...Object.keys(to)])) if (key(from[at]) !== key(to[at])) pairs[at] = [from[at] ?? null, to[at] ?? null];
+      const pairs = change[field] as Pairs<unknown>;
+      differences(was, now, field, (at, from, to) => { pairs[at] = [from ?? null, to ?? null]; });
     }
     // Seq 0 marks what `inverse` itself wrote, such as formulas it moved.
     for (const [at, cell] of Object.entries(was.cells)) if (cell.v !== "" && (change.cells[at] || now.cells[at]?.seq === 0)) change.from[at] = [wroteAt(cell), cell.v];
@@ -63,10 +78,40 @@ export function cardChange(before: readonly SheetTab[], after: readonly SheetTab
 
 /** Two changes of one bot in a row, as one: `next` was made to what `first` left. `before` is the sheet between them. */
 export function joinChanges(first: CardChange, next: { before: readonly SheetTab[]; after: readonly SheetTab[]; inverse: readonly SheetOp[]; title?: [string, string] }): CardChange | null {
+  if (!first.inverse.length && !next.inverse.length) return joinValues(first, next);
+  if (cost([...first.inverse, ...next.inverse], next.after) > JOINED_COST) return null;
   const back = undoCard(next.before, first, { author: ANYONE, seq: 0, last: Infinity });
   if (!back.ok || back.skipped > 0) return null;
-  const title: [string, string] | undefined = first.title || next.title ? [(first.title ?? next.title!)[0], (next.title ?? first.title!)[1]] : undefined;
-  return cardChange(back.tabs, next.after, [...next.inverse, ...first.inverse], title);
+  return cardChange(back.tabs, next.after, [...next.inverse, ...first.inverse], joinTitles(first.title, next.title));
+}
+
+const joinTitles = (first?: [string, string], next?: [string, string]): [string, string] | undefined =>
+  (first || next ? [(first ?? next!)[0], (next ?? first!)[1]] : undefined);
+
+/** `joinChanges` when neither moved anything: the addresses are the same, so only what the two changed is read. */
+function joinValues(first: CardChange, next: { before: readonly SheetTab[]; after: readonly SheetTab[]; title?: [string, string] }): CardChange | null {
+  const change = cardChange(next.before, next.after, []);
+  if (!change) return null;
+  const tabs = { ...first.tabs };
+  for (const [id, later] of Object.entries(change.tabs)) {
+    const earlier = tabs[id];
+    if (!earlier) { tabs[id] = later; continue; }
+    // The value before both is the first change's, with the change that it came from.
+    for (const [at, from] of Object.entries(later.from)) if (!earlier.cells[at]) earlier.from[at] = from;
+    for (const field of FIELDS) {
+      const pairs = earlier[field] as Pairs<unknown>;
+      for (const [at, [was, left]] of Object.entries(later[field] as Pairs<unknown>)) {
+        const start = pairs[at] ? pairs[at][0] : was;
+        if (key(start) !== key(left)) pairs[at] = [start, left];
+        else {
+          delete pairs[at];
+          if (field === "cells") delete earlier.from[at];
+        }
+      }
+    }
+  }
+  const title = joinTitles(first.title, next.title);
+  return { inverse: [], tabs, names: {}, ...(title && title[0] !== title[1] ? { title } : {}) };
 }
 
 export type CardUndone =
@@ -94,7 +139,8 @@ export function undoCard(tabs: readonly SheetTab[], change: CardChange, context:
     const kept = apply(later, change.inverse, author, seq);
     if (!kept.ok || filled(kept.tabs) !== filled(later) || broken(kept.tabs) !== broken(later)) return { ok: false };
   }
-  const reached = apply(tabs, change.inverse, author, seq);
+  const shaped = change.inverse.length > 0;
+  const reached = shaped ? apply(tabs, change.inverse, author, seq) : { ok: true as const, tabs: tabs as SheetTab[], pruned: 0 };
   if (!reached.ok) return { ok: false };
   const ops: SheetOp[] = [], back = new Set<string>();
   let restored = change.inverse.length, skipped = 0;
@@ -102,9 +148,9 @@ export function undoCard(tabs: readonly SheetTab[], change: CardChange, context:
     const was = tabs.find((tab) => tab.id === id), now = reached.tabs.find((tab) => tab.id === id);
     const moved = !now || (was?.moved ?? 0) > last;
     for (const field of FIELDS) {
-      const current = mapOf(now, field), earlier: Record<string, unknown> = {};
+      const earlier: Record<string, unknown> = {};
       for (const [at, [before, left]] of Object.entries(pairs[field] as Pairs<unknown>)) {
-        if (moved || key(current[at]) !== key(left)) skipped++;
+        if (moved || key(valueAt(now, field, at)) !== key(left)) skipped++;
         else earlier[at] = before;
       }
       const entries = Object.entries(earlier);
@@ -117,7 +163,7 @@ export function undoCard(tabs: readonly SheetTab[], change: CardChange, context:
       else for (const [column, width] of entries) ops.push({ op: "width", tab: id, column, width: width as number | null });
     }
   }
-  const done = apply(reached.tabs, ops, author, seq);
+  const done = apply(reached.tabs, ops, author, seq, shaped);
   if (done.ok) {
     for (const tab of done.tabs) {
       const pairs = change.tabs[tab.id];

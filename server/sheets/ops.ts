@@ -94,12 +94,12 @@ const count = (value: unknown): number | null => (value === undefined ? 1 : type
 export function applySheetOps(
   input: readonly SheetTab[],
   ops: readonly unknown[],
-  context: { author: SheetAuthor; seq: number; base: number; current: number; newTabId: () => string; keepClearedSince?: number; cellsPerWrite?: number; stylesPerWrite?: number; hadTab?: (id: string) => boolean },
+  context: { author: SheetAuthor; seq: number; base: number; current: number; newTabId: () => string; keepClearedSince?: number; cellsPerWrite?: number; stylesPerWrite?: number; hadTab?: (id: string) => boolean; /** `input` is the caller's own copy and may change. */ inPlace?: boolean },
 ): SheetApplyResult {
   const { author, seq, base } = context;
   const cellsPerWrite = context.cellsPerWrite ?? L.cellsPerWrite, stylesPerWrite = context.stylesPerWrite ?? L.styled;
   const inverse: SheetOp[] = [];
-  const tabs: SheetTab[] = structuredClone(input) as SheetTab[];
+  const tabs: SheetTab[] = (context.inPlace ? input : structuredClone(input)) as SheetTab[];
   const refused: Refusal[] = [];
   const addedTabs: string[] = [];
   let cells = 0, shape = 0, styled = 0, styledCells = 0, written = 0, rewritten = 0, rewrites = 0;
