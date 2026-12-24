@@ -832,7 +832,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-link",
     name: "Link a WhatsApp number",
     place: "Apps → All apps, the WhatsApp card, then Link a number (shown only while the WhatsApp preview is on)",
-    does: "The phone scans a QR code or takes an 8-character code. A second step asks for the name, who handles the number (One bot, A department or Several bots) and Which chats. Cancel, or a code that runs out, leaves no number behind.",
+    does: "The phone scans a QR code or takes an 8-character code. A second step asks for the name, who handles the number and Which chats. Cancel, or a code that runs out, leaves no number behind. A card then counts the older messages that come in.",
   },
   {
     id: "whatsapp-numbers",

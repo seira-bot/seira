@@ -516,6 +516,22 @@ describe("new chats", () => {
     expect(look((chats) => chats.delivery.chat("n1", "old@lid"))).toMatchObject({ isNew: false, waiting: true });
   });
 
+  it("shows how far the old chats are, and leaves out the answer to a request for older messages", async () => {
+    const { host, answered, look } = setup({ number: scoped, emit: [{ ...history(false), eid: "e-first", progress: undefined }] });
+    expect(host.imports()).toBeUndefined();
+    host.start();
+    await answered("first").toEqual(["stored"]);
+    expect(host.imports()?.list()).toEqual([{ number: "n1", state: "running", messages: 1, chats: 1 }]);
+    await host.stop();
+    expect(host.imports()).toBeUndefined();
+    expect(look((chats) => chats.imports.list())).toMatchObject([{ state: "running", messages: 1 }]);
+
+    const asked = setup({ number: scoped, emit: [{ ...history(true, { id: "r1" }), eid: "e-asked" }] });
+    asked.host.start();
+    await asked.answered("asked").toEqual(["stored"]);
+    expect(asked.host.imports()?.list()).toEqual([]);
+  });
+
   it("does not take the answer to a request for older messages as the end of the import, and stops waiting after a day", async () => {
     const { host, turns, look, push, clock } = setup({ number: scoped, emit: [history(true, { id: "r1" })] });
     host.start();

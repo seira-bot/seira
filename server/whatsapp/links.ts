@@ -6,6 +6,7 @@ import { WHATSAPP_DEFAULT_DAILY_LIMIT } from "../../shared/whatsapp-numbers.ts";
 import type { WhatsAppDeliveryDeps } from "./deliver.ts";
 import type { DeliveryState } from "./delivery-state.ts";
 import type { WhatsAppDriver, WhatsAppRequest } from "./driver.ts";
+import type { ImportProgress } from "./import-progress.ts";
 import type { NumberRemovals } from "./number-removal.ts";
 import type { NumbersConfigStore, WaHolder } from "./numbers-config.ts";
 
@@ -48,6 +49,7 @@ export interface WhatsAppLinksDeps extends Pick<WhatsAppDeliveryDeps, "runningTu
   numbers: Pick<NumbersConfigStore, "read" | "write" | "number">;
   removals: Pick<NumberRemovals, "reserve" | "keep" | "remove">;
   delivery: Pick<DeliveryState, "numberSeen">;
+  imports: Pick<ImportProgress, "begin">;
   /** The addresses of a number itself, or undefined before the program reported them. */
   ownAddresses(numberId: string): readonly string[] | undefined;
   now?: () => number;
@@ -152,6 +154,11 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
     } catch {
       log("a new number could not be written down");
       return end(link, "failed");
+    }
+    try {
+      deps.imports.begin(link.number);
+    } catch {
+      log("the progress of an import could not be written down");
     }
     onLinked?.();
   }

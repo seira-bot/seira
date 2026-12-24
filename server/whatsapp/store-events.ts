@@ -15,6 +15,8 @@ export type ChatStoreEventsOptions = {
    * older messages that a `history_request` asked for, and not for the chats that the phone sends after linking.
    */
   onHistoryProgress?: (numberId: string, progress: number, last: boolean, requested: boolean) => void;
+  /** Runs after each batch of the chats that the phone sends after linking, when it is stored. */
+  onImported?: (numberId: string, last: boolean) => void;
   /** Runs after each event that was stored for the first time. */
   onStored?: (event: WhatsAppDriverEvent) => void;
   /** Lets other work run between two batches of an import. Tests replace it. */
@@ -110,6 +112,13 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
           options.onHistoryProgress?.(event.number, event.progress, event.last, event.id !== undefined);
         } catch {
           // A broken listener must not stop the import.
+        }
+      }
+      if (outcome !== "failed" && event.id === undefined) {
+        try {
+          options.onImported?.(event.number, event.last);
+        } catch {
+          log("the progress of an import could not be written down");
         }
       }
       answer(event.ackToken, outcome);
