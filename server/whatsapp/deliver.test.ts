@@ -24,18 +24,19 @@ function setup(startFails?: () => Promise<void>) {
   chats.delivery.historyDone("n1");
   const number: WaNumber = { id: "n1", holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }], rules: [], groups: "always", privateChats: [], dailyLimit: 30 };
   const tasks = new Map<string, { threadId: string; whatsapp?: true }>(), turns: WhatsAppTurnOptions[] = [], busy = new Set<string>();
-  const can = { confine: true };
+  const can = { confine: true, start: (_bot: string) => true };
+  const rows = new Map<string, object[]>(), cut: string[] = [];
   const store = {
     taskByThread: (_bot: string, thread: string) => tasks.get(thread),
     createTask: () => { const task = { threadId: `t${tasks.size + 1}` }; tasks.set(task.threadId, task); return task; },
     patchTask: (_bot: string, thread: string, patch: object) => Object.assign(tasks.get(thread)!, patch),
-    messagesFor: () => [],
-    appendMessage: (_thread: string, row: object) => ({ id: "m", at: 0, ...row }),
+    messagesFor: (thread: string) => rows.get(thread) ?? [],
+    appendMessage: (thread: string, row: object) => { const line = { id: "m", at: 0, ...row }; rows.set(thread, [...(rows.get(thread) ?? []), line]); return line; },
   } as unknown as WhatsAppDeliveryDeps["store"];
   const delivery = createWhatsAppDelivery({ chats, number: () => number, ownAddresses: () => [] }, {
-    store, mayStart: () => true, threadBusy: (_bot, thread) => busy.has(thread), canStart: () => true, canConfine: () => can.confine,
+    store, mayStart: () => true, threadBusy: (_bot, thread) => busy.has(thread), canStart: (bot) => can.start(bot), cutByRestart: (thread) => void cut.push(thread), canConfine: () => can.confine,
     startTurn: async (_bot, _prompt, options) => { await startFails?.(); turns.push(options); busy.add(options.threadId); },
-    runningTurns: () => new Map([["b1", 0]]), departments: () => new Map(), words: () => ({ title: "x", newMessage: "x" }), now: () => clock.now, retryMs: 60_000, log: () => {},
+    runningTurns: () => new Map(number.holders.map(({ id }) => [id, 0])), departments: () => new Map(), words: () => ({ title: "x", newMessage: "x" }), now: () => clock.now, retryMs: 60_000, log: () => {},
   });
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => chats.close(), () => delivery.stop());
   const settled = () => new Promise((done) => setTimeout(done, 10));
@@ -49,7 +50,7 @@ function setup(startFails?: () => Promise<void>) {
     turns[index]!.onSettled({ ok });
     await settled();
   };
-  return { chats, delivery, turns, receive, end, clock, can, waiting: (chat: string) => chats.delivery.chat("n1", chat).waiting };
+  return { chats, number, rows, cut, settled, delivery, turns, receive, end, clock, can, waiting: (chat: string) => chats.delivery.chat("n1", chat).waiting };
 }
 
 it("counts an answer by either address for the turn that runs", async () => {
@@ -112,4 +113,52 @@ it("gives nothing back to the new person when the start of a turn fails after th
   expect(s.chats.delivery.chat("n1", BEN_LID)).toMatchObject({ waiting: false, owner: { bot: "b2", activeAt: 5 } });
   expect(s.waiting(old)).toBe(true);
   expect(s.chats.delivery.chat("n1", old).owner).toBeUndefined();
+});
+
+it("starts the turn of a chat that came back to its bot before the other one could start, with no word of a restart", async () => {
+  let go = () => {};
+  const s = setup(() => new Promise((done) => { go = done; }));
+  s.number.holders.push({ id: "b2", kind: "bot", role: "answers", scope: "all" });
+  s.can.start = (bot) => bot !== "b2";
+  await s.receive(ANN, "A1");
+  s.chats.delivery.setOwner("n1", ANN, "b2", NOW);
+  go();
+  await s.settled();
+  expect(s.chats.delivery.due("n1", ANN)).toHaveLength(1);
+  s.chats.delivery.setOwner("n1", ANN, "b1", NOW);
+  await s.end(0);
+  go();
+  await s.settled();
+  expect(s.turns.map(({ threadId }) => threadId)).toEqual(["t1", "t1"]);
+  expect(s.chats.delivery.due("n1", ANN)).toEqual([]);
+  expect(s.rows.get("t1")).toHaveLength(1);
+  expect(s.cut).toEqual([]);
+});
+
+it("starts no second turn when the first one answered after the chat came back to its bot", async () => {
+  let go = () => {};
+  const s = setup(() => new Promise((done) => { go = done; }));
+  s.number.holders.push({ id: "b2", kind: "bot", role: "answers", scope: "all" });
+  s.can.start = (bot) => bot !== "b2";
+  await s.receive(ANN, "A1");
+  s.chats.delivery.setOwner("n1", ANN, "b2", NOW);
+  go();
+  await s.settled();
+  s.chats.delivery.setOwner("n1", ANN, "b1", NOW);
+  s.delivery.answered("n1", ANN, true);
+  await s.end(0);
+  expect(s.turns).toHaveLength(1);
+  expect(s.chats.delivery.due("n1", ANN)).toEqual([]);
+  expect(s.waiting(ANN)).toBe(false);
+});
+
+it("knows when the running turn of a chat answered, until a later message is left to the person", async () => {
+  const s = setup();
+  await s.receive(ANN, "A1");
+  expect(s.delivery.answeredNow("n1", ANN)).toBe(false);
+  s.delivery.answered("n1", ANN, true);
+  expect(s.delivery.answeredNow("n1", ANN)).toBe(true);
+  s.can.confine = false;
+  await s.receive(ANN, "A2");
+  expect(s.delivery.answeredNow("n1", ANN)).toBe(false);
 });

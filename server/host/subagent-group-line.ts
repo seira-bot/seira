@@ -26,7 +26,8 @@ export function createGroupLine({ store, language }: GroupLineDeps) {
   function shown(group: SubagentGroup, reportId?: string): Shown {
     const at = (status: string) => group.tasks.filter((task) => task.status === status).length;
     const phase = shownPhase(group), tasks = { total: group.tasks.length, queued: at("queued"), running: at("running"), completed: at("completed") };
-    return { text: serverLine(language(group.chat.threadId), LINE[phase], { done: tasks.completed, total: tasks.total }), subagentGroup: { id: group.id, phase, tasks, ...(reportId ? { reportId } : {}) } };
+    const kept = phase === "done" ? group.tasks.filter(({ changes }) => changes?.state === "kept").length : 0;
+    return { text: serverLine(language(group.chat.threadId), LINE[phase], { done: tasks.completed, total: tasks.total }), subagentGroup: { id: group.id, phase, tasks, ...(kept ? { kept } : {}), ...(reportId ? { reportId } : {}) } };
   }
   return {
     add(group: SubagentGroup): void {

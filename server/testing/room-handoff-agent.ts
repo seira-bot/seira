@@ -217,7 +217,8 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   if (entry && !entry.repeat) held.push(join(`${planPath}.reserved`, `${encodeURIComponent(botId)}.entry-${encodeURIComponent(entry.key)}`));
   if (script && !entry) {
     appendFileSync(`${planPath}.evidence.jsonl`, JSON.stringify({ botId, turnIndex, threadId: agent.SEIRA_THREAD_ID, unplanned: true, resumed, system, prompt }) + "\n");
-    throw new Error(`Unplanned fixture turn for ${botId}: ${own.slice(0, 300)}`);
+    const used = script.filter(e => !e.repeat && matches(e)).map(e => e.key).join(", ");
+    throw new Error(`Unplanned fixture turn for ${botId}: ${own.slice(0, 300)}${used ? ` (it matches ${used}, which another turn took)` : ""}`);
   }
   const plan: any = entry ?? (basePlan.turns ? basePlan.turns[turnIndex] : basePlan);
   if (!plan) { release(); throw new Error(`Unexpected extra fixture turn ${turnIndex} for ${botId}`); }

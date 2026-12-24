@@ -13,6 +13,8 @@ import type { TurnFolders } from "../folder-access.ts";
 import { execFileInGroup } from "../group-exec.ts";
 import { clip } from "../runtime/tree.ts";
 import { inSecretFolder } from "../secret-folder.ts";
+import { covers, inScope, trimSlash } from "./change-paths.ts";
+import { createKeptChanges, type BringResult, type KeptChange, type KeptLimits, type RawChange, type TaskChanges, type PutBack, type Undone } from "./kept-changes.ts";
 import type { PlannedTask } from "./plan.ts";
 
 export interface WorkspaceLimits { files: number; bytes: number }
@@ -60,7 +62,7 @@ export interface OpenWorkspace {
 
 export type WriterTask = Pick<PlannedTask, "id" | "access" | "writes">;
 
-/** Separate folders for the tasks of a group. The person's own folder is only ever read. */
+/** Separate folders for the tasks of a group. The person's own folder is only ever read, but for `bring`. */
 export interface GroupWorkspaces {
   /** Copies the folder as it is now, local changes and new files included: what every task of the group starts from.
    * A second call returns the first copy. Files that git ignores are not in it. */
@@ -71,8 +73,9 @@ export interface GroupWorkspaces {
   /** Whether the box of the request that really starts the writer keeps it to its paths. Ask it before every start: that
    * request can have more folders than the one `openWriter` looked at. */
   holds(groupId: string, open: OpenWorkspace, plan: BoxPlan): boolean;
-  /** Stores what a writer made. Call it only for a run that succeeded and whose processes have all stopped. */
-  collect(groupId: string, task: WriterTask): Promise<{ revision: string; changed: string[] }>;
+  /** Stores what a writer made, and keeps its changes for the person within the limits. Call it only for a run that
+   * succeeded and whose processes have all stopped. */
+  collect(groupId: string, task: WriterTask): Promise<{ revision: string; changed: string[]; changes?: TaskChanges }>;
   /** The frozen files with the outputs of `writers`, in a folder that is this reader's alone. Name only tasks the scheduler
    * reports as completed: an output can be stored for a run that was stopped a moment later. */
   openReader(groupId: string, taskId: string, writers: readonly string[]): Promise<OpenWorkspace & { revision: string; changed: string[] }>;
@@ -80,10 +83,24 @@ export interface GroupWorkspaces {
   openEmpty(groupId: string, taskId: string): Promise<OpenWorkspace>;
   /** Removes one task's folder. Its stored output stays. */
   discard(groupId: string, taskId: string): Promise<void>;
-  /** Removes everything kept for a group. */
+  /** The files that a task changed, or null when its changes are not kept any more. Throws when they can't be read now. */
+  changesOf(groupId: string, taskId: string): KeptChange[] | null;
+  /** Writes a task's kept changes into the person's folder, all of them or none. `folder` is the chat's folder now, and
+   * `still` is asked right before the first file is replaced. Security invariant: only the person's own action may call
+   * this, with the task as it was approved. */
+  bring(groupId: string, task: WriterTask, folder: string, still: () => boolean): Promise<BringResult>;
+  /** What the last `bring` left: "brought" once every file is in the folder, "cut" when some of them may be. */
+  standOf(groupId: string, taskId: string): "brought" | "cut" | null;
+  /** Undoes a `bring` that was cut, which has to come before the next one. `left`: files that stay, as they are not what
+   * the task wrote any more. `failed`: files that can't be put back now, so it is not undone yet. */
+  putBack(groupId: string, taskId: string): Promise<PutBack>;
+  /** Removes a task's kept changes, after it undid a `bring` that was cut. Returns the files that it could not put back. */
+  dropChanges(groupId: string, taskId: string): Promise<string[]>;
+  /** Removes everything stored for a group. */
   remove(groupId: string): Promise<void>;
-  /** Removes everything kept for the groups that are there now, but for `keep`. */
-  removeOthers(keep: readonly string[]): Promise<void>;
+  /** Removes everything stored for the groups that are there now, but for `keep`. Of a group in `changes`, what the named
+   * tasks changed stays. `undone` hears of each cut `bring` that it undid, with the files that it could not put back. */
+  removeOthers(keep: readonly string[], changes?: ReadonlyMap<string, readonly string[]>, undone?: Undone): Promise<void>;
 }
 
 export interface GroupWorkspacesOptions {
@@ -95,15 +112,13 @@ export interface GroupWorkspacesOptions {
   /** The box this server would run the request in, or null for none. */
   box: { view(request: BoxRequest): { plan: BoxPlan } | null };
   limits?: Partial<WorkspaceLimits>;
+  keptLimits?: Partial<KeptLimits>;
 }
 
 /** The workspaces of the server on this data folder: outside it, and apart from those of another server of this user. */
 export const groupWorkspacesDir = (dataDir: string, cache = process.env.XDG_CACHE_HOME ?? ""): string =>
   join(isAbsolute(cache) ? cache : join(homedir(), ".cache"), "seira", "group-workspaces", createHash("sha256").update(resolve(dataDir)).digest("hex").slice(0, 16));
 
-const trimSlash = (path: string) => path.replace(/\/$/, "");
-const covers = (outer: string, inner: string) => outer === "." || inner === outer || inner.startsWith(`${outer}/`);
-const inScope = (task: WriterTask, path: string) => task.writes.some((write) => covers(trimSlash(write), path));
 const nul = (text: string) => text.split("\0").filter(Boolean);
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const missing = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
@@ -264,6 +279,8 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
   const storeOf = (groupId: string) => join(storeDir, part(groupId));
   const workspaceOf = (groupId: string, taskId: string) => join(workspacesDir, part(groupId), part(taskId));
 
+  const kept = createKeptChanges({ storeDir, storeOf, removeTree, ...(options.keptLimits ? { limits: options.keptLimits } : {}) });
+
   function load(groupId: string): State | null {
     let text: string;
     try { text = readFileSync(join(storeOf(groupId), "state.json"), "utf8"); } catch (error) { if (missing(error)) return null; throw error; }
@@ -411,6 +428,28 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
     });
   }
 
+  /** What differs between the frozen files and a stored output. */
+  async function diff(groupId: string, base: string, tree: string): Promise<RawChange[]> {
+    const fields = nul((await withIndex(groupId, (index) => git(groupId, ["diff-tree", "-r", "-z", "--raw", "--no-renames", base, tree], { tree: storeOf(groupId), index }))).out);
+    return Array.from({ length: fields.length / 2 }, (_none, at) => {
+      const [before, after, was, is] = fields[at * 2]!.slice(1).split(" ");
+      return { path: fields[at * 2 + 1]!, modes: [before!, after!], ids: [was!, is!] };
+    });
+  }
+
+  const blobs = (groupId: string) => ({
+    async sizes(ids: string[]): Promise<number[]> {
+      const { out } = await withIndex(groupId, (index) => git(groupId, ["cat-file", "--batch-check=%(objectsize)"], { tree: storeOf(groupId), index, input: ids.map((id) => `${id}\n`).join("") }));
+      const sizes = out.split("\n").slice(0, ids.length).map(Number);
+      if (sizes.length !== ids.length || !sizes.every(Number.isSafeInteger)) throw new Error("git did not say how large the changed files are");
+      return sizes;
+    },
+    write: (dir: string, named: ReadonlyArray<readonly [string, string]>) => withIndex(groupId, async (index) => {
+      await git(groupId, ["update-index", "-z", "--index-info"], { tree: dir, index, input: named.map(([name, id]) => `100644 ${id}\t${name}\0`).join("") });
+      await git(groupId, ["checkout-index", "--all", "--quiet"], { tree: dir, index });
+    }),
+  });
+
   /** Makes a write path that does not exist yet, since a box can only give what is there. */
   function openScope(cwd: string, state: State, write: string): string {
     const path = trimSlash(write);
@@ -455,9 +494,10 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
     if (task.access !== "write" || !task.writes.length) throw new Error(`task ${task.id} does not write`);
   }
 
-  const remove = (groupId: string) => inTurn(groupId, async () => {
-    try { removeTree(join(workspacesDir, part(groupId))); } finally { removeTree(storeOf(groupId)); }
+  const trim = (groupId: string, taskIds: readonly string[], undone?: Undone) => inTurn(groupId, async () => {
+    try { removeTree(join(workspacesDir, part(groupId))); } finally { await kept.trim(groupId, taskIds, undone); }
   });
+  const remove = (groupId: string) => trim(groupId, []);
 
   /** The groups that have files here. Security invariant: a folder that is a link, or another user's, is never emptied, and
    * a name that no group can have is not ours to remove. */
@@ -523,20 +563,23 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
       const state = frozen(groupId);
       forget(groupId, state, task.id);
       const cwd = realpathSync(workspaceOf(groupId, task.id));
-      const { tree, leftOut } = await withIndex(groupId, async (index) => {
+      const { tree, leftOut, ignored } = await withIndex(groupId, async (index) => {
         await git(groupId, ["read-tree", state.base], { tree: cwd, index });
         const known = new Set(nul((await git(groupId, ["ls-files", "-z"], { tree: cwd, index })).out));
         const unused = untouched(cwd, task);
         const listed = await listFiles(groupId, cwd, { index });
-        return store(groupId, cwd, { ...listed, paths: listed.paths.filter((path) => known.has(path) || !unused.has(path)) });
+        // The copy holds nothing that git ignores, so the task made these. A folder counts once.
+        const ignored = nul((await git(groupId, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory"], { tree: cwd, index })).out).filter((path) => !unused.has(path)).length;
+        return { ...await store(groupId, cwd, { ...listed, paths: listed.paths.filter((path) => known.has(path) || !unused.has(path)) }), ignored };
       });
       if (leftOut.length) throw new WorkspaceRefusal("cannot_keep", "The task made something that cannot be copied (a nested repository, a link out of the folder, or an unreadable file)", leftOut.map(({ path }) => path));
-      const changed = nul((await withIndex(groupId, (index) => git(groupId, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", state.base, tree], { tree: cwd, index }))).out);
+      const raw = await diff(groupId, state.base, tree), changed = raw.map(({ path }) => path);
       const outside = changed.filter((path) => !inScope(task, path) || state.leftOut.some((left) => covers(left.path, path) || covers(path, left.path)));
       if (outside.length) throw new WorkspaceRefusal("outside_scope", "The task changed files it was not allowed to change", outside);
+      const changes = await kept.keep(groupId, task.id, state.folder, raw, ignored, blobs(groupId));
       state.outputs[task.id] = { tree, changed };
       save(groupId, state);
-      return { revision: tree, changed };
+      return { revision: tree, changed, ...(changes ? { changes } : {}) };
     }),
 
     openReader: (groupId, taskId, writers) => inTurn(groupId, async () => {
@@ -586,11 +629,19 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
     }),
 
     discard: (groupId, taskId) => inTurn(groupId, async () => removeTree(workspaceOf(groupId, taskId))),
+    changesOf: kept.list,
+    bring: (groupId, task, into, still) => inTurn(groupId, async () => {
+      writerOnly(task);
+      return kept.bring(groupId, task, into, still);
+    }),
+    standOf: kept.standOf,
+    putBack: (groupId, taskId) => inTurn(groupId, () => kept.putBack(groupId, taskId)),
+    dropChanges: (groupId, taskId) => inTurn(groupId, async () => kept.drop(groupId, taskId)),
     remove,
-    async removeOthers(keep) {
-      const kept = new Set(keep);
-      const gone = new Set([workspacesDir, storeDir].flatMap(groupsIn).filter((id) => !kept.has(id)));
-      const ends = await Promise.allSettled([...gone].map(remove));
+    async removeOthers(keep, changes = new Map(), undone) {
+      const open = new Set(keep);
+      const over = new Set([workspacesDir, storeDir].flatMap(groupsIn).filter((id) => !open.has(id)));
+      const ends = await Promise.allSettled([...over].map((id) => { const tasks = changes.get(id); return trim(id, tasks ?? [], undone); }));
       const failed = ends.find((end) => end.status === "rejected");
       if (failed) throw failed.reason;
     },

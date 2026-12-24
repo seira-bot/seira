@@ -26,6 +26,8 @@ export type CoordinateBotsCall = {
   answers?: string;
   /** Files that travel with the work, already in the attachment store (server/host/handoff-files.ts). */
   files?: readonly PassedFile[];
+  /** Assignment ids: earlier hand-offs of the same goal that must be done before this one starts. */
+  waitsFor?: string[];
   /** start_thread's report_back: the one target is the sender's own new thread, run on this model. */
   ownThread?: { modelSelection?: ModelSelection };
   /** post_to_thread: one message into this existing thread; wake starts a run there, else it waits for the next one. */
@@ -79,6 +81,10 @@ export interface HandoffView {
   asked?: string;
   goalRunId?: string;
   requestThread?: RequestThread;
+  /** While it has not started: the earlier hand-offs that must be done first. */
+  waitsFor?: string[];
+  /** One of `waitsFor` will never be done: it waits until the person starts or closes it. */
+  blocked?: true;
 }
 
 export interface BeginTurnRequest {
@@ -128,6 +134,7 @@ export interface HandoffOptions {
   doneWhen?: string;
   /** The target is a new thread of the requester's own bot (start_thread with report_back). */
   ownThread?: boolean;
+  waitsFor?: string[];
 }
 
 export type RoomAddress = Pick<HandoffView, "groupId" | "threadId" | "botId">;
@@ -168,6 +175,11 @@ export interface CoordinatorHost {
    * chain, the Chief conversation's level. A Chief's level flows into a room with the hand-off, never onto the shared thread,
    * so it resolves from `source`, the requester's node, whose parents lead up the chain. */
   levelOf(target: RoomAddress, source?: HandoffView): { level: Level; chief?: Level; driverKind?: string };
+  /** Work that waited is about to take its first turn: its thread loses what the conversations that handed it on can no
+   * longer give. `handed`: the level that its thread was given down a Chief's chain. */
+  lowerLevel?(node: HandoffView, source: HandoffView | undefined): void;
+  /** The question for the person when the work `node` waited for was not done; `lost` holds the bots that were to do it. */
+  blockedQuestion?(node: HandoffView, lost: readonly string[]): string;
   chiefOf(address: RoomAddress): boolean;
   /** What the cut turn already did outward (sent, posted, paid): a turn that acted outward is not run again. */
   outward?(node: HandoffView): string[];
@@ -219,6 +231,10 @@ export interface Coordinator {
   endTurn(id: string, result: HostTurnResult): void;
   /** The parked node's next turn carries `text`, given by the person unless `by` says otherwise. */
   answerNode(id: string, text: string, by?: Answerer): boolean;
+  /** The person starts work although what it waited for was not done. False when `id` is not blocked on that. */
+  startBlocked(id: string): boolean;
+  /** The person closes work that `startBlocked` could start. Like a Stop: no bot hands the same request to its bot again. */
+  closeBlocked(id: string): void;
   answerRoot(id: string, text: string): boolean;
   /** Live nodes assigned to this bot that are parked on the person or on their requester. */
   parkedFor(botId: string): HandoffView[];

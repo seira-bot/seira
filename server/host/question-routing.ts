@@ -76,7 +76,8 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
   };
 
   function waitingOn(target: BotRecord): Waiting[] {
-    const parked = deps.parkedFor(target.id).filter((node) => node.parentId && !node.groupId && (!node.cards?.length || signInsOnly(node)))
+    // Security invariant: only the person starts work whose earlier hand-off was not done.
+    const parked = deps.parkedFor(target.id).filter((node) => !node.blocked && node.parentId && !node.groupId && (!node.cards?.length || signInsOnly(node)))
       .map((node) => ({ threadId: node.threadId, question: withDefault(node.question ?? "").question, node }));
     const live = store.tasks(target.id).flatMap((task) => {
       if (!deps.hasLive(task.threadId)) return [];
@@ -110,6 +111,11 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     const pick = input.answers !== undefined ? waiting.find((one) => one.node?.id === input.answers)
       : waiting.find((one) => one.node !== undefined && input.senderNode?.carrying?.includes(one.node.id) === true && (!input.selected || one.threadId === input.threadId))
         ?? waiting.find((one) => ownWork(one.node) && (one.card !== undefined || !one.node.cards?.length));
+    const asked = input.answers === undefined ? undefined : deps.node(input.answers);
+    if (asked?.blocked && asked.botId === target.id && deps.mayReach(input.senderThreadId, asked.threadId)) {
+      return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
+        detail: "that work has not started, because work it waits for was not done: only the person starts or closes it, on its card. Do not hand it out another way" });
+    }
     const refused = () => input.answers === undefined ? undefined : peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
       detail: `nothing of ${target.name}'s waits on an answer as ${input.answers}: it was answered or its work ended. Send it without answers if it still needs doing` });
     // A question in words only the person can answer; a wait on a card (a sign-in) is still settled from elsewhere.

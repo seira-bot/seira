@@ -19,8 +19,8 @@ export type SettledSend = "sent" | "failed" | "never_left";
 
 export type SentMessage = { bot: string; at: number };
 
-/** `detail` is the id of the bot. For a handoff it is `<from> <to>`. */
-export type ActivityRow = { at: number; event: "sent" | "unsent" | "handoff"; detail: string };
+/** `detail` is the id of the bot. For a handoff it is `<from> <to>`. `given`: the person gave a chat to the bot. */
+export type ActivityRow = { at: number; event: "sent" | "unsent" | "handoff" | "given"; detail: string };
 
 /** The day of the limit is the day of this computer. */
 export function startOfDay(at: number): number {

@@ -28,6 +28,12 @@ to 50 messages from before the oldest one that Seira has. Your phone must be on
 and have internet. If it does not answer, choose **Try again**. Older messages do
 not make a bot answer and do not count as unread.
 
+After you write in a chat from your phone, bots stay quiet there for 30 minutes. A
+banner in the chat says until when. **Let bots answer now** ends the quiet time, and a bot
+gets the last message that nobody answered yet. **Hand to…** gives the chat to
+another bot or department that answers it, and does not end the quiet time.
+**Unsend** deletes a message of a bot for everyone, while WhatsApp still allows it.
+
 ## Who can use the preview
 
 You need access to WhatsApp Agents in your WhatsApp account. You must create

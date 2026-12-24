@@ -48,6 +48,10 @@ export interface BoardCard {
   routineId?: string;
   /** The bot's question, when the state is needs-input. */
   question?: string;
+  /** On a hand-off that has not started: the cards (`handoff:<assignment id>`) of the earlier hand-offs that must be done
+   * first and are not, of those that the viewer may see. With the state needs-input, one of them failed or was stopped, and
+   * a person starts this one (a move to Working) or closes it (a move to Done). */
+  waitsFor?: string[];
   /** The failure's own words, when the state is failed. */
   error?: string;
   /** What was asked for, for a handoff. */

@@ -322,7 +322,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "handoffs",
     name: "Threads and handoffs",
     place: "Bot threads in the sidebar",
-    does: "A bot can hand work to another bot, open a separate thread on itself, or run parts of one job in parallel. Each thread has its own history and shows in the sidebar. Work from a linked server shows \"from\" and that server's name.",
+    does: "A bot can hand work to another bot, also work that waits for other work, open a separate thread on itself, or run parts of one job in parallel. Each thread has its own history and shows in the sidebar. Work from a linked server names it.",
     releaseNotes: ["linkedServerName"],
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
   },
@@ -541,7 +541,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "helper-tasks",
     name: "Helper tasks",
     place: "A card in a bot's own chat, after the bot proposes helper tasks",
-    does: "A bot splits a job into 1 to 5 tasks, each on a model the person allowed in helper-models. The card shows the plan. Only the person approves it, stops a task or stops all. The results come as one message. Not in groups or automations.",
+    does: "A bot splits a job into up to 5 tasks on models allowed in helper-models. On the card the person approves, stops tasks, and brings changed files into the folder or discards them. Results are one message. Not in groups or automations.",
     tools: ["propose_helpers"],
   },
   {
@@ -882,7 +882,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-activity",
     name: "WhatsApp activity",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Activity tab (shown only while the WhatsApp preview is on)",
-    does: "Lists what bots did with one number, the newest first: a message sent, a message unsent, or a chat handed to another bot, each with its time. It shows no words and no names of chats.",
+    does: "Lists what bots did with one number, the newest first: a message sent, a message unsent, or a chat that a bot or you handed over, each with its time. It shows no words and no names of chats.",
   },
   {
     id: "whatsapp-chats",
@@ -898,9 +898,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "whatsapp-chat-actions",
-    name: "Quiet bots in a WhatsApp chat",
+    name: "Answer, hand over or unsend in a WhatsApp chat",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
-    does: "After the person writes from the phone, a banner in the chat says until when bots stay quiet there. That is 30 minutes after the last message from the phone.",
+    does: "After you write from the phone, bots stay quiet in that chat for 30 minutes. A banner says until when, with Let bots answer now and Hand to… for another bot or department. Unsend deletes a bot message for everyone, for about two days.",
   },
   {
     id: "whatsapp-bot-tools",

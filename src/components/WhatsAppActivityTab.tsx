@@ -13,6 +13,7 @@ function when(at: number): string {
 
 function lineText(line: WhatsAppActivityLine, botName: (id: string) => string): string {
   if (line.event === "handoff") return t("apps.whatsapp.activity.handoff", { name: botName(line.bot), to: botName(line.to) });
+  if (line.event === "given") return t("apps.whatsapp.activity.given", { to: botName(line.to) });
   return t(`apps.whatsapp.activity.${line.event}` as const, { name: botName(line.bot) });
 }
 

@@ -11,6 +11,11 @@ it("is listed only where groups are turned on, and never in a room", () => {
   expect(names({ SEIRA_SUBAGENT_GROUPS: "1" }).filter((name) => !names({}).includes(name))).toEqual(["propose_helpers"]);
 });
 
+it("says that the person decides on the files a task changed, and the bot can't", () => {
+  const described = JSON.stringify(availableTools(catalogProfileFromEnv({ SEIRA_SUBAGENT_GROUPS: "1" })).find(({ name }) => name === "propose_helpers"));
+  expect(described).toContain("the person brings its changes into this chat's folder or discards them, on the card; you can't do either");
+});
+
 it("sends the tasks alone, and tells the bot to wait for the person or what to correct", async () => {
   const sent: unknown[] = [];
   const call = (answer: Record<string, unknown>) => callProposeHelpersTool({ tasks: [{ id: "a" }], approve: true }, async (path, init) => { sent.push([path, JSON.parse(init.body)]); return answer; });

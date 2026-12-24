@@ -64,9 +64,10 @@ it("gives a bot that is gone a plain name, and never its id", async () => {
     { at: NOW, event: "sent", bot: "gone-id" },
     { at: NOW, event: "unsent", bot: "gone-id" },
     { at: NOW, event: "handoff", bot: "gone-id", to: "gone-too" },
+    { at: NOW, event: "given", to: "b2" },
   ]);
   await show();
-  expect(rows()).toEqual(["Removed bot sent a message", "A message from Removed bot was unsent", "Removed bot handed a chat to Removed bot"]);
+  expect(rows()).toEqual(["Removed bot sent a message", "A message from Removed bot was unsent", "Removed bot handed a chat to Removed bot", "You handed a chat to Kiri"]);
   expect(host.innerHTML).not.toMatch(/gone-/u);
 });
 

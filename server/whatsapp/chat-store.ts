@@ -774,7 +774,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     delivery,
     imports,
     inbox,
-    outbox: { ...outbox, sent: (numberId, chat, id) => outbox.sent(numberId, chatOf(numberId, chat), id) },
+    outbox: { ...outbox, sent: (numberId, chat, id) => outbox.sent(numberId, chatOf(numberId, chat), id), messageId: (numberId, chat, seq) => outbox.messageId(numberId, chatOf(numberId, chat), seq) },
     chatOf: (numberId, address) => chatOf(numberId, address),
     chatsOf: addresses.chatsOf,
     store(numberId, message, source) {

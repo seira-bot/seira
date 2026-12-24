@@ -17,9 +17,9 @@ import { createWhatsAppNumbers, type WhatsAppNumbers } from "./numbers.ts";
 import { openWhatsAppNumberSettings, type WhatsAppNumberSettings } from "./number-settings.ts";
 import { type NumbersConfigStore, openNumbersConfig } from "./numbers-config.ts";
 import { createOwnPhones } from "./own-phones.ts";
+import { createWhatsAppPersonActions, type WhatsAppPersonActions } from "./person-actions.ts";
 import { attachChatStore } from "./store-events.ts";
 import { WHATSAPP_ACTIVITY_LIMIT, type WhatsAppActivityLine } from "../../shared/whatsapp-activity.ts";
-import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
 import { createWhatsAppSupervisor, type WhatsAppSupervisorOptions } from "./supervisor.ts";
 import { keepWhatsAppUpdated } from "./update.ts";
 
@@ -48,8 +48,6 @@ export interface WhatsAppHostDeps extends Omit<WhatsAppDeliveryDeps, "mayStart">
   olderTimeoutMs?: number;
 }
 
-export type UnsendResult = "unsent" | "no_message" | "too_late" | "failed" | "not_running";
-
 export interface WhatsAppHost {
   /** Starts everything, if this server may and the program is installed. Does nothing when it runs. */
   start(): void;
@@ -58,14 +56,12 @@ export interface WhatsAppHost {
   /** Stops for good, because the server ends: a later start does nothing. */
   close(): Promise<void>;
   running(): boolean;
-  /** Let bots answer now: ends the quiet period of a chat. */
-  endQuiet(numberId: string, chat: string): "ended" | "no_chat" | "not_running";
+  /** What the person does in a chat. Undefined while WhatsApp does not run. */
+  person(): WhatsAppPersonActions | undefined;
   /** A bot calls one of its WhatsApp tools. */
   tool(name: string, caller: WhatsAppCaller, args: Record<string, unknown>): Promise<ToolAnswer>;
   /** The bot handles chats of a number, so its own conversations have the WhatsApp tools. */
   handles(bot: string): boolean;
-  /** Deletes a message that a bot sent, for everyone. */
-  unsend(numberId: string, chat: string, message: string): Promise<UnsendResult>;
   /** What bots did with a number, the newest first. */
   activity(numberId: string): WhatsAppActivityLine[] | "no_number" | "not_running";
   /** The linked numbers. Undefined while WhatsApp does not run. */
@@ -92,7 +88,7 @@ export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | 
   };
 }
 
-type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; settings: WhatsAppNumberSettings; inbox: WhatsAppInbox; older: OlderMessages; request: WhatsAppDriver["request"]; detach: (() => void)[] };
+type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; settings: WhatsAppNumberSettings; inbox: WhatsAppInbox; person: WhatsAppPersonActions; older: OlderMessages; detach: (() => void)[] };
 
 export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   const log = deps.log ?? ((line: string) => console.warn(`whatsapp: ${line}`));
@@ -160,9 +156,12 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
         runningTurns: deps.runningTurns, departments: deps.departments, log,
       });
       detach.push(() => links.stop());
-      const inbox = createWhatsAppInbox({
-        chats, departments: deps.departments, now: deps.now ?? Date.now,
-        number: (id) => (removals.pending().includes(id) ? undefined : numbers.number(id)),
+      const now = deps.now ?? Date.now;
+      const number = (id: string) => (removals.pending().includes(id) ? undefined : numbers.number(id));
+      const inbox = createWhatsAppInbox({ chats, departments: deps.departments, now, number });
+      const person = createWhatsAppPersonActions({
+        chats, inbox, number, request, now, open: () => open, run: delivery.run, answeredNow: delivery.answeredNow,
+        departments: deps.departments, runningTurns: deps.runningTurns, canConfine: deps.canConfine,
       });
       const older = createOlderMessages({ request, inbox, rows: chats.inbox, ...(deps.olderTimeoutMs === undefined ? {} : { timeoutMs: deps.olderTimeoutMs }) });
       detach.push(() => older.stop());
@@ -177,7 +176,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       }
       driver.start();
       delivery.run();
-      return { driver, chats, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, chats, driver, removals, phones, log }), settings, inbox, older, request, detach };
+      return { driver, chats, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, chats, driver, removals, phones, log }), settings, inbox, person, older, detach };
     } catch (error) {
       for (const run of detach) run();
       chats.close();
@@ -225,14 +224,12 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     imports: () => current?.chats.imports,
     inbox: () => (available() ? current?.inbox : undefined),
     older: () => (available() ? current?.older : undefined),
-    endQuiet(numberId, chat) {
-      if (!current) return "not_running";
-      return current.chats.delivery.endQuiet(numberId, chat) ? "ended" : "no_chat";
-    },
+    person: () => (available() ? current?.person : undefined),
     activity(numberId) {
       if (!current) return "not_running";
       if (!current.numbers.list().some(({ id }) => id === numberId)) return "no_number";
       return current.chats.outbox.activity(numberId, WHATSAPP_ACTIVITY_LIMIT).map(({ at, event, detail }) => {
+        if (event === "given") return { at, event, to: detail };
         const [bot = "", to = ""] = detail.split(" ");
         return event === "handoff" ? { at, event, bot, to } : { at, event, bot };
       });
@@ -254,20 +251,6 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       } catch {
         return false;
       }
-    },
-    async unsend(numberId, address, message) {
-      const running = current;
-      if (!running || !available()) return "not_running";
-      const chat = running.chats.chatOf(numberId, address);
-      const sent = running.chats.outbox.sent(numberId, chat, message);
-      if (!sent) return "no_message";
-      if ((deps.now ?? Date.now)() - sent.at >= WHATSAPP_UNSEND_WINDOW_MS) return "too_late";
-      const result = await running.request({ type: "revoke", number: numberId, chat, message });
-      if (!result.ok) return "failed";
-      if (current !== running) return "not_running";
-      running.chats.store(numberId, { chat, id: message, sender: running.chats.delivery.ownAddresses(numberId)?.[0] ?? "self@s.whatsapp.net", from_me: true, at: sent.at, kind: "text", change: "delete" }, "live");
-      running.chats.outbox.note(numberId, "unsent", sent.bot);
-      return "unsent";
     },
   };
 }

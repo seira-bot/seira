@@ -9,7 +9,8 @@ import { setLocale } from "./i18n";
 import { setInterfaceMode } from "./interface-mode";
 import { useWhatsAppChats, WHATSAPP_CHATS_POLL_MS, whatsappMessageView } from "./whatsapp-chats";
 
-const BOTS = [{ id: "b1", name: "Kiri" }];
+const BOTS = [{ id: "b1", name: "Kiri" }, { id: "b2", name: "Rhea" }];
+const HANDLERS = [{ id: "b1", name: "Kiri", kind: "bot" as const }, { id: "b2", name: "Rhea", kind: "bot" as const }, { id: "Sales", name: "Sales", kind: "department" as const }];
 const NUMBERS = [{ id: "n1", name: "Shop" }];
 const NAMES = { bots: BOTS, number: "Shop" };
 const LIST = "/api/whatsapp/numbers/n1/chats";
@@ -22,6 +23,7 @@ let chats: WhatsAppChatRecord[];
 let messages: Record<string, WhatsAppMessageRecord[]>;
 /** What the phone does with a request for older messages. Undefined: the server does not offer it. */
 let phone: (() => Promise<unknown>) | undefined;
+let refusePosts: { status: number; body: unknown } | null;
 let refuse: { status: number; body: unknown } | null;
 
 const chat = (id: string, more: Partial<WhatsAppChatRecord> = {}): WhatsAppChatRecord => ({ id, kind: "direct", phoneEnd: "0001", at: NOW, unread: 0, waiting: false, private: false, ...more });
@@ -29,7 +31,7 @@ const said = (id: string, more: Partial<WhatsAppMessageRecord> = {}): WhatsAppMe
 
 function Probe({ number }: { number: string }) {
   const controls = useWhatsAppChats(BOTS, NUMBERS);
-  return number === "" ? null : createElement(WhatsAppChatsTab, { key: number, numberId: number, controls, handlers: [] });
+  return number === "" ? null : createElement(WhatsAppChatsTab, { key: number, numberId: number, controls, handlers: HANDLERS });
 }
 const render = (number = "n1") => act(async () => { root.render(createElement(Probe, { number })); });
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -47,6 +49,7 @@ beforeEach(() => {
   refuse = null;
   phone = undefined;
   setInterfaceMode("advanced");
+  refusePosts = null;
   chats = [chat("c_1", { unread: 2, last: said("9"), bot: "b1" }), chat("c_2", { kind: "group", title: "Buyers", waiting: true, last: said("8", { phoneEnd: "0002" }) })];
   messages = { c_1: [said("1"), said("9")], c_2: [said("8", { phoneEnd: "0002" })] };
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
@@ -54,8 +57,9 @@ beforeEach(() => {
     requests.push({ method, path, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
     const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     if (refuse) return answer(refuse.status, refuse.body);
+    if (refusePosts && method === "POST" && !path.endsWith("/seen")) return answer(refusePosts.status, refusePosts.body);
     const url = new URL(path, "http://localhost"), limit = Number(url.searchParams.get("limit")), filter = url.searchParams.get("filter");
-    const id = /chats\/([^/]+)\/(messages|seen|private|older)$/.exec(url.pathname)?.[1];
+    const id = /chats\/([^/]+)\/(?:messages|seen|private|older|answer-now|hand-to|messages\/\d+\/unsend)$/.exec(url.pathname)?.[1];
     const found = chats.find((one) => one.id === id);
     if (id !== undefined && !found) return answer(404, { error: "No such chat.", code: "no_chat" });
     if (found && url.pathname.endsWith("/private")) {
@@ -66,6 +70,20 @@ beforeEach(() => {
       return answer(200, { ok: true });
     }
     if (found && url.pathname.endsWith("/older")) return answer(200, { result: await phone!() });
+    if (found && url.pathname.endsWith("/answer-now")) {
+      chats = chats.map((one) => (one.id === id ? { ...one, quietUntil: undefined } : one));
+      return answer(200, { ok: true });
+    }
+    if (found && url.pathname.endsWith("/hand-to")) {
+      const to = JSON.parse(String(init.body)) as { kind: string; id: string };
+      chats = chats.map((one) => (one.id === id ? { ...one, bot: to.kind === "bot" ? to.id : "b2" } : one));
+      return answer(200, { ok: true });
+    }
+    if (found && url.pathname.endsWith("/unsend")) {
+      const message = url.pathname.split("/").at(-2);
+      messages[id!] = messages[id!]!.map(({ text: words, ...one }) => (one.id === message ? { ...one, deleted: true } : { ...one, text: words }));
+      return answer(200, { ok: true });
+    }
     if (found && method === "POST") {
       chats = chats.map((one) => (one.id === id ? { ...one, unread: 0 } : one));
       return answer(200, { ok: true });
@@ -243,15 +261,98 @@ describe("an open chat", () => {
     expect(host.querySelectorAll("ul > li [dir=auto]")).toHaveLength(70);
     expect(button("Show earlier messages")).toBeUndefined();
   });
+});
 
-  it("says that bots are quiet, and offers nothing that does not work yet", async () => {
-    chats = [chat("c_1", { quietUntil: NOW + 60_000 })];
-    messages.c_1 = [said("1", { side: "out", bot: "b1" })];
+describe("what the person does in a chat", () => {
+  const banner = () => host.querySelector("[data-whatsapp-quiet]");
+  const alert = () => host.querySelector("[role=alert]")?.textContent;
+  const posts = () => requests.filter(({ method, path }) => method === "POST" && !path.endsWith("/seen"));
+  const time = (at: number) => new Date(at).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
+
+  beforeEach(() => {
+    chats = [chat("c_1", { quietUntil: NOW + 25 * 60_000, bot: "b1" })];
+    messages.c_1 = [said("1"), said("2", { side: "out", bot: "b1" }), said("3", { side: "out" })];
+  });
+  const open = async () => {
     await render();
     await click(row("c_1"));
-    expect(host.querySelector("[data-whatsapp-quiet]")?.textContent).toContain("Bots stay quiet in this chat until");
-    expect(text()).toContain("Kiri");
-    for (const label of ["Let bots answer now", "Hand to…", "Unsend"]) expect(button(label)).toBeUndefined();
+  };
+  const unsend = async () => {
+    await click(button(`Unsend the message sent at ${time(NOW)}`));
+    await click(host.querySelector<HTMLElement>("[role=group][aria-label^=Unsend] button"));
+  };
+
+  it("sees until when bots are quiet, and the banner goes at that time (AC-14)", async () => {
+    await open();
+    expect(banner()?.textContent).toContain(`Bots stay quiet in this chat until ${time(NOW + 25 * 60_000)}.`);
+    await pass(25 * 60_000 + 60);
+    expect(banner()).toBeNull();
+  });
+
+  it("lets bots answer now (AC-15)", async () => {
+    await open();
+    await click(button("Let bots answer now"));
+    expect(posts()).toEqual([{ method: "POST", path: `${LIST}/c_1/answer-now`, body: {} }]);
+    expect(banner()).toBeNull();
+    expect(document.activeElement).toBe(button("Back to chats"));
+  });
+
+  it("hands the chat to another bot or department, and sees who has it", async () => {
+    await open();
+    await click(button("Hand to…"));
+    await click(button("Sales"));
+    expect(text()).toContain("Handled by Rhea");
+    expect(banner()).not.toBeNull();
+    await click(button("Hand to…"));
+    await click(button("Kiri"));
+    expect(text()).toContain("Handled by Kiri");
+    expect(posts()).toEqual([{ kind: "department", id: "Sales" }, { kind: "bot", id: "b1" }].map((body) => ({ method: "POST", path: `${LIST}/c_1/hand-to`, body })));
+  });
+
+  it("unsends a message of a bot, and only that one (AC-19)", async () => {
+    await open();
+    await unsend();
+    expect(posts()).toEqual([{ method: "POST", path: `${LIST}/c_1/messages/2/unsend`, body: {} }]);
+    expect(text()).toContain("This message was deleted");
+    expect(text()).not.toContain("words 2");
+    expect(text()).toContain("words 3");
+    expect(alert()).toBeUndefined();
+  });
+
+  it.each([
+    ["too_late", 409, "It's too late to unsend this message. WhatsApp allows it for about two days."],
+    ["no_message", 404, "This message isn't there any more."],
+    ["failed", 502, "WhatsApp didn't unsend the message. Try again."],
+    ["unsure", 504, "Seira can't tell if the message is gone. Look at the chat on your phone."],
+    ["not_running", 409, "WhatsApp isn't running now. Try again later."],
+    ["new_code", 500, "WhatsApp didn't unsend the message. Try again."],
+  ])("says why a message was not unsent: %s", async (code, status, words) => {
+    await open();
+    refusePosts = { status, body: { error: "No.", code } };
+    await unsend();
+    expect(alert()).toBe(words);
+    expect(text()).toContain("words 2");
+  });
+
+  it("says why the chat stays as it is, and tries again on a click", async () => {
+    await open();
+    refusePosts = { status: 409, body: { error: "No.", code: "cannot" } };
+    await click(button("Hand to…"));
+    await click(button("Rhea"));
+    expect(alert()).toBe("Rhea can't answer this chat.");
+    expect(text()).toContain("Handled by Kiri");
+    refusePosts = { status: 500, body: { error: "No." } };
+    await click(button("Hand to…"));
+    await click(button("Sales"));
+    expect(alert()).toBe("Couldn't hand the chat to Sales. Try again.");
+    await click(button("Let bots answer now"));
+    expect(alert()).toBe("Bots still stay quiet here. Try again.");
+    refusePosts = { status: 409, body: { error: "No.", code: "not_running" } };
+    await click(button("Let bots answer now"));
+    expect(alert()).toBe("WhatsApp isn't running now. Try again later.");
+    refusePosts = null;
+    await click(button("Let bots answer now"));
+    expect(banner()).toBeNull();
   });
 });
 

@@ -551,6 +551,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/storage/tmp/clear
 /api/subagent-groups/:id
 /api/subagent-groups/:id/approve
+/api/subagent-groups/:id/bring
+/api/subagent-groups/:id/discard
 /api/subagent-groups/:id/stop
 /api/subagent-groups/models
 /api/sync
@@ -678,6 +680,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/whatsapp/numbers/:id/activity
 /api/whatsapp/numbers/:id/chats
 /api/whatsapp/numbers/:id/chats/:id/answer-now
+/api/whatsapp/numbers/:id/chats/:id/hand-to
 /api/whatsapp/numbers/:id/chats/:id/messages
 /api/whatsapp/numbers/:id/chats/:id/messages/:id/unsend
 /api/whatsapp/numbers/:id/chats/:id/older
