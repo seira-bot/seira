@@ -19,7 +19,8 @@ export function createWorkspaceStarting({ page, inFront }) {
       current = { name: !place || place.id === LOCAL_ID ? null : place.name };
       send();
       // A click in the rail leaves the keyboard there, and a screen reader hears a dialog only in the focused page.
-      if (inFront()) page()?.focus();
+      const shown = page();
+      if (shown && inFront()) shown.focus();
       return () => { if (mine === turn) { current = null; send(); } };
     },
     /** The new workspace's page comes next: it must not say this again. */

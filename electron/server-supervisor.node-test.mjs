@@ -594,6 +594,15 @@ test("the message takes the keyboard from the rail, but never from another app",
   assert.deepEqual(behind.focuses, []);
 });
 
+test("with no window open, a switch still works and leaves nothing locked", async (t) => {
+  const { context, said, targetDir } = switchFixture(t);
+  context.mainWindow = null;
+  assert.deepEqual(plain(await context.switchLocalEnvironmentTo(targetDir, "l1")), { ok: true });
+  assert.equal(context.localSwitchInFlight, false);
+  assert.deepEqual(plain(context.serverSupervisor.calls), ["pause", "resume"]);
+  assert.deepEqual(said, ["load"]);
+});
+
 test("a page loaded again while the workspace starts says so again, and the new workspace's own page does not", async (t) => {
   let loaded;
   const ready = () => context.workspaceStarting.pageReady();
