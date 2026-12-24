@@ -95,6 +95,18 @@ describe("the list", () => {
     expect(ids()).toEqual([b, c]);
   });
 
+  it("does not read at a glance while the page is open or after it is gone", async () => {
+    await render(true, true);
+    expect(sent("GET")).toHaveLength(1);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(sent("GET")).toHaveLength(1);
+    await render(false, true);
+    const before = sent("GET").length;
+    await render(false, false);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(sent("GET")).toHaveLength(before);
+  });
+
   it("shows no problem at a glance: a failed read keeps the list, and a refused one leaves none", async () => {
     await render(false, true);
     answers.GET = async () => ({ status: 500, body: {} });

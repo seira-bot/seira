@@ -18,9 +18,10 @@ function hintOf({ role, department }: WhatsAppNumberOfBot): string {
 export function WhatsAppNumberRows({ bot, card = false }: { bot: Pick<Bot, "id" | "section" | "movedTo">; card?: boolean }) {
   const { state } = useStore();
   const admin = useOwnerOrAdmin() === true;
+  const available = admin && state.config?.whatsappPreview === true && !bot.movedTo;
   const [opened, setOpened] = useState<string | null>(null);
-  const controls = useWhatsAppNumbers(admin && opened !== null, state.bots, admin);
-  if (!admin) return null;
+  const controls = useWhatsAppNumbers(available && opened !== null, state.bots, available);
+  if (!available) return null;
   const rows = numbersOfBot(controls.numbers ?? [], bot).map((number) => (
     <NavRow
       key={number.id}

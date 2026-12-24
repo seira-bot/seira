@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
+import { WHATSAPP_NUMBERS_POLL_MS } from "@/lib/whatsapp-numbers";
 import type { WhatsAppNumberRecord } from "../../../shared/whatsapp-numbers";
 
 type Holder = WhatsAppNumberRecord["holders"][number];
@@ -13,6 +14,7 @@ const fixture = vi.hoisted(() => ({
   state: {
     bots: [{ id: "b1", name: "Kiri", section: "Customer service" }, { id: "b2", name: "Rhea", section: "Customer service" }, { id: "b3", name: "Milo" }],
     sections: ["Customer service"],
+    config: undefined as { whatsappPreview?: boolean } | undefined,
   },
 }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
@@ -44,6 +46,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setLocale("en");
   fixture.admin = true;
+  fixture.state.config = { whatsappPreview: true };
   requests = [];
   serve();
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
@@ -91,7 +94,7 @@ describe("the WhatsApp number rows in the bot panel", () => {
   });
 
   it.each([
-    ["the preview is off", 404, "not_available"],
+    ["the server does not have the preview", 404, "not_available"],
     ["the server refuses this admin", 403, "forbidden"],
     ["WhatsApp does not run", 409, "not_running"],
   ])("shows nothing when %s", async (_why, status, code) => {
@@ -106,6 +109,38 @@ describe("the WhatsApp number rows in the bot panel", () => {
     await mount();
     expect(requests).toEqual([]);
     expect(host.innerHTML).toBe("");
+  });
+
+  it.each([undefined, {}, { whatsappPreview: false }])("asks for nothing while the preview is off (%j)", async (config) => {
+    fixture.state.config = config;
+    serve(number("n1", "Shop support", [bot("b1", "answers")]));
+    await mount();
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(requests).toEqual([]);
+    expect(host.innerHTML).toBe("");
+  });
+
+  it("takes its rows away when the person is no admin any more", async () => {
+    serve(number("n1", "Shop support", [bot("b1", "answers")]));
+    await mount();
+    expect(rows()).toHaveLength(1);
+    fixture.admin = false;
+    await mount();
+    expect(host.innerHTML).toBe("");
+  });
+
+  it("follows the status of the number while its page is open", async () => {
+    serve(number("n1", "Shop support", [bot("b1", "answers")]));
+    await mount();
+    vi.useFakeTimers();
+    try {
+      await click(rows()[0]);
+      serve({ ...number("n1", "Shop support", [bot("b1", "answers")]), status: { state: "signed_out" } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(WHATSAPP_NUMBERS_POLL_MS); });
+      expect(page()?.textContent).toContain("Signed out");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens the page of its own number, and gives the focus back when the page closes", async () => {
