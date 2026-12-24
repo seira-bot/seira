@@ -148,7 +148,7 @@ it("shows a number that was signed out while the server was off, and links it ag
   await until(() => read(wrong), { phase: "ended", reason: "other_phone" });
   context.phoneAway();
   await listed(host, [{ id: number, phone: "+15550100505", status: { state: "signed_out" } }]);
-  expect(received().at(-1)).toBe("logout");
+  await expect.poll(() => received().at(-1), { timeout: hostTimeout(5_000) }).toBe("logout");
 
   const again = begun(host.links()!.start(ME, { method: "qr", number }));
   await until(() => read(again), { phase: "code" });
@@ -178,7 +178,7 @@ it("AC-26: removes a number with its record and its rows, and signs its device o
   expect(host.numbers()!.remove(gone)).toBe("no_number");
   expect(host.numbers()!.list()).toMatchObject([{ id: kept }]);
   await expect.poll(context.removals, { timeout: hostTimeout(5_000) }).toEqual([]);
-  expect(received().at(-1)).toBe("logout");
+  await expect.poll(() => received().at(-1), { timeout: hostTimeout(5_000) }).toBe("logout");
   await host.stop();
   for (const name of readdirSync(join(dataDir, "wa"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())) {
     const content = readFileSync(join(name.parentPath, name.name), "latin1");
