@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import { z } from "zod";
 
 import { TODO_DONE_WINDOW_MS, type TodoDraft, type TodoMaker, type TodoPatch } from "../../shared/todo.ts";
@@ -38,14 +39,18 @@ export interface TodoRouteDeps {
 
 const ITEM = /^\/api\/todos\/([\w-]+)(\/start|\/restore)?$/;
 
-/** Security invariant: a paired device adds one plain todo for one bot. Any other field is refused, never dropped, so the
+/** The web app keeps its whole form in a browser that was opened with a phone code. Such a browser holds a cookie. */
+const fromPhoneApp = (req: IncomingMessage, auth: RequestAuth): boolean =>
+  fromPairedDevice(req, auth) && !(auth.kind === "session" && auth.via === "cookie");
+
+/** Security invariant: a phone app adds one plain todo for one bot. Any other field is refused, never dropped, so the
  * person is not told that a todo repeats or waits when it does not. */
 const phoneTodo = z.strictObject({
   todos: z.tuple([z.strictObject({ title: z.string(), note: z.string().optional(), botId: z.string().min(1) })]),
 });
 
-function draftsOf(body: unknown, pairedDevice: boolean): TodoDraft[] {
-  if (pairedDevice) {
+function draftsOf(body: unknown, phoneApp: boolean): TodoDraft[] {
+  if (phoneApp) {
     const asked = phoneTodo.safeParse(body);
     if (!asked.success) throw new TodoError(400, "From a phone, add one todo at a time, with only a title, a note and a bot.");
     return asked.data.todos;
@@ -160,7 +165,7 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
           return json(res, 200, { todos: todos.map(publicTodo), picker: picker !== null && visible.bot(picker) ? picker : null });
         }
         if (method !== "POST") return json(res, 405, { error: "method not allowed" });
-        const drafts = draftsOf(await readBody(req), fromPairedDevice(req, auth)).map((draft) => {
+        const drafts = draftsOf(await readBody(req), fromPhoneApp(req, auth)).map((draft) => {
           if (draft?.botId) mayGive(visible, draft.botId);
           checkStart(visible, auth, draft?.start);
           const source = checkSource(visible, draft?.source);

@@ -112,6 +112,17 @@ describe.each(PHONES)("adding a todo from a phone %s", (_name, phone) => {
   });
 });
 
+describe("adding a todo in a browser that was opened with a phone code", () => {
+  it("takes the whole form of the web app", async () => {
+    const { call, store } = setup();
+    const browser = { auth: { kind: "session", via: "cookie", scopes: ["client"], session: { pairedDevice: true } } as unknown as RequestAuth };
+    const form = { title: "Buy stamps", botId: "atlas", start: { kind: "free" } };
+    expect((await call("POST", "/api/todos", { todos: [form] }, browser)).status).toBe(200);
+    expect((await call("POST", "/api/todos", { todos: [form, { ...form, start: { kind: "at", at: Date.now() + 3_600_000 } }] }, browser)).status).toBe(200);
+    expect(store.live()).toHaveLength(3);
+  });
+});
+
 describe("todo routes", () => {
   it("shows a member of a shared desktop no todo, and refuses them every add, change, start and picker choice (security)", async () => {
     const owner = setup();

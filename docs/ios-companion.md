@@ -392,15 +392,16 @@ Allowed in the first release:
   nothing changes. The rules on who may change a todo are those of the computer.
 - Add a todo to the Board (`POST /api/todos` with
   `{"todos":[{"title":"…","note":"…","botId":"…"}]}`; `note` is optional). One
-  request adds one todo. Its bot starts it when it is free, as with a todo from
-  the computer. The answer holds the new todo in `todos`, and its card is
+  request adds one todo. Its bot starts it when it is free, or waits for a
+  person when the bot is set to manual, as with a todo from the computer. The answer holds the new todo in `todos`, and its card is
   `todo:<id>` on the Board. A request with any other field (a repeat, a start
   condition, a source message), without a bot or with more than one todo gets
   400 and adds nothing. A request that is sent again adds a second todo: when
   the answer is lost, read the Board before you send it again. A bot that the
   person cannot see gets 400, and a bot that they may only view gets 403. The
   list, a change, a delete, a start, a restore and the bot picker of todos stay
-  closed. An older computer answers 404.
+  closed to a phone that connects through the computer. A phone that is paired
+  with a server directly reaches them by its scope. An older computer answers 404.
 - Create a basic bot.
 - Duplicate a bot (`POST /api/bots/:id/duplicate`). The body carries only a
   retry key. The harness reads the source, keeps its limits on the copy (what it
