@@ -1,7 +1,7 @@
 // A hand-off that waits for an earlier one, end to end on the scripted engine (docs/runtime-contract.md §2): it starts by
 // itself once the earlier one is done, and when the earlier one fails only the person starts or closes it, on the Board or
 // on its card.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlSeira } from "../scripts/control-seira.ts";
@@ -99,6 +99,12 @@ it("starts waiting work when the earlier work is done, and asks the person when 
     await ask("PAST", leads.ASK);
     await expect.poll(() => keys(leads.ASK.id), { timeout: 20_000 }).toContain("PAST");
     expect(await card("ASK-NUMBERS")).toMatchObject({ column: "needs-you", question: "Which list?" });
+  } catch (error) {
+    // The server's own words on a failure that shows only on another machine.
+    const unplanned = (readJsonLines(join(session.info.dataDir, "room-plan.json.evidence.jsonl")) as any[]).filter((turn) => turn.unplanned);
+    for (const turn of unplanned) console.error(JSON.stringify({ prompt: turn.prompt, messages: await api(`/api/threads/${turn.threadId}/messages`) }));
+    console.error(readFileSync(session.info.logPath, "utf8").slice(-6_000));
+    throw error;
   } finally {
     await session.close();
   }
