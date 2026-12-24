@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { selfThreadOpening } from "./host/self-threads.ts";
 import { createJobSlots } from "./job-slots.ts";
 import type { Message } from "./store.ts";
-import { callTitleExcerpt, isUntitledTitle, threadTitlePrompt, titleConversationExcerpt, titleFromMessage, TITLE_INPUT_MAX_CHARS, UNTITLED_TASK } from "./thread-title.ts";
+import { callTitleExcerpt, isUntitledTitle, threadTitlePrompt, titleConversationExcerpt, messageWords, titleFromMessage, TITLE_INPUT_MAX_CHARS, UNTITLED_TASK } from "./thread-title.ts";
 import { generateThreadTitle, THREAD_TITLE_TIMEOUT_MS } from "./thread-title-generate.ts";
 
 describe("a generated title and the background slots", () => {
@@ -173,4 +174,15 @@ describe("untitled thread names", () => {
     for (const title of ["New thread", "New task", "Untitled chat"]) expect(isUntitledTitle(title), title).toBe(true);
     for (const title of ["Plan the launch", "", undefined]) expect(isUntitledTitle(title), String(title)).toBe(false);
   });
+});
+
+describe("the words of a message", () => {
+  it.each([
+    ["Compare the prices", "Compare the prices"],
+    ['Look at this\n\n<attached-image path="/data/attachments/ab.png" name="shot.png" />', "Look at this"],
+    ['<attached-image path="/data/attachments/ab.png" name="shot.png" />\n<attached-file path="/data/a.csv" name="a.csv" />', ""],
+    ['<pasted-text index="1">\nQuarterly plan\nStep one\n</pasted-text>', "Quarterly plan\nStep one"],
+    [selfThreadOpening("Launch", "Find the numbers\n\nThen write them down"), "Find the numbers\n\nThen write them down"],
+    ["[Draft] Send it.]\n\nNow", "[Draft] Send it.]\n\nNow"],
+  ])("leaves the markup out of %j", (text, words) => { expect(messageWords(text)).toBe(words); });
 });

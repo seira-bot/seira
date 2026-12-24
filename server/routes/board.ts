@@ -58,14 +58,15 @@ const viewerOf = (deps: BoardRouteDeps, visible: VisibleSet, auth: RequestAuth):
   ...(deps.todoReadable ? { todo: (todoId: string) => deps.todoReadable!(auth, todoId) } : {}),
 });
 
-const viewOf = (deps: BoardRouteDeps, visible: VisibleSet, auth: RequestAuth, sources = deps.sources()) =>
-  boardView({ ...sources, closed: (cardId) => deps.closures.get(cardId) }, viewerOf(deps, visible, auth), deps.now?.() ?? Date.now());
+const viewOf = (deps: BoardRouteDeps, visible: VisibleSet, auth: RequestAuth, sources = deps.sources(), options?: { goals: boolean }) =>
+  boardView({ ...sources, closed: (cardId) => deps.closures.get(cardId) }, viewerOf(deps, visible, auth), deps.now?.() ?? Date.now(), options);
 
 /** The conversations and todos that wait on the person on this viewer's Board; none for someone without a Board. */
 export const waitingCardsFor = (deps: BoardRouteDeps, auth: RequestAuth): BoardCard[] =>
   (deps.memberRefusal?.(auth) ?? null) !== null ? [] : waitingCards(viewOf(deps, deps.visibleFor(auth), auth));
 
 /** GET /api/board: every open or recently finished piece of work this viewer may see, as cards in four columns.
+ * With `?goals=1` the hand-offs of one goal also have a parent card.
  * POST /api/board/close: move one of the viewer's Needs you cards to Done.
  * POST /api/board/move {cardId, column, reason?}: the same for `done`; a todo in To do starts with `working`; a finished
  * todo goes back to its bot's queue with `todo`. Every other move gets 409. */
@@ -84,7 +85,7 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
     else deps.closures.close(card.id, by, reason);
     return null;
   };
-  return async ({ req, res, path, method, auth, json, readBody }) => {
+  return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path !== "/api/board" && path !== "/api/board/close" && path !== "/api/board/move") return PASS;
     const memberRefused = deps.memberRefusal?.(auth) ?? null;
     if (memberRefused !== null) {
@@ -126,6 +127,6 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
     }
     if (method !== "GET") return json(res, 405, { error: "method not allowed" });
     const sources = deps.sources();
-    return json(res, 200, withStatusLines(viewOf(deps, deps.visibleFor(auth), auth, sources), sources.progress));
+    return json(res, 200, withStatusLines(viewOf(deps, deps.visibleFor(auth), auth, sources, { goals: url.searchParams.get("goals") === "1" }), sources.progress));
   };
 }

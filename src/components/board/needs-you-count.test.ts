@@ -40,8 +40,8 @@ function place() {
     card: { title: "Which list?", subtitle: "", options: ["A", "B"], requestType: "question", requestId: "q1" } });
   const activity: Record<string, string> = { [atlas.threadId]: "waiting-on-you" };
   const handoffs = [
-    { id: "h0", botId: atlas.id, threadId: atlas.threadId, text: "Launch", createdAt: NOW - 9_000, status: "source", result: "", mode: "work" },
-    { id: "h1", parentId: "h0", botId: atlas.id, threadId: work.threadId, text: "Draft the post", createdAt: NOW - 9_000, status: "failed", result: "The page did not load", mode: "work" },
+    { id: "h0", rootId: "h0", botId: atlas.id, threadId: atlas.threadId, text: "Launch", createdAt: NOW - 9_000, status: "source", result: "", mode: "work" },
+    { id: "h1", rootId: "h0", parentId: "h0", botId: atlas.id, threadId: work.threadId, text: "Draft the post", createdAt: NOW - 9_000, status: "failed", result: "The page did not load", mode: "work" },
   ] as ReturnType<BoardSources["handoffs"]>;
   const runs: Array<Record<string, unknown>> = [{ id: "r1", routineId: "weekly", routineName: "Weekly report", botId: atlas.id, status: "failed", manual: false, scheduledFor: NOW - 8_000, finishedAt: NOW - 7_000, error: "Sheet not found" }];
   const todo = { id: "t1", title: "Plan the offsite", status: "open", start: { kind: "free" }, rank: 1, madeBy: { kind: "person", name: "R" }, attempts: 0, depth: 0, createdAt: NOW, updatedAt: NOW };
@@ -65,14 +65,15 @@ function place() {
   };
   const routes: RouteHandler[] = [createTodayRoutes(today), createBoardRoutes(board),
     createInboxRoutes({ view: inbox.view, count: (auth) => needsYouCount(today, auth) } as InboxRouteDeps)];
-  const get = async <T,>(path: string): Promise<T> => {
+  const get = async <T,>(target: string): Promise<T> => {
+    const url = new URL(target, "http://127.0.0.1"), path = url.pathname;
     let body: unknown;
     for (const route of routes) {
-      await route({ req: {} as IncomingMessage, res: {} as ServerResponse, url: new URL(path, "http://127.0.0.1"), path, method: "GET", auth: AUTH, readBody: async () => ({}),
+      await route({ req: {} as IncomingMessage, res: {} as ServerResponse, url, path, method: "GET", auth: AUTH, readBody: async () => ({}),
         json: ((_res: ServerResponse, _status: number, sent: unknown) => { body = sent; }) as RouteContext["json"] });
       if (body !== undefined) return body as T;
     }
-    throw new Error(`no route for ${path}`);
+    throw new Error(`no route for ${target}`);
   };
   /** One refresh of every reader. */
   const refresh = async () => {
@@ -97,7 +98,9 @@ function place() {
     runs.push({ id: "r2", routineId: "flow", routineName: "Flow", botId: atlas.id, status: "waiting", attention: "Send it?", manual: false, scheduledFor: NOW - 8_000, waitingSince: NOW - 500, threadId: own.threadId, stepThreads: { [step.threadId]: {} } });
     return { threadId, botId: asker === "run" ? atlas.id : cleo.id };
   };
-  return { atlas, refresh, answer, waitingRun };
+  /** The Board as an app that knows goal cards reads it. */
+  const goals = async () => (await get<BoardView>("/api/board?goals=1")).cards;
+  return { atlas, refresh, answer, waitingRun, goals };
 }
 
 const column = (cards: BoardCard[], id: BoardCard["column"]) => cardsIn(cards, id).map((card) => card.id);
@@ -122,4 +125,19 @@ it.each(["run", "step"] as const)("counts one question of a waiting run once, an
   const after = await refresh();
   expect(after).toMatchObject({ inbox: 4, board: 4, dot: 4 });
   expect(after.cards.find((card) => card.id === "routine:r2")).toMatchObject({ column: "needs-you", ...asked });
+});
+
+it("keeps the number the same when the hand-offs of a goal share one card, and counts the questions of its parts", async () => {
+  const { atlas, refresh, answer, goals } = place();
+  const before = await refresh();
+  expect(before).toMatchObject({ inbox: 3, board: 3, dot: 3 });
+  const cards = await goals();
+  const parts = cards.filter((card) => card.parentCardId === "goal:h0" && card.column === "needs-you").map((card) => card.id).sort();
+  expect(parts, "the failed hand-off and the conversation's question").toEqual(["handoff:h1", `thread:${atlas.threadId}`]);
+  expect(column(cards.filter((card) => !card.parentCardId), "needs-you").sort()).toEqual(["goal:h0", "routine:r1"]);
+  expect(column(cards.filter((card) => card.kind !== "goal"), "needs-you")).toHaveLength(before.board);
+
+  answer();
+  expect(await refresh()).toMatchObject({ inbox: 2, board: 2, dot: 2 });
+  expect(column((await goals()).filter((card) => card.kind !== "goal"), "needs-you")).toHaveLength(2);
 });
