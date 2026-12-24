@@ -1,23 +1,49 @@
 import { useCallback, useRef, useState } from "react";
 
-import { cellAddress, parseCellAddress, type SheetOp, type SheetState } from "../../../shared/sheet";
+import { cellAddress, parseCellAddress, type SheetOp, type SheetState, type SheetStyle, type SheetTab } from "../../../shared/sheet";
 import { writeSheet } from "@/state/sheets";
 
 export type SheetNote = "conflict" | "refused" | "failed" | "undo" | null;
 
-/** A change this person can take back: the ops for it, and the sheet's change number they were made at. */
-interface Step { ops: SheetOp[]; base: number; looks: Record<string, string> }
-/** How the cells look that `ops` would style, by tab and address. A style has no change number, so its value tells. */
-const looksOf = (ops: readonly SheetOp[], sheet: SheetState): Record<string, string> => Object.fromEntries(ops.flatMap((op) => {
-  if (op.op !== "style" || !("cells" in op)) return [];
-  const styles = sheet.tabs.find((one) => one.id === op.tab)?.styles;
-  return Object.keys(op.cells).map((address) => {
-    const { bold, fill, align } = styles?.[address] ?? {};
-    return [`${op.tab}!${address}`, `${bold ?? ""}|${fill ?? ""}|${align ?? ""}`];
-  });
-}));
+/** A change this person can take back: the ops for it, the sheet's change number they were made at, and what the change
+ * left in the places that they write over. */
+interface Step { ops: SheetOp[]; base: number; left: Record<string, string> }
+const MOVES = new Set<SheetOp["op"]>(["insert_rows", "delete_rows", "insert_columns", "delete_columns", "add_tab", "delete_tab"]);
+/** Whether the ops move cells to other addresses, so that steps from before them fit only after they ran. */
+const moves = (ops: readonly SheetOp[]) => ops.some((op) => MOVES.has(op.op));
+const lookOf = (style: SheetStyle | undefined) => `${style?.bold ?? ""}|${style?.fill ?? ""}|${style?.align ?? ""}`;
+/** One text for all that a tab holds, whatever order its cells are kept in. */
+const contentOf = (tab: SheetTab): string => {
+  let a = 0, b = 0, n = 0;
+  const add = (text: string) => {
+    let hash = 0x811c9dc5, other = 0;
+    for (let i = 0; i < text.length; i++) {
+      hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+      other = (Math.imul(other, 31) + text.charCodeAt(i)) | 0;
+    }
+    a = (a + (hash >>> 0)) % 0x1fffffffffffff;
+    b = (b + (other >>> 0)) % 0x1fffffffffffff;
+    n++;
+  };
+  for (const [address, cell] of Object.entries(tab.cells)) if (cell.v !== "") add(`${address}=${cell.v}`);
+  for (const [address, style] of Object.entries(tab.styles ?? {})) add(`${address}~${lookOf(style)}`);
+  return `${n}:${a}:${b}`;
+};
+/** What the places that `ops` write over hold in `sheet`. */
+const leftIn = (ops: readonly SheetOp[], sheet: SheetState): Record<string, string> => {
+  const left: Record<string, string> = {};
+  for (const op of ops) {
+    const tab = "tab" in op ? sheet.tabs.find((one) => one.id === op.tab) : undefined;
+    if (!tab) continue;
+    if (MOVES.has(op.op)) left[tab.id] ??= contentOf(tab);
+    else if (op.op === "set") for (const address of cellsOf(op)) left[`${tab.id}!${address}`] = tab.cells[address]?.v ?? "";
+    else if (op.op === "style" && "cells" in op) for (const address of Object.keys(op.cells)) left[`${tab.id}~${address}`] = lookOf(tab.styles?.[address]);
+    else if (op.op === "width") left[`${tab.id}|${op.column}`] = String(tab.widths?.[op.column] ?? "");
+  }
+  return left;
+};
 type Kind = "edit" | "undo" | "redo";
-const STEPS_KEPT = 100;
+const STEPS_KEPT = 100, SHAPES_KEPT = 400;
 
 const cellsOf = (op: SheetOp): string[] => {
   if (op.op !== "set") return [];
@@ -27,14 +53,15 @@ const cellsOf = (op: SheetOp): string[] => {
 };
 
 /** Whether something this window did not write changed the cells or tabs a step touches, since the step was made. The
- * server guards against other writers; this also covers the same person in another window. */
-export function stepIsStale(step: Step, sheet: SheetState, own: ReadonlySet<number>): boolean {
+ * server guards against other writers; this also covers the same person in another window, and a change that this person
+ * wrote over later and then took back. `shapes`: the changes that renamed, formatted or moved each tab. */
+export function stepIsStale(step: Step, sheet: SheetState, own: ReadonlySet<number>, shapes: ReadonlyMap<string, readonly number[]>): boolean {
   const foreign = (seq: number) => seq > step.base && !own.has(seq);
-  const looks = looksOf(step.ops, sheet);
-  if (Object.entries(step.looks).some(([key, look]) => looks[key] !== undefined && looks[key] !== look)) return true;
+  const now = leftIn(step.ops, sheet);
+  if (Object.entries(step.left).some(([place, was]) => now[place] !== was)) return true;
   return step.ops.some((op) => {
     const tab = "tab" in op ? sheet.tabs.find((one) => one.id === op.tab) : undefined;
-    return Boolean(tab && (foreign(tab.seq) || cellsOf(op).some((address) => foreign(tab.cells[address]?.seq ?? 0))));
+    return Boolean(tab && (foreign(tab.seq) || shapes.get(tab.id)?.some(foreign) || cellsOf(op).some((address) => foreign(tab.cells[address]?.seq ?? 0))));
   });
 }
 
@@ -46,12 +73,22 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
   const undos = useRef<Step[]>([]);
   const redos = useRef<Step[]>([]);
   const own = useRef(new Set<number>());
+  const shapes = useRef(new Map<string, number[]>());
   if (sheet && latest.current && sheet.id !== latest.current.id) {
     undos.current = [];
     redos.current = [];
     own.current = new Set();
+    shapes.current = new Map();
+    latest.current = null;
   }
-  if (sheet && (!latest.current || sheet.seq >= latest.current.seq || sheet.id !== latest.current.id)) latest.current = sheet;
+  const see = (next: SheetState) => {
+    for (const tab of next.tabs) {
+      const seen = shapes.current.get(tab.id) ?? [];
+      if (seen.at(-1) !== tab.seq) shapes.current.set(tab.id, [...seen, tab.seq].slice(-SHAPES_KEPT));
+    }
+    latest.current = next;
+  };
+  if (sheet && (!latest.current || sheet.seq > latest.current.seq)) see(sheet);
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const pending = useRef(new Map<string, { v: string; job: number }>());
   const jobs = useRef(0);
@@ -59,7 +96,7 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
   const [saving, setSaving] = useState(0);
   const [note, setNote] = useState<SheetNote>(null);
 
-  const run = useCallback((kind: Kind, job: number, take: () => { ops: readonly SheetOp[]; base?: number; title?: string; looks?: Step["looks"] } | null): Promise<boolean> => {
+  const run = useCallback((kind: Kind, job: number, take: () => { ops: readonly SheetOp[]; base?: number; title?: string; left?: Step["left"] } | null): Promise<boolean> => {
     const work = chain.current.then(async (): Promise<boolean> => {
       const current = latest.current;
       const change = current && take();
@@ -67,15 +104,20 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
       setSaving((count) => count + 1);
       try {
         const saved = await writeSheet(current.id, Math.min(current.seq, change.base ?? current.seq), change.ops, change.title);
-        latest.current = saved.sheet;
-        if (!saved.refused) own.current.add(saved.sheet.seq);
+        see(saved.sheet);
+        if (!saved.refused) {
+          own.current.add(saved.sheet.seq);
+          // Changes that this window never saw came first, and this write may hide that one of them moved cells.
+          if (saved.sheet.seq > current.seq + 1) undos.current = [];
+        }
         replace(saved.sheet);
         if (saved.refused) {
           const conflict = saved.refused.some((one) => one.code === "sheet_changed" || one.code === "bad_seq");
+          if (kind !== "edit" && moves(change.ops)) (kind === "undo" ? undos : redos).current = [];
           setNote(kind === "edit" ? (conflict ? "conflict" : "refused") : "undo");
           return false;
         }
-        const back = saved.undo && saved.undo.length > 0 ? { ops: saved.undo, base: saved.sheet.seq, looks: looksOf(saved.undo, saved.sheet) } : null;
+        const back = saved.undo && saved.undo.length > 0 ? { ops: saved.undo, base: saved.sheet.seq, left: leftIn(saved.undo, saved.sheet) } : null;
         if (kind === "undo") {
           if (back) redos.current.push(back);
         } else {
@@ -87,7 +129,7 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
         setNote((was) => (was === "failed" || was === "undo" ? null : was));
         return true;
       } catch {
-        if (kind !== "edit") (kind === "undo" ? undos : redos).current.push({ ops: [...change.ops], base: change.base!, looks: change.looks ?? {} });
+        if (kind !== "edit") (kind === "undo" ? undos : redos).current.push({ ops: [...change.ops], base: change.base!, left: change.left ?? {} });
         setNote("failed");
         return false;
       } finally {
@@ -115,7 +157,9 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
     void run(kind, ++jobs.current, () => {
       const next = (kind === "undo" ? undos : redos).current.pop();
       if (!next) return null;
-      if (!stepIsStale(next, latest.current!, own.current)) return next;
+      if (!stepIsStale(next, latest.current!, own.current, shapes.current)) return next;
+      // The steps before one that moved cells have addresses that fit only once it is taken back.
+      if (moves(next.ops)) (kind === "undo" ? undos : redos).current = [];
       setNote("undo");
       setVersion((n) => n + 1);
       return null;

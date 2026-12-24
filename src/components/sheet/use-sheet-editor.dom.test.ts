@@ -105,3 +105,73 @@ it("leaves the look of a cell alone that a bot styled since", async () => {
   await back();
   expect([store.get(id)!.tabs[0]!.styles, editor.note]).toEqual([{ B2: { bold: true, fill: "green" } }, "undo"]);
 });
+
+const mira = { kind: "person", id: "mira" } as const;
+const others = async (ops: SheetOp[], author: typeof ada | typeof mira | typeof scout = scout) => {
+  const outcome = store.write(id, { ops, author, base: store.get(id)!.seq });
+  if (!outcome.ok) throw new Error("refused");
+  await act(async () => load(store.get(id)!));
+};
+const send = (...ops: SheetOp[]) => act(async () => { await editor.send(ops); });
+const set = (at: string, v: string): SheetOp => ({ op: "set", tab: "t1", at, values: [[v]] });
+
+it("forgets the steps before one that moved cells and can't be taken back, so none lands in someone else's cell", async () => {
+  await others([set("A4", "Mira's")], mira);
+  await type("A3", "mine");
+  await send({ op: "delete_rows", tab: "t1", at: 1 });
+  await type("A3", "x");
+  await back();
+  expect(cell("A3")).toBe("Mira's");
+  await others([set("F9", "bot")]);
+  for (let i = 0; i < 3; i++) await back();
+  expect([cell("A2"), cell("A3"), editor.note, editor.canUndo]).toEqual(["mine", "Mira's", "undo", false]);
+});
+
+it("leaves someone's words alone that this person wrote over and then brought back", async () => {
+  await type("A1", "first");
+  await others([set("A1", "Mira's")], mira);
+  await type("A1", "second");
+  await back();
+  expect(cell("A1")).toBe("Mira's");
+  await back();
+  expect([cell("A1"), editor.note]).toEqual(["Mira's", "undo"]);
+});
+
+it("doesn't write at an old address after someone moved rows, also when this person changed the tab since", async () => {
+  await type("A2", "tea");
+  await send({ op: "clear", tab: "t1", range: "A2" });
+  await others([{ op: "insert_rows", tab: "t1", at: 1 }]);
+  await send({ op: "rename_tab", tab: "t1", name: "Shop" });
+  await back();
+  await back();
+  expect([cell("A2"), cell("A3"), editor.note]).toEqual(["", "", "undo"]);
+});
+
+it("keeps an added row that holds words typed since, in another window too", async () => {
+  await send({ op: "insert_rows", tab: "t1", at: 1 });
+  await others([set("C1", "typed elsewhere")], ada);
+  await back();
+  expect([cell("C1"), editor.note]).toEqual(["typed elsewhere", "undo"]);
+});
+
+it("leaves a width that someone set since", async () => {
+  await send({ op: "width", tab: "t1", column: "A", width: 200 });
+  await others([{ op: "width", tab: "t1", column: "A", width: 300 }]);
+  await back();
+  expect(store.get(id)!.tabs[0]!.widths).toEqual({ A: 300 });
+});
+
+it("takes back a mix of edits, moved rows and looks all the way", async () => {
+  await others([set("A1", "Tea"), set("A2", "=A1")], mira);
+  const shown = () => JSON.stringify(Object.entries(store.get(id)!.tabs[0]!.cells).flatMap(([at, one]) => (one.v ? [[at, one.v]] : [])).sort());
+  const before = shown();
+  await type("B1", "4");
+  await send({ op: "insert_rows", tab: "t1", at: 1 }, set("A1", "Item"));
+  await send({ op: "style", tab: "t1", range: "A1:B1", style: { bold: true } });
+  await send({ op: "delete_columns", tab: "t1", at: "A" });
+  const after = shown();
+  for (let i = 0; i < 4; i++) await back();
+  expect([shown(), editor.canUndo, editor.note]).toEqual([before, false, null]);
+  for (let i = 0; i < 4; i++) await again();
+  expect([shown(), editor.canRedo]).toEqual([after, false]);
+});

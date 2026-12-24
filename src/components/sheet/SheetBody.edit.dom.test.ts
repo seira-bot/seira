@@ -68,7 +68,7 @@ it("styles the selected cells and formats their columns from the toolbar", () =>
   press("Bold");
   expect(editor.send).toHaveBeenLastCalledWith([{ op: "style", tab: "t1", range: "A1:A2", style: { bold: true } }], { base: 5 });
   press("Fewer decimals");
-  expect(editor.send).toHaveBeenLastCalledWith([{ op: "format", tab: "t1", columns: "A:A", format: { kind: "currency", currency: "USD", decimals: 1 } }], { base: 5 });
+  expect(editor.send).toHaveBeenLastCalledWith([{ op: "format", tab: "t1", columns: "A", format: { kind: "currency", currency: "USD", decimals: 1 } }], { base: 5 });
 });
 
 it("undoes with the button and with Ctrl+Z, and shows no tools to a reader", () => {
@@ -107,4 +107,22 @@ it("selects a block by dragging over it", () => {
   act(() => { at("C4").dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })); });
   key(grid(), "Delete");
   expect(editor.send).toHaveBeenLastCalledWith([{ op: "clear", tab: "t1", range: "A1:B3" }], { base: 5 });
+});
+
+it("saves an edit that is open in the bar before Undo, and opens none just by clicking there", () => {
+  show(sheet(5, [tab("t1", "Sheet1")]));
+  const bar = host.querySelector<HTMLInputElement>("[data-sheet-formula]")!, undo = host.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!;
+  const order: string[] = [];
+  vi.mocked(editor.send).mockImplementation(async () => { order.push("save"); return true; });
+  vi.mocked(editor.undo).mockImplementation(() => { order.push("undo"); });
+  act(() => bar.focus());
+  act(() => undo.click());
+  expect(order).toEqual(["undo"]);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(bar, "y");
+    bar.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => undo.click());
+  expect(order).toEqual(["undo", "save", "undo"]);
+  expect(editor.send).toHaveBeenCalledWith([{ op: "set", tab: "t1", at: "A1", values: [["y"]] }], { base: 5 });
 });

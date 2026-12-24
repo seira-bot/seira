@@ -35,5 +35,8 @@ const FILL_COLORS: Record<SheetFill, string> = {
 };
 export const fillColor = (fill: SheetFill | undefined): string | undefined => (fill ? FILL_COLORS[fill] : undefined);
 
+/** Text on a palette fill keeps one color in every theme, as the fill does. */
+export const fillText = (fill: SheetFill | undefined): string | undefined => (fill && fill !== "gray" ? "var(--wb-on-fill, var(--color-ink))" : undefined);
+
 export const alignClass = (align: SheetStyle["align"], right: boolean): string =>
   align === "center" ? "text-center" : align === "right" || (align === undefined && right) ? "text-right" : align === "left" ? "text-left" : "text-start";

@@ -28,12 +28,14 @@ export interface SheetToolbarProps {
   align: "left" | "center" | "right";
   history: { undo(): void; redo(): void; canUndo: boolean; canRedo: boolean };
   onFormat(format: SheetFormat | null): void;
+  /** One digit more or fewer in each selected column, which keeps its own format. */
+  onDecimals(by: 1 | -1): void;
   onStyle(patch: SheetStylePatch): void;
 }
 
 /** The tools for the selected cells, always in view above the grid. A number format belongs to the whole column; bold, fill
  * and alignment to the cells. */
-export function SheetToolbar({ format, style, align, history, onFormat, onStyle }: SheetToolbarProps) {
+export function SheetToolbar({ format, style, align, history, onFormat, onDecimals, onStyle }: SheetToolbarProps) {
   const choice = FORMAT_CHOICES.find((one) => sameFormat(format, one.format));
   const label = choice ? t(choice.key) : format?.currency ?? t("sheet.column.format");
   const fewer = withDecimals(format, -1), more = withDecimals(format, 1);
@@ -54,8 +56,8 @@ export function SheetToolbar({ format, style, align, history, onFormat, onStyle 
       <Divider />
       <InlineMenu items={formats} label={t("sheet.column.format")}
         trigger={<span className="ui-button ui-button-sm max-w-[180px]"><span className="truncate">{label}</span><ChevronDown size={14} aria-hidden /></span>} />
-      <Tool label={t("sheet.decimals.fewer")} disabled={!fewer} onClick={() => fewer && onFormat(fewer)}><DecimalsArrowLeft size={16} aria-hidden /></Tool>
-      <Tool label={t("sheet.decimals.more")} disabled={!more} onClick={() => more && onFormat(more)}><DecimalsArrowRight size={16} aria-hidden /></Tool>
+      <Tool label={t("sheet.decimals.fewer")} disabled={!fewer} onClick={() => onDecimals(-1)}><DecimalsArrowLeft size={16} aria-hidden /></Tool>
+      <Tool label={t("sheet.decimals.more")} disabled={!more} onClick={() => onDecimals(1)}><DecimalsArrowRight size={16} aria-hidden /></Tool>
       <Divider />
       <Tool label={t("sheet.bold")} pressed={style?.bold === true} onClick={() => onStyle({ bold: style?.bold !== true })}><Bold size={16} aria-hidden /></Tool>
       <InlineMenu items={fills} label={t("sheet.fill")} trigger={<span className="ui-icon-button"><PaintBucket size={16} aria-hidden /></span>} />

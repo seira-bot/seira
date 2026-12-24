@@ -9,7 +9,7 @@ import { cellAddress, columnName, SHEET_LIMITS, type CellPosition, type SheetFor
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { InlineMenu, type InlineMenuItem } from "../document/InlineMenu";
-import { alignClass, fillColor, FORMAT_CHOICES, sameFormat } from "./sheet-look";
+import { alignClass, fillColor, fillText, FORMAT_CHOICES, sameFormat, withDecimals } from "./sheet-look";
 import { boxRange, inBox, summarize } from "./sheet-summary";
 import { SheetToolbar } from "./SheetToolbar";
 import type { SheetEditor } from "./use-sheet-editor";
@@ -113,6 +113,15 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
   };
   const setFormat = (format: SheetFormat | null) => {
     send([{ op: "format", tab: tab.id, columns: `${columnName(box.left)}:${columnName(box.right)}`, format }]);
+    focusGrid();
+  };
+  const setDecimals = (by: 1 | -1) => {
+    const ops: SheetOp[] = [];
+    for (let col = box.left; col <= box.right; col++) {
+      const format = withDecimals(formatOf(col), by);
+      if (format) ops.push({ op: "format", tab: tab.id, columns: columnName(col), format });
+    }
+    if (ops.length) send(ops);
     focusGrid();
   };
   const setStyle = (style: SheetStylePatch) => {
@@ -223,19 +232,21 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
 
   const scrollTop = rows.scrollOffset ?? 0, scrollLeft = cols.scrollOffset ?? 0;
   const left = (col: number) => cols.getVirtualItems().find((item) => item.index === col)?.start ?? NUM_W + Array.from({ length: col }, (_, i) => widthOf(i)).reduce((a, b) => a + b, 0);
+  // A sum of dates is no date.
+  const sumFormat = formatOf(active.col)?.kind === "date" ? undefined : formatOf(active.col);
   const activeText = editing ? editing.text : raw(active);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {canWrite && (
-        <SheetToolbar format={formatOf(active.col)} style={activeStyle} align={activeStyle?.align ?? (alignsRight(shown(active).value) ? "right" : "left")}
-          history={editor} onFormat={setFormat} onStyle={setStyle} />
+        // An open edit is saved before a tool runs, or it would be saved over what the tool did.
+        <div onClickCapture={() => commit()}><SheetToolbar format={formatOf(active.col)} style={activeStyle} align={activeStyle?.align ?? (alignsRight(shown(active).value) ? "right" : "left")}
+          history={editor} onFormat={setFormat} onDecimals={setDecimals} onStyle={setStyle} /></div>
       )}
       <div className="flex items-center gap-2 border-b border-hairline/40 px-3 py-1.5">
         <span data-sheet-address className="w-14 shrink-0 rounded bg-ink/[0.04] px-2 py-0.5 text-center font-mono text-[12px] text-ink-secondary">{cellAddress(active)}</span>
         <span aria-hidden className="text-[13px] italic text-ink-tertiary">fx</span>
         <input data-sheet-formula value={activeText} readOnly={!canWrite} aria-label={t("sheet.formulaBar")} dir="auto"
-          onFocus={() => { if (canWrite && !editing) setEditing({ tab: tab.id, at: active, text: raw(active), base: sheet.seq }); }}
           onChange={(event) => setEditing((was) => (was ? { ...was, text: event.target.value } : { tab: tab.id, at: active, text: event.target.value, base: sheet.seq }))}
           onKeyDown={onEditKey}
           className="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 font-mono text-[13px] text-ink outline-none focus:bg-ink/[0.04]" />
@@ -256,7 +267,7 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
                 onPointerDown={(event) => { if (event.button !== 0) return; if (editing) commit(); select(at, event.shiftKey); focusGrid(); dragging.current = event.pointerType === "mouse"; }}
                 onPointerEnter={() => { if (dragging.current) select(at, true); }}
                 onDoubleClick={() => startEdit()}
-                style={{ top: row.start, left: col.start, width: col.size, height: row.size, backgroundColor: fillColor(style?.fill) }}
+                style={{ top: row.start, left: col.start, width: col.size, height: row.size, backgroundColor: fillColor(style?.fill), color: fillText(style?.fill) }}
                 className={cn("absolute select-none truncate border-b border-e border-hairline/30 px-1.5 text-[13px] leading-[27px] text-ink",
                   alignClass(style?.align, alignsRight(value)), alignsRight(value) && "tabular-nums", style?.bold && "font-semibold",
                   inside && !isActive && "bg-[linear-gradient(color-mix(in_srgb,var(--color-accent)_12%,transparent),color-mix(in_srgb,var(--color-accent)_12%,transparent))]", isActive && "z-[1] outline outline-2 -outline-offset-1 outline-accent")}>
@@ -340,8 +351,8 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
       </div>
       {summary && (
         <div data-sheet-summary className="flex shrink-0 items-center gap-3 px-3 text-[12px] leading-4 tabular-nums text-ink-secondary">
-          {summary.numbers > 0 && <span>{t("sheet.summary.sum", { value: formatCellValue(summary.sum, formatOf(active.col), locale) })}</span>}
-          {summary.numbers > 0 && <span>{t("sheet.summary.average", { value: formatCellValue(summary.sum / summary.numbers, formatOf(active.col), locale) })}</span>}
+          {summary.numbers > 0 && <span>{t("sheet.summary.sum", { value: formatCellValue(summary.sum, sumFormat, locale) })}</span>}
+          {summary.numbers > 0 && <span>{t("sheet.summary.average", { value: formatCellValue(summary.sum / summary.numbers, sumFormat, locale) })}</span>}
           <span>{t("sheet.summary.count", { value: String(summary.count) })}</span>
         </div>
       )}
