@@ -90,6 +90,29 @@ export interface DocumentState extends DocumentSummary {
   blocks: DocumentBlock[];
 }
 
+/** What a Word file held that its new document does not, as counts. */
+export interface DocumentImportDropped {
+  pictures: number;
+  textBoxes: number;
+  /** Charts, diagrams and embedded files. */
+  objects: number;
+  equations: number;
+  /** References to footnotes and endnotes. */
+  notes: number;
+  comments: number;
+  /** Tracked deletions. */
+  deletedText: number;
+  hiddenText: number;
+  /** Links to anything but a web or mail address. Their text is kept. */
+  links: number;
+  tablesOfContents: number;
+  /** Tables too wide or with too much text in a cell. Their text is kept as blocks. */
+  tableGrids: number;
+}
+
+/** The answer of an import: the new document, and what was left out. */
+export interface DocumentImported extends DocumentState { dropped: DocumentImportDropped }
+
 /** One change. `after` names the block a new or moved block follows; null puts it first, absent puts it last. `seen` is
  * the block's own seq as the writer read it, checked in place of the write's base. */
 export type DocumentOp =

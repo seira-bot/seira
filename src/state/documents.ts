@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { DOCUMENT_LIMITS, type DocumentBlockContent, type DocumentState, type DocumentSummary } from "../../shared/document";
+import { DOCUMENT_LIMITS, type DocumentBlockContent, type DocumentImported, type DocumentState, type DocumentSummary } from "../../shared/document";
 import type { ServerFrame } from "../../shared/wire";
 import { openDocument } from "@/lib/document-open";
 import { listenLiveFrames } from "@/lib/live-events";
@@ -14,6 +14,15 @@ export type DocumentView =
 /** Makes an empty document in the conversation and shows it beside the chat. */
 export async function createAndOpenDocument(threadId: string, title?: string): Promise<DocumentState> {
   const doc = await api<DocumentState>("/api/documents", { method: "POST", body: JSON.stringify({ threadId, ...(title ? { title } : {}) }) });
+  openDocument(threadId, doc.id);
+  return doc;
+}
+
+/** Makes a document from a Word file and shows it beside the chat. `dropped` counts what the document can't hold. */
+export async function importDocument(threadId: string, file: File): Promise<DocumentImported> {
+  const doc = await api<DocumentImported>(`/api/documents/import?threadId=${encodeURIComponent(threadId)}&name=${encodeURIComponent(file.name)}`, {
+    method: "POST", body: file, headers: { "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+  });
   openDocument(threadId, doc.id);
   return doc;
 }

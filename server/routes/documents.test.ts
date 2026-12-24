@@ -1,12 +1,17 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { BotAccessLevel } from "../../shared/bot-access.ts";
+import { DOCUMENT_LIMITS, type DocumentBlockContent } from "../../shared/document.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { InternalTriggerContext } from "../app-trigger-host.ts";
 import { callDocumentTool } from "../drivers/agents-document-tool.ts";
+import { DOCX_BYTES } from "../documents/docx-read.ts";
+import { documentDocx } from "../documents/docx.ts";
+import { onParsedBody } from "../harness/http.ts";
 import { openDocumentStore, type DocumentStore } from "../documents/store.ts";
-import { requiredScope, type RequestAuth } from "../request-auth.ts";
+import { requiredScope, serviceAllowed, type RequestAuth } from "../request-auth.ts";
 import { unzipText } from "../testing/zip-fixture.ts";
 import { createDocumentAgentRoutes } from "./document-agent.ts";
 import { createDocumentRoutes } from "./documents.ts";
@@ -125,6 +130,76 @@ describe("the document routes", () => {
     expect(shape).toMatchObject({ status: 409, body: { error: "This change could not be saved. The document was loaded again.", refused: [{ code: "bad_block" }] } });
   });
 
+  describe("import", () => {
+    const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const file = (blocks: DocumentBlockContent[], title = "") => documentDocx({ title, blocks: blocks.map((block, i) => ({ ...block, id: `b${i}`, seq: 1, by: { kind: "person", id: "p" } })) });
+    const send = async (body: Buffer, options: { query?: string; method?: string; headers?: Record<string, string>; before?: (req: IncomingMessage) => void } = {}): Promise<Reply> => {
+      const chunks = Array.from({ length: Math.ceil(body.length / 65_536) }, (_, i) => body.subarray(i * 65_536, (i + 1) * 65_536));
+      const req = Object.assign(Readable.from(chunks), { headers: { "content-type": DOCX, ...options.headers } }) as unknown as IncomingMessage;
+      options.before?.(req);
+      const reply: Reply = { status: 0 };
+      const path = "/api/documents/import";
+      await route({ req, res: {} as ServerResponse, url: new URL(`${path}?${options.query ?? "threadId=t-1&name=Plan.docx"}`, "http://127.0.0.1"), path, method: options.method ?? "POST", auth,
+        readBody: (async () => ({})) as RouteContext["readBody"], json: ((_res: ServerResponse, status: number, sent: unknown) => { reply.status = status; reply.body = sent; }) as RouteContext["json"] });
+      return reply;
+    };
+
+    it("makes one document with its blocks in one change, and says what was left out", async () => {
+      const made = await send(file([{ type: "heading", text: "Goal", level: 1 }, { type: "todo", text: "call", checked: true }], "Brief"));
+      expect(made).toMatchObject({ status: 201, body: { threadId: "t-1", title: "Brief", seq: 1, blockCount: 2, createdBy: { kind: "person", id: "p_ada" }, dropped: { pictures: 0, links: 0 },
+        blocks: [{ id: "b1", seq: 1, type: "heading", text: "Goal", by: { kind: "person", id: "p_ada" } }, { id: "b2", type: "todo", checked: true }] } });
+      const { dropped: _dropped, ...state } = made.body;
+      expect(store.get(made.body.id)).toEqual(state);
+      expect(changes).toEqual([{ state }]);
+      const next = await call("POST", `/api/documents/${made.body.id}/write`, { seq: 1, ops: [{ op: "insert", block: { type: "paragraph", text: "x" } }] });
+      expect(next).toMatchObject({ status: 200, body: { seq: 2, added: ["b3"] } });
+    });
+
+    it("names the document after the file when the file has no title", async () => {
+      expect((await send(file([{ type: "paragraph", text: "x" }]), { query: "threadId=t-1&name=My%20plan.v2.docx" })).body.title).toBe("My plan.v2");
+      expect((await send(file([]), { query: "threadId=t-1", headers: { "content-type": "application/octet-stream" } })).body.title).toBe("Untitled document");
+    });
+
+    it("refuses what create refuses: a hidden or missing conversation, a person who may only look, a full conversation", async () => {
+      const body = file([{ type: "paragraph", text: "x" }]);
+      hidden = ["t-2"];
+      levels = { "bot-3": "view" };
+      expect(await send(body, { query: "threadId=t-2&name=a.docx" })).toMatchObject({ status: 404, body: { code: "document_not_found" } });
+      expect(await send(body, { query: "threadId=gone&name=a.docx" })).toMatchObject({ status: 404, body: { code: "document_not_found" } });
+      expect(await send(body, { query: "threadId=t-3&name=a.docx" })).toMatchObject({ status: 403, body: { code: "document_read_only" } });
+      expect((await send(body, { query: "name=a.docx" })).status).toBe(400);
+      expect((await send(body, { method: "GET" })).status).toBe(405);
+      for (let i = 0; i < DOCUMENT_LIMITS.perThread; i++) store.create({ threadId: "t-4", title: "", creator: { kind: "person", id: "p" } });
+      expect(await send(body, { query: "threadId=t-4&name=a.docx" })).toMatchObject({ status: 409, body: { code: "document_limit" } });
+      expect(changes).toEqual([]);
+    });
+
+    it("refuses another content type, a file over the limit, a file with macros and a broken file, and keeps nothing", async () => {
+      const body = file([{ type: "paragraph", text: "x" }]);
+      expect(await send(body, { headers: { "content-type": "text/plain" } })).toMatchObject({ status: 415, body: { code: "docx_type" } });
+      expect(await send(body, { headers: { "content-length": String(DOCX_BYTES + 1) } })).toMatchObject({ status: 413, body: { code: "docx_upload_too_big" } });
+      expect(await send(Buffer.alloc(DOCX_BYTES + 1))).toMatchObject({ status: 413, body: { code: "docx_upload_too_big" } });
+      expect(await send(body, { query: "threadId=t-1&name=a.DOCM" })).toMatchObject({ status: 400, body: { code: "docx_macros" } });
+      expect(await send(Buffer.from("hello"))).toMatchObject({ status: 400, body: { code: "docx_not_word", error: "This file is not a Word document (.docx)." } });
+      // Under the reader's own count, over the size of a document once ids and authors are stored too.
+      const wide = await send(file(Array.from({ length: 1_990 }, () => ({ type: "paragraph", text: "x".repeat(480) }))));
+      expect(wide).toMatchObject({ status: 413, body: { code: "document_too_big" } });
+      expect(store.list("t-1")).toEqual([]);
+      expect(changes).toEqual([]);
+    });
+
+    it("keeps nothing when the session or the access ended while the file was sent", async () => {
+      const body = file([{ type: "paragraph", text: "x" }]);
+      const named: unknown[] = [];
+      expect(await send(body, { before: (req) => onParsedBody(req, (sent) => { named.push(sent); return { status: 401, error: "Your session ended. Sign in again." }; }) })).toMatchObject({ status: 401 });
+      expect(named).toEqual([{ threadId: "t-1" }]);
+      expect(await send(body, { before: (req) => void req.on("end", () => { hidden = ["t-1"]; }) })).toMatchObject({ status: 404 });
+      hidden = [];
+      expect(await send(body, { before: (req) => void req.on("end", () => { levels = { "bot-1": "view" }; }) })).toMatchObject({ status: 403 });
+      expect(store.list("t-1")).toEqual([]);
+    });
+  });
+
   it("lets a phone read documents and never change them", () => {
     expect(requiredScope("GET", "/api/documents")).toBe("client");
     expect(requiredScope("GET", "/api/documents/doc_0123456789abcdef")).toBe("client");
@@ -134,6 +209,8 @@ describe("the document routes", () => {
     expect(requiredScope("POST", "/api/documents/doc_0123456789abcdef/pictures")).toBe("admin");
     expect(requiredScope("DELETE", "/api/documents/doc_0123456789abcdef")).toBe("admin");
     expect(requiredScope("POST", "/api/documents")).toBe("admin");
+    expect(requiredScope("POST", "/api/documents/import")).toBe("admin");
+    expect(serviceAllowed("POST", "/api/documents/import")).toBe(false);
   });
 });
 

@@ -178,7 +178,7 @@ function body(doc: Pick<DocumentState, "title" | "blocks">, links: Links, pictur
         parts.push(paragraph(`<w:pStyle w:val="ListParagraph"/><w:ind w:left="${360 * (listLevel(block) + 1)}"/>`, run(block.checked ? "☒ " : "☐ ", {}) + inline(text, links)));
         break;
       case "quote": parts.push(paragraph(`<w:pStyle w:val="Quote"/>`, inline(text, links))); break;
-      case "code": parts.push(paragraph(`<w:pStyle w:val="Code"/>`, run(text, {}))); break;
+      case "code": parts.push(paragraph(`<w:pStyle w:val="Code"/><w:keepLines/>`, run(text, {}))); break;
       case "divider": parts.push(paragraph(`<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/></w:pBdr>`, "")); break;
       case "table": if (block.rows?.length) parts.push(table(block.rows, links)); break;
       case "image": parts.push(pictures.paragraphs(block)); break;

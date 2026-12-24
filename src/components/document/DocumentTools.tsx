@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Bold, CheckSquare, ChevronDown, Code, CopyPlus, Italic, Link, List, ListOrdered, MoreHorizontal, Plus, Strikethrough, Trash2, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, Bold, CheckSquare, ChevronDown, Code, CopyPlus, Italic, Link, List, ListOrdered, MessageCircle, MoreHorizontal, Plus, Strikethrough, Trash2, type LucideIcon } from "lucide-react";
 import type { Command, EditorState } from "prosemirror-state";
 
 import { t } from "@/lib/i18n";
@@ -91,11 +91,13 @@ export function DocumentTools({ onInsert, uploading, ...props }: ToolsProps & { 
 }
 
 /** The tools over selected text. */
-export function DocumentFormatBar(props: ToolsProps) {
+export function DocumentFormatBar({ onAsk, ...props }: ToolsProps & { onAsk(): void }) {
   return (
     <div role="toolbar" aria-label={t("document.format")} data-document-format className="popover-surface flex items-center gap-0.5 rounded-[var(--radius-menu)] border border-hairline/50 bg-menu p-1 shadow-lg">
       {props.state.selection.$from.depth === 1 && <><TypeMenu state={props.state} run={props.run} /><Line /></>}
       <MarkTools {...props} code />
+      <Line />
+      <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={onAsk} className="ui-button ui-button-sm shrink-0"><MessageCircle size={16} aria-hidden />{t("document.askBot")}</button>
     </div>
   );
 }

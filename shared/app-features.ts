@@ -217,7 +217,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "documents",
     name: "Documents",
     place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
-    does: "A document of one chat that the person and the bot edit together beside the chat. The person formats with the tools at the top, / or Markdown signs. Downloads as .docx or Markdown. Bot changes show as cards with Undo; a newer edit stays.",
+    does: "A document of one chat that person and bot edit together beside the chat. Format with the tools at the top, / or Markdown signs. Opens a Word .docx; downloads as .docx or Markdown. Bot changes show as cards with Undo; a newer edit stays.",
     tools: ["document"],
     releaseNotes: ["documentTyping", "documentsEverywhere", "documents"],
   },

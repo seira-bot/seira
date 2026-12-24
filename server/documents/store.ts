@@ -3,7 +3,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { DOCUMENT_LIMITS as L, type DocumentAuthor, type DocumentBlock, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS as L, type DocumentAuthor, type DocumentBlock, type DocumentBlockContent, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import { applyDocumentOps, type Refusal } from "./ops.ts";
 import { followUndo, keepWrite, takeBack, type KeptWrite, type TitleState } from "./undo.ts";
 
@@ -56,6 +56,7 @@ export type DocumentWrite =
 export type DocumentUndo =
   | { ok: true; state: DocumentState; restored: number; skipped: number; changed: boolean }
   | { ok: false; code: "document_not_found" | "already_undone" | "document_too_big" };
+export type DocumentCreated = { ok: true; state: DocumentState } | { ok: false; code: "document_limit" } | { ok: false; code: "refused"; refused: Refusal[] };
 
 /** One write, newest last: [seq, author kind, author id]. */
 type Writer = [number, DocumentAuthor["kind"], string];
@@ -183,7 +184,17 @@ export function openDocumentStore(dataDir: string, options: {
   };
   const title = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, L.title) || "Untitled document";
 
+  const full = (threadId: string) => (q.count.get(threadId) as { n: number }).n >= L.perThread;
+  const insert = (input: { threadId: string; title: string; creator: DocumentAuthor }): DocumentState | null => {
+    if (full(input.threadId)) return null;
+    const id = `doc_${randomBytes(10).toString("hex").slice(0, 16)}`, at = now();
+    q.insert.run(id, input.threadId, title(input.title), JSON.stringify(input.creator), at, at);
+    return stateOf(q.get.get(id) as Record<string, unknown>);
+  };
+
   return {
+    /** The conversation already has as many documents as it may. */
+    full,
     get(id: string): DocumentState | null {
       const row = q.get.get(id) as Record<string, unknown> | undefined;
       return row ? stateOf(row) : null;
@@ -200,11 +211,21 @@ export function openDocumentStore(dataDir: string, options: {
     },
     /** Null when the conversation already has as many documents as it may. */
     create(input: { threadId: string; title: string; creator: DocumentAuthor }): DocumentState | null {
+      return transaction(() => insert(input));
+    },
+    /** Makes a document that already has its blocks, whole or not at all. */
+    createWith(input: { threadId: string; title: string; creator: DocumentAuthor; blocks: readonly DocumentBlockContent[] }): DocumentCreated {
       return transaction(() => {
-        if ((q.count.get(input.threadId) as { n: number }).n >= L.perThread) return null;
-        const id = `doc_${randomBytes(10).toString("hex").slice(0, 16)}`, at = now();
-        q.insert.run(id, input.threadId, title(input.title), JSON.stringify(input.creator), at, at);
-        return stateOf(q.get.get(id) as Record<string, unknown>);
+        const made = insert(input);
+        if (!made) return { ok: false, code: "document_limit" } as const;
+        let nextB = 1;
+        const applied = applyDocumentOps([], input.blocks.map((block) => ({ op: "insert", block })), { author: input.creator, seq: 1, base: 0, newId: () => `b${(nextB++).toString(36)}` });
+        if (!applied.ok) {
+          q.remove.run(made.id);
+          return { ok: false, code: "refused", refused: applied.refused } as const;
+        }
+        q.update.run(made.title, 0, "null", 1, nextB, applied.blocks.length, JSON.stringify(applied.blocks), JSON.stringify([[1, input.creator.kind, input.creator.id]]), made.updatedAt, made.id, 0);
+        return { ok: true, state: stateOf(q.get.get(made.id) as Record<string, unknown>) } as const;
       });
     },
     /** Applies a batch of ops, and a new title, as one change. */
