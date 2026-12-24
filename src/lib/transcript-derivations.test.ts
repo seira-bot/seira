@@ -69,6 +69,12 @@ describe("transcriptLookups", () => {
     expect(transcriptLookups([digest], [digest]).retryableId).toBeUndefined();
   });
 
+  it("keeps Retry on a failed turn when the line that the goal is done follows it", () => {
+    const failed = msg("failed", { kind: "activity", tool: { name: "error: The engine went away", ok: false } });
+    const done = msg("done", { kind: "activity", tool: { name: "Done: Launch it", ok: true }, goalDone: { goalId: "g", parts: 2 } });
+    expect(transcriptLookups([failed, done], [failed, done]).retryableId).toBe("failed");
+  });
+
   it("keeps Retry on the last conversational row when a live call's record follows it", () => {
     const record = msg("call", {
       kind: "call",
