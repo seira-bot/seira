@@ -26,6 +26,8 @@ export interface BoardView {
 
 export interface WriteOutcome {
   ok: boolean;
+  /** The server said no because the board moved on. Without it, a failed write can be sent again. */
+  refused?: boolean;
   result?: WhiteboardWriteResult;
 }
 
@@ -355,7 +357,7 @@ async function send(entry: Entry, write: Pending): Promise<WriteOutcome> {
     return { ok: true, result };
   } catch (error) {
     reject(entry, write, error);
-    return { ok: false };
+    return { ok: false, refused: error instanceof ApiError && error.status === 409 };
   }
 }
 

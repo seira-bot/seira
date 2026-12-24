@@ -39,12 +39,14 @@ interface History {
   own: Map<string, number>;
   /** How often each element was added. An element that comes back starts at rev 1 again, so a rev alone names no state. */
   lives: Map<string, number>;
+  /** How many own changes of each element are on their way to the server. */
+  sending: Map<string, number>;
   tail: Promise<void> | null;
 }
 
 const COPY_OFFSET = 20;
 const REVS_PER_LIFE = 1e9;
-const fresh = (boardId: string): History => ({ boardId, undo: [], redo: [], own: new Map(), lives: new Map(), tail: null });
+const fresh = (boardId: string): History => ({ boardId, undo: [], redo: [], own: new Map(), lives: new Map(), sending: new Map(), tail: null });
 
 function strip(el: WhiteboardElement): WhiteboardElementInput {
   const { rev: _rev, by: _by, updatedAt: _updatedAt, ...rest } = el;
@@ -110,8 +112,11 @@ export function useWhiteboardEditor(boardId: string): WhiteboardEditor {
     const run = (ops: WhiteboardOp[]): void => {
       if (ops.length === 0) return;
       const { outcome, settled } = send(ops);
+      const ids = ops.flatMap((op) => (op.op === "add" ? op.element.id ?? [] : op.id));
+      const sending = (by: number) => { for (const id of ids) history.sending.set(id, (history.sending.get(id) ?? 0) + by); };
+      sending(1);
       queue(async () => {
-        const step = settled(await outcome);
+        const step = settled(await outcome.finally(() => sending(-1)));
         if (!step || step.ops.length === 0) return;
         history.undo = [...history.undo, step].slice(-WHITEBOARD_LIMITS.undoSteps);
         history.redo = [];
@@ -141,11 +146,15 @@ export function useWhiteboardEditor(boardId: string): WhiteboardEditor {
         const at = history[from].findLastIndex((step) => step.page === page);
         if (at < 0) break;
         const step = history[from][at]!;
+        // The person changed this element again after pressing Undo or Redo: the newer change stands.
+        if (step.ops.some((op) => (history.sending.get(op.op === "add" ? op.element.id! : op.id) ?? 0) > 0)) break;
         history[from] = history[from].filter((_, i) => i !== at);
         const ops = usable(step);
         if (ops.length === 0) continue;
         const { outcome, settled } = send(ops);
-        const back = settled(await outcome);
+        const answer = await outcome;
+        const back = settled(answer);
+        if (!answer.ok && !answer.refused) history[from] = history[from].toSpliced(at, 0, step);
         if (back) {
           for (const side of ["undo", "redo"] as const) history[side] = follow(history[side], step, back.revs);
           history[to] = [...history[to], back];

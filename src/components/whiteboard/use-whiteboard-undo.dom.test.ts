@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WhiteboardEditor } from "./use-whiteboard-undo";
 
-const board = vi.hoisted(() => ({ elements: new Map<string, Record<string, unknown>>(), writes: [] as unknown[][] }));
+const board = vi.hoisted(() => ({ elements: new Map<string, Record<string, unknown>>(), writes: [] as unknown[][], fail: null as null | { ok: false; refused?: boolean } }));
 vi.mock("@/state/whiteboards", () => ({
   whiteboardView: () => ({ elements: board.elements, page: "p1" }),
   noteWhiteboardTyping: () => {},
   writeWhiteboard: async (_boardId: string, ops: Array<Record<string, unknown> & { op: string; id?: string; element?: { id: string }; set?: Record<string, unknown> }>) => {
     board.writes.push(ops);
+    if (board.fail) return board.fail;
     const revs: Record<string, number> = {};
     for (const op of ops) {
       const id = op.op === "add" ? op.element!.id : op.id!;
@@ -42,6 +43,7 @@ const xs = (...ids: string[]) => ids.map((id) => board.elements.get(id)?.x);
 beforeEach(() => {
   board.elements = new Map();
   board.writes = [];
+  board.fail = null;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -175,5 +177,32 @@ describe("Undo steps of the person (AC-33)", () => {
     expect(copied.map((el) => [el.from, el.to])).toEqual([[{ id: copies[0] }, { id: copies[1] }]]);
     await undo();
     expect(board.elements.size).toBe(5);
+  });
+
+  it("lets a change made right after Undo stand", async () => {
+    put("a");
+    put("b");
+    await move("b", 5);
+    await act(async () => { editor.patch([{ id: "a", set: { x: 20 } }]); editor.undo(); editor.patch([{ id: "a", set: { x: 99 } }]); });
+    await settle();
+    expect(xs("a", "b")).toEqual([99, 5]);
+    await undo();
+    expect(xs("a", "b")).toEqual([20, 5]);
+    await undo();
+    expect(xs("a", "b")).toEqual([0, 5]);
+  });
+
+  it("keeps the step when the connection drops, and lets it go when the server refuses it", async () => {
+    put("a");
+    await move("a", 10);
+    board.fail = { ok: false };
+    await undo();
+    expect([editor.canUndo, editor.canRedo]).toEqual([true, false]);
+    board.fail = null;
+    await undo();
+    expect([xs("a")[0], editor.canRedo]).toEqual([0, true]);
+    board.fail = { ok: false, refused: true };
+    await redo();
+    expect([editor.canUndo, editor.canRedo]).toEqual([false, false]);
   });
 });

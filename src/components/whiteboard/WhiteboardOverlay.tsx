@@ -78,7 +78,7 @@ export function WhiteboardOverlay({
       {[...fresh].map((id) => {
         const el = elements.get(id);
         if (!el) return null;
-        return <div key={id} data-wb-fresh={id} className="absolute rounded-md" style={{ ...place(bounds(el)), boxShadow: `0 0 0 ${inv(5)} color-mix(in srgb, var(--wb-ink-green) 38%, transparent)` }} />;
+        return <div key={id} data-wb-fresh={id} data-changed className="absolute rounded-md" style={{ ...place(bounds(el)), boxShadow: `0 0 0 ${inv(5)} color-mix(in srgb, var(--wb-ink-green) 38%, transparent)` }} />;
       })}
       {Object.entries(marks).map(([id, botId]) => {
         const el = elements.get(id);
