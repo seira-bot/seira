@@ -662,11 +662,13 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/webhooks/:id/address
 /api/webhooks/:id/rotate
 /api/webhooks/:id/test
+/api/whatsapp/imports
 /api/whatsapp/install
 /api/whatsapp/install/file
 /api/whatsapp/links
 /api/whatsapp/links/:id
 /api/whatsapp/numbers/:id/chats/:id/answer-now
+/api/whatsapp/numbers/:id/import
 /api/whatsapp/numbers/:id/setup
 /api/window-prefs
 /api/workflow-runs/:id

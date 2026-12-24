@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
 import type { WhatsAppInstall, WhatsAppInstallView } from "../../shared/whatsapp-app";
+import type { WhatsAppImport } from "../../shared/whatsapp-import";
 
 const advanced = vi.hoisted(() => ({ on: false }));
 const admin = vi.hoisted(() => ({ value: true as boolean | null }));
@@ -13,6 +14,7 @@ vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => admin.value 
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => advanced.on }));
 
 const { WhatsAppAppsCard, WhatsAppCard } = await import("./WhatsAppCard");
+const { WHATSAPP_IMPORT_POLL_MS, WHATSAPP_IMPORT_SLOW_POLL_MS } = await import("@/lib/whatsapp-imports");
 const { WHATSAPP_INSTALL_POLL_MS, WHATSAPP_INSTALL_RETRY_MS } = await import("@/lib/whatsapp-install");
 
 let host: HTMLDivElement;
@@ -153,7 +155,12 @@ describe("the WhatsApp card on the install routes", () => {
   let requests: { method: string; path: string; init: RequestInit }[];
   const onShown = vi.fn();
 
-  const reads = () => requests.filter((request) => request.method === "GET").length;
+  /** The imports that the test server knows, and how it answers when a card is closed. */
+  let imports: WhatsAppImport[];
+  let closeStatus: number;
+  const reads = () => requests.filter((request) => request.method === "GET" && request.path === "/api/whatsapp/install").length;
+  const importReads = () => requests.filter((request) => request.path === "/api/whatsapp/imports").length;
+  const card = () => $("[data-whatsapp-import]");
   const posts = () => requests.filter((request) => request.method === "POST");
   const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const click = (label: string) => act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent === label)!.click(); });
@@ -170,11 +177,15 @@ describe("the WhatsApp card on the install routes", () => {
     vi.useFakeTimers();
     admin.value = true;
     requests = [];
+    imports = [];
+    closeStatus = 200;
     onShown.mockReset();
     post = async () => { throw new Error("this test starts no install"); };
     vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
       const method = init.method ?? "GET";
       requests.push({ method, path, init });
+      if (path.endsWith("/import")) return new Response(JSON.stringify({ ok: true }), { status: closeStatus, headers: { "content-type": "application/json" } });
+      if (path === "/api/whatsapp/imports") return new Response(JSON.stringify({ imports }), { status: 200, headers: { "content-type": "application/json" } });
       const answer = method === "POST" ? await post() : view;
       if (answer instanceof Error) throw answer;
       const { status, body } = "status" in answer ? answer : { status: 200, body: answer };
@@ -321,6 +332,57 @@ describe("the WhatsApp card on the install routes", () => {
     view = { phase: "installed" };
     await pass(WHATSAPP_INSTALL_POLL_MS);
     expect(text()).toContain("Installed on This computer");
+  });
+
+  it("counts the older messages while they come in, says when they are in, and then reads no more", async () => {
+    view = { phase: "installed" };
+    imports = [{ number: "n1", state: "running", messages: 1240, chats: 38 }];
+    await open();
+    expect(card()?.getAttribute("data-whatsapp-import")).toBe("running");
+    expect($("[role=status]")?.textContent).toBe("Importing older messages");
+    expect(card()?.textContent).toContain("Messages: 1,240 · Chats: 38");
+    expect(card()?.textContent).toContain("The import goes on in the background.");
+    imports = [{ number: "n1", state: "stopped", messages: 1300, chats: 38 }];
+    await pass(WHATSAPP_IMPORT_POLL_MS);
+    expect($("[role=status]")?.textContent).toBe("No older messages are arriving");
+    imports = [{ number: "n1", state: "done", messages: 5000, chats: 40 }];
+    await pass(WHATSAPP_IMPORT_POLL_MS);
+    expect(card()?.getAttribute("data-whatsapp-import")).toBe("stopped");
+    await pass(WHATSAPP_IMPORT_SLOW_POLL_MS);
+    expect($("[role=status]")?.textContent).toBe("Older messages imported");
+    expect(card()?.textContent).toContain("Messages: 5,000 · Chats: 40");
+    const ended = importReads();
+    await pass(120_000);
+    expect(importReads()).toBe(ended);
+    expect(text()).not.toMatch(/engine|process|session|server|\bn1\b/i);
+  });
+
+  it("closes the card of one number for good while the import goes on", async () => {
+    view = { phase: "installed" };
+    imports = [{ number: "n2", state: "running", messages: 1, chats: 1 }, { number: "n1", state: "done", messages: 2, chats: 1 }];
+    await open();
+    expect(host.querySelectorAll("[data-whatsapp-import]")).toHaveLength(2);
+    await act(async () => { $<HTMLButtonElement>("[aria-label='Close the import status']")!.click(); });
+    expect(requests.at(-1)).toMatchObject({ method: "DELETE", path: "/api/whatsapp/numbers/n2/import" });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect([...host.querySelectorAll("[data-whatsapp-import]")].map((row) => row.getAttribute("data-whatsapp-import"))).toEqual(["done"]);
+  });
+
+  it("shows the card again when it could not be closed", async () => {
+    view = { phase: "installed" };
+    imports = [{ number: "n1", state: "done", messages: 2, chats: 1 }];
+    closeStatus = 500;
+    await open();
+    await act(async () => { $<HTMLButtonElement>("[aria-label='Close the import status']")!.click(); });
+    await pass(0);
+    expect(card()).not.toBeNull();
+  });
+
+  it("asks for no import before WhatsApp is installed", async () => {
+    view = { phase: "idle", totalMb: 21.5 };
+    await open();
+    await pass(60_000);
+    expect(importReads()).toBe(0);
   });
 
   it("finds an install from another window when this window gets the focus", async () => {
