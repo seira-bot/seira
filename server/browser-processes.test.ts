@@ -135,6 +135,12 @@ describe.skipIf(!posix)("a saved session's kept profile", () => {
     }
     return { root, dir, locked: () => { try { return lstatSync(join(dir, "SingletonLock")).isSymbolicLink(); } catch { return false; } } };
   }
+  /** spawn returns up to milliseconds before the system lists the new program's arguments. A real Chrome writes its lock
+   * later than that; a lock written earlier here names no Chrome yet, so it is freed and the process is never looked for again. */
+  async function lockBy(profile: ReturnType<typeof keptProfile>, pid: number) {
+    await vi.waitFor(() => expect(execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], { encoding: "utf8" })).toContain(`--user-data-dir=${profile.dir}`), { timeout: 10_000 });
+    symlinkSync(`${hostname()}-${pid}`, join(profile.dir, "SingletonLock"));
+  }
   const signedIn = (dir: string) => readFileSync(join(dir, "Default", "Cookies"), "utf8") === "signed in";
 
   it("frees a lock that names another computer or a process that is gone, and keeps the sign-ins", async () => {
@@ -150,7 +156,7 @@ describe.skipIf(!posix)("a saved session's kept profile", () => {
   it("stops a Chrome whose daemon was killed under it, then frees its lock, and keeps the sign-ins", async () => {
     const profile = keptProfile();
     const orphan = start(process.execPath, ["-e", IDLE, "--", "--remote-debugging-port=0", `--user-data-dir=${profile.dir}`], daemonEnv(profile.root, "bot-kept"));
-    symlinkSync(`${hostname()}-${orphan.pid}`, join(profile.dir, "SingletonLock"));
+    await lockBy(profile, orphan.pid!);
     await vi.waitFor(async () => {
       await releaseBrowserProfile(profile.dir);
       expect(gone(orphan.pid!)).toBe(true);
@@ -167,7 +173,7 @@ describe.skipIf(!posix)("a saved session's kept profile", () => {
     await vi.waitFor(() => expect(existsSync(servedPid) && readFileSync(servedPid, "utf8")).toBeTruthy());
     const served = Number(readFileSync(servedPid, "utf8"));
     groups.push(served);
-    symlinkSync(`${hostname()}-${served}`, join(profile.dir, "SingletonLock"));
+    await lockBy(profile, served);
     await releaseBrowserProfile(profile.dir);
     await releaseBrowserProfile(profile.dir);
     expect(profile.locked()).toBe(true);
