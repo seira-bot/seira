@@ -9929,6 +9929,8 @@
   "brief.row.missed": "{name} was missed",
   "brief.row.failed": "{name} failed",
   "brief.row.didNotFinish": "It did not finish",
+  "brief.row.stuck": "{name} is stuck",
+  "brief.row.noProgress": "No progress for a day or more",
   "brief.row.watchUnreadable": "The watch's answer could not be read, so nothing was posted. Its emails and meetings wait for the next check.",
   "brief.row.watchRestarted": "Seira restarted before this run's answer was read; its emails and meetings wait for the next check.",
   "brief.row.signedOut": "{engine} is signed out",

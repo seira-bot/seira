@@ -9860,6 +9860,8 @@
   "brief.row.missed": "A rotina {name} não rodou no horário",
   "brief.row.failed": "A rotina {name} falhou",
   "brief.row.didNotFinish": "Não terminou",
+  "brief.row.stuck": "{name} está parado",
+  "brief.row.noProgress": "Sem progresso há um dia ou mais",
   "brief.row.watchUnreadable": "Não foi possível ler a resposta do acompanhamento, então nada foi publicado. Os e-mails e as reuniões ficam para a próxima verificação.",
   "brief.row.watchRestarted": "O Seira reiniciou antes de ler a resposta desta execução. Os e-mails e as reuniões ficam para a próxima verificação.",
   "brief.row.signedOut": "Sem login em {engine}",

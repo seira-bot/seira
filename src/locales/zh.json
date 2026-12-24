@@ -727,6 +727,8 @@
   "brief.row.missed": "错过了 {name}",
   "brief.row.failed": "{name} 失败",
   "brief.row.didNotFinish": "它没有完成",
+  "brief.row.stuck": "{name} 卡住了",
+  "brief.row.noProgress": "一天或更久没有进展",
   "brief.row.watchUnreadable": "无法读取这次检查的结果，所以没有发布任何内容。它的邮件和会议会等下次检查。",
   "brief.row.watchRestarted": "Seira 在读取这次运行的答案之前就重启了；它的邮件和会议会等下次检查。",
   "brief.row.signedOut": "{engine} 已退出登录",

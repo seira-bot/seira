@@ -7472,6 +7472,8 @@
   "brief.row.missed": "{name} 錯過了",
   "brief.row.failed": "{name} 失敗",
   "brief.row.didNotFinish": "它沒有完成",
+  "brief.row.stuck": "{name} 卡住了",
+  "brief.row.noProgress": "一天或更久沒有進展",
   "brief.row.watchUnreadable": "無法讀取這次留意的回答，因此沒有張貼任何內容。它的郵件和會議會留到下次檢查。",
   "brief.row.watchRestarted": "Seira 在讀取這次執行的回答前重新啟動了；它的郵件和會議會留到下次檢查。",
   "brief.row.signedOut": "{engine} 已登出",

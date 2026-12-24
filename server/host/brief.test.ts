@@ -92,6 +92,13 @@ describe("the brief", () => {
     expect(s.shown()).not.toContain("Weekly report");
   });
 
+  it("names stuck work and says that it made no progress", async () => {
+    const s = setup({ needsYou: [{ kind: "stuck", id: "thread:t1", at: 0, botId: "b1", threadId: "t1", text: "Price list" }] });
+    await s.brief.active("desktop", "UTC", "en");
+    expect(s.shown()).toContain(ENGLISH_BRIEF.stuck("Price list"));
+    expect(s.shown()).toContain(ENGLISH_BRIEF.noProgress);
+  });
+
   it("counts only the emails it leaves out, and still says how many new ones wait", () => {
     const emails = Array.from({ length: 8 }, (_, at) => ({ messageId: `m${at}`, threadId: `t${at}`, from: `Sender ${at} <s${at}@x.test>`, subject: `Subject ${at}`, needsReply: false }));
     const shown = JSON.stringify(briefCard({ now: Date.parse("2026-10-22T08:00:00Z"), timeZone: "UTC", intro: false, needs: [], meetings: null, emails, waiting: 3, routines: [] }).card);

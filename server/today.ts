@@ -72,7 +72,7 @@ const OWNER_PLACES: ReadonlySet<PlaceState> = new Set([
 ]);
 /** A connected app refusing for want of a working sign-in, as Composio and the apps behind it word it. */
 const BROKEN_CONNECTION = /\b(?:401|unauthori[sz]ed|invalid[_ ]grant|(?:token|credentials?) (?:has |have )?(?:expired|been revoked)|expired (?:token|credentials?)|re-?authori[sz]e|re-?authenticate|reconnect|no (?:active )?connected account|connected ?account (?:not found|is (?:inactive|expired|disabled))|connection (?:is )?(?:inactive|expired|revoked|not found)|insufficient[_ ](?:scopes?|permissions?)|ACCESS_TOKEN_SCOPE_INSUFFICIENT|not connected)\b/i;
-const KIND_ORDER: Record<NeedsYouItem["kind"], number> = { "signed-out": 0, "out-of-credit": 1, "usage-limit": 2, connection: 3, place: 4, question: 5, "failed-handoff": 6, "failed-run": 7, message: 8 };
+const KIND_ORDER: Record<NeedsYouItem["kind"], number> = { "signed-out": 0, "out-of-credit": 1, "usage-limit": 2, connection: 3, place: 4, question: 5, "failed-handoff": 6, "failed-run": 7, stuck: 8, message: 9 };
 const TITLE_CHARS = 160;
 /** A failed row and the summary its turn ends with are written this close together. */
 const FAILURE_SETTLES_MS = 30_000;
@@ -420,6 +420,10 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
     if (!threadId || others(threadId) || (viewer.asks && !viewer.asks(card.botId, threadId))) continue;
     // A todo that stopped has no conversation of its own: a question in its bot's main one is another matter.
     if (card.threadId && (items.has(`question:${threadId}`) || answeredFor.has(threadId) || notTheirs.has(threadId))) continue;
+    if (card.stuck) {
+      keep(card.id, { kind: "stuck", id: card.id, at: card.updatedAt, botId: card.botId, threadId, text: card.title });
+      continue;
+    }
     keep(card.threadId ? `question:${threadId}` : card.id, { kind: "question", id: card.id, at: card.updatedAt, botId: card.botId, threadId, text: plainTitle(card.question || card.title) });
   }
 
