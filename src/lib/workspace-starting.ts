@@ -7,14 +7,15 @@ let starting: StartingWorkspace | null = null;
 const listeners = new Set<() => void>();
 
 const KEYS = ["keydown", "keypress", "keyup", "paste"] as const;
-const DRAGS = ["dragover", "drop"] as const;
+const DRAGS = ["dragenter", "dragover", "drop"] as const;
 
 /** The dialog makes the page inert, but the app also listens on the window: shortcuts, a paste, a dropped file. The
  * menu's own shortcuts still work, so a key keeps its default. */
 const hold = (event: Event) => {
   if (!starting) return;
-  event.stopImmediatePropagation();
-  if (event.type === "dragover" || event.type === "drop" || (event as Partial<KeyboardEvent>).key === "Escape") event.preventDefault();
+  // A prevented drop still reaches the app, which attaches nothing and takes its "Drop to attach" cover away.
+  if (event.type !== "drop") event.stopImmediatePropagation();
+  if ((DRAGS as readonly string[]).includes(event.type) || (event as Partial<KeyboardEvent>).key === "Escape") event.preventDefault();
 };
 
 /** Call before the app renders: a listener of the app's that came first would still hear the key. */

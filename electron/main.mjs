@@ -1511,7 +1511,7 @@ function navigateMainWindow(url, keepingRecovery = false) {
   return localServer.load(url, at => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.loadURL(at).then(() => true, () => false) : Promise.resolve(false)));
 }
 
-const workspaceStarting = createWorkspaceStarting({ send: place => { if (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents })) mainWindow.webContents.send("environments:starting", place); } }); let rememberedHome = null;
+const workspaceStarting = createWorkspaceStarting({ page: () => (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents }) ? mainWindow.webContents : null), inFront: () => mainWindow.isFocused() }); let rememberedHome = null;
 
 function acquireDataDirLeaseFor(dir) {
   return dir === desktopDataDir()
@@ -1592,7 +1592,7 @@ async function switchLocalEnvironmentTo(targetDir, targetId, quiet = false) {
       return failedSwitch();
     }
     switchSucceeded = true;
-    void Promise.resolve(windowFollows() ? navigateMainWindow(rendererOrigin()) : null).then(messageOver, messageOver);
+    if (!quiet) workspaceStarting.leaving(); void Promise.resolve(windowFollows() ? navigateMainWindow(rendererOrigin()) : null).then(messageOver, messageOver);
     return { ok: true };
   } catch (error) {
     slog(`environment switch to ${targetDir} failed (${error?.message ?? error})`);
@@ -2028,7 +2028,7 @@ function createWindow({ deferNavigation = false } = {}) {
     deliverPackageInstall(win);
     deliverChatLink(win); desktopNotifications.arrived(); placesTogether.arrived();
   });
-  win.webContents.on("did-finish-load", () => void serverLending.offer(win));
+  win.webContents.on("did-finish-load", () => void serverLending.offer(win)); win.webContents.on("dom-ready", () => { if (win === mainWindow) workspaceStarting.pageReady(); });
 
   // Electron has no default context menu.
   win.webContents.on("context-menu", (_event, params) => {

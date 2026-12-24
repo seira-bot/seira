@@ -29,7 +29,7 @@ function Starting({ name }: { name: string }) {
 }
 
 /** Covers the old workspace from the click on another local one until its page loads: a native modal dialog, so it stands
- * over every other dialog and whatever opens later. */
+ * over the dialogs that are open. */
 export function WorkspaceStarting() {
   const starting = useStartingWorkspace();
   if (!starting) return null;

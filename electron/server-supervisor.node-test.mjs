@@ -424,10 +424,10 @@ test("a purge of a missing folder still removes the entry (rm runs with force)",
   assert.deepEqual(plain(rmOptions), [{ recursive: true, force: true }]);
 });
 
-function switchFixture(t, { startResults = [], releaseLeaseThrows = false, stopUtilityServer = async () => true, acquireThrowsOn = [], navigate = async () => true, turn = () => 0 } = {}) {
+function switchFixture(t, { startResults = [], releaseLeaseThrows = false, stopUtilityServer = async () => true, acquireThrowsOn = [], navigate = async () => true, turn = () => 0, pageUrl = "http://127.0.0.1:8799/", focused = true } = {}) {
   const targetDir = mkdtempSync(join(tmpdir(), "seira-switch-fixture-"));
   t.after(() => rmSync(targetDir, { recursive: true, force: true }));
-  const forks = [], said = [];
+  const forks = [], said = [], focuses = [];
   let forkIndex = 0;
   let acquires = 0;
   const context = vm.createContext({
@@ -467,9 +467,18 @@ function switchFixture(t, { startResults = [], releaseLeaseThrows = false, stopU
     persistEnvironments: (next) => { context.environmentsState = next; },
     navigateMainWindow: (...args) => { said.push("load"); return navigate(...args); },
     placeSwitch: { turn },
-    mainWindow: null,
+    mainWindow: {
+      isDestroyed: () => false,
+      isFocused: () => focused,
+      webContents: {
+        getURL: () => pageUrl,
+        send: (channel, place) => { assert.equal(channel, "environments:starting"); said.push(place ? place.name ?? "This computer" : null); },
+        focus: () => { focuses.push(said.length); },
+      },
+    },
     savedPlace: env.savedPlace,
-    workspaceStarting: createWorkspaceStarting({ send: (place) => { said.push(place ? place.name ?? "This computer" : null); } }),
+    createWorkspaceStarting,
+    senderIsLocal: ({ sender }) => sender.getURL().startsWith("http://127.0.0.1:8799"),
     rendererOrigin: () => "http://127.0.0.1:8799",
     dialog: { showErrorBox: () => { said.push("error dialog"); } },
     slog: () => {},
@@ -478,8 +487,9 @@ function switchFixture(t, { startResults = [], releaseLeaseThrows = false, stopU
   const start = MAIN_SOURCE.indexOf("async function switchLocalEnvironmentTo(");
   const body = MAIN_SOURCE.slice(start, MAIN_SOURCE.indexOf("\nasync function switchEnvironment", start));
   assert.ok(start > 0 && body.length > 0, "the switch helper exists");
-  vm.runInContext(`${body}; this.switchLocalEnvironmentTo = switchLocalEnvironmentTo;`, context);
-  return { context, forks, said, targetDir };
+  const starting = /const workspaceStarting = .*?\}\);/.exec(MAIN_SOURCE)[0];
+  vm.runInContext(`${starting} ${body}; this.switchLocalEnvironmentTo = switchLocalEnvironmentTo; this.workspaceStarting = workspaceStarting;`, context);
+  return { context, forks, said, focuses, targetDir };
 }
 
 test("a failed switch with no live child reforks the active environment once and adopts it", async (t) => {
@@ -570,14 +580,39 @@ test("a second switch refused as busy neither says its own workspace nor ends th
 
 test("a switch the window no longer follows ends its message without a load", async (t) => {
   let asked = 0;
-  const { context, said, targetDir } = switchFixture(t, { turn: () => asked++ });
+  const { context, said, targetDir } = switchFixture(t, { turn: () => asked++, pageUrl: "https://vps.example.test/" });
   await context.switchLocalEnvironmentTo(targetDir, "l1");
   await new Promise(setImmediate);
-  assert.deepEqual(said, ["Work", null]);
+  assert.deepEqual(said, [], "no load, and a page of another server is told nothing");
+});
+
+test("the message takes the keyboard from the rail, but never from another app", async (t) => {
+  const here = switchFixture(t), behind = switchFixture(t, { focused: false });
+  await here.context.switchLocalEnvironmentTo(here.targetDir, "l1");
+  await behind.context.switchLocalEnvironmentTo(behind.targetDir, "l1");
+  assert.deepEqual(here.focuses, [1], "once, right after the page was told");
+  assert.deepEqual(behind.focuses, []);
+});
+
+test("a page loaded again while the workspace starts says so again, and the new workspace's own page does not", async (t) => {
+  let loaded;
+  const ready = () => context.workspaceStarting.pageReady();
+  const { context, said, targetDir } = switchFixture(t, {
+    navigate: () => new Promise((resolve) => { loaded = resolve; }),
+    stopUtilityServer: async () => { ready(); return true; },
+  });
+  context.serverProc = { pid: 1 };
+  ready();
+  await context.switchLocalEnvironmentTo(targetDir, "l1");
+  ready();
+  loaded(true);
+  await new Promise(setImmediate);
+  assert.deepEqual(said, ["Work", "Work", "load", null]);
+  assert.match(MAIN_SOURCE, /win\.webContents\.on\("dom-ready", \(\) => \{ if \(win === mainWindow\) workspaceStarting\.pageReady\(\); \}\);/);
 });
 
 test("an older switch's late load does not end the message of a newer one", () => {
-  const said = [], starting = createWorkspaceStarting({ send: (place) => said.push(place) });
+  const said = [], starting = createWorkspaceStarting({ page: () => ({ send: (_channel, place) => said.push(place), focus() {} }), inFront: () => false });
   const first = starting.show({ id: "l1", name: "Work" }), second = starting.show({ id: "local", name: "This computer" });
   first();
   assert.deepEqual(said, [{ name: "Work" }, { name: null }]);

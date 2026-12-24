@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { watchStartingWorkspace } from "@/lib/workspace-starting";
+import { ComposerAttachments } from "./ComposerAttachments";
 import { WorkspaceStarting } from "./WorkspaceStarting";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -79,15 +81,49 @@ it("keeps the app's own shortcuts quiet meanwhile, and Escape does not close it"
   expect(shortcut).toHaveBeenCalledTimes(2);
 });
 
-it("takes no file dropped on the window while the workspace starts", () => {
-  const dropped = vi.fn();
-  window.addEventListener("drop", dropped);
+it("attaches no file dropped meanwhile, and leaves no cover over the workspace that comes back", async () => {
+  const uploadImage = vi.fn(async () => null), noop = () => {};
+  const box = createRoot(document.body.appendChild(document.createElement("div")));
+  act(() => box.render(createElement(ComposerAttachments, {
+    items: [], onAdd: noop, onRemove: noop, onChangeCitation: noop, onDisplayInChatBox: noop, notice: null, onNotice: noop, uploadImage,
+  })));
+  const drag = (type: string) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [new File(["x"], "cat.png", { type: "image/png" })] } });
+    act(() => { document.body.dispatchEvent(event); });
+    return event;
+  };
+  const cover = () => document.querySelector("[data-drop-cover]");
   starting({ name: "Side project" });
-  const drop = new Event("drop", { bubbles: true, cancelable: true });
-  document.body.dispatchEvent(drop);
-  window.removeEventListener("drop", dropped);
-  expect(dropped).not.toHaveBeenCalled();
-  expect(drop.defaultPrevented, "the window does not open the file either").toBe(true);
+  drag("dragenter");
+  drag("dragover");
+  expect(cover()).toBeNull();
+  expect(drag("drop").defaultPrevented, "the window does not open the file either").toBe(true);
+  starting(null);
+  drag("dragenter");
+  expect(cover()).not.toBeNull();
+  starting({ name: "Side project" });
+  drag("drop");
+  starting(null);
+  expect(cover()).toBeNull();
+  expect(uploadImage).not.toHaveBeenCalled();
+  act(() => box.unmount());
+});
+
+it("holds a paste, and the browser may not close the dialog", () => {
+  const pasted = vi.fn();
+  window.addEventListener("paste", pasted, { capture: true });
+  starting({ name: "Side project" });
+  composer.dispatchEvent(new Event("paste", { bubbles: true, cancelable: true }));
+  window.removeEventListener("paste", pasted, { capture: true });
+  expect(pasted).not.toHaveBeenCalled();
+  expect(dialog()!.getAttribute("closedby")).toBe("none");
+});
+
+it("is part of the page: main.tsx listens before the app renders and mounts the message beside it", () => {
+  const main = readFileSync("src/main.tsx", "utf8");
+  expect(main).toMatch(/installCrashReports\(\);\nwatchStartingWorkspace\(\);/);
+  expect(main).toContain("<PageBoundary>{root}</PageBoundary><WorkspaceStarting />");
 });
 
 it("leaves the caret where it was when the person clicks meanwhile", () => {
