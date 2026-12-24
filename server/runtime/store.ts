@@ -86,6 +86,8 @@ const assignmentSchema = z.object({
   approved: z.boolean().optional(),
   batchKey: z.string().optional(),
   fanOut: z.string().optional(),
+  waitsFor: z.array(z.string()).optional(),
+  handedLevel: z.enum(APPROVAL_MODES).optional(),
   version: z.literal(1),
 });
 

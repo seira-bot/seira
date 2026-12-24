@@ -15,7 +15,7 @@ import { PASS, type RouteContext } from "./table.ts";
 
 const NOW = 1_800_000_000_000;
 
-function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { level?: string; more?: ReturnType<BoardSources["handoffs"]>; todos?: unknown[]; todoRefusal?: (todoId: string) => string | null; todoReadable?: (todoId: string) => boolean; closeTodo?: (todoId: string) => void; memberRefusal?: string; todoActions?: Parameters<typeof createBoardRoutes>[0]["todoActions"]; board?: Partial<BoardSources> } = {}) {
+function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { level?: string; more?: ReturnType<BoardSources["handoffs"]>; todos?: unknown[]; todoRefusal?: (todoId: string) => string | null; todoReadable?: (todoId: string) => boolean; closeTodo?: (todoId: string) => void; memberRefusal?: string; todoActions?: Parameters<typeof createBoardRoutes>[0]["todoActions"]; board?: Partial<BoardSources>; decideBlocked?: BoardRouteDeps["decideBlocked"] } = {}) {
   const closed = new Map<string, BoardClosure>();
   const closures: BoardClosures = {
     get: (id) => closed.get(id),
@@ -52,6 +52,7 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
   } as unknown as VisibleSet;
   const deps: BoardRouteDeps = { sources: () => sources, visibleFor: () => visible, closures, closerName: () => "Rama", now: () => NOW,
     todoActions: options.todoActions ?? { start: async () => { throw new Error("not here"); }, change: () => { throw new Error("not here"); } },
+    ...(options.decideBlocked ? { decideBlocked: options.decideBlocked } : {}),
     ...(options.closeTodo ? { closeTodo: (todoId: string) => options.closeTodo!(todoId) } : {}),
     ...(options.todoRefusal ? { todoRefusal: (_auth: RequestAuth, todoId: string) => options.todoRefusal!(todoId) } : {}),
     ...(options.todoReadable ? { todoReadable: (_auth: RequestAuth, todoId: string) => options.todoReadable!(todoId) } : {}),
@@ -347,5 +348,32 @@ describe("POST /api/board/move", () => {
     expect((await w.move(`todo:${todo}`, "working", { reason: "Now" })).status).toBe(400);
     const member = setup({}, { memberRefusal: "Ask the owner." });
     expect(await member.call("POST", "/api/board/move", { cardId: "thread:t-chat", column: "done" })).toMatchObject({ status: 403, body: { error: "Ask the owner." } });
+  });
+});
+
+describe("a hand-off whose earlier one was not done", () => {
+  const more = [{ id: "h4", rootId: "root", parentId: "root", threadId: "t-four", botId: "scout", text: "Send it", createdAt: NOW - 1000, status: "waiting" as const, question: "Start it?", waitsFor: ["h1"], result: "", mode: "work" as const },
+    { id: "h5", rootId: "root", parentId: "root", threadId: "t-five", botId: "scout", text: "Ask it", createdAt: NOW - 1000, status: "waiting" as const, question: "Which list?", result: "", mode: "work" as const }];
+  const board = (level = "chat", refuse = false) => {
+    const decided: string[] = [];
+    const made = setup({}, { more, level, decideBlocked: async (_auth, id, action) => { decided.push(`${action} ${id}`); return refuse ? { ok: false, status: 404, error: "The chat is gone." } : { ok: true }; } });
+    return { ...made, decided };
+  };
+
+  it("starts with a move to Working and closes with a move to Done", async () => {
+    const w = board();
+    expect(await w.call("POST", "/api/board/move", { cardId: "handoff:h4", column: "working" })).toMatchObject({ status: 200 });
+    expect(await w.call("POST", "/api/board/move", { cardId: "handoff:h4", column: "done" })).toMatchObject({ status: 200 });
+    expect(await w.call("POST", "/api/board/close", { cardId: "handoff:h4" })).toMatchObject({ status: 200 });
+    expect(w.decided).toEqual(["start h4", "close h4", "close h4"]);
+    expect(w.closed.size).toBe(0);
+  });
+
+  it("does neither for who may only look, passes on a refusal, and starts no other waiting hand-off (security)", async () => {
+    const viewer = board("view");
+    for (const column of ["working", "done"]) expect((await viewer.call("POST", "/api/board/move", { cardId: "handoff:h4", column })).status).toBe(403);
+    expect(viewer.decided).toEqual([]);
+    expect(await board("chat", true).call("POST", "/api/board/move", { cardId: "handoff:h4", column: "working" })).toMatchObject({ status: 404, body: { error: "The chat is gone." } });
+    expect((await board().call("POST", "/api/board/move", { cardId: "handoff:h5", column: "working" })).status).toBe(409);
   });
 });

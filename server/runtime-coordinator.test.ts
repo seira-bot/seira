@@ -2053,3 +2053,67 @@ it("keeps the first words of the message that a turn answers, apart from its bri
   expect(asked("gen-2", "x".repeat(900))?.asked).toHaveLength(500);
   expect(asked("gen-3", '<attached-image path="/data/ab.png" name="ab.png" />')).not.toHaveProperty("asked");
 });
+
+describe("work that waits for an earlier hand-off", () => {
+  const waiting = (w: World, target: RoomAddress, text: string, waitsFor: string[]) =>
+    w.coordinator.enqueue(chief, "gen-1", undefined, target, text, { rework: false, waitsFor });
+
+  it("shows what it waits for until it starts, then runs", async () => {
+    const w = world(hold);
+    const first = send(w, chief, "gen-1", undefined, builder, "Build it").node;
+    const second = waiting(w, tester, "Test it", [first.id]).node;
+    expect(second).toMatchObject({ status: "queued", waitsFor: [first.id] });
+    w.coordinator.tick();
+    await w.host.release(first.id, { ok: true, text: "built" });
+    w.coordinator.tick();
+    await flush();
+    expect(w.host.runs.map((run) => run.node.botId).slice(0, 2)).toEqual(["builder", "tester"]);
+    expect(w.coordinator.node(second.id)).not.toHaveProperty("waitsFor");
+  });
+
+  it("checks the hand-off limits again when it starts, without counting itself (security)", async () => {
+    let held = false;
+    const open: number[] = [];
+    const w = world(hold, {}, ":memory:", { refusal: (_botId, count) => { open.push(count()); return held ? "Hand-offs are paused" : undefined; } } as HandoffLimit);
+    const first = send(w, chief, "gen-1", undefined, builder, "Build it").node;
+    const second = waiting(w, tester, "Test it", [first.id]).node;
+    w.coordinator.tick();
+    held = true;
+    await w.host.release(first.id, { ok: true, text: "built" });
+    w.coordinator.tick();
+    expect(open.at(-1)).toBe(0);
+    expect(w.coordinator.node(second.id)).toMatchObject({ status: "failed", outcome: "refused", outcomeDetail: "Hand-offs are paused" });
+    expect(w.host.runs.map((run) => run.node.botId)).not.toContain("tester");
+  });
+
+  it("lowers its thread, then takes the level its bot has at that moment (security)", async () => {
+    const w = world(hold);
+    w.host.levels.tester = { level: "auto" };
+    const lowered: string[] = [];
+    w.host.lowerLevel = (node, source) => { lowered.push(`${node.botId} from ${source?.botId}`); w.host.levels.tester = { level: "ask" }; };
+    const first = send(w, chief, "gen-1", undefined, builder, "Build it").node;
+    const second = waiting(w, tester, "Test it", [first.id]).node;
+    w.coordinator.tick();
+    await w.host.release(first.id, { ok: true, text: "built" });
+    w.coordinator.tick();
+    expect(lowered).toEqual(["tester from chief"]);
+    expect(w.coordinator.status(second.id)!.assignment).toMatchObject({ level: "ask", status: "running" });
+  });
+
+  it("asks the person when the earlier one failed, and only startBlocked or their words start it", async () => {
+    const w = world(hold);
+    w.host.blockedQuestion = (_node, lost) => `Not done by ${lost.join()}`;
+    const first = send(w, chief, "gen-1", undefined, builder, "Build it").node;
+    const second = waiting(w, tester, "Test it", [first.id]).node;
+    w.coordinator.tick();
+    await w.host.release(first.id, { ok: false, text: "No access" });
+    w.coordinator.tick();
+    expect(w.host.parks.at(-1)).toMatchObject({ question: "Not done by builder", node: { id: second.id, blocked: true, waitsFor: [first.id] } });
+    expect(w.coordinator.startBlocked(first.id)).toBe(false);
+    expect(w.coordinator.answerNode(second.id, "go", { kind: "bot", botId: "chief" })).toBe(false);
+    expect(w.coordinator.startBlocked(second.id)).toBe(true);
+    expect(w.coordinator.startBlocked(second.id)).toBe(false);
+    w.coordinator.tick();
+    expect(w.host.runs.map((run) => run.node.botId)).toContain("tester");
+  });
+});

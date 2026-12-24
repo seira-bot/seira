@@ -13,6 +13,7 @@ import { noQuestion, personOnly, requesterDecides, withDefault } from "./runtime
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
 import type { Answerer, Assignee, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
+import { isBlocked, waitsNow } from "./runtime/waits-for.ts";
 import { sameRequest } from "./same-request.ts";
 
 const NOT_RUNNING = "The originating room task is no longer running";
@@ -115,6 +116,8 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.asked !== undefined) node.asked = a.asked;
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
+  if (waitsNow(a) || isBlocked(a)) node.waitsFor = [...a.waitsFor!];
+  if (isBlocked(a)) node.blocked = true;
   if (a.requestThread !== undefined) node.requestThread = { ...a.requestThread };
   if (a.parentId !== undefined) node.parentId = a.parentId;
   if (groupId !== undefined) node.groupId = groupId;
@@ -314,6 +317,7 @@ export class RuntimeCoordinator implements Coordinator {
       ...(level.driverKind !== undefined ? { driverKind: level.driverKind } : {}),
       ...(target.groupId && requestBatchKey ? { batchKey: requestBatchKey } : {}),
       ...(fanOut ? { fanOut } : {}),
+      ...(options.waitsFor?.length ? { waitsFor: options.waitsFor } : {}),
     });
     if (!result.ok) {
       if (result.outcome === "budget") throw new Error(TOTAL_BUDGET.test(result.reason) ? totalRefusal(this.runtime.limits.totalExecutions) : budgetRefusal(this.runtime.limits.requests));
@@ -428,6 +432,12 @@ export class RuntimeCoordinator implements Coordinator {
   parkedFor(botId: string): HandoffView[] {
     this.ready();
     return this.live().filter(n => n.status === "needs_input" && n.assignee.botId === botId).map(n => this.project(n));
+  }
+
+  startBlocked(id: string): boolean {
+    this.ready();
+    const a = this.store.get(id);
+    return a !== undefined && isBlocked(a) && this.runtime.answer(id, undefined);
   }
 
   answerRoot(id: string, text: string): boolean {
@@ -630,6 +640,16 @@ export class RuntimeCoordinator implements Coordinator {
         const node = this.project(a);
         return host.busy(node) ? host.holdReason?.(node) ?? false : true;
       },
+      startLate: (a, parent) => {
+        const limited = this.handoffLimit?.refusal(a.assignee.botId, () => this.live().filter(n => n.parentId !== undefined && n.id !== a.id).length,
+          a.origin.kind === "person" ? "user" : "outside");
+        if (limited) return limited;
+        const source = parent && this.project(parent);
+        host.lowerLevel?.(this.project(a), source, a.handedLevel !== undefined);
+        const { level, chief, driverKind } = host.levelOf(address(a), source);
+        return { levels: { own: level, ...(chief !== undefined ? { chief } : {}) }, ...(driverKind !== undefined ? { driverKind } : {}) };
+      },
+      blockedQuestion: (a, lost) => host.blockedQuestion?.(this.project(a), lost.flatMap(earlier => earlier ? [earlier.assignee.botId] : [])),
       run: (a, input, signal) => this.run(a, input, signal),
       park: (a, question, restored) => host.park(this.project(a), question, restored),
       remind: (a, closesAt) => host.remind?.(this.project(a), closesAt),
@@ -706,13 +726,13 @@ export class RuntimeCoordinator implements Coordinator {
    * still to be answered in this one's conversation could only go on after it: neither is joined. */
   private answeredElsewhere(a: Assignment): Assignment | undefined {
     const share = this.host.shareAnswer;
-    if (!share || !a.parentId || a.mode === "notify" || a.rework || a.assignee.destination.groupId !== undefined) return undefined;
+    if (!share || !a.parentId || a.mode === "notify" || a.rework || a.waitsFor || a.assignee.destination.groupId !== undefined) return undefined;
     const mine = this.project(a);
     // In the order they were asked, each still open when this one was asked.
     const rows = this.store.all({ openSince: a.createdAt });
     const at = rows.findIndex(o => o.id === a.id);
     return rows.slice(0, Math.max(at, 0))
-      .filter(o => o.parentId !== undefined && o.parentId !== a.parentId && !o.rework && o.mode === a.mode
+      .filter(o => o.parentId !== undefined && o.parentId !== a.parentId && !o.rework && !o.waitsFor && o.mode === a.mode
         && o.level === a.level && o.doneWhen === a.doneWhen
         && o.assignee.botId === a.assignee.botId && o.assignee.destination.groupId === undefined
         && (o.status === "completed" || (!isTerminal(o) && o.assignee.destination.threadId !== a.assignee.destination.threadId))

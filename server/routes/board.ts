@@ -26,6 +26,8 @@ export interface BoardRouteDeps {
   /** Security invariant: a member of a shared desktop has no Board, so no owner's work reaches them. This is why they may
    * not close a card, else null. They read an empty Board. */
   memberRefusal?: (auth: RequestAuth) => string | null;
+  /** Starts or closes a hand-off that waited for one that was not done, with the checks of a tap on its question card. */
+  decideBlocked?: (auth: RequestAuth, assignmentId: string, action: "start" | "close") => Promise<{ ok: true } | { ok: false; status: number; error: string }>;
   now?: () => number;
 }
 
@@ -35,12 +37,16 @@ const closeBody = z.object({ cardId: z.string().min(1).max(200), reason: z.strin
 
 const moveBody = z.object({ cardId: z.string().min(1).max(200), column: z.enum(["todo", "working", "needs-you", "done"]), reason: z.string().max(BOARD_CLOSE_REASON_CHARS).optional() });
 
+/** A hand-off that waits for one that was not done: only a person starts or closes it. */
+const isBlockedCard = (card: BoardCard): boolean => card.kind === "handoff" && card.state === "needs-input" && card.waitsFor !== undefined;
+
 /** What moving a card by hand does, or why it may not move. A column follows from the state of the work, so a move can only
  * run an action that changes that state. */
 function moveOf(card: BoardCard, column: BoardColumn): { action: "close" | "start" | "queue" } | { refusal: string } {
   if (card.column === column) return { refusal: "the card is already in that column" };
   if (column === "needs-you") return { refusal: "only a bot can move a card to Needs you" };
   if (column === "done") return card.column === "needs-you" ? { action: "close" } : { refusal: "only a card in Needs you can be moved to Done" };
+  if (column === "working" && isBlockedCard(card)) return { action: "start" };
   if (card.kind !== "todo" || !card.todoId) return { refusal: "only its bot can move this card there" };
   if (card.routineId) return { refusal: "a repeating todo starts at its set time" };
   if (column === "working") {
@@ -69,17 +75,23 @@ export const waitingCardsFor = (deps: BoardRouteDeps, auth: RequestAuth): BoardC
  * With `?goals=1` the hand-offs of one goal also have a parent card.
  * POST /api/board/close: move one of the viewer's Needs you cards to Done.
  * POST /api/board/move {cardId, column, reason?}: the same for `done`; a todo in To do starts with `working`; a finished
- * todo goes back to its bot's queue with `todo`. Every other move gets 409. */
+ * todo goes back to its bot's queue with `todo`; a hand-off that waits for one that was not done starts with `working`.
+ * Every other move gets 409. */
 export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
   const view = (visible: VisibleSet, auth: RequestAuth) => viewOf(deps, visible, auth);
+  const decide = async (auth: RequestAuth, card: BoardCard, action: "start" | "close"): Promise<{ status: number; error: string } | null> => {
+    const answer = await deps.decideBlocked?.(auth, card.id.slice("handoff:".length), action) ?? { ok: false, status: 409, error: "this card cannot change here" };
+    return answer.ok ? null : { status: answer.status, error: answer.error };
+  };
   /** Moves a Needs you card to Done; its error, or null once it moved. */
-  const close = (visible: VisibleSet, auth: RequestAuth, card: BoardCard, reason: string | undefined): { status: number; error: string } | null => {
+  const close = async (visible: VisibleSet, auth: RequestAuth, card: BoardCard, reason: string | undefined): Promise<{ status: number; error: string } | null> => {
     if (card.column !== "needs-you") return { status: 409, error: "only a card in Needs you can be moved to Done" };
     if (!atLeast(visible.level(card.botId), "chat")) return { status: 403, error: "you cannot chat with this card's bot" };
     if (card.kind === "todo" && card.todoId) {
       const refusal = deps.todoRefusal?.(auth, card.todoId);
       if (refusal) return { status: 403, error: refusal };
     }
+    if (isBlockedCard(card)) return decide(auth, card, "close");
     const by = { kind: "person" as const, name: deps.closerName(auth) };
     if (card.kind === "todo" && card.todoId && deps.closeTodo) deps.closeTodo(card.todoId, by, reason);
     else deps.closures.close(card.id, by, reason);
@@ -98,7 +110,7 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
       const visible = deps.visibleFor(auth);
       const card = view(visible, auth).cards.find((candidate) => candidate.id === parsed.data.cardId);
       if (!card) return json(res, 404, { error: "no such card" });
-      const failed = close(visible, auth, card, parsed.data.reason);
+      const failed = await close(visible, auth, card, parsed.data.reason);
       return failed ? json(res, failed.status, { error: failed.error }) : json(res, 200, { ok: true });
     }
     if (path === "/api/board/move") {
@@ -113,7 +125,12 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
       const move = moveOf(card, column);
       if ("refusal" in move) return json(res, 409, { error: move.refusal });
       if (move.action === "close") {
-        const failed = close(visible, auth, card, reason);
+        const failed = await close(visible, auth, card, reason);
+        return failed ? json(res, failed.status, { error: failed.error }) : json(res, 200, { ok: true });
+      }
+      if (move.action === "start" && isBlockedCard(card)) {
+        if (!atLeast(visible.level(card.botId), "chat")) return json(res, 403, { error: "you cannot chat with this card's bot" });
+        const failed = await decide(auth, card, "start");
         return failed ? json(res, failed.status, { error: failed.error }) : json(res, 200, { ok: true });
       }
       try {

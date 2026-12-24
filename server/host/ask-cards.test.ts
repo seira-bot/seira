@@ -59,6 +59,14 @@ function world(options: { inboxThread?: string; live?: string[] } = {}) {
     }),
     answeredIn: (threadId, requestId) => (threadId === "inbox" && requestId.startsWith("req") ? "work" : threadId),
     now: () => 0,
+    startBlocked: (id) => {
+      const parked = nodes.get(id);
+      if (!parked?.blocked) return false;
+      answered.push({ id, text: "(start)" });
+      nodes.set(id, { ...parked, status: "queued", question: undefined, blocked: undefined } as HandoffView);
+      return true;
+    },
+    closeBlocked: (id) => { answered.push({ id, text: "(close)" }); nodes.set(id, { ...nodes.get(id)!, status: "cancelled" } as HandoffView); },
     answerNode: (id, text) => {
       const parked = nodes.get(id);
       if (!parked || parked.status !== "waiting") return false;
@@ -423,5 +431,40 @@ describe("askToolName", () => {
     expect(askToolName(bot({ allow: ["mcp:agents:*"] }), claude)).toBeUndefined();
     expect(askToolName(bot(), () => undefined)).toBeUndefined();
     expect(askToolName(null, claude)).toBeUndefined();
+  });
+});
+
+describe("work whose earlier hand-off was not done", () => {
+  const question = "This waited for work by Scout that was not done.";
+  const parked = () => {
+    const w = world();
+    w.cards.park(w.node({ executions: 0, startedAt: undefined, blocked: true, waitsFor: ["as_0"], question }), question);
+    const card = w.rows("work").find((row) => row.card)!.card!;
+    return { ...w, card, requestId: card.requestId! };
+  };
+
+  it("offers to start it or to close it, and does what is picked", () => {
+    const start = parked();
+    expect(start.card).toMatchObject({ subtitle: question, options: ["Start it anyway", "Close it"] });
+    expect(start.cards.answerParked("work", start.requestId, "Start it anyway")).toBe(true);
+    expect(start.answered).toEqual([{ id: "as_1", text: "(start)" }]);
+    const close = parked();
+    expect(close.cards.answerParked("work", close.requestId, "Close it")).toBe(true);
+    expect(close.answered).toEqual([{ id: "as_1", text: "(close)" }]);
+    const typed = parked();
+    expect(typed.cards.answerParked("work", typed.requestId, "Use the old list")).toBe(true);
+    expect(typed.answered).toEqual([{ id: "as_1", text: "Use the old list" }]);
+  });
+
+  it("goes through the same check as a tap on the card when the Board decides it (security)", async () => {
+    const w = parked();
+    const auth = { kind: "loopback", scopes: ["client"] } as Parameters<typeof w.cards.decideBlocked>[0];
+    expect(await w.cards.decideBlocked(auth, "as_1", "close")).toEqual({ ok: true });
+    expect(w.answers).toEqual([{ threadId: "work", requestId: w.requestId, message: "Close it" }]);
+    w.refuse({ status: 403, error: "not yours" });
+    expect(await w.cards.decideBlocked(auth, "as_1", "start")).toEqual({ ok: false, status: 403, error: "not yours" });
+    expect(w.answered).toEqual([]);
+    w.node({ question: "Which list?" });
+    expect(await w.cards.decideBlocked(auth, "as_1", "start")).toMatchObject({ ok: false, status: 409 });
   });
 });

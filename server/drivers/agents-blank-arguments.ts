@@ -8,7 +8,7 @@ function jsonRecord(value: unknown): value is Json {
 /** The top-level arguments a model may fill with `""` (or spaces) when it means to leave them out, per tool. Only these:
  * elsewhere a blank can be the value itself, such as a cleared room bulletin or a bot's private folder. */
 const BLANK_MEANS_LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
-  coordinate_bots: ["group_id", "reason", "thread", "title", "reply", "done_when", "answers", "files"],
+  coordinate_bots: ["group_id", "reason", "thread", "title", "reply", "done_when", "answers", "files", "waits_for"],
   session_search: ["thread_id", "message_id", "query", "since", "until", "scope"],
   show_html: ["html", "jsx", "path"],
   // A blank text, or a blank old_text where the action needs one, is a mistake the schema names, not "not given".
@@ -17,6 +17,10 @@ const BLANK_MEANS_LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
 
 const blankText = (value: unknown) => typeof value === "string" && !value.trim();
 const blankOrNull = (value: unknown) => value === null || blankText(value);
+
+/** Left out, or an array of strings of which at most `max` are not blank. */
+export const shortList = (value: unknown, max: number): boolean => value === undefined || value === null
+  || (Array.isArray(value) && value.every((item) => typeof item === "string") && value.filter((item) => item.trim()).length <= max);
 
 /** A copy of `record` without the given keys where `blank` says they were left out. */
 function withoutBlank(record: Json, keys: readonly string[], blank: (value: unknown) => boolean = blankOrNull): Json {

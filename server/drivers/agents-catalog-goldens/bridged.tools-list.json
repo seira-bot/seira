@@ -99,6 +99,14 @@
             "type": "string",
             "description": "Only to answer a teammate's question: the assignment id its note names; message is the answer."
           },
+          "waits_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "description": "requestIds of earlier hand-offs of this goal: it starts by itself once all are done."
+          },
           "files": {
             "type": "array",
             "items": {

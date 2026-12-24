@@ -76,7 +76,8 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
   };
 
   function waitingOn(target: BotRecord): Waiting[] {
-    const parked = deps.parkedFor(target.id).filter((node) => node.parentId && !node.groupId && (!node.cards?.length || signInsOnly(node)))
+    // Security invariant: only the person starts work whose earlier hand-off was not done.
+    const parked = deps.parkedFor(target.id).filter((node) => !node.blocked && node.parentId && !node.groupId && (!node.cards?.length || signInsOnly(node)))
       .map((node) => ({ threadId: node.threadId, question: withDefault(node.question ?? "").question, node }));
     const live = store.tasks(target.id).flatMap((task) => {
       if (!deps.hasLive(task.threadId)) return [];

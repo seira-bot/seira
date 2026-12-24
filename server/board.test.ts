@@ -30,6 +30,16 @@ describe("hand-off cards", () => {
     expect(one(handoff({ id: "a", status: "queued" }))).toMatchObject({ id: "handoff:a", kind: "handoff", column: "todo", state: "queued", botId: "scout", threadId: "t-a" });
   });
 
+  it("names the hand-offs it waits for that are not done, and only those that the viewer may see (security)", () => {
+    const rows = [handoff({ id: "a" }), handoff({ id: "done", status: "completed" }), handoff({ id: "secret" }), handoff({ id: "b", status: "queued", waitsFor: ["a", "done", "secret", "gone"] }),
+      handoff({ id: "c", status: "waiting", question: "Start it?", waitsFor: ["done"] })];
+    const viewer = { ...everyone, thread: (id: string) => id !== "t-secret" };
+    const cards = board({ handoffs: rows }, viewer);
+    expect(cards.find((card) => card.id === "handoff:b")!.waitsFor).toEqual(["handoff:a"]);
+    expect(cards.find((card) => card.id === "handoff:c")).toMatchObject({ column: "needs-you", waitsFor: [] });
+    expect(cards.find((card) => card.id === "handoff:a")).not.toHaveProperty("waitsFor");
+  });
+
   it("puts a running or resumed hand-off in Working", () => {
     expect(one(handoff({ id: "a", status: "running" }))).toMatchObject({ column: "working", state: "running" });
     expect(one(handoff({ id: "b", status: "resume" }))).toMatchObject({ column: "working", state: "running" });

@@ -1,9 +1,10 @@
 // A Chief of Staff's level flows down every hop of the work it hands out, a teammate's teammate too, in threads and in
 // rooms alike: each hand-off resolves the nearest Chief conversation up its chain (docs/approval-levels.md).
-import type { ApprovalMode } from "../../shared/approval-mode.ts";
+import { levelWithin, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { delegatedApprovalMode } from "../auto-approve.ts";
 import { chiefLevel } from "../chief-level.ts";
 import type { HandoffView, RoomAddress } from "../coordinator.ts";
+import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Store } from "../store.ts";
 
 /** A conversation that hands work on, and the node its turn runs: its parents lead up the chain. */
@@ -68,6 +69,21 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     });
   }
 
+  /** Work that waited starts now: a thread that was handed a Chief's level keeps no more of it than the Chief's
+   * conversation still hands down. */
+  function lower(target: Pick<RoomAddress, "botId" | "threadId">, source: Hop | undefined): void {
+    const bot = store.bot(target.botId);
+    const mode = store.taskByThread(target.botId, target.threadId)?.approvalMode;
+    if (!bot || !mode) return;
+    const own = deps.turnLevel(bot, true, target.threadId);
+    const handed = handedDown(source, bot, "ask")?.level ?? "ask";
+    const now = own !== "custom" && !levelWithin(own, handed) ? own : handed;
+    if (levelWithin(mode, now)) return;
+    store.patchTask(target.botId, target.threadId, { approvalMode: now, autoApprove: false, alwaysAllow: [] });
+    store.appendMessage(target.threadId, { role: "bot", kind: "activity",
+      tool: { name: serverLine(conversationLanguage(target.threadId), "server.teammates.levelLowered"), ok: true } });
+  }
+
   /** A room thread is shared, so a Chief's level rides the hand-off (`source`, the requester's node) and never lands on it. */
   function roomTurn(bot: BotRecord, threadId: string, source: Hop | undefined): ApprovalMode {
     if (deps.guestDriven(threadId)) return "ask";
@@ -86,5 +102,5 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     return { level, ...(passed?.level === level ? { chief: passed.chiefMode } : {}), driverKind: deps.driverKind(running) };
   }
 
-  return { apply, roomTurn, levelOf };
+  return { apply, lower, roomTurn, levelOf };
 }

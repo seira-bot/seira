@@ -10,6 +10,7 @@ import { answersSender, asking, awaited, childrenSince, settledSince, clip, cont
 import { DEFAULT_LIMITS, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
   type Reply, type Requester, type RequestThread, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
+import { earlierOf, isBlocked, waitsForProblem, waitsNow } from "./waits-for.ts";
 
 export interface RuntimeOptions {
   /** Default: Date.now and performance.now. */
@@ -243,6 +244,9 @@ export class Runtime {
         return refuse(`Request budget exhausted: ${this.limits.requests} requests without progress`, "budget");
       }
     }
+    const waitsFor = [...new Set(req.waitsFor ?? [])];
+    const cannotWait = waitsFor.length > 0 ? waitsForProblem(this.store, waitsFor, lineage, mode) : undefined;
+    if (cannotWait) return refuse(cannotWait);
     const chiefLineage = Boolean(req.requester.chief) || lineage.some(a => a.requester.chief === true);
     const { level, source } = this.level({ own: req.levels.own, chief: req.levels.chief, origin: (root ?? req).origin.kind, chiefLineage,
       driverKind: req.driverKind });
@@ -252,7 +256,8 @@ export class Runtime {
       reply: req.reply ?? (mode === "notify" ? "none" : "resume"), brief, ...(req.doneWhen ? { doneWhen: req.doneWhen } : {}),
       status: "queued", level, levelSource: source, executions: 0, restarts: 0, createdAt: now, lastActivityAt: now, result: "",
       rework: Boolean(req.rework), ...(req.approved !== undefined ? { approved: req.approved } : {}),
-      ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), ...(req.fanOut !== undefined ? { fanOut: req.fanOut } : {}), version: 1,
+      ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), ...(req.fanOut !== undefined ? { fanOut: req.fanOut } : {}),
+      ...(waitsFor.length > 0 ? { waitsFor, ...(req.levels.chief !== undefined ? { handedLevel: req.levels.chief } : {}) } : {}), version: 1,
     };
     if (!parent) { node.rootId = node.id; node.budgets = { since: now, requests: 0, executions: 0, wakes: 0 }; }
     const problem = this.safe("validate", () => this.runner.validate(node, parent));
@@ -272,7 +277,7 @@ export class Runtime {
     if (!this.opened) this.open();
     if (this.reportDue.size > 0) return "busy";
     const live = this.store.all({ nonTerminal: true });
-    if (live.some(n => n.status === "resume" || ((n.status === "queued" || n.status === "running") && !this.away(n)))) return "busy";
+    if (live.some(n => n.status === "resume" || ((n.status === "queued" || n.status === "running") && !this.away(n) && !this.stillWaits(n)))) return "busy";
     if ([...this.turns.keys()].some(id => !live.some(n => n.id === id))) return "busy";
     return live.length > 0 ? "parked" : "idle";
   }
@@ -317,7 +322,8 @@ export class Runtime {
     for (const snapshot of [...live].sort((a, b) => b.depth - a.depth)) {
       const n = this.store.get(snapshot.id);
       if (!n || isTerminal(n)) continue;
-      if (n.status === "queued" && !n.continuation && !this.away(n) && now - Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0) > this.limits.queueMs) {
+      if (n.status === "queued" && !n.continuation && !this.away(n) && !this.stillWaits(n)
+        && now - Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0, n.waitsFor ? earlierOf(this.store, n).lastDoneAt : 0) > this.limits.queueMs) {
         this.cancelTree(n, n.executions > 0 ? "not resumed" : "never started", "failed", "expired");
       } else if (n.status === "needs_input" && this.inputExpires(n)) {
         this.chaseParked(n, now);
@@ -344,7 +350,7 @@ export class Runtime {
       const anchor = Math.max(this.since(root.lastActivityAt), this.rootActivity.get(rootId) ?? 0);
       if (now - anchor <= this.limits.stallMs) continue;
       const tree = this.store.all({ rootId });
-      if (tree.some(n => n.status === "needs_input" || (n.status === "queued" && (n.continuation !== undefined || this.away(n))) || (n.status === "running" && this.away(n)))) continue;
+      if (tree.some(n => n.status === "needs_input" || (n.status === "queued" && (n.continuation !== undefined || this.away(n) || this.waitsElsewhere(n))) || (n.status === "running" && this.away(n)))) continue;
       if (now - Math.max(anchor, ...tree.map(n => this.heldAway.get(n.id) ?? 0)) <= this.limits.stallMs) continue;
       this.store.update(root, { kind: "stalled", at: now, detail: `no progress for ${duration(now - anchor)}` });
       this.cancelTree(root, `no progress for ${duration(this.limits.stallMs)}`, "failed", "stalled");
@@ -384,6 +390,7 @@ export class Runtime {
         this.touch(n);
         continue;
       }
+      if (waitsNow(n) && this.heldForEarlier(n)) continue;
       const thread = n.assignee.destination.threadId;
       if (n.restart === "rerun" && this.newerWorkIn(thread, n)) { this.cancelTree(n, RERUN_SUPERSEDED, "failed", "interrupted"); continue; }
       // Same-conversation turns never overlap; same-room speakers take turns.
@@ -414,10 +421,51 @@ export class Runtime {
         if (typeof can === "string") this.held(n.id, can);
         continue;
       }
+      if (n.waitsFor !== undefined && n.executions === 0 && !this.startsLate(n, parent)) continue;
       if (!this.dispatch(n, parent, resumed)) continue;
       busyThreads.add(thread);
       if (rerun && ++this.rerunsStarted >= RERUN_BURST) this.nextRerunAt = this.clock.monotonic() + this.rerunGapMs;
     }
+  }
+
+  /** Waits for earlier hand-offs that can all still be done. */
+  private stillWaits(n: Assignment): boolean {
+    if (!waitsNow(n)) return false;
+    const { open, lost } = earlierOf(this.store, n);
+    return open.length > 0 && lost.length === 0;
+  }
+
+  /** Waits for work of another turn of its goal, whose progress its own root does not see. */
+  private waitsElsewhere(n: Assignment): boolean {
+    return waitsNow(n) && earlierOf(this.store, n).open.every(earlier => earlier.rootId !== n.rootId);
+  }
+
+  /** True while the hand-offs it waits for keep it from starting. Once one of them cannot be done, the person decides. */
+  private heldForEarlier(n: Assignment): boolean {
+    const { open, lost } = earlierOf(this.store, n);
+    if (lost.length > 0) {
+      const root = this.store.get(n.rootId);
+      n.status = "needs_input"; n.lastActivityAt = this.clock.now(); delete n.remindedAt;
+      n.question = clip(this.safe("blockedQuestion", () => this.runner.blockedQuestion?.(n, lost)) ?? "Work that this waits for was not done. Start it anyway?", BRIEF_MAX);
+      this.parked(n, root, "needs_input: what it waits for was not done");
+      return true;
+    }
+    if (open.length === 0) return false;
+    this.held(n.id, `waiting for ${open.map(earlier => this.names(earlier, undefined).assignee).join(", ")} to finish first`);
+    return true;
+  }
+
+  /** Security invariant: work that waited starts under the limits and the level of now, not of when it was handed out. */
+  private startsLate(n: Assignment, parent: Assignment | undefined): boolean {
+    const now = this.safe("startLate", () => this.runner.startLate?.(n, parent));
+    if (this.lastThrew) return false;
+    if (typeof now === "string") { this.cancelTree(n, now, "failed", "refused"); return false; }
+    if (now) {
+      const { level, source } = this.level({ own: now.levels.own, chief: now.levels.chief, origin: n.origin.kind,
+        chiefLineage: path(this.store, n).some(a => a.requester.chief === true), driverKind: now.driverKind });
+      n.level = level; n.levelSource = source;
+    }
+    return true;
   }
 
   /** Work in this conversation from another request, begun since this start. */
@@ -445,7 +493,7 @@ export class Runtime {
       const asked = awaited(children).filter(c => asking(c) && (fresh.has(c.id) || again.has(c.id)));
       interruption = resumed && n.restart !== "rerun" && asked.length > 0;
       const names = this.names(n, parent);
-      const turn: RunInput["turn"] = resumed ? "resume" : n.restart === "rerun" ? "rerun" : n.answer !== undefined ? "answered"
+      const turn: RunInput["turn"] = resumed ? "resume" : n.restart === "rerun" ? "rerun" : n.executions === 0 ? "first" : n.answer !== undefined ? "answered"
         : n.continuation ? "continued" : "first";
       input = {
         turn,
@@ -560,13 +608,7 @@ export class Runtime {
       if (result.cards?.length) n.cards = result.cards; else delete n.cards;
       const choice = result.decide?.default?.trim();
       if (result.decide && n.parentId && !n.cards) n.decide = choice ? { default: clip(choice, BRIEF_MAX) } : {}; else delete n.decide;
-      this.store.update(n, { kind: "parked", at: now, detail: `needs_input${n.decide ? " (its requester decides)" : ""}: ${clip(result.question, DETAIL_MAX)}` });
-      this.touch(n);
-      this.safe("park", () => this.runner.park(n, n.question ?? ""));
-      if (n.decide && !this.decidable(n)) { this.decideDefault(n); return; }
-      if (n.parentId && this.wake(n, "needs_input") && root && !isTerminal(root)) {
-        this.cancelTree(root, `${this.limits.wakes} wakes without progress`, "failed", "budget");
-      }
+      this.parked(n, root, `needs_input${n.decide ? " (its requester decides)" : ""}: ${clip(result.question, DETAIL_MAX)}`);
       return;
     }
     n.result = clip(result.text, RESULT_MAX);
@@ -590,6 +632,17 @@ export class Runtime {
     if (fault && retryCannotFix(fault)) n.fault = fault;
     if (result.kind === "completed") this.settle(n, "completed", "done", undefined, ownTurn);
     else this.settle(n, "failed", result.outcome, undefined, ownTurn);
+  }
+
+  /** `n` now waits on its question: record it, show it and wake its requester with it. */
+  private parked(n: Assignment, root: Assignment | undefined, detail: string): void {
+    this.store.update(n, { kind: "parked", at: this.clock.now(), detail });
+    this.touch(n);
+    this.safe("park", () => this.runner.park(n, n.question ?? ""));
+    if (n.decide && !this.decidable(n)) { this.decideDefault(n); return; }
+    if (n.parentId && this.wake(n, "needs_input") && root && !isTerminal(root)) {
+      this.cancelTree(root, `${this.limits.wakes} wakes without progress`, "failed", "budget");
+    }
   }
 
   /** Held by a turn this tick already knows of: the host's words for it when it has any, as it may know more. */
@@ -634,13 +687,17 @@ export class Runtime {
     }
   }
 
-  /** A parked question is answered, by the person unless `by` says otherwise; the next turn carries it. */
-  answer(id: string, text: string, by?: Answerer): boolean {
+  /** A parked question is answered, by the person unless `by` says otherwise; the next turn carries it. No `text`: the
+   * person only started blocked work. */
+  answer(id: string, text: string | undefined, by?: Answerer): boolean {
     const n = this.store.get(id);
     if (!n || n.status !== "needs_input") return false;
+    // Security invariant: only the person starts work whose earlier hand-off was not done.
+    if (isBlocked(n)) { if (by) return false; n.waitsFor = []; }
     const now = this.clock.now();
     // Mask secrets before an over-long answer is clipped, so the cut can never leave part of one that redaction no longer matches.
-    n.answer = clip(text.length > BRIEF_MAX ? redactSecretsInText(text) : text, BRIEF_MAX); delete n.question; delete n.decide; n.status = "queued"; n.lastActivityAt = now;
+    if (text !== undefined) n.answer = clip(text.length > BRIEF_MAX ? redactSecretsInText(text) : text, BRIEF_MAX);
+    delete n.question; delete n.decide; n.status = "queued"; n.lastActivityAt = now;
     if (by) n.answeredBy = by; else delete n.answeredBy;
     const root = n.parentId ? this.store.get(n.rootId) : undefined;
     this.store.transaction(() => {

@@ -171,6 +171,12 @@ export interface Assignment {
   batchKey?: string;
   /** The call that handed this out, when one call reached several teammates. */
   fanOut?: string;
+  /** The earlier hand-offs of the same goal that must be done before its first turn (waits-for.ts). Empty once the person
+   * started it anyway. */
+  waitsFor?: string[];
+  /** With `waitsFor`: the Chief conversation's level that its thread was handed. The first turn starts no higher than what
+   * that conversation hands down by then. */
+  handedLevel?: Level;
   version: 1;
 }
 
@@ -240,6 +246,7 @@ export interface EnqueueRequest {
   fanOut?: string;
   /** A new thread of the requester's own bot (tree.ts ownThread): the requesting turn is not an ancestor it refuses. */
   ownThread?: boolean;
+  waitsFor?: string[];
 }
 
 export type EnqueueResult =
@@ -322,6 +329,11 @@ export interface TurnRunner {
   /** Whether the assignee can take a turn now. A string says why not, once,
    * where the work was sent; false waits silently. */
   canStart(a: Assignment): true | false | string;
+  /** Right before the first turn of work that waited for earlier hand-offs: a string refuses it with that reason; else the
+   * levels as they are now, which replace those of the hand-off. */
+  startLate?(a: Assignment, parent?: Assignment): string | Pick<EnqueueRequest, "levels" | "driverKind">;
+  /** The question for the person when `lost`, which this work waited for, will never be done. */
+  blockedQuestion?(a: Assignment, lost: readonly (Assignment | undefined)[]): string | undefined;
   /** Run one turn of the assignee. Resolves when the engine settles. The
    * signal aborts the turn (a cancel or a stop). */
   run(a: Assignment, input: RunInput, signal: AbortSignal): Promise<RunResult>;

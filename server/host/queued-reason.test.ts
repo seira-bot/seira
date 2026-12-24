@@ -30,6 +30,10 @@ describe("why a queued handoff has not started", () => {
     expect(reason({ slots: () => ({ busy: [], limit: 2 }), groupTurn: () => true })(node())).toBe("waiting for Ops to finish its turn in a room");
   });
 
+  it("says that it waits for earlier hand-offs before anything else", () => {
+    expect(reason()(node({ waitsFor: ["h-9"] }))).toBe("waiting for the hand-offs it waits for to be done first");
+  });
+
   it("falls back to the plain line when nothing explains it, and for a room's handoff", () => {
     expect(reason({ slots: () => ({ busy: [], limit: 2 }) })(node())).toBe("waiting for that teammate to be free");
     expect(reason()(node({ groupId: "room-1" }))).toBe("waiting for that teammate to be free");

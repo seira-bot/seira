@@ -117,6 +117,15 @@ describe("an answer passed on by another bot", () => {
     expect(w.rows("inbox").map((row) => row.tool?.name)).toEqual(["Answered Dachs's question"]);
   });
 
+  it("lets no bot start work whose earlier hand-off was not done (security)", async () => {
+    const w = world();
+    const node = w.node({ blocked: true, waitsFor: ["as_0"], executions: 0, question: "Start it anyway?" });
+    const turn = { id: "root", carrying: [node.id] } as HandoffView;
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Start it", answers: node.id })).toMatchObject({ outcome: "failed" });
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Start it", threadId: "work" })).toBeUndefined();
+    expect(w.answeredNodes).toEqual([]);
+  });
+
   it("answers the question the sender's own turn was resumed with, without naming it", async () => {
     const w = world();
     const node = parked(w);

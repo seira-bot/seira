@@ -38,6 +38,9 @@ export interface AskCardsDeps {
   live(threadId: string, requestId: string): boolean;
   /** The parked node's next turn carries the person's answer. */
   answerNode(id: string, text: string): boolean;
+  /** The person starts, or closes, work that waited for a hand-off that was not done. */
+  startBlocked(id: string): boolean;
+  closeBlocked(id: string): void;
   /** Answers a card as a tap on it would, with the same checks on who may answer, through an inbox copy too. */
   answerCard(input: { auth: RequestAuth; threadId: string; requestId: string; behavior: "answer"; message: string }): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
   /** The conversation a card in `threadId` was asked in: an inbox copy's original. */
@@ -116,7 +119,9 @@ export function createAskCards(deps: AskCardsDeps) {
     if (store.messagesFor(node.threadId).some((message) => message.card?.requestId === requestId)) return false;
     const asked = withDefault(question);
     const bot = store.bot(node.botId);
-    const options = asked.default && !card.answeredBy ? [asked.default] : [];
+    const language = conversationLanguage(node.threadId);
+    const options = node.blocked ? [serverLine(language, "server.teammates.startAnyway"), serverLine(language, "server.teammates.closeWaiting")]
+      : asked.default && !card.answeredBy ? [asked.default] : [];
     const full: OptionCardData = { title: "Your bot has a question", subtitle: asked.question, options, requestId, requestType: "question", ...card };
     const from = node.groupId && bot ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {};
     const since = node.startedAt ?? node.createdAt;
@@ -247,7 +252,14 @@ export function createAskCards(deps: AskCardsDeps) {
     const id = requestId.startsWith(OPEN_QUESTION) ? requestId.slice(OPEN_QUESTION.length).replace(/-\d+$/, "") : "";
     const node = id ? deps.node(id) : undefined;
     const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId && !candidate.inbox);
-    if (!node || node.status !== "waiting" || node.question === undefined || node.cards?.length || !message?.card || !deps.answerNode(node.id, text)) return false;
+    if (!node || node.status !== "waiting" || node.question === undefined || node.cards?.length || !message?.card) return false;
+    const [start, close] = node.blocked ? message.card.options : [];
+    if (close !== undefined && text === close) {
+      store.patchMessage(threadId, message.id, { card: { ...message.card, answered: "answer", answeredText: text, answeredBy: undefined } });
+      deps.closeBlocked(node.id);
+      return true;
+    }
+    if (!(start !== undefined && text === start ? deps.startBlocked(node.id) : deps.answerNode(node.id, text))) return false;
     store.patchMessage(threadId, message.id, { card: { ...message.card, answered: "answer", answeredText: text, answeredBy: undefined } });
     return true;
   }
@@ -284,5 +296,15 @@ export function createAskCards(deps: AskCardsDeps) {
     questionCard({ id: `${botId}-${turnId}`, threadId, botId, executions: 1, createdAt: reply.at, startedAt: reply.at } as HandoffView, question);
   }
 
-  return { park, remind, decided, closed, askedAgain, answerParked, answeredInWords, typed, ownQuestion, showWaitingOnPersonChip, settleWaitingOnPersonChips };
+  /** The person starts or closes blocked work from elsewhere than its card, with the checks of a tap on it. */
+  async function decideBlocked(auth: RequestAuth, id: string, action: "start" | "close"): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    const node = deps.node(id);
+    const requestId = node && questionRequestId(node);
+    const card = node?.blocked ? store.messagesFor(node.threadId).find((message) => message.card?.requestId === requestId && !message.inbox)?.card : undefined;
+    const message = card?.options[action === "start" ? 0 : 1];
+    if (!node || !requestId || !message) return { ok: false, status: 409, error: "this work no longer waits for you to start or close it" };
+    return deps.answerCard({ auth, threadId: node.threadId, requestId, behavior: "answer", message });
+  }
+
+  return { decideBlocked, park, remind, decided, closed, askedAgain, answerParked, answeredInWords, typed, ownQuestion, showWaitingOnPersonChip, settleWaitingOnPersonChips };
 }

@@ -322,7 +322,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "handoffs",
     name: "Threads and handoffs",
     place: "Bot threads in the sidebar",
-    does: "A bot can hand work to another bot, open a separate thread on itself, or run parts of one job in parallel. Each thread has its own history and shows in the sidebar. Work from a linked server shows \"from\" and that server's name.",
+    does: "A bot can hand work to another bot, also work that waits for other work, open a separate thread on itself, or run parts of one job in parallel. Each thread has its own history and shows in the sidebar. Work from a linked server names it.",
     releaseNotes: ["linkedServerName"],
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
   },

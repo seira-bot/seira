@@ -5,7 +5,7 @@ import type { BotRecord } from "../store.ts";
 import { createDelegatedLevel, type DelegatedLevelDeps, type Hop } from "./delegated-level.ts";
 
 // Clive (a Chief) handed work to Ada, and Ada's turn hands work on: the chain is the hand-off nodes' parents.
-function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>, guest = new Set<string>(), outside = new Set<string>()) {
+function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>, guest = new Set<string>(), outside = new Set<string>(), tasks: Record<string, ApprovalMode> = {}) {
   const bots: Record<string, Partial<BotRecord>> = {
     clive: { id: "clive", name: "Clive", chiefOfStaff: true }, ada: { id: "ada", name: "Ada" }, bea: { id: "bea", name: "Bea" }, ola: { id: "ola", name: "Ola" },
     sam: { id: "sam", name: "Sam", keepsOwnLevel: true },
@@ -15,7 +15,7 @@ function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>,
   const store = {
     bot: (id: string) => bots[id],
     projectBotForTask: () => undefined,
-    taskByThread: () => undefined,
+    taskByThread: (_botId: string, threadId: string) => (tasks[threadId] ? { approvalMode: tasks[threadId] } : undefined),
     patchTask: (botId: string, threadId: string, patch: { approvalMode?: ApprovalMode }) => { patched.push({ botId, threadId, ...patch }); },
     appendMessage: (_threadId: string, message: { tool?: { name: string } }) => { lines.push(message.tool!.name); },
   } as unknown as DelegatedLevelDeps["store"];
@@ -122,5 +122,26 @@ describe("a Chief's level, every hop down", () => {
       .toEqual({ level: "full", driverKind: "claudeAgent" });
     expect(world({ "clive:room": "auto" }, chain, new Set(["room"])).levelOf({ botId: "bea", threadId: "room", groupId: "g" }, chain["room-ada"]))
       .toEqual({ level: "ask", driverKind: "claudeAgent" });
+  });
+});
+
+describe("work that waited, at its start (security)", () => {
+  const at = (chiefNow: ApprovalMode, own: ApprovalMode, thread?: ApprovalMode) => {
+    const w = world({ "clive:clive-chat": chiefNow, ada: own }, chain, new Set(), new Set(), thread ? { "ada-work": thread } : {});
+    w.lower({ botId: "ada", threadId: "ada-work" }, chain.root);
+    return w;
+  };
+
+  it("takes back what the Chief's conversation no longer hands down, and says so", () => {
+    const w = at("ask", "ask", "auto");
+    expect(w.patched).toEqual([{ botId: "ada", threadId: "ada-work", approvalMode: "ask", autoApprove: false, alwaysAllow: [] }]);
+    expect(w.lines).toHaveLength(1);
+  });
+
+  it("changes nothing when the level still holds, never raises one, and leaves a thread without a level of its own", () => {
+    expect(at("auto", "ask", "auto").patched).toEqual([]);
+    expect(at("ask", "auto", "auto").patched).toEqual([]);
+    expect(at("full", "ask", "ask").patched).toEqual([]);
+    expect(at("ask", "ask").patched).toEqual([]);
   });
 });
