@@ -161,7 +161,10 @@ export function createWhatsAppLinkRoutes({ person, host, record, ...gate }: What
     if (oneNumber !== undefined) {
       const change = changeBody.safeParse(body);
       if (!change.success) return refuse(400, "This cannot be saved.", "bad_body");
-      return settings.change(oneNumber, change.data) === "saved" ? void json(res, 200, { ok: true }) : noNumber();
+      if (settings.change(oneNumber, change.data) !== "saved") return noNumber();
+      // A new name changes nothing that a bot does.
+      if (change.data.groups !== undefined || change.data.dailyLimit !== undefined) record(auth, { category: "engine", action: "whatsapp.number", target: { kind: "app", name: "WhatsApp" } });
+      return void json(res, 200, { ok: true });
     }
 
     if (numberId !== undefined) {

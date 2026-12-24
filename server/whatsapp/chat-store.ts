@@ -17,7 +17,8 @@ import { createOutboxTables, type Outbox, openOutbox } from "./outbox.ts";
  * - A message is in one transaction before `store` returns. The caller answers the engine only after that.
  * - A chat in Keep private keeps its chat row and `last_at` only: no text, media, reaction, vote or member.
  *   `makePrivate` removes what a chat held before it went to Keep private, and reads never return a private chat.
- *   After `endPrivate` only messages from then on are stored, also when the phone sends its older messages again.
+ *   After `endPrivate` only messages from then on are stored, also when the phone sends its older messages again. The
+ *   address keeps that moment, and not the chat: a chat can learn later that it has the address.
  * - A community keeps no message. When a chat becomes a community, `upsertGroup` removes the messages it stored before.
  * - A message past its `expires_at` is not read, also before the purge job removes it, and one that arrives already past
  *   it is not stored.
@@ -198,8 +199,8 @@ export interface ChatStore {
    * `clearRemovedText`. A second call is safe.
    */
   makePrivate(numberId: string, chat: string): Pick<StoreResult, "droppedMedia">;
-  /** Call it before a chat leaves Keep private: what was written before this moment is never stored. */
-  endPrivate(numberId: string, chat: string): void;
+  /** Call it before these addresses leave Keep private: what was written there before this moment is never stored. */
+  endPrivate(numberId: string, addresses: readonly string[]): void;
   /**
    * Deletes every row of a number, also its log and search rows, in one transaction. It covers every table of the database
    * that has a `number_id` column. The rows of other numbers stay.
@@ -306,6 +307,12 @@ const SCHEMA = `
     voter_alt TEXT,
     PRIMARY KEY (number_id, chat_jid, poll_id, voter)
   );
+  CREATE TABLE IF NOT EXISTS wa_private_end (
+    number_id TEXT NOT NULL,
+    address TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    PRIMARY KEY (number_id, address)
+  );
   CREATE TABLE IF NOT EXISTS wa_rewrite (due INTEGER NOT NULL PRIMARY KEY);
   CREATE VIRTUAL TABLE IF NOT EXISTS wa_message_fts USING fts5(text, tokenize = 'unicode61');
   CREATE TABLE IF NOT EXISTS wa_log (
@@ -395,7 +402,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     if (!columns.some(({ name }) => name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
   }
-  if (!(db.prepare("PRAGMA table_info(wa_chat)").all() as { name: string }[]).some(({ name }) => name === "private_until")) db.exec("ALTER TABLE wa_chat ADD COLUMN private_until INTEGER");
+  if (!(db.prepare("PRAGMA table_info(wa_chat)").all() as { name: string }[]).some(({ name }) => name === "wiped")) db.exec("ALTER TABLE wa_chat ADD COLUMN wiped INTEGER");
   createOutboxTables(db);
   const addresses = openChatAddresses(db);
   const { chatOf } = addresses;
@@ -458,8 +465,12 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   const holdsContent = db.prepare(
     `SELECT 1 WHERE EXISTS (SELECT 1 FROM wa_message WHERE number_id = ? AND chat_jid = ?)
        OR EXISTS (SELECT 1 FROM wa_reaction WHERE number_id = ? AND chat_jid = ?) OR EXISTS (SELECT 1 FROM wa_vote WHERE number_id = ? AND chat_jid = ?)
-       OR EXISTS (SELECT 1 FROM wa_member WHERE number_id = ? AND chat_jid = ?)`,
+       OR EXISTS (SELECT 1 FROM wa_member WHERE number_id = ? AND chat_jid = ?)
+       OR EXISTS (SELECT 1 FROM wa_chat WHERE number_id = ? AND chat_jid = ? AND wiped IS NULL)`,
   );
+  // Without a message, the file can still have the words of one that expired. Only a chat with this mark never wrote one since.
+  const setWiped = db.prepare("UPDATE wa_chat SET wiped = 1 WHERE number_id = ? AND chat_jid = ?");
+  const clearWiped = db.prepare("UPDATE wa_chat SET wiped = NULL WHERE number_id = ? AND chat_jid = ? AND wiped IS NOT NULL");
   const eraseChatSearch = db.prepare("DELETE FROM wa_message_fts WHERE rowid IN (SELECT seq FROM wa_message WHERE number_id = ? AND chat_jid = ?)");
   const eraseChatMessages = db.prepare("DELETE FROM wa_message WHERE number_id = ? AND chat_jid = ?");
   const eraseChatReactions = db.prepare("DELETE FROM wa_reaction WHERE number_id = ? AND chat_jid = ?");
@@ -477,8 +488,10 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   const rewriteDue = db.prepare("SELECT 1 FROM wa_rewrite LIMIT 1");
   const setRewriteDue = db.prepare("INSERT OR IGNORE INTO wa_rewrite (due) VALUES (1)");
   const clearRewriteDue = db.prepare("DELETE FROM wa_rewrite");
-  const privateUntil = db.prepare("SELECT private_until AS at FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
-  const setPrivateUntil = db.prepare("UPDATE wa_chat SET private_until = MAX(COALESCE(private_until, 0), ?) WHERE number_id = ? AND chat_jid = ?");
+  const privateEnd = db.prepare("SELECT until FROM wa_private_end WHERE number_id = ? AND address = ?");
+  const setPrivateEnd = db.prepare(
+    "INSERT INTO wa_private_end (number_id, address, until) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET until = MAX(until, excluded.until)",
+  );
   const isRewriteDue = (): boolean => rewriteDue.get() !== undefined;
   /** False from a removal until the file was rewritten after it. */
   let rewritten = !isRewriteDue();
@@ -528,19 +541,21 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
 
   /** The same for a chat in Keep private: its text must go from the whole file too. */
   function erasePrivateChat(numberId: string, chat: string, into: string[]): boolean {
-    if (!holdsContent.get(numberId, chat, numberId, chat, numberId, chat, numberId, chat)) return false;
+    if (!holdsContent.get(numberId, chat, numberId, chat, numberId, chat, numberId, chat, numberId, chat)) return false;
     eraseChatContent(numberId, chat, into);
     clearMembers.run(numberId, chat);
     // FTS5 keeps the words of a deleted row in its index until the parts of the index are merged.
     db.exec("INSERT INTO wa_message_fts (wa_message_fts) VALUES ('optimize')");
+    setWiped.run(numberId, chat);
     setRewriteDue.run();
     rewritten = false;
     logClear = false;
     return true;
   }
 
-  /** The end of the last time that the chat was in Keep private, or 0. */
-  const openSince = (numberId: string, chat: string): number => (privateUntil.get(numberId, chat) as { at: number | null } | undefined)?.at ?? 0;
+  /** The end of the last time that an address of the chat was in Keep private, or 0. */
+  const openSince = (numberId: string, chat: string): number =>
+    Math.max(0, ...addresses.addressesOf(numberId, chat).map((address) => (privateEnd.get(numberId, address) as { until: number } | undefined)?.until ?? 0));
 
   /** The stored copies of a message by the author that `message` names. */
   function authored(numberId: string, message: WaMessage): Row[] {
@@ -717,6 +732,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       message.change === "edit" ? 1 : 0,
       0,
     );
+    clearWiped.run(numberId, chat);
     if (message.text) insertFts.run(Number(result.lastInsertRowid), message.text);
     if (sentBy !== undefined) setBy.run(sentBy, Number(result.lastInsertRowid));
     // What a bot sent starts no quiet period. A copy from the history counts too when no bot has got the notice yet.
@@ -848,9 +864,12 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         return { droppedMedia: dropped };
       });
     },
-    endPrivate(numberId, named) {
+    endPrivate(numberId, ended) {
       // WhatsApp gives the time of a message in whole seconds.
-      setPrivateUntil.run(Math.floor(now() / 1000) * 1000, numberId, chatOf(numberId, named));
+      const until = Math.floor(now() / 1000) * 1000;
+      inTransaction(() => {
+        for (const address of ended) setPrivateEnd.run(numberId, address, until);
+      });
     },
     removeNumber(numberId) {
       // Before the deletion, so a running import writes nothing more also when the deletion fails.
@@ -876,13 +895,14 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       if (!rewritten) {
         // SQLite leaves old copies of rows in the unused part of pages that it split. Only a rewrite of the file drops them.
         db.exec("VACUUM");
-        clearRewriteDue.run();
         rewritten = true;
         rewrittenOnce = true;
       }
       // SQLite reports a checkpoint that a reader blocks in its answer, not as an error.
       const { busy } = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number };
       if (busy !== 0) throw new Error("The write-ahead log is in use.");
+      // Not before the log is empty: when the program ends in between, the next start has to do both again.
+      clearRewriteDue.run();
       logClear = true;
     },
     hasRemovedText: () => !rewritten || !logClear,

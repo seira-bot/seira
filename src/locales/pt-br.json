@@ -9238,7 +9238,7 @@
   "apps.whatsapp.chats.privateRow": "Manter privado · Os bots nunca abrem esta conversa",
   "apps.whatsapp.chats.privateView": "A Seira não guarda as mensagens desta conversa.",
   "apps.whatsapp.chats.privateOff": "Desativar Manter privado",
-  "apps.whatsapp.chats.privateOnAsk": "Manter esta conversa privada? A Seira apaga as mensagens e os arquivos que guardou dela, e os bots não podem abri-la. O que um bot já escreveu nas próprias conversas permanece. Nada muda no seu celular.",
+  "apps.whatsapp.chats.privateOnAsk": "Manter esta conversa privada? A Seira apaga as mensagens e os arquivos que guardou dela, e os bots não podem abri-la. O que um bot já leu ou escreveu nas próprias conversas permanece, assim como os backups que você fez. Nada muda no seu celular.",
   "apps.whatsapp.chats.privateOffAsk": "Desativar Manter privado? A Seira guarda as mensagens que chegarem a partir de agora, e os bots podem abrir esta conversa de novo.",
   "apps.whatsapp.chats.privateFailed": "Não foi possível mudar Manter privado. Tente de novo.",
   "apps.whatsapp.chats.communityCount": "Conversas: {count}",

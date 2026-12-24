@@ -870,7 +870,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-keep-private",
     name: "Keep a WhatsApp chat private",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
-    does: "Keep private deletes what Seira saved of the chat, and bots can't open it. What a bot already wrote in its own chats stays. Turn off Keep private saves only the messages that come from then on.",
+    does: "Keep private deletes what Seira saved of the chat, and bots can't open it. What a bot already read or wrote in its own chats stays, and so do backups. Turn off Keep private saves only the messages that come from then on.",
   },
   {
     id: "whatsapp-bot-number",

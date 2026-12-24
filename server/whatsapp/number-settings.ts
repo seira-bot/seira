@@ -89,6 +89,14 @@ export function openWhatsAppNumberSettings({ numbers, removals, chats, inbox, ru
     unfinished.set(`${numberId}\0${chat}`, { numberId, chat });
   }
 
+  /** The chat is not private any more. A deletion that failed earlier must not take its new messages. */
+  function settled(numberId: string, chat: string, others: readonly string[]): void {
+    const late = [...unfinished].filter(([, one]) => one.numberId === numberId && chats.chatsOf(numberId, one.chat).includes(chat));
+    for (const [key] of late) unfinished.delete(key);
+    // The same address can stand for the chat of another person, which stays private.
+    if (late.length > 0) for (const other of others) erase(numberId, other);
+  }
+
   for (const { id, privateChats } of numbers.read().numbers) {
     if (!removals.pending().includes(id)) for (const chat of privateChats) erase(id, chat);
   }
@@ -164,7 +172,6 @@ export function openWhatsAppNumberSettings({ numbers, removals, chats, inbox, ru
           return "saved";
         }
         if (!isPrivate(number, addresses)) return "saved";
-        unfinished.delete(`${numberId}\0${chat}`);
         // What a deletion that failed left behind must not come back into view.
         for (const sha256 of chats.makePrivate(numberId, chat).droppedMedia) files.add(sha256);
         // An address can have belonged to two people. The chat of the other one stays private.
@@ -173,8 +180,9 @@ export function openWhatsAppNumberSettings({ numbers, removals, chats, inbox, ru
         const privateChats = [...new Set([...number.privateChats.filter((address) => !removed.includes(address)), ...others])];
         if (isPrivate({ ...number, privateChats }, addresses)) return "failed";
         // Before the records, so no message from the private time gets in between.
-        chats.endPrivate(numberId, chat);
+        chats.endPrivate(numberId, removed);
         save({ ...number, privateChats });
+        settled(numberId, chat, others);
         finish();
         return "saved";
       } catch {

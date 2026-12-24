@@ -19,8 +19,9 @@ groups and how many new chats a bot may start in a day.
 
 To keep a chat private, open it in the **Chats** tab and choose **Keep private**.
 Seira deletes the messages and files that it saved from the chat, and no bot can
-open it. What a bot already wrote in its own conversation stays there. When you
-turn it off, Seira saves only the messages that come from then on.
+open it. What a bot already read or wrote in its own conversation stays there, and
+so do backups that you made. When you turn it off, Seira saves only the messages
+that come from then on.
 
 ## Who can use the preview
 

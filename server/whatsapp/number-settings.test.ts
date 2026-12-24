@@ -1,18 +1,25 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WhatsAppHolderChange } from "../../shared/whatsapp-number-settings.ts";
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
+import { chatId } from "./agent-tools.ts";
 import { openChatStore } from "./chat-store.ts";
 import { createWhatsAppInbox } from "./inbox.ts";
+import { deleteMediaFiles } from "./media-files.ts";
 import { openWhatsAppNumberSettings, type WhatsAppNumberSettingsDeps } from "./number-settings.ts";
 import { openNumbersConfig, type WaNumber } from "./numbers-config.ts";
+
+vi.mock("./media-files.ts", { spy: true });
 
 const ANN = "1555010001@s.whatsapp.net";
 const ANN_LID = "900000000000001@lid";
 const BEN = "1555010002@s.whatsapp.net";
+const BEN_LID = "900000000000002@lid";
+const DAY = 24 * 60 * 60_000;
 const SECRET = "tangerine";
 const NOW = 1_800_000_000_000;
 
@@ -54,7 +61,7 @@ function setup(over: Partial<WaNumber> = {}, dir = mkdtempSync(join(tmpdir(), "s
   const number = () => numbers.number("n1")!;
   /** True when a file of the folder holds the word. */
   const onDisk = (word = SECRET) => readdirSync(wa, { recursive: true, withFileTypes: true }).some((file) => file.isFile() && readFileSync(join(file.parentPath, file.name)).includes(word));
-  return { dir, wa, numbers, chats, bots, departments, pending, logged, settings, close, say, list, idOf, number, onDisk };
+  return { dir, wa, deps, numbers, chats, bots, departments, pending, logged, settings, close, say, list, idOf, number, onDisk };
 }
 
 const add = (more: object = {}): WhatsAppHolderChange => ({ action: "add", kind: "bot", id: "b1", role: "answers", scope: "all", ...more }) as WhatsAppHolderChange;
@@ -138,9 +145,8 @@ describe("the holders", () => {
     expect(number().holders[1]).toEqual({ id: "b1", kind: "bot", role: "answers", scope: "all" });
   });
 
-  it("keeps a chosen chat that has no message yet", async () => {
+  it("keeps a chosen chat that has no message yet", () => {
     const { settings, number } = setup({ holders: [{ id: "b2", kind: "bot", role: "answers", scope: "chosen", chats: [ANN_LID] }] });
-    const { chatId } = await import("./agent-tools.ts");
     expect(settings.holder("n1", add({ action: "change", id: "b2", role: "read", scope: "chosen", chats: [chatId("n1", ANN_LID)] }))).toBe("saved");
     expect(number().holders).toEqual([{ id: "b2", kind: "bot", role: "read", scope: "chosen", chats: [ANN_LID] }]);
   });
@@ -230,6 +236,167 @@ describe("Keep private", () => {
     const { onDisk, number } = setup({}, first.dir);
     expect(onDisk()).toBe(false);
     expect(number().privateChats).toEqual([ANN]);
+  });
+
+  it.each([["the LID", ANN_LID, ANN], ["the phone number", ANN, ANN_LID]])("does not store the private time under an address that it learns later, from %s", (_name, chat, other) => {
+    const { settings, chats, say, idOf, onDisk } = setup();
+    say(ANN);
+    // A bot has had the chat for so long that the number can have another owner by now.
+    chats.delivery.setOwner("n1", ANN, "b1", Date.now());
+    const id = idOf("0001");
+    settings.keepPrivate("n1", id, true);
+    vi.setSystemTime(NOW + 60 * DAY);
+    expect(settings.keepPrivate("n1", id, false)).toBe("saved");
+    expect(say(chat, { sender_alt: other, at: Date.now() - 5 * DAY }, "history").outcome).toBe("discarded");
+    expect(chats.messages("n1", ANN_LID)).toEqual([]);
+    expect(onDisk()).toBe(false);
+    expect(say(chat, { sender_alt: other, text: "melon" }).outcome).toBe("stored");
+  });
+
+  it("clears the write-ahead log at the next start when the program ended before it could", () => {
+    const first = setup();
+    first.say(ANN);
+    const reader = new DatabaseSync(join(first.wa, "chats.db"), { readOnly: true });
+    cleanup.push(() => reader.close());
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM wa_chat").get();
+    expect(first.settings.keepPrivate("n1", first.idOf("0001"), true)).toBe("saved");
+    expect(first.logged).toEqual(["removed text could not be cleared yet"]);
+    const copy = mkdtempSync(join(tmpdir(), "seira-wa-settings-"));
+    cleanup.push(() => rmSync(copy, { recursive: true, force: true }));
+    cpSync(first.wa, join(copy, "wa"), { recursive: true });
+    const second = setup({}, copy);
+    expect(second.onDisk()).toBe(false);
+    expect(second.chats.hasRemovedText()).toBe(false);
+  });
+
+  it("clears the words of a message that expired before, and rewrites the file only once", () => {
+    const first = setup();
+    first.say(ANN, { expires_at: NOW + 1_000 });
+    vi.advanceTimersByTime(5_000);
+    first.chats.purgeExpired();
+    first.settings.keepPrivate("n1", first.idOf("0001"), true);
+    expect(first.onDisk()).toBe(false);
+    // The addresses join later, and nothing of the chat was written since.
+    first.say(ANN_LID, { sender_alt: ANN });
+    expect(first.chats.makePrivate("n1", ANN).droppedMedia).toEqual([]);
+    expect(first.chats.hasRemovedText()).toBe(false);
+  });
+
+  it("clears the words again when the chat got messages after the last time", () => {
+    const { settings, chats, say, idOf, onDisk } = setup();
+    say(ANN);
+    const id = idOf("0001");
+    settings.keepPrivate("n1", id, true);
+    settings.keepPrivate("n1", id, false);
+    say(ANN, { expires_at: Date.now() + 1_000 });
+    vi.advanceTimersByTime(5_000);
+    chats.purgeExpired();
+    settings.keepPrivate("n1", id, true);
+    expect(onDisk()).toBe(false);
+  });
+
+  it("still deletes the chat later when neither the deletion nor going off worked", () => {
+    const { settings, chats, say, idOf, number, onDisk } = setup();
+    say(ANN);
+    const id = idOf("0001");
+    const deletion = vi.spyOn(chats, "makePrivate").mockImplementation(() => { throw new Error(SECRET); });
+    expect(settings.keepPrivate("n1", id, true)).toBe("saved");
+    expect(settings.keepPrivate("n1", id, false)).toBe("failed");
+    expect(number().privateChats).toEqual([ANN]);
+    deletion.mockRestore();
+    vi.advanceTimersByTime(60_000);
+    expect(onDisk()).toBe(false);
+  });
+
+  it("does not take the new messages with a deletion that failed under another address", () => {
+    const first = setup();
+    first.say(ANN, { sender_alt: ANN_LID });
+    first.settings.stop();
+    first.numbers.write({ numbers: [{ ...first.number(), privateChats: [ANN] }] });
+    const { makePrivate } = first.chats;
+    const busy = (): never => { throw new Error(SECRET); };
+    vi.spyOn(first.chats, "makePrivate").mockImplementationOnce(busy).mockImplementationOnce(makePrivate).mockImplementationOnce(busy);
+    const settings = openWhatsAppNumberSettings(first.deps);
+    cleanup.push(() => settings.stop());
+    expect(settings.keepPrivate("n1", first.idOf("0001"), false)).toBe("saved");
+    expect(first.onDisk()).toBe(false);
+    first.say(ANN_LID, { text: "melon" });
+    vi.advanceTimersByTime(120_000);
+    expect(first.chats.messages("n1", ANN_LID).map(({ text }) => text)).toEqual(["melon"]);
+  });
+
+  it("keeps the chat of another person with the same phone number private", () => {
+    const { settings, chats, say, number } = setup({ privateChats: [ANN] });
+    say(ANN_LID, { sender_alt: ANN });
+    vi.setSystemTime(NOW + 90 * DAY);
+    say(BEN_LID, { sender_alt: ANN });
+    const id = chatId("n1", BEN_LID);
+    expect(settings.keepPrivate("n1", id, false)).toBe("saved");
+    expect(number().privateChats).toEqual([ANN_LID]);
+    expect(say(ANN_LID).outcome).toBe("discarded");
+    expect(say(BEN_LID).outcome).toBe("stored");
+    expect(chats.messages("n1", ANN_LID)).toEqual([]);
+  });
+
+  it("still deletes the chat of the other person when the first try failed", () => {
+    const first = setup();
+    first.say(ANN_LID, { sender_alt: ANN });
+    vi.setSystemTime(NOW + 90 * DAY);
+    first.say(BEN_LID, { sender_alt: ANN, text: "pear" });
+    first.settings.stop();
+    first.numbers.write({ numbers: [{ ...first.number(), privateChats: [ANN] }] });
+    vi.spyOn(first.chats, "makePrivate").mockImplementationOnce(() => { throw new Error(SECRET); });
+    const settings = openWhatsAppNumberSettings(first.deps);
+    cleanup.push(() => settings.stop());
+    expect(settings.keepPrivate("n1", chatId("n1", BEN_LID), false)).toBe("saved");
+    expect(first.onDisk()).toBe(false);
+  });
+
+  it("clears the words of a second chat of the person that joins the private one", () => {
+    const { settings, chats, say } = setup();
+    say(ANN_LID);
+    settings.keepPrivate("n1", chatId("n1", ANN_LID), true);
+    say(ANN, { expires_at: Date.now() + 1_000 });
+    vi.advanceTimersByTime(5_000);
+    chats.purgeExpired();
+    say(ANN_LID, { sender_alt: ANN });
+    expect(chats.hasRemovedText()).toBe(true);
+  });
+
+  it("keeps the later end when the clock went back", () => {
+    const { chats, say } = setup();
+    chats.endPrivate("n1", [ANN]);
+    vi.setSystemTime(NOW - 60_000);
+    chats.endPrivate("n1", [ANN]);
+    expect(say(ANN, { at: NOW - 30_000 }).outcome).toBe("discarded");
+  });
+
+  it("keeps a file that a message of another chat uses too, also one that came later", () => {
+    const { settings, wa, say, idOf } = setup();
+    const media = { media: { mime: "image/png", size: 4, sha256: "a".repeat(64), ref: "r" }, kind: "image" as const };
+    writeFileSync(join(wa, "media", "a".repeat(64)), "file");
+    say(ANN, media);
+    const id = idOf("0001");
+    vi.mocked(deleteMediaFiles).mockImplementationOnce(() => { throw new Error("busy"); });
+    settings.keepPrivate("n1", id, true);
+    say(BEN, media);
+    vi.advanceTimersByTime(60_000);
+    expect(readdirSync(join(wa, "media"))).toEqual(["a".repeat(64)]);
+  });
+
+  it("stays private when the end of the private time cannot be written, and stops with the server", () => {
+    const { settings, chats, say, idOf, number, close } = setup();
+    say(ANN);
+    const id = idOf("0001");
+    settings.keepPrivate("n1", id, true);
+    vi.spyOn(chats, "endPrivate").mockImplementationOnce(() => { throw new Error(SECRET); });
+    expect(settings.keepPrivate("n1", id, false)).toBe("failed");
+    expect(number().privateChats).toEqual([ANN]);
+    const checks = vi.spyOn(chats, "hasRemovedText");
+    close();
+    vi.advanceTimersByTime(180_000);
+    expect(checks).not.toHaveBeenCalled();
   });
 
   it("changes nothing when the records cannot be written", () => {

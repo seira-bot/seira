@@ -197,8 +197,9 @@ describe("the linked numbers", () => {
   });
 
   it("changes when bots answer in groups and how many chats a bot may start", async () => {
-    const { call, settings } = await setup();
+    const { call, settings, rows } = await setup();
     expect((await call("PATCH", `${NUMBERS}/n1`, { groups: "never", dailyLimit: 0 })).status).toBe(200);
+    expect(rows).toEqual([{ category: "engine", action: "whatsapp.number", target: { kind: "app", name: "WhatsApp" } }]);
     expect(vi.mocked(settings.change).mock.calls).toEqual([["n1", { groups: "never", dailyLimit: 0 }]]);
     for (const body of [{ groups: "sometimes" }, { dailyLimit: -1 }, { dailyLimit: 101 }, { dailyLimit: 1.5 }, { dailyLimit: "5" }, { privateChats: [] }]) expect((await call("PATCH", `${NUMBERS}/n1`, body)).status, JSON.stringify(body)).toBe(400);
     expect(settings.change).toHaveBeenCalledOnce();

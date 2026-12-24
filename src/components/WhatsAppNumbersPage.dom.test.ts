@@ -845,7 +845,7 @@ describe("Keep private in a chat", () => {
     await openNumber(0);
     await click(chatRow("c1"));
     await click(buttonWith("Keep private"));
-    expect(ask()!.textContent).toContain("Seira deletes the messages and files that it saved from it, and bots can't open it. What a bot already wrote in its own chats stays.");
+    expect(ask()!.textContent).toContain("Seira deletes the messages and files that it saved from it, and bots can't open it. What a bot already read or wrote in its own chats stays, and so do backups that you made.");
     expect(keepPrivate).not.toHaveBeenCalled();
     expect(document.activeElement?.textContent).toBe("Cancel");
     await click([...ask()!.querySelectorAll("button")].find((node) => node.textContent === "Keep private"));

@@ -8560,7 +8560,7 @@
   "apps.whatsapp.chats.privateRow": "Keep private · Bots never open this chat",
   "apps.whatsapp.chats.privateView": "Seira does not save the messages of this chat.",
   "apps.whatsapp.chats.privateOff": "Turn off Keep private",
-  "apps.whatsapp.chats.privateOnAsk": "Keep this chat private? Seira deletes the messages and files that it saved from it, and bots can't open it. What a bot already wrote in its own chats stays. Nothing changes on your phone.",
+  "apps.whatsapp.chats.privateOnAsk": "Keep this chat private? Seira deletes the messages and files that it saved from it, and bots can't open it. What a bot already read or wrote in its own chats stays, and so do backups that you made. Nothing changes on your phone.",
   "apps.whatsapp.chats.privateOffAsk": "Turn off Keep private? Seira saves the messages that come from now on, and bots can open this chat again.",
   "apps.whatsapp.chats.privateFailed": "Couldn't change Keep private. Try again.",
   "apps.whatsapp.chats.communityCount": "Chats: {count}",
