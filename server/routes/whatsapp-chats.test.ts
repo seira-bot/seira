@@ -4,27 +4,27 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
-import type { UnsendResult } from "../whatsapp/host.ts";
 import type { KeepPrivateResult } from "../whatsapp/number-settings.ts";
+import type { HandToResult, UnsendResult } from "../whatsapp/person-actions.ts";
 import { dispatchRoutes } from "./table.ts";
 import { createWhatsAppChatRoutes } from "./whatsapp-chats.ts";
 
 const ADMIN: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const MEMBER = { kind: "session", via: "cookie", scopes: ["client"], session: { scopes: ["client"] } } as never as RequestAuth;
 const CHAT = "1555010001@s.whatsapp.net";
-const PATH = `/api/whatsapp/numbers/n1/chats/${encodeURIComponent(CHAT)}/answer-now`;
-
 const ID = "c_0123456789abcdef0123";
+const PATH = `/api/whatsapp/numbers/n1/chats/${ID}/answer-now`;
 const PAGE = { chat: { id: ID, kind: "direct" as const, at: 1, unread: 0, waiting: false, private: false }, messages: [], more: false, seen: 7 };
 const LIST = "/api/whatsapp/numbers/n1/chats";
-const REQUESTS = [["GET", LIST], ["GET", `${LIST}/${ID}/messages`], ["POST", `${LIST}/${ID}/seen`], ["POST", `${LIST}/${ID}/private`], ["POST", PATH], ["POST", PATH.replace("answer-now", "messages/3EB0AB/unsend")]] as const;
+const REQUESTS = [["GET", LIST], ["GET", `${LIST}/${ID}/messages`], ["POST", `${LIST}/${ID}/seen`], ["POST", `${LIST}/${ID}/private`], ["POST", PATH], ["POST", PATH.replace("answer-now", "messages/12/unsend")], ["POST", PATH.replace("answer-now", "hand-to")]] as const;
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const run of cleanup.splice(0)) await run(); });
 
-async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended" | "no_chat" | "not_running", unsent = "unsent" as UnsendResult, available = true, owner = true, running = true, kept = "saved" as KeepPrivateResult } = {}) {
+async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended" | "no_chat", handed = "handed" as HandToResult, unsent = "unsent" as UnsendResult, available = true, owner = true, running = true, kept = "saved" as KeepPrivateResult } = {}) {
   const endQuiet = vi.fn((_number: string, _chat: string) => result);
-  const unsend = vi.fn(async (_number: string, _chat: string, _message: string) => unsent);
+  const unsend = vi.fn(async (_number: string, _chat: string, _message: number) => unsent);
+  const handTo = vi.fn((_number: string, _chat: string, _to: unknown) => handed);
   const inbox = {
     list: vi.fn((number: string) => (number === "n1" ? { chats: [], more: false } : undefined)),
     read: vi.fn((_number: string, id: string) => (id === ID ? PAGE : undefined)),
@@ -33,7 +33,7 @@ async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended"
   };
   const settings = { change: vi.fn(), holder: vi.fn(), keepPrivate: vi.fn((_number: string, _chat: string, _on: boolean) => kept), stop: vi.fn() };
   const rows: unknown[] = [];
-  const routes = [createWhatsAppChatRoutes({ enabled: () => enabled, available: () => available, owner: () => owner, host: { endQuiet, unsend, inbox: () => (running ? inbox : undefined), settings: () => (running ? settings : undefined) }, record: (_auth, row) => void rows.push(row) })];
+  const routes = [createWhatsAppChatRoutes({ enabled: () => enabled, available: () => available, owner: () => owner, host: { person: () => (running ? { endQuiet, unsend, handTo } : undefined), inbox: () => (running ? inbox : undefined), settings: () => (running ? settings : undefined) }, record: (_auth, row) => void rows.push(row) })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (!(await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody }))) json(res, 404, { passed: true });
@@ -44,13 +44,13 @@ async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended"
     const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, { method, ...(method === "GET" ? {} : { headers: { "content-type": type }, body: JSON.stringify(body) }) });
     return { status: response.status, body: await response.json() as Record<string, unknown>, cache: response.headers.get("cache-control") };
   };
-  return { call, endQuiet, unsend, inbox, settings, rows };
+  return { call, endQuiet, unsend, handTo, inbox, settings, rows };
 }
 
 it("lets bots answer now in one chat", async () => {
   const { call, endQuiet } = await setup();
   expect(await call()).toMatchObject({ status: 200, body: { ok: true } });
-  expect(endQuiet.mock.calls).toEqual([["n1", CHAT]]);
+  expect(endQuiet.mock.calls).toEqual([["n1", ID]]);
 });
 
 it("does not exist without the preview, and needs the admin scope", async () => {
@@ -61,41 +61,59 @@ it("does not exist without the preview, and needs the admin scope", async () => 
   expect([off.endQuiet, member.endQuiet].flatMap((fn) => fn.mock.calls)).toEqual([]);
 });
 
-it("refuses another method, another content type, a broken address and another path", async () => {
+it("refuses another method, another content type, an address in place of an id and another path", async () => {
   const { call, endQuiet } = await setup();
   expect((await call(PATH, "GET")).status).toBe(405);
   expect((await call(PATH, "POST", "text/plain")).status).toBe(415);
-  expect((await call("/api/whatsapp/numbers/n1/chats/%E0/answer-now")).status).toBe(400);
-  expect((await call("/api/whatsapp/numbers/n1/chats/x")).body).toEqual({ passed: true });
+  // A phone number is no name of a chat here, because a path can get into a log.
+  for (const chat of [encodeURIComponent(CHAT), "%E0", "x"]) for (const act of ["/answer-now", "/hand-to", "/messages/12/unsend", ""]) expect((await call(`${LIST}/${chat}${act}`)).body).toEqual({ passed: true });
   expect(endQuiet).not.toHaveBeenCalled();
 });
 
 describe("unsend", () => {
-  const path = PATH.replace("answer-now", "messages/3EB0AB/unsend");
+  const path = PATH.replace("answer-now", "messages/12/unsend");
 
   it("deletes one message for everyone, with the same guards", async () => {
     expect(requiredScope("POST", path)).toBe("admin");
     const { call, unsend, endQuiet } = await setup();
     expect(await call(path)).toMatchObject({ status: 200, body: { ok: true } });
-    expect(unsend.mock.calls).toEqual([["n1", CHAT, "3EB0AB"]]);
+    expect(unsend.mock.calls).toEqual([["n1", ID, 12]]);
     expect(endQuiet).not.toHaveBeenCalled();
     expect((await call(path, "GET")).status).toBe(405);
     expect((await call(path, "POST", "text/plain")).status).toBe(415);
-    expect((await call(path.replace("3EB0AB", "a%20b"))).body).toEqual({ passed: true });
+    expect((await call(path.replace("12", "3EB0AB"))).body).toEqual({ passed: true });
     const off = await setup({ enabled: false }), member = await setup({ auth: MEMBER });
     expect((await off.call(path)).status).toBe(404);
     expect((await member.call(path)).status).toBe(403);
     expect([unsend, off.unsend, member.unsend].map((fn) => fn.mock.calls.length)).toEqual([1, 0, 0]);
   });
 
-  it.each([["no_message", 404], ["too_late", 409], ["failed", 502], ["not_running", 409]] as const)("says why not: %s", async (unsent, status) => {
+  it.each([["no_message", 404], ["too_late", 409], ["failed", 502], ["unsure", 504], ["not_running", 409]] as const)("says why not: %s", async (unsent, status) => {
     expect(await (await setup({ unsent })).call(path)).toMatchObject({ status, body: { code: unsent } });
+  });
+});
+
+describe("hand to", () => {
+  const path = PATH.replace("answer-now", "hand-to");
+
+  it("gives the chat to a bot or a department", async () => {
+    const { call, handTo } = await setup();
+    for (const to of [{ kind: "bot", id: "b2" }, { kind: "department", id: "Sales" }]) expect(await call(path, "POST", undefined, to)).toMatchObject({ status: 200, body: { ok: true }, cache: "no-store" });
+    expect(handTo.mock.calls).toEqual([["n1", ID, { kind: "bot", id: "b2" }], ["n1", ID, { kind: "department", id: "Sales" }]]);
+    for (const body of [{}, { id: "b2" }, { kind: "person", id: "b2" }, { kind: "bot", id: "" }, { kind: "bot", id: "x".repeat(201) }, { kind: "bot", id: "b2", force: true }]) expect((await call(path, "POST", undefined, body)).status).toBe(400);
+    expect((await call(path, "GET")).status).toBe(405);
+    expect((await call(path, "POST", "text/plain", { kind: "bot", id: "b2" })).status).toBe(415);
+    expect(handTo).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([["no_chat", 404], ["cannot", 409]] as const)("says why not: %s", async (handed, status) => {
+    expect(await (await setup({ handed })).call(path, "POST", undefined, { kind: "bot", id: "b2" })).toMatchObject({ status, body: { code: handed } });
   });
 });
 
 it("says when there is no such chat and when WhatsApp is not running", async () => {
   expect(await (await setup({ result: "no_chat" })).call()).toMatchObject({ status: 404, body: { code: "no_chat" } });
-  expect(await (await setup({ result: "not_running" })).call()).toMatchObject({ status: 409, body: { code: "not_running" } });
+  expect(await (await setup({ running: false })).call()).toMatchObject({ status: 409, body: { code: "not_running" } });
 });
 
 describe("who may read the chats", () => {
@@ -105,9 +123,9 @@ describe("who may read the chats", () => {
     ["on a server of several people", { available: false }, 403, "not_available_here"],
     ["as an admin who is not the owner", { owner: false }, 403, "forbidden"],
   ] as const)("refuses every request %s", async (_name, options, status, code) => {
-    const { call, inbox, endQuiet, unsend } = await setup(options as Parameters<typeof setup>[0]);
+    const { call, inbox, endQuiet, unsend, handTo } = await setup(options as Parameters<typeof setup>[0]);
     for (const [method, path] of REQUESTS) expect(await call(path, method, undefined, { seen: 1 }), `${method} ${path}`).toMatchObject({ status, body: { code }, cache: "no-store" });
-    for (const fn of [inbox.list, inbox.read, inbox.see, endQuiet, unsend]) expect(fn).not.toHaveBeenCalled();
+    for (const fn of [inbox.list, inbox.read, inbox.see, endQuiet, unsend, handTo]) expect(fn).not.toHaveBeenCalled();
   });
 
   it("needs the admin scope before the request gets here", () => {
@@ -156,7 +174,7 @@ describe("one chat", () => {
 
   it("says when WhatsApp is not running", async () => {
     const { call } = await setup({ running: false });
-    for (const [method, path] of REQUESTS.slice(0, 3)) expect(await call(path, method, undefined, { seen: 1 })).toMatchObject({ status: 409, body: { code: "not_running" } });
+    for (const [method, path] of REQUESTS) expect(await call(path, method, undefined, path.endsWith("/private") ? { on: true } : path.endsWith("/hand-to") ? { kind: "bot", id: "b2" } : { seen: 1 }), path).toMatchObject({ status: 409, body: { code: "not_running" } });
   });
 });
 

@@ -425,16 +425,18 @@ it("stops a task while a message to it is on its way, and writes to another one 
   await show(line("running", { tasks: { total: 2, queued: 0, running: 2, completed: 0 } }));
   await click("Write to Task a");
   await type("Only page one.");
-  await key("Enter");
-  await key("Enter");
+  // Both keys come before the card is drawn again.
+  await act(async () => { for (let press = 0; press < 2; press += 1) box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
   expect(posts(), "one at a time for each task").toHaveLength(1);
   expect(box().readOnly).toBe(true);
   expect([button("Write to Task b")!.disabled, button("Stop Task a")!.disabled, button("Stop all")!.disabled]).toEqual([false, false, false]);
   await click("Stop Task a");
   expect(posts().at(-1)).toEqual({ path: `${AT}/stop`, body: { taskId: "a" } });
   expect(row("a").textContent).toContain("Stopped");
+  now = { ...stopped, tasks: [task("a", { status: "cancelled", messages: ["Only page one."] }), both.tasks[1]!] };
   await act(async () => { arrive[0]!(); });
   expect(row("a").textContent, "the older answer comes last").toContain("Stopped");
+  expect(row("a").textContent).toContain("Written while it worked:Only page one.");
 });
 
 it("keeps what was typed in view when the task ends without a result, with nothing left to send", async () => {

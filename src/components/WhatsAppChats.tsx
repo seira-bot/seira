@@ -3,7 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, EyeOff, FolderOpen, Loader2, Lo
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
-import { WHATSAPP_FILE_LABEL, WHATSAPP_STUB_LABEL, type WhatsAppChatActions, type WhatsAppChatsControls } from "@/lib/whatsapp-chats";
+import { WHATSAPP_FILE_LABEL, WHATSAPP_STUB_LABEL, type WhatsAppActionProblem, type WhatsAppChatActions, type WhatsAppChatsControls } from "@/lib/whatsapp-chats";
 import {
   canUnsend,
   chatTimeLabel,
@@ -201,8 +201,19 @@ function Inbox({ chats, loading, more, onMore, filter, onFilter, expanded, onTog
   );
 }
 
-function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageView; group: boolean; now: number; onUnsend?: (id: string) => void }) {
+const UNSEND_PROBLEM = {
+  too_late: "apps.whatsapp.chats.unsendTooLate",
+  no_message: "apps.whatsapp.chats.unsendGone",
+  unsure: "apps.whatsapp.chats.unsendUnsure",
+  not_running: "apps.whatsapp.chats.notRunning",
+  cannot: "apps.whatsapp.chats.unsendFailed",
+  failed: "apps.whatsapp.chats.unsendFailed",
+} as const satisfies Record<WhatsAppActionProblem, string>;
+
+function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageView; group: boolean; now: number; onUnsend?: (id: string) => Promise<WhatsAppActionProblem | null> }) {
   const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<WhatsAppActionProblem | null>(null);
   const itemRef = useRef<HTMLLIElement>(null);
   const unsendRef = useRef<HTMLButtonElement>(null);
   const out = message.side === "out";
@@ -242,12 +253,21 @@ function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageVi
       </span>
       <span className="flex items-center gap-2 px-1 text-[11px] leading-4 text-ink-tertiary">
         <span className="tabular-nums">{clock(message.at)}</span>
-        {unsendable && !asking && (
+        {busy && (
+          <span role="status" className="inline-flex items-center gap-1">
+            <Loader2 size={12} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+            {t("apps.whatsapp.chats.unsending")}
+          </span>
+        )}
+        {unsendable && !asking && !busy && (
           <button
             ref={unsendRef}
             type="button"
             aria-label={t("apps.whatsapp.chats.unsendAt", { time: clock(message.at) })}
-            onClick={() => setAsking(true)}
+            onClick={() => {
+              setProblem(null);
+              setAsking(true);
+            }}
             className="rounded text-ink-secondary underline-offset-2 hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             {t("apps.whatsapp.chats.unsend")}
@@ -270,9 +290,12 @@ function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageVi
           <button
             type="button"
             autoFocus
-            onClick={() => {
-              onUnsend(message.id);
+            onClick={async () => {
+              setAsking(false);
+              setBusy(true);
               itemRef.current?.focus();
+              setProblem(await onUnsend(message.id));
+              setBusy(false);
             }}
             className="rounded-full bg-ink px-2.5 py-0.5 text-[12px] font-medium text-app focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
@@ -283,6 +306,7 @@ function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageVi
           </button>
         </span>
       )}
+      {problem && <span role="alert" className="px-1 text-[12px] leading-5 text-danger">{t(UNSEND_PROBLEM[problem])}</span>}
     </li>
   );
 }
@@ -294,20 +318,31 @@ function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageVi
 function QuietBanner({ chat, handlers, onLetAnswer, onHandTo }: {
   chat: WhatsAppChatView;
   handlers: readonly WhatsAppChatHandler[];
-  onLetAnswer?: () => void;
-  onHandTo?: (handler: WhatsAppChatHandler) => void;
+  onLetAnswer?: () => Promise<WhatsAppActionProblem | null>;
+  onHandTo?: (handler: WhatsAppChatHandler) => Promise<WhatsAppActionProblem | null>;
 }) {
   const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  /** One at a time: a second click could give the chat away twice. */
+  const run = async (act: () => Promise<WhatsAppActionProblem | null>, failure: (problem: WhatsAppActionProblem) => string) => {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    const wrong = await act();
+    setBusy(false);
+    if (wrong) setProblem(wrong === "not_running" ? t("apps.whatsapp.chats.notRunning") : failure(wrong));
+  };
   const handRef = useRef<HTMLButtonElement>(null);
   const others = onHandTo === undefined ? [] : handlers.filter((handler) => handler.id !== chat.handledBy?.id);
-  const action = "inline-flex h-8 items-center rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  const action = "inline-flex h-8 items-center rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus aria-disabled:opacity-50";
   return (
     <section data-whatsapp-quiet="" aria-label={t("apps.whatsapp.chats.quietLabel")} className="flex flex-col gap-2 rounded-xl bg-raised px-3 py-2">
       <p className="text-[13px] leading-5 text-ink">{t("apps.whatsapp.chats.quiet", { time: clock(chat.quietUntil ?? 0) })}</p>
       {(onLetAnswer || others.length > 0) && <div className="flex flex-wrap items-center gap-2">
-        {onLetAnswer && <button type="button" onClick={onLetAnswer} className={action}>{t("apps.whatsapp.chats.letBotsAnswer")}</button>}
+        {onLetAnswer && <button type="button" aria-disabled={busy} onClick={() => void run(onLetAnswer, () => t("apps.whatsapp.chats.letFailed"))} className={action}>{t("apps.whatsapp.chats.letBotsAnswer")}</button>}
         {others.length > 0 && (
-          <button ref={handRef} type="button" aria-expanded={picking} onClick={() => setPicking((open) => !open)} className={action}>
+          <button ref={handRef} type="button" aria-expanded={picking} aria-disabled={busy} onClick={() => !busy && setPicking((open) => !open)} className={action}>
             {t("apps.whatsapp.chats.handTo")}
           </button>
         )}
@@ -331,7 +366,7 @@ function QuietBanner({ chat, handlers, onLetAnswer, onHandTo }: {
               type="button"
               autoFocus={index === 0}
               onClick={() => {
-                onHandTo?.(handler);
+                if (onHandTo) void run(() => onHandTo(handler), (wrong) => t(wrong === "cannot" ? "apps.whatsapp.chats.handCannot" : "apps.whatsapp.chats.handFailed", { name: handler.name }));
                 setPicking(false);
                 handRef.current?.focus();
               }}
@@ -342,6 +377,7 @@ function QuietBanner({ chat, handlers, onLetAnswer, onHandTo }: {
           ))}
         </div>
       )}
+      {problem && <p role="alert" className="text-[13px] leading-5 text-danger">{problem}</p>}
     </section>
   );
 }
@@ -356,7 +392,7 @@ function MessageList({ messages, group, now, more, onMore, onUnsend }: {
   now: number;
   more: boolean;
   onMore: () => void;
-  onUnsend?: (id: string) => void;
+  onUnsend?: (id: string) => Promise<WhatsAppActionProblem | null>;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const atEnd = useRef(true);
@@ -517,9 +553,11 @@ function ChatView({ chat, messages, more, onMore, handlers, actions, onKeepPriva
           key={chat.id}
           chat={chat}
           handlers={handlers}
-          onLetAnswer={actions && (() => {
-            actions.letBotsAnswer(chat.id);
-            backRef.current?.focus();
+          onLetAnswer={actions && (async () => {
+            const problem = await actions.letBotsAnswer(chat.id);
+            // The banner goes away, and focus must not go with it.
+            if (problem === null) backRef.current?.focus();
+            return problem;
           })}
           onHandTo={actions && ((handler) => actions.handTo(chat.id, handler))}
         />
@@ -531,7 +569,7 @@ function ChatView({ chat, messages, more, onMore, handlers, actions, onKeepPriva
       ) : messages.length === 0 ? (
         <p className="py-8 text-center text-[13px] leading-5 text-ink-secondary">{t("apps.whatsapp.chats.noMessages")}</p>
       ) : (
-        <MessageList messages={messages} group={chat.kind === "group"} now={now} more={more} onMore={onMore} onUnsend={actions?.unsend} />
+        <MessageList messages={messages} group={chat.kind === "group"} now={now} more={more} onMore={onMore} onUnsend={actions && ((id) => actions.unsend(chat.id, id))} />
       )}
     </div>
   );

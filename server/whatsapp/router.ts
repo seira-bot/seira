@@ -160,8 +160,11 @@ function noTurnReason(input: WaRouteInput, addresses: readonly string[]): WaNoTu
   return undefined;
 }
 
+/** What picks a bot without a message. */
+type PickInput = Pick<WaRouteInput, "number" | "chat" | "runningTurns" | "departments" | "lastPicked">;
+
 /** The bots that a holder can give a chat to, in the order of the record. */
-function botsOf(holder: WaHolder, input: WaRouteInput): string[] {
+function botsOf(holder: WaHolder, input: PickInput): string[] {
   if (holder.role !== "answers") return [];
   if (holder.kind === "bot") return input.runningTurns.has(holder.id) ? [holder.id] : [];
   const now = input.departments.get(holder.id);
@@ -170,7 +173,7 @@ function botsOf(holder: WaHolder, input: WaRouteInput): string[] {
 }
 
 /** `scoped: false` leaves Which chats out, to tell a chat that is out of scope from a number that nobody answers. */
-function candidates(holder: WaHolder, input: WaRouteInput, addresses: readonly string[], scoped = true): string[] {
+function candidates(holder: WaHolder, input: PickInput, addresses: readonly string[], scoped = true): string[] {
   const takes = (record: WaHolder): boolean =>
     !scoped || record.scope === "all" || (record.scope === "new" ? input.chat.isNew : includesAny(record.chats, addresses));
   if (!takes(holder)) return [];
@@ -180,7 +183,7 @@ function candidates(holder: WaHolder, input: WaRouteInput, addresses: readonly s
   });
 }
 
-function pickBot(holder: WaHolder, bots: readonly string[], input: WaRouteInput): string | undefined {
+function pickBot(holder: WaHolder, bots: readonly string[], input: PickInput): string | undefined {
   if (holder.kind === "department" && holder.pick === "turns") {
     const last = input.lastPicked.get(holder.id);
     // The place comes from the whole record, so the order goes on after a bot that cannot take this chat.
@@ -189,6 +192,11 @@ function pickBot(holder: WaHolder, bots: readonly string[], input: WaRouteInput)
   }
   const turns = (bot: string): number => input.runningTurns.get(bot) ?? 0;
   return bots.reduce<string | undefined>((best, bot) => (best === undefined || turns(bot) < turns(best) ? bot : best), undefined);
+}
+
+/** The bot of one holder that takes a chat, as for a new message there. `allowed` leaves out more bots. */
+export function pickFromHolder(holder: WaHolder, input: PickInput, addresses: readonly string[], allowed: (bot: string) => boolean): string | undefined {
+  return pickBot(holder, candidates(holder, input, addresses).filter(allowed), input);
 }
 
 function ruleMatches(rule: WaRule, message: WaMessage, addresses: readonly string[]): boolean {

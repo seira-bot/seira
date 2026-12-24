@@ -46,7 +46,7 @@ it("takes the approver's message into the running task, and makes a plan of the 
   expect((await ask("POST", `${at}/approve`, { digest: group.digest })).status).toBe(200);
   for (const path of ["message", "follow-up"]) for (const [bearer, who] of [[token, "the bot's own token"], [tablet, "another person"]] as const) expect((await ask("POST", `${at}/${path}`, words, bearer)).status, `${path}: ${who}`).toBe(403);
   expect(await view(group.id)).toMatchObject({ may: { message: true }, tasks: [{ takesMessages: true }] });
-  expect((await view(group.id, tablet)).may).toEqual({ approve: false, stop: false });
+  expect((await view(group.id, tablet)).may).toEqual({ approve: false, stop: false, changes: false });
 
   // The turn of the helper starts some time after the approval.
   await poll(async () => (await ask("POST", `${at}/message`, words)).status).toBe(200);

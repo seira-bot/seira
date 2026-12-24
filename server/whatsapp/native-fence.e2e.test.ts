@@ -157,8 +157,10 @@ it.skipIf(process.platform === "win32")("a WhatsApp message gets one fenced turn
   expect(dump().argv).not.toContain("--resume");
   expect(JSON.stringify(dump().prompt)).not.toContain("whatsapp-words-marker");
 
-  await api("POST", `/api/whatsapp/numbers/n1/chats/${encodeURIComponent(ANN)}/answer-now`, {});
-  await api("POST", "/api/whatsapp/numbers/n1/chats/nobody%40lid/answer-now", {}, 404);
+  await api("POST", `/api/whatsapp/numbers/n1/chats/${chatId("n1", ANN)}/answer-now`, {});
+  await api("POST", `/api/whatsapp/numbers/n1/chats/${chatId("n1", "nobody@lid")}/answer-now`, {}, 404);
+  // The one bot of the number has the chat already, and nobody else can take it.
+  await api("POST", `/api/whatsapp/numbers/n1/chats/${chatId("n1", ANN)}/hand-to`, { kind: "bot", id: "nobody" }, 409);
 
   const pid = Number(readFileSync(join(folder!, "pid"), "utf8"));
   expect(alive(pid)).toBe(true);
@@ -268,7 +270,7 @@ it.skipIf(process.platform === "win32")("gives the chats to no engine that does 
 it("a server without the preview has no route, no folder and no program of it", async () => {
   fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", SEIRA_TEST_WHATSAPP_PROGRAM: "" });
   const { url, dataDir } = fixture.info;
-  expect(await appApi(url)("POST", "/api/whatsapp/numbers/n1/chats/x/answer-now", {}, 404)).toMatchObject({ code: "not_available" });
+  expect(await appApi(url)("POST", `/api/whatsapp/numbers/n1/chats/${chatId("n1", ANN)}/answer-now`, {}, 404)).toMatchObject({ code: "not_available" });
   expect(existsSync(join(dataDir, "wa"))).toBe(false);
   expect(existsSync(join(dataDir, "tools", "whatsapp"))).toBe(false);
 }, hostTimeout(60_000));

@@ -49,10 +49,12 @@ export interface Outbox {
   settle(numberId: string, id: string, end: SettledSend): boolean;
   /** A message that a bot sent and that is not deleted. */
   sent(numberId: string, chat: string, id: string): SentMessage | undefined;
+  /** The id that WhatsApp has for a message of the number, by its place in the store. */
+  messageId(numberId: string, chat: string, seq: number): string | undefined;
   /** Every chat of a number, the newest first. */
   chats(numberId: string): string[];
   /** A line of the activity, with ids only. */
-  note(numberId: string, event: "sent" | "unsent" | "handoff", detail: string): void;
+  note(numberId: string, event: ActivityRow["event"], detail: string): void;
   activity(numberId: string, limit?: number): ActivityRow[];
 }
 
@@ -94,11 +96,12 @@ export function openOutbox({ db, now, keepPrivate, inTransaction, store, remove,
   const dropStart = db.prepare("DELETE FROM wa_start WHERE number_id = ? AND id = ?");
   const startedBy = db.prepare("SELECT 1 FROM wa_start WHERE number_id = ? AND id = ?");
   const ownRow = db.prepare(`SELECT seq, chat_jid, at, "by", deleted FROM wa_message WHERE number_id = ? AND chat_jid = ? AND id = ? AND from_me = 1`);
+  const idBySeq = db.prepare("SELECT id FROM wa_message WHERE number_id = ? AND chat_jid = ? AND seq = ? AND from_me = 1");
   const hasMessage = db.prepare("SELECT 1 FROM wa_message WHERE number_id = ? AND chat_jid = ? LIMIT 1");
   const dropChat = db.prepare("DELETE FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
   const allChats = db.prepare("SELECT chat_jid FROM wa_chat WHERE number_id = ? ORDER BY COALESCE(last_at, 0) DESC, chat_jid");
   const putLog = db.prepare("INSERT INTO wa_log (at, number_id, event, detail) VALUES (?, ?, ?, ?)");
-  const readLog = db.prepare("SELECT at, event, detail FROM wa_log WHERE number_id = ? AND event IN ('sent', 'unsent', 'handoff') ORDER BY rowid DESC LIMIT ?");
+  const readLog = db.prepare("SELECT at, event, detail FROM wa_log WHERE number_id = ? AND event IN ('sent', 'unsent', 'handoff', 'given') ORDER BY rowid DESC LIMIT ?");
 
   function dropMessage(numberId: string, chat: string, id: string): void {
     const row = ownRow.get(numberId, chat, id) as Row | undefined;
@@ -156,6 +159,7 @@ export function openOutbox({ db, now, keepPrivate, inTransaction, store, remove,
       const row = ownRow.get(numberId, chat, id) as Row | undefined;
       return row && typeof row.by === "string" && row.deleted !== 1 ? { bot: row.by, at: Number(row.at) } : undefined;
     },
+    messageId: (numberId, chat, seq) => (idBySeq.get(numberId, chat, seq) as { id: string } | undefined)?.id,
     chats: (numberId) => (allChats.all(numberId) as { chat_jid: string }[]).map((row) => row.chat_jid),
     note(numberId, event, detail) {
       putLog.run(now(), numberId, event, detail);

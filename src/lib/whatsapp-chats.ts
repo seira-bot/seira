@@ -12,6 +12,7 @@ import {
   type WhatsAppChatRecord,
   type WhatsAppChatView,
   type WhatsAppFileKind,
+  type WhatsAppHandTo,
   type WhatsAppMessagePage,
   type WhatsAppMessageRecord,
   type WhatsAppMessageView,
@@ -22,16 +23,28 @@ export const WHATSAPP_CHATS_POLL_MS = 2_000;
 const REST_PER_READ = 20;
 const LONGEST_REST_MS = 15_000;
 const TIMEOUT_MS = 15_000;
+/** WhatsApp has to confirm that a message is unsent. */
+const ACTION_TIMEOUT_MS = 60_000;
 /** Seira rewrites the file with the chats, and that takes long when it is large. */
 const PRIVATE_TIMEOUT_MS = 120_000;
 
-/** What the person can do in a chat. */
+/** Why something in a chat did not happen. `cannot`: that bot or department can't answer the chat. */
+export type WhatsAppActionProblem = "cannot" | "too_late" | "no_message" | "unsure" | "not_running" | "failed";
+
+const PROBLEMS: ReadonlySet<unknown> = new Set<WhatsAppActionProblem>(["cannot", "too_late", "no_message", "unsure", "not_running"]);
+
+/** What the server gives of a message after it was unsent. */
+function unsentRecord({ id, side, bot, kind, at }: WhatsAppMessageRecord): WhatsAppMessageRecord {
+  return { id, side, ...(bot === undefined ? {} : { bot }), kind, at, deleted: true };
+}
+
+/** What the person can do in a chat. Each one ends with null when it is done. */
 export interface WhatsAppChatActions {
-  letBotsAnswer: (chatId: string) => void;
+  letBotsAnswer: (chatId: string) => Promise<WhatsAppActionProblem | null>;
   /** Gives a chat to another bot or department of the same number. */
-  handTo: (chatId: string, handler: WhatsAppChatHandler) => void;
+  handTo: (chatId: string, handler: WhatsAppChatHandler) => Promise<WhatsAppActionProblem | null>;
   /** Unsends one bot message for everyone. */
-  unsend: (messageId: string) => void;
+  unsend: (chatId: string, messageId: string) => Promise<WhatsAppActionProblem | null>;
 }
 
 /** What of the chats is on the screen. */
@@ -239,6 +252,29 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
     return true;
   }, []);
 
+  const actions = useMemo<WhatsAppChatActions>(() => {
+    const act = async (id: string, path: string, body: object, change: (page: WhatsAppMessagePage) => WhatsAppMessagePage = (page) => page): Promise<WhatsAppActionProblem | null> => {
+      const number = current.current?.numberId;
+      if (number === undefined) return "failed";
+      let problem: WhatsAppActionProblem | null = null;
+      try {
+        await api(`/api/whatsapp/numbers/${number}/chats/${id}/${path}`, { method: "POST", body: JSON.stringify(body), timeoutMs: ACTION_TIMEOUT_MS });
+        // The screen shows it at once, and the next read confirms it.
+        setChat((now) => (now?.page && now.numberId === number && now.id === id ? { ...now, page: change(now.page) } : now));
+      } catch (error) {
+        const code = error instanceof ApiError ? error.body?.code : undefined;
+        problem = PROBLEMS.has(code) ? (code as WhatsAppActionProblem) : "failed";
+      }
+      setVersion((now) => now + 1);
+      return problem;
+    };
+    return {
+      letBotsAnswer: (id) => act(id, "answer-now", {}, (page) => ({ ...page, chat: { ...page.chat, quietUntil: undefined } })),
+      handTo: (id, handler) => act(id, "hand-to", { kind: handler.kind, id: handler.id } satisfies WhatsAppHandTo, (page) => (handler.kind === "bot" ? { ...page, chat: { ...page.chat, bot: handler.id } } : page)),
+      unsend: (id, message) => act(id, `messages/${message}/unsend`, {}, (page) => ({ ...page, messages: page.messages.map((one) => (one.id === message ? unsentRecord(one) : one)) })),
+    };
+  }, []);
+
   const showMore = useCallback(() => {
     const part = current.current?.chatId == null ? "chats" : "messages";
     setLimit((now) => ({ ...now, [part]: Math.min(now[part] * 2, WHATSAPP_PAGE_MAX) }));
@@ -264,6 +300,7 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
     look,
     showMore,
     keepPrivate,
+    actions,
   };
 }
 
