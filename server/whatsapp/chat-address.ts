@@ -13,7 +13,8 @@ import type { DatabaseSync } from "node:sqlite";
  * - Only what was seen counts, and never the order in which the events came: the phone sends old messages after new ones.
  * - Messages that came under a phone number before any LID go to the first LID that is seen with the number while they were
  *   not old. When the nearest message of the other person is too far from that sighting, the number can have had another
- *   owner. Then the chat stays apart, with sightings of its own, until a LID is seen near them.
+ *   owner. Then the chat stays apart, with sightings of its own, until a LID is seen near them. The LID keeps the address
+ *   that the chat had apart, so Keep private and the chosen chats of a holder still name it.
  * - When two stored chats prove to be one, no message, edit, delete, reaction or vote of either is lost.
  */
 
@@ -152,6 +153,7 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
         // An old number under a LID that is already known does not show whose chat it is.
         if (!near || (chat === lid && !isNews)) return { chat: lid, isNews };
         forget.run(numberId, near.chat);
+        see.run(numberId, near.chat, lid, 0, Math.floor(at / DAY_MS), at, at);
         return { chat: lid, isNews: true, move: { from: near.chat, into: lid } };
       }
       const days = daysOf(numberId, phone);

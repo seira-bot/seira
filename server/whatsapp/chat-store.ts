@@ -18,7 +18,8 @@ import { createOutboxTables, type Outbox, openOutbox } from "./outbox.ts";
  * - A chat in Keep private keeps its chat row and `last_at` only: no text, media, reaction, vote or member.
  *   `makePrivate` removes what a chat held before it went to Keep private, and reads never return a private chat.
  *   After `endPrivate` only messages from then on are stored, also when the phone sends its older messages again. The
- *   address keeps that moment, and not the chat: a chat can learn later that it has the address.
+ *   address keeps that moment, and not the chat: a chat can learn later that it has the address. So older messages of another
+ *   person who had the same phone number are not stored either.
  * - A community keeps no message. When a chat becomes a community, `upsertGroup` removes the messages it stored before.
  * - A message past its `expires_at` is not read, also before the purge job removes it, and one that arrives already past
  *   it is not stored.

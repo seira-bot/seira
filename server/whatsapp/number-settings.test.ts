@@ -339,6 +339,23 @@ describe("Keep private", () => {
     expect(chats.messages("n1", ANN_LID)).toEqual([]);
   });
 
+  it.each([["on", true], ["off again", false]])("still counts for a chat that was set apart when its person gets known: %s", (_name, stays) => {
+    const { settings, chats, say, list, onDisk } = setup();
+    say(ANN, { text: "old" });
+    vi.setSystemTime(NOW + 60 * DAY);
+    say(BEN_LID, { sender_alt: ANN, text: "pear" });
+    const { id } = list().find((chat) => chat.id !== chatId("n1", BEN_LID))!;
+    expect(settings.keepPrivate("n1", id, true)).toBe("saved");
+    if (!stays) expect(settings.keepPrivate("n1", id, false)).toBe("saved");
+    expect(say(ANN_LID, { sender_alt: ANN, at: NOW + DAY }, "history").outcome).toBe("discarded");
+    expect(list().find((chat) => chat.id === chatId("n1", ANN_LID))?.private ?? false).toBe(stays);
+    expect(onDisk()).toBe(false);
+    expect(say(ANN_LID, { text: "melon" }).outcome).toBe(stays ? "discarded" : "stored");
+    expect(chats.messages("n1", BEN_LID).map(({ text }) => text)).toEqual(["pear"]);
+    if (stays) expect(settings.keepPrivate("n1", chatId("n1", ANN_LID), false)).toBe("saved");
+    expect(say(ANN_LID).outcome).toBe("stored");
+  });
+
   it("still deletes the chat of the other person when the first try failed", () => {
     const first = setup();
     first.say(ANN_LID, { sender_alt: ANN });
