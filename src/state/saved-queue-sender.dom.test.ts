@@ -597,3 +597,77 @@ describe("the strip", () => {
     expect([...view.querySelectorAll("[data-saved-waiting] button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Cancel (Nova: one)", "Cancel (Nova: two)"]);
   });
 });
+
+describe("a server that does not answer", () => {
+  const place = (name: string) => Object.assign(window, { ogb: { workspaces: { state: async () => ({ local: false, name }) } } });
+  /** The saved view of a server that this device knows as Studio VPS, and what it answers now. */
+  async function opened(extra: Record<string, unknown> = {}) {
+    await visited(A);
+    place("Studio VPS");
+    Object.assign(window.ogb!, extra);
+    const server = { up: false };
+    vi.stubGlobal("fetch", async () => { if (!server.up) throw new TypeError("Failed to fetch"); return new Response(JSON.stringify({ environmentId: A })); });
+    const page = await openPage(A), answers = await import("@/lib/server-answer"), view = page.savedView();
+    closers.push(answers.watchServer());
+    await settle();
+    return { server, page, answers, view, lose: async () => { answers.noteStreamLost(); await settle(); } };
+  }
+  const chip = (view: HTMLElement) => view.querySelector("[data-saved-syncing]")!.textContent;
+  const banner = (view: HTMLElement) => view.querySelector("[data-server-down]")?.textContent ?? null;
+
+  it("is named over the saved copy, and the banner goes when it is back", async () => {
+    const { server, view, lose } = await opened();
+    expect([chip(view), banner(view)]).toEqual(["Syncing…", null]);
+    await lose();
+    expect(chip(view)).toBe("Offline · saved copy");
+    expect(banner(view)).toContain("Studio VPS isn’t answering. This is your saved copy from ");
+    expect(banner(view)).toContain("Seira keeps trying.");
+    server.up = true;
+    await press(view, "Try again");
+    expect([chip(view), banner(view)]).toEqual(["Syncing…", null]);
+  });
+
+  it("keeps what was typed, which goes out once when it is back, with nothing pressed", async () => {
+    const { server, page, view, lose } = await opened();
+    await lose();
+    await page.type("one");
+    await page.type("two");
+    const line = view.querySelector("[data-saved-waiting]")!;
+    expect(line.textContent).toContain("Waiting for Studio VPS");
+    expect(line.querySelector("button")!.textContent).toBe("Cancel");
+    server.up = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(line.textContent).toContain("Sending…");
+    expect(requests).toEqual([]);
+    await page.live();
+    expect(requests.map((send) => send.text)).toEqual(["one", "two"]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("is said once: the chip is the only live region that changes, and no try changes it", async () => {
+    const { page, view, lose } = await opened();
+    await page.type("one");
+    await vi.advanceTimersByTimeAsync(10);
+    const heard: string[] = [];
+    const watch = new MutationObserver(() => {
+      const now = [...view.querySelectorAll("[role=status]")].map((region) => region.textContent).join(" | ");
+      if (heard.at(-1) !== now) heard.push(now);
+    });
+    watch.observe(view, { subtree: true, childList: true, characterData: true });
+    await lose();
+    await vi.advanceTimersByTimeAsync(180_000);
+    watch.disconnect();
+    expect(heard).toEqual([expect.stringMatching(/^Offline · saved copy \| Sending…/)]);
+    expect(view.querySelector("[data-server-down] [role=status], [data-server-down] [role=alert]")).toBeNull();
+  });
+
+  it("leaves a local workspace that is still starting to its own words", async () => {
+    let start = (_place: { name: string | null } | null) => {};
+    const { view, lose } = await opened({ environments: { onStarting: (listener: typeof start) => { start = listener; return () => {}; } } });
+    const { watchStartingWorkspace } = await import("@/lib/workspace-starting");
+    closers.push(watchStartingWorkspace());
+    start({ name: "Side project" });
+    await lose();
+    expect([chip(view), banner(view)]).toEqual(["Syncing…", null]);
+  });
+});

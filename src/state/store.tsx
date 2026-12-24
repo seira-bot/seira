@@ -72,6 +72,7 @@ import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
 import { isNoAiRefusal, useChatErrorClear } from "./chat-error";
 import { dataSheetFromResponse, dataTablesFromResponse } from "./data-sheet-response";
 import { openLiveEvents, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events";
+import { noteStreamLost, noteStreamOpen, onServerBack, serverDown } from "@/lib/server-answer";
 import { unlessRefused } from "@/lib/admin-scope";
 import { olderRunsSince, ROUTINE_RUNS_WINDOW_MS, trimRoutineRuns, withOlderRoutineRuns } from "./routine-runs";
 import { reconcileSnapshotQueues, rememberConsumedQueueId, replaceBotQueues } from "./queue-receipts";
@@ -2942,7 +2943,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
     const bumpPeripheralVersion = (...keys: PeripheralKey[]) => {
       for (const key of keys) refreshState(key).version += 1;
     };
-    const loadAll = async (): Promise<boolean> => {
+    const loadAll = async (current: () => boolean): Promise<boolean> => {
       const navigationAtStart = selectionRevision.current;
       const navigationSince = stateRef.current.transcriptGeneration;
       const taskIdsAtStart = new Set([...stateRef.current.bots, ...stateRef.current.groups].flatMap(owner => owner.tasks?.map(task => task.threadId) ?? []));
@@ -2956,7 +2957,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         .catch(() => {});
       const chat = () =>
         api("/api/bots?messages=1").then((answer) => snapshotArrays(answer, "bots")).then(({ bots, groups, sections, computerControl, botQueuedMessages, servedFor }) => {
-          if (!alive) return; const from = servedForOf(servedFor); if (from) openDraftWorkspace(from.environmentId);
+          if (!alive || !current()) return; const from = servedForOf(servedFor); if (from) openDraftWorkspace(from.environmentId);
           rawDispatch({
             type: "hydrate", bots, groups: groups ?? [], sections: sections ?? [],
             computerControl: computerControl ?? {}, botQueuedMessages, servedFor: from,
@@ -2982,6 +2983,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
     let hydrated = false;
     let hydrationPromise: Promise<boolean> | null = null;
     let rehydrateRequested = false;
+    let hydration = 0;
     const pendingFrames: ServerFrame[] = [];
     let handleFrame: (frame: ServerFrame) => void;
     const hydrate = (): Promise<boolean> => {
@@ -2990,22 +2992,25 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         return hydrationPromise;
       }
       hydrated = false;
+      const mine = ++hydration, current = () => mine === hydration;
       hydrationPromise = (async () => {
         let loaded = false;
         do {
           rehydrateRequested = false;
-          loaded = await loadAll();
-        } while (alive && rehydrateRequested);
-        if (!alive || !loaded) return false;
+          loaded = await loadAll(current);
+        } while (alive && current() && rehydrateRequested);
+        if (!alive || !current() || !loaded) return false;
         hydrated = true;
         for (const frame of pendingFrames.splice(0)) store.enqueueFrame(frame);
         store.flushFrames();
         return true;
       })().finally(() => {
-        hydrationPromise = null;
+        if (current()) hydrationPromise = null;
       });
       return hydrationPromise;
     };
+    // A read that the server left hanging would keep the next one waiting.
+    const stopBack = onServerBack(() => { hydration += 1; hydrationPromise = null; });
     const hydrationFallback = setTimeout(hydrate, 1_000);
 
     // One read per conversation at a time, covering its newest message (the task's updatedAt). An unread frame meanwhile
@@ -3177,8 +3182,9 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
       }
     };
     const stopLive = openLiveEvents({
-      onOpen: () => rawDispatch({ type: "connected", value: true }),
-      onError: () => rawDispatch({ type: "connected", value: false }),
+      onOpen: () => { rawDispatch({ type: "connected", value: true }); noteStreamOpen(); },
+      onError: () => { rawDispatch({ type: "connected", value: false }); noteStreamLost(); },
+      held: serverDown,
       onSnapshotRequired: () => {
         store.flushFrames(); // the old stream's waiting frames go first, so forgetLiveTurns() below has the last word
         clearTimeout(hydrationFallback);
@@ -3200,7 +3206,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
       for (const refresh of peripheralRefresh.values()) {
         if (refresh.timer) clearTimeout(refresh.timer);
       }
-      stopLive(); stopFrames();
+      stopLive(); stopFrames(); stopBack();
     };
   }, []);
 

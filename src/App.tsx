@@ -117,6 +117,7 @@ import { SidebarAccountRow } from "@/components/SidebarFooter";
 import { SavedCopyKeeper } from "@/state/saved-copy-keeper";
 import { useSavedDraftChat } from "@/state/saved-draft-chat";
 import { SavedQueueSender } from "@/state/saved-queue-sender";
+import { SavedServerWatch } from "@/state/saved-server-watch";
 import { SavedQueueStrip } from "@/components/SavedQueue";
 import { SavedServerView } from "@/components/SavedServerView";
 import { useSavedCopy } from "@/lib/saved-copy-page";
@@ -579,6 +580,7 @@ function Application() {
         <LastThreadRecorder />
         <SavedCopyKeeper />
         <SavedQueueSender />
+        <SavedServerWatch />
         <PlaceLookHost />
         <CloudTimeZoneSync viewer={viewer} />
         <GuidedTour />

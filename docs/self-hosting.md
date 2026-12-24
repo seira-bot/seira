@@ -1145,6 +1145,12 @@ wait for the live app. A message shows as **Sending…**, goes out in the order
 you typed it once the live data is there, and can be cancelled while it waits.
 If one fails, the rest wait until you choose **Retry** or **Cancel**.
 
+**When the server does not answer**, the chip says **Offline · saved copy**, and
+a banner names the server and says from when the copy is. Seira tries again
+after 5, 10 and 30 seconds, then every minute, and goes on by itself when the
+server is back. **Try again** tries at once. A message that you type meanwhile
+says **Waiting for** and the name of the server.
+
 A message asks **Send now** or **Cancel** first when it waited more than 24
 hours, when it wakes more than five bots of a room, or when it can stop bots or
 let stopped ones answer again. When its chat is gone, it ends as **Not sent** and
