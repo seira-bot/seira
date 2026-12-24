@@ -4,7 +4,7 @@ import { finishedNotificationsEnabled, notificationSoundsEnabled } from "./notif
 
 export type NotifyFrame = Notification;
 
-export type NotificationTarget = Pick<NotifyFrame, "botId" | "threadId">;
+export type NotificationTarget = Pick<NotifyFrame, "botId" | "threadId" | "threadRootId">;
 
 /** On a team's page in the desktop app, its name: notifications then say which place they come from ("Acme · Scout"). */
 let placeName: string | null = null;
@@ -36,11 +36,15 @@ export function showNotification(
   onOpen: (target: NotificationTarget) => void,
   avatarUrl?: string | null,
   visibleThreadId?: string | null,
+  visibleRootId?: string | null,
 ) {
   if (typeof Notification === "undefined") return;
-  if (frame.kind === "done" && !finishedNotificationsEnabled()) return;
+  const threadReply = frame.kind === "thread-reply";
+  const finishedWork = frame.kind === "done" || (threadReply && !frame.fromPerson);
+  if (finishedWork && !finishedNotificationsEnabled()) return;
   const spend = frame.kind === "spend";
-  if (!spend && document.hasFocus() && visibleThreadId === frame.threadId) return;
+  const onScreen = visibleThreadId === frame.threadId && (!threadReply || visibleRootId === frame.threadRootId);
+  if (!spend && document.hasFocus() && onScreen) return;
   if (Notification.permission !== "granted") return;
 
   const title = placeName ? `${placeName} · ${frame.title}` : frame.title;
@@ -50,17 +54,20 @@ export function showNotification(
     body,
     ...buildNotificationOptions({ id: frame.botId, avatarUrl }),
     ...(spend ? { tag: "seira:spend", icon: undefined } : {}),
+    ...(threadReply ? { tag: `seira:thread:${frame.threadRootId ?? frame.threadId}` } : {}),
+    ...(frame.fromPerson ? { icon: undefined } : {}),
     ...(notificationSoundsEnabled() ? {} : { silent: true }),
   };
+  const target: NotificationTarget = { botId: frame.botId, threadId: frame.threadId, ...(frame.threadRootId ? { threadRootId: frame.threadRootId } : {}) };
   const shownByPage = () => {
     new Notification(title, options).onclick = () => {
       window.focus();
-      onOpen({ botId: frame.botId, threadId: frame.threadId });
+      onOpen(target);
     };
   };
   const desktop = window.ogb?.desktopNotifications;
   if (!desktop) return shownByPage();
   void desktop.show({
-    title, body, tag: options.tag, silent: options.silent === true, picture: options.icon, botId: frame.botId, threadId: frame.threadId,
+    title, body, tag: options.tag, silent: options.silent === true, picture: options.icon, ...target,
   }).then((shown) => { if (!shown) shownByPage(); }, shownByPage);
 }

@@ -2,7 +2,7 @@
 // failure, or a routine's result. In a member's private chat it is that member's, always: private means private.
 // Anywhere else (the bot's shared chats, a group chat, a routine the team made) it is the bot's owner's, or the Admins'
 // when nobody owns it. Everyone who sees the conversation still sees the card there; this decides only whose Needs you,
-// brief and notifications it reaches. Off a team nothing is routed.
+// brief and notifications it reaches. Off a team no ask is routed.
 import { botOwner, type OwnedBot } from "../shared/bot-owner.ts";
 import type { NotifyKind } from "../shared/notification.ts";
 import { audienceMember, type Audience } from "./audience.ts";
@@ -48,7 +48,7 @@ export function createAskRouting(deps: AskRoutingDeps) {
   /** Whether a notification reaches this viewer: one for a person only them, an ask only its person, anything else
    * whoever sees it. */
   function notificationReaches(viewer: AskViewer, notification: { kind?: unknown; botId?: unknown; threadId?: unknown; forPerson?: unknown }): boolean {
-    if (deps.team && typeof notification.forPerson === "string") return notification.forPerson === viewer.person;
+    if (typeof notification.forPerson === "string") return notification.forPerson === viewer.person;
     if (!deps.team || typeof notification.threadId !== "string" || !ASK_NOTIFICATIONS.has(notification.kind as NotifyKind)) return true;
     return asks(viewer, typeof notification.botId === "string" ? notification.botId : undefined, notification.threadId);
   }

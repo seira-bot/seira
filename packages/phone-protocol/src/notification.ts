@@ -24,6 +24,9 @@ export type NotifyKind =
   /** A bot's settled room reply tagged the person (`@you` or their profile name). Rooms only. On a Team Cloud also
    * a teammate tagged by name, or a message a bot passed on to them, with `forPerson`. */
   | "mention"
+  /** Someone replied in a thread of a room this person started or wrote in: a person, or a bot with its final answer.
+   * Always with `forPerson`, `groupId` and `threadRootId`. */
+  | "thread-reply"
   /** The workspace crossed its monthly spend warning or reached its cap.
    * Sent to admins only, at most once per month for each. */
   | "spend"
@@ -50,9 +53,15 @@ export interface Notification {
    * already works off `threadId` alone; this is what lets a client say which
    * room, and stack a room's banners together instead of under the bot. */
   groupId?: string;
-  /** On a Team Cloud, the one person this is for (their person key): a teammate tagged by name, or the person a bot
-   * passed a message to. It reaches nobody else, an admin included. */
+  /** The one person this is for: a teammate tagged by name on a Team Cloud, the person a bot passed a message to, or a
+   * person of a room thread that got a reply. An opaque key. It reaches nobody else, an admin included. */
   forPerson?: string;
+  /** For `thread-reply`: the first message of the thread, so a client opens that thread of the room `threadId` names. A
+   * client that does not know it opens the room. */
+  threadRootId?: string;
+  /** For `thread-reply`: the name of the person who replied. Absent when a bot did; `botId` is then that bot, and
+   * otherwise a bot of the room. */
+  fromPerson?: string;
   /** The request this notification waits on, so a phone can answer that exact request from the banner. It is set for
    * `approval`, `question`, `secret` and `sign-in`, and absent for every other kind, for a request with no card, and for a
    * client that predates it. Answer it in the conversation named by `threadId`.

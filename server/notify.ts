@@ -1,6 +1,8 @@
 import type { Notification, NotifyKind } from "../shared/notification.ts";
 import { personMentionExcerpt } from "../shared/person-mention.ts";
+import { personWrote } from "../shared/person-wait.ts";
 import { plainPreviewText } from "../shared/plain-preview.ts";
+import type { WireMessage as Message } from "../shared/wire.ts";
 import { conversationLanguage, serverLine, type ServerLineKey } from "./server-lines.ts";
 
 export type { Notification, NotifyKind } from "../shared/notification.ts";
@@ -106,4 +108,47 @@ export function buildMentionNotification(
     if (excerpt) return buildNotification("mention", { ...bot, threadId: turn.threadId }, turn.threadId, excerpt, { avatarUrl: bot.avatarUrl, group: room });
   }
   return null;
+}
+
+type ThreadLine = Pick<Message, "id" | "role" | "kind" | "text" | "threadRootId" | "peerAsk" | "relayed" | "via" | "automated">;
+
+const ATTACHMENT_TAG = /<attached-(?:image|file)\b[^>]*>/gi;
+
+function replyExcerptOf(text: string): string {
+  const names = [...text.matchAll(ATTACHMENT_TAG)].flatMap(([tag]) => /\bname="([^"]*)"/i.exec(tag)?.[1] ?? []);
+  return summarize(text.replace(ATTACHMENT_TAG, " ")) || summarize(names.join(", "));
+}
+
+/** One notification for each person who wrote the thread's first message or a reply in it, the reply's writer left out.
+ * `tell` answers with the bot a person's notification names, or null for someone who gets none. */
+export function buildThreadReplyNotifications<Line extends ThreadLine>(input: {
+  room: { id: string; name: string; dm?: boolean };
+  threadId: string;
+  lines: readonly Line[];
+  reply: Line;
+  who: string;
+  byPerson: boolean;
+  personOf(line: Line): string | null;
+  tell(person: string): (Pick<NotifyBot, "id" | "name"> & { avatarUrl?: string }) | null;
+}): Notification[] {
+  const { room, threadId, reply } = input;
+  const rootId = reply.threadRootId;
+  if (room.dm || !rootId) return [];
+  const people = new Set<string>();
+  for (const line of input.lines) {
+    if (line.kind !== "text" || !personWrote(line) || (line.id !== rootId && line.threadRootId !== rootId)) continue;
+    const person = input.personOf(line);
+    if (person) people.add(person);
+  }
+  const writer = input.byPerson ? input.personOf(reply) : null;
+  if (writer) people.delete(writer);
+  const title = serverLine(conversationLanguage(threadId), "server.notify.threadReply", { who: input.who, room: room.name });
+  const body = replyExcerptOf(reply.text ?? "");
+  return [...people].flatMap((person) => {
+    const bot = input.tell(person);
+    return bot ? [{
+      kind: "thread-reply" as const, botId: bot.id, botName: bot.name, threadId, title, body, groupId: room.id, forPerson: person, threadRootId: rootId,
+      ...(input.byPerson ? { fromPerson: input.who } : bot.avatarUrl ? { avatarUrl: bot.avatarUrl } : {}),
+    }] : [];
+  });
 }

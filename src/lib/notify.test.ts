@@ -166,6 +166,51 @@ describe("desktop notifications", () => {
   });
 });
 
+describe("a reply in a thread of a group chat", () => {
+  const reply: NotifyFrame = { ...frame, kind: "thread-reply", groupId: "room", threadRootId: "root", fromPerson: "Ada", title: "Ada replied in a thread in Launch", body: "Ready." };
+
+  it("is quiet only while that thread's pane is open in the focused app, not just the group chat", () => {
+    const { notices } = installNotification("granted", true);
+    showNotification(reply, vi.fn(), undefined, reply.threadId, "root");
+    expect(notices).toHaveLength(0);
+    showNotification(reply, vi.fn(), undefined, reply.threadId, null);
+    showNotification(reply, vi.fn(), undefined, reply.threadId, "another-root");
+    showNotification(reply, vi.fn(), undefined, "another-thread", "root");
+    expect(notices).toHaveLength(3);
+    installNotification("granted", false);
+    const away = installNotification("granted", false);
+    showNotification(reply, vi.fn(), undefined, reply.threadId, "root");
+    expect(away.notices).toHaveLength(1);
+  });
+
+  it("replaces the last one of the same thread, and shows no bot's face for a person's words", () => {
+    const { notices } = installNotification("granted");
+    showNotification(reply, vi.fn(), "/api/attachments/face.png");
+    showNotification({ ...reply, body: "And again." }, vi.fn(), "/api/attachments/face.png");
+    showNotification({ ...reply, threadRootId: "root-2", fromPerson: undefined }, vi.fn(), "/api/attachments/face.png");
+    expect(notices.map((one) => [one.options?.tag, one.options?.icon])).toEqual([
+      ["seira:thread:root", undefined], ["seira:thread:root", undefined], ["seira:thread:root-2", "/api/attachments/face.png"],
+    ]);
+  });
+
+  it("opens the thread, not only the group chat", () => {
+    const { notices } = installNotification("granted");
+    const onOpen = vi.fn();
+    showNotification(reply, onOpen);
+    notices[0]!.onclick?.();
+    expect(onOpen).toHaveBeenCalledWith({ botId: "bot-1", threadId: "thread-1", threadRootId: "root" });
+  });
+
+  it("follows this device's finished-work switch for a bot's answer, not for a person's reply", () => {
+    const { notices } = installNotification("granted");
+    sounds.finished = false;
+    showNotification({ ...reply, fromPerson: undefined }, vi.fn());
+    expect(notices).toHaveLength(0);
+    showNotification(reply, vi.fn());
+    expect(notices).toHaveLength(1);
+  });
+});
+
 describe("on the desktop app, where main shows the banner so its click outlives the page", () => {
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   function installBridge(answer: () => Promise<boolean>) {

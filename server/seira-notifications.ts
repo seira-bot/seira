@@ -29,6 +29,7 @@ const LEAN: Record<NotifyKind, Lean> = {
   "routine-failed": "needs-you",
   "routine-deferred": "needs-you",
   mention: "needs-you",
+  "thread-reply": "fyi",
   spend: "needs-you",
   brief: "needs-you",
   wait: "fyi",

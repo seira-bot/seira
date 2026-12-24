@@ -1,5 +1,5 @@
 // Closed-app phone alerts. A paired phone registers its APNs or FCM device token here; when an approval, a question, a
-// sign-in request or a finished reply would reach a phone that holds no live event stream, this asks the push relay to
+// sign-in request, a finished reply or a reply in a person's thread would reach a phone that holds no live event stream, this asks the push relay to
 // wake it, as this server's own relay installation. The push is content-free: kind, a title from names
 // alone, opaque ids. Off unless `features.phonePush` (or SEIRA_PHONE_PUSH=1).
 import { mkdirSync, readFileSync } from "node:fs";
@@ -54,6 +54,7 @@ const TITLES: Record<PushKind, ServerLineKey> = {
   question: "server.notify.question",
   "sign-in": "server.notify.signInWebsite",
   done: "server.notify.done",
+  "thread-reply": "server.notify.threadReply",
 };
 
 /** On only when switched on: SEIRA_PHONE_PUSH=1 or 0 wins over `features.phonePush` in config.json. */
@@ -113,6 +114,8 @@ export interface PushableNotification {
   threadId: string;
   groupId?: string;
   requestId?: string;
+  threadRootId?: string;
+  fromPerson?: string;
 }
 
 interface Job {
@@ -132,9 +135,10 @@ function clip(value: string, max: number): string {
 
 function pushableOf(value: unknown): PushableNotification | null {
   if (!value || typeof value !== "object") return null;
-  const { kind, botId, botName, threadId, groupId, requestId } = value as Record<string, unknown>;
+  const { kind, botId, botName, threadId, groupId, requestId, threadRootId, fromPerson } = value as Record<string, unknown>;
   if (typeof kind !== "string" || typeof botId !== "string" || typeof botName !== "string" || typeof threadId !== "string") return null;
-  return { kind, botId, botName, threadId, ...(typeof groupId === "string" ? { groupId } : {}), ...(typeof requestId === "string" ? { requestId } : {}) };
+  return { kind, botId, botName, threadId, ...(typeof groupId === "string" ? { groupId } : {}), ...(typeof requestId === "string" ? { requestId } : {}),
+    ...(typeof threadRootId === "string" ? { threadRootId } : {}), ...(typeof fromPerson === "string" ? { fromPerson } : {}) };
 }
 
 /** The push for one notification, or null when it is not a kind a closed app is woken for or an id is not one the
@@ -144,10 +148,12 @@ export function phonePushNotification(notification: PushableNotification, room?:
   const botName = clip(notification.botName, PUSH_NAME_MAX) || "Seira";
   const roomName = room && PUSH_ID.test(room.id) ? clip(room.name, PUSH_NAME_MAX) : "";
   const language = conversationLanguage(notification.threadId);
-  const who = roomName ? serverLine(language, "server.notify.inRoom", { bot: botName, room: roomName }) : botName;
+  const threadReply = notification.kind === "thread-reply";
+  if (threadReply && !roomName) return null;
+  const who = threadReply ? clip(notification.fromPerson ?? "", PUSH_NAME_MAX) || botName : roomName ? serverLine(language, "server.notify.inRoom", { bot: botName, room: roomName }) : botName;
   return {
     kind: notification.kind,
-    title: clip(serverLine(language, TITLES[notification.kind], { who }), PUSH_TITLE_MAX),
+    title: clip(serverLine(language, TITLES[notification.kind], { who, room: roomName }), PUSH_TITLE_MAX),
     botId: notification.botId,
     botName,
     threadId: notification.threadId,
@@ -300,7 +306,7 @@ export class PhonePush {
       const now = this.now();
       for (const device of this.devices) {
         if (!device.kinds.includes(notification.kind) || this.options.live(device.key) || !reaches(device.key)) continue;
-        const slot = `${device.key}|${push.kind}|${push.threadId}`;
+        const slot = `${device.key}|${push.kind}|${push.threadId}${notification.threadRootId ? `|${notification.threadRootId}` : ""}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
         this.outbox.set(slot, { key: device.key, slot, push, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });

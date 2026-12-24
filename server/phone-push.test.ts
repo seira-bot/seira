@@ -297,6 +297,42 @@ describe("offering a notify frame", () => {
   });
 });
 
+describe("a reply in a person's thread", () => {
+  const reply = (overrides: Record<string, unknown> = {}) => notification({ kind: "thread-reply", groupId: "grp_1", threadRootId: "root-1", fromPerson: "Ada", forPerson: "p_ben", ...overrides });
+  const room = () => ({ id: "grp_1", name: "Launch" });
+
+  it("says who and where, with no words, person key or thread root", async () => {
+    const { push, relay } = harness({ room });
+    await push.register(PHONE, { platform: "fcm", token: FCM });
+    push.offer({ notification: reply(), seq: 7 }, everyone);
+    await push.flush();
+    expect(relay.sends().map((call) => (call.body.notification))).toEqual([
+      { kind: "thread-reply", title: "Ada replied in a thread in Launch", botId: "bot_1", botName: "Scout", threadId: "th_1", roomId: "grp_1", roomName: "Launch" },
+    ]);
+    expect(phonePushNotification(reply({ fromPerson: undefined }) as never, room())?.title).toBe("Scout replied in a thread in Launch");
+    expect(phonePushNotification(reply() as never)).toBeNull();
+  });
+
+  it("wakes a phone once for a burst in one thread, and again for another thread", async () => {
+    const { push, relay } = harness({ room });
+    await push.register(PHONE, { platform: "fcm", token: FCM });
+    push.offer({ notification: reply(), seq: 7 }, everyone);
+    await push.flush();
+    push.offer({ notification: reply(), seq: 8 }, everyone);
+    push.offer({ notification: reply({ threadRootId: "root-2" }), seq: 9 }, everyone);
+    await push.flush();
+    expect(relay.sends()).toHaveLength(2);
+  });
+
+  it("does not wake a phone that chose its kinds without this one", async () => {
+    const { push, relay } = harness({ room });
+    await push.register(PHONE, { platform: "fcm", token: FCM, kinds: ["approval", "question", "sign-in", "done"] });
+    push.offer({ notification: reply(), seq: 7 }, everyone);
+    await push.flush();
+    expect(relay.sends()).toEqual([]);
+  });
+});
+
 describe("the outbox", () => {
   it("retries a push the relay could not take, newest content winning, and gives up after the last wait", async () => {
     const { push, relay } = harness();

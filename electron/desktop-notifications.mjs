@@ -68,7 +68,7 @@ export function installDesktopNotifications({ ipcMain, Notification, nativeImage
     // Not false: a page told false shows a banner of its own.
     if (origin && hides(origin)) return true;
     if (!origin || !Notification.isSupported() || !note || typeof note !== "object") return false;
-    const { title, body, tag, silent, picture, botId, threadId } = note;
+    const { title, body, tag, silent, picture, botId, threadId, threadRootId } = note;
     if (!text(title) || !ID.test(String(botId)) || !ID.test(String(threadId))) return false;
     const key = `${origin}\n${text(tag) || threadId}`;
     const image = await pictureOf(origin, picture);
@@ -78,7 +78,7 @@ export function installDesktopNotifications({ ipcMain, Notification, nativeImage
     from.set(shown, origin);
     replaced?.close();
     shown.on("close", () => { if (live.get(key) === shown) live.delete(key); });
-    shown.on("click", () => { if (live.get(key) === shown) live.delete(key); bring(origin, { botId, threadId }); });
+    shown.on("click", () => { if (live.get(key) === shown) live.delete(key); bring(origin, { botId, threadId, ...(ID.test(String(threadRootId ?? "")) ? { threadRootId: String(threadRootId) } : {}) }); });
     shown.show();
     return true;
   });
