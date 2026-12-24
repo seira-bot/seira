@@ -26,7 +26,7 @@
 //                           "silent" for no answer, or an error
 //   --download=<error>      answers `download` with this error, or never with `silent`
 //   --log=<path>            appends one JSON line per received frame: its type and ids, never its content
-import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 import { parseWaCommand } from "../../shared/whatsapp-wire.ts";
@@ -73,8 +73,10 @@ if (options.has("push")) {
   const path = options.get("push");
   setInterval(() => {
     if (!existsSync(path)) return;
-    const frames = JSON.parse(readFileSync(path, "utf8"));
-    unlinkSync(path);
+    // The next file can come at any time, so this one gets out of its way first.
+    renameSync(path, `${path}.taken`);
+    const frames = JSON.parse(readFileSync(`${path}.taken`, "utf8"));
+    unlinkSync(`${path}.taken`);
     for (const frame of frames) send(frame);
   }, 20);
 }

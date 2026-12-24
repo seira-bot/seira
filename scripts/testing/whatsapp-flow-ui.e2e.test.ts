@@ -83,6 +83,50 @@ afterEach(async () => {
   if (server) for (const { id } of await numbers()) await api("DELETE", `/api/whatsapp/numbers/${id}`, {});
 });
 
+/** What the page answers. The questions send their words as data, apart from this code. */
+const SCREEN = `window.flow = {
+  one: (scope) => document.querySelector(scope),
+  text: (scope) => flow.one(scope)?.innerText ?? "",
+  // The words of the dialog on top, or of the page.
+  top: () => [...document.querySelectorAll("[role=dialog]")].at(-1)?.innerText || document.body.innerText,
+  shows: (scope, words) => flow.text(scope).includes(words),
+  there: (scope) => !!flow.one(scope),
+  gone: (scope) => !flow.one(scope),
+  bubble: (words) => [...document.querySelectorAll("[data-whatsapp-chat-view] li")].find((one) => one.innerText.includes(words)),
+  noBubble: (words) => !flow.bubble(words),
+  named: (scope, name) => [...(flow.one(scope)?.querySelectorAll("button, label") ?? [])].findLast((one) => (one.getAttribute("aria-label") ?? one.innerText).trim().split("\\n")[0] === name),
+  drawn: (selector) => [...document.querySelectorAll(selector)].find((one) => one.getClientRects().length > 0),
+  inBubble: (words, name) => [...(flow.bubble(words)?.querySelectorAll("button") ?? [])].find((one) => one.innerText === name),
+  // Where to click a control that is in view with nothing on top, or null.
+  at: async (find, ...args) => {
+    const target = flow[find](...args);
+    if (!target || target.disabled || target.getAttribute("aria-disabled") === "true") return null;
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // A list learns in the next frame that it moved. Before that it can jump back to its end.
+    for (let frame = 0; frame < 2; frame++) await new Promise((next) => requestAnimationFrame(next));
+    const box = target.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    return target.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
+  },
+  choose: (selector, label) => {
+    const list = flow.one(selector), option = [...(list?.options ?? [])].find((one) => one.text === label);
+    if (!option) return false;
+    if (list.value === option.value) return true;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(list, option.value);
+    list.dispatchEvent(new Event("change", { bubbles: true }));
+    return false;
+  },
+  tooWide: (scope) => {
+    const dialog = flow.one(scope), box = dialog.getBoundingClientRect();
+    const wide = box.left < 0 || box.right > innerWidth || document.documentElement.scrollWidth > innerWidth ? ["the dialog"] : [];
+    for (const one of dialog.querySelectorAll("*")) {
+      const { overflowX } = getComputedStyle(one), part = one.getBoundingClientRect();
+      if (["auto", "scroll"].includes(overflowX) && one.scrollWidth > one.clientWidth + 1) wide.push("scrolls: " + one.outerHTML.slice(0, 120));
+      if (part.width > 1 && !one.closest(".sr-only") && (part.right > box.right + 1 || part.left < box.left - 1)) wide.push("sticks out: " + one.outerHTML.slice(0, 120));
+    }
+    return wide;
+  },
+}; true`;
+
 /** What a person does in the window. Each click goes to a place on the screen, so it needs a control that is in view with nothing on top. */
 function person(page: ChromePage, size: string) {
   let shots = 0;
@@ -91,60 +135,36 @@ function person(page: ChromePage, size: string) {
     mkdirSync(SHOTS, { recursive: true });
     writeFileSync(join(SHOTS, `${size}-${String(++shots).padStart(2, "0")}-${name}.png`), await page.screenshot());
   };
-  const text = (scope: string) => page.evaluate<string>(`document.querySelector(${JSON.stringify(scope)})?.innerText ?? ""`);
-  const until = async (what: string, expression: string, timeout = WAIT) => {
+  const ask = async <T>(question: string, ...args: string[]) => {
+    await page.evaluate(SCREEN);
+    return await page.evaluate<T>(`flow.${question}(...${JSON.stringify(args)})`);
+  };
+  /** Asks until the answer is something, and gives it. */
+  const until = async <T = true>(what: string, [question, ...args]: [string, ...string[]], timeout = WAIT) => {
+    let answer: T | null | false = false;
     try {
-      await expect.poll(() => page.evaluate(expression), { timeout, interval: 50 }).toBe(true);
+      await expect.poll(async () => !!(answer = await ask<T | null | false>(question, ...args)), { timeout, interval: 50 }).toBe(true);
     } catch (error) {
       await shot("failure");
-      throw new Error(`${what}\nOn the screen:\n${(await text("[role=dialog]:last-of-type") || await text("body")).slice(0, 2_000)}`, { cause: error });
+      throw new Error(`${what}\nOn the screen:\n${(await ask<string>("top")).slice(0, 2_000)}`, { cause: error });
     }
+    return answer as unknown as T;
   };
-  const shows = (scope: string, words: string) => until(`${scope} never showed "${words}"`, `(document.querySelector(${JSON.stringify(scope)})?.innerText ?? "").includes(${JSON.stringify(words)})`);
-  const absent = async (scope: string, words: string) => expect(await text(scope)).not.toContain(words);
-  const gone = (scope: string) => until(`${scope} stayed`, `!document.querySelector(${JSON.stringify(scope)})`);
-  const click = async (what: string, find: string) => {
-    await until(`${what} can't be clicked`, `(() => {
-      const target = ${find};
-      if (!target || target.disabled || target.getAttribute("aria-disabled") === "true") return false;
-      target.scrollIntoView({ block: "nearest", inline: "nearest" });
-      const box = target.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
-      window.clickAt = [x, y];
-      return target.contains(document.elementFromPoint(x, y));
-    })()`);
-    await page.click(...await page.evaluate<[number, number]>("window.clickAt"));
-  };
+  const shows = (scope: string, words: string, timeout = WAIT) => until(`${scope} never showed "${words}"`, ["shows", scope, words], timeout);
+  const absent = async (scope: string, words: string) => expect(await ask<string>("text", scope)).not.toContain(words);
+  const gone = (scope: string) => until(`${scope} stayed`, ["gone", scope]);
+  const click = async (what: string, ...find: string[]) => page.click(...await until<[number, number]>(`${what} can't be clicked`, ["at", ...find]));
   /** Clicks the control in `scope` with this name. */
-  const press = (scope: string, name: string) => click(`"${name}" in ${scope}`,
-    `[...(document.querySelector(${JSON.stringify(scope)})?.querySelectorAll("button, label") ?? [])].findLast((one) => (one.getAttribute("aria-label") ?? one.innerText).trim().split("\\n")[0] === ${JSON.stringify(name)})`);
-  const open = (selector: string) => click(selector, `[...document.querySelectorAll(${JSON.stringify(selector)})].find((one) => one.getClientRects().length > 0)`);
+  const press = (scope: string, name: string) => click(`"${name}" in ${scope}`, "named", scope, name);
+  const open = (selector: string) => click(selector, "drawn", selector);
   const fill = async (selector: string, value: string) => {
     await open(selector);
     await page.type(value);
   };
   /** Chooses in a native list, which Chrome draws outside the page. */
-  const choose = (selector: string, label: string) => until(`${label} can't be chosen in ${selector}`, `(() => {
-    const list = document.querySelector(${JSON.stringify(selector)}), option = [...(list?.options ?? [])].find((one) => one.text === ${JSON.stringify(label)});
-    if (!option) return false;
-    if (list.value === option.value) return true;
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(list, option.value);
-    list.dispatchEvent(new Event("change", { bubbles: true }));
-    return false;
-  })()`);
+  const choose = (selector: string, label: string) => until(`${label} can't be chosen in ${selector}`, ["choose", selector, label]);
   /** Nothing is cut off at the side: the dialog is in the window, and no part of it scrolls sideways. */
-  const fits = async (scope: string) => {
-    const wide = await page.evaluate<string[]>(`(() => {
-      const dialog = document.querySelector(${JSON.stringify(scope)}), box = dialog.getBoundingClientRect();
-      const wide = box.left < 0 || box.right > innerWidth || document.documentElement.scrollWidth > innerWidth ? ["the dialog"] : [];
-      for (const one of dialog.querySelectorAll("*")) {
-        const { overflowX } = getComputedStyle(one), part = one.getBoundingClientRect();
-        if (["auto", "scroll"].includes(overflowX) && one.scrollWidth > one.clientWidth + 1) wide.push("scrolls: " + one.outerHTML.slice(0, 120));
-        if (part.width > 1 && !one.closest(".sr-only") && (part.right > box.right + 1 || part.left < box.left - 1)) wide.push("sticks out: " + one.outerHTML.slice(0, 120));
-      }
-      return wide;
-    })()`);
-    expect(wide, `${size}: ${scope} fits`).toEqual([]);
-  };
+  const fits = async (scope: string) => expect(await ask<string[]>("tooWide", scope), `${size}: ${scope} fits`).toEqual([]);
   return { shot, until, shows, absent, gone, click, press, open, fill, choose, fits };
 }
 
@@ -161,7 +181,7 @@ it.skipIf(!chrome || windows).each([["desktop", 1280, 800], ["360px", 360, 740]]
   await page.evaluate(`localStorage.setItem("seira-advanced-mode", "true")`);
   await page.navigate(preview.previewUrl);
   const { shot, until, shows, absent, gone, click, press, open, fill, choose, fits } = person(page, size);
-  await until("the app never showed the bots", `(document.querySelector("main")?.innerText ?? "").includes("What would you like me to do?")`, hostTimeout(60_000));
+  await shows("main", "What would you like me to do?", hostTimeout(60_000));
 
   // Apps, and the card of the installed program.
   if (size === "360px") {
@@ -169,7 +189,7 @@ it.skipIf(!chrome || windows).each([["desktop", 1280, 800], ["360px", 360, 740]]
     await press("[data-sidebar-phone-bar]", "Tools");
     await press('[role="menu"]', "Apps");
   } else await open('[data-tour="nav-apps"]');
-  await until("the card never said that WhatsApp is installed", `document.querySelector('[data-app-tile="whatsapp"]')?.dataset.whatsappState === "installed"`);
+  await until("the card never said that WhatsApp is installed", ["there", '[data-app-tile="whatsapp"][data-whatsapp-state="installed"]']);
   await press('[data-app-tile="whatsapp"]', "Link a number");
 
   // The number is linked with a code, and Desk answers its chats.
@@ -204,7 +224,7 @@ it.skipIf(!chrome || windows).each([["desktop", 1280, 800], ["360px", 360, 740]]
   await press(PAGE, "Answers chats");
   await fits(PAGE);
   await press(PAGE, "Save");
-  await shows("[data-whatsapp-list], #whatsapp-tab-panel", "Night");
+  await shows(`[data-whatsapp-holder-row="bot:${night}"]`, "Night");
   await fits(PAGE);
   await shot("holders");
   await press(PAGE, "Chats");
@@ -233,7 +253,7 @@ it.skipIf(!chrome || windows).each([["desktop", 1280, 800], ["360px", 360, 740]]
 
   // The person answers from the phone: bots are quiet, until the person lets them answer.
   write("I have this one.", true);
-  await until("the chat never said that bots are quiet", `!!document.querySelector("${QUIET}")`);
+  await until("the chat never said that bots are quiet", ["there", QUIET]);
   write("Can I park nearby?");
   await shows(PAGE, "Can I park nearby?");
   await fits(PAGE);
@@ -247,7 +267,7 @@ it.skipIf(!chrome || windows).each([["desktop", 1280, 800], ["360px", 360, 740]]
 
   // The chat goes to Night, which answers the next message.
   write("One moment please.", true);
-  await until("the chat never said again that bots are quiet", `!!document.querySelector("${QUIET}")`);
+  await until("the chat never said again that bots are quiet", ["there", QUIET]);
   await press(QUIET, "Hand to…");
   await press(QUIET, "Night");
   await shows(PAGE, "Handled by Night");
@@ -258,12 +278,11 @@ it.skipIf(!chrome || windows).each([["desktop", 1280, 800], ["360px", 360, 740]]
   await shows(PAGE, "Night here. How can I help?");
 
   // Unsend asks first, and takes the message back for everyone.
-  const bubble = (words: string) => `[...document.querySelectorAll('[data-whatsapp-chat-view] li')].find((one) => one.innerText.includes(${JSON.stringify(words)}))`;
-  await click("Unsend of the message of Night", `[...(${bubble("Night here.")})?.querySelectorAll("button") ?? []].find((one) => one.innerText === "Unsend")`);
+  await click("Unsend of the message of Night", "inBubble", "Night here.", "Unsend");
   await shows(PAGE, "Unsend this message for everyone?");
   await shot("unsend");
   await press('[aria-label="Unsend this message for everyone?"]', "Unsend");
-  await until("the message stayed", `!(${bubble("Night here.")})`);
+  await until("the message stayed", ["noBubble", "Night here."]);
   await shows(PAGE, "This message was deleted");
   expect(revoked()).toBe(before + 1);
 
