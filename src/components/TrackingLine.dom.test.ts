@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { createElement, type ComponentType } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -55,11 +55,11 @@ const dispatch = vi.fn();
 const requests: Array<{ path: string; method?: string; body?: unknown }> = [];
 const settle = async () => { for (let i = 0; i < 4; i += 1) await new Promise((done) => setTimeout(done, 0)); };
 
-async function draw(owner: Bot | Group, what: Parameters<typeof createElement>[0], props: object) {
+async function draw(owner: Bot | Group, what: ComponentType<never>, props: object) {
   const isRoom = "memberIds" in owner;
   const state: AppState = { ...initialState, connected: true, selectedId: owner.id, bots: isRoom ? [bot([])] : [owner], groups: isRoom ? [owner] : [] };
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
-  flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(what, props) })));
+  flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(what as ComponentType<object>, props) })));
   await settle();
 }
 const chat = (messages: Message[], extra: Partial<Task> = {}) => { const owner = bot(messages, extra); return draw(owner, ChatView, { bot: owner }); };
@@ -165,6 +165,17 @@ describe("the tracking line of a bot's thread", () => {
   it("offers no Rename for the chat that a team shares, whose name is fixed", async () => {
     await chat([line("new", "tracked", 1), answer], { tracked: true, sharedChat: true });
     expect(buttons("new")).toEqual(["Don't track"]);
+  });
+
+  it("moves the focus to the message box after Don't track from the keyboard, because the button goes away", async () => {
+    await chat([line("new", "tracked", 1), answer], { tracked: true });
+    const box = host.querySelector('[data-tour="composer"] textarea');
+    expect(box).not.toBeNull();
+    (document.activeElement as HTMLElement | null)?.blur();
+    await press("Don't track", 1);
+    expect(document.activeElement).not.toBe(box);
+    await press("Don't track", 0);
+    expect(document.activeElement).toBe(box);
   });
 
   it("shows why the server refused", async () => {
