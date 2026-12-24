@@ -7,6 +7,7 @@ import { isClientCancellation } from "../shared/client-cancel.ts";
 import { replaceUntilStable } from "../shared/replace-until-stable.ts";
 import type { Message } from "./store.ts";
 import { readyQueue, todoVisible } from "./todos.ts";
+import { waitFailing } from "./waits.ts";
 import { upcomingRunsOf } from "./routine-due.ts";
 import { runWaitsOnPerson } from "./routine-person-wait.ts";
 import {
@@ -45,6 +46,8 @@ interface ThreadRow {
   closedBy?: { at: number };
   tracked?: true;
   waitingForTeammates?: boolean;
+  /** Set only while the conversation is snoozed. */
+  snoozedUntil?: number;
 }
 
 interface RunRow extends RoutineRunRef {
@@ -69,8 +72,8 @@ export interface BoardSources {
   threads: ReadonlyArray<{ botId: string; task: ThreadRow }>;
   runs(from: number): readonly RunRow[];
   closed?: (cardId: string) => BoardClosure | undefined;
-  /** The conversations where a bot still waits for a page, a file or a program; `failing` when its checks keep failing. */
-  openWaits?: () => readonly { threadId: string; failing?: boolean }[];
+  /** The conversations where a bot still waits for a page, a file or a program, with the failed checks in a row. */
+  openWaits?: () => readonly { threadId: string; errors: number }[];
   /** The bot's newest words in a conversation. Only `withStatusLines` asks for them. */
   progress?: (threadId: string) => string | undefined;
   /** The todos and the bot picker (null: nobody hands out open todos, so they wait for the person). */
@@ -257,41 +260,51 @@ function todoCards(source: NonNullable<BoardSources["todos"]>, viewer: BoardView
   return cards;
 }
 
-const HANDOFF_OVER: ReadonlySet<HandoffRow["status"]> = new Set(["completed", "failed", "cancelled"]);
-
-/** When the work that a conversation handed out last moved, and whether some of it asks the person, who then knows already
- * why it rests. */
-function handedOut(rows: readonly HandoffRow[], threadId: string): { movedAt: number; asksPerson: boolean } {
-  const under = new Set(rows.filter((row) => row.threadId === threadId && !HANDOFF_OVER.has(row.status)).map((row) => row.id));
-  let movedAt = 0, asksPerson = false;
-  for (const id of under) {
-    for (const row of rows) {
-      if (row.parentId !== id || under.has(row.id)) continue;
-      under.add(row.id);
-      movedAt = Math.max(movedAt, row.lastProgressAt ?? row.startedAt ?? row.createdAt);
-      asksPerson ||= row.status === "waiting" && Boolean(row.question) && !row.decide;
-    }
-  }
-  return { movedAt, asksPerson };
+interface Rest {
+  handoffs: readonly HandoffRow[];
+  /** Whether a bot waits in this conversation for something that it can still check. */
+  healthyWait(threadId: string): boolean;
+  openWait(threadId: string): boolean;
+  asksPerson(threadId: string): boolean;
+  snoozed(threadId: string): boolean;
 }
 
-/** A tracked conversation that made no progress for a day goes to Needs you, unless its wait is healthy. */
-function stalled(card: BoardCard, waits: ReadonlyMap<string, { failing: boolean }>, handoffs: readonly HandoffRow[], now: number): BoardCard {
-  if (card.kind !== "thread" || card.column !== "working" || !card.threadId || now - card.updatedAt < BOARD_STUCK_MS) return card;
-  const wait = waits.get(card.threadId);
-  if (wait && !wait.failing) return card;
-  const work = card.state === "waiting-teammate" ? handedOut(handoffs, card.threadId) : undefined;
-  if (work?.asksPerson) return card;
-  const updatedAt = Math.max(card.updatedAt, work?.movedAt ?? 0);
-  if (now - updatedAt < BOARD_STUCK_MS || (card.idle && !wait && now - updatedAt >= BOARD_IDLE_DONE_MS)) return card;
+/** The work that a conversation handed out, and what that work handed out in turn. */
+function handedOut(rows: readonly HandoffRow[], threadId: string): HandoffRow[] {
+  const seen = new Set(rows.filter((row) => row.threadId === threadId).map((row) => row.id));
+  const work: HandoffRow[] = [];
+  for (const id of seen) {
+    for (const row of rows) {
+      if (row.parentId !== id || seen.has(row.id)) continue;
+      seen.add(row.id);
+      work.push(row);
+    }
+  }
+  return work;
+}
+
+const HANDOFF_OVER: ReadonlySet<HandoffRow["status"]> = new Set(["completed", "failed", "cancelled"]);
+
+/** A tracked conversation that made no progress for a day goes to Needs you. It stays when something healthy holds it: a
+ * wait, a snooze, or a teammate who works, waits, or already asks the person. */
+function stalled(card: BoardCard, rest: Rest, now: number): BoardCard {
+  const { threadId } = card;
+  if (card.kind !== "thread" || card.column !== "working" || !threadId || now - card.updatedAt < BOARD_STUCK_MS) return card;
+  if (rest.snoozed(threadId) || rest.healthyWait(threadId)) return card;
+  const work = handedOut(rest.handoffs, threadId);
+  const held = (row: HandoffRow) => !HANDOFF_OVER.has(row.status)
+    && ((row.status === "waiting" && Boolean(row.question) && !row.decide) || rest.asksPerson(row.threadId) || rest.healthyWait(row.threadId));
+  if (work.some(held)) return card;
+  const updatedAt = Math.max(card.updatedAt, ...work.map((row) => row.lastProgressAt ?? row.startedAt ?? row.createdAt));
+  if (now - updatedAt < BOARD_STUCK_MS || (card.idle && !rest.openWait(threadId) && now - card.updatedAt >= BOARD_IDLE_DONE_MS)) return card;
   const stuck: BoardCard = { ...card, column: "needs-you", state: "waiting-on-you", stuck: true, updatedAt };
   delete stuck.idle;
   return stuck;
 }
 
 /** After three days without a message an idle conversation rests in Done, unless its bot still waits for something. */
-function rested(card: BoardCard, openWaits: ReadonlyMap<string, unknown>, now: number): BoardCard {
-  if (!card.idle || now - card.updatedAt < BOARD_IDLE_DONE_MS || (card.threadId && openWaits.has(card.threadId))) return card;
+function rested(card: BoardCard, rest: Rest, now: number): BoardCard {
+  if (!card.idle || now - card.updatedAt < BOARD_IDLE_DONE_MS || (card.threadId && rest.openWait(card.threadId))) return card;
   const done: BoardCard = { ...card, column: "done", state: "completed", updatedAt: card.updatedAt + BOARD_IDLE_DONE_MS };
   delete done.idle;
   return done;
@@ -375,10 +388,16 @@ export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date
   const todos = sources.todos ? todoCards(sources.todos, viewer, now, routineRan) : [];
   for (const card of todos) if (card.threadId) taken.add(card.threadId);
   const cutoff = now - BOARD_DONE_WINDOW_MS;
-  const openWaits = new Map<string, { failing: boolean }>();
-  for (const { threadId, failing } of sources.openWaits?.() ?? []) openWaits.set(threadId, { failing: Boolean(failing) && openWaits.get(threadId)?.failing !== false });
+  const waits = sources.openWaits?.() ?? [];
+  const openWaits = new Set(waits.map(({ threadId }) => threadId));
+  const healthyWaits = new Set(waits.filter((wait) => !waitFailing(wait)).map(({ threadId }) => threadId));
+  const snoozed = new Set(sources.threads.filter(({ task }) => task.snoozedUntil !== undefined).map(({ task }) => task.threadId));
+  const rest: Rest = {
+    handoffs: handoffRows, openWait: (id) => openWaits.has(id), healthyWait: (id) => healthyWaits.has(id),
+    asksPerson: (id) => waiting.has(id), snoozed: (id) => snoozed.has(id),
+  };
   const recent = [...handoffs, ...threadCards(sources.threads, taken, viewer), ...runCards(runs, viewer, waiting)]
-    .map((card) => rested(withClosure(stalled(card, openWaits, handoffRows, now), sources.closed), openWaits, now))
+    .map((card) => rested(withClosure(stalled(card, rest, now), sources.closed), rest, now))
     .concat(todos)
     .filter((card) => (card.column !== "done" && card.state !== "failed") || card.updatedAt >= cutoff);
   const cards: BoardCard[] = [];
