@@ -370,6 +370,24 @@ describe("a message sent while a one-to-one bot works", () => {
     expect(chooser()!.textContent).toBe("Add now");
   });
 
+  it("keeps the choice while another chat is open, and gives Start over back when the send fails", () => {
+    fixture.instances = [steers];
+    render(createElement(Composer, { bot: working, key: "here" }));
+    type(textarea(), "one");
+    flushSync(() => openChoices()[1]!.click());
+    render(createElement(Composer, { bot: { ...bot, id: "other", threadId: "other-thread" }, key: "there" }));
+    render(createElement(Composer, { bot: working, key: "here again" }));
+    expect(chooser()!.textContent).toBe("Send after");
+    flushSync(() => openChoices()[2]!.click());
+    press(textarea());
+    const failed = sends().at(-1);
+    expect(failed.followUp).toBe("restart");
+    flushSync(() => failed.onError());
+    expect(textarea().value).toBe("one");
+    expect(chooser()!.textContent).toBe("Start over");
+    render(createElement(Composer, { bot }));
+  });
+
   it("always queues for a bot whose turn cannot be steered, and still offers restart", () => {
     fixture.instances = [cannotSteer];
     render(createElement(Composer, { bot: working }));

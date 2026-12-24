@@ -454,10 +454,21 @@ describe("steer-queue module", () => {
     restoreHeldSteeredQueue(held);
     expect(texts()).toEqual(["first", "second", "third"]);
 
-    const again = holdSteeredQueue(botId, threadId, second!.id, true)!;
+    const one = holdSteeredQueue(botId, threadId, first!.id, true)!;
+    const two = holdSteeredQueue(botId, threadId, second!.id, true)!;
+    expect(holdSteeredQueue(botId, threadId, second!.id, true), "already on its way").toBeNull();
+    expect(cancelSteeredMessage(botId, second!.id, threadId)).toBe(false);
+    restoreHeldSteeredQueue(one);
+    restoreHeldSteeredQueue(two);
+    expect(texts(), "two at once come back in order").toEqual(["first", "second", "third"]);
+
     cancelSteeredMessage(botId, first!.id, threadId);
-    restoreHeldSteeredQueue(again);
-    expect(texts(), "the message ahead of it left meanwhile").toEqual(["second", "third"]);
+    const lifted = holdSteeredQueue(botId, threadId, second!.id, true)!;
+    const ran: string[] = [];
+    const idle = { bot: () => fakeBot(botId, threadId, false), appendMessage: (_: string, message: Omit<Message, "id" | "at">) => ({ ...message, id: "m", at: 1 }) as Message, patchMessage: () => null };
+    drainSteeredMessages(idle, (_bot, _thread, prompt) => { ran.push(prompt); });
+    expect(ran, "the others wait until it is settled, so no new turn starts under it").toEqual([]);
+    restoreHeldSteeredQueue(lifted);
 
     settleHeldSteeredQueue(holdSteeredQueue(botId, threadId, second!.id, true)!);
     expect(texts()).toEqual(["third"]);

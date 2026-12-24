@@ -491,6 +491,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         for (const message of messages) handoffs.steered(bot.threadId, steerTarget, instance?.instanceId, message.id);
         const queueIds = held.items.map((item) => item.messageId);
         settleHeldSteeredQueue(held);
+        if (!current?.busy) drainQueuedSends();
         const lastOwnerRow = ownerRows.at(-1);
         if (lastOwnerRow) deps.ownerMessage?.(bot.id, bot.threadId, lastOwnerRow.at, ownerRows.length);
         return json(res, 200, { ok: true, steered: true, threadId: bot.threadId, messages, queueIds });

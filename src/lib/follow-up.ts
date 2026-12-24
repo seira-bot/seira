@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { DEFAULT_FOLLOW_UP, type FollowUp, type FollowUpDefault } from "../../shared/follow-up";
 import { isMacPlatform } from "./keyboard-shortcuts";
@@ -71,10 +71,19 @@ export function useFollowUpDefault(): FollowUpDefault {
   return useSyncExternalStore(subscribe, readFollowUpDefault, () => DEFAULT_FOLLOW_UP);
 }
 
-/** The choice picked beside Send, for one conversation: it holds until the bot is done, then the setting counts again. */
-export function useChosenFollowUp(threadId: string, running: boolean): [FollowUp | undefined, (choice: FollowUp | undefined) => void] {
-  const [chosen, setChosen] = useState<{ threadId: string; choice: FollowUp }>();
-  if (chosen && (!running || chosen.threadId !== threadId)) setChosen(undefined);
-  const choose = useCallback((choice: FollowUp | undefined) => setChosen(choice && { threadId, choice }), [threadId]);
-  return [running && chosen?.threadId === threadId ? chosen.choice : undefined, choose];
+const chosenFollowUps = new Map<string, FollowUp>();
+
+export function chooseFollowUp(threadId: string, choice: FollowUp | undefined): void {
+  if (chosenFollowUps.get(threadId) === choice) return;
+  if (choice) chosenFollowUps.set(threadId, choice);
+  else chosenFollowUps.delete(threadId);
+  for (const listener of listeners) listener();
+}
+
+/** The choice picked beside Send, for one conversation: it holds until the bot is done, also while another chat is
+ * open, and then the setting counts again. */
+export function useChosenFollowUp(threadId: string, running: boolean): FollowUp | undefined {
+  const chosen = useSyncExternalStore(subscribe, () => chosenFollowUps.get(threadId), () => undefined);
+  useEffect(() => { if (!running) chooseFollowUp(threadId, undefined); }, [threadId, running]);
+  return running ? chosen : undefined;
 }

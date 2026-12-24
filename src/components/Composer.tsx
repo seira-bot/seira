@@ -16,7 +16,7 @@ import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode"; import { usePanelLayout } from "@/lib/panel-layout";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
 import { runComposerFormat, type ComposerFormatEdit } from "@/lib/composer-format"; import { FormatToolbar, FormatToolbarButton } from "./ComposerFormatToolbar";
-import { alternateSend, alternateSendLabel, useChosenFollowUp, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
+import { alternateSend, alternateSendLabel, chooseFollowUp, useChosenFollowUp, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
 import {
   draftRevision, draftWorkspace,
   appendDraftAttachments,
@@ -186,6 +186,7 @@ export function Composer({
     (sent: ComposerDraftSnapshot) => {
       if (recoverFailedComposerSend(sent) === "restored") {
         restoreMentionPicks(sent.draftId, sent.mentions); if (sent.reply) onRestoreReply?.(sent.reply, sent.threadId);
+        if (sent.followUp === "restart") chooseFollowUp(sent.threadId, "restart");
       }
     },
     [onRestoreReply],
@@ -334,7 +335,7 @@ export function Composer({
     blocking,
   );
   const roomSteers = Boolean(group) && roomSteersQueued(canSteer, groupBusyBotId);
-  const [chosenFollowUp, chooseFollowUp] = useChosenFollowUp(threadId, busy && !group);
+  const chosenFollowUp = useChosenFollowUp(threadId, busy && !group);
   /** The waiting message on its way into the running turn, or "all" for the whole queue. */
   const [steering, setSteering] = useState<string | null>(null);
   const interruptTurn = () => {
@@ -502,7 +503,7 @@ export function Composer({
     setAttachments([]); picks.clear();
     onConsumeReply?.();
     setChannelMode("chat");
-    if (followUp === "restart") chooseFollowUp(undefined);
+    if (followUp === "restart") chooseFollowUp(threadId, undefined);
   };
 
   const toggleGoal = () => {
@@ -540,7 +541,7 @@ export function Composer({
       onSend={(alternate) => send(followUpFor(alternate))} menu={whenMenu} />
   );
   const whenControl = hasContent && !locked && busy && (whenMenu
-    ? <ComposerWhenToSend menu={whenMenu} touch={singleRow} onChoose={(choice) => { chooseFollowUp(choice); requestAnimationFrame(() => inputRef.current?.focus()); }} />
+    ? <ComposerWhenToSend menu={whenMenu} touch={singleRow} onChoose={(choice) => { chooseFollowUp(threadId, choice); requestAnimationFrame(() => inputRef.current?.focus()); }} />
     : <span className={cn("shrink-0 font-medium text-ink-secondary", singleRow ? "text-[15px]" : "text-[13px]")}>{t("composer.when.queue")}</span>);
   const formatEdit = (edit: ComposerFormatEdit) => { editText(edit.text); setCaret(edit.end); }, formatId = useId();
   const formatToolbar = !locked && <FormatToolbar id={formatId} inputRef={inputRef} text={text} onEdit={formatEdit} disabled={blocking} dock={singleRow} />;
