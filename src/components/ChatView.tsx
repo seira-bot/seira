@@ -1,4 +1,4 @@
-import { createContext, memo, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch } from "react";
+import { createContext, memo, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { usePanelLayout } from "@/lib/panel-layout"; import { PanelPaneToolbar } from "./panel/PanelPaneToolbar"; import { PersonTurnHead } from "./panel/PersonTurnHead"; import { NeedsYouDock } from "./panel/PanelNeedsYou";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
