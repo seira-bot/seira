@@ -779,6 +779,18 @@ describe("the Board page", () => {
       expect(note()).toBe("Nothing needs you.");
     });
 
+    it("does not count a conversation that only rested, and says when its last message was", async () => {
+      const rested = done("r", { rested: true, updatedAt: Date.now() - 1_000 });
+      await show([done("a"), rested]);
+      expect(note()).toBe("Nothing needs you. 1 thing finished today.");
+      expect($("[data-board-card='thread:r']")!.textContent).toContain("Nothing running · last message 3 days ago");
+      server.cards = [rested];
+      await act(async () => { await loadBoard(); });
+      expect(note()).toBe("Nothing needs you.");
+      await click(buttonNamed("By bot"));
+      expect($("[data-board-done-today]")).toBeNull();
+    });
+
     it("does not say so while work is open, a need has no card, or the needs are not known", async () => {
       await show([done("a"), card("thread:w")]);
       expect(note()).toBeNull();
@@ -812,6 +824,14 @@ describe("the Board page", () => {
     await click(buttonNamed("Show work for"));
     await click([...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((one) => one.textContent === "Cleo")!);
     expect([...document.querySelectorAll("[data-board-card]")].map((one) => (one as HTMLElement).dataset.boardCard).sort()).toEqual(["thread:w2"]);
+  });
+
+  it("says that the chosen bot has no work when only other bots have some", async () => {
+    server.cards = [card("thread:w1")];
+    await mount(); await settle();
+    await act(async () => { setBoardFilter("cleo"); });
+    expect($("[data-board-empty]")!.textContent).toContain("Cleo has no work on the Board now.");
+    expect($("[data-board-empty]")!.textContent).not.toContain("When a bot starts work for you");
   });
 
   it("offers a retry when the Board cannot load", async () => {
@@ -935,12 +955,13 @@ describe("the Board on a narrow window", () => {
 
   it("shows one list, grouped, with what needs the person first", async () => {
     media(true);
-    server.cards = [...CARDS, card("thread:old", { column: "done", state: "completed", updatedAt: Date.now() - 2 * day })];
+    server.cards = [...CARDS, card("thread:old", { column: "done", state: "completed", updatedAt: Date.now() - 2 * day }),
+      card("thread:rested", { column: "done", state: "completed", rested: true })];
     await mount(); await settle();
     expect(headings()).toEqual(["Needs you", "Working", "To do", "Done today", "Done earlier"]);
     expect(groups().map((group) => document.getElementById(group.getAttribute("aria-labelledby")!)!.textContent)).toEqual(headings());
     expect($("[role=tablist], [role=tab], [role=tabpanel]")).toBeNull();
-    expect(cardIds(groups()[4]!)).toEqual(["thread:old"]);
+    expect(cardIds(groups()[4]!)).toEqual(["thread:old", "thread:rested"]);
   });
 
   it("leaves out a group without cards, and shows To do for a new todo", async () => {

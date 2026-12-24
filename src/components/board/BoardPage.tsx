@@ -214,7 +214,7 @@ export function BoardPage() {
   ) : empty ? (
     <section data-board-empty="" className="px-6 py-16 text-center">
       <SeiraCharacter state="sleep" size={96} className="mx-auto mb-2" />
-      <p className="mx-auto max-w-sm text-[14px] leading-relaxed text-ink-secondary">{t("board.empty")}</p>
+      <p className="mx-auto max-w-sm text-[14px] leading-relaxed text-ink-secondary">{filterBot ? t("board.empty.bot", { bot: filterBot.name }) : t("board.empty")}</p>
       <div className="mt-4 flex justify-center">{newTodoButton}</div>
     </section>
   ) : goal ? (

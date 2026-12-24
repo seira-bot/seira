@@ -19,6 +19,7 @@ export const SHAPE_CHOICES = [
   { kind: "rounded", w: 180, h: 100 },
   { kind: "ellipse", w: 150, h: 150 },
   { kind: "diamond", w: 190, h: 140 },
+  { kind: "triangle", w: 190, h: 160 },
   { kind: "database", w: 140, h: 130 },
   { kind: "cloud", w: 210, h: 140 },
 ] as const satisfies ReadonlyArray<{ kind: WhiteboardShapeKind; w: number; h: number }>;

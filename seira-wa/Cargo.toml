@@ -1,6 +1,6 @@
 [package]
 name = "seira-wa"
-version = "0.1.0"
+version = "0.1.1"
 description = "Native WhatsApp helper process of Seira. The app and its server image do not include it."
 edition = "2024"
 rust-version = "1.95"

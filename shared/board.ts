@@ -66,6 +66,9 @@ export interface BoardCard {
   /** A tracked conversation that made no progress for BOARD_STUCK_MS; `updatedAt` is when it last did. It is in Needs you,
    * and its state is `waiting-on-you`, for an older app. */
   stuck?: true;
+  /** A conversation in Done only because it had no message for BOARD_IDLE_DONE_MS: nobody finished or closed it.
+   * `updatedAt` is that long after its last message. Absent from an older server. */
+  rested?: true;
   /** A conversation that is on the Board only because it waits on the person: nobody tracks it as work. */
   untracked?: true;
   /** The goal card that this card is a part of. The app shows it there, not as a card of its own. */

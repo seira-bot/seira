@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -14,6 +14,16 @@ describe("data-format check", () => {
     const data = dataFolder();
     expect(dataFormatCheck().check(context(data)).status).toBe("ok");
     writeFileSync(join(data, "data-format.json"), JSON.stringify({ format: 1, writtenBy: "0.1.160", writtenAt: "" }));
+    expect(dataFormatCheck().check(context(data)).status).toBe("ok");
+  });
+
+  it("says how to go on when the marker is damaged, and is fine once it is deleted", () => {
+    const data = dataFolder();
+    writeFileSync(join(data, "data-format.json"), "");
+    const finding = dataFormatCheck().check(context(data));
+    expect(finding).toMatchObject({ status: "problem", blocking: true });
+    expect(finding.instruction).toContain("delete data-format.json and start Seira again");
+    rmSync(join(data, "data-format.json"));
     expect(dataFormatCheck().check(context(data)).status).toBe("ok");
   });
 
