@@ -124,6 +124,17 @@ describe("a server that answers", () => {
     expect(lib.serverDown()).toBe(false);
     expect(ended.sessionEnded()).toBe(true);
   });
+
+  it("and refuses ends the session although an earlier check got no answer", async () => {
+    reply = "silent";
+    const ended = await import("./session-ended");
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => init.signal ? Promise.resolve(new Response("{}", { status: 401 })) : new Promise(() => {}));
+    ended.noteRefusedRequest();
+    watch();
+    lib.noteStreamLost();
+    await seconds(0);
+    expect(ended.sessionEnded()).toBe(true);
+  });
 });
 
 describe("when to ask", () => {

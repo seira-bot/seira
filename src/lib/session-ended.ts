@@ -9,15 +9,20 @@ let ended = false;
 let checking: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
+/** The session endpoint itself said that this device is not signed in. */
+export function noteSessionEnded(): void {
+  if (ended) return;
+  ended = true;
+  void endSavedCopies();
+  try { sessionStorage.setItem(ENDED_KEY, "1"); } catch { }
+  for (const listener of listeners) listener();
+}
+
 /** A request was refused (401/403): asks the server once whether this device is still signed in. */
 export function noteRefusedRequest(): void {
   if (ended || checking) return;
   checking = readSessionState().then((state) => {
-    if (state.kind !== "unauthenticated") return;
-    ended = true;
-    void endSavedCopies();
-    try { sessionStorage.setItem(ENDED_KEY, "1"); } catch { }
-    for (const listener of listeners) listener();
+    if (state.kind === "unauthenticated") noteSessionEnded();
   }).finally(() => { checking = null; });
 }
 

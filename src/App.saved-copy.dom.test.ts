@@ -62,6 +62,20 @@ it("shows the saved copy in place of the loader and the sidebar until the server
   expect(host.querySelector("[data-sidebar-root]")).not.toBeNull();
 });
 
+it("says that the server does not answer", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    copy = saved;
+    draw();
+    await vi.advanceTimersByTimeAsync(5_000);
+    flushSync(() => {});
+    expect(host.querySelector("[data-server-down]")).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("keeps You and Settings in a narrow window, where the list is hidden", () => {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === PHONE_LAYOUT, media: query, addEventListener() {}, removeEventListener() {} }));
   copy = saved;

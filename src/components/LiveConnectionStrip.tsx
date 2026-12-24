@@ -40,7 +40,7 @@ export function LiveConnectionStrip({ connected, hydrated }: { connected: boolea
     const helpTimer = setTimeout(() => { setHelp(true); noteRefusedRequest(); }, CONNECTION_HELP_AFTER_MS);
     return () => { clearTimeout(probe); clearTimeout(timer); clearTimeout(helpTimer); };
   }, [connected, asleep, online, down]);
-  if (asleep || down) return null;
+  if (asleep) return null;
   const notice = !online ? "offline" : !connected && late && (hydrated || help) ? "reconnecting" : null;
   if (!notice) return null;
   return <div role="status" data-live-connection={notice} className="flex flex-wrap items-center justify-center gap-2 border-b border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary">

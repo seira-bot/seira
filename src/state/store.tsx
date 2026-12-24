@@ -3009,8 +3009,14 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
       });
       return hydrationPromise;
     };
-    // A read that the server left hanging would keep the next one waiting.
-    const stopBack = onServerBack(() => { hydration += 1; hydrationPromise = null; });
+    // A read that the server left hanging would keep the next one waiting. The new one does not wait for the stream,
+    // which may never open.
+    const stopBack = onServerBack(() => {
+      if (!hydrationPromise) return;
+      hydration += 1;
+      hydrationPromise = null;
+      void hydrate().catch(() => {});
+    });
     const hydrationFallback = setTimeout(hydrate, 1_000);
 
     // One read per conversation at a time, covering its newest message (the task's updatedAt). An unread frame meanwhile

@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
-import { cloudAsleep, pageHidden } from "./cloud-power";
+import { cloudAsleep, onCloudPower, pageHidden } from "./cloud-power";
 import { retryLiveEvents } from "./live-events";
 import { readSessionState, type SessionState } from "./session";
-import { noteRefusedRequest } from "./session-ended";
+import { noteSessionEnded } from "./session-ended";
 
 /** How long the live stream may take to open before the server is asked whether it is there. */
 export const FIRST_ASK_MS = 5_000;
@@ -54,7 +54,8 @@ async function readSession(): Promise<SessionState | null> {
   cancel = () => { ended = true; stop.abort(); };
   const limit = setTimeout(() => stop.abort(), at(ANSWER_WITHIN_MS));
   try {
-    const session = await readSessionState((url, init) => fetch(url, { ...init, signal: stop.signal }));
+    // Without `no-store`, Chrome keeps this waiting behind an earlier read of the same address that got no answer.
+    const session = await readSessionState((url, init) => fetch(url, { ...init, cache: "no-store", signal: stop.signal }));
     return ended ? null : session;
   } finally {
     clearTimeout(limit);
@@ -82,7 +83,7 @@ async function ask(): Promise<void> {
   set({ trying: false });
   if (session.kind === "unauthenticated") {
     cameBack();
-    return noteRefusedRequest();
+    return noteSessionEnded();
   }
   wait(FIRST_ASK_MS);
   if (!answer.down) return;
@@ -119,11 +120,14 @@ export function watchServer(): () => void {
   tries = 0;
   wait(FIRST_ASK_MS);
   const shown = () => { if (!pageHidden() && (whenShown || answer.down)) void ask(); };
+  // A stream that ends because the Cloud sleeps is not reported as lost, and the next one may never open.
+  const stopPower = onCloudPower((asleep) => { if (asleep) streamOpen = false; else wait(FIRST_ASK_MS); });
   window.addEventListener("online", askServerNow);
   document.addEventListener("visibilitychange", shown);
   return () => {
     watching = false;
     halt();
+    stopPower();
     window.removeEventListener("online", askServerNow);
     document.removeEventListener("visibilitychange", shown);
     const { down } = answer;
