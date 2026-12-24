@@ -1,6 +1,7 @@
 // The server's one scheduler of subagent groups: its timer, where a result lands, and what ends a group from outside it.
 import { isDeepStrictEqual } from "node:util";
 
+import type { SubagentGroupField } from "../../shared/subagent-group.ts";
 import type { Command } from "../commands.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { createHandoffTicks } from "../handoff-ticks.ts";
@@ -128,8 +129,8 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   }
 
   /** The message and the note of its id are written in one transaction: a second call with the id writes nothing. */
-  function say(bot: BotRecord, threadId: string, text: string, once: Command): void {
-    store.appendMessage(threadId, { role: "bot", kind: "text", text, from: { botId: bot.id, name: bot.name, color: bot.color } }, once);
+  function say(bot: BotRecord, threadId: string, text: string, once: Command, report: Pick<SubagentGroupField, "subagentGroupReport"> = {}): void {
+    store.appendMessage(threadId, { role: "bot", kind: "text", text, ...report, from: { botId: bot.id, name: bot.name, color: bot.color } }, once);
   }
 
   const { grants } = deps.groups;
@@ -187,7 +188,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
         // A chat that was deleted, or is in the Trash, gets nothing, and the group is done with.
         if (!bot || !store.taskByThread(botId, threadId)) return;
         const text = resultText(result, deps.language(threadId));
-        say(bot, threadId, text, { kind: "subagent-group.result", key: result.deliveryId });
+        say(bot, threadId, text, { kind: "subagent-group.result", key: result.deliveryId }, { subagentGroupReport: result.groupId });
         notice(result, bot, text);
       },
       async unreadable(groupId, threadId) {

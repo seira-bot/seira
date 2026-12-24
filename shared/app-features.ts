@@ -25,8 +25,8 @@ export interface AppFeature {
 
 export const APP_FEATURE_DOES_MAX = 240;
 
-/** Agent tools that no person sees or asks about by name, and propose_helpers, which no app shows a card for yet. */
-export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_read", "suggest_replies", "suggest_tasks", "react_to_task", "propose_helpers"]);
+/** Agent tools that no person sees or asks about by name. */
+export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_read", "suggest_replies", "suggest_tasks", "react_to_task"]);
 
 export const APP_FEATURES: readonly AppFeature[] = [
   {
@@ -532,9 +532,16 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["runReviews"],
   },
   {
+    id: "helper-tasks",
+    name: "Helper tasks",
+    place: "A card in a bot's own chat, after the bot proposes helper tasks",
+    does: "A bot splits a job into 1 to 5 tasks, each on a model the person allowed in helper-models. The card shows the plan. Only the person approves it, stops a task or stops all. The results come as one message. Not in groups or automations.",
+    tools: ["propose_helpers"],
+  },
+  {
     id: "helper-models",
     name: "Models for helper tasks",
-    place: "Settings → You and your bots → Models for helper tasks (Advanced or Panel), on a server where helper tasks are on",
+    place: "Settings → You and your bots → Models for helper tasks (Advanced or Panel)",
     does: "The AI providers and models that helper tasks may use, chosen by each person for the tasks they approve. Nothing is allowed at first. Their spending counts for who approved. Taking a model back ends tasks that run on it.",
   },
   {

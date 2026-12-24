@@ -367,6 +367,25 @@ describe("a proposal", () => {
     expect(shown(store, at.threadId)).toEqual([{ role: "bot", text: "The helper tasks are over: 2 of 2 are done.", phase: "done", tasks: { total: 2, queued: 0, running: 0, completed: 2 } }]);
   });
 
+  it("names the message with the results in its line, also when the server ended before it was noted", async () => {
+    const { host, store, at, group } = await shownPlan();
+    const line = (from: Store) => from.messagesFor(at.threadId).find((message) => message.subagentGroup)!.subagentGroup!;
+    await host.approve(group.id, group.digest, asked(ADA));
+    live.get("a")!.end({ ok: true, text: "Found it." });
+    await wait();
+    expect(line(store)).not.toHaveProperty("reportId");
+    sql("CREATE TRIGGER cut BEFORE UPDATE ON subagent_groups WHEN NEW.phase = 'delivered' BEGIN SELECT RAISE(ABORT, 'cut'); END");
+    live.get("b")!.end({ ok: true, text: "Done." });
+    await wait();
+    crash();
+    sql("DROP TRIGGER cut");
+    const next = boot({ engines: async () => [engine] });
+    await wait();
+    const reports = next.store.messagesFor(at.threadId).filter((message) => message.subagentGroupReport === group.id);
+    expect(reports.map(({ text }) => text)).toEqual([expect.stringContaining("The helpers have finished: 2 of 2 tasks are done.")]);
+    expect(line(next.store).reportId).toBe(reports[0]!.id);
+  });
+
   it("waits over a restart, runs once for two approvals, and not at all for another digest", async () => {
     const first = await shownPlan(), { group, at } = first;
     crash();

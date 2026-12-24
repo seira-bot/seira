@@ -174,6 +174,9 @@ describe("what the app may do", () => {
     ["POST", "/api/bursts/burst_1/cancel"],
     ["POST", "/api/bursts/burst_1/retry"],
     ["POST", "/api/bursts/burst_1/edit"],
+    ["GET", "/api/subagent-groups/8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11"],
+    ["POST", "/api/subagent-groups/8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11/approve"],
+    ["POST", "/api/subagent-groups/8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11/stop"],
   ];
 
   for (const [method, path] of calls) {
@@ -506,6 +509,10 @@ describe("what it may not", () => {
     expect(allowed("POST", "/api/bursts/burst_1/delete")).toBe(false);
     expect(allowed("POST", "/api/bursts/../run")).toBe(false);
     expect(allowed("POST", "/api/internal/bursts")).toBe(false);
+    const group = "/api/subagent-groups/8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11";
+    for (const [method, path] of [["POST", group], ["GET", `${group}/approve`], ["POST", `${group}/run`], ["PUT", "/api/subagent-groups/models"], ["POST", "/api/subagent-groups/../approve"], ["POST", "/api/internal/subagent-groups"]] as const) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
   });
 
   it("lets a phone update Claude Code and change nothing else about engines", () => {

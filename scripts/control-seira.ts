@@ -192,7 +192,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   // One log line per browser call and preview frame.
   if (parentEnv.SEIRA_BROWSER_TIMING === "1") childEnv.SEIRA_BROWSER_TIMING = "1";
   // Lets a bot propose a group of helper tasks (server/routes/subagent-group-actions.ts).
-  if (parentEnv.SEIRA_SUBAGENT_GROUPS === "1") childEnv.SEIRA_SUBAGENT_GROUPS = "1";
+  if (parentEnv.SEIRA_SUBAGENT_GROUPS) childEnv.SEIRA_SUBAGENT_GROUPS = parentEnv.SEIRA_SUBAGENT_GROUPS;
   if (parentEnv.SEIRA_MAC_APP_STORE === "1") {
     childEnv.SEIRA_MAC_APP_STORE = "1";
     childEnv.SEIRA_DISABLE_MODEL_MANIFEST_FETCH = "1";
