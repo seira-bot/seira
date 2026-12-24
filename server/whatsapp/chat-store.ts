@@ -7,6 +7,7 @@ import { ensurePrivateDir } from "../data-dir.ts";
 import { isSamePerson, openChatAddresses, openChatMove, type Person } from "./chat-address.ts";
 import { type DeliveryState, openDeliveryState } from "./delivery-state.ts";
 import { type ImportProgress, openImportProgress } from "./import-progress.ts";
+import { type InboxRows, openInboxRows } from "./inbox-rows.ts";
 import { createOutboxTables, type Outbox, openOutbox } from "./outbox.ts";
 
 /**
@@ -158,6 +159,8 @@ export interface ChatStore {
   readonly outbox: Outbox;
   /** How far the import of older messages is. */
   readonly imports: ImportProgress;
+  /** What the person reads: the chat list, the messages of a chat, and what is unread. */
+  readonly inbox: InboxRows;
   store(numberId: string, message: WaMessage, source: MessageSource): StoreResult;
   /**
    * Stores up to `HISTORY_BATCH_MESSAGES` messages in one transaction, with the same rules as `store`. The outcome is
@@ -391,6 +394,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     options.keepPrivate !== undefined && addresses.addressesOf(numberId, chat).some((address) => options.keepPrivate!(numberId, address));
   const removedNumbers = new Set<string>();
   const delivery = openDeliveryState(db, { keepPrivate, now, removed: (numberId) => removedNumbers.has(numberId), addresses });
+  const inbox = openInboxRows(db, { keepPrivate, now, addresses });
   const moveChat = openChatMove(db);
   for (const sidecar of [`${file}-wal`, `${file}-shm`]) if (existsSync(sidecar)) secureFile(sidecar);
 
@@ -675,7 +679,10 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     if (message.text) insertFts.run(Number(result.lastInsertRowid), message.text);
     if (sentBy !== undefined) setBy.run(sentBy, Number(result.lastInsertRowid));
     // What a bot sent starts no quiet period. A copy from the history counts too when no bot has got the notice yet.
-    else if (source === "live" || noticeWasDue) delivery.messageAdded(numberId, message, Number(result.lastInsertRowid));
+    else if (source === "live" || noticeWasDue) {
+      delivery.messageAdded(numberId, message, Number(result.lastInsertRowid));
+      inbox.arrived(numberId, message, Number(result.lastInsertRowid));
+    }
     log.run(now(), numberId, "stored", source);
     return { outcome: "stored", droppedMedia: dropped };
   }
@@ -701,6 +708,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     mediaDir,
     delivery,
     imports,
+    inbox,
     outbox: { ...outbox, sent: (numberId, chat, id) => outbox.sent(numberId, chatOf(numberId, chat), id) },
     chatOf: (numberId, address) => chatOf(numberId, address),
     chatsOf: addresses.chatsOf,

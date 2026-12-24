@@ -5,7 +5,7 @@ import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import { useWhatsAppChatsFixture } from "@/lib/whatsapp-chats-fixture";
+import { useWhatsAppChats } from "@/lib/whatsapp-chats";
 import { useWhatsAppImports } from "@/lib/whatsapp-imports";
 import { useWhatsAppInstall } from "@/lib/whatsapp-install";
 import { useWhatsAppLink, whatsappSetupBots, whatsappSetupDepartments } from "@/lib/whatsapp-link";
@@ -179,7 +179,7 @@ export function WhatsAppAppsCard({ onShown, bots, sections }: {
   const link = useWhatsAppLink(linking, setupBots, departments, again?.id);
   const [numbersOpen, setNumbersOpen] = useState(false);
   const numbers = useWhatsAppNumbers(numbersOpen, bots);
-  const chats = useWhatsAppChatsFixture();
+  const chats = useWhatsAppChats(bots, numbers.numbers);
   const { imports, close: closeImport, refresh: refreshImports } = useWhatsAppImports(state?.phase === "installed");
   if (!state) return null;
   const importCards = <WhatsAppImportCards imports={imports} onClose={closeImport} />;

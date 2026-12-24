@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import { useWhatsAppChatsFixture, WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "@/lib/whatsapp-chats-fixture";
+import { useWhatsAppChatsFixture, WHATSAPP_CHATS_AT_REST, WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "@/lib/whatsapp-chats-fixture";
 import { WHATSAPP_NUMBERS_FIXTURE } from "@/lib/whatsapp-numbers-fixture";
 import { APP_FEATURES } from "../../shared/app-features";
 import type { WhatsAppPageControls } from "./WhatsAppNumbersPage";
@@ -25,16 +25,16 @@ async function openNumber(index: number) {
   await click([...body().querySelectorAll("li button")][index]);
 }
 
+const NO_ACTIONS = { letBotsAnswer: () => {}, handTo: () => {}, unsend: () => {} };
 const controls = (over: Partial<WhatsAppPageControls> = {}): WhatsAppPageControls => ({
   numbers: WHATSAPP_NUMBERS_FIXTURE,
   removed: null,
   problem: null,
+  ...WHATSAPP_CHATS_AT_REST,
   chats: WHATSAPP_CHATS_FIXTURE,
   messages: whatsappMessagesFixture,
+  actions: NO_ACTIONS,
   rename: () => {},
-  letBotsAnswer: () => {},
-  handTo: () => {},
-  unsend: () => {},
   remove: () => {},
   undoRemove: () => {},
   ...over,
@@ -45,7 +45,7 @@ async function show(c: WhatsAppPageControls, handlers: { onLink?: (again?: { id:
     root.render(createElement(WhatsAppNumbersPage, { open: handlers.open ?? true, controls: c, suspended: handlers.suspended ?? false, onLink: handlers.onLink ?? (() => {}), onClose: handlers.onClose ?? (() => {}) }));
   });
 }
-/** The page with the fake chats of the preview, so a click shows its result. */
+/** The page with made-up chats that change, so a click shows its result. */
 async function showLive() {
   function Live() {
     return createElement(WhatsAppNumbersPage, { open: true, controls: { ...controls(), ...useWhatsAppChatsFixture() }, onLink: () => {}, onClose: () => {} });
@@ -420,7 +420,7 @@ describe("the Chats tab of a number", () => {
   it("folds the groups of a community into a folder that opens and closes", async () => {
     await show(controls());
     await openNumber(0);
-    const folder = () => body().querySelector<HTMLElement>("[data-whatsapp-folder='Market square']")!;
+    const folder = () => body().querySelector<HTMLElement>("[data-whatsapp-folder=k1]")!;
     expect(folder().getAttribute("aria-expanded")).toBe("false");
     expect(folder().textContent).toContain("Chats: 2");
     expect(folder().textContent).toContain("Waiting for you");
@@ -544,7 +544,7 @@ describe("a chat where the person wrote from the phone", () => {
 
   it("asks the controls to end the quiet period for this chat only", async () => {
     const letBotsAnswer = vi.fn();
-    await show(controls({ letBotsAnswer }));
+    await show(controls({ actions: { ...NO_ACTIONS, letBotsAnswer } }));
     await openNumber(0);
     await click(chatRow("c2"));
     await click(buttonWith("Let bots answer now"));
@@ -608,7 +608,7 @@ describe("unsending a bot message", () => {
 
   it("asks first and keeps the message when the person cancels", async () => {
     const unsend = vi.fn();
-    await show(controls({ unsend }));
+    await show(controls({ actions: { ...NO_ACTIONS, unsend } }));
     await openNumber(0);
     await click(chatRow("c4"));
     await click(unsendButton(body())[0]);
