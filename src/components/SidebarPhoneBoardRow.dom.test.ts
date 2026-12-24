@@ -63,7 +63,7 @@ describe.each([["Simple", true], ["Advanced", false]])("the Board row on the pho
     const items = [question("a"), question("b")];
     fixture.needs = items;
     await draw(element());
-    expect(needsYouTotal(items, null)).toBe(2);
+    expect(needsYouTotal(items)).toBe(2);
     expect(host.querySelector("[data-board-count]")!.textContent).toBe("2");
     expect(row()!.getAttribute("aria-label")).toBe("Board, 2 waiting");
     fixture.needs = [];

@@ -15,7 +15,7 @@ export function SidebarPhoneBoardRow({ large, onOpened }: { large: boolean; onOp
   const dispatch = useStoreDispatch();
   const active = useStoreSelector((state) => state.activeView === "board");
   const member = useSharedDesktopMember();
-  const count = needsYouTotal(useNeedsYou() ?? [], null);
+  const count = needsYouTotal(useNeedsYou() ?? []);
   if (member) return null;
   const label = count > 0 ? t("board.row.count", { count }) : t("sidebar.nav.board");
   const number = count > 0 && (

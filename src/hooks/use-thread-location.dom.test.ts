@@ -62,7 +62,25 @@ async function traverse(direction: "back" | "forward") {
   });
 }
 
+it("stays on the Board of a phone in Panel when Back leaves a sheet's entry", async () => {
+  await mount(true, ready, true);
+  await act(async () => { dispatch({ type: "showBoard" }); controls.openChat(); });
+  const pane = controls.pane;
+  history.pushState({ ...history.state, seiraSheet: true }, "");
+  await traverse("back");
+  expect(current.activeView).toBe("board");
+  expect(controls.pane).toBe(pane);
+});
+
 describe.each([["Simple", false], ["Advanced", true]] as const)("%s thread address", (_mode, shown) => {
+  it("stays on the page that is open when Back leaves a sheet's entry, also after a start without an address", async () => {
+    await mount(shown);
+    await act(async () => dispatch({ type: "showBoard" }));
+    history.pushState({ ...history.state, seiraSheet: true }, "");
+    await traverse("back");
+    expect(current.activeView).toBe("board");
+  });
+
   it("writes both IDs, preserves other URL fields, and pushes once per switch", async () => {
     const push = vi.spyOn(history, "pushState");
     await mount(shown);
