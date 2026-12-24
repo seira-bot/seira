@@ -488,13 +488,13 @@ describe("a proposal", () => {
   });
 
   it("still waits after a restart when a crash left a newer one without a line", async () => {
-    const { store, at, group } = await shownPlan();
+    const { at, group } = await shownPlan();
     vi.setSystemTime(Date.now() + 1_000);
     const lone = propose(at, [task("p")]);
     crash();
     const again = boot();
     expect([phase(again.host, group.id), phase(again.host, lone.id)]).toEqual(["proposed", "withdrawn"]);
-    expect(shown(store, at.threadId)).toMatchObject([{ phase: "proposed" }]);
+    expect(shown(again.store, at.threadId)).toMatchObject([{ phase: "proposed" }]);
   });
 
   it("is withdrawn in its line before it is removed after 30 days", async () => {
