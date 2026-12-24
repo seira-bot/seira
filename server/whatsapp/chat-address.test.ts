@@ -325,6 +325,20 @@ describe("two stored chats that prove to be one", () => {
     expect(store.delivery.chat(N, LID)).toMatchObject({ isNew: false, quietUntil });
   });
 
+  it.each([
+    ["an older message", [["O", -50]], false],
+    ["an older message after an older call", [["C", -90, "call"], ["O", -50]], false],
+    ["only an older call", [["C", -90, "call"]], true],
+    ["a newer message", [["O", 50]], true],
+    ["a copy of the first message with another time", [["A", -50]], true],
+  ] as [string, [string, number, WaMessage["kind"]?][], boolean][])("are new or not after the history brings %s", (_name, history, isNew) => {
+    const { store } = setup();
+    store.delivery.historyDone(N);
+    store.store(N, theirs(LID, "A"), "live");
+    store.storeMany(N, history.map(([id, after, kind = "text"]) => theirs(LID, id, { at: NOW + after * 1_000, kind })), "history");
+    expect(store.delivery.chat(N, LID).isNew).toBe(isNew);
+  });
+
   it("settle after a stop only what the line of the bot was for", () => {
     const { store } = setup();
     store.store(N, theirs(PHONE, "A"), "live");

@@ -424,6 +424,38 @@ describe("older messages from the phone", () => {
     expect(document.activeElement).toBe(host.querySelector("ul"));
   });
 
+  it("leave the focus in the list when they were the last ones", async () => {
+    const go = held();
+    await render();
+    await click(row("c_1"));
+    button(OLDER)!.focus();
+    await click(button(OLDER));
+    phone = undefined;
+    messages.c_1 = [said("100"), ...messages.c_1!];
+    await go("loaded");
+    expect(state()).toBeUndefined();
+    expect(document.activeElement).toBe(host.querySelector("ul"));
+  });
+
+  it("keep the place of the person when they come after the page stopped waiting", async () => {
+    const go = held();
+    messages.c_1 = Array.from({ length: 10 }, (_, i) => said(`${i + 20}`));
+    await render();
+    await click(row("c_1"));
+    const list = host.querySelector("ul")!;
+    // The line that the phone did not answer makes the row 20 px higher.
+    Object.defineProperties(list, { scrollHeight: { get: () => list.querySelectorAll("li [dir=auto]").length * 100 + (state() === "no_answer" ? 20 : 0) }, clientHeight: { value: 300 } });
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    list.scrollTop = 40;
+    await act(async () => void list.dispatchEvent(new Event("scroll")));
+    await click(button(OLDER));
+    await go("no_answer");
+    messages.c_1 = [said("100"), ...messages.c_1!];
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(state()).toBe("no_answer");
+    expect(list.scrollTop).toBe(140);
+  });
+
   it("can be asked for again when the phone or the server did not answer", async () => {
     const go = held();
     await render();

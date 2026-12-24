@@ -421,7 +421,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
      ON CONFLICT (number_id, chat_jid) DO UPDATE SET last_at = MAX(COALESCE(last_at, 0), excluded.last_at)`,
   );
   const findById = db.prepare("SELECT * FROM wa_message WHERE number_id = ? AND chat_jid = ? AND id = ?");
-  const firstAt = db.prepare("SELECT MIN(at) AS at FROM wa_message WHERE number_id = ? AND chat_jid = ?");
+  const firstAt = db.prepare("SELECT MIN(at) AS at FROM wa_message WHERE number_id = ? AND chat_jid = ? AND NOT (source = 'history' AND kind = 'call')");
   const insertMessage = db.prepare(
     `INSERT INTO wa_message (number_id, chat_jid, id, sender, sender_alt, from_me, at, kind, text, quoted, mentions,
        media_mime, media_size, media_name, media_sha256, media_ref, source, expires_at, edited, deleted)

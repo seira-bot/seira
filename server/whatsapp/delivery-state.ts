@@ -176,7 +176,9 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
   const threadChat = db.prepare("SELECT number_id, chat_jid FROM wa_thread WHERE bot = ? AND thread_id = ?");
   const lastReceived = db.prepare(`SELECT MAX(seq) AS seq FROM wa_message WHERE ${live} AND from_me = 0 AND source = 'live' AND kind NOT IN ('system', 'call')
     AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(mentions) said JOIN json_each(?) own ON own.value = said.value))`);
-  const lastOwn = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE number_id = ? AND chat_jid = ? AND from_me = 1 AND kind NOT IN ('system', 'call')");
+  // A message from the history gets its `seq` when it is stored, so only its time tells if it came after the received one.
+  const answered = db.prepare(`SELECT 1 FROM wa_message own JOIN wa_message received ON received.seq = ? WHERE own.number_id = received.number_id AND own.chat_jid = received.chat_jid
+    AND own.from_me = 1 AND own.kind NOT IN ('system', 'call') AND CASE own.source WHEN 'history' THEN own.at > received.at ELSE own.seq > received.seq END LIMIT 1`);
   const setGivenAgain = db.prepare("UPDATE wa_chat SET given_again = ? WHERE number_id = ? AND chat_jid = ? AND COALESCE(given_again, 0) < ?");
   const picks = db.prepare("SELECT holder, bot FROM wa_pick WHERE number_id = ?");
   const setPick = db.prepare("INSERT OR REPLACE INTO wa_pick (number_id, holder, bot) VALUES (?, ?, ?)");
@@ -259,7 +261,7 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
       const own = mentioning === undefined ? null : JSON.stringify(mentioning);
       const { seq } = lastReceived.get(numberId, chat, now(), own, own) as { seq: number | null };
       if (seq === null) return false;
-      if (unanswered ? seq < ((lastOwn.get(numberId, chat) as { seq: number | null }).seq ?? 0) : Number(setGivenAgain.run(seq, numberId, chat, seq).changes) === 0) return false;
+      if (unanswered ? answered.get(seq) !== undefined : Number(setGivenAgain.run(seq, numberId, chat, seq).changes) === 0) return false;
       setDue.run(seq);
       return true;
     },

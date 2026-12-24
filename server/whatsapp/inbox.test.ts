@@ -238,6 +238,17 @@ describe("the message from which the phone is asked for older ones", () => {
     expect(open()).not.toHaveProperty("older");
   });
 
+  it("does not count a live message as one that the phone sent for it", () => {
+    const { store, say } = setup();
+    say(ANN, { id: "A1", at: NOW });
+    expect(store.inbox.lastFromHistory("n1", ANN)).toBe(0);
+    store.store("n1", { chat: ANN, id: "O1", sender: ANN, from_me: false, at: NOW - 90, kind: "call" }, "history");
+    const last = store.inbox.lastFromHistory("n1", ANN);
+    expect(last).toBeGreaterThan(0);
+    say(ANN, { id: "A2", at: NOW });
+    expect(store.inbox.lastFromHistory("n1", ANN)).toBe(last);
+  });
+
   it("is not one that is past its time, and not one of a chat whose person nobody knows", () => {
     const { store, say, clock } = setup();
     say(ANN, { id: "A1", at: NOW - 60, expires_at: NOW + 10 });
