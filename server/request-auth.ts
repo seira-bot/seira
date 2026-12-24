@@ -479,7 +479,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET"], path: /^\/api\/bursts\/[\w-]+$/ }, // whoever sees the chat: see the handler
   { methods: ["POST"], path: /^\/api\/bursts\/[\w-]+\/(?:run|cancel|retry|edit)$/ }, // whoever may answer the card: see the handler
   { methods: ["GET"], path: /^\/api\/subagent-groups\/[\da-f-]{36}$/ }, // whoever sees the chat: see the handler
-  { methods: ["POST"], path: /^\/api\/subagent-groups\/[\da-f-]{36}\/(?:approve|stop|bring|discard)$/ }, // a person whose group it is: see the handler
+  { methods: ["POST"], path: /^\/api\/subagent-groups\/[\da-f-]{36}\/(?:approve|stop|message|follow-up|bring|discard)$/ }, // a person whose group it is: see the handler
   { methods: ["GET", "PUT"], path: /^\/api\/subagent-groups\/models$/ }, // the caller's own choice alone: see the handler
   { methods: ["PATCH"], path: /^\/api\/bots\/[\w-]+\/cards\/[\w-]+$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/secret-cards\/[\w-]+\/(?:resume|dismiss)$/ },

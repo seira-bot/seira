@@ -21,7 +21,7 @@ const card = (id: string, botId = "scout"): BoardCard => ({
   id, kind: "thread", column: "working", state: "running", title: id, botId, createdAt: 1, updatedAt: 1,
 });
 const frame = (kind: string) => fixture.listener!.onFrame({ kind } as never);
-const reads = () => fixture.api.mock.calls.filter(([path]) => path === "/api/board").length;
+const reads = () => fixture.api.mock.calls.filter(([path]) => path === "/api/board?goals=1").length;
 
 beforeEach(() => {
   vi.useFakeTimers();

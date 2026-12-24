@@ -29,6 +29,15 @@ export function runningGroups(dataDir: () => string) {
     });
     return id;
   }
+  /** A group whose one task is done and whose results are in the chat. */
+  function finished(chat: SubagentGroup["chat"], approvedBy: string): string {
+    const id = running(chat, approvedBy), finishedAt = Date.now();
+    groups((store) => store.change(id, (group) => {
+      Object.assign(group, { phase: "delivered", finishedAt, tasks: group.tasks.map(({ plan }) => ({ plan, status: "completed", outcome: "done", starts: 1, text: "Found.", finishedAt })) });
+      return true;
+    }));
+    return id;
+  }
   /** "running", "stopped", or "refused" when the server looked at it by itself: its model is not offered. */
   const outcome = (id: string) => { const group = groups((store) => store.get(id)); return group && group !== "unreadable" ? group.tasks[0]!.outcome ?? group.phase : group; };
   /** The server looks once by itself, when it has read its engines. Waits until that is over: the next look is an hour later. */
@@ -46,5 +55,5 @@ export function runningGroups(dataDir: () => string) {
     }
   }
   const allowed = (person: string) => groups((store) => store.grants.get(person));
-  return { running, outcome, stops, firstLook, allowed };
+  return { running, finished, outcome, stops, firstLook, allowed };
 }

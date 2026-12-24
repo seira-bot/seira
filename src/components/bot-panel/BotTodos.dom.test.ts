@@ -10,7 +10,7 @@ vi.mock("@/lib/shared-desktop-member", () => ({ useSharedDesktopMember: () => se
 vi.mock("@/lib/board-focus", () => ({ requestBoardCard: (id: string) => { server.requested.push(id); } }));
 vi.mock("@/lib/live-events", () => ({ listenLiveFrames: () => () => {} }));
 vi.mock("@/state/api", () => ({
-  api: vi.fn(async (path: string) => (path === "/api/board" ? { cards: server.cards } : path === "/api/todos" ? { todos: [], picker: null } : {})),
+  api: vi.fn(async (path: string) => (path === "/api/board?goals=1" ? { cards: server.cards } : path === "/api/todos" ? { todos: [], picker: null } : {})),
   ApiError: class extends Error {},
 }));
 

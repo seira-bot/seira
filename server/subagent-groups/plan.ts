@@ -54,7 +54,17 @@ export type PlannedTask = Omit<SubagentTask, "models" | "approvalMode"> & {
   provider: ProviderBinding;
   /** The choices before the one used, for the preview to explain. */
   skipped: RefusedChoice[];
+  /** The finished task that this one goes on from. */
+  follows?: FollowedTask;
 };
+
+/** Copied into the plan, so the approval covers all that the helper gets, and the earlier group may be removed meanwhile. */
+export interface FollowedTask {
+  groupId: string;
+  taskId: string;
+  /** What was asked and answered before, oldest first. `messages`: what the person wrote while that task ran. */
+  earlier: Array<{ instructions: string; messages: string[]; result: string }>;
+}
 /** A task whose model is settled, before its provider was asked what it reaches. */
 export type SettledTask = Omit<PlannedTask, "provider">;
 

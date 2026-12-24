@@ -17,6 +17,8 @@ export interface TaskSpending {
   /** Asked right before every start: only the answer to it can count what the turn then uses. `text`: why the task may not
    * start. Security invariant: limits that cannot be read keep it from starting. */
   start(run: Pick<TaskRun, "chat" | "approvedBy" | "task">): { ok: true; count(turn: CountedTurn): void } | { ok: false; text: string };
+  /** Asked right before a message goes into a turn that runs: whether a limit is reached, or cannot be read. */
+  reached(chat: TaskRun["chat"]): boolean;
 }
 
 type Tokens = NonNullable<CountedTurn["tokens"]>;

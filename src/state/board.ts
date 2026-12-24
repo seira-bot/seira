@@ -43,7 +43,7 @@ export function loadBoard(options: { background?: boolean } = {}): Promise<void>
       do {
         readAgain = false;
         try {
-          const view = await api<BoardView>("/api/board", options.background ? { background: true } : undefined);
+          const view = await api<BoardView>("/api/board?goals=1", options.background ? { background: true } : undefined);
           set({ ...state, loaded: true, failed: false, cards: Array.isArray(view?.cards) ? view.cards : [],
             comingUp: view?.comingUp ?? null, comingUpMore: view?.comingUpMore ?? 0, runsNow: view?.runsNow ?? [] });
         } catch {

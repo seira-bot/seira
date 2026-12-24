@@ -37,6 +37,8 @@ A tracked thread of a bot has a card on the **Board**:
 
 The card shows the bot's latest words since you last wrote, in at most two lines. A thread that is not tracked but waits for you has a card with a dashed border that says **Not tracked · here until you answer**. The card goes away when the thread no longer waits for you.
 
+When bots hand work to each other for one goal, the Board shows one card for the goal, with a row for each part. The top of the card says how many parts are done and how many need you, for example **2 of 3 done · 1 needs you**. The card is in the column of its most urgent part: **Needs you**, then **Working**, **To do** and **Done**. Each row shows the bot, how the part stands, and its question, its problem or what it is about. Select a row to open that part, answer it, or move it to **Done**. After four rows, the card folds the rest under **Show more**. The **By bot** view lists each part under the bot that does it.
+
 When everything is finished, **Needs you** says that nothing needs you, and how many things finished today. A Board with no work yet says that work shows up there when a bot starts it.
 
 Other threads have no card. The tracked threads of a group have no card yet.
@@ -123,6 +125,8 @@ A bot can also split one job into 1 to 5 helper tasks that run beside its chat, 
 - Select **Approve and run** to start, or **Don't run** to withdraw the plan. If you want something else, tell the bot: its new plan takes the place of the one that waits.
 - An approval covers only the plan on the card. If the plan or the account of an AI provider changed since then, nothing starts and the card says so.
 - While the tasks run, the card shows the state of each one. You can stop one task or all of them, and go on using the chat.
+- To add something to a task that works, select **Write to it**, type, and send it with your send key. The helper gets it while it works, and the model, the files and the time stay as you approved them. When the AI provider takes no messages while it works, the card says so. A message is not sent once a spending limit is reached, and you can always stop the task. The words show on the card for everyone who sees the chat.
+- To go on from a task that is done, select **Follow up** and say what should happen next. This makes a new plan in the chat, which waits for your approval like any other. A new helper gets your words with the instructions and the result of the earlier task. It uses the same model and account, and you can give it less file access but never more. A task that changes files starts again from a new copy of the chat's folder. If the new helper needs the changes of the earlier task, bring them in first.
 - At the end, **Open results** goes to the one message with all results. When a task fails, the results of the others stay, and the card says why a later task did not start.
 
 #### Bring the changes of a helper task into your folder
@@ -137,7 +141,7 @@ When all tasks are over, the card lists the files that each task changed. For ea
 - The changes are kept for 7 days, also when Seira restarts. They go away sooner when you delete the chat. A task that changed more than 1,000 files or 100 MB keeps only its result, and so does one that finds no room because 1 GB of changes waits already.
 - Only the person who approved the tasks can bring in or discard their changes. If the chat works in another folder by then, nothing is written.
 
-Only the person whose chat it is can approve, and only that person or an admin can stop the tasks. A bot proposes helper tasks only in its own chat with a person, not in a group, an automation or a chat that holds work from outside. The phone apps for Android and iOS show the plan as a line of text for now: approve it in Seira on a computer or in a browser.
+Only the person whose chat it is can approve. Only the person who approved can write to the tasks and follow up on them, and that person or an admin can stop them. A bot proposes helper tasks only in its own chat with a person, not in a group, an automation or a chat that holds work from outside. The phone apps for Android and iOS show the plan as a line of text for now: approve it in Seira on a computer or in a browser.
 
 On a server you host yourself, start it with `SEIRA_SUBAGENT_GROUPS=0` to turn helper tasks off for everyone.
 

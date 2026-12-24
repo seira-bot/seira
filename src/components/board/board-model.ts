@@ -25,8 +25,39 @@ export const STATE_LABELS: Record<BoardCardState, LocaleKey> = {
   unassigned: "board.state.unassigned",
 };
 
+/** The single pieces of work, each on its own, without the goals that hold them. */
+export function looseCards(cards: readonly BoardCard[], botId: string | null): BoardCard[] {
+  return cards.filter((card) => card.kind !== "goal" && (!botId || card.botId === botId || (card.kind === "todo" && !card.botId)));
+}
+
+/** With a bot chosen, a goal that it leads or has a part in stays whole. */
 export function visibleCards(cards: readonly BoardCard[], botId: string | null): BoardCard[] {
-  return botId ? cards.filter((card) => card.botId === botId || (card.kind === "todo" && !card.botId)) : [...cards];
+  if (!botId) return [...cards];
+  const own = new Set(looseCards(cards, botId));
+  const goals = new Set(cards.filter((card) => card.kind === "goal" && card.botId === botId).map((card) => card.id));
+  for (const card of own) if (card.parentCardId) goals.add(card.parentCardId);
+  return cards.filter((card) => own.has(card) || goals.has(card.parentCardId ?? card.id));
+}
+
+export interface GoalParts {
+  /** The cards that a column shows: each goal, and each piece of work outside a goal. */
+  top: BoardCard[];
+  /** The parts of a goal by the id of its card, the ones that need the person first. */
+  parts: ReadonlyMap<string, BoardCard[]>;
+}
+
+const PART_ORDER: readonly BoardColumn[] = ["needs-you", "working", "todo", "done"];
+const partRank = (card: BoardCard): number => (card.idle ? PART_ORDER.length : PART_ORDER.indexOf(card.column));
+
+export function underGoals(cards: readonly BoardCard[]): GoalParts {
+  const parts = new Map<string, BoardCard[]>(cards.filter((card) => card.kind === "goal").map((card) => [card.id, []]));
+  const top = cards.filter((card) => {
+    const goal = card.parentCardId ? parts.get(card.parentCardId) : undefined;
+    goal?.push(card);
+    return !goal;
+  });
+  for (const goal of parts.values()) goal.sort((a, b) => partRank(a) - partRank(b) || b.updatedAt - a.updatedAt);
+  return { top, parts };
 }
 
 export function cardsIn(cards: readonly BoardCard[], column: BoardColumn): BoardCard[] {

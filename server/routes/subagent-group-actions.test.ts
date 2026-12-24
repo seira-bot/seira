@@ -21,7 +21,7 @@ async function ask(route: RouteHandler, method: string, path: string, body?: unk
 }
 const never = () => { throw new Error("must not be asked"); };
 const card = (over: Partial<SubagentGroupActionDeps["groups"]> = {}, deps: Partial<SubagentGroupActionDeps> = {}) =>
-  createSubagentGroupActionRoutes({ threadOf: (id) => (id === ID ? "t" : undefined), sees: () => true, ...deps, groups: { get: () => group, may: () => ({ approve: true, stop: true, changes: false }), approve: never, stopGroup: never, changes: () => new Map(), decide: never, ...over } });
+  createSubagentGroupActionRoutes({ threadOf: (id) => (id === ID ? "t" : undefined), sees: () => true, ...deps, groups: { get: () => group, may: () => ({ approve: true, stop: true, changes: false }), approve: never, stopGroup: never, message: never, followUp: never, takes: () => true, changes: () => new Map(), decide: never, ...over } });
 const at = `/api/subagent-groups/${ID}`;
 
 it("shows the plan with the digest an approval names, and neither whose approval it was nor what the provider reaches", async () => {
@@ -135,4 +135,35 @@ it("lets only a bot's own chat with a person propose, once it is turned on", () 
   expect(groupProposalRefusal({ ...own, outside: true })).toBe(GROUP_REFUSAL.outside);
   expect(groupProposalRefusal({ ...own, helper: true })).toBe(GROUP_REFUSAL.helper);
   expect(groupProposalRefusal({ ...own, owner: undefined }), "a task of a group").toContain("does not belong");
+});
+
+it("hands over the person's words without hidden characters, and nothing that could widen the approval", async () => {
+  const asked: unknown[] = [];
+  const route = card({ message: async (...args) => { asked.push(args); return { ok: true }; }, followUp: async (...args) => { asked.push(args); return { ok: true, groupId: "new", messageId: "line" }; } });
+  expect(await ask(route, "POST", `${at}/message`, { taskId: "a", text: " Only\u200b page\r\none.\u202e " })).toMatchObject({ status: 200, body: { id: ID } });
+  expect(await ask(route, "POST", `${at}/follow-up`, { taskId: "a", text: "Go on.", access: "none" })).toMatchObject({ status: 201, body: { id: ID, followUp: { groupId: "new", messageId: "line" } } });
+  expect(asked).toEqual([[ID, "a", "Only page\none.", auth], [ID, { taskId: "a", text: "Go on.", access: "none" }, auth]]);
+  for (const body of [undefined, {}, { taskId: "a" }, { taskId: "a", text: " \u200b " }, { text: "x" }, { taskId: "a", text: "x".repeat(4_001) }, { taskId: "a", text: "x", model: "opus" }]) expect(await ask(card(), "POST", `${at}/message`, body)).toMatchObject({ status: 400 });
+  for (const more of [{ models: [{ model: "opus" }] }, { selection: plan.selection }, { provider: BINDING }, { writes: ["."] }, { approvalMode: "full" }, { limits: group.limits }, { access: "all" }]) expect(await ask(card(), "POST", `${at}/follow-up`, { taskId: "a", text: "x", ...more }), JSON.stringify(more)).toMatchObject({ status: 400 });
+  for (const action of ["message", "follow-up"]) {
+    expect(await ask(card(), "GET", `${at}/${action}`)).toMatchObject({ status: 405 });
+    expect(await ask(card(), "POST", `${at}/${action}`, { taskId: "a", text: "x" }, { authorization: "Bearer turn-token" })).toMatchObject({ status: 403 });
+    expect(await ask(card({ get: never }, { sees: () => false }), "POST", `${at}/${action}`, { taskId: "a", text: "x" })).toMatchObject({ status: 404 });
+  }
+});
+
+it("says why a message or a follow-up is refused", async () => {
+  for (const reason of ["ended", "not_ready", "takes_none", "not_taken", "unsure", "changed", "too_many", "held", "spend_cap"] as const)
+    expect(await ask(card({ message: async () => ({ ok: false, reason }) }), "POST", `${at}/message`, { taskId: "a", text: "x" })).toMatchObject({ status: 409, body: { reason, error: expect.any(String) } });
+  expect(await ask(card({ message: async () => ({ ok: false, reason: "not_yours" }) }), "POST", `${at}/message`, { taskId: "a", text: "x" })).toMatchObject({ status: 403, body: { error: expect.stringContaining("can write to them") } });
+  expect(await ask(card({ followUp: async () => ({ ok: false, reason: "not_possible", problem: "signed_out" }) }), "POST", `${at}/follow-up`, { taskId: "a", text: "x" })).toMatchObject({ status: 409, body: { reason: "not_possible", problem: "signed_out" } });
+  expect(await ask(card({ followUp: async () => ({ ok: false, reason: "more_access" }) }), "POST", `${at}/follow-up`, { taskId: "a", text: "x", access: "write" })).toMatchObject({ status: 409, body: { reason: "more_access" } });
+});
+
+it("shows what was written to a task, whether it takes a message now, and what a follow-up gets", async () => {
+  const earlier = [{ instructions: "Count.", messages: [], result: "3" }];
+  const shown = async (more: object, takes = true) => (await ask(card({ get: () => ({ ...group, phase: "running", tasks: [{ plan: { ...plan, follows: { groupId: "g", taskId: "a", earlier } }, starts: 1, messages: [{ at: 1, text: "Hi." }], ...more }] } as unknown as SubagentGroup), takes: () => takes }), "GET", at) as { body: any }).body.tasks[0];
+  expect(await shown({ status: "running" })).toMatchObject({ takesMessages: true, messages: ["Hi."], earlier });
+  expect(await shown({ status: "running" }, false)).toMatchObject({ takesMessages: false });
+  expect(await shown({ status: "completed" })).not.toHaveProperty("takesMessages");
 });
