@@ -8,6 +8,8 @@ export interface Draft { text: string; base: number }
  * and the change number of the document the person saw. */
 export interface LocalChange {
   base: number;
+  /** It makes blocks again, so their text is nowhere else. */
+  again?: true;
   typed: ReadonlyMap<string, Draft>;
   ops: readonly DocumentOp[];
   added: readonly string[];
@@ -59,7 +61,7 @@ export interface Kept {
  * then, the text goes back to what it was. Otherwise the text of a block that was never made joins the block before it,
  * or is made again when someone else changed that block, so no new paragraph is lost. */
 export function keepTyping(blocks: readonly DocumentBlock[], changes: readonly LocalChange[], drafts: ReadonlyMap<string, Draft>, refused: ReadonlySet<string>): Kept {
-  if (drafts.size === 0 && changes.length === 1) return { drafts: new Map(changes[0]!.typed), again: [] };
+  if (drafts.size === 0 && changes.length === 1 && !changes[0]!.again) return { drafts: new Map(changes[0]!.typed), again: [] };
   const shown = withChanges(blocks, changes);
   const texts = new Map(shown.map((block) => [block.id, drafts.get(block.id)?.text ?? block.text ?? ""]));
   const saved = new Map(blocks.map((block) => [block.id, block]));
@@ -74,11 +76,11 @@ export function keepTyping(blocks: readonly DocumentBlock[], changes: readonly L
       bases.set(id, Math.min(bases.get(id) ?? draft.base, draft.base));
     }
   }
-  const made = new Map<string, { after: string | null | undefined; text: string }>();
+  const made = new Map<string, { after: string | null | undefined; text: string; again: boolean }>();
   for (const change of changes) {
     let inserted = 0;
     for (const op of change.ops) {
-      if (op.op === "insert") made.set(change.added[inserted++]!, { after: op.after, text: op.block.text ?? "" });
+      if (op.op === "insert") made.set(change.added[inserted++]!, { after: op.after, text: op.block.text ?? "", again: change.again === true });
       else if (op.op === "update" && op.set.text !== undefined) touched.add(op.id);
     }
   }
@@ -101,7 +103,7 @@ export function keepTyping(blocks: readonly DocumentBlock[], changes: readonly L
     const home = block.after && takes(block.after) ? block.after : blocks.findLast((one) => takes(one.id))?.id;
     if (home === undefined) continue;
     const before = texts.get(home)!;
-    texts.set(home, `${before}${text === block.text || !before ? "" : "\n"}${text}`);
+    texts.set(home, `${before}${(text === block.text && !block.again) || !before ? "" : "\n"}${text}`);
     touched.add(home);
   }
   const keep = new Map<string, Draft>();

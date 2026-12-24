@@ -76,7 +76,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
         const there = new Set(next.blocks.map((block) => toLocal(block.id)));
         const after = (id: string) => blocks.slice(0, blocks.findIndex((block) => block.id === id) + 1).findLast((block) => there.has(block.id))?.id ?? null;
         const again: LocalChange = {
-          base: next.seq, typed: new Map(), added: kept.again.map((one) => one.id),
+          base: next.seq, again: true, typed: new Map(), added: kept.again.map((one) => one.id),
           ops: kept.again.map((one) => ({ op: "insert", after: after(one.after), block: one.block })),
         };
         changes.current = [again];
@@ -97,13 +97,14 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
           });
         } else undo(refusedIds, saved.doc);
         replace(saved.doc);
-        // Only what this write carried was checked against the newer document.
+        // Only what this write carried was checked against the newer document. A refused title stops the check before the blocks.
+        const checked = title === undefined || !saved.refused;
         for (const id of new Set([...typed.map(([one]) => one), ...(change?.ops ?? []).flatMap((op) => ("id" in op ? [op.id] : []))])) {
           const now = drafts.current.get(id);
           if (!now) continue;
           if (refusedIds.has(id)) dropped = true;
           if (refusedIds.has(id) || (!change && saved.refused === null && now.text === typed.find(([one]) => one === id)![1].text)) drafts.current.delete(id);
-          else now.base = saved.doc.seq;
+          else if (checked) now.base = saved.doc.seq;
         }
         if (saved.refused) {
           setNote(saved.refused.some((one) => one.code === "document_changed") ? "conflict" : "refused");

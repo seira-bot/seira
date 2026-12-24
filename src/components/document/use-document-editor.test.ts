@@ -248,6 +248,25 @@ describe("the document editor", () => {
       expect(lines()).toEqual([["paragraph", "one, by Mira"], ["paragraph", "a whole new paragraph"], ["paragraph", "and one more."]]);
     });
 
+    it("keeps the text of blocks made again when that write fails too", async () => {
+      await open("one");
+      slow(() => ({ doc: { ...current, seq: 9, blocks: [block("b1", 9, { text: "theirs", by: bot })] }, added: [], refused: [{ id: "b1", code: "document_changed" }] }));
+      type("!");
+      key("Enter");
+      type("a whole new paragraph");
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      slow(() => { throw new Error("offline"); });
+      await settle();
+      await settle();
+      expect(editor.note).toBe("failed");
+      expect(field().value).toBe("theirs\na whole new paragraph");
+      slow();
+      type("!");
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await settle();
+      expect(lines()).toEqual([["paragraph", "theirs\na whole new paragraph!"]]);
+    });
+
     it("keeps the base of typing that a refused write did not carry", async () => {
       current = { ...current, blocks: [block("b1", 1, { text: "one" }), block("b5", 1, { text: "five" })] };
       await show();
