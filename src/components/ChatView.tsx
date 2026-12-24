@@ -1004,7 +1004,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           ref={transcriptRef}
           data-simple-rows=""
           className="glass-scroller-content chat-column relative flex w-full flex-col gap-4"
-          style={{ paddingBottom: composerDock.pad }}
+          style={{ paddingBottom: composerDock.pad, "--transcript-end": composerDock.pad } as CSSProperties}
           role="log"
           // off: a polite log re-reads every tick and chip while the bot works; TranscriptAnnouncer speaks once when
           // done.
