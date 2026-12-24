@@ -98,6 +98,9 @@ where they belong instead of adding new places.
   admin changes it; a bot can read it but not change it. The group shows it only when Codex is set up.
   A thirteenth (2026-12-23): **Pinned bots above other apps** in Settings → Appearance → Look, in the desktop app.
   It is off by default and is the only control of that strip. It is separate from Glance and from **Pinned bots on the right**.
+  A fourteenth (2026-12-24): **Models for helper tasks** in Settings → You and your bots, in Advanced, where helper tasks are on.
+  Nothing is allowed by default, because helpers spend on the person's account. Each person chooses for the tasks they approve.
+  It saves on Save, not on each change, because taking a model back ends the tasks that run on it. The page says so first.
 - **Two places outside the window, and no more.** Glance (2026-11-23) is a small
   visor at the top centre of the screen in the desktop app. On Linux Wayland
   the visor shows through a small X11 (XWayland) helper process, because a

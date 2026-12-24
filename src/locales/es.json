@@ -2184,6 +2184,7 @@
   "settings.threads.error": "No se pudo guardar el límite de hilos. Inténtalo de nuevo.",
   "settings.recovery.title": "Recuperación automática",
   "settings.rotation.title": "Rotar cuentas al llegar al límite de uso",
+  "settings.helperModels.title": "Modelos para tareas de ayudantes",
   "settings.recovery.enable": "Usar un modelo de respaldo",
   "settings.recovery.scopeHanded": "Se aplica a los hilos directos con bots, incluido el jefe de gabinete y el trabajo encargado. Los chats de grupo no se incluyen. Solo cambia este hilo; los valores predeterminados del bot no cambian.",
   "settings.recovery.chooseEngine": "Elegir un proveedor",

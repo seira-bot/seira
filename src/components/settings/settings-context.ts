@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { appVersion } from "@/lib/app-links";
 import { pageIsThisComputer } from "@/lib/companion-bridge";
-import { skillsLibraryEnabled } from "@/lib/feature-flags";
+import { helperTasksEnabled, skillsLibraryEnabled } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
 export { useSettingsPlace, type PlaceKind, type SettingsPlace } from "./settings-place";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -77,6 +77,7 @@ export function useSettingsContext(): LiveSettingsContext {
     environments: Boolean(ogb?.environments),
     installations: workspacesAvailable(state.config),
     skills: skillsLibraryEnabled(state.config),
+    helperTasks: helperTasksEnabled(state.config),
     advanced,
   };
 }

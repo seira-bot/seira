@@ -9,6 +9,7 @@ import { useTeamPeople } from "@/state/team-people";
 import { AdminOnly } from "../../AdminOnly";
 import { useProvidersRefused } from "@/lib/use-providers-refused";
 import { AccountRotationSettings } from "../../AccountRotationSettings";
+import { HelperModelsSettings } from "../../HelperModelsSettings";
 import { LimitReachedSettings } from "../../LimitReachedSettings";
 import { AutomaticRecoverySettings } from "../../AutomaticRecoverySettings";
 import { AiPoolSettings } from "../../AiPoolSettings";
@@ -231,6 +232,7 @@ export function BotsPage() {
     <SettingsGroup label={t("settings.bots.newBots")} block="new-bots">
       <SettingsRows><NewBotEffortRow /><DefaultBotSettings simple /></SettingsRows>
     </SettingsGroup>
+    <HelperModelsSettings />
     {!(ctx.team && !ctx.admin) && <AdvancedSection anchor="limits" also={["parallel", "group-turns", "tool-time", "bot-memory", "keep-warm"]}><SettingsGroup label={t("settings.simple.more.limits")} block="limits">
       <SettingsRows selectWidth={160}>
         <div data-settings-block="group-turns" className="contents"><RoomTurnTimeoutSettings /></div>

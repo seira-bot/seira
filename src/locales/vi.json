@@ -1885,6 +1885,7 @@
   "settings.threads.error": "Không thể lưu giới hạn luồng. Vui lòng thử lại.",
   "settings.recovery.title": "Tự động khôi phục",
   "settings.rotation.title": "Luân phiên tài khoản khi đạt giới hạn sử dụng",
+  "settings.helperModels.title": "Mô hình cho tác vụ trợ lý",
   "settings.recovery.enable": "Sử dụng mô hình dự phòng",
   "settings.recovery.scopeHanded": "Áp dụng cho các luồng bot trực tiếp, bao gồm Chief và việc đã giao. Không bao gồm kênh. Chỉ luồng này chuyển đổi; cài đặt mặc định của bot vẫn không thay đổi.",
   "settings.recovery.chooseEngine": "Chọn nhà cung cấp",
