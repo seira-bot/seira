@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import type { BeginTurnRequest, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffLimit, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
+import { messageWords } from "./thread-title.ts";
 import { composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
 import { handoffLimits } from "./runtime/handoff-limits.ts";
 import { Runtime } from "./runtime/runtime.ts";
@@ -377,6 +378,7 @@ export class RuntimeCoordinator implements Coordinator {
     const existing = this.store.get(req.id);
     if (existing) return this.project(existing);
     const { address, opener } = req;
+    const asked = messageWords(req.asked ?? "").slice(0, ASKED_MAX);
     const row = this.runtime.begin({
       id: req.id,
       origin: opener?.origin ?? runtimeOrigin(req.origin, address),
@@ -386,7 +388,7 @@ export class RuntimeCoordinator implements Coordinator {
       assignee: { botId: address.botId, destination: { kind: address.groupId ? "room_thread" : "standing_thread", threadId: address.threadId,
         ...(address.groupId ? { groupId: address.groupId } : {}) } },
       brief: req.brief.slice(0, BRIEF_MAX),
-      ...(req.asked ? { asked: req.asked.slice(0, ASKED_MAX) } : {}),
+      ...(asked ? { asked } : {}),
       level: req.level,
       ...(opener?.requester.kind === "external_runtime" ? { reply: "poll" as const } : {}),
       ...(req.goalRunId ? { goalRunId: req.goalRunId } : {}),

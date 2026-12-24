@@ -96,7 +96,7 @@ export interface Assignment {
   reply: Reply;
   /** The request, harness-stored (at most 12 000 characters). */
   brief: string;
-  /** On a root: the start of the message that its turn answers, as the conversation shows it. */
+  /** On a root: the first words of the message that its turn answers (`messageWords`). */
   asked?: string;
   /** The requester's own completion criterion, if it gave one. */
   doneWhen?: string;
