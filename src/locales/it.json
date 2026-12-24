@@ -2258,6 +2258,7 @@
   "settings.threads.error": "Impossibile salvare il limite delle discussioni. Riprova.",
   "settings.recovery.title": "Recupero automatico",
   "settings.rotation.title": "Alterna gli account al limite di utilizzo",
+  "settings.helperModels.title": "Modelli per le attività degli aiutanti",
   "settings.recovery.enable": "Usa un modello di riserva",
   "settings.recovery.scopeHanded": "Vale per le discussioni dirette con i bot, compreso il Capo di gabinetto e il lavoro affidato. Le chat di gruppo non sono incluse. Cambia solo questa discussione; le impostazioni predefinite del bot restano invariate.",
   "settings.recovery.chooseEngine": "Scegli un provider",

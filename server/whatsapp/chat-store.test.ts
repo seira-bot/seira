@@ -578,8 +578,8 @@ describe("a store of an earlier version", () => {
     const again = openChatStore({ dir });
     stores.push(again);
     expect(again.messages(number, person)).toMatchObject([{ text: "hello there", reactions: [] }]);
-    expect(again.storeReaction(number, react({ sender: annLid, sender_alt: person, at: 3_000 }))).toBe("stored");
-    expect(again.storeVote(number, vote({ voter: annLid, voter_alt: person, at: 3_000 }))).toBe("stored");
+    expect(again.storeReaction(number, react({ sender: annLid, sender_alt: person, at: msg().at + 1 }))).toBe("stored");
+    expect(again.storeVote(number, vote({ voter: annLid, voter_alt: person, at: msg().at + 1 }))).toBe("stored");
     for (const table of ["wa_reaction", "wa_vote"]) expect(count(dir, table)).toBe(1);
   });
 });

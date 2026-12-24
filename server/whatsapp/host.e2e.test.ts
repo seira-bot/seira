@@ -479,6 +479,31 @@ describe("a stop in the middle of a message (AC-29)", () => {
   });
 });
 
+describe("a line of an earlier version", () => {
+  it("has no mark, and does not hold up the server", async () => {
+    const app = seira();
+    const first = setup({ emit: [event("A1")], app, startTurn: () => new Promise(() => {}) });
+    first.host.start();
+    await eventually(() => app.lines.get("t1")?.length).toBe(1);
+    await first.host.stop();
+    const raw = new DatabaseSync(join(first.wa, "chats.db"));
+    raw.exec("UPDATE wa_message SET shown = NULL");
+    raw.close();
+    let rounds = 0;
+    const read = app.store.messagesFor;
+    // Without an end the rounds leave no time for a timer, so this ends them.
+    app.store.messagesFor = (thread) => {
+      if (++rounds > 50) void second.host.stop();
+      return read(thread);
+    };
+    const second = setup({ dir: first.dataDir, app });
+    second.host.start();
+    await eventually(() => second.look((chats) => chats.delivery.dueChats().length)).toBe(0);
+    expect(rounds).toBe(1);
+    expect(second.turns).toHaveLength(0);
+  });
+});
+
 describe("two chats of one person", () => {
   it("become one between the line and the restart, and the bot still gets the message that the line was not for", async () => {
     const app = seira(), lid = "2555010001@lid";

@@ -2485,6 +2485,7 @@
   "settings.threads.error": "스레드 한도를 저장하지 못했어요. 다시 시도하세요.",
   "settings.recovery.title": "자동 복구",
   "settings.rotation.title": "사용량 한도에서 계정 전환",
+  "settings.helperModels.title": "도우미 작업용 모델",
   "settings.recovery.enable": "백업 모델 사용",
   "settings.recovery.scopeHanded": "비서실장과 넘겨받은 작업을 포함한 봇과의 직접 스레드에 적용돼요. 채널은 포함되지 않아요. 해당 스레드만 전환되고 봇 기본값은 그대로예요.",
   "settings.recovery.chooseEngine": "제공자 선택",

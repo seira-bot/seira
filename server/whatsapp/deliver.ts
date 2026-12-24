@@ -167,7 +167,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       if (before >= 0) {
         // The server stopped after the line was written. If the bot did not answer, the person has to look. What came
         // after that line was in no turn yet, and neither was a message of a chat that joined this one.
-        delivery.settle(due.filter(({ shown }) => shown));
+        // The message that the line names always goes, so this comes to an end also without a mark.
+        delivery.settle(due.filter(({ seq, shown }) => shown || `${LINE_ID}${seq}` === rows[before]!.sendId));
         delivery.setWaiting(numberId, chat, !rows.slice(before + 1).some((row) => row.role === "bot"));
         return run();
       }

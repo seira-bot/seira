@@ -35,6 +35,7 @@ export interface SettingsContext {
   environments: boolean;
   installations: boolean;
   skills: boolean;
+  helperTasks?: boolean;
   sharing?: boolean;
   phonePush?: boolean;
   updatesConsent: boolean;
@@ -223,6 +224,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "run-review", page: "bots", anchor: "run-review", labelKey: "runReview.title", advanced: true,
     synonyms: ["review wasteful runs", "review and improve", "wasteful", "needs a look", "review written by", "improve runs", "causes", "review bot work"] },
   { id: "new-bots", page: "bots", anchor: "new-bots", labelKey: "settings.bots.newBots", synonyms: ["defaults", "effort", "reasoning", "preset", "share as preset"] },
+  { id: "helper-models", page: "bots", anchor: "helper-models", labelKey: "settings.helperModels.title", when: (ctx) => ctx.helperTasks === true,
+    synonyms: ["helper tasks", "helpers", "subagents", "subagent groups", "allowed models"] },
   { id: "limits", page: "bots", anchor: "limits", labelKey: "settings.simple.more.limits", when: adminPage, advanced: true, synonyms: ["limits", "timeout", "tool time limit", "memory for bots", "bot memory", "memory limit", "ram", "keep warm"] },
   { id: "parallel", page: "bots", anchor: "parallel", labelKey: "settings.threads.title", sectionKey: "settings.simple.more.limits", when: adminPage, advanced: true, synonyms: ["parallel threads", "parallel", "threads", "concurrency"] },
   { id: "group-turns", page: "bots", anchor: "group-turns", labelKey: "settings.roomTurns.title", sectionKey: "settings.simple.more.limits", when: adminPage, advanced: true, synonyms: ["group turns", "group", "turns"] },
