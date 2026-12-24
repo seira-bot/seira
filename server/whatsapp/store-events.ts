@@ -128,7 +128,7 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
   }
 
   const stop = driver.onEvent((event: WhatsAppDriverEvent) => {
-    if (options.accepts?.(event.number) === false) {
+    if ("number" in event && options.accepts?.(event.number) === false) {
       if ("ackToken" in event) answer(event.ackToken, "failed");
       return;
     }
