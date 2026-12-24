@@ -237,8 +237,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "page-changes",
     name: "Keep or Undo on a page",
-    place: "a bar at the foot of the open document, sheet or whiteboard, after a bot changed it",
-    does: "Says how many places a bot changed since the person last kept the page. Keep accepts them; Undo, if offered, takes them back. The page's name above the message box means the next message is about it; its X leaves it out.",
+    place: "a bar on the open document, sheet or whiteboard, after a bot changed it",
+    does: "Says how many places a bot changed since the person last kept the page. Keep accepts them; Undo, if offered, takes them back. The page's name or picked cells above the message box mean the next message is about them; X leaves them out.",
   },
   {
     id: "waits",
