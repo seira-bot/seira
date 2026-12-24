@@ -33,12 +33,13 @@ describe("the import of older messages", () => {
     expect(chats.imports.list()).toEqual([{ number: "n1", state: "running", messages: 0, chats: 0 }]);
     chats.storeMany("n1", [old("A1", ANN), old("A2", ANN), old("B1", BEN)], "history");
     chats.store("n1", old("A3", ANN), "live");
+    chats.store("n1", { chat: BEN, id: "B1", sender: BEN, from_me: false, at: NOW, kind: "text", change: "delete" }, "live");
     chats.storeMany("n2", [old("C1", BEN)], "history");
     chats.imports.batch("n1", false);
-    expect(chats.imports.list()).toEqual([{ number: "n1", state: "running", messages: 3, chats: 2 }]);
+    expect(chats.imports.list()).toEqual([{ number: "n1", state: "running", messages: 2, chats: 1 }]);
     chats.storeMany("n1", [old("B2", BEN)], "history");
     chats.imports.batch("n1", true);
-    expect(chats.imports.list()).toEqual([{ number: "n1", state: "done", messages: 4, chats: 2 }]);
+    expect(chats.imports.list()).toEqual([{ number: "n1", state: "done", messages: 3, chats: 2 }]);
   });
 
   it("goes on with the right counts after a restart in the middle", () => {

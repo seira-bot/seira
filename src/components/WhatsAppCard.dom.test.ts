@@ -378,6 +378,38 @@ describe("the WhatsApp card on the install routes", () => {
     expect(card()).not.toBeNull();
   });
 
+  it("shows the card at once on the Numbers page that opens after a link", async () => {
+    view = { phase: "installed" };
+    await open();
+    expect(card()).toBeNull();
+    post = async () => ({ status: 201, body: { id: "L1", phase: "linked", number: "n9", phone: "+15550100505" } });
+    await click("Link a number");
+    imports = [{ number: "n9", state: "running", messages: 0, chats: 0 }];
+    await act(async () => { document.querySelector("[data-whatsapp-link]")!.parentElement!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    await pass(0);
+    expect(document.querySelector("[data-whatsapp-link]")).toBeNull();
+    expect(document.querySelector("[role=dialog] [data-whatsapp-import=running]")).not.toBeNull();
+    expect(document.querySelectorAll("[data-whatsapp-import]")).toHaveLength(1);
+  });
+
+  it("looks once more when the import is gone for a moment, and not again after that", async () => {
+    view = { phase: "installed" };
+    const running: WhatsAppImport[] = [{ number: "n1", state: "running", messages: 2, chats: 1 }];
+    imports = running;
+    await open();
+    imports = [];
+    await pass(WHATSAPP_IMPORT_POLL_MS);
+    expect(card()).toBeNull();
+    imports = running;
+    await pass(WHATSAPP_IMPORT_SLOW_POLL_MS);
+    expect(card()).not.toBeNull();
+    imports = [];
+    await pass(WHATSAPP_IMPORT_POLL_MS + WHATSAPP_IMPORT_SLOW_POLL_MS);
+    const ended = importReads();
+    await pass(120_000);
+    expect(importReads()).toBe(ended);
+  });
+
   it("asks for no import before WhatsApp is installed", async () => {
     view = { phase: "idle", totalMb: 21.5 };
     await open();

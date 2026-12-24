@@ -32,6 +32,8 @@ export function useWhatsAppImports(enabled: boolean): WhatsAppImportsControls {
     let stop = new AbortController();
     let over = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** The last answer had a card. One empty answer after it can be a server that is just starting WhatsApp. */
+    let had = false;
     const read = async () => {
       clearTimeout(timer);
       stop.abort();
@@ -43,7 +45,8 @@ export function useWhatsAppImports(enabled: boolean): WhatsAppImportsControls {
         const shown = answer.imports.filter(({ number }) => !closed.current.has(number));
         setImports(shown);
         if (shown.some(({ state }) => state === "running")) next = WHATSAPP_IMPORT_POLL_MS;
-        else if (shown.some(({ state }) => state === "stopped")) next = WHATSAPP_IMPORT_SLOW_POLL_MS;
+        else if (shown.some(({ state }) => state === "stopped") || (had && answer.imports.length === 0)) next = WHATSAPP_IMPORT_SLOW_POLL_MS;
+        had = answer.imports.length > 0;
       } catch (error) {
         if (over || mine.signal.aborted) return;
         if (error instanceof ApiError && error.status >= 400 && error.status < 500) setImports([]);

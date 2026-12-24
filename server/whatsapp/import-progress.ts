@@ -27,6 +27,8 @@ export function openImportProgress(db: DatabaseSync, options: { now: () => numbe
     done INTEGER NOT NULL DEFAULT 0,
     closed INTEGER NOT NULL DEFAULT 0
   )`);
+  // The counts are read every few seconds while an import runs, and a number can have hundreds of thousands of messages.
+  db.exec("CREATE INDEX IF NOT EXISTS wa_message_imported ON wa_message (number_id, chat_jid) WHERE source = 'history' AND deleted = 0");
   const add = db.prepare("INSERT OR IGNORE INTO wa_import (number_id) VALUES (?)");
   const finish = db.prepare("UPDATE wa_import SET done = 1 WHERE number_id = ?");
   const hide = db.prepare("UPDATE wa_import SET closed = 1 WHERE number_id = ? AND closed = 0");
