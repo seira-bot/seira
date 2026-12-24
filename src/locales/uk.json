@@ -4079,6 +4079,7 @@
   "settings.profile.awayEmails": "Писати мені, коли мене немає",
   "settings.recovery.title": "Автоматичне відновлення",
   "settings.rotation.title": "Змінювати акаунти в разі досягнення ліміту",
+  "settings.helperModels.title": "Моделі для завдань помічників",
   "settings.runCard.show": "Показувати картку запуску",
   "settings.savedSteps.title": "Повторювати завдання на комп’ютері без ШІ",
   "settings.section.activity": "Активність",

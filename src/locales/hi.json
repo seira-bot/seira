@@ -3652,6 +3652,7 @@
   "settings.profile.awayEmails": "जब मैं दूर रहूँ तो मुझे ईमेल करें",
   "settings.recovery.title": "स्वचालित रिकवरी",
   "settings.rotation.title": "उपयोग सीमा पर खाते बदलें",
+  "settings.helperModels.title": "सहायक कार्यों के लिए मॉडल",
   "settings.runCard.show": "रन कार्ड दिखाएँ",
   "settings.savedSteps.title": "बिना AI के कंप्यूटर के काम दोहराएँ",
   "settings.section.activity": "गतिविधि",

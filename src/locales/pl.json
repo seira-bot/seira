@@ -2305,6 +2305,7 @@
   "settings.threads.error": "Nie udało się zapisać limitu wątków. Spróbuj ponownie.",
   "settings.recovery.title": "Automatyczne odzyskiwanie",
   "settings.rotation.title": "Zmieniaj konta po osiągnięciu limitu użycia",
+  "settings.helperModels.title": "Modele do zadań pomocników",
   "settings.recovery.enable": "Użyj modelu zapasowego",
   "settings.recovery.scopeHanded": "Dotyczy bezpośrednich wątków bota, w tym pracy szefa sztabu i pracy przekazanej. Czaty grupowe nie są objęte. Przełącza się tylko ten wątek; domyślne ustawienia bota pozostają bez zmian.",
   "settings.recovery.chooseEngine": "Wybierz dostawcę",

@@ -532,6 +532,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["runReviews"],
   },
   {
+    id: "helper-models",
+    name: "Models for helper tasks",
+    place: "Settings → You and your bots → Models for helper tasks (Advanced or Panel), on a server where helper tasks are on",
+    does: "The AI providers and models that helper tasks may use, chosen by each person for the tasks they approve. Nothing is allowed at first. Their spending counts for who approved. Taking a model back ends tasks that run on it.",
+  },
+  {
     id: "machine-budget",
     name: "Heavy work and team size on this computer",
     place: "a bot's own work; Settings → You and your bots → Limits (Advanced or Panel); the new bot dialog; the team suggestion card",
