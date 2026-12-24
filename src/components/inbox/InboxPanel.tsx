@@ -34,7 +34,7 @@ export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }
   const needs = useNeedsYou();
   const { state, dispatch } = useStore();
   const showThreads = useShowThreads();
-  const { shown: everyEvent, events: allEvents } = useInboxEvents(view);
+  const { shown: everyEvent, events: allEvents, unread: unreadEvents } = useInboxEvents(view);
   const activity = useInboxActivity(view, recent, useMemo(() => new Set(allEvents.filter((entry) => !entry.read).map((entry) => entry.threadId)), [allEvents]));
   const panel = useInboxPanel();
   const markingAll = useInboxMarkingAll();
@@ -102,7 +102,6 @@ export function InboxPanel({ recent = [] }: { recent?: readonly ThreadTarget[] }
   useEffect(() => { latestOpenEvent.current = openEvent; });
   const onOpenEvent = useCallback((entry: NotificationLogEntry) => latestOpenEvent.current(entry), []);
   const unreadRows = view?.rows.some((row) => row.unread) ?? false;
-  const unreadEvents = allEvents.some((entry) => !entry.read);
   const markAllRead = () => {
     if (unreadRows) markAllInboxRead();
     if (!unreadEvents) return;

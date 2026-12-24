@@ -13,6 +13,7 @@ vi.mock("../../state/api", () => ({
 }));
 
 import { reducer, initialState, StoreContext, type Action, type AppState, type Bot } from "@/state/store";
+import { setNeedsYou } from "@/state/needs-you";
 import { closeInbox, currentInboxPanel, openInbox, setInboxView } from "@/state/inbox";
 import { setInboxEveryEvent } from "@/lib/notification-preferences";
 import { INBOX_NOW, approvalRow, inboxView, questionRow, reportRow } from "@/testing/inbox-fixture";
@@ -69,6 +70,7 @@ afterEach(() => {
   setInboxEveryEvent(false);
   closeInbox();
   setInboxView(null);
+  setNeedsYou(null);
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
@@ -199,6 +201,19 @@ describe("every event under For your info", () => {
     expect(server.calls, "the lines are read already").not.toContain("POST /api/inbox/read-all");
     expect(server.calls).toContain("POST /api/notifications/read-all");
     expect(state.notifications.every((one) => one.read)).toBe(true);
+  });
+
+  it("offers Mark all as read while an answered ask is the only event the server has unread", async () => {
+    state = { ...state, notifications: [event("answered", "question", 5, { requestId: "req-answered" })] };
+    act(() => { setInboxView(inboxView([])); setNeedsYou([]); });
+    await draw();
+    expect(document.querySelector("[data-inbox-mark-all]"), "events are not shown").toBeNull();
+    setInboxEveryEvent(true);
+    await draw();
+    expect(document.querySelector('[data-inbox-event="answered"]')!.hasAttribute("data-unread")).toBe(false);
+    await click("[data-inbox-mark-all]");
+    expect(server.calls).toContain("POST /api/notifications/read-all");
+    expect(document.querySelector("[data-inbox-mark-all]")).toBeNull();
   });
 
   it("turns on and off from Inbox options", async () => {
