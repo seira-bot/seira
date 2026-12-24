@@ -292,8 +292,9 @@ function stalled(card: BoardCard, rest: Rest, now: number): BoardCard {
   if (card.kind !== "thread" || card.column !== "working" || !threadId || now - card.updatedAt < BOARD_STUCK_MS) return card;
   if (rest.snoozed(threadId) || rest.healthyWait(threadId)) return card;
   const work = handedOut(rest.handoffs, threadId);
-  const held = (row: HandoffRow) => !HANDOFF_OVER.has(row.status)
-    && ((row.status === "waiting" && Boolean(row.question) && !row.decide) || rest.asksPerson(row.threadId) || rest.healthyWait(row.threadId));
+  // A hand-off completes with its bot's turn, while a wait that the turn made stays open.
+  const held = (row: HandoffRow) => rest.healthyWait(row.threadId)
+    || (!HANDOFF_OVER.has(row.status) && ((row.status === "waiting" && Boolean(row.question) && !row.decide) || rest.asksPerson(row.threadId)));
   if (work.some(held)) return card;
   const updatedAt = Math.max(card.updatedAt, ...work.map((row) => row.lastProgressAt ?? row.startedAt ?? row.createdAt));
   if (now - updatedAt < BOARD_STUCK_MS || (card.idle && !rest.openWait(threadId) && now - card.updatedAt >= BOARD_IDLE_DONE_MS)) return card;

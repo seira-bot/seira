@@ -234,9 +234,18 @@ describe("conversation cards", () => {
     }, everyone, NOW).cards.find((card) => card.id === "thread:i");
     expect(at({})).toMatchObject({ stuck: true });
     expect(at({ errors: 0 })).toMatchObject({ column: "working" });
+    expect(at({ errors: 0, status: "completed" })).toMatchObject({ column: "working" });
     expect(at({ errors: 7 })).toMatchObject({ stuck: true });
     expect(at({ activity: "waiting-on-you" })).toMatchObject({ column: "working" });
     expect(at({ activity: "waiting-on-you", status: "completed" })).toMatchObject({ stuck: true });
+  });
+
+  it("lets an idle conversation rest in Done three days after its own last message, whenever a teammate finished", () => {
+    const [card] = boardView({ runs: () => [], threads: threads(thread({ threadId: "i", updatedAt: NOW - 4 * 24 * HOUR })), handoffs: () => [
+      handoff({ id: "root", parentId: undefined, threadId: "i", status: "source" }),
+      handoff({ id: "leaf", parentId: "root", status: "completed", mode: "notify", lastProgressAt: NOW - 2 * 24 * HOUR }),
+    ] }, everyone, NOW).cards;
+    expect(card).toMatchObject({ id: "thread:i", column: "done", state: "completed" });
   });
 
   it("leaves a snoozed conversation quiet", () => {
