@@ -18,17 +18,22 @@ export function isNotificationFeedAction(action: { type: string }): action is No
   return FEED_ACTIONS.has(action.type);
 }
 
+/** The server keeps one unread entry for each person and room thread, so a newer reply takes the older one's place. */
+const replacedBy = (newer: NotificationLogEntry) => (entry: NotificationLogEntry): boolean =>
+  newer.kind === "thread-reply" && entry.kind === "thread-reply" && !entry.read && entry.id !== newer.id && entry.at <= newer.at
+  && entry.threadId === newer.threadId && entry.threadRootId === newer.threadRootId;
+
 /** Newest first. Hydration takes the server's copy of each entry it returns and keeps live entries it has not seen yet. */
 export function reduceNotificationFeed(feed: NotificationLogEntry[], action: NotificationFeedAction): NotificationLogEntry[] {
   switch (action.type) {
     case "notificationsHydrated": {
       const served = new Set(action.notifications.map((entry) => entry.id));
-      return [...feed.filter((entry) => !served.has(entry.id)), ...action.notifications]
+      return [...feed.filter((entry) => !served.has(entry.id) && !action.notifications.some((newer) => replacedBy(newer)(entry))), ...action.notifications]
         .sort((a, b) => b.at - a.at)
         .slice(0, NOTIFICATION_FEED_LIMIT);
     }
     case "notificationReceived":
-      return feed.some((entry) => entry.id === action.entry.id) ? feed : [action.entry, ...feed].slice(0, NOTIFICATION_FEED_LIMIT);
+      return feed.some((entry) => entry.id === action.entry.id) ? feed : [action.entry, ...feed.filter((entry) => !replacedBy(action.entry)(entry))].slice(0, NOTIFICATION_FEED_LIMIT);
     case "notificationRead":
       return feed.map((entry) => (entry.id === action.id && !entry.read ? { ...entry, read: true } : entry));
     case "notificationsRead": {

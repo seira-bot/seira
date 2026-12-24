@@ -358,6 +358,7 @@
   "server.notify.incident": "{who} hit a problem",
   "server.notify.delegationSettled": "{who} resumed with results",
   "server.notify.mention": "{who} mentioned you",
+  "server.notify.threadReply": "{who} replied in a thread in {room}",
   "server.notify.wait": "{who}'s wait is over",
   "server.notify.done": "{who} finished",
   "server.notify.inRoom": "{bot} in {room}",
@@ -2644,6 +2645,7 @@
   "notifications.status.signIn": "Sign-in",
   "notifications.status.secret": "Password or key",
   "notifications.status.mention": "Mention",
+  "notifications.status.threadReply": "Thread reply",
   "notifications.status.failed": "Failed",
   "notifications.status.deferred": "Deferred",
   "notifications.status.spend": "Spend",
@@ -15425,6 +15427,8 @@
   "page.change.undoFailed": "It couldn't be undone. Try again.",
   "page.chip.title": "Your message is about “{title}”",
   "page.chip.remove": "Leave “{title}” out of this message",
+  "page.chip.cell": "Cell {range}",
+  "page.chip.cells": "Cells {range}",
   "page.chip.item": "1 item selected",
   "page.chip.items": "{count} items selected"
 }

@@ -80,6 +80,19 @@ describe("one row for one reply", () => {
   });
 });
 
+describe("a reply in a thread of a group chat", () => {
+  const shown = (over: Partial<NotificationLogEntry>) => {
+    const result = threadsBesideEvents(unreadThreads({ bots: [], groups: [room([task("work")])] }, null, []), view([]), [event("reply", { kind: "thread-reply", groupId: "room", threadRootId: "root", ...over })]);
+    return { threads: ids(result.threads), events: result.events.map((entry) => entry.read) };
+  };
+
+  it("stands for the unread group chat only while it is unread itself and no older than what is unread there", () => {
+    expect(shown({})).toEqual({ threads: [], events: [false] });
+    expect(shown({ at: AT - 60 * MINUTE })).toEqual({ threads: ["work"], events: [false] });
+    expect(shown({ read: true })).toEqual({ threads: ["work"], events: [true] });
+  });
+});
+
 describe("readThreads", () => {
   afterEach(() => vi.unstubAllGlobals());
 

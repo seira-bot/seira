@@ -112,7 +112,7 @@ export function InboxPanel() {
       void postNotificationRead(`/api/notifications/${entry.id}/read`, dispatch);
     }
     if (phone) closeInbox();
-    openThread(dispatch, { botId: entry.botId, threadId: entry.threadId }, state, showThreads);
+    openThread(dispatch, { botId: entry.botId, threadId: entry.threadId, ...(entry.threadRootId ? { threadRootId: entry.threadRootId } : {}) }, state, showThreads);
   };
   const onOpenThread = (thread: AttentionThread) => {
     if (phone) closeInbox();

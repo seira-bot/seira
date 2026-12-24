@@ -103,6 +103,20 @@ To start replies on any message, point at it and click **Reply in thread**, or r
 
 **Reply in thread** is the only reply action in a group chat. An older message that quotes another one keeps its quote, and a click on the quote goes to the original message. A chat with one bot, or a chat between two bots, has no threads, so **Reply** there still quotes the message you answer.
 
+#### Notifications about replies
+
+Seira tells you when someone replies in a thread that you started or replied in: "Ada replied in a thread in Launch", with the start of the reply. Click the notification to open that thread's pane. A bot's final answer counts as a reply; the steps it takes, errors and stopped turns do not. Each reply gives you one notification at most, and a newer reply in the same thread replaces the one you have not read. Opening that thread marks the notification read; opening the group chat alone does not.
+
+You get none:
+
+- for your own reply;
+- on a device where that thread's pane is open in the window you are using (your other devices still show it);
+- when the reply already tells you in another way, because it tags you by name or asks you a question;
+- when you can no longer see the group chat;
+- for the answer of a bot whose notifications are off.
+
+A bot's answer also follows this device's switch for finished work in **Settings**. Where you are the only person, only the bots' answers notify you.
+
 ### Group token usage
 
 After a group participant finishes a turn, the group header shows the current thread's reported cost, or input tokens when no cost is reported. Hover over the compact badge for uncached input, cached input, and output, plus the latest participant's turn. Switching threads switches these figures too; other group threads and private chats are excluded.

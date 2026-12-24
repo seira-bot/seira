@@ -90,6 +90,14 @@ describe("notification routes", () => {
     expect(recentNotificationLog().filter((entry) => !entry.read).map((entry) => entry.id)).toEqual(["n3"]);
   });
 
+  it("opening a group chat leaves a reply in one of its threads unread", () => {
+    for (const entry of [{ ...sample, id: "r1", threadId: "room-t" }, { ...sample, id: "r2", threadId: "room-t", kind: "thread-reply" as const, groupId: "g1", threadRootId: "root" }]) insertNotificationLog(entry);
+    const broadcast = vi.fn();
+    readThreadNotifications("room-t", broadcast, notificationListedFor()({ kind: "loopback", scopes: ["admin", "client"] }));
+    expect(broadcast).toHaveBeenCalledExactlyOnceWith({ kind: "notifications.read", threadId: "room-t", ids: ["r1"] });
+    expect(recentNotificationLog().filter((entry) => entry.threadId === "room-t" && !entry.read).map((entry) => entry.id)).toEqual(["r2"]);
+  });
+
   it("lists a line about a bot with no conversation only to someone who sees the bot (AC-34)", () => {
     const auth: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
     const botLine = { ...sample, id: "b-line", threadId: undefined } as unknown as NotificationLogEntry;

@@ -219,6 +219,7 @@
   "server.notify.incident": "{who} hatte ein Problem",
   "server.notify.delegationSettled": "{who} macht mit den Ergebnissen weiter",
   "server.notify.mention": "{who} hat dich erwähnt",
+  "server.notify.threadReply": "{who} hat in einem Thread in {room} geantwortet",
   "server.notify.wait": "{who} muss nicht mehr warten",
   "server.notify.done": "{who} ist fertig",
   "server.notify.inRoom": "{bot} in {room}",

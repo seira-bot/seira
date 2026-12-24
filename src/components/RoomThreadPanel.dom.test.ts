@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import type { NotificationLogEntry } from "../../shared/notification";
 import type { Action, Bot, Group, Message } from "@/state/store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -35,6 +36,8 @@ const room = {
 let upload: Promise<void> | undefined;
 const posted: Array<Record<string, unknown>> = [];
 let refuse = false;
+const reads: string[] = [];
+let older: (() => Promise<Response>) | undefined;
 const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
 
 const { StoreProvider, useStore } = await import("@/state/store");
@@ -76,6 +79,8 @@ beforeAll(async () => {
       if (refuse) return Promise.resolve(new Response(JSON.stringify({ error: "no" }), { status: 409 }));
       return json({ ok: true, threadId: "elsewhere", queued: true, queueId: "q" });
     }
+    if (path.startsWith("/api/notifications/")) { reads.push(path); return json({ ok: true }); }
+    if (path.startsWith("/api/threads/room-thread/messages?") && older) return older();
     return json({});
   });
   host = document.createElement("div");
@@ -122,6 +127,19 @@ it("shows a sent reply in the thread before the server answers", async () => {
   expect(panel()!.textContent).toContain("Enter sends");
   await settle();
   expect(posted).toEqual([expect.objectContaining({ text: "Enter sends", threadRootId: "root" })]);
+});
+
+it("reads what was sent to the person about this thread while it is open and in front, and nothing else", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const reply = (id: string, threadRootId: string) => ({ id, kind: "thread-reply", at: 5, read: false, botId: "mira", botName: "Mira", threadId: "room-thread", threadRootId, title: "Mira replied", body: "On it" }) as NotificationLogEntry;
+  await act(async () => { storeDispatch!({ type: "notificationReceived", entry: reply("this", "root") }); storeDispatch!({ type: "notificationReceived", entry: reply("other", "another-root") }); });
+  await settle();
+  expect(reads).toEqual([]);
+  focus.mockReturnValue(true);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await settle();
+  expect(reads).toEqual(["/api/notifications/this/read"]);
+  focus.mockRestore();
 });
 
 it("closes with Escape and with the close button", async () => {
@@ -339,6 +357,30 @@ it("shows a failed turn and a stopped turn of the thread in the pane, with Retry
   const retry = [...other.querySelectorAll('[data-room-thread-step="stopped"] button')].find((button) => button.textContent?.includes("Retry")) as HTMLButtonElement;
   await act(async () => { retry.click(); });
   expect(sent).toEqual([expect.objectContaining({ type: "sendGroup", text: "Once more", threadRootId: "root" })]);
+  act(() => otherRoot.unmount());
+  other.remove();
+});
+
+it("loads older messages until the thread's first one is there, and says so when it cannot", async () => {
+  const group = { ...room, hasMore: true, messages: [line("late", "A late reply", { threadRootId: "old-root" })] } as Group;
+  const other = document.createElement("div");
+  document.body.append(other);
+  const otherRoot = createRoot(other);
+  const got: Action[] = [];
+  const draw = (rootId: string) => act(async () => { otherRoot.render(createElement(StoreProvider, null, createElement(RoomThreadPanel, { key: rootId, group, members: bots, rootId, dispatch }))); });
+  const dispatch = (action: Action) => { got.push(action); };
+  let answer!: (response: Response) => void;
+  older = () => new Promise((resolve) => { answer = resolve; });
+  await draw("old-root");
+  expect(other.textContent).toContain("Loading…");
+  await act(async () => { answer(new Response(JSON.stringify({ messages: [line("old-root", "Where it began")], hasMore: true }))); });
+  await settle();
+  expect(got).toEqual([expect.objectContaining({ type: "olderMessages", threadId: "room-thread", hasMore: true, messages: [expect.objectContaining({ id: "old-root" })] })]);
+  older = () => Promise.reject(new Error("offline"));
+  await draw("never");
+  await settle();
+  expect(other.textContent).toContain("This message is no longer available.");
+  older = undefined;
   act(() => otherRoot.unmount());
   other.remove();
 });
