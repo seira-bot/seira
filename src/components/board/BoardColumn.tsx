@@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import type { Bot } from "@/state/store";
 import { BoardCardButton } from "./BoardCardButton";
+import { GoalCard } from "./GoalCard";
 import { closerName, todoGroups } from "./board-model";
 import type { TodoLine } from "./todo-line";
 
@@ -14,10 +15,12 @@ const GROUP_LABELS: Record<BoardTodoGroup, LocaleKey> = {
   scheduled: "board.group.scheduled",
 };
 
-export function BoardColumn({ id, label, cards, bots, openId, onOpen, lineOf, actionOf, top, note }: {
+export function BoardColumn({ id, label, cards, parts, bots, openId, onOpen, lineOf, actionOf, top, note }: {
   id: string;
   label: LocaleKey;
   cards: readonly BoardCard[];
+  /** The parts of each goal card, by its id. */
+  parts: ReadonlyMap<string, readonly BoardCard[]>;
   bots: readonly Bot[];
   openId: string | null;
   onOpen: (card: BoardCard) => void;
@@ -29,7 +32,9 @@ export function BoardColumn({ id, label, cards, bots, openId, onOpen, lineOf, ac
   note?: ReactNode;
 }) {
   const botOf = (botId: string | undefined) => (botId ? bots.find((bot) => bot.id === botId) : undefined);
-  const row = (card: BoardCard) => (
+  const row = (card: BoardCard) => card.kind === "goal" ? (
+    <GoalCard key={card.id} card={card} parts={parts.get(card.id) ?? []} bots={bots} openId={openId} onOpen={onOpen} />
+  ) : (
     <BoardCardButton key={card.id} card={card} bot={botOf(card.botId)} fromBot={botOf(card.fromBotId)} closer={closerName(card, bots)} selected={openId === card.id}
       onOpen={() => onOpen(card)} line={lineOf(card)} action={actionOf(card)} />
   );

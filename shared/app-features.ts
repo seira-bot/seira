@@ -745,7 +745,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
-    does: "Bot work in To do, Working, Needs you and Done, by column or bot, with a thread's latest words. Coming up: routines now or in the next 24 h. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop or follow up.",
+    does: "Bot work in To do, Working, Needs you and Done, by column or bot. The hand-offs of one goal are one card with a row each. Coming up: routines in the next 24 h. New todo or N adds work. Open a card or row to answer, start, stop or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
     releaseNotes: ["boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },

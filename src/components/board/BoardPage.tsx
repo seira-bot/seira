@@ -25,7 +25,7 @@ import { chiefFirst, defaultTodoBotId, isNewTodoKey, readLastTodoBot } from "./n
 import { PickerMenu } from "./PickerMenu";
 import { TodoBotMenu } from "./TodoBotMenu";
 import { TodoPanel } from "./TodoPanel";
-import { COLUMNS, allDone, cardsIn, closerName, doneTodayIn, isOpenTodo, isTodoCard, needsYouTotal, visibleCards } from "./board-model";
+import { COLUMNS, allDone, cardsIn, closerName, doneTodayIn, isOpenTodo, isTodoCard, looseCards, needsYouTotal, underGoals, visibleCards } from "./board-model";
 import { readBoardViewMode, writeBoardViewMode, type BoardViewMode } from "./board-view-mode";
 import { moveTodoCard } from "./todo-actions";
 import { todoLine, todoMap } from "./todo-line";
@@ -55,6 +55,8 @@ export function BoardPage() {
   const menuBots = useMemo(() => chiefFirst(bots), [bots]);
   const todos = useMemo(() => todoMap(todoState.todos), [todoState.todos]);
   const cards = useMemo(() => visibleCards(board.cards, filter), [board.cards, filter]);
+  const loose = useMemo(() => looseCards(board.cards, filter), [board.cards, filter]);
+  const { top, parts } = useMemo(() => underGoals(cards), [cards]);
   const open = openId ? cards.find((card) => card.id === openId) : undefined;
   const filterBot = filter ? bots.find((bot) => bot.id === filter) : undefined;
   const botOf = (card: BoardCard) => state.bots.find((bot) => bot.id === card.botId);
@@ -99,10 +101,10 @@ export function BoardPage() {
   });
   usePageRequest("new-todo", () => { if (!openId && !adding) startAdding(); });
   const chooseView = (next: BoardViewMode) => { setMode(next); writeBoardViewMode(next); };
-  const counts = Object.fromEntries(COLUMNS.map((column) => [column.id, cardsIn(cards, column.id).length])) as Record<BoardColumnId, number>;
+  const counts = Object.fromEntries(COLUMNS.map((column) => [column.id, cardsIn(column.id === "needs-you" ? loose : top, column.id).length])) as Record<BoardColumnId, number>;
   if (needs) counts["needs-you"] = needsYouTotal(needs, filter);
   const empty = board.loaded && cards.length === 0 && !adding;
-  const finished = doneTodayIn(cards).length;
+  const finished = doneTodayIn(top).length;
   const doneNote = allDone(cards, board.cards, needs) && (
     <div data-board-all-done="" className="px-2 py-6 text-center">
       <SeiraCharacter state="happy" size={64} className="mx-auto mb-2" />
@@ -139,7 +141,7 @@ export function BoardPage() {
       {COLUMNS.map((column) => <div key={column.id} className="h-24 animate-pulse rounded-xl bg-inset motion-reduce:animate-none" />)}
     </div>
   ) : mode === "bybot" ? (
-    <ByBotView cards={cards} allCards={board.cards} bots={bots} filter={filter} picker={picker} todos={todos} openId={openId} narrow={narrow} form={form} onOpen={openCard} />
+    <ByBotView cards={loose} allCards={board.cards} bots={bots} filter={filter} picker={picker} todos={todos} openId={openId} narrow={narrow} form={form} onOpen={openCard} />
   ) : empty ? (
     <section data-board-empty="" className="px-6 py-16 text-center">
       <SeiraCharacter state="sleep" size={96} className="mx-auto mb-2" />
@@ -149,7 +151,7 @@ export function BoardPage() {
   ) : (
     <div id="board-tabpanel" role={narrow ? "tabpanel" : undefined} aria-labelledby={narrow ? `board-tab-${tab}` : undefined} className="flex min-h-0 flex-1 gap-4 px-4 sm:px-6">
       {columns.map((column) => (
-        <BoardColumn key={column.id} id={column.id} label={column.label} cards={cardsIn(cards, column.id)} bots={state.bots} openId={openId} onOpen={openCard}
+        <BoardColumn key={column.id} id={column.id} label={column.label} cards={cardsIn(top, column.id)} parts={parts} bots={state.bots} openId={openId} onOpen={openCard}
           lineOf={(card) => card.kind === "todo" ? todoLine(card, lineCtx) : null} actionOf={chooseBot} top={column.id === "todo" ? form ?? addRow : undefined} note={column.id === "needs-you" ? doneNote : undefined} />
       ))}
     </div>
