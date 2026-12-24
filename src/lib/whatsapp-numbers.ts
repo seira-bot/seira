@@ -95,6 +95,9 @@ function undo(): void {
   if (removals.held) changeRemovals({ held: null, hidden: without(removals.held.id) });
 }
 
+/** The numbers that were removed in this window, also while Undo can still bring one back. */
+export const useRemovedWhatsAppNumbers = (): ReadonlySet<string> => useSyncExternalStore(subscribe, currentRemovals, currentRemovals).hidden;
+
 const refused = (error: unknown): boolean => error instanceof ApiError && error.status >= 400 && error.status < 500;
 
 /**

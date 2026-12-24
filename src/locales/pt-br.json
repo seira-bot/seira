@@ -9277,7 +9277,6 @@
   "apps.whatsapp.numbers.status.paused": "Pausado pelo WhatsApp",
   "apps.whatsapp.numbers.status.pausedUntil": "Pausado pelo WhatsApp até {time}",
   "apps.whatsapp.numbers.status.updating": "Atualizando…",
-  "apps.whatsapp.numbers.status.phoneOffline": "Celular offline há {days} dias",
   "apps.whatsapp.numbers.tabs": "Seções do número",
   "apps.whatsapp.numbers.tab.chats": "Conversas",
   "apps.whatsapp.numbers.tab.activity": "Atividade",

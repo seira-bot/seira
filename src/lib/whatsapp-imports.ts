@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError } from "@/state/api";
+import { useRemovedWhatsAppNumbers } from "@/lib/whatsapp-numbers";
 import type { WhatsAppImport } from "../../shared/whatsapp-import";
 
 const ROUTE = "/api/whatsapp/imports";
@@ -17,9 +18,12 @@ export interface WhatsAppImportsControls {
   refresh: () => void;
 }
 
-/** The imports of older messages while `enabled`: read once, again when the window gets the focus, and until all are done. */
+/** The imports of older messages while `enabled`: read once, again when the window gets the focus, and until all are done. A number
+ * that is removed takes its card with it, and Undo brings it back. */
 export function useWhatsAppImports(enabled: boolean): WhatsAppImportsControls {
-  const [imports, setImports] = useState<readonly WhatsAppImport[]>([]);
+  const [all, setImports] = useState<readonly WhatsAppImport[]>([]);
+  const removed = useRemovedWhatsAppNumbers();
+  const imports = useMemo(() => all.filter(({ number }) => !removed.has(number)), [all, removed]);
   /** Closed here. A read that was on its way must not bring the card back. */
   const closed = useRef<Set<string>>(new Set());
   const again = useRef<() => void>(() => {});

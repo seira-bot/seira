@@ -8599,7 +8599,6 @@
   "apps.whatsapp.numbers.status.paused": "Paused by WhatsApp",
   "apps.whatsapp.numbers.status.pausedUntil": "Paused by WhatsApp until {time}",
   "apps.whatsapp.numbers.status.updating": "Updating…",
-  "apps.whatsapp.numbers.status.phoneOffline": "Phone offline for {days} days",
   "apps.whatsapp.numbers.tabs": "Number sections",
   "apps.whatsapp.numbers.tab.chats": "Chats",
   "apps.whatsapp.numbers.tab.activity": "Activity",
