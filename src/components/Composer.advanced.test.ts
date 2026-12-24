@@ -130,7 +130,7 @@ describe("the Advanced composer card", () => {
     expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
   });
 
-  it("holds voice in the round slot when empty and Send with text, and Stop at the end while the bot works", () => {
+  it("holds voice in the round slot when empty and Send with text, and Stop left of it while the bot works", () => {
     render({ bot });
     expect(slotState()).toBe("voice");
     restoreComposerDraft(draft, { text: "hello", attachments: [] });
@@ -141,7 +141,7 @@ describe("the Advanced composer card", () => {
     render({ bot: { ...bot, color: "teal", busy: true } });
     expect(slotState()).toBe("voice");
     const stop = container.querySelector<HTMLButtonElement>("[data-composer-stop]")!;
-    expect(container.querySelector("[data-composer-actions]")!.lastElementChild).toBe(stop);
+    expect(stop.nextElementSibling).toBe(container.querySelector("[data-composer-slot]"));
     expect(stop.getAttribute("aria-label")).toBe("Stop Atlas");
     click(stop);
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "interrupt", botId: "atlas", threadId: "atlas-thread" });

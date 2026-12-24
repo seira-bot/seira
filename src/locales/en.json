@@ -4678,7 +4678,7 @@
   "onboarding.tour.groups": "In a group chat, @ groups in its settings lets you name some of its bots, such as Reviewers, and reach them with one @.",
   "onboarding.tour.estates-server": "On a Seira you host yourself, Settings → Overview → Estates shows where new Estates go and whether it is connected to the Estates service. The --estates option serves your Estates from that Seira itself.",
   "onboarding.tour.linked-work": "“From” beside a thread names the other Seira that sent its work. Admins see each hand-off in Settings → Data → Activity.",
-  "onboarding.tour.working": "While a bot works, choose Add now or Send after beside Send. Stop is always at the end of the message box.",
+  "onboarding.tour.working": "While a bot works, choose Add now or Send after in the message box. Stop is left of Send and stays in its place.",
   "onboarding.card.custom": "Type your own answer",
   "onboarding.card.dismiss": "Dismiss question",
   "onboarding.spot.gotIt": "Got it",

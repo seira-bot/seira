@@ -5,8 +5,8 @@ import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
 import { BAR_PILL, SIMPLE_CONTROL } from "./composer-simple";
 
-/** Stop sits at the end of the bar for as long as the bot works, whatever is in the field: it never trades places with
- * Send. On a phone it is a 44 px pill in the row above the field. */
+/** Stop has its own place left of the round slot for as long as the bot works, so it never lands where Send was. In a box
+ * of 400 px or less it is only its icon. On a phone it is a 44 px pill in the row above the field. */
 export function ComposerStopButton({ name, onStop, touch = false }: { name: string; onStop: () => void; touch?: boolean }) {
   return (
     <button
@@ -16,10 +16,10 @@ export function ComposerStopButton({ name, onStop, touch = false }: { name: stri
       title={t("composer.stop.name", { name })}
       data-composer-stop
       data-ui={ui("composer.stop")}
-      className={cn(BAR_PILL, touch ? "h-11 px-4 text-[15px]" : "h-8 px-3 text-[13px]")}
+      className={cn(BAR_PILL, touch ? "h-11 px-4 text-[15px]" : "h-8 px-3 text-[13px] @max-[400px]/composer:w-8 @max-[400px]/composer:justify-center @max-[400px]/composer:px-0")}
     >
       <Square size={touch ? 12 : 10} aria-hidden="true" className="fill-current" />
-      {t("chat.stop")}
+      <span className={cn(!touch && "@max-[400px]/composer:hidden")}>{t("chat.stop")}</span>
     </button>
   );
 }

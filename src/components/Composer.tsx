@@ -186,7 +186,7 @@ export function Composer({
     (sent: ComposerDraftSnapshot) => {
       if (recoverFailedComposerSend(sent) === "restored") {
         restoreMentionPicks(sent.draftId, sent.mentions); if (sent.reply) onRestoreReply?.(sent.reply, sent.threadId);
-        if (sent.followUp === "restart") chooseFollowUp(sent.threadId, "restart");
+        if (sent.followUp === "restart") chooseFollowUp(sent.threadId, "restart", sent.turn);
       }
     },
     [onRestoreReply],
@@ -335,7 +335,8 @@ export function Composer({
     blocking,
   );
   const roomSteers = Boolean(group) && roomSteersQueued(canSteer, groupBusyBotId);
-  const chosenFollowUp = useChosenFollowUp(threadId, busy && !group);
+  const turn = bot?.turnStartedAt ?? 0;
+  const chosenFollowUp = useChosenFollowUp(threadId, busy && !group ? turn : undefined);
   /** The waiting message on its way into the running turn, or "all" for the whole queue. */
   const [steering, setSteering] = useState<string | null>(null);
   const interruptTurn = () => {
@@ -473,7 +474,7 @@ export function Composer({
       reply: replyTo ?? null,
       replyToId: replyTo?.id,
       threadId,
-      channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
+      channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp, turn,
     };
     if (group) {
       const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId);
@@ -541,7 +542,7 @@ export function Composer({
       onSend={(alternate) => send(followUpFor(alternate))} menu={whenMenu} />
   );
   const whenControl = hasContent && !locked && busy && (whenMenu
-    ? <ComposerWhenToSend menu={whenMenu} touch={singleRow} onChoose={(choice) => { chooseFollowUp(threadId, choice); requestAnimationFrame(() => inputRef.current?.focus()); }} />
+    ? <ComposerWhenToSend menu={whenMenu} touch={singleRow} onChoose={(choice) => { chooseFollowUp(threadId, choice, turn); requestAnimationFrame(() => inputRef.current?.focus()); }} />
     : <span className={cn("shrink-0 font-medium text-ink-secondary", singleRow ? "text-[15px]" : "text-[13px]")}>{t("composer.when.queue")}</span>);
   const formatEdit = (edit: ComposerFormatEdit) => { editText(edit.text); setCaret(edit.end); }, formatId = useId();
   const formatToolbar = !locked && <FormatToolbar id={formatId} inputRef={inputRef} text={text} onEdit={formatEdit} disabled={blocking} dock={singleRow} />;
@@ -772,8 +773,8 @@ export function Composer({
             {singleRow ? <>{callControl}{sendControl}</> : <>
               {slotState !== "voice" && callControl}
               {whenControl}
-              {slotContent && <ComposerSlot state={slotState}>{slotContent}</ComposerSlot>}
               {stopControl}
+              {slotContent ? <ComposerSlot state={slotState}>{slotContent}</ComposerSlot> : stopControl && <span aria-hidden="true" className="size-8 shrink-0" />}
             </>}
           </div>
         </div>

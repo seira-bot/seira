@@ -67,6 +67,8 @@ export interface HeldSteerQueue {
   items: QueueEntry["items"];
   /** One message lifted from a queue that stays. */
   only?: true;
+  /** Who waited where when the queue was held, so messages on two separate ways come back in this order. */
+  order?: readonly string[];
 }
 
 export function restoreSteeredMessages(): void {
@@ -337,14 +339,18 @@ export function holdSteeredQueue(botId: string, threadId: string, queueId: strin
   if (lifted.length) queues.set(threadId, { ...entry, items: lifted });
   else queues.delete(threadId);
   changed();
-  return { botId, threadId, items: entry.items.filter((one) => !lifted.includes(one)) };
+  return { botId, threadId, items: entry.items.filter((one) => !lifted.includes(one)), order: entry.items.map((one) => one.messageId) };
 }
 
 export function restoreHeldSteeredQueue(held: HeldSteerQueue): void {
   const existing = queues.get(held.threadId);
   if (existing && existing.botId !== held.botId) throw new Error("queued task belongs to another bot");
   if (held.only) for (const item of held.items) existing?.lifted?.delete(item.messageId);
-  else queues.set(held.threadId, { ...existing, botId: held.botId, items: [...held.items, ...(existing?.items ?? [])] });
+  else {
+    const place = (id: string) => { const at = held.order?.indexOf(id) ?? -1; return at < 0 ? Number.MAX_SAFE_INTEGER : at; };
+    const items = [...held.items, ...(existing?.items ?? [])].sort((a, b) => place(a.messageId) - place(b.messageId));
+    queues.set(held.threadId, { ...existing, botId: held.botId, items });
+  }
   changed();
 }
 

@@ -42186,7 +42186,8 @@
       "helperTasks.error.noWrites": "46e55ddd0cfa77d7a82a99e4ecd1534d40eaec4f5bfc8a9b319bd00ba21f8048",
       "helperTasks.error.folderChanged": "70c16a20fe5bb5f3b041f6aef6ea3aec367f866822af1837674d376b823345fe",
       "helperTasks.error.failed": "36d13deecbcbaf54d1421a3a3f97eb4236f537f647a0a6bb714609f031208e56",
-      "server.subagentGroup.kept": "0363caa91c086d73004c1aa2d2a03ae1645b5978810b59e566b7d378facaf40d"
+      "server.subagentGroup.kept": "0363caa91c086d73004c1aa2d2a03ae1645b5978810b59e566b7d378facaf40d",
+      "onboarding.tour.working": "d41820b221b546022d55a0362f5ed18fb24f70f0a3b211ef7dc42ed9587e5280"
     },
     "zh": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",

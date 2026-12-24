@@ -271,7 +271,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "while-a-bot-works",
     name: "Add now, Send after and Start over with this",
-    place: "the message box while a bot works: the button left of Send; a waiting message has its own Add now above the box",
+    place: "the message box while a bot works: the button left of Stop; a waiting message has its own Add now above the box",
     does: "Add now puts a message into the work in progress. Send after waits until the bot is done. Start over with this stops the work and begins again. The next messages keep the choice until the bot is done. In a group chat every message waits.",
   },
   {

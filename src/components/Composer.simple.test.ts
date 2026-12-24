@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group } from "@/state/store";
+import { chooseFollowUp } from "@/lib/follow-up";
 import { restoreComposerDraft } from "@/lib/drafts";
 import { setCallMode } from "@/lib/call-mode";
 import { userBubbleTone } from "@/lib/user-bubble-tone";
@@ -234,15 +235,16 @@ describe("the Simple composer in a bot chat", () => {
     expectBotButton(sendButton(), "yellow");
   });
 
-  it("keeps Stop at the end of the bar for as long as the bot works, whatever is in the field", () => {
+  it("keeps Stop in one place left of the round slot for as long as the bot works, whatever is in the field", () => {
     const draft = `bot:${bot.id}:${bot.threadId}`;
     const busy = { ...bot, busy: true };
     const stop = () => container.querySelector<HTMLButtonElement>("[data-composer-stop]");
-    const last = () => container.querySelector("[data-composer-actions]")!.lastElementChild;
+    const actions = () => [...container.querySelector("[data-composer-actions]")!.children];
     render({ bot });
     expect(stop()).toBeNull();
     render({ bot: busy });
-    expect(last()).toBe(stop());
+    expect(actions().at(-2)).toBe(stop());
+    expect(actions().at(-1)!.matches("[data-composer-slot]"), "the round slot stays last, where it was").toBe(true);
     expect(stop()!.textContent).toBe("Stop");
     expect(stop()!.getAttribute("aria-label")).toBe("Stop Atlas");
     expect(fixture.call).toMatchObject({ bot: { id: "atlas" }, placement: "composer" });
@@ -253,9 +255,24 @@ describe("the Simple composer in a bot chat", () => {
     fixture.call = null;
     restoreComposerDraft(draft, { text: "and also this", attachments: [] });
     render({ bot: { ...busy, color: "teal" } });
-    expect(last()).toBe(same);
+    expect(actions().at(-2)).toBe(same);
+    expect(actions().at(-1)!.contains(sendButton())).toBe(true);
     expect(sendButton()).not.toBeNull();
     expect(fixture.call, "Send takes Talk's place").toBeNull();
+  });
+
+  it("keeps a picked Start over for the work it was picked for, and never passes it to later work", () => {
+    const draft = `bot:${bot.id}:${bot.threadId}`;
+    const during = (turnStartedAt: number) => ({ ...bot, busy: true, tasks: [{ threadId: bot.threadId, title: "New thread", createdAt: 1, busy: true, turnStartedAt }] }) as Bot;
+    const when = () => container.querySelector("[data-composer-when]")!.textContent;
+    restoreComposerDraft(draft, { text: "and also this", attachments: [] });
+    chooseFollowUp(bot.threadId, "restart", 10);
+    render({ bot: during(10) });
+    expect(when()).toBe("Start over");
+    flushSync(() => root.unmount());
+    root = createRoot(container);
+    render({ bot: during(20) });
+    expect(when()).toBe("Send after");
   });
 
   it("holds voice in its round slot while the field is empty and Send once there is text, also while the bot works", () => {

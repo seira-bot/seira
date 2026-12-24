@@ -462,6 +462,12 @@ describe("steer-queue module", () => {
     restoreHeldSteeredQueue(two);
     expect(texts(), "two at once come back in order").toEqual(["first", "second", "third"]);
 
+    const alone = holdSteeredQueue(botId, threadId, first!.id, true)!;
+    const rest = holdSteeredQueue(botId, threadId, second!.id)!;
+    restoreHeldSteeredQueue(alone);
+    restoreHeldSteeredQueue(rest);
+    expect(texts(), "one alone and the rest together come back in order").toEqual(["first", "second", "third"]);
+
     cancelSteeredMessage(botId, first!.id, threadId);
     const lifted = holdSteeredQueue(botId, threadId, second!.id, true)!;
     const ran: string[] = [];
