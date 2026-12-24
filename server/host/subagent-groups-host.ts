@@ -18,6 +18,7 @@ import type { GroupStore, SubagentGroup } from "../subagent-groups/store.ts";
 import type { GroupWorkspaces } from "../subagent-groups/workspaces.ts";
 import { createGroupLine } from "./subagent-group-line.ts";
 import { createGroupNotice, type GroupNoticeDeps } from "./subagent-group-notice.ts";
+import { createGroupWords } from "./subagent-group-words.ts";
 
 export interface SubagentGroupsHostDeps {
   groups: GroupStore;
@@ -70,7 +71,7 @@ export type GroupApproval = ApproveResult
 /** "over": nothing of it runs or waits, or the named task does not. A proposal is withdrawn only whole. */
 export type GroupStop = { ok: true } | { ok: false; reason: "unknown" | "unreadable" | "not_yours" | "over" };
 
-export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get" | "working" | "approversIn" | "open" | "cut" | "endAll"> {
+export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get" | "working" | "approversIn" | "open" | "cut" | "endAll">, Pick<ReturnType<typeof createGroupWords>, "message" | "followUp" | "takes"> {
   /** Checks a proposal, stores its plan and shows it in the chat, in place of an earlier one that still waits there. Starts nothing. `asking` says whether the turn that
    * proposes still may, once the providers answered. */
   propose(chat: SubagentGroup["chat"], proposal: unknown, asking?: () => boolean): Promise<ProposeResult>;
@@ -81,8 +82,8 @@ export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get
   review(): void;
   /** Starts the group whose plan has this digest for the person who sent the request. "not_yours": the chat is not theirs. */
   approve(id: string, digest: string, auth: RequestAuth): Promise<GroupApproval>;
-  /** Whether the person who sent the request may approve or stop this group now. */
-  may(group: SubagentGroup, auth: RequestAuth): { approve: boolean; stop: boolean };
+  /** Whether the person who sent the request may approve or stop this group now, or write to its tasks. */
+  may(group: SubagentGroup, auth: RequestAuth): { approve: boolean; stop: boolean; message?: true; followUp?: true };
   /** Ends one task, or without `taskId` the whole group, for the person who sent the request. */
   stopGroup(id: string, auth: RequestAuth, taskId?: string): GroupStop;
   /** What the person's Stop does: it ends the running groups whose approver they may stop, or all of them without `may`.
@@ -235,6 +236,11 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
       } catch (error) { log(`the line of group ${id} was not checked: ${String(error)}`); }
     }
   }
+  const words = createGroupWords({
+    scheduler, registry: deps.registry, approver: deps.approver, held, paused: deps.paused, current, show: line.add,
+    allowed(chat, person) { settlePeople(); return allowed(chat, person); },
+    waits: (threadId) => proposalsIn(threadId).length > 0,
+  });
   const notChecked = (what: string, error: unknown) => log(`${what} was not checked: ${String(error)}`);
   function review(): void {
     if (!started) return;
@@ -342,7 +348,9 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     may: (group, auth) => ({
       approve: group.phase === "proposed" && !deps.paused(group.chat.botId) && deps.approver(auth, group) !== null,
       stop: (group.phase === "proposed" || group.phase === "running") && deps.mayStop(auth, group),
+      ...words.may(group, auth),
     }),
+    message: words.message, followUp: words.followUp, takes: words.takes,
     stopGroup(id, auth, taskId) {
       const group = scheduler.get(id);
       if (!group || group === "unreadable") return { ok: false, reason: group ?? "unknown" };

@@ -25,6 +25,8 @@ export interface GroupTask {
   skippedFor?: string;
   /** What the run said, or why it failed. */
   text?: string;
+  /** What the person wrote to it while it ran, as far as its AI provider took it. */
+  messages?: Array<{ at: number; text: string }>;
   /** Times it was started. A restart runs a cut reader once more. */
   starts: number;
   startedAt?: number;
@@ -73,6 +75,10 @@ const planSchema = taskSchema.omit({ models: true }).extend({
   selection: z.object({ instanceId: z.string().min(1), model: z.string().min(1), effort: z.enum(EFFORT_LEVELS).optional(), variant: z.string().optional() }).strict(),
   provider: bindingSchema,
   skipped: z.array(z.unknown()),
+  follows: z.object({
+    groupId: z.string().min(1), taskId: z.string().min(1),
+    earlier: z.array(z.object({ instructions: z.string(), messages: z.array(z.string()), result: z.string() }).strict()).min(1),
+  }).strict().optional(),
 }).strict();
 
 const at = z.number().finite();
@@ -94,6 +100,7 @@ const groupSchema = z.object({
     outcome: z.enum(TASK_OUTCOMES).optional(),
     skippedFor: z.string().optional(),
     text: z.string().optional(),
+    messages: z.array(z.object({ at, text: z.string().min(1) }).strict()).optional(),
     starts: z.number().int().nonnegative(),
     startedAt: at.optional(),
     deadlineAt: at.optional(),

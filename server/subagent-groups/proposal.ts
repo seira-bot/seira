@@ -1,10 +1,12 @@
 import { z } from "zod";
 
 import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
+import { SUBAGENT_WORDS_MAX } from "../../shared/subagent-group.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import { isModelVariant } from "../contracts.ts";
 
 export const MAX_GROUP_TASKS = 5;
+const INSTRUCTIONS_MAX = SUBAGENT_WORDS_MAX.followUp;
 const MAX_MODEL_CHOICES = 5;
 const MAX_WRITE_PATHS = 20;
 
@@ -27,6 +29,8 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\
 const isShownText = (text: string) => !UNSEEN.test(text.replace(/\u200d|\ufe0f/g, "")) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(text);
 /** As above, for a text of several lines: the person approves all of it, so all of it has to show. */
 const isShownLines = (text: string) => !UNSEEN.test(text.replace(/\r?\n|\t|\u200d|\ufe0f/g, ""));
+/** What a person wrote, without the characters that `isShownLines` refuses: pasted text often has some that they never saw. */
+export const plainLines = (text: string): string => [...text.replace(/\r\n?/g, "\n")].filter((one) => isShownLines(one)).join("").trim();
 const shownText = (max: number) => z.string().trim().max(max).refine(isShownText, "must be one line of plain text");
 
 const modelChoiceSchema = z.object({
@@ -44,7 +48,7 @@ const taskIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/);
 export const taskSchema = z.object({
   id: taskIdSchema,
   title: shownText(120),
-  instructions: z.string().trim().min(1).max(12_000).refine(isShownLines, "must be plain text without hidden characters"),
+  instructions: z.string().trim().min(1).max(INSTRUCTIONS_MAX).refine(isShownLines, "must be plain text without hidden characters"),
   job: z.enum(JOBS),
   access: z.enum(["none", "read", "write"]).optional(),
   /** Files and folders relative to the workspace, "." for all of it. Names, not patterns. A new folder's

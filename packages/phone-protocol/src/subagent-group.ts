@@ -17,6 +17,9 @@ export interface SubagentGroupField {
   subagentGroupReport?: string;
 }
 
+/** The most characters of a message to a running task, and of a follow-up. */
+export const SUBAGENT_WORDS_MAX = { message: 4_000, followUp: 12_000 } as const;
+
 export interface SubagentGroupTaskView {
   id: string;
   title: string;
@@ -37,6 +40,12 @@ export interface SubagentGroupTaskView {
   skippedFor?: string;
   /** Its result, or why it failed. */
   text?: string;
+  /** While it runs: whether its AI provider takes a message of the person now. */
+  takesMessages?: boolean;
+  /** What the person wrote to it while it ran, oldest first. */
+  messages?: string[];
+  /** Of a follow-up: what the earlier tasks were asked and answered, oldest first. The helper gets it with the instructions. */
+  earlier?: Array<{ instructions: string; messages: string[]; result: string }>;
 }
 
 /** GET /api/subagent-groups/<id>. */
@@ -55,5 +64,10 @@ export interface SubagentGroupView {
   finishedAt?: number;
   tasks: SubagentGroupTaskView[];
   /** What the person who asks may do now. */
-  may: { approve: boolean; stop: boolean };
+  may: { approve: boolean; stop: boolean; /** Write to a task that runs. */ message?: boolean; /** Ask for a follow-up on a completed task. */ followUp?: boolean };
+}
+
+/** POST /api/subagent-groups/<id>/follow-up: the group that was followed up, and the new one that waits for an approval. */
+export interface SubagentGroupFollowUpAnswer extends SubagentGroupView {
+  followUp: { groupId: string; /** Its line in the chat. */ messageId: string };
 }

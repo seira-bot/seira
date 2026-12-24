@@ -6,6 +6,7 @@ import type { PlannedTask } from "./plan.ts";
 import { endTask, ended, planDigest, settleGroup, type GroupStore, type GroupTask, type PlanLimits, type SubagentGroup } from "./store.ts";
 
 const TEXT_MAX = 12_000;
+export const MAX_TASK_MESSAGES = 20;
 const PRUNE_AFTER_MS = 30 * 24 * 60 * 60_000;
 const PRUNE_EVERY_MS = 24 * 60 * 60_000;
 
@@ -19,6 +20,13 @@ export const DEFAULT_GROUP_LIMITS: GroupLimits = { group: 3, server: 6, taskMs: 
 
 export type TaskReport = Pick<GroupTask, "status" | "outcome" | "skippedFor" | "text"> & Pick<PlannedTask, "id" | "title">;
 
+/** "taken": the provider has it. "unsure": it may have it, so it must not be sent again by itself. "changed": the task may not
+ * go on as approved. */
+export type HeardAnswer = "taken" | "unsure" | "not_taken" | "changed" | "ended" | "not_yours";
+/** Gives the person's words to a run. Security invariant: `may` is asked last, right before the provider gets them. */
+export type HearMessage = (text: string, may: () => boolean) => Promise<HeardAnswer>;
+export type TellAnswer = HeardAnswer | "not_ready" | "too_many" | "held";
+
 export interface TaskRun {
   groupId: string;
   chat: SubagentGroup["chat"];
@@ -30,6 +38,10 @@ export interface TaskRun {
   prerequisites: TaskReport[];
   /** Those of them that write files. */
   writers: string[];
+  /** What the person wrote to it before a restart cut its first run. */
+  messages?: readonly string[];
+  /** Called once the run can take messages of the person. */
+  listen?(hear: HearMessage): void;
   signal: AbortSignal;
 }
 
@@ -64,10 +76,13 @@ export type ApproveResult = { ok: true; duplicate: boolean } | { ok: false; reas
 
 export interface GroupScheduler {
   /** Stores a plan for the person to look at. Starts nothing. Security invariant: `tasks` are what
-   * `planGroup` returned, each with what its provider reached then. */
-  propose(chat: SubagentGroup["chat"], tasks: readonly PlannedTask[]): SubagentGroup;
+   * `planGroup` returned, each with what its provider reached then, or one that `followUpTask` made. `within`: no limit is above these. */
+  propose(chat: SubagentGroup["chat"], tasks: readonly PlannedTask[], within?: PlanLimits): SubagentGroup;
   /** `digest` is that of the plan the person saw, `by` the key of that person. Security invariant: only the person's own action may call this. */
   approve(id: string, digest: string, by: string): ApproveResult;
+  /** Gives a running task the words of the person who approved it. Security invariant: only that person's own action may call
+   * this, and `may` says whether they still may when the provider gets them. */
+  tell(id: string, taskId: string, text: string, may: () => boolean): Promise<TellAnswer>;
   /** Ends one task, or without `taskId` the whole group, and returns whether that ended anything. A proposal ends only whole.
    * A run stops even when that cannot be stored: it is stored later, before anything else of the group. */
   cancel(id: string, taskId?: string): boolean;
@@ -132,7 +147,7 @@ export function createGroupScheduler({ store: stored, runner, changed = () => {}
   } };
   const limits: GroupLimits = { ...DEFAULT_GROUP_LIMITS, ...options.limits };
   /** Every run that has not settled, a cancelled one too: its engine may still be stopping. */
-  const runs = new Map<string, { groupId: string; taskId: string; abort: AbortController; cut?: true }>();
+  const runs = new Map<string, { groupId: string; taskId: string; abort: AbortController; cut?: true; hear?: HearMessage; /** The last message: they go one at a time. */ telling?: Promise<unknown> }>();
   const delivering = new Set<string>();
   const unreadable = new Set<string>();
   /** Groups whose person was told, or is being told. */
@@ -276,14 +291,16 @@ export function createGroupScheduler({ store: stored, runner, changed = () => {}
       return true;
     });
     if (!group) throw new Error(`group ${groupId} could not start ${taskId}`);
-    const { plan, starts, status } = taskOf(group, taskId)!;
+    const { plan, starts, status, messages = [] } = taskOf(group, taskId)!;
     // The person stopped it meanwhile.
     if (status !== "running") return;
     const abort = new AbortController();
-    runs.set(runKey(groupId, taskId), { groupId, taskId, abort });
+    const live: NonNullable<ReturnType<typeof runs.get>> = { groupId, taskId, abort };
+    runs.set(runKey(groupId, taskId), live);
     const waitedFor = group.tasks.filter((task) => plan.after.includes(task.plan.id));
     const writers = waitedFor.filter((task) => task.plan.access === "write").map((task) => task.plan.id);
-    void (async () => runner.run({ groupId, chat: group.chat, approvedBy: group.approvedBy!, task: plan, start: starts, prerequisites: waitedFor.map(report), writers, signal: abort.signal }))()
+    void (async () => runner.run({ groupId, chat: group.chat, approvedBy: group.approvedBy!, task: plan, start: starts, prerequisites: waitedFor.map(report), writers,
+      ...(messages.length ? { messages: messages.map(({ text }) => text) } : {}), listen: (hear) => { live.hear = hear; }, signal: abort.signal }))()
       .catch((error: unknown): TaskRunResult => {
         // The chat gets no raw error: one of the file system or of git names folders of this server.
         log(`${taskId} in group ${groupId} failed: ${String(error)}`);
@@ -306,6 +323,41 @@ export function createGroupScheduler({ store: stored, runner, changed = () => {}
       log(`the result of ${taskId} in group ${groupId} is not stored yet: ${String(error)}`);
     }
     tick();
+  }
+
+  async function tellTask(id: string, taskId: string, text: string, may: () => boolean): Promise<TellAnswer> {
+    const key = runKey(id, taskId), run = runs.get(key);
+    const refusal = (): TellAnswer | null => {
+      if (closing || held()) return "held";
+      const group = store.get(id), task = group && group !== "unreadable" ? taskOf(group, taskId) : undefined;
+      if (task?.status !== "running" || !run || runs.get(key) !== run || run.abort.signal.aborted) return "ended";
+      return (task.messages?.length ?? 0) >= MAX_TASK_MESSAGES ? "too_many" : null;
+    };
+    const send = async (): Promise<TellAnswer> => {
+      const refused = refusal();
+      if (refused) return refused;
+      if (!run!.hear) return "not_ready";
+      const answer = await run!.hear(text, () => refusal() === null && may());
+      if (answer !== "taken") return answer;
+      let kept = false;
+      try {
+        change(id, (group) => {
+          const task = taskOf(group, taskId);
+          if (task?.status !== "running") return false;
+          task.messages = [...(task.messages ?? []), { at: now(), text }];
+          return kept = true;
+        });
+      } catch (error) {
+        log(`a message to ${taskId} in group ${id} was not stored: ${String(error)}`);
+        return "taken";
+      }
+      // It ended while the provider took the words, so nobody knows whether it read them.
+      return kept ? "taken" : "unsure";
+    };
+    if (!run) return refusal() ?? "ended";
+    const sent = (run.telling ?? Promise.resolve()).then(send);
+    run.telling = sent.catch(() => {});
+    return sent;
   }
 
   async function deliver(group: SubagentGroup): Promise<void> {
@@ -358,8 +410,9 @@ export function createGroupScheduler({ store: stored, runner, changed = () => {}
   }
 
   const scheduler: GroupScheduler = {
-    propose(chat, tasks) {
-      const { group: atOnce, taskMs, groupMs } = limits, shown: PlanLimits = { group: atOnce, taskMs, groupMs };
+    propose(chat, tasks, within = limits) {
+      const least = (limit: keyof PlanLimits) => Math.min(limits[limit], within[limit]);
+      const shown: PlanLimits = { group: least("group"), taskMs: least("taskMs"), groupMs: least("groupMs") };
       const group: SubagentGroup = { version: 1, id: randomUUID(), chat: { botId: chat.botId, threadId: chat.threadId }, phase: "proposed", limits: shown, digest: planDigest(tasks, shown), createdAt: now(),
         tasks: tasks.map((plan) => ({ plan, status: "queued", starts: 0 })) };
       store.insert(group);
@@ -380,6 +433,7 @@ export function createGroupScheduler({ store: stored, runner, changed = () => {}
       if (group.digest !== digest) return { ok: false, reason: "plan_changed" };
       return group.phase === "withdrawn" ? { ok: false, reason: "withdrawn" } : { ok: true, duplicate: true };
     },
+    tell: tellTask,
     cancel(id, taskId) {
       const before = store.get(id);
       if (before === "unreadable") abortRuns(id);

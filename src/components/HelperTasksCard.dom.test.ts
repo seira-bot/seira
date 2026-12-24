@@ -233,3 +233,97 @@ it("can load the plan again after a failure, and says when the tasks are gone", 
   expect(host.querySelector('[role="alert"]')!.textContent).toBe("These helper tasks are gone.");
   expect(button("Approve and run")).toBeUndefined();
 });
+
+const running = (more: Partial<SubagentGroupTaskView> = {}, view: Partial<SubagentGroupView> = {}) =>
+  plan({ phase: "running", tasks: [task("a", { status: "running", takesMessages: true, ...more }), task("b")], may: { approve: false, stop: true, message: true }, ...view });
+const finished = (more: Partial<SubagentGroupTaskView> = {}) =>
+  plan({ phase: "done", tasks: [task("a", { status: "completed", text: "Found it.", ...more }), task("b", { status: "failed", outcome: "expired" })], may: { approve: false, stop: false, followUp: true } });
+const box = () => host.querySelector("textarea")!;
+const type = (text: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), text); box().dispatchEvent(new Event("input", { bubbles: true })); });
+const key = (name: string, more: KeyboardEventInit = {}) => act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more })); });
+const frame = () => act(async () => { await new Promise((next) => requestAnimationFrame(next)); });
+
+it("writes to a task that works, with the keyboard alone, and keeps the words when that fails", async () => {
+  f.answer = async () => running();
+  await show(line("running"));
+  expect(button("Write to Task b"), "a task that waits").toBeUndefined();
+  await click("Write to Task a");
+  await frame();
+  expect(document.activeElement).toBe(box());
+  await key("Enter");
+  expect(posts(), "nothing was typed").toEqual([]);
+  await type("Only page one.");
+  await key("Escape");
+  await frame();
+  expect([host.querySelector("textarea"), document.activeElement]).toEqual([null, button("Write to Task a")]);
+  await click("Write to Task a");
+  expect(box().value).toBe("Only page one.");
+  f.answer = async (_path, body) => { if (body) throw refused("not_taken"); return running(); };
+  await key("Enter", { shiftKey: true });
+  expect(posts()).toEqual([]);
+  await key("Enter");
+  expect(posts()).toEqual([{ path: `${AT}/message`, body: { taskId: "a", text: "Only page one." } }]);
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe("The AI provider didn't take your message. Try again in a moment.");
+  expect(box().value).toBe("Only page one.");
+  f.answer = async (_path, body) => { if (body) throw new TypeError("Failed to fetch"); return running(); };
+  await key("Enter");
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain("Seira can't tell whether the helper got your message.");
+  f.answer = async () => running({ messages: ["Only page one."] });
+  await key("Enter");
+  await frame();
+  expect(row("a").textContent).toContain("Written while it worked:Only page one.");
+  expect(row("a").querySelector('[role="status"]')!.textContent).toBe("Sent to the helper.");
+  expect(document.activeElement).toBe(button("Write to Task a"));
+});
+
+it("says that an AI provider takes no message, and offers nobody else a way to write", async () => {
+  f.answer = async () => running({ takesMessages: false });
+  await show(line("running"));
+  expect(row("a").textContent).toContain("Its AI provider takes no messages while it works.");
+  expect(button("Write to Task a")).toBeUndefined();
+  f.answer = async () => running({}, { may: { approve: false, stop: true } });
+  await show(line("running", { tasks: { total: 2, queued: 0, running: 1, completed: 1 } }));
+  expect(button("Write to Task a")).toBeUndefined();
+  expect(words()).not.toContain("takes no messages");
+  f.answer = async () => running({}, { threadId: "other" });
+  await show(line("running", { tasks: { total: 2, queued: 0, running: 2, completed: 0 } }));
+  expect(button("Write to Task a"), "in a chat made from another").toBeUndefined();
+});
+
+it("asks for a plan to go on from a task that is done, with less file access at most, and leads to it", async () => {
+  const over = finished({ job: "write", access: "write", writes: ["src/"], approvalMode: "full" });
+  f.answer = async () => over;
+  await show(line("done"));
+  expect(button("Follow up on Task b"), "a task that failed").toBeUndefined();
+  await click("Follow up on Task a");
+  expect([...host.querySelectorAll("option")].map((one) => one.value)).toEqual(["write", "read", "none"]);
+  await type("Now the tests.");
+  f.answer = async (_path, body) => { if (body) throw refused("not_possible", { problem: "signed_out" }); return over; };
+  await click("Make the plan");
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe("This task can't be followed up now: its provider is signed out.");
+  const access = host.querySelector("select")!;
+  await act(async () => { access.value = "read"; access.dispatchEvent(new Event("change", { bubbles: true })); });
+  f.answer = async () => ({ ...over, followUp: { groupId: "g2", messageId: "m2" } });
+  await click("Make the plan");
+  await frame();
+  expect(posts().at(-1)).toEqual({ path: `${AT}/follow-up`, body: { taskId: "a", text: "Now the tests.", access: "read" } });
+  expect(document.activeElement).toBe(button("Show the plan"));
+  await click("Show the plan");
+  expect(f.dispatch).toHaveBeenCalledWith({ type: "focusMessage", threadId: "t", messageId: "m2" });
+});
+
+it("keeps what was typed when the task ends meanwhile, and shows in the plan all that the helper gets", async () => {
+  f.answer = async () => running();
+  await show(line("running"));
+  await click("Write to Task a");
+  await type("And the tests.");
+  f.answer = async () => finished();
+  await show(line("done"));
+  expect(box().value).toBe("And the tests.");
+  expect(button("Make the plan")).toBeDefined();
+  f.answer = async () => plan({ tasks: [task("a", { earlier: [{ instructions: "Read it.", messages: ["Page one."], result: "It says hi." }] })] });
+  await show({ ...line("proposed"), id: "m2", subagentGroup: { ...line("proposed").subagentGroup!, id: "g2" } });
+  await click("Instructions of Task a");
+  expect(row("a").textContent).toContain("A follow-up. The helper also gets the instructions and the result of the earlier task.");
+  for (const text of ["Do a.", "Earlier instructions:Read it.", "Page one.", "Earlier result:It says hi."]) expect(row("a").textContent).toContain(text);
+});

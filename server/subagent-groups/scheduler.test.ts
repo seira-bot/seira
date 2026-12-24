@@ -8,7 +8,7 @@ import { openRuntimeStore, type RuntimeStore } from "../runtime/store.ts";
 import { FakeClock } from "../runtime/testing/fake-clock.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import type { PlannedTask } from "./plan.ts";
-import { createGroupScheduler, DEFAULT_GROUP_LIMITS, type GroupLimits, type GroupResult, type GroupScheduler, type TaskRun, type TaskRunResult } from "./scheduler.ts";
+import { createGroupScheduler, DEFAULT_GROUP_LIMITS, MAX_TASK_MESSAGES, type GroupLimits, type GroupResult, type GroupScheduler, type HeardAnswer, type TaskRun, type TaskRunResult } from "./scheduler.ts";
 import { planDigest, stopRestoredGroups, type SubagentGroup } from "./store.ts";
 import { BINDING } from "../testing/provider-binding.ts";
 
@@ -873,4 +873,85 @@ describe("stored groups", () => {
     expect(server.scheduler.get(running)).toBe("unreadable");
     expect(server.scheduler.approve(proposed, digest, ADA)).toEqual({ ok: false, reason: "unreadable" });
   });
+});
+
+describe("a message of the person to a task", () => {
+  const yes = () => true;
+  /** Lets the run take messages, as the runner does once its turn was sent. */
+  const listening = (server: Process, id: string, answer: (text: string) => HeardAnswer | Promise<HeardAnswer> = () => "taken") => {
+    const heard: string[] = [];
+    server.live.get(id)!.listen!(async (text, may) => { if (!may()) return "not_yours"; heard.push(text); return answer(text); });
+    return heard;
+  };
+  const kept = (server: Process, id: string, task = "a") => server.group(id).tasks.find(({ plan }) => plan.id === task)!.messages?.map(({ text }) => text);
+
+  it("reaches the one task that runs, in order, and is kept with it", async () => {
+    const server = world().boot(), id = server.approved(reader("a"), reader("b"), reader("c", ["a"]));
+    const a = listening(server, "a", async () => { await settled(); return "taken" as const; }), b = listening(server, "b");
+    expect(await Promise.all([server.scheduler.tell(id, "a", "one", yes), server.scheduler.tell(id, "a", "two", yes)])).toEqual(["taken", "taken"]);
+    expect([a, b, kept(server, id), kept(server, id, "b")]).toEqual([["one", "two"], [], ["one", "two"], undefined]);
+    expect(await server.scheduler.tell(id, "c", "early", yes), "a task that waits").toBe("ended");
+    expect(await server.scheduler.tell("none", "a", "x", yes)).toBe("ended");
+    const { deadlineAt } = server.group(id).tasks[0]!;
+    expect(deadlineAt, "it moves no deadline").toBe(server.group(id).approvedAt! + DEFAULT_GROUP_LIMITS.taskMs);
+  });
+
+  it("goes nowhere before the turn was sent, after a stop, on a held server, or for someone who may not any more", async () => {
+    const server = world().boot(), id = server.approved(reader("a"), reader("b"));
+    expect(await server.scheduler.tell(id, "a", "x", yes)).toBe("not_ready");
+    const heard = listening(server, "a"), other = listening(server, "b");
+    expect(await server.scheduler.tell(id, "a", "x", () => false)).toBe("not_yours");
+    server.held = true;
+    expect(await server.scheduler.tell(id, "a", "x", yes)).toBe("held");
+    server.held = false;
+    server.scheduler.cancel(id, "a");
+    expect(await server.scheduler.tell(id, "a", "x", yes)).toBe("ended");
+    await server.finish("b");
+    expect(await server.scheduler.tell(id, "b", "x", yes)).toBe("ended");
+    expect([heard, other, kept(server, id), kept(server, id, "b")]).toEqual([[], [], undefined, undefined]);
+  });
+
+  it("is refused when the task ends while it is checked, and is unsure when it ends while the provider takes it", async () => {
+    const server = world().boot(), id = server.approved(reader("a"), reader("b"));
+    const heard: string[] = [];
+    server.live.get("a")!.listen!(async (text, may) => { await server.finish("a"); if (!may()) return "ended"; heard.push(text); return "taken"; });
+    expect(await server.scheduler.tell(id, "a", "late", yes)).toBe("ended");
+    listening(server, "b", async () => { await server.finish("b"); return "taken" as const; });
+    expect(await server.scheduler.tell(id, "b", "late", yes)).toBe("unsure");
+    expect([heard, kept(server, id), kept(server, id, "b")]).toEqual([[], undefined, undefined]);
+  });
+
+  it("is kept only when the provider took it, and a task takes a limited number", async () => {
+    const server = world().boot(), id = server.approved(reader("a"));
+    for (const answer of ["not_taken", "unsure", "changed"] as const) { listening(server, "a", () => answer); expect(await server.scheduler.tell(id, "a", answer, yes)).toBe(answer); }
+    expect(kept(server, id)).toBeUndefined();
+    const heard = listening(server, "a");
+    for (let count = 0; count < MAX_TASK_MESSAGES; count += 1) expect(await server.scheduler.tell(id, "a", `m${count}`, yes)).toBe("taken");
+    expect(await server.scheduler.tell(id, "a", "more", yes)).toBe("too_many");
+    expect(heard).toHaveLength(MAX_TASK_MESSAGES);
+  });
+
+  it("comes again with a task that a restart cut", async () => {
+    const { boot, crash } = world(), first = boot(), id = first.approved(reader("a"));
+    listening(first, "a");
+    await first.scheduler.tell(id, "a", "Only the first page.", yes);
+    const server = crash();
+    expect(server.live.get("a")).toMatchObject({ start: 2, messages: ["Only the first page."] });
+  });
+
+  it("is said to be taken when only its note could not be stored", async () => {
+    const { boot, edit } = world(), server = boot(), id = server.approved(reader("a"));
+    listening(server, "a");
+    edit(FULL);
+    expect(await server.scheduler.tell(id, "a", "x", yes)).toBe("taken");
+    expect(server.log.join()).toContain("was not stored");
+    edit("DROP TRIGGER full");
+  });
+});
+
+it("proposes no longer or wider group than it is told", () => {
+  const { scheduler } = world().boot();
+  expect(scheduler.propose(CHAT, [reader("a")], { group: 1, taskMs: MINUTE, groupMs: 2 * MINUTE }).limits).toEqual({ group: 1, taskMs: MINUTE, groupMs: 2 * MINUTE });
+  const { group, taskMs, groupMs } = DEFAULT_GROUP_LIMITS;
+  expect(scheduler.propose(CHAT, [reader("a")], { group: 99, taskMs: 9 * taskMs, groupMs: 9 * groupMs }).limits).toEqual({ group, taskMs, groupMs });
 });

@@ -541,7 +541,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "helper-tasks",
     name: "Helper tasks",
     place: "A card in a bot's own chat, after the bot proposes helper tasks",
-    does: "A bot splits a job into 1 to 5 tasks, each on a model the person allowed in helper-models. The card shows the plan. Only the person approves it, stops a task or stops all. The results come as one message. Not in groups or automations.",
+    does: "A bot splits a job into 1 to 5 tasks on models allowed in helper-models. On the card the person approves, stops or writes to a running task, or asks for a follow-up on a done one. Results come as one message. Not in groups or automations.",
     tools: ["propose_helpers"],
   },
   {

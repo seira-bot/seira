@@ -10,10 +10,12 @@ import { settingsOpenAction, settingsPlaceTarget } from "@/lib/ui-place-open";
 import type { LocaleKey } from "@/locales";
 import { knownInstances } from "@/state/known-instances";
 import { api, ApiError, useStore, type InstanceInfo, type Message } from "@/state/store";
-import type { SubagentGroupField, SubagentGroupPhase, SubagentGroupTaskStatus, SubagentGroupTaskView, SubagentGroupView } from "../../shared/subagent-group";
+import { HelperTaskEarlier, HelperTaskMessages, HelperTaskWords, type WordsSent } from "@/components/HelperTaskWords";
+import type { SubagentGroupFollowUpAnswer, SubagentGroupField, SubagentGroupPhase, SubagentGroupTaskStatus, SubagentGroupTaskView, SubagentGroupView } from "../../shared/subagent-group";
 
 type Line = NonNullable<SubagentGroupField["subagentGroup"]>;
 type Trouble = { text: string; tasks?: ReadonlySet<string>; /** Only a new proposal can go on. */ final?: true };
+type Action = "approve" | "stop" | "message" | "follow-up";
 
 const BUTTON = "ui-button ui-button-md touch:min-h-10";
 const ORDER: Record<SubagentGroupPhase, number> = { proposed: 0, running: 1, withdrawn: 2, done: 2 };
@@ -33,6 +35,16 @@ const REFUSED: Record<string, LocaleKey> = {
   held: "helperTasks.error.held",
   provider_changed: "helperTasks.error.providerChanged",
   over: "helperTasks.error.over",
+  ended: "helperTasks.error.ended",
+  not_ready: "helperTasks.error.notReady",
+  takes_none: "helperTasks.words.takesNone",
+  not_taken: "helperTasks.error.notTaken",
+  unsure: "helperTasks.error.unsure",
+  changed: "helperTasks.error.changed",
+  too_many: "helperTasks.error.tooMany",
+  not_done: "helperTasks.error.notDone",
+  more_access: "helperTasks.error.moreAccess",
+  plan_waits: "helperTasks.error.planWaits",
 };
 const REASON: Record<string, LocaleKey> = {
   unknown_provider: "helperTasks.reason.unknown_provider",
@@ -49,16 +61,24 @@ const REASON: Record<string, LocaleKey> = {
   access_unsupported: "helperTasks.reason.access_unsupported",
   level_unsupported: "helperTasks.reason.level_unsupported",
   account_unknown: "helperTasks.reason.account_unknown",
+  level_not_allowed: "helperTasks.reason.level_not_allowed",
+  writes_not_allowed: "helperTasks.reason.writes_not_allowed",
 };
 
 const ended = (status: SubagentGroupTaskStatus) => status !== "queued" && status !== "running";
 const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 
-function troubleOf(failure: unknown, stopping: boolean): Trouble {
+function troubleOf(failure: unknown, action: Action): Trouble {
   const body = failure instanceof ApiError ? failure.body : undefined;
   if (failure instanceof ApiError && failure.status === 404) return { text: t("helperTasks.gone"), final: true };
   const reason = typeof body?.reason === "string" ? body.reason : "";
-  const key = stopping && reason === "not_yours" ? "helperTasks.error.notYoursToStop" : Object.hasOwn(REFUSED, reason) ? REFUSED[reason]! : "helperTasks.error.action";
+  // Without an answer nobody knows whether the task got the words.
+  if (action === "message" && !(failure instanceof ApiError)) return { text: t("helperTasks.error.unsure") };
+  if (reason === "not_possible") {
+    const why = typeof body?.problem === "string" && Object.hasOwn(REASON, body.problem) ? REASON[body.problem]! : null;
+    return { text: why ? t("helperTasks.error.notPossibleWhy", { reason: t(why) }) : t("helperTasks.error.notPossible") };
+  }
+  const key = action !== "approve" && reason === "not_yours" ? (action === "stop" ? "helperTasks.error.notYoursToStop" : "helperTasks.error.notYoursToWrite") : Object.hasOwn(REFUSED, reason) ? REFUSED[reason]! : "helperTasks.error.action";
   if (reason !== "provider_changed") return { text: t(key) };
   const tasks = Array.isArray(body?.tasks) ? body.tasks as Array<{ taskId?: unknown }> : [];
   return { text: t(key), tasks: new Set(tasks.flatMap(({ taskId }) => (typeof taskId === "string" ? [taskId] : []))), final: true };
@@ -70,10 +90,11 @@ function useGroup({ id, phase, tasks }: Line) {
   const [failed, setFailed] = useState<"failed" | "gone" | "unreadable" | null>(null);
   const [attempt, setAttempt] = useState(0);
   const asked = useRef(0), shown = useRef(0);
-  const ask = async (request: () => Promise<SubagentGroupView>) => {
+  const ask = async <Answer extends SubagentGroupView>(request: () => Promise<Answer>): Promise<Answer> => {
     const turn = ++asked.current;
     const answer = await request();
     if (turn > shown.current) { shown.current = turn; setView(answer); setFailed(null); }
+    return answer;
   };
   const load = () => ask(() => api<SubagentGroupView>(`/api/subagent-groups/${id}`));
   const moved = `${phase}:${tasks.queued}:${tasks.running}:${tasks.completed}`;
@@ -87,7 +108,7 @@ function useGroup({ id, phase, tasks }: Line) {
     return () => { live = false; };
   }, [id, moved, attempt]);
   return { view, failed, load, retry: () => { setFailed(null); setAttempt((one) => one + 1); },
-    act: (action: "approve" | "stop", body: object) => ask(() => api<SubagentGroupView>(`/api/subagent-groups/${id}/${action}`, { method: "POST", body: JSON.stringify(body) })) };
+    act: (action: Action, body: object) => ask(() => api<SubagentGroupView & Partial<SubagentGroupFollowUpAnswer>>(`/api/subagent-groups/${id}/${action}`, { method: "POST", body: JSON.stringify(body) })) };
 }
 
 /** The helper tasks that a bot proposed: the plan to approve, then each task while it runs, then a way to the results. */
@@ -113,18 +134,20 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
   const modelsMatter = !elsewhere && view?.tasks.some(({ outcome }) => outcome === "model_not_allowed");
   const onCopy = phase !== "withdrawn" && view?.tasks.some(({ access }) => access === "write");
 
-  async function press(action: "approve" | "stop", body: object): Promise<void> {
+  /** Null when it did not work, which the card then says. */
+  async function press(action: Action, body: object): Promise<Awaited<ReturnType<typeof act>> | null> {
     // A second click can come before the buttons are drawn as disabled.
-    if (inFlight.current) return;
+    if (inFlight.current) return null;
     inFlight.current = true;
     setBusy(true);
     setTrouble(null);
     try {
-      await act(action, body);
+      return await act(action, body);
     } catch (failure) {
-      setTrouble(troubleOf(failure, action === "stop"));
+      setTrouble(troubleOf(failure, action));
       // What is shown is what a next approval covers.
       await load().catch(() => {});
+      return null;
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -132,6 +155,17 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
       requestAnimationFrame(() => { if (document.activeElement === document.body) card.current?.focus(); });
     }
   }
+
+  async function write(taskId: string, mode: "message" | "followUp", text: string, access: SubagentGroupTaskView["access"]): Promise<WordsSent> {
+    const answer = await press(mode === "message" ? "message" : "follow-up", { taskId, text, ...(mode === "message" ? {} : { access }) });
+    if (!answer) return { ok: false };
+    return { ok: true, ...(answer.followUp ? { planLine: answer.followUp.messageId } : {}) };
+  }
+  const wordsFor = ({ id, status, takesMessages }: SubagentGroupTaskView): TaskWords => ({
+    mode: elsewhere ? null : status === "running" && view?.may.message && takesMessages ? "message" : status === "completed" && view?.may.followUp ? "followUp" : null,
+    onSend: (mode, text, access) => write(id, mode, text, access),
+    onShowPlan: (messageId) => { if (threadId) dispatch({ type: "focusMessage", threadId, messageId }); },
+  });
 
   const headline = proposed
     ? view && !view.may.approve
@@ -159,6 +193,7 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
         <ul className="flex flex-col gap-3">
           {view.tasks.map((task) => (
             <TaskRow key={task.id} task={task} all={view.tasks} proposed={phase === "proposed" || phase === "withdrawn"} instances={knownInstances(state)} changed={trouble?.tasks?.has(task.id) === true}
+              words={wordsFor(task)} takesNone={!elsewhere && view.may.message === true && task.takesMessages === false}
               onStop={phase === "running" && mayStop && !ended(task.status) ? () => { void press("stop", { taskId: task.id }); } : undefined} busy={busy} />
           ))}
         </ul>
@@ -216,9 +251,12 @@ function whyText({ status, outcome, skippedFor, text }: SubagentGroupTaskView, t
   return text ?? null;
 }
 
-function TaskRow({ task, all, proposed, instances, changed, busy, onStop }: {
+type TaskWords = Pick<Parameters<typeof HelperTaskWords>[0], "mode" | "onSend" | "onShowPlan">;
+
+function TaskRow({ task, all, proposed, instances, changed, busy, onStop, words, takesNone }: {
   task: SubagentGroupTaskView; all: readonly SubagentGroupTaskView[]; /** Nothing of it ran yet, so its row has no state. */ proposed: boolean;
   instances: readonly InstanceInfo[]; changed: boolean; busy: boolean; onStop?: () => void;
+  words: TaskWords; /** The person could write to it, but its AI provider takes no message while it works. */ takesNone: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const textId = useId();
@@ -241,6 +279,7 @@ function TaskRow({ task, all, proposed, instances, changed, busy, onStop }: {
             {t("helperTasks.notUsed", { model: choiceText(choice, instances), reason: Object.hasOwn(REASON, reason) ? t(REASON[reason]!) : reason })}
           </p>
         ))}
+        {task.earlier && <p className="break-words text-[12px] leading-4 text-ink-secondary">{t("helperTasks.earlier.note")}</p>}
         {why && <p dir="auto" className="break-words text-[12px] leading-4 text-ink-secondary">{why}</p>}
         {changed && <p className="text-[12px] leading-4 text-danger">{t("helperTasks.why.providerChanged")}</p>}
         <button type="button" aria-expanded={open} aria-controls={textId} aria-label={t("helperTasks.instructionsOf", { task: task.title })} onClick={() => setOpen((value) => !value)}
@@ -249,8 +288,16 @@ function TaskRow({ task, all, proposed, instances, changed, busy, onStop }: {
           <ChevronDown size={12} aria-hidden="true" className={cn("transition-transform", open && "rotate-180")} />
         </button>
         <div id={textId} hidden={!open}>
-          {open && <p dir="auto" tabIndex={0} className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-3 py-2 text-[13px] leading-[18px] text-ink">{task.instructions}</p>}
+          {open && (
+            <div tabIndex={0} className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-3 py-2 text-[13px] leading-[18px] text-ink">
+              <p dir="auto">{task.instructions}</p>
+              {task.earlier && <HelperTaskEarlier earlier={task.earlier} />}
+            </div>
+          )}
         </div>
+        {task.messages && <HelperTaskMessages messages={task.messages} />}
+        {takesNone && <p className="text-[12px] leading-4 text-ink-tertiary">{t("helperTasks.words.takesNone")}</p>}
+        <HelperTaskWords task={task} busy={busy} {...words} />
       </div>
       {onStop && <button type="button" disabled={busy} aria-label={t("helperTasks.stopNamed", { task: task.title })} onClick={onStop} className="ui-button ui-button-sm shrink-0 touch:min-h-10">{t("helperTasks.stop")}</button>}
     </li>

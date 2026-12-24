@@ -435,7 +435,7 @@ describe("a proposal", () => {
     await wait();
     expect(host.stopGroup(group.id, asked(BO))).toEqual({ ok: false, reason: "not_yours" });
     expect(host.may(host.get(group.id) as SubagentGroup, asked(BO))).toEqual({ approve: false, stop: false });
-    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: true });
+    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: true, message: true });
     expect(live.get("a")!.run.signal.aborted).toBe(false);
     expect(host.stopGroup(group.id, asked(ADA), "b")).toEqual({ ok: true });
     expect(live.get("a")!.run.signal.aborted).toBe(false);
