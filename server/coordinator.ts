@@ -177,7 +177,7 @@ export interface CoordinatorHost {
   levelOf(target: RoomAddress, source?: HandoffView): { level: Level; chief?: Level; driverKind?: string };
   /** Work that waited is about to take its first turn: its thread loses what the conversations that handed it on can no
    * longer give. `handed`: the level that its thread was given down a Chief's chain. */
-  lowerLevel?(node: HandoffView, source: HandoffView | undefined, handed: Level | undefined): void;
+  lowerLevel?(node: HandoffView, source: HandoffView | undefined): void;
   /** The question for the person when the work `node` waited for was not done; `lost` holds the bots that were to do it. */
   blockedQuestion?(node: HandoffView, lost: readonly string[]): string;
   chiefOf(address: RoomAddress): boolean;

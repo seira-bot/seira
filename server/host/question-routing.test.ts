@@ -125,6 +125,12 @@ describe("an answer passed on by another bot", () => {
       .toMatchObject({ outcome: "failed", detail: expect.stringContaining("only the person starts or closes it") });
     expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Start it", threadId: "work" })).toBeUndefined();
     expect(w.answeredNodes).toEqual([]);
+    // Work of another bot, or work out of the sender's reach, sounds like work that does not exist.
+    const unknown = "waits on an answer as as_1";
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: OTTER, message: "Start it", answers: node.id })).toMatchObject({ detail: expect.stringContaining(unknown) });
+    const far = world({ confined: ["inbox"] });
+    far.node({ blocked: true, waitsFor: ["as_0"], executions: 0, question: "Start it anyway?" });
+    expect(await far.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Start it", answers: "as_1" })).toMatchObject({ detail: expect.stringContaining(unknown) });
   });
 
   it("answers the question the sender's own turn was resumed with, without naming it", async () => {

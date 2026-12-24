@@ -189,7 +189,7 @@ describe("work that waits for earlier hand-offs", () => {
     const w = world({ store: openRuntimeStore(file), at: 2_000_000 });
     w.runtime.tick();
     expect(w.ran()).toEqual(["a"]);
-    expect(w.store.get(b)).toMatchObject({ status: "queued", waitsFor: [a], handedLevel: "auto" });
+    expect(w.store.get(b)).toMatchObject({ status: "queued", waitsFor: [a] });
     await w.end(a);
     expect(w.ran()).toEqual(["a", "b"]);
     w.store.close();
@@ -256,11 +256,21 @@ describe("work that waits for earlier hand-offs", () => {
     expect(w.store.get(b)).toMatchObject({ status: "failed", outcome: "expired" });
   });
 
+  it("takes no Chief's level at its start when no Chief handed the work on (security)", async () => {
+    const w = world({ ports: { startLate: () => ({ levels: { own: "ask", chief: "full" }, driverKind: "claudeAgent" }) } }); w.root();
+    const a = w.hand("goal", "a"), b = w.hand("goal", "b", [a]);
+    w.runtime.end("goal", { ok: true, text: "" });
+    w.runtime.tick();
+    await w.end(a);
+    expect(w.store.get(b)).toMatchObject({ status: "running", level: "ask", levelSource: "own" });
+  });
+
   it("does not hide a stall of its own tree while it waits", async () => {
-    const w = world({ limits: { stallMs: 1_000, turnStallMs: 1e9 } }); w.root("step1", { goalRunId: "run" }); w.root("step2", { goalRunId: "run" });
+    const w = world({ limits: { stallMs: 1_000, turnStallMs: 1e9, inputWaitMs: Infinity } }); w.root("step1", { goalRunId: "run" }); w.root("step2", { goalRunId: "run" });
     const other = w.hand("step1", "a"), own = w.hand("step2", "o"), b = w.hand("step2", "b", [other, own]);
     w.runtime.end("step2", { ok: true, text: "" });
     w.runtime.tick();
+    await w.end(other, { kind: "needs_input", question: "Which list?" } as RunResult); // so only its own tree can stall
     w.clock.t += 5_000; w.runtime.tick();
     expect(w.store.get("step2")).toMatchObject({ status: "failed", outcome: "stalled" });
     expect(w.status(b)).not.toBe("queued");

@@ -43,7 +43,7 @@ it("starts waiting work when the earlier work is done, and asks the person when 
         { key: "N2", match: ["W2-NUMBERS"], failWith: "The figures are gone" },
         { key: "N3", match: ["W3-NUMBERS"], failWith: "The figures are gone" },
       ] },
-      [writer.id]: { script: [{ key: "T1", match: ["W1-WRITE"], reply: "T1: written." }, { key: "T2", match: ["W2-WRITE"], reply: "T2: written." }] },
+      [writer.id]: { script: [{ key: "T1", match: ["W1-WRITE"], reply: "T1: written." }, { key: "T2", match: ["W2-WRITE"], reply: "T2: written." }, { key: "CHAT", match: ["CHAT-JOB"], gateFile: gate("chat"), reply: "CHAT: done." }] },
     }));
     const keys = (botId: string) => (readJsonLines(`${planPath}.evidence.jsonl`) as any[]).filter((turn) => turn.botId === botId).map((turn) => turn.planKey);
     const card = async (title: string) => ((await api("/api/board")).cards as any[]).find((one) => one.title.startsWith(title));
@@ -51,8 +51,8 @@ it("starts waiting work when the earlier work is done, and asks the person when 
 
     await ask("BAD");
     await expect.poll(() => keys(leads.BAD.id), { timeout: 20_000 }).toContain("BAD");
-    const refusal = (readJsonLines(`${planPath}.evidence.jsonl`) as any[]).find((turn) => turn.planKey === "BAD").evidence.find((entry: any) => entry.step).response.result;
-    expect(JSON.stringify(refusal)).toContain("is not an earlier hand-off of this goal");
+    const refusals = (readJsonLines(`${planPath}.evidence.jsonl`) as any[]).find((turn) => turn.planKey === "BAD").evidence.filter((entry: any) => entry.step).map((entry: any) => JSON.stringify(entry.response.result));
+    expect(refusals).toEqual([expect.stringContaining("is not an earlier hand-off of this goal"), expect.stringContaining("leave waits_for out")]);
 
     await ask("W1");
     await expect.poll(() => card("W1-WRITE"), { timeout: 20_000 }).toBeTruthy();
@@ -76,13 +76,25 @@ it("starts waiting work when the earlier work is done, and asks the person when 
     await ask("W3");
     await expect.poll(async () => (await card("W3-WRITE"))?.column, { timeout: 20_000 }).toBe("needs-you");
     const closing = await card("W3-WRITE");
-    await cli("send", "--bot", writer.id, "--task", closing.threadId, "--text", "Close it");
+    const type = (text: string) => cli("send", "--bot", writer.id, "--task", closing.threadId, "--text", text);
+    const busy = async () => ((await api("/api/bots")).bots as any[]).find((one) => one.id === writer.id).tasks.find((one: any) => one.threadId === closing.threadId).busy === true;
+    // A line for the turn that runs there is not a decision about the waiting work, whatever its words.
+    await type("CHAT-JOB: what is the plan?");
+    await expect.poll(busy, { timeout: 20_000 }).toBe(true);
+    await type("Close it");
+    expect(await card("W3-WRITE")).toMatchObject({ column: "needs-you" });
+    writeFileSync(gate("chat"), "go");
+    await expect.poll(busy, { timeout: 20_000 }).toBe(false);
+    expect(await card("W3-WRITE")).toMatchObject({ column: "needs-you" });
+    await type("Close it");
     await expect.poll(() => card("W3-WRITE"), { timeout: 20_000 }).toBeUndefined();
-    expect(keys(writer.id)).toEqual(["T1", "T2"]);
+    expect(keys(writer.id).filter((key) => key?.startsWith("T"))).toEqual(["T1", "T2"]);
 
     // Work that waits is never taken for the answer to a question that its bot has open.
     await ask("ASK");
-    await expect.poll(async () => (await card("ASK-NUMBERS"))?.question, { timeout: 20_000 }).toBe("Which list?");
+    // The turns that ran are in the message of a failure, so a slow machine's failure says where it stopped.
+    await expect.poll(async () => ({ card: await card("ASK-NUMBERS"), lead: keys(leads.ASK.id), numbers: keys(numbers.id) }), { timeout: 20_000 })
+      .toMatchObject({ card: { question: "Which list?" } });
     await expect.poll(() => keys(leads.ASK.id), { timeout: 20_000 }).toContain("ASK-MORE");
     await ask("PAST", leads.ASK);
     await expect.poll(() => keys(leads.ASK.id), { timeout: 20_000 }).toContain("PAST");

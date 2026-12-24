@@ -174,9 +174,6 @@ export interface Assignment {
   /** The earlier hand-offs of the same goal that must be done before its first turn (waits-for.ts). Empty once the person
    * started it anyway. */
   waitsFor?: string[];
-  /** With `waitsFor`: the level that its thread was given down a Chief's chain. While the thread still has it, the first
-   * turn starts no higher than what the Chief's conversation hands down by then. */
-  handedLevel?: Level;
   version: 1;
 }
 

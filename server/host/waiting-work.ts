@@ -8,7 +8,7 @@ import type { Hop } from "./delegated-level.ts";
 
 export interface WaitingWorkDeps {
   store: Pick<Store, "bot" | "projectBotForTask">;
-  lower(target: Pick<RoomAddress, "botId" | "threadId">, source: Hop | undefined, given: ApprovalMode): void;
+  lower(target: Pick<RoomAddress, "botId" | "threadId">, source: Hop | undefined): void;
   turnLevel(bot: BotRecord, peerInitiated: boolean, threadId: string): ApprovalMode;
   sourceLevel(botId: string, threadId: string): ApprovalMode;
   handedInUnproven(threadId: string): void;
@@ -25,8 +25,8 @@ const short = (text: string): string => {
 export function waitingWork(deps: WaitingWorkDeps): Required<Pick<CoordinatorHost, "lowerLevel" | "blockedQuestion">> {
   const { store } = deps;
   return {
-    lowerLevel(node, source, handed) {
-      if (handed) deps.lower(node, source, handed);
+    lowerLevel(node, source) {
+      deps.lower(node, source);
       const to = store.bot(node.botId), from = source && store.bot(source.botId);
       if (node.groupId || !to || !source || !from) return;
       const level = deps.turnLevel(store.projectBotForTask(to.id, node.threadId) ?? to, true, node.threadId);

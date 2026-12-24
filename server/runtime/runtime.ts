@@ -257,7 +257,7 @@ export class Runtime {
       status: "queued", level, levelSource: source, executions: 0, restarts: 0, createdAt: now, lastActivityAt: now, result: "",
       rework: Boolean(req.rework), ...(req.approved !== undefined ? { approved: req.approved } : {}),
       ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), ...(req.fanOut !== undefined ? { fanOut: req.fanOut } : {}),
-      ...(waitsFor.length > 0 ? { waitsFor, ...(req.levels.chief !== undefined ? { handedLevel: req.levels.own } : {}) } : {}), version: 1,
+      ...(waitsFor.length > 0 ? { waitsFor } : {}), version: 1,
     };
     if (!parent) { node.rootId = node.id; node.budgets = { since: now, requests: 0, executions: 0, wakes: 0 }; }
     const problem = this.safe("validate", () => this.runner.validate(node, parent));

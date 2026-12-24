@@ -59,7 +59,7 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     const own = deps.turnLevel(store.projectBotForTask(target.id, threadId) ?? target, false, threadId);
     const passed = handedDown({ botId: from.id, threadId: fromThreadId, ...(parentId ? { parentId } : {}) }, target, own);
     if (!passed || store.taskByThread(target.id, threadId)?.approvalMode === passed.level) return;
-    store.patchTask(target.id, threadId, { approvalMode: passed.level, autoApprove: false, alwaysAllow: [] });
+    store.patchTask(target.id, threadId, { approvalMode: passed.level, handedLevel: passed.level, autoApprove: false, alwaysAllow: [] });
     const name = NAMES[passed.level] ?? passed.level;
     const via = passed.chief.id === from.id ? "" : `from ${passed.chief.name}, `;
     store.appendMessage(threadId, {
@@ -69,17 +69,17 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     });
   }
 
-  /** Work that waited starts now: a thread that still has the Chief's level it was `given` keeps no more of it than the
-   * Chief's conversation still hands down. Another level there is the person's own choice. */
-  function lower(target: Pick<RoomAddress, "botId" | "threadId">, source: Hop | undefined, given: ApprovalMode): void {
+  /** Work that waited starts now: a thread that a Chief's hand-off put on its level (`handedLevel`) keeps no more of it than
+   * the Chief's conversation still hands down. A level without that mark is the person's own choice. */
+  function lower(target: Pick<RoomAddress, "botId" | "threadId">, source: Hop | undefined): void {
     const bot = store.bot(target.botId);
-    const mode = store.taskByThread(target.botId, target.threadId)?.approvalMode;
-    if (!bot || mode !== given) return;
+    const { approvalMode: mode, handedLevel } = store.taskByThread(target.botId, target.threadId) ?? {};
+    if (!bot || !mode || mode !== handedLevel) return;
     const own = deps.turnLevel(bot, true, target.threadId);
     const handed = handedDown(source, bot, "ask")?.level ?? "ask";
     const now = own !== "custom" && !levelWithin(own, handed) ? own : handed;
     if (levelWithin(mode, now)) return;
-    store.patchTask(target.botId, target.threadId, { approvalMode: now, autoApprove: false, alwaysAllow: [] });
+    store.patchTask(target.botId, target.threadId, { approvalMode: now, handedLevel: now, autoApprove: false, alwaysAllow: [] });
     store.appendMessage(target.threadId, { role: "bot", kind: "activity",
       tool: { name: serverLine(conversationLanguage(target.threadId), "server.teammates.levelLowered"), ok: true } });
   }

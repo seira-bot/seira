@@ -655,7 +655,7 @@ export class RuntimeCoordinator implements Coordinator {
           a.origin.kind === "person" ? "user" : "outside");
         if (limited) return limited;
         const source = parent && this.project(parent);
-        host.lowerLevel?.(this.project(a), source, a.handedLevel);
+        host.lowerLevel?.(this.project(a), source);
         const { level, chief, driverKind } = host.levelOf(address(a), source);
         return { levels: { own: level, ...(chief !== undefined ? { chief } : {}) }, ...(driverKind !== undefined ? { driverKind } : {}) };
       },

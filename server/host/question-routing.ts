@@ -111,7 +111,8 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     const pick = input.answers !== undefined ? waiting.find((one) => one.node?.id === input.answers)
       : waiting.find((one) => one.node !== undefined && input.senderNode?.carrying?.includes(one.node.id) === true && (!input.selected || one.threadId === input.threadId))
         ?? waiting.find((one) => ownWork(one.node) && (one.card !== undefined || !one.node.cards?.length));
-    if (input.answers !== undefined && deps.node(input.answers)?.blocked) {
+    const asked = input.answers === undefined ? undefined : deps.node(input.answers);
+    if (asked?.blocked && asked.botId === target.id && deps.mayReach(input.senderThreadId, asked.threadId)) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
         detail: "that work has not started, because work it waits for was not done: only the person starts or closes it, on its card. Do not hand it out another way" });
     }

@@ -36,6 +36,8 @@ export interface AskCardsDeps {
   copiedInto(inboxThreadId: string, botId: string, threadId: string): boolean;
   /** The bot's turn in `threadId` waits on this card's live request. */
   live(threadId: string, requestId: string): boolean;
+  /** The bot's turn runs in `threadId`. */
+  busy(threadId: string): boolean;
   /** The parked node's next turn carries the person's answer. */
   answerNode(id: string, text: string): boolean;
   /** The person starts, or closes, work that waited for a hand-off that was not done. */
@@ -212,10 +214,14 @@ export function createAskCards(deps: AskCardsDeps) {
   const nodeOf = (requestId: string): HandoffView | undefined =>
     requestId.startsWith(OPEN_QUESTION) ? deps.node(requestId.slice(OPEN_QUESTION.length).replace(/-\d+$/, "")) : undefined;
 
-  /** The open card that a typed line decides: `target`'s, or the last one while no ordinary question waits there. */
-  function blockedCard(threadId: string, target: Message | undefined): Message | undefined {
-    const rows = target ? [target] : openQuestionIn(threadId) ? [] : store.messagesFor(threadId);
-    return rows.findLast((message) => !message.inbox && answerableInWords(message.card) && nodeOf(message.card.requestId)?.blocked);
+  /** The open card of blocked work that a typed line decides: the one it replies to. A line that replies to nothing decides
+   * the last one, and only with the words of one of its choices, while no turn runs and no other question waits there. */
+  function blockedCard(threadId: string, text: string, target: Message | undefined): Message | undefined {
+    const blocked = (rows: Message[]) => rows.findLast((message) => !message.inbox && answerableInWords(message.card) && nodeOf(message.card.requestId)?.blocked);
+    if (target) return blocked([target]);
+    if (deps.busy(threadId) || openQuestionIn(threadId)) return undefined;
+    const last = blocked(store.messagesFor(threadId));
+    return last?.card?.options.some((option) => plain(option) === plain(text)) ? last : undefined;
   }
 
   const plain = (text: string): string => text.trim().replace(/[.!]+$/, "").toLowerCase();
@@ -282,7 +288,7 @@ export function createAskCards(deps: AskCardsDeps) {
     const delegator = delegatorOf(threadId);
     const handedOn = Boolean(delegator && delegator.threadId !== threadId);
     // Security invariant: a typed line starts or closes blocked work only through its card, with the check of who may answer.
-    const blocked = blockedCard(threadId, target);
+    const blocked = blockedCard(threadId, text, target);
     const asked = blocked ?? (target
       ? answerableInWords(target.card) ? target : undefined
       : handedOn ? store.messagesFor(threadId).findLast((message) => answerableInWords(message.card) && deps.live(threadId, message.card!.requestId!)) : undefined);

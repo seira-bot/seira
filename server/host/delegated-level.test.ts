@@ -5,7 +5,7 @@ import type { BotRecord } from "../store.ts";
 import { createDelegatedLevel, type DelegatedLevelDeps, type Hop } from "./delegated-level.ts";
 
 // Clive (a Chief) handed work to Ada, and Ada's turn hands work on: the chain is the hand-off nodes' parents.
-function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>, guest = new Set<string>(), outside = new Set<string>(), tasks: Record<string, ApprovalMode> = {}) {
+function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>, guest = new Set<string>(), outside = new Set<string>(), tasks: Record<string, { approvalMode?: ApprovalMode; handedLevel?: ApprovalMode }> = {}) {
   const bots: Record<string, Partial<BotRecord>> = {
     clive: { id: "clive", name: "Clive", chiefOfStaff: true }, ada: { id: "ada", name: "Ada" }, bea: { id: "bea", name: "Bea" }, ola: { id: "ola", name: "Ola" },
     sam: { id: "sam", name: "Sam", keepsOwnLevel: true },
@@ -15,8 +15,8 @@ function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>,
   const store = {
     bot: (id: string) => bots[id],
     projectBotForTask: () => undefined,
-    taskByThread: (_botId: string, threadId: string) => (tasks[threadId] ? { approvalMode: tasks[threadId] } : undefined),
-    patchTask: (botId: string, threadId: string, patch: { approvalMode?: ApprovalMode }) => { patched.push({ botId, threadId, ...patch }); },
+    taskByThread: (_botId: string, threadId: string) => tasks[threadId],
+    patchTask: (botId: string, threadId: string, patch: { approvalMode?: ApprovalMode }) => { patched.push({ botId, threadId, ...patch }); if (tasks[threadId]) Object.assign(tasks[threadId], patch); },
     appendMessage: (_threadId: string, message: { tool?: { name: string } }) => { lines.push(message.tool!.name); },
   } as unknown as DelegatedLevelDeps["store"];
   const level = (botId: string, threadId: string) => levels[`${botId}:${threadId}`] ?? levels[botId] ?? "ask";
@@ -70,8 +70,8 @@ describe("a Chief's level, every hop down", () => {
     w.apply(w.bot("ada"), "ada-work", "to-ada", w.bot("bea"), "bea-work");
     w.apply(w.bot("ola"), "ola-chat", "loop", w.bot("bea"), "bea-other");
     expect(w.patched).toEqual([
-      { botId: "ada", threadId: "ada-work", approvalMode: "auto", autoApprove: false, alwaysAllow: [] },
-      { botId: "bea", threadId: "bea-work", approvalMode: "auto", autoApprove: false, alwaysAllow: [] },
+      { botId: "ada", threadId: "ada-work", approvalMode: "auto", handedLevel: "auto", autoApprove: false, alwaysAllow: [] },
+      { botId: "bea", threadId: "bea-work", approvalMode: "auto", handedLevel: "auto", autoApprove: false, alwaysAllow: [] },
     ]);
     expect(w.lines).toEqual([
       "Approve for me — handed on by Clive, a Chief of Staff on Approve for me",
@@ -97,7 +97,7 @@ describe("a Chief's level, every hop down", () => {
     expect(w.patched).toEqual([]);
     expect(w.lines).toEqual([]);
     w.apply(w.bot("sam"), "sam-work", "to-sam", w.bot("bea"), "bea-work");
-    expect(w.patched).toEqual([{ botId: "bea", threadId: "bea-work", approvalMode: "full", autoApprove: false, alwaysAllow: [] }]);
+    expect(w.patched).toEqual([{ botId: "bea", threadId: "bea-work", approvalMode: "full", handedLevel: "full", autoApprove: false, alwaysAllow: [] }]);
   });
 
   it("runs a room turn of a teammate that keeps its own level at that level, and records no Chief level for it", () => {
@@ -126,27 +126,59 @@ describe("a Chief's level, every hop down", () => {
 });
 
 describe("work that waited, at its start (security)", () => {
-  const at = (chiefNow: ApprovalMode, own: ApprovalMode, thread?: ApprovalMode) => {
-    const w = world({ "clive:clive-chat": chiefNow, ada: own }, chain, new Set(), new Set(), thread ? { "ada-work": thread } : {});
-    w.lower({ botId: "ada", threadId: "ada-work" }, chain.root, "auto");
-    return w;
+  // Threads that keep what is patched on them, so one change of level meets the next.
+  const at = (chief: ApprovalMode, own: ApprovalMode = "ask") => {
+    const levels: Record<string, ApprovalMode> = { "clive:clive-chat": chief, ada: own };
+    const tasks: Record<string, { approvalMode?: ApprovalMode; handedLevel?: ApprovalMode }> = { "ada-work": {} };
+    const w = world(levels, chain, new Set(), new Set(), tasks);
+    return { ...w, thread: tasks["ada-work"]!, chief: (now: ApprovalMode) => { levels["clive:clive-chat"] = now; },
+      person: (now: ApprovalMode) => { tasks["ada-work"] = { approvalMode: now }; }, level: () => tasks["ada-work"]!.approvalMode,
+      handOut: () => w.apply(w.bot("clive"), "clive-chat", "root", w.bot("ada"), "ada-work"),
+      start: () => w.lower({ botId: "ada", threadId: "ada-work" }, chain.root) };
   };
 
   it("takes back what the Chief's conversation no longer hands down, and says so", () => {
-    const w = at("ask", "ask", "auto");
-    expect(w.patched).toEqual([{ botId: "ada", threadId: "ada-work", approvalMode: "ask", autoApprove: false, alwaysAllow: [] }]);
-    expect(w.lines).toHaveLength(1);
+    const w = at("auto"); w.handOut();
+    w.chief("ask"); w.start();
+    expect(w.patched.at(-1)).toEqual({ botId: "ada", threadId: "ada-work", approvalMode: "ask", handedLevel: "ask", autoApprove: false, alwaysAllow: [] });
+    expect(w.lines).toHaveLength(2);
+  });
+
+  it("takes it back after the Chief's level changed more than once", () => {
+    const raised = at("auto"); raised.handOut();
+    raised.chief("full"); raised.handOut();
+    expect(raised.level()).toBe("full");
+    raised.chief("ask"); raised.start();
+    expect(raised.level()).toBe("ask");
+    const twice = at("full"); twice.handOut();
+    twice.chief("auto"); twice.start();
+    expect(twice.level()).toBe("auto");
+    twice.chief("ask"); twice.start();
+    expect(twice.level()).toBe("ask");
   });
 
   it("changes nothing when the level still holds, never raises one, and leaves a thread without a level of its own", () => {
-    expect(at("auto", "ask", "auto").patched).toEqual([]);
-    expect(at("ask", "auto", "auto").patched).toEqual([]);
-    expect(at("full", "ask", "ask").patched).toEqual([]);
-    expect(at("ask", "custom", "auto").patched).toMatchObject([{ approvalMode: "ask" }]);
-    expect(at("ask", "ask").patched).toEqual([]);
+    const holds = at("auto"); holds.handOut(); holds.start();
+    expect(holds.patched).toHaveLength(1);
+    const own = at("auto"); own.start();
+    expect(own.patched).toEqual([]);
+    const raise = at("edits"); raise.handOut(); raise.chief("full"); raise.start();
+    expect(raise.level()).toBe("edits");
   });
 
-  it("leaves a level that the person chose for the thread since then", () => {
-    for (const chosen of ["full", "edits", "custom"] as const) expect(at("ask", "ask", chosen).patched, chosen).toEqual([]);
+  it("goes no lower than the bot's own level, and never keeps custom", () => {
+    const bots = at("full", "auto"); bots.handOut(); bots.chief("ask"); bots.start();
+    expect(bots.level()).toBe("auto");
+    const custom = at("full", "custom"); custom.thread.approvalMode = custom.thread.handedLevel = "full"; custom.chief("ask"); custom.start();
+    expect(custom.level()).toBe("ask");
+  });
+
+  it("leaves a level that the person chose for the thread, also when a Chief hands down the same one", () => {
+    for (const chosen of ["full", "auto", "edits", "custom"] as const) {
+      const since = at("auto"); since.handOut(); since.person(chosen); since.chief("ask"); since.start();
+      expect(since.level(), chosen).toBe(chosen);
+    }
+    const before = at("auto"); before.person("auto"); before.handOut(); before.chief("ask"); before.start();
+    expect(before.level()).toBe("auto");
   });
 });

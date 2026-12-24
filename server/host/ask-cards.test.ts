@@ -9,7 +9,7 @@ import { askToolName, createAskCards, type AskCardsDeps } from "./ask-cards.ts";
 const AUTH = { kind: "session", scopes: ["client"], session: { id: "s", email: "cleo@acme.test" } } as unknown as RequestAuth;
 const QUESTION = "What wording should the new footer text use?";
 
-function world(options: { inboxThread?: string; live?: string[] } = {}) {
+function world(options: { inboxThread?: string; live?: string[]; busy?: boolean } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const bots = [
@@ -52,6 +52,7 @@ function world(options: { inboxThread?: string; live?: string[] } = {}) {
     notify: (notification) => { if (notification) notified.push(notification); },
     copiedInto: (inboxThreadId) => inboxThreadId === options.inboxThread,
     live: (_threadId, requestId) => (options.live ?? []).includes(requestId),
+    busy: () => options.busy === true,
     answerCard: vi.fn(async (input) => {
       if (refuse) return { ok: false as const, ...refuse };
       answers.push({ threadId: input.threadId, requestId: input.requestId, message: input.message });
@@ -436,11 +437,11 @@ describe("askToolName", () => {
 
 describe("work whose earlier hand-off was not done", () => {
   const question = "This waited for work by Scout that was not done.";
-  const parked = () => {
-    const w = world();
+  const parked = (options: Parameters<typeof world>[0] = {}) => {
+    const w = world(options);
     w.cards.park(w.node({ executions: 0, startedAt: undefined, blocked: true, waitsFor: ["as_0"], question }), question);
-    const card = w.rows("work").find((row) => row.card)!.card!;
-    return { ...w, card, requestId: card.requestId! };
+    const message = w.rows("work").find((row) => row.card)!, card = message.card!;
+    return { ...w, message, card, requestId: card.requestId! };
   };
 
   it("offers to start it or to close it, and does what is picked", () => {
@@ -468,10 +469,20 @@ describe("work whose earlier hand-off was not done", () => {
     expect(refused.answered).toEqual([]);
   });
 
+  it("starts nothing with a line that was not about the card: other words, or a line for the running turn (security)", async () => {
+    const w = parked();
+    expect(await w.cards.typed(AUTH, "work", "and keep it short please", undefined, {})).toBeNull();
+    const busy = parked({ busy: true });
+    expect(await busy.cards.typed(AUTH, "work", "Start it anyway", undefined, {})).toBeNull();
+    expect([...w.answers, ...busy.answers]).toEqual([]);
+    expect(await busy.cards.typed(AUTH, "work", "Use the old list", busy.message, {})).toMatchObject({ status: 202 });
+    expect(busy.answers).toEqual([{ threadId: "work", requestId: busy.requestId, message: "Use the old list" }]);
+  });
+
   it("leaves a typed line to the ordinary question that waits in the same conversation, unless it replies to the card", async () => {
     const w = parked();
     w.cards.park(w.node({ id: "as_2", question: QUESTION }), QUESTION);
-    expect(await w.cards.typed(AUTH, "work", "Just the footer", undefined, {})).toBeNull();
+    expect(await w.cards.typed(AUTH, "work", "Close it", undefined, {})).toBeNull();
     w.cards.answeredInWords("work", "Just the footer");
     expect(w.rows("work").filter((row) => row.card?.answered).map((row) => row.card!.requestId)).toEqual(["needs-input-as_2-1"]);
     const card = w.rows("work").find((row) => row.card?.requestId === w.requestId);
@@ -487,7 +498,8 @@ describe("work whose earlier hand-off was not done", () => {
     w.refuse({ status: 403, error: "not yours" });
     expect(await w.cards.decideBlocked(auth, "as_1", "start")).toEqual({ ok: false, status: 403, error: "not yours" });
     expect(w.answered).toEqual([]);
-    w.node({ question: "Which list?" });
+    const usual = "Which list? Default: the March list";
+    w.cards.park(w.node({ question: usual }), usual); // its card has a choice too
     expect(await w.cards.decideBlocked(auth, "as_1", "start")).toMatchObject({ ok: false, status: 409 });
   });
 });

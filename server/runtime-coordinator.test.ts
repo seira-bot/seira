@@ -2092,13 +2092,13 @@ describe("work that waits for an earlier hand-off", () => {
     const w = world(hold);
     w.host.levels.tester = { level: "auto" };
     const lowered: string[] = [];
-    w.host.lowerLevel = (node, source, given) => { lowered.push(`${node.botId} from ${source?.botId}: ${given}`); w.host.levels.tester = { level: "ask" }; };
+    w.host.lowerLevel = (node, source) => { lowered.push(`${node.botId} from ${source?.botId}`); w.host.levels.tester = { level: "ask" }; };
     const first = send(w, chief, "gen-1", undefined, builder, "Build it").node;
     const second = waiting(w, tester, "Test it", [first.id]).node;
     w.coordinator.tick();
     await w.host.release(first.id, { ok: true, text: "built" });
     w.coordinator.tick();
-    expect(lowered).toEqual(["tester from chief: undefined"]);
+    expect(lowered).toEqual(["tester from chief"]);
     expect(w.coordinator.status(second.id)!.assignment).toMatchObject({ level: "ask", status: "running" });
   });
 
@@ -2140,13 +2140,11 @@ describe("work that waits for an earlier hand-off", () => {
     expect(sources).toEqual(["outside", "outside", "outside"]);
   });
 
-  it("starts at the Chief's level of now, and tells the host which level the thread was given (security)", async () => {
+  it("starts at the Chief's level of now (security)", async () => {
     const w = world(hold);
     let chiefNow: Level = "auto";
     w.host.chiefs.add("chief-chat");
     w.host.levelOf = (target) => target.botId === "tester" ? { level: "ask", chief: chiefNow, driverKind: "claudeAgent" } : { level: "ask" };
-    const given: unknown[] = [];
-    w.host.lowerLevel = (_node, _source, handed) => { given.push(handed); };
     const first = send(w, chief, "gen-1", undefined, builder, "Build it").node;
     const second = waiting(w, tester, "Test it", [first.id]).node;
     expect(w.coordinator.status(second.id)!.assignment).toMatchObject({ level: "auto", levelSource: "chief" });
@@ -2154,7 +2152,6 @@ describe("work that waits for an earlier hand-off", () => {
     chiefNow = "edits";
     await w.host.release(first.id, { ok: true, text: "built" });
     w.coordinator.tick();
-    expect(given).toEqual(["ask"]);
     expect(w.coordinator.status(second.id)!.assignment).toMatchObject({ level: "edits", levelSource: "chief" });
   });
 
