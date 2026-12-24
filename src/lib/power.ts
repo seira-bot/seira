@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { productName } from "./brand";
 import { t } from "./i18n";
-import { setEveryBotPaused } from "./bot-pause";
+import { setEveryBotPaused, type PauseResult } from "./bot-pause";
 
 export type PowerKind = "restart" | "shutdown";
 export type PowerUpdate = { version: string };
@@ -382,20 +382,32 @@ export function runWaiting(deps?: PowerDeps, options?: PowerRunOptions): void {
 }
 
 export interface PauseDeps {
-  set?: (paused: boolean) => Promise<unknown>;
+  set?: (paused: boolean) => Promise<PauseResult>;
   onError?: (message: string) => void;
+}
+
+/** After a pause that could not stop everything: says so, and offers to pause again, which tries the stop again. */
+export function showMayStillRun(result: PauseResult, tryAgain: () => void, more: ToastAction[] = []): boolean {
+  if (!result.mayStillRun) return false;
+  showToast(t("pause.mayStillRun"), { ttl: 20_000, actions: [{ label: t("common.tryAgain"), run: tryAgain }, ...more] });
+  return true;
 }
 
 /** Pauses or resumes every bot, and says so with an Undo. */
 export async function pauseEveryBot(paused: boolean, deps: PauseDeps = {}): Promise<boolean> {
+  let result: PauseResult;
   try {
-    await (deps.set ?? setEveryBotPaused)(paused);
+    result = await (deps.set ?? setEveryBotPaused)(paused);
   } catch (error) {
     deps.onError?.(error instanceof Error ? error.message : String(error));
     return false;
   }
-  if (paused) showToast(t("power.toast.paused"), { ttl: 4200, actions: [{ label: t("common.undo"), quiet: true, run: () => { void pauseEveryBot(false, deps); } }] });
-  else showToast(t("power.toast.resumed"), { ttl: 2400 });
+  if (!paused) {
+    showToast(t("power.toast.resumed"), { ttl: 2400 });
+    return true;
+  }
+  const undo: ToastAction = { label: t("common.undo"), quiet: true, run: () => { void pauseEveryBot(false, deps); } };
+  if (!showMayStillRun(result, () => { void pauseEveryBot(true, deps); }, [undo])) showToast(t("power.toast.paused"), { ttl: 4200, actions: [undo] });
   return true;
 }
 

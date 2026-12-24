@@ -27,8 +27,8 @@ export interface BotHolds {
   text(botId: string, language?: string): string | null;
   /** What a bot that tried to hand it work is told; null when it is not paused. */
   handoff(botId: string): string | null;
-  /** Pauses or resumes one bot, one department, or all bots (`id` is then unused); the bots that became paused, so their running work can be stopped. */
-  set(kind: PauseKind, id: string, paused: boolean): { state: PausedState; newlyHeld: string[] };
+  /** Pauses or resumes one bot, one department, or all bots (`id` is then unused); `covered` is every bot this pause holds, those already paused too, so work that still runs can be stopped; empty on resume. */
+  set(kind: PauseKind, id: string, paused: boolean): { state: PausedState; covered: string[] };
   /** A bot or department that is gone stops being remembered. */
   forget(kind: "bot" | "department", id: string): void;
   /** A paused department that is renamed stays paused under its new name. */
@@ -87,7 +87,6 @@ export function createBotHolds(deps: {
         + "Tell the person in one line that they can resume it from its menu in the sidebar. Do not retry, and do not hand this to another bot to work around the pause.";
     },
     set(kind, id, paused) {
-      const before = new Set(this.heldBots());
       if (kind === "all") state = { bots: state.bots, departments: state.departments, ...(paused ? { all: true as const } : {}) };
       else {
         const key = kind === "department" ? sectionKey(id) : id;
@@ -96,7 +95,8 @@ export function createBotHolds(deps: {
         state = kind === "bot" ? { ...state, bots: next } : { ...state, departments: next };
       }
       save();
-      return { state: this.state(), newlyHeld: this.heldBots().filter((botId) => !before.has(botId)) };
+      const covers = (candidate: { id: string; section?: string }) => kind === "all" || (kind === "bot" ? candidate.id === id : sectionKey(candidate.section) === sectionKey(id));
+      return { state: this.state(), covered: paused ? deps.bots().filter(covers).map((candidate) => candidate.id) : [] };
     },
     forget(kind, id) {
       const list = kind === "bot" ? state.bots : state.departments;

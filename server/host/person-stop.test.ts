@@ -4,7 +4,7 @@ import type { Actor } from "./run-owner.ts";
 import type { Message } from "../store.ts";
 import { createPersonStop, type PersonStopDeps, type TypedStop } from "./person-stop.ts";
 
-function world(over: { working?: string[]; asking?: boolean; threads?: string[]; routine?: boolean; notTheirs?: string[]; ownGroups?: string[]; onlyGroups?: boolean } = {}) {
+function world(over: { working?: string[]; asking?: boolean; threads?: string[]; routine?: boolean; stuckRoutine?: boolean; notTheirs?: string[]; ownGroups?: string[]; onlyGroups?: boolean } = {}) {
   const rows: Partial<Message>[] = [], stopped: string[] = [], groups: Array<[string, unknown]> = [];
   const stop = createPersonStop({
     store: {
@@ -12,13 +12,13 @@ function world(over: { working?: string[]; asking?: boolean; threads?: string[];
       bot: () => ({ name: "Ada" }), botByThread: () => undefined, groupByThread: () => undefined, taskByThread: () => undefined,
       tasks: () => (over.threads ?? ["t", "other"]).map((threadId) => ({ threadId })),
     } as unknown as PersonStopDeps["store"],
-    routines: () => (over.routine ? { activeBotRunForBot: () => ({ id: "r", threadId: "t" }), cancelRun: async () => null } as never : null), handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); }, stopping: () => () => {},
+    routines: () => (over.routine ? { activeBotRunForBot: () => ({ id: "r", threadId: "t" }), cancelRun: async (_id: string, _reason?: string, notInterrupted?: (error: unknown) => void) => { if (over.stuckRoutine) notInterrupted?.(new Error("no answer")); return null; } } as never : null), handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); }, stopping: () => () => {},
     clearUnattended: () => {}, onlyGroups: () => over.onlyGroups === true, stopGroups: (threadId, by) => { groups.push([threadId, by]); return (over.ownGroups ?? []).includes(threadId); }, markStopped: () => {}, stopGoal: () => {},
     working: (_botId, threadId) => (over.working ?? []).includes(threadId), asking: () => over.asking === true, language: () => undefined,
     stopRefusal: (threadId) => ((over.notTheirs ?? []).includes(threadId) ? "not yours" : null),
   });
   const send = (text: string, input: Partial<TypedStop> = {}) => stop.stopOnTypedCommand({ botId: "b", threadId: "t", text, trigger: { kind: "user" } as TypedStop["trigger"], personPresent: true, fromApp: false, busy: false, row: {}, ...input });
-  return { press: (by: Actor | "server") => stop.stopThreadForPerson("b", "t", by), restart: () => stop.restartForPerson("b", "t", { kind: "user" }), send, rows, stopped, groups };
+  return { press: (by: Actor | "server") => stop.stopThreadForPerson("b", "t", by), pause: () => stop.stopThreadForPause("b", "t"), restart: () => stop.restartForPerson("b", "t", { kind: "user" }), send, rows, stopped, groups };
 }
 
 describe("a typed stop", () => {
@@ -107,5 +107,20 @@ describe("a typed stop", () => {
     await quiet("stop", { trigger: { kind: "routine" } as TypedStop["trigger"] });
     const spoken = world({ working: ["t"] });
     expect(await spoken.send("stop", { row: { via: "call" } })).toBeNull();
+  });
+});
+
+describe("a pause", () => {
+  it("ends the groups and the turn, also where only groups run", async () => {
+    const w = world({ onlyGroups: true });
+    await w.pause();
+    expect([w.groups, w.stopped]).toEqual([[["t", "server"]], ["t"]]);
+  });
+
+  it("hears that a routine's turn may still run, which a person's Stop leaves unsaid", async () => {
+    const w = world({ routine: true, stuckRoutine: true });
+    await expect(w.pause()).rejects.toThrow("no answer");
+    await w.press({ admin: false });
+    await world({ routine: true }).pause();
   });
 });

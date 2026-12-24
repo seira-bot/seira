@@ -847,7 +847,8 @@ export class RoutineManager {
     if (changed) this.saveLater();
   }
 
-  async cancelRun(id: string, reason?: string): Promise<RoutineRun | null> {
+  /** `notInterrupted` hears when the run is cancelled but its turn may still be going. */
+  async cancelRun(id: string, reason?: string, notInterrupted: (error: unknown) => void = () => {}): Promise<RoutineRun | null> {
     const run = this.runs.find((r) => r.id === id);
     if (!run || !["queued", "running", "waiting"].includes(run.status)) return null;
     run.status = "cancelled";
@@ -859,9 +860,9 @@ export class RoutineManager {
     this.emitRun(run);
     if (run.threadId) {
       if (run.target === "room-goal") {
-        await this.options.interruptGoal?.(run.groupId, run.threadId).catch(() => {});
+        await this.options.interruptGoal?.(run.groupId, run.threadId).catch(notInterrupted);
       } else {
-        await this.options.interruptTurn?.(run.botId, run.threadId).catch(() => {});
+        await this.options.interruptTurn?.(run.botId, run.threadId).catch(notInterrupted);
       }
     }
     queueMicrotask(() => this.tickInBackground());

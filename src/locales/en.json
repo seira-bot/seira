@@ -404,6 +404,7 @@
   "pause.resumeAll": "Resume every bot",
   "pause.byAll": "Paused with every bot: resume every bot",
   "pause.badge": "Paused",
+  "pause.mayStillRun": "Paused. Some work may still be running.",
   "routines.botHeld": "Its bot is paused, so this routine won’t run until the bot is resumed.",
   "server.teammates.queued.thread": "{bot} hasn't started this yet: an earlier turn in that thread is still running.",
   "server.teammates.queued.slots": "{bot} hasn't started this yet: it's already running {busy} of {limit} threads at once.",

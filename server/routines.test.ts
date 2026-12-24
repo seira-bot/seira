@@ -491,6 +491,17 @@ describe("a run left waiting for the person", () => {
     expect(h.interruptedTurns).toEqual([{ botId: "seira-1", threadId: "thread-1" }]);
   });
 
+  it("tells who cancels a run that its turn could not be interrupted, and cancels it all the same", async () => {
+    const h = harness(monday);
+    const routine = h.manager.create(daily);
+    h.options.interruptTurn = async () => { throw new Error("no answer"); };
+    const run = h.manager.runNow(routine.id)!;
+    await vi.waitFor(() => expect(h.started).toHaveLength(1));
+    const notInterrupted = vi.fn();
+    expect(await h.manager.cancelRun(run.id, undefined, notInterrupted)).toMatchObject({ status: "cancelled" });
+    expect(notInterrupted.mock.calls).toEqual([[new Error("no answer")]]);
+  });
+
   it.each(["deleted", "paused", "rescheduled"] as const)("starts nothing from a routine %s while its unanswered run is being replaced", async (change) => {
     const h = harness(monday);
     const routine = h.manager.create({ ...daily, schedule: { type: "interval", everyMinutes: 60, anchorAt: monday } });
