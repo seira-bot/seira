@@ -1129,15 +1129,28 @@ the menu bar).
 
 **The saved copy.** When you open a server or a workspace again, the desktop app
 shows its saved copy at once, with a **Syncing…** chip, until the live data
-replaces it. You can read it, but not send or change anything. The copy holds
-the bot list and up to 50 messages of your last chat there, as text. It never
+replaces it. You can read it and type the next message, but not change anything
+else. The copy holds the bot list and up to 50 messages of your last chat there, as text. It never
 holds attachments, pictures, files or settings, and text that is clearly an API
 key or a password is masked. The app keeps the copies of at most five servers
 on this device, each for one server and one sign-in. **Sign out** and **Remove
 from list** delete the copy. When a server ends your session while the app is
 closed, the copy goes the next time you open that server. If you lost access to
 a bot or a room since your last visit, its name and your saved messages from it
-still show until the live list arrives. A browser keeps no copy.
+still show until the live list arrives. A browser keeps no copy, so there you
+type once Seira is connected.
+
+**You can type before Seira connects.** Text only: files, commands and settings
+wait for the live app. A message shows as **Sending…**, goes out in the order
+you typed it once the live data is there, and can be cancelled while it waits.
+If one fails, the rest wait until you choose **Retry** or **Cancel**.
+
+A message that waited more than 24 hours asks **Send now** or **Cancel**. When
+its chat is gone, it ends as **Not sent** and never goes to another chat.
+
+Waiting messages stay on this device as you typed them, nothing masked, with the
+copy they belong to. They never go to another server or sign-in, and they are
+deleted together with that copy.
 
 **Let your server use this computer.** When the desktop pairs with a code for
 everything (the server's owner), it asks once: **Let <server> use this

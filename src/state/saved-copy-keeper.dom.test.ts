@@ -51,6 +51,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   db = fakeIndexedDb();
   vi.stubGlobal("indexedDB", db.factory);
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
   Object.assign(window, { ogb: {} });
 });
 afterEach(() => {
@@ -84,17 +85,26 @@ describe("a repeat open", () => {
     expect(again).not.toContain("of A");
   });
 
-  it("is read only: the composer is off and says when it is back, and no control is on", async () => {
+  it("takes words alone: no other control is on", async () => {
     const first = await openPage(A);
     first.live(bot("A"), servedBy(A));
     await vi.advanceTimersByTimeAsync(1_000);
     const { host, text } = (await openPage(A)).painted();
     expect(host.querySelector("[data-saved-syncing]")?.textContent).toBe("Syncing…");
     expect(host.querySelector("[data-saved-at]")?.textContent).toMatch(/^Saved [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}/);
-    expect(host.querySelector("textarea")?.disabled).toBe(true);
-    expect(host.querySelector("textarea")?.placeholder).toBe("Available when connected");
+    expect(host.querySelector("textarea")?.disabled).toBe(false);
+    expect(host.querySelector("[data-saved-composer]")?.textContent).toBe("Goes out when Seira connects");
     expect(host.querySelectorAll("button:not(:disabled), input:not(:disabled), a[href]")).toHaveLength(0);
     expect(text()).toContain("Bot of A");
+  });
+
+  it("keeps the composer off in a chat this person can only view", async () => {
+    const first = await openPage(A);
+    first.live({ ...bot("A"), yourAccess: "view" }, servedBy(A));
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { host } = (await openPage(A)).painted();
+    expect(host.querySelector("textarea")?.disabled).toBe(true);
+    expect(host.querySelector("textarea")?.placeholder).toBe("Available when connected");
   });
 
   it("the live data takes the copy's place", async () => {

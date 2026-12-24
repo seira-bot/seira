@@ -11903,7 +11903,7 @@ const canStillReadThread = (auth: RequestAuth, threadId: string) =>
 
 // `routines` is assigned at boot, so it is read per request.
 ROUTES.push(createBotMessageRoutes({
-  store, registry, stopGroups: stopGroupsFor, handoffs, threadVisible: canStillReadThread, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
+  environmentId: ENVIRONMENT_ID, store, registry, stopGroups: stopGroupsFor, handoffs, threadVisible: canStillReadThread, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
   routines: () => routines, routineRunRefusal: (auth, run) => (sharedDesktopMember(isDesktopShared(), auth) ? { status: 403, error: serverLine(auth.kind === "session" ? personLanguages.forLine(personKey(auth.session)) : undefined, "server.sharedDesktop.automationRefusal") } : startRunVisible(run, visibleTo(viewerFor(auth))) ? null : { status: 404, error: "no such active run" }), ownerAdmits: briefing.ownerAdmits, ownerMessage: briefing.ownerMessage,
   fromPhone: phones.fromPhone, notePhoneSend: phones.noteSend,
   desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), DirectSendRefused,
@@ -12150,7 +12150,7 @@ ROUTES.push(createGroupRoutes({
   groupFor: personRooms.groupForAuth,
 }));
 ROUTES.push(createChannelRoutes({
-  store, coordinator, threadRead: teamMessages.seen, runOwners, runActor,
+  environmentId: ENVIRONMENT_ID, store, coordinator, threadRead: teamMessages.seen, runOwners, runActor,
   personMarkRoom: personRooms.personMarkRoom,
   groupFor: personRooms.groupForAuth,
   cfg,

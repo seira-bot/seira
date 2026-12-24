@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { holdSavedCopies, wipeSavedCopies, type SavedCopyHold } from "./saved-copy-db";
 import type { SavedCopy, SavedOwner } from "./saved-copy";
+import { waitedTooLong, type NewQueuedMessage, type QueuedMessage } from "./saved-queue";
 
 /** How long a page waits for its saved copy before it goes on without one. */
 const WAIT_MS = 500;
-const CHANNEL = "seira-saved-copy";
+const CHANNEL = "seira-saved-copy", QUEUE_CHANNEL = "seira-saved-queue";
+const NONE: readonly QueuedMessage[] = [];
 
 /** What this page may do with the saved copies. `owner` comes from the server's own answer to this page, never from
  * what an earlier page kept. */
@@ -13,13 +15,22 @@ interface Page { hold: SavedCopyHold; owner: SavedOwner | null; openedAt: number
 let page: Page | null = null;
 let ended = false;
 let shown: SavedCopy | null = null;
-let channel: BroadcastChannel | null = null;
+let queued = NONE;
+let channel: BroadcastChannel | null = null, queueChannel: BroadcastChannel | null = null;
 const listeners = new Set<() => void>();
+
+const changed = () => { for (const listener of listeners) listener(); };
 
 function show(copy: SavedCopy | null): void {
   if (shown === copy) return;
   shown = copy;
-  for (const listener of listeners) listener();
+  changed();
+}
+
+function showQueue(messages: readonly QueuedMessage[]): void {
+  if (JSON.stringify(queued) === JSON.stringify(messages)) return;
+  queued = messages;
+  changed();
 }
 
 /** This page shows no copy and saves none from here on. */
@@ -28,6 +39,7 @@ export function stopSavedCopies(): void {
   page?.hold.close();
   page = null;
   show(null);
+  showQueue(NONE);
 }
 
 export const savedCopiesHere = () => typeof window !== "undefined" && Boolean(window.ogb) && typeof indexedDB !== "undefined";
@@ -42,6 +54,8 @@ export async function openSavedCopies(): Promise<void> {
   if (!savedCopiesHere() || page || ended) return;
   channel ??= typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(CHANNEL);
   if (channel) channel.onmessage = stopSavedCopies;
+  queueChannel ??= typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(QUEUE_CHANNEL);
+  if (queueChannel) queueChannel.onmessage = () => void readQueue();
   let late = false;
   const hold = await within(holdSavedCopies(indexedDB, stopSavedCopies).then((made) => { if (late) made.close(); return made; }), null);
   late = !hold;
@@ -55,7 +69,7 @@ export async function showSavedCopy(owner: SavedOwner | null): Promise<void> {
   const mine = page;
   if (!mine || !owner) return;
   mine.owner = owner;
-  const copy = await within(mine.hold.read(owner), null);
+  const [copy] = await Promise.all([within(mine.hold.read(owner), null), within(readQueue(), NONE)]);
   if (page === mine) show(copy);
 }
 
@@ -80,9 +94,53 @@ export async function endSavedCopies(): Promise<void> {
   await within(wipeSavedCopies(indexedDB), undefined);
 }
 
+/** The messages that wait for this page's server and person, read again from the disk. */
+export async function readQueue(): Promise<readonly QueuedMessage[]> {
+  const mine = page;
+  if (!mine?.owner) return NONE;
+  const messages = await mine.hold.queued(mine.owner).catch(() => NONE);
+  if (page !== mine) return NONE;
+  showQueue(messages);
+  return messages;
+}
+
+async function queueChanged(): Promise<void> {
+  await readQueue();
+  queueChannel?.postMessage("changed");
+}
+
+/** Keeps a message on this device until Seira is connected. False when it could not be kept: the text is still the person's. */
+export async function queueMessage(message: NewQueuedMessage): Promise<boolean> {
+  const mine = page;
+  if (!mine?.owner || !(await mine.hold.enqueue(mine.owner, message).catch(() => false))) return false;
+  await queueChanged();
+  return true;
+}
+
+/** `change` as in `changeQueued` of the hold; it sees the message as the disk has it now, whatever another window did. */
+export async function changeQueuedMessage(id: string, change: (message: QueuedMessage) => QueuedMessage | null | undefined): Promise<QueuedMessage | null> {
+  const mine = page;
+  if (!mine?.owner) return null;
+  const made = await mine.hold.changeQueued(mine.owner, id, change).catch(() => null);
+  await queueChanged();
+  return page === mine ? made : null;
+}
+
+/** A message that may just have reached the server stays. */
+export const cancelQueuedMessage = (id: string) => changeQueuedMessage(id, (message) => (message.state === "sending" && !waitedTooLong(message) ? undefined : null));
+
+/** The person asked for it to go out now. */
+export const releaseQueuedMessage = (id: string) => changeQueuedMessage(id, (message) => (message.state === "gone" ? undefined : { ...message, state: "waiting", askedAt: Date.now() }));
+
+export const queuedMessages = () => queued;
+
+export function subscribeSavedCopies(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export const useQueuedMessages = () => useSyncExternalStore(subscribeSavedCopies, queuedMessages, () => NONE);
+
 export function useSavedCopy(): SavedCopy | null {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }, () => shown, () => null);
+  return useSyncExternalStore(subscribeSavedCopies, () => shown, () => null);
 }

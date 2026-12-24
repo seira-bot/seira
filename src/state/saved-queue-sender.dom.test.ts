@@ -1,0 +1,381 @@
+// @vitest-environment happy-dom
+import { act, createElement, type ComponentType } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { savedOwnerOf, type ServedFor } from "@/lib/saved-copy";
+import { SAVED_COPY_DB } from "@/lib/saved-copy-db";
+import type { QueuedMessage } from "@/lib/saved-queue";
+import { fakeIndexedDb } from "@/testing/fake-indexeddb";
+import type { Action, AppState, Bot, Group } from "./store";
+
+const A = "00000000-0000-4000-8000-00000000000a", B = "00000000-0000-4000-8000-00000000000b";
+const HOUR = 60 * 60 * 1_000;
+type Send = Extract<Action, { type: "send" | "sendGroup" }>;
+
+let db: ReturnType<typeof fakeIndexedDb>;
+let closers: Array<() => void> = [];
+/** What each server took, once per sendId as the real one does. */
+let taken: Record<string, Array<{ id: string; text: string; to: string }>>;
+/** Every request that left a page, repeats too. */
+let requests: Send[];
+
+/** Both servers have the same ids, like a workspace and its copy. */
+const bot = (extra: Partial<Bot> = {}) => ({
+  id: "nova", threadId: "main", name: "Nova", title: "", description: "", notifications: true, color: "chrome", unread: false,
+  modelSelection: { instanceId: "i", model: "m" }, messages: [{ id: "m1", role: "bot", kind: "text", text: "Hello", at: 1 }], ...extra,
+}) as Bot;
+const servedBy = (environmentId: string, sessionId: string | null = null): ServedFor => ({ environmentId, sessionId });
+const queue = () => db.rows(SAVED_COPY_DB, "queue") as QueuedMessage[];
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+type Answer = (send: Send) => Promise<void> | void;
+const accept = (server: string): Answer => (send) => {
+  const list = taken[server] ??= [];
+  if (!list.some((message) => message.id === send.sendId)) list.push({ id: send.sendId!, text: send.text, to: send.type === "send" ? send.botId : send.groupId });
+  send.onSent?.();
+};
+
+/** One page load at the shared address: its own modules, like a new document. `close` is a reload or a switch away. */
+async function openPage(environmentId: string, sessionId: string | null = null, answer: Answer = accept(environmentId), keeper = true) {
+  vi.resetModules();
+  const page = await import("@/lib/saved-copy-page"), { keepSavedCopy } = await import("./saved-copy-keeper"), { sendSavedQueue } = await import("./saved-queue-sender");
+  const { initialState, StoreContext } = await import("./store"), { SavedQueueStrip } = await import("@/components/SavedQueue"), { SavedServerView } = await import("@/components/SavedServerView");
+  await page.openSavedCopies();
+  await page.showSavedCopy(savedOwnerOf(sessionId === null ? { kind: "loopback", environmentId } : { kind: "session", environmentId, id: sessionId, label: "", scopes: [], expiresAt: 0 }));
+  let state: AppState = { ...initialState }, open = true;
+  const listeners = new Set<() => void>(), respond = { answer };
+  const source = {
+    getState: () => state, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    dispatch: (action: Action) => {
+      if (!open || (action.type !== "send" && action.type !== "sendGroup")) return;
+      requests.push(action);
+      void respond.answer(action);
+    },
+  };
+  const ends = [sendSavedQueue(source), ...(keeper ? [keepSavedCopy(source)] : [])];
+  const close = () => { if (open) for (const end of ends) end(); open = false; };
+  closers.push(close);
+  const draw = (Shown: ComponentType) => {
+    const host = document.createElement("div"), root = createRoot(host);
+    flushSync(() => root.render(createElement(Shown)));
+    closers.push(() => root.unmount());
+    return host;
+  };
+  return {
+    page, close, respond, api: () => import("./api"),
+    type: (text: string, extra: Partial<QueuedMessage> = {}) => page.queueMessage({ id: `send-${text}`, text, at: Date.now(), ownerId: "nova", threadId: "main", room: false, chatName: "Nova", ...extra }),
+    live: async (next: Partial<AppState> = {}, from = servedBy(environmentId, sessionId)) => {
+      state = { ...state, hydrated: true, bots: [bot()], selectedId: "nova", servedFor: from, ...next };
+      for (const listener of listeners) listener();
+      await settle();
+    },
+    savedView: () => draw(() => { const copy = page.useSavedCopy(); return copy ? createElement(SavedServerView, { copy, notice: null }) : null; }),
+    strip: () => draw(() => createElement(StoreContext.Provider, { value: { state, dispatch: source.dispatch } as never }, createElement(SavedQueueStrip))),
+  };
+}
+const press = async (host: HTMLElement, label: string) => {
+  const button = [...host.querySelectorAll("button")].find((candidate) => candidate.textContent === label);
+  expect(button, `a "${label}" button`).toBeDefined();
+  button!.click();
+  await settle();
+};
+/** A server this device opened before: its copy is saved. */
+async function visited(environmentId: string, sessionId: string | null = null) {
+  const page = await openPage(environmentId, sessionId);
+  await page.live();
+  await vi.advanceTimersByTimeAsync(1_000);
+  page.close();
+}
+const texts = (server: string) => (taken[server] ?? []).map((message) => message.text);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  db = fakeIndexedDb();
+  taken = {};
+  requests = [];
+  vi.stubGlobal("indexedDB", db.factory);
+  vi.stubGlobal("BroadcastChannel", undefined);
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  Object.assign(window, { ogb: {} });
+});
+afterEach(() => {
+  for (const close of closers) close();
+  closers = [];
+  localStorage.clear();
+  Reflect.deleteProperty(window, "ogb");
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("messages typed before Seira connects", () => {
+  it("wait for the live data, then arrive once each and in order", async () => {
+    await visited(A);
+    const page = await openPage(A);
+    await page.type("one");
+    await page.type("two");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(requests).toEqual([]);
+    await page.live();
+    expect(texts(A)).toEqual(["one", "two"]);
+    expect(requests.map((send) => send.waitedFor)).toEqual([servedBy(A), servedBy(A)]);
+    expect(queue()).toEqual([]);
+    await page.live({}, servedBy(A));
+    expect(requests).toHaveLength(2);
+  });
+
+  it("the second goes out only after the server took the first", async () => {
+    await visited(A);
+    let take = () => {};
+    const page = await openPage(A, null, (send) => { take = () => void accept(A)(send); });
+    await page.type("one");
+    await page.type("two");
+    await page.live();
+    expect(requests.map((send) => send.text)).toEqual(["one"]);
+    take();
+    await settle();
+    expect(requests.map((send) => send.text)).toEqual(["one", "two"]);
+  });
+
+  it("survive a reload before they go out, and one in the middle of sending", async () => {
+    await visited(A);
+    const first = await openPage(A);
+    await first.type("one");
+    await first.type("two");
+    first.close();
+    const second = await openPage(A, null, (send) => { accept(A)({ ...send, onSent: undefined }); });
+    expect(second.savedView().textContent).toContain("one");
+    await second.live();
+    expect(texts(A)).toEqual(["one"]);
+    second.close();
+    await (await openPage(A)).live();
+    expect(texts(A)).toEqual(["one", "two"]);
+    expect(requests.map((send) => send.sendId)).toEqual(["send-one", "send-one", "send-two"]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("two windows send them once each", async () => {
+    await visited(A);
+    const typing = await openPage(A);
+    await typing.type("one");
+    await typing.type("two");
+    const other = await openPage(A);
+    await Promise.all([typing.live(), other.live()]);
+    expect(texts(A)).toEqual(["one", "two"]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("one that is cancelled does not go out, also when another window still shows it", async () => {
+    await visited(A);
+    const other = await openPage(A), page = await openPage(A);
+    await page.type("one");
+    await page.type("two");
+    await other.page.readQueue();
+    const view = page.savedView();
+    expect(view.textContent).toContain("Sending…");
+    await press(view, "Cancel");
+    expect(view.textContent).not.toContain("one");
+    await other.live();
+    expect(texts(A)).toEqual(["two"]);
+  });
+
+  it("one that is on its way can't be cancelled", async () => {
+    await visited(A);
+    const page = await openPage(A, null, () => {});
+    await page.type("one");
+    await page.live();
+    await page.page.cancelQueuedMessage("send-one");
+    expect(queue().map((message) => message.state)).toEqual(["sending"]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const strip = page.strip();
+    expect(strip.textContent).toBe("");
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    await act(() => vi.advanceTimersByTimeAsync(1_100));
+    Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+    expect(strip.textContent).toContain("Sending…");
+    expect(strip.querySelectorAll("button")).toHaveLength(0);
+  });
+});
+
+describe("whose messages they are", () => {
+  it("a switch before they go out: the other server gets none, and they go out on the way back", async () => {
+    await visited(A);
+    await visited(B);
+    const page = await openPage(A);
+    await page.type("for A");
+    page.close();
+    const other = await openPage(B);
+    expect(other.savedView().textContent).not.toContain("for A");
+    await other.live();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests).toEqual([]);
+    other.close();
+    await (await openPage(A)).live();
+    expect(taken).toEqual({ [A]: [expect.objectContaining({ text: "for A" })] });
+  });
+
+  it.each([["another server", servedBy(B)], ["another person", servedBy(A, "ben")]])("nothing goes out when %s answers at the same address", async (_name, from) => {
+    await visited(A);
+    const page = await openPage(A, null, accept(A), false);
+    await page.type("for A");
+    await page.live({}, from);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests).toEqual([]);
+    expect(queue()).toHaveLength(1);
+  });
+
+  it("a switch in the middle of sending: the rest stay, and nothing is tried again on the other server", async () => {
+    await visited(A);
+    const page = await openPage(A);
+    const { ApiError } = await page.api();
+    page.respond.answer = (send) => send.onError?.(new ApiError("elsewhere", 409, { code: "waited_elsewhere" }));
+    await page.type("one");
+    await page.type("two");
+    await page.live();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests).toHaveLength(1);
+    expect(queue().map((message) => message.state)).toEqual(["waiting", "waiting"]);
+    page.close();
+    await (await openPage(A)).live();
+    expect(texts(A)).toEqual(["one", "two"]);
+  });
+
+  it("another sign-in at the address deletes them", async () => {
+    await visited(A, "anna");
+    await (await openPage(A, "anna")).type("Private");
+    await (await openPage(A, "ben")).live();
+    expect(requests).toEqual([]);
+    expect(queue()).toEqual([]);
+  });
+});
+
+describe("a wipe of the copy", () => {
+  it("a sign-out deletes them, and a page that was sending goes no further", async () => {
+    await visited(A, "anna");
+    let take = () => {};
+    const page = await openPage(A, "anna", (send) => { take = () => void accept(A)(send); });
+    await page.type("one");
+    await page.type("two");
+    await page.live();
+    await page.page.endSavedCopies();
+    expect(queue()).toEqual([]);
+    take();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests.map((send) => send.text)).toEqual(["one"]);
+    expect(await page.type("late")).toBe(false);
+    await (await openPage(A, "anna")).live();
+    expect(requests).toHaveLength(1);
+  });
+
+  it("Remove from list, which clears the address, deletes them", async () => {
+    await visited(A);
+    const page = await openPage(A);
+    await page.type("one");
+    db.clearFromOutside(SAVED_COPY_DB);
+    await page.live();
+    await (await openPage(A)).live();
+    expect(requests).toEqual([]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("a session the server ended deletes them", async () => {
+    await visited(A, "anna");
+    const page = await openPage(A, "anna");
+    await page.type("one");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 }));
+    const { noteRefusedRequest, sessionCheck } = await import("@/lib/session-ended");
+    noteRefusedRequest();
+    await sessionCheck();
+    await vi.advanceTimersByTimeAsync(10);
+    await page.live();
+    expect(queue()).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+});
+
+describe("what does not go out by itself", () => {
+  it("a failed one holds back the rest until Retry", async () => {
+    await visited(A);
+    const page = await openPage(A, null, (send) => send.onError?.(new Error("offline")));
+    await page.type("one");
+    await page.type("two");
+    await page.live();
+    expect(requests.map((send) => send.text)).toEqual(["one"]);
+    const strip = page.strip();
+    expect([...strip.querySelectorAll("li")].map((row) => row.dataset.queueVerdict)).toEqual(["failed", "send"]);
+    page.respond.answer = accept(A);
+    await press(strip, "Retry");
+    expect(texts(A)).toEqual(["one", "two"]);
+    expect(strip.textContent).toBe("");
+  });
+
+  it.each([["Send now", ["old", "new"]], ["Cancel", ["new"]]])("after 24 hours it asks: %s", async (choice, arrive) => {
+    await visited(A);
+    const before = await openPage(A);
+    await before.type("old");
+    before.close();
+    await vi.advanceTimersByTimeAsync(24 * HOUR + 1);
+    const page = await openPage(A);
+    await page.type("new");
+    await page.live();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests).toEqual([]);
+    const strip = page.strip();
+    expect(strip.textContent).toContain("Waited more than 24 hours");
+    await press(strip, choice);
+    expect(texts(A)).toEqual(arrive);
+  });
+
+  it("goes out by itself up to 24 hours", async () => {
+    await visited(A);
+    const before = await openPage(A);
+    await before.type("old");
+    before.close();
+    await vi.advanceTimersByTimeAsync(23 * HOUR);
+    await (await openPage(A)).live();
+    expect(texts(A)).toEqual(["old"]);
+  });
+
+  it.each([
+    ["bot", { bots: [bot({ id: "pepper", threadId: "pepper-main" })], selectedId: "pepper" }],
+    ["conversation", { bots: [bot({ threadId: "new-thread" })] }],
+  ])("a deleted %s ends it as Not sent, for good, and the next one still goes out", async (_name, gone) => {
+    await visited(A);
+    const page = await openPage(A);
+    await page.type("one");
+    await page.type("two", { ownerId: "pepper", threadId: "pepper-main" });
+    const pepper = bot({ id: "pepper", threadId: "pepper-main" });
+    await page.live({ ...gone, bots: [...gone.bots.filter((one) => one.id !== "pepper"), pepper] });
+    expect(taken[A]).toEqual([{ id: "send-two", text: "two", to: "pepper" }]);
+    expect(page.strip().textContent).toContain("Not sent. This chat is gone.");
+    await page.live({ bots: [bot(), pepper] }, servedBy(A));
+    expect(requests).toHaveLength(1);
+    await press(page.strip(), "Dismiss");
+    expect(queue()).toEqual([]);
+  });
+
+  it("asks before a room line that wakes more than five bots", async () => {
+    await visited(A);
+    const bots = Array.from({ length: 6 }, (_, n) => bot({ id: `b${n}`, threadId: `t${n}`, name: `Bot${n}` }));
+    const room = { id: "room", threadId: "rt", name: "Team", memberIds: bots.map((one) => one.id), defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1, messages: [] } as unknown as Group;
+    const page = await openPage(A);
+    await page.type("@room hi", { ownerId: "room", threadId: "rt", room: true, chatName: "Team" });
+    await page.live({ bots, groups: [room] });
+    expect(requests).toEqual([]);
+    await press(page.strip(), "Send now");
+    expect(requests).toMatchObject([{ type: "sendGroup", groupId: "room", threadId: "rt", text: "@room hi" }]);
+  });
+
+  it("does not ask about one that had arrived", async () => {
+    await visited(A);
+    const before = await openPage(A, null, () => {});
+    await before.type("one");
+    await before.live();
+    before.close();
+    await vi.advanceTimersByTimeAsync(25 * HOUR);
+    const page = await openPage(A);
+    await page.live({ bots: [bot({ messages: [{ id: "m2", role: "user", kind: "text", text: "one", at: 2, sendId: "send-one" }] })] });
+    expect(requests).toHaveLength(1);
+    expect(queue()).toEqual([]);
+  });
+});

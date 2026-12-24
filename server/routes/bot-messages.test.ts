@@ -980,3 +980,23 @@ describe("POST /api/bots/:id/queue/:queueId/steer counts owner messages", () => 
     expect(sent()).toHaveLength(0);
   });
 });
+
+describe("a message that waited in a saved copy", () => {
+  const sendId = "0123456789abcdef0";
+  it("runs only on the server it was typed for", async () => {
+    const { post, sent, threadId } = await fixture({ environmentId: "one" });
+    const send = (environmentId: string) => post({ text: "hi", threadId, sendId, waitedFor: { environmentId, sessionId: null } });
+    expect(await send("two")).toMatchObject({ status: 409, body: { code: "waited_elsewhere" } });
+    expect(sent()).toHaveLength(0);
+    for (let n = 0; n < 2; n += 1) expect((await send("one")).status).toBe(202);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("answers no card that asks now", async () => {
+    const typedCardAnswer = vi.fn(async () => ({ status: 403, error: "no" }));
+    const { post, sent, threadId } = await fixture({ environmentId: "one", typedCardAnswer });
+    expect((await post({ text: "Start", threadId, sendId, waitedFor: { environmentId: "one", sessionId: null } })).status).toBe(202);
+    expect(typedCardAnswer).not.toHaveBeenCalled();
+    expect(sent()).toHaveLength(1);
+  });
+});

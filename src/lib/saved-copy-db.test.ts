@@ -7,8 +7,74 @@ const env = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const local = (n: number): SavedOwner => ({ environmentId: env(n), person: "owner", access: "owner" });
 const signedIn = (n: number, id: string): SavedOwner => ({ environmentId: env(n), person: `session:${id}`, access: "[]" });
 const copyOf = (owner: SavedOwner, name: string, openedAt = 1): SavedCopy => ({
-  key: savedCopyKey(owner), format: SAVED_COPY_FORMAT, ...owner, openedAt, savedAt: openedAt, chat: { ownerId: "b", name, messages: [] },
+  key: savedCopyKey(owner), format: SAVED_COPY_FORMAT, ...owner, openedAt, savedAt: openedAt, chat: { ownerId: "b", threadId: "t", name, messages: [] },
   sections: [{ name: null, bots: [{ kind: "bot", id: "b", name, color: "chrome", body: null, status: "idle", unread: 0 }], rooms: [] }],
+});
+
+const message = (id: string) => ({ id, text: `Text ${id}`, at: 1, ownerId: "b", threadId: "t", room: false, chatName: "B" });
+
+describe("the messages that wait with a copy", () => {
+  it("keeps them apart per server, in order, and none without a copy", async () => {
+    const { factory } = fakeIndexedDb(), hold = await holdSavedCopies(factory);
+    await hold.write(copyOf(local(1), "Alpha"));
+    await hold.write(copyOf(local(2), "Beta"));
+    for (const id of ["z", "a"]) expect(await hold.enqueue(local(1), message(id))).toBe(true);
+    expect(await hold.enqueue(local(1), message("a"))).toBe(false);
+    expect(await hold.enqueue(local(3), message("none"))).toBe(false);
+    expect((await hold.queued(local(1))).map((entry) => entry.id)).toEqual(["z", "a"]);
+    expect(await hold.queued(local(2))).toEqual([]);
+    expect(await hold.changeQueued(local(2), "z", () => null)).toBeNull();
+    expect(await hold.queued(local(1))).toHaveLength(2);
+  });
+
+  it("lets them go with the copy: other rights, another sign-in, and the sixth server", async () => {
+    const db = fakeIndexedDb(), hold = await holdSavedCopies(db.factory), admin = { ...signedIn(1, "anna"), access: '["admin"]' };
+    const left = () => db.rows(SAVED_COPY_DB, "queue").length;
+    await hold.write(copyOf(admin, "Admin only"));
+    await hold.enqueue(admin, message("one"));
+    const member = { ...admin, access: '["member"]' };
+    expect(await hold.queued(member)).toEqual([]);
+    expect(await hold.enqueue(member, message("two"))).toBe(false);
+    await hold.read(member);
+    expect(left()).toBe(0);
+
+    await hold.write(copyOf(admin, "Again"));
+    await hold.enqueue(admin, message("one"));
+    await hold.read(signedIn(1, "ben"));
+    expect(left()).toBe(0);
+
+    for (let n = 1; n <= SAVED_SERVERS_MAX; n += 1) {
+      await hold.write(copyOf(local(n), `S${n}`, n));
+      await hold.enqueue(local(n), message(`m${n}`));
+    }
+    await hold.write(copyOf(local(6), "S6", 11));
+    expect(await hold.queued(local(1))).toEqual([]);
+    expect(left()).toBe(SAVED_SERVERS_MAX - 1);
+  });
+
+  it("a wipe deletes them, and refuses one that a page still open adds", async () => {
+    const db = fakeIndexedDb(), hold = await holdSavedCopies(db.factory);
+    await hold.write(copyOf(local(1), "Before"));
+    await hold.enqueue(local(1), message("one"));
+    const [, , late] = await Promise.all([hold.enqueue(local(1), message("racing")), wipeSavedCopies(db.factory), hold.enqueue(local(1), message("late"))]);
+    expect(db.rows(SAVED_COPY_DB, "queue")).toHaveLength(0);
+    expect(await hold.enqueue(local(1), message("later"))).toBe(false);
+    expect(late).toBe(true);
+    expect(await hold.queued(local(1))).toEqual([]);
+  });
+
+  it("keeps the copies of a database from before there was a queue", async () => {
+    const db = fakeIndexedDb();
+    await new Promise<void>((done) => {
+      const request = db.factory.open(SAVED_COPY_DB, 1);
+      request.onupgradeneeded = () => { request.result.createObjectStore("meta"); request.result.createObjectStore("copies", { keyPath: "key" }); };
+      request.onsuccess = () => done();
+    });
+    db.put(SAVED_COPY_DB, "copies", savedCopyKey(local(1)), copyOf(local(1), "Kept"));
+    const hold = await holdSavedCopies(db.factory);
+    expect((await hold.read(local(1)))?.chat?.name).toBe("Kept");
+    expect(await hold.enqueue(local(1), message("one"))).toBe(true);
+  });
 });
 
 describe("the saved copies of one address", () => {

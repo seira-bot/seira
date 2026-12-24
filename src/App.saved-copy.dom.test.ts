@@ -21,7 +21,7 @@ const { default: App } = await import("./App");
 const saved: SavedCopy = {
   key: "k", format: 1, environmentId: "e", person: "owner", access: "owner", openedAt: 1, savedAt: 1,
   sections: [{ name: null, bots: [{ kind: "bot", id: "nova", name: "Nova", color: "blue", body: null, status: "working", unread: 1 }], rooms: [] }],
-  chat: { ownerId: "nova", name: "Nova", messages: [{ id: "m", mine: false, name: "", color: null, text: "Saved line", at: 1 }] },
+  chat: { ownerId: "nova", threadId: "main", name: "Nova", messages: [{ id: "m", mine: false, name: "", color: null, text: "Saved line", at: 1 }] },
 };
 let host: HTMLElement, root: Root;
 const draw = () => flushSync(() => root.render(createElement(App)));
@@ -68,4 +68,35 @@ it("keeps You and Settings in a narrow window, where the list is hidden", () => 
   expect(main.querySelector("[data-sidebar-account]")).not.toBeNull();
   expect(main.querySelector('button[aria-label="Settings"]')).not.toBeNull();
   expect(host.querySelectorAll("[data-sidebar-account]")).toHaveLength(1);
+});
+
+it("keeps what is in the composer when the live view takes over", async () => {
+  copy = saved;
+  draw();
+  const field = host.querySelector("textarea")!;
+  flushSync(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Half a thought");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const bot = { id: "nova", threadId: "main", name: "Nova", title: "", description: "", color: "blue", tasks: [], modelSelection: { instanceId: "i", model: "m" }, messages: [] } as unknown as Bot;
+  state = { ...initialState, connected: true, hydrated: true, bots: [bot], selectedId: bot.id };
+  draw();
+  const live = host.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea')!;
+  expect(live).not.toBe(field);
+  expect(live.value).toBe("Half a thought");
+});
+
+it("opens the chat the person typed in when the live app would open another", () => {
+  copy = saved;
+  draw();
+  const field = host.querySelector("textarea")!;
+  flushSync(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Half a thought, still");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const bot = (id: string, threadId: string, tasks: string[]) => ({ id, threadId, name: id, title: "", description: "", color: "blue", tasks: tasks.map((one) => ({ threadId: one, title: one, createdAt: 1 })), modelSelection: { instanceId: "i", model: "m" }, messages: [] }) as unknown as Bot;
+  state = { ...initialState, connected: true, hydrated: true, bots: [bot("pepper", "p", ["p"]), bot("nova", "phone-thread", ["main", "phone-thread"])], selectedId: "pepper" };
+  dispatch.mockClear();
+  draw();
+  expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "nova", threadId: "main" }));
 });
