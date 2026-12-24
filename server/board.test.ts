@@ -142,7 +142,7 @@ describe("conversation cards", () => {
     expect(at(NOW - BOARD_STUCK_MS + 1)).toMatchObject({ column: "working", idle: true });
     expect(at(NOW - BOARD_IDLE_DONE_MS + 1)).toMatchObject({ column: "needs-you", stuck: true });
     const done = at(NOW - BOARD_IDLE_DONE_MS);
-    expect(done).toMatchObject({ column: "done", state: "completed", updatedAt: NOW });
+    expect(done).toMatchObject({ column: "done", state: "completed", rested: true, updatedAt: NOW });
     expect(done).not.toHaveProperty("idle");
     expect(done).not.toHaveProperty("stuck");
     expect(at(NOW - BOARD_IDLE_DONE_MS, { waitingForTeammates: true })).toMatchObject({ column: "needs-you", stuck: true });

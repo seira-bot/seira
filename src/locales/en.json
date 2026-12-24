@@ -14075,6 +14075,7 @@
   "board.filter.all": "All bots",
   "board.filter.label": "Show work for",
   "board.empty": "When a bot starts work for you, it shows up here. You don't need to set anything up.",
+  "board.empty.bot": "{bot} has no work on the Board now.",
   "board.allDone.none": "Nothing needs you.",
   "board.allDone.one": "Nothing needs you. 1 thing finished today.",
   "board.allDone.other": "Nothing needs you. {count} things finished today.",

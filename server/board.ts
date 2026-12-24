@@ -333,7 +333,7 @@ function stalled(card: BoardCard, rest: Rest, now: number): BoardCard {
 /** After three days without a message an idle conversation rests in Done, unless its bot still waits for something. */
 function rested(card: BoardCard, rest: Rest, now: number): BoardCard {
   if (!card.idle || now - card.updatedAt < BOARD_IDLE_DONE_MS || (card.threadId && rest.openWait(card.threadId))) return card;
-  const done: BoardCard = { ...card, column: "done", state: "completed", updatedAt: card.updatedAt + BOARD_IDLE_DONE_MS };
+  const done: BoardCard = { ...card, column: "done", state: "completed", rested: true, updatedAt: card.updatedAt + BOARD_IDLE_DONE_MS };
   delete done.idle;
   return done;
 }

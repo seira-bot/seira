@@ -40325,6 +40325,7 @@
       "board.filter.all": "0d18b2ead0e123481c308f431c1da969f06d7dfbe6e8eea863a0f2aeeece94f7",
       "board.filter.label": "c6251e01b6ca8dc4feef8e1f8a5b5b315e79d256c094ea7a6eaaaf7794405203",
       "board.empty": "98099110f4ca505de9a6aea6abd522cd0af536a0642201ad5522cd2c43d1eb73",
+      "board.empty.bot": "0bcd17a39c41b61b002b4ec89d8698562ed924db12802dc01b075f0e8ca34a8d",
       "board.allDone.none": "40a7b35b9aae0cc2502e016a4e609491316fcda4b8e34b56c93fdbd40bb9d8dd",
       "board.allDone.one": "84c1e9c64df5fc4f78e4097ae039dfd72f042aafc139e629cbd1e9e8ee894809",
       "board.allDone.other": "204db492828c640092039c345d3d7b4d2b3fd430984ff3773f3769a91bb5bae7",

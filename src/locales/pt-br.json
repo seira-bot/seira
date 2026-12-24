@@ -14029,6 +14029,7 @@
   "board.filter.all": "Todos os bots",
   "board.filter.label": "Mostrar trabalho de",
   "board.empty": "Quando um bot começa um trabalho para você, ele aparece aqui. Você não precisa configurar nada.",
+  "board.empty.bot": "{bot} não tem nenhum trabalho no Quadro agora.",
   "board.allDone.none": "Nada precisa de você.",
   "board.allDone.one": "Nada precisa de você. 1 item concluído hoje.",
   "board.allDone.other": "Nada precisa de você. {count} itens concluídos hoje.",

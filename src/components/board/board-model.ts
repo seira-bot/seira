@@ -64,11 +64,11 @@ export function cardsIn(cards: readonly BoardCard[], column: BoardColumn): Board
   return cards.filter((card) => card.column === column);
 }
 
-/** The cards that moved to Done since midnight here. */
+/** The cards of work that finished or was closed since midnight here. A conversation that only rested is not among them. */
 export function doneTodayIn(cards: readonly BoardCard[]): BoardCard[] {
   const day = new Date();
   day.setHours(0, 0, 0, 0);
-  return cards.filter((card) => card.column === "done" && card.updatedAt >= day.getTime());
+  return cards.filter((card) => card.column === "done" && !card.rested && card.updatedAt >= day.getTime());
 }
 
 /** The groups of the one list that a narrow window shows. Together they hold the cards of the four columns; Done keeps
