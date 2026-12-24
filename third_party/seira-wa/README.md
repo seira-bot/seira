@@ -2,8 +2,9 @@
 
 `THIRD_PARTY_LICENSES.txt` lists every package that `seira-wa` links or builds
 with when its `client` feature is on, with the licence and notice files that each
-package ships. Test-only packages are left out. No Seira release includes
-`seira-wa`.
+package ships. Test-only packages are left out. The app and the server image do
+not include `seira-wa`. Each release of its builds (`seira-wa-v<version>`) carries
+this file (see [`docs/releasing.md`](../../docs/releasing.md#the-whatsapp-program)).
 
 The client is [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) `v0.8.0`
 at commit `f326af669b36263a23ecbf682ab64580098b1faa` (MIT). Two of its crates
