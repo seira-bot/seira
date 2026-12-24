@@ -207,7 +207,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whiteboard",
     name: "Whiteboard",
     place: "The + button of the message box, then Whiteboard (Advanced mode: the whiteboard button next to the + button); a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
-    does: "A shared drawing board of one chat: notes, shapes, arrows, text, drawings, sections, pictures and tables. Select an item to change its color or text size, copy or delete it. The person and the bot draw together; each bot change is a card with Undo.",
+    does: "A shared board of one chat: notes, shapes, arrows, text, drawings, sections, pictures and tables. Select an item to change its color or size, copy or delete it. The person and the bot draw together; each bot change is a card with Undo.",
     tools: ["whiteboard"],
     releaseNotes: ["nativeWhiteboard"],
   },
