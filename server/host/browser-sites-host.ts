@@ -2,12 +2,15 @@ import { importIntoSites, listSignedInSites, signOutOfSites } from "../browser-s
 import { createChromeImportService, type ChromeImportService } from "../browser/chrome-import/service.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { BrowserSitesRouteDeps } from "../routes/browser-sites.ts";
+import { createSiteCopyRoutes } from "../routes/site-copy.ts";
 
 export interface BrowserSitesHostDeps {
   target: BrowserSitesRouteDeps["target"];
   /** The server runs on the owner's own computer, not on a Cloud home or in a hosted workspace. */
   local: boolean;
   owner(auth: RequestAuth): boolean;
+  /** A signed-in admin session of the one person this server belongs to; false on a Cloud home and on a shared server. */
+  remoteOwner(auth: RequestAuth): boolean;
   platform?: NodeJS.Platform;
   service?: ChromeImportService;
 }
@@ -26,5 +29,6 @@ export function createBrowserSitesHost(deps: BrowserSitesHostDeps): BrowserSites
       service,
       write: (target) => (cookies) => importIntoSites(target, cookies),
     },
+    siteCopy: createSiteCopyRoutes({ target: deps.target, owner: (auth) => deps.remoteOwner(auth), write: (target, cookies) => importIntoSites(target, cookies) }),
   };
 }
