@@ -7,10 +7,10 @@ const NOW = 1_800_000_000_000;
 type Handoff = ReturnType<BoardSources["handoffs"]>[number];
 
 const failed = (id: string, botId: string, parentBot = "root"): Handoff[] => [
-  { id: `src-${id}`, threadId: `s-${id}`, botId: parentBot, text: "Source", createdAt: NOW - 9000, status: "source", result: "", mode: "work" },
-  { id, parentId: `src-${id}`, threadId: `t-${id}`, botId, text: `Work ${id}`, createdAt: NOW - 5000, status: "failed", result: "It broke", mode: "work" },
+  { id: `src-${id}`, rootId: `src-${id}`, threadId: `s-${id}`, botId: parentBot, text: "Source", createdAt: NOW - 9000, status: "source", result: "", mode: "work" },
+  { id, rootId: `src-${id}`, parentId: `src-${id}`, threadId: `t-${id}`, botId, text: `Work ${id}`, createdAt: NOW - 5000, status: "failed", result: "It broke", mode: "work" },
 ];
-const running: Handoff = { id: "run", parentId: "root", threadId: "t-run", botId: "scout", text: "Busy", createdAt: NOW - 5000, status: "running", result: "", mode: "work" };
+const running: Handoff = { id: "run", rootId: "root", parentId: "root", threadId: "t-run", botId: "scout", text: "Busy", createdAt: NOW - 5000, status: "running", result: "", mode: "work" };
 
 function world(bot: BoardCloseDeps["bot"], teamCloud = false, readable: BoardCloseDeps["readable"] = () => true) {
   const closed = new Map<string, BoardClosure>();

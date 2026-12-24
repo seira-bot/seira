@@ -47,6 +47,10 @@ it("marks real hand-offs, deadlines and goals, and leaves a consult and plain qu
   const cardOf = async (threadId: string) => (await api("GET", "/api/board")).cards.find((card: any) => card.id === `thread:${threadId}`);
   await expect.poll(() => cardOf(work), { timeout: 30_000 }).toMatchObject({ column: "working", idle: true, botId: lead.id, statusLine: "Have it" });
   expect(await cardOf(advice)).toBeUndefined();
+  const { cards } = await api("GET", "/api/board?goals=1");
+  const goalCard = cards.find((card: any) => card.kind === "goal" && card.threadId === work);
+  expect(goalCard).toMatchObject({ column: "done", title: "Ask your teammate for the prices", botId: lead.id, statusLine: "Have it", children: { done: 1, total: 1 } });
+  expect(cards.filter((card: any) => card.parentCardId === goalCard.id).map((card: any) => card.kind).sort()).toEqual(["handoff", "thread"]);
 
   const dated = await newThread(mate.id);
   await api("POST", `/api/bots/${mate.id}/messages`, { text: "What is due by Friday?", threadId: dated });
